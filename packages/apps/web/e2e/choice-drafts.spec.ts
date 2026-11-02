@@ -173,7 +173,7 @@ test('older choices and partial-result barriers survive a newer request and conv
   const earlierExchange = page
     .locator('.agent-exchange')
     .filter({ has: page.getByText(original.question, { exact: true }) });
-  await expect(earlierExchange.locator('.request-selection-summary')).toContainText('전체 회사');
+  await expect(earlierExchange.locator('.request-selection-summary')).toHaveCount(0);
   await earlierRadio.evaluate((element) => {
     (window as unknown as { retainedRadio: Element }).retainedRadio = element;
   });
@@ -194,7 +194,7 @@ test('older choices and partial-result barriers survive a newer request and conv
       (element) => element === (window as unknown as { retainedRadio: Element }).retainedRadio,
     ),
   ).toBe(true);
-  await expect(earlierExchange.locator('.request-selection-summary')).toContainText('전체 회사');
+  await expect(earlierExchange.locator('.request-selection-summary')).toHaveCount(0);
   await expect(page.getByText('HIDDEN-PARTIAL-RECORD')).toHaveCount(0);
   await page.getByRole('button', { name: /대화 이력/ }).click();
   await page.getByRole('button', { name: /^(?!.* 삭제$).*다른 대화/ }).click();
@@ -205,7 +205,7 @@ test('older choices and partial-result barriers survive a newer request and conv
   await expect(restored).toHaveAttribute('aria-checked', 'true');
   await restored.focus();
   await expect(restored).toBeFocused();
-  await expect(earlierExchange.locator('.request-selection-summary')).toContainText('전체 회사');
+  await expect(earlierExchange.locator('.request-selection-summary')).toHaveCount(0);
   await expect(page.getByText('HIDDEN-PARTIAL-RECORD')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('desktop-drafts.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });

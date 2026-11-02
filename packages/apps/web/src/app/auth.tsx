@@ -49,50 +49,14 @@ export async function signOutOf(
   go(logout);
 }
 
-/** Where the person is: kept across a sign-in a page asked for, so that page opens again. */
-const here = () => window.location.pathname + window.location.search + window.location.hash;
+/** Every completed sign-in starts at the project list. */
+const SIGN_IN_DESTINATION = '/';
 
-/** Whether this page was opened at its address: a link followed, or an address pasted or typed. */
-function openedAtLink() {
-  const [entry] = performance.getEntriesByType?.('navigation') ?? [];
-  return (entry as PerformanceNavigationTiming | undefined)?.type === 'navigate';
-}
-
-/**
- * Where a sign-in the person begins themselves (the landing's button, "sign in again")
- * comes back to: the projects. Only a link into the app that this page was opened at is
- * kept, as the page it points to asked for the sign-in: a link to a project opens that
- * project. A page come back to (reloaded, or through the history: a tab restored, back
- * from the hosted sign-in) is only where the person last was, and is not kept.
- */
-export function signInDestination(): string {
-  return openedAtLink() ? here() : '/';
-}
-
-/**
- * What a sign-in is begun with: where to come back to, and the app's language for the
- * hosted sign-in (Managed Login reads `lang`), so it speaks as the app does.
- */
-const signinArgs = (returnTo: string) => ({
-  state: { returnTo },
+/** The hosted sign-in keeps the app language, but never a previous project address. */
+const signinArgs = () => ({
+  state: { returnTo: SIGN_IN_DESTINATION },
   extraQueryParams: { lang: i18n.resolvedLanguage ?? 'ko' },
 });
-
-/**
- * An address to come back to after signing in, if it is one of this app's own: read as the
- * browser reads it (which drops tabs and turns backslashes into slashes), and kept only when
- * it stays on this origin, so the sign-in cannot be made to lead elsewhere.
- */
-export function returnTo(state: unknown): string {
-  const to = (state as { returnTo?: unknown } | null)?.returnTo;
-  if (typeof to !== 'string' || !to.startsWith('/')) return '/';
-  try {
-    const url = new URL(to, window.location.origin);
-    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : '/';
-  } catch {
-    return '/';
-  }
-}
 
 // A sign-in begun again for a refused request within this long is not begun again: the
 // API refusing a fresh sign-in is a fault to show, not a reason to loop through the login.
@@ -135,7 +99,7 @@ type SigningIn = {
 /**
  * Signing in afresh, from a sign-in that failed: what the tab kept of it (a sign-in begun,
  * a user, the one retry) is forgotten, the answer taken off the address, and the hosted
- * sign-in begun again, back to here.
+ * sign-in begun again, returning to the project list.
  */
 export async function signInAgain(auth: SigningIn) {
   sessionStorage.removeItem(RETRIED_KEY);
@@ -145,7 +109,7 @@ export async function signInAgain(auth: SigningIn) {
     if (key.startsWith('oidc.')) sessionStorage.removeItem(key);
   }
   leaveCallback();
-  await auth.signinRedirect(signinArgs(signInDestination()));
+  await auth.signinRedirect(signinArgs());
 }
 
 export const SessionContext = createContext<Session>({ name: '' });
@@ -164,20 +128,19 @@ function CognitoSession({
   setAccessTokenSource(() => auth.user?.access_token);
 
   // Signed out, the landing says what Knoria is; its button begins the hosted sign-in,
-  // back to the projects, or to the link the page was opened at (signInDestination).
+  // returning to the project list regardless of the address opened before signing in.
   const [starting, setStarting] = useState(false);
   const signIn = () => {
     setStarting(true);
-    auth.signinRedirect(signinArgs(signInDestination())).catch(() => setStarting(false));
+    auth.signinRedirect(signinArgs()).catch(() => setStarting(false));
   };
-  // A request refused for its sign-in (expired, revoked): the page open asked for it, so
-  // the sign-in comes back to it.
+  // A refused session starts a fresh sign-in, which also returns to the project list.
   useEffect(() => {
     setUnauthorizedHandler(() => {
       const last = Number(sessionStorage.getItem(AGAIN_KEY) ?? 0);
       if (Date.now() - last < AGAIN_AFTER_MS) return;
       sessionStorage.setItem(AGAIN_KEY, String(Date.now()));
-      void auth.signinRedirect(signinArgs(here()));
+      void auth.signinRedirect(signinArgs());
     });
     return () => setUnauthorizedHandler(() => {});
   }, [auth]);
@@ -192,7 +155,7 @@ function CognitoSession({
     if (!stale) return;
     sessionStorage.setItem(RETRIED_KEY, String(Date.now()));
     leaveCallback();
-    void auth.signinRedirect(signinArgs(here()));
+    void auth.signinRedirect(signinArgs());
   }, [stale, auth]);
   useEffect(() => {
     if (auth.isAuthenticated) sessionStorage.removeItem(RETRIED_KEY);
@@ -264,8 +227,8 @@ export function AuthBoundary({ config, children }: { config: RuntimeConfig; chil
   return (
     <AuthProvider
       {...oidcSettings(config)}
-      // Back where the sign-in began; the router, made after this, reads that address.
-      onSigninCallback={(user) => window.history.replaceState({}, '', returnTo(user?.state))}
+      // Ignore legacy returnTo state as well; the router starts at the project list.
+      onSigninCallback={() => window.history.replaceState({}, '', SIGN_IN_DESTINATION)}
     >
       <CognitoSession config={config}>{children}</CognitoSession>
     </AuthProvider>

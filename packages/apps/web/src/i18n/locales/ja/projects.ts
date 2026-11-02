@@ -6,6 +6,7 @@ export default {
   heading: 'ナレッジをつなぎ、答えを見つけましょう。',
   lede: 'データ・文書・API をひとつの文脈にまとめ、質問を根拠のある答えへとつなげます。',
   new: '新しいプロジェクト',
+  settings: 'プロジェクト設定',
   search: 'プロジェクトを検索',
   searchPlaceholder: '名前または説明で検索',
   clearSearch: '検索をクリア',

@@ -1,5 +1,5 @@
 import { ArrowUp, Square } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Question, QuestionModel } from '../../lib/questions';
 import { ModelPicker } from './ModelPicker';
@@ -15,6 +15,7 @@ export function QuestionComposer({
   answering,
   followUp,
   busyNotice,
+  status,
   text,
   onText,
   onSend,
@@ -36,6 +37,8 @@ export function QuestionComposer({
   followUp: boolean;
   /** Another conversation currently owns the user's agent slot. */
   busyNotice?: string;
+  /** Current request status and navigation, kept inside the input surface. */
+  status?: ReactNode;
   text: string;
   onText: (text: string) => void;
   onSend: (text: string) => void;
@@ -67,6 +70,7 @@ export function QuestionComposer({
         onSend(text);
       }}
     >
+      {status}
       <label className="visually-hidden" htmlFor="question">
         {t('page.question')}
       </label>

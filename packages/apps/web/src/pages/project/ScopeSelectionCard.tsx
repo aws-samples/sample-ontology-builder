@@ -50,7 +50,6 @@ export function ScopeSelectionCard({
   busy,
   failed = false,
   onReply,
-  onPreview,
 }: {
   question: Question;
   selection: ScopeSelection;
@@ -59,7 +58,6 @@ export function ScopeSelectionCard({
   busy: boolean;
   failed?: boolean;
   onReply: (reply: ClarifyReply) => void;
-  onPreview?: (reply: ClarifyReply | undefined) => void;
 }) {
   const { t } = useTranslation('project');
   const retained = useChoiceDrafts();
@@ -88,7 +86,9 @@ export function ScopeSelectionCard({
   const picked = selection.parts.filter((item) => selected.has(item.index));
   const reviewing = current === 'review';
   const answered = question.status === 'clarified' || sent;
-  const choiceLayout = useChoiceLayout(current, !answered);
+  const choiceLayout = useChoiceLayout(current, !answered, {
+    preferredHeight: 380,
+  });
   const locked = busy || !canReply || answered;
   const ready = picked.length > 0 && picked.length <= selection.max_selected;
   const allAllowed = selection.parts.length <= selection.max_selected;
@@ -99,16 +99,6 @@ export function ScopeSelectionCard({
   };
   const select = (next: Set<number>) => {
     setSelected(next);
-    onPreview?.(
-      next.size
-        ? {
-            scope_selection_id: selection.id,
-            selected_parts: selection.parts
-              .filter((item) => next.has(item.index))
-              .map((item) => item.index),
-          }
-        : undefined,
-    );
     if (offer) retained.write(offer, { ...retained.read(offer), selected: [...next] });
   };
   const choose = (include: boolean) => {
@@ -153,8 +143,11 @@ export function ScopeSelectionCard({
       </header>
       <p className="scope-selection-description">
         {allAllowed
-          ? t('scopeSelection.description')
-          : t('scopeSelection.limited', { max: selection.max_selected })}
+          ? t('scopeSelection.description', { count: selection.parts.length })
+          : t('scopeSelection.limited', {
+              count: selection.parts.length,
+              max: selection.max_selected,
+            })}
       </p>
       <fieldset className="scope-selection-controls" disabled={locked}>
         <legend className="visually-hidden">{t('scopeSelection.title')}</legend>
@@ -197,17 +190,17 @@ export function ScopeSelectionCard({
               <ul className="scope-selection-summary">
                 {selection.parts.map((item, index) => (
                   <li key={item.index} data-included={selected.has(item.index) || undefined}>
-                    <span aria-hidden="true">
-                      {selected.has(item.index) ? <Check size={15} /> : <Minus size={15} />}
-                    </span>
                     <button type="button" onClick={() => move(`part-${item.index}`)}>
-                      <small>
-                        {t('scopeSelection.questionTab', { number: index + 1 })} ·{' '}
-                        {selected.has(item.index)
-                          ? t('scopeSelection.included')
-                          : t('scopeSelection.skipped')}
-                      </small>
-                      <span>{questionLabels(item.question, snapshot)}</span>
+                      <span>
+                        {index + 1}. {questionLabels(item.question, snapshot)}{' '}
+                        <small>
+                          (
+                          {selected.has(item.index)
+                            ? t('scopeSelection.included')
+                            : t('scopeSelection.skipped')}
+                          )
+                        </small>
+                      </span>
                     </button>
                   </li>
                 ))}

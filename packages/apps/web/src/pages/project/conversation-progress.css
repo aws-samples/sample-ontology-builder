@@ -112,3 +112,32 @@
 .conversation-progress-copy .conversation-progress-results-note {
   flex-basis: 100%;
 }
+
+/* Request status is part of the composer, above the editable text. */
+.question-composer > .conversation-progress {
+  margin: 0;
+  padding: 10px 16px;
+  border: 0;
+  border-bottom: 1px solid rgb(var(--teal-rgb) / 18%);
+  border-radius: 21px 21px 0 0;
+  background: rgb(var(--teal-rgb) / 4%);
+  flex-wrap: nowrap;
+}
+.question-composer > .conversation-progress .conversation-progress-copy > div {
+  gap: 2px 10px;
+}
+.question-composer > .conversation-progress .conversation-progress-actions {
+  margin-left: 0;
+}
+.question-composer > .conversation-progress .conversation-progress-actions button {
+  min-height: 30px;
+}
+.question-composer:has(> .conversation-progress) .composer-input {
+  padding-top: 12px;
+}
+@media (max-width: 600px) {
+  .question-composer > .conversation-progress {
+    gap: 8px;
+    padding: 9px 12px;
+  }
+}

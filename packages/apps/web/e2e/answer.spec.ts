@@ -681,3 +681,48 @@ test('one row of figures opens on the desk as figures, each named, with nothing 
   await expect(desk.getByLabel('값으로 찾기')).toHaveCount(0);
   await expect(desk.getByRole('button', { name: 'CSV 받기 (Excel)' })).toBeVisible();
 });
+
+test('a single device record stays compact with exact identifiers and timestamps', async ({
+  page,
+}, info) => {
+  const columns = [
+    '기기 ID',
+    '기기 이름 ID',
+    '고객사 ID',
+    '모델명',
+    '기기명',
+    '등록 서비스 수',
+    '상태',
+    '생성 일시',
+    '수정 일시',
+  ];
+  const values = [
+    '00000001-1111-4222-8333-000000000001',
+    '00000002-1111-4222-8333-000000000002',
+    'customer-0007',
+    'M-100',
+    'Example Device',
+    '1',
+    'Active',
+    '2025-09-25T13:26:18.643Z',
+    '2026-03-12T16:27:21.558Z',
+  ];
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await projectWith(page, answered({ spec: null, columns, rows: [values] }));
+  await page.getByRole('button', { name: '자세히 보기' }).click();
+  const desk = page.getByRole('complementary', { name: '결과' });
+  const record = desk.locator('.desk-record');
+  await expect(record.getByRole('term')).toHaveText(columns);
+  await expect(record.getByRole('definition')).toHaveText(values);
+  await expect(desk.locator('.desk-figures')).toHaveCount(0);
+  expect((await record.boundingBox())!.height).toBeLessThan(430);
+  await expect(desk.getByRole('button', { name: 'CSV 받기 (Excel)' })).toBeInViewport({ ratio: 1 });
+  await desk.screenshot({ path: info.outputPath('record-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 760 });
+  await expect(record.getByRole('definition')).toHaveText(values);
+  expect(await record.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(
+    1,
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await desk.screenshot({ path: info.outputPath('record-mobile.png') });
+});

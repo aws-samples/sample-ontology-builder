@@ -110,7 +110,7 @@ function Single({
   show = true,
   project = 'project',
   q = question(),
-  discard = vi.fn(),
+  discard,
 }: {
   show?: boolean;
   project?: string;
@@ -169,13 +169,13 @@ test('clearing every scope item survives navigation instead of selecting all aga
   };
   const { rerender } = render(<Single q={q} />);
   await userEvent.click(screen.getByRole('radio', { name: /제외/ }));
-  await userEvent.click(screen.getByRole('tab', { name: '질문 2' }));
+  await userEvent.click(screen.getByRole('tab', { name: '대상 2' }));
   await userEvent.click(screen.getByRole('radio', { name: /제외/ }));
   rerender(<Single q={q} show={false} />);
   rerender(<Single q={q} />);
   expect(screen.getByText('0 / 2개 선택')).toBeVisible();
   await userEvent.click(screen.getByRole('tab', { name: '검토' }));
-  expect(screen.getByRole('button', { name: '선택한 항목 조회' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '선택한 대상 조회' })).toBeDisabled();
 });
 
 test('each grouped answer restores from its own offer after the group remounts', async () => {

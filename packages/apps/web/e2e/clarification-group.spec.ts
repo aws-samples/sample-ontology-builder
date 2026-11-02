@@ -255,7 +255,25 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
   const group = currentChoices.getByRole('region', { name: '확인할 사항' });
   const selections = page.locator('.request-selection-summary');
   const selectedEntry = (id: string) => selections.locator(`[data-selection-id="${id}"]`);
+  const expectPriorSelectionsOnly = async () => {
+    await expect(selections).toHaveCount(1);
+    await expect(selectedEntry(original.id).getByRole('listitem')).toHaveText(subjects);
+    for (const child of children) await expect(selectedEntry(child.id)).toHaveCount(0);
+    await expect(selections.locator('[data-draft]')).toHaveCount(0);
+  };
   const expectSubmittedSelections = async () => {
+    await expect(selections).toHaveCount(1);
+    await expect(selections.locator('.request-selection-entry')).toHaveCount(children.length + 1);
+    const overview = selections.locator('.request-selection-targets');
+    await expect(overview.locator('.request-selection-target')).toHaveCount(subjects.length);
+    for (const [index, subject] of subjects.entries()) {
+      await expect(overview.locator(`[data-target-number="${index + 1}"]`)).toContainText(subject);
+      expect((await overview.innerText()).split(subject)).toHaveLength(2);
+    }
+    const selectionHistory = selections.locator('.request-selection-history');
+    await expect(selectionHistory).toHaveJSProperty('open', false);
+    await expect(selectedEntry(original.id)).not.toBeVisible();
+    await selectionHistory.locator(':scope > summary').click();
     await expect(selectedEntry(original.id).getByRole('listitem')).toHaveText(subjects);
     await expect(
       selectedEntry(children[0].id).getByText('신규 구매 요청 건수', { exact: true }),
@@ -270,9 +288,13 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
     await expect(
       selectedEntry(children[3].id).getByText('업무용 장비', { exact: true }),
     ).toBeVisible();
-    for (const id of [original.id, ...children.map((child) => child.id)])
+    for (const id of [original.id, ...children.map((child) => child.id)]) {
+      await expect(selectedEntry(id)).toHaveCount(1);
       await expect(selectedEntry(id)).toBeVisible();
+    }
     await expect(selections.locator('input, textarea, button')).toHaveCount(0);
+    await selectionHistory.locator(':scope > summary').click();
+    await expect(selectionHistory).toHaveJSProperty('open', false);
   };
   const wheelCurrentForm = async (
     viewport: { width: number; height: number },
@@ -341,30 +363,56 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
   await expect(page.getByText('조회 요청 중…', { exact: true })).toHaveCount(0);
   await expect(group.getByText('선택 완료 1 / 4', { exact: true })).toBeVisible();
   await expect(group.getByRole('checkbox')).toHaveCount(2);
+  await expectPriorSelectionsOnly();
   await group.getByRole('checkbox', { name: '완료된 구매 요청 건수' }).uncheck();
   await wheelCurrentForm({ width: 390, height: 640 }, subjects[1]);
   expect(posted).toHaveLength(0);
   expect(runtime).toHaveLength(0);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await group.getByRole('tab', { name: subjects[1], exact: true }).click();
-  await group.getByRole('radio', { name: /^일반 비품/ }).check();
+  const radio = group.getByRole('radio', { name: /^일반 비품/ });
+  await radio.scrollIntoViewIfNeeded();
+  const beforeChoice = {
+    card: (await group.boundingBox())!,
+    footer: (await group.locator('.scope-selection-footer').boundingBox())!,
+    submitted: await selections.innerHTML(),
+  };
+  await radio.check();
   await expect(group.getByRole('radio', { name: /^일반 비품/ })).toBeChecked();
-  await expect(selectedEntry(children[1].id).getByText('일반 비품', { exact: true })).toBeVisible();
-  await expect(selectedEntry(children[1].id).getByText('제출 전', { exact: true })).toBeVisible();
+  await expectPriorSelectionsOnly();
+  expect(await selections.innerHTML()).toBe(beforeChoice.submitted);
+  expect(Math.abs((await group.boundingBox())!.y - beforeChoice.card.y)).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(
+      (await group.locator('.scope-selection-footer').boundingBox())!.y - beforeChoice.footer.y,
+    ),
+  ).toBeLessThanOrEqual(1);
   expect(posted).toHaveLength(0);
   await page.screenshot({ path: info.outputPath('clarification-group-desktop.png') });
   await group.getByRole('tab', { name: subjects[1], exact: true }).focus();
   await page.keyboard.press('ArrowRight');
   await expect(group.getByRole('tab', { name: subjects[2], exact: true })).toBeFocused();
   await group.getByRole('radio', { name: '직접 입력', exact: true }).check();
+  const beforeTyping = {
+    card: (await group.boundingBox())!,
+    footer: (await group.locator('.scope-selection-footer').boundingBox())!,
+    submitted: await selections.innerHTML(),
+  };
   await group.getByRole('textbox').fill('승인 담당자만 포함합니다.');
+  await expectPriorSelectionsOnly();
+  expect(await selections.innerHTML()).toBe(beforeTyping.submitted);
+  expect(Math.abs((await group.boundingBox())!.y - beforeTyping.card.y)).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(
+      (await group.locator('.scope-selection-footer').boundingBox())!.y - beforeTyping.footer.y,
+    ),
+  ).toBeLessThanOrEqual(1);
   await page.keyboard.press('Enter');
   expect(posted).toHaveLength(0);
   expect(runtime).toHaveLength(0);
   await group.getByRole('tab', { name: subjects[3], exact: true }).click();
   await group.getByRole('radio', { name: /^업무용 장비/ }).check();
-  await expectSubmittedSelections();
-  await expect(selections.locator('[data-draft]')).toHaveCount(4);
+  await expectPriorSelectionsOnly();
   expect(posted).toHaveLength(0);
   await group.getByRole('tab', { name: '검토', exact: true }).click();
   await expect(

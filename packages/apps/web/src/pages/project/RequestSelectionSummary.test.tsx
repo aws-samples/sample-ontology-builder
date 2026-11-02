@@ -74,9 +74,23 @@ const draw = (questions = initial, requestIds: readonly string[] = ids) => (
   <RequestSelectionSummary questions={questions} requestIds={requestIds} />
 );
 
+function savedEntries(container: HTMLElement) {
+  const entries = container.querySelector<HTMLElement>('.request-selection-entries');
+  expect(entries).not.toBeNull();
+  return within(entries!);
+}
+
+function selectedTarget(container: HTMLElement, number: number) {
+  const target = container.querySelector<HTMLElement>(
+    `.request-selection-targets > .request-selection-target[data-target-number="${number}"]`,
+  );
+  expect(target).not.toBeNull();
+  return target!;
+}
+
 test('saved selected questions stay in source order while work changes and after remount', () => {
   const { container, rerender, unmount } = render(draw());
-  expect(screen.getByText('선택한 질문 2개')).toBeVisible();
+  expect(screen.getByText('선택한 조회 대상 2개')).toBeVisible();
   expect(container.querySelector('details')).toHaveAttribute('open');
   expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
     scope.parts[0].question,
@@ -97,13 +111,13 @@ test('saved selected questions stay in source order while work changes and after
 test('a manually folded summary stays folded across data polling', async () => {
   const user = userEvent.setup();
   const { container, rerender } = render(draw());
-  await user.click(screen.getByText('선택한 질문 2개'));
+  await user.click(screen.getByText('선택한 조회 대상 2개'));
   expect(container.querySelector('details')).not.toHaveAttribute('open');
   rerender(draw([original(), receipt('reply', { status: 'answered' })]));
   expect(container.querySelector('details')).not.toHaveAttribute('open');
 });
 
-test('each nested selection remains visible once despite duplicate wrapper and worker receipts', () => {
+test('each nested selection remains recorded once despite duplicate wrapper and worker receipts', () => {
   const nestedScope: ScopeSelection = {
     id: 'nested-scope',
     max_selected: 2,
@@ -128,18 +142,19 @@ test('each nested selection remains visible once despite duplicate wrapper and w
     },
   });
   const questions = [child, nested, receipt('worker'), receipt(), original()];
-  render(
+  const { container } = render(
     draw(
       questions,
       questions.map((item) => item.id),
     ),
   );
-  expect(screen.getAllByRole('list')).toHaveLength(2);
-  expect(screen.getAllByRole('listitem')).toHaveLength(4);
-  expect(screen.getByText('A 서비스 EU 단말')).toBeVisible();
-  expect(screen.getByText('A 서비스 US 단말')).toBeVisible();
-  expect(screen.getByText(scope.parts[0].question)).toBeVisible();
-  expect(screen.getByText(scope.parts[2].question)).toBeVisible();
+  const saved = savedEntries(container);
+  expect(saved.getAllByRole('list', { hidden: true })).toHaveLength(2);
+  expect(saved.getAllByRole('listitem', { hidden: true })).toHaveLength(4);
+  expect(saved.getByText('A 서비스 EU 단말')).toBeInTheDocument();
+  expect(saved.getByText('A 서비스 US 단말')).toBeInTheDocument();
+  expect(saved.getByText(scope.parts[0].question)).toBeInTheDocument();
+  expect(saved.getByText(scope.parts[2].question)).toBeInTheDocument();
 });
 
 test('later submitted scopes remain visible even without ancestry metadata', () => {
@@ -163,14 +178,20 @@ test('later submitted scopes remain visible even without ancestry metadata', () 
     },
   });
   const questions = [laterReply, later, ...initial];
-  render(
+  const { container } = render(
     draw(
       questions,
       questions.map((item) => item.id),
     ),
   );
-  expect(screen.getByText(scope.parts[0].question)).toBeVisible();
-  expect(screen.getByText('나중에 고른 세부 조회')).toBeVisible();
+  expect(within(selectedTarget(container, 1)).getByText(scope.parts[0].question)).toBeVisible();
+  const saved = savedEntries(container);
+  expect(saved.getByText('나중에 고른 세부 조회')).toBeInTheDocument();
+  expect(
+    within(container.querySelector<HTMLElement>('.request-selection-unassigned')!).getByText(
+      '나중에 고른 세부 조회',
+    ),
+  ).toBeVisible();
 });
 
 test.each([
@@ -319,17 +340,21 @@ test('second-stage options and later free text persist with the first selection 
   const props = { questions, requestIds: questions.map((item) => item.id) };
   const { container, rerender, unmount } = render(<RequestSelectionSummary {...props} />);
   const panel = container.querySelector('details');
-  expect(screen.getByText('선택한 내용')).toBeVisible();
-  expect(screen.getByText(scope.parts[0].question)).toBeVisible();
-  expect(screen.getByText('우리 회사 기준')).toBeVisible();
-  expect(screen.getByText('승인된 단말만 활성 상태 기준')).toBeVisible();
+  expect(container.querySelector('.request-selection-summary > summary')).toHaveTextContent(
+    '선택한 조회 대상 2개',
+  );
+  expect(within(selectedTarget(container, 1)).getByText(scope.parts[0].question)).toBeVisible();
+  expect(savedEntries(container).getByText('우리 회사 기준')).toBeInTheDocument();
+  expect(savedEntries(container).getByText('승인된 단말만 활성 상태 기준')).toBeInTheDocument();
   expect(container.querySelectorAll('.request-selection-entry')).toHaveLength(3);
   rerender(<RequestSelectionSummary {...props} questions={[...questions]} />);
   expect(container.querySelector('details')).toBe(panel);
   unmount();
-  render(<RequestSelectionSummary {...props} />);
-  expect(screen.getByText('우리 회사 기준')).toBeVisible();
-  expect(screen.getByText('승인된 단말만 활성 상태 기준')).toBeVisible();
+  const remounted = render(<RequestSelectionSummary {...props} />);
+  expect(savedEntries(remounted.container).getByText('우리 회사 기준')).toBeInTheDocument();
+  expect(
+    savedEntries(remounted.container).getByText('승인된 단말만 활성 상태 기준'),
+  ).toBeInTheDocument();
 });
 
 test('submitted choices stay visible before acknowledgement and merge with their saved receipt', () => {
@@ -345,13 +370,18 @@ test('submitted choices stay visible before acknowledgement and merge with their
     },
   ];
   const { container, rerender } = render(
+    <RequestSelectionSummary questions={questions} requestIds={questions.map((q) => q.id)} />,
+  );
+  expect(screen.queryByText('전체 고객사 기준')).not.toBeInTheDocument();
+  expect(container.querySelectorAll('.request-selection-entry')).toHaveLength(1);
+  rerender(
     <RequestSelectionSummary
       questions={questions}
       requestIds={questions.map((q) => q.id)}
       submitted={submitted}
     />,
   );
-  expect(screen.getByText('전체 고객사 기준')).toBeVisible();
+  expect(savedEntries(container).getByText('전체 고객사 기준')).toBeInTheDocument();
   expect(container.querySelectorAll('.request-selection-entry')).toHaveLength(2);
   const saved = question('company-reply', {
     term_answer: { question_id: company.id, option: 1, text: null },
@@ -363,7 +393,7 @@ test('submitted choices stay visible before acknowledgement and merge with their
       submitted={submitted}
     />,
   );
-  expect(screen.getAllByText('전체 고객사 기준')).toHaveLength(1);
+  expect(savedEntries(container).getAllByText('전체 고객사 기준')).toHaveLength(1);
   expect(container.querySelectorAll('.request-selection-entry')).toHaveLength(2);
 });
 
@@ -479,45 +509,96 @@ test.each(['withheld', 'cancelled'] as const)(
   },
 );
 
-test('current choices are shown before review, clearly separate from submitted values', () => {
-  const company = { ...answerSource(), status: 'needs_clarification' as const };
-  const questions = [...initial, company];
-  const requestIds = questions.map((item) => item.id);
-  const draft = {
-    questionId: company.id,
-    conversationId: company.conversation_id,
-    signature: clarificationOffer(company)!.signature,
-    reply: { option: 0 },
+test('unsubmitted confirmations leave the previously submitted history unchanged', () => {
+  const company = {
+    ...answerSource(),
+    status: 'needs_clarification' as const,
+    question: scope.parts[2].question,
   };
-  const { container, rerender } = render(
-    <RequestSelectionSummary questions={questions} requestIds={requestIds} drafts={[draft]} />,
-  );
-  expect(screen.getByText('우리 회사 기준')).toBeVisible();
-  expect(screen.getByText('제출 전')).toBeVisible();
-  const entry = container.querySelector('[data-selection-id="company"]');
-  expect(entry).toHaveAttribute('data-draft');
+  const { container, rerender } = render(draw());
+  const panel = container.querySelector('details');
+  const previousHistory = container.innerHTML;
+  const questions = [...initial, company];
   rerender(
-    <RequestSelectionSummary
-      questions={questions}
-      requestIds={requestIds}
-      drafts={[{ ...draft, reply: { option: 1 } }]}
-    />,
+    draw(
+      questions,
+      questions.map((item) => item.id),
+    ),
   );
-  expect(screen.queryByText('우리 회사 기준')).toBeNull();
-  expect(screen.getByText('전체 고객사 기준')).toBeVisible();
+  expect(container.querySelector('details')).toBe(panel);
+  expect(container.innerHTML).toBe(previousHistory);
+  expect(screen.queryByText('우리 회사 기준')).not.toBeInTheDocument();
+  expect(screen.queryByText('전체 고객사 기준')).not.toBeInTheDocument();
+  expect(screen.queryByText('현재 선택한 내용')).not.toBeInTheDocument();
+  expect(screen.queryByText('제출 전')).not.toBeInTheDocument();
+  expect(container.querySelector('[data-selection-id="company"]')).toBeNull();
+
+  // Polling an unanswered confirmation must not turn its offered choices into history.
   rerender(
-    <RequestSelectionSummary
-      questions={questions}
-      requestIds={requestIds}
-      submitted={[{ ...draft, reply: { option: 1 }, submittedAt: '2026-11-01T00:03:00Z' }]}
-    />,
+    draw(
+      [...questions],
+      questions.map((item) => item.id),
+    ),
   );
-  expect(screen.getByText('전체 고객사 기준')).toBeVisible();
-  expect(screen.queryByText('제출 전')).toBeNull();
-  expect(container.querySelector('[data-selection-id="company"]')).toBe(entry);
+  expect(container.innerHTML).toBe(previousHistory);
 });
 
-test('later choices refer to the first selected question without repeating its full text', () => {
+test('submitted free text appears once with its target reference before and after acknowledgement', () => {
+  const company = {
+    ...answerSource(),
+    status: 'needs_clarification' as const,
+    question: scope.parts[2].question,
+  };
+  const questions = [...initial, company];
+  const props = { questions, requestIds: questions.map((item) => item.id) };
+  const longChoice =
+    '전체 고객사를 대상으로 조회하되 승인된 단말만 포함합니다.\n' +
+    'EU와 US 리전의 업로드 이력을 함께 확인합니다.\n' +
+    '상태를 확인할 수 없는 기록은 별도로 표시해 주세요.';
+  const submitted: SubmittedSelection[] = [
+    {
+      questionId: company.id,
+      conversationId: company.conversation_id,
+      signature: clarificationOffer(company)!.signature,
+      reply: { text: longChoice },
+      submittedAt: '2026-11-01T00:03:00Z',
+    },
+  ];
+  const { container, rerender } = render(<RequestSelectionSummary {...props} />);
+  expect(container.querySelector('[data-selection-id="company"]')).toBeNull();
+  expect(container.querySelector('.request-selection-value')).toBeNull();
+
+  rerender(<RequestSelectionSummary {...props} submitted={submitted} />);
+  expect(container.querySelectorAll('.request-selection-entry')).toHaveLength(2);
+  expect(savedEntries(container).getAllByText(longChoice.replace(/\s+/g, ' '))).toHaveLength(1);
+  expect(savedEntries(container).getByText(longChoice.replace(/\s+/g, ' '))).toBeInTheDocument();
+  expect(
+    container.querySelector('[data-selection-id="company"] .request-selection-subject'),
+  ).toHaveTextContent(company.question);
+  expect(savedEntries(container).getAllByText(scope.parts[2].question)).toHaveLength(2);
+  expect(screen.queryByText('제출 전')).not.toBeInTheDocument();
+
+  const saved = question('company-reply', {
+    asked_at: '2026-11-01T00:03:01Z',
+    term_answer: { question_id: company.id, option: null, text: longChoice },
+  });
+  const acknowledged = [...initial, { ...company, status: 'clarified' as const }, saved];
+  rerender(
+    <RequestSelectionSummary
+      questions={acknowledged}
+      requestIds={acknowledged.map((item) => item.id)}
+      submitted={submitted}
+    />,
+  );
+  expect(container.querySelectorAll('.request-selection-entry')).toHaveLength(2);
+  expect(savedEntries(container).getAllByText(longChoice.replace(/\s+/g, ' '))).toHaveLength(1);
+  expect(savedEntries(container).getByText(longChoice.replace(/\s+/g, ' '))).toBeInTheDocument();
+  expect(
+    container.querySelector('[data-selection-id="company"] .request-selection-subject'),
+  ).toHaveTextContent(company.question);
+});
+
+test('later choices name their own subject while staying grouped under the selected target', () => {
   const company = {
     ...answerSource('company'),
     question: scope.parts[2].question,
@@ -544,16 +625,17 @@ test('later choices refer to the first selected question without repeating its f
       questions.map((item) => item.id),
     ),
   );
-  expect(screen.getByText('선택한 질문 2개')).toBeVisible();
-  expect(screen.getAllByText(scope.parts[2].question)).toHaveLength(1);
+  expect(savedEntries(container).getByText('선택한 조회 대상 2개')).toBeInTheDocument();
+  expect(savedEntries(container).getAllByText(scope.parts[2].question)).toHaveLength(2);
   expect(
     container.querySelector('[data-selection-id="company"] .request-selection-subject'),
-  ).toHaveTextContent('질문 2');
+  ).toHaveTextContent(company.question);
   expect(
     container.querySelector('[data-selection-id="status"] .request-selection-subject'),
-  ).toHaveTextContent('질문 2');
-  expect(screen.getByText('우리 회사 기준')).toBeVisible();
-  expect(screen.getByText('승인 상태만 포함')).toBeVisible();
+  ).toHaveTextContent(status.question);
+  const target = within(selectedTarget(container, 2));
+  expect(target.getByText('우리 회사 기준')).toBeVisible();
+  expect(target.getByText('승인 상태만 포함')).toBeVisible();
 });
 
 test('an ambiguous branch keeps its full subject instead of guessing the selected question', () => {
@@ -582,7 +664,10 @@ test('an ambiguous branch keeps its full subject instead of guessing the selecte
   expect(
     container.querySelector('[data-selection-id="ambiguous"] .request-selection-subject'),
   ).toHaveTextContent(source.question);
-  expect(screen.getByText('전체 고객사 기준')).toBeVisible();
+  expect(savedEntries(container).getByText('전체 고객사 기준')).toBeInTheDocument();
+  const unassigned = within(container.querySelector<HTMLElement>('.request-selection-unassigned')!);
+  expect(unassigned.getByText(source.question)).toBeVisible();
+  expect(unassigned.getByText('전체 고객사 기준')).toBeVisible();
 });
 
 test('memoized selection responds to changed request membership and newly withheld source', () => {
@@ -642,4 +727,229 @@ test('memoized selection replaces labels when the readable catalog changes', () 
   );
   expect(screen.getByText('New source label records')).toBeVisible();
   expect(screen.queryByText('Old source label records')).toBeNull();
+});
+
+function regionalSelections({
+  usOption = 1,
+  usClarification,
+}: {
+  usOption?: number;
+  usClarification?: NonNullable<Answer['clarification']>;
+} = {}) {
+  const rootReply = receipt('reply', {
+    term_answer: { ...receipt().term_answer!, selected_parts: [2, 7, 9] },
+  });
+  const ledger = { ...answerSource('ledger'), question: scope.parts[0].question };
+  const ledgerReply = question('ledger-reply', {
+    asked_at: '2026-11-01T00:03:00Z',
+    term_answer: { question_id: ledger.id, option: 1, text: null },
+  });
+  const regions: ScopeSelection = {
+    id: 'service-regions',
+    max_selected: 2,
+    parts: [
+      { index: 0, question: 'B 서비스 단말 (EU)' },
+      { index: 1, question: 'B 서비스 단말 (US)' },
+    ],
+  };
+  const service = original('service', {
+    parent_id: rootReply.id,
+    asked_at: '2026-11-01T00:02:00Z',
+    question: scope.parts[1].question,
+    answer: { ...original().answer!, scope_selection: regions },
+  });
+  const regionsReply = receipt('regions-reply', {
+    asked_at: '2026-11-01T00:03:00Z',
+    term_answer: {
+      question_id: service.id,
+      option: null,
+      text: null,
+      scope_selection_id: regions.id,
+      selected_parts: [0, 1],
+    },
+  });
+  const eu = {
+    ...answerSource('eu-company'),
+    question: regions.parts[0].question,
+    parent_id: regionsReply.id,
+    asked_at: '2026-11-01T00:04:00Z',
+  };
+  const us = {
+    ...answerSource('us-company'),
+    question: regions.parts[1].question,
+    parent_id: regionsReply.id,
+    asked_at: '2026-11-01T00:04:00Z',
+    ...(usClarification
+      ? { answer: { ...answerSource().answer!, clarification: usClarification } }
+      : {}),
+  };
+  const euReply = question('eu-reply', {
+    asked_at: '2026-11-01T00:05:00Z',
+    term_answer: { question_id: eu.id, option: 1, text: null },
+  });
+  const usReply = question('us-reply', {
+    asked_at: '2026-11-01T00:05:00Z',
+    term_answer: { question_id: us.id, option: usOption, text: null },
+  });
+  return {
+    questions: [
+      original(),
+      rootReply,
+      ledger,
+      ledgerReply,
+      service,
+      regionsReply,
+      eu,
+      euReply,
+      us,
+      usReply,
+    ],
+    regions,
+  };
+}
+
+test('submitted stages show three stable target summaries with complete history folded', async () => {
+  const user = userEvent.setup();
+  const { questions, regions } = regionalSelections();
+  const { container } = render(
+    draw(
+      questions,
+      questions.map((entry) => entry.id),
+    ),
+  );
+  expect(
+    container.querySelectorAll('.request-selection-targets > .request-selection-target'),
+  ).toHaveLength(3);
+  scope.parts.forEach((part, index) => {
+    expect(within(selectedTarget(container, index + 1)).getAllByText(part.question)).toHaveLength(
+      1,
+    );
+    expect(within(selectedTarget(container, index + 1)).getByText(part.question)).toBeVisible();
+  });
+  const history = container.querySelector<HTMLDetailsElement>('.request-selection-history');
+  expect(history).not.toHaveAttribute('open');
+  expect(history).toHaveTextContent('선택 이력');
+  savedEntries(container)
+    .getAllByText(regions.parts[0].question)
+    .forEach((element) => {
+      expect(element).not.toBeVisible();
+    });
+  const target = selectedTarget(container, 2);
+  const values = target.querySelector<HTMLElement>('.request-selection-values')!;
+  expect(within(values).getAllByRole('listitem')).toHaveLength(1);
+  expect(within(values).getByText('전체 고객사 기준')).toBeVisible();
+  const selectedScopes = target.querySelector<HTMLDetailsElement>('.request-selection-scopes');
+  expect(selectedScopes).not.toBeNull();
+  expect(selectedScopes).not.toHaveAttribute('open');
+  expect(selectedScopes!.querySelector('summary')).toHaveTextContent('2');
+  await user.click(within(selectedScopes!).getByText(/2/));
+  expect(within(selectedScopes!).getByText(regions.parts[0].question)).toBeVisible();
+  expect(within(selectedScopes!).getByText(regions.parts[1].question)).toBeVisible();
+  await user.click(within(history!).getByText('선택 이력'));
+  expect(history).toHaveAttribute('open');
+  expect(savedEntries(container).getAllByText('전체 고객사 기준')).toHaveLength(3);
+  savedEntries(container)
+    .getAllByText(regions.parts[0].question)
+    .forEach((element) => {
+      expect(element).toBeVisible();
+    });
+});
+
+test('different regional choices stay separate and retain their branch context', () => {
+  const { questions, regions } = regionalSelections({ usOption: 0 });
+  const { container } = render(
+    draw(
+      questions,
+      questions.map((entry) => entry.id),
+    ),
+  );
+  const values = selectedTarget(container, 2).querySelector<HTMLElement>(
+    '.request-selection-values',
+  )!;
+  const conditions = [...values.querySelectorAll(':scope > li')];
+  expect(conditions).toHaveLength(2);
+  const allCompanies = conditions.find((entry) => entry.textContent?.includes('전체 고객사 기준'))!;
+  const ownCompany = conditions.find((entry) => entry.textContent?.includes('우리 회사 기준'))!;
+  expect(allCompanies).toHaveTextContent(regions.parts[0].question);
+  expect(ownCompany).toHaveTextContent(regions.parts[1].question);
+});
+
+test('identical visible labels from different clarification offers are not merged', () => {
+  const clarification = answerSource().answer!.clarification!;
+  const { questions, regions } = regionalSelections({
+    usClarification: {
+      ...clarification,
+      term: '기기 소유 범위',
+      question: '소유할 회사를 골라 주세요.',
+    },
+  });
+  const { container } = render(
+    draw(
+      questions,
+      questions.map((entry) => entry.id),
+    ),
+  );
+  const values = selectedTarget(container, 2).querySelector<HTMLElement>(
+    '.request-selection-values',
+  )!;
+  expect(values.querySelectorAll(':scope > li')).toHaveLength(2);
+  expect(within(values).getAllByText('전체 고객사 기준')).toHaveLength(2);
+  expect(values).toHaveTextContent(regions.parts[0].question);
+  expect(values).toHaveTextContent(regions.parts[1].question);
+});
+
+test('identically named options in one offer retain their distinct submitted indexes', () => {
+  const clarification = answerSource().answer!.clarification!;
+  const sameLabelOffer = {
+    ...clarification,
+    options: clarification.options.map((option) => ({ ...option, label: '전체 고객사 기준' })),
+  };
+  const { questions } = regionalSelections({ usOption: 0, usClarification: sameLabelOffer });
+  const eu = questions.find((entry) => entry.id === 'eu-company')!;
+  eu.answer = { ...eu.answer!, clarification: sameLabelOffer };
+  const { container } = render(
+    draw(
+      questions,
+      questions.map((entry) => entry.id),
+    ),
+  );
+  const values = selectedTarget(container, 2).querySelector<HTMLElement>(
+    '.request-selection-values',
+  )!;
+  expect(values.querySelectorAll(':scope > li')).toHaveLength(2);
+  expect(within(values).getAllByText('전체 고객사 기준')).toHaveLength(2);
+});
+
+test('expanded selection history names each regional target and preserves its full question', async () => {
+  const user = userEvent.setup();
+  const { questions, regions } = regionalSelections();
+  const snapshot = {
+    tables: regions.parts.map((part, index) => ({
+      id: `table_${String(index + 1).repeat(32)}`,
+      name: `service_devices_${index}`,
+      label: part.question,
+      columns: [],
+    })),
+  } as unknown as KnowledgeSnapshot;
+  const { container } = render(
+    <RequestSelectionSummary
+      questions={questions}
+      requestIds={questions.map((entry) => entry.id)}
+      snapshot={snapshot}
+    />,
+  );
+  const history = container.querySelector<HTMLDetailsElement>('.request-selection-history')!;
+  await user.click(within(history).getByText('선택 이력'));
+  for (const [id, text] of [
+    ['eu-company', regions.parts[0].question],
+    ['us-company', regions.parts[1].question],
+  ]) {
+    const subject = history.querySelector<HTMLElement>(
+      `[data-selection-id="${id}"] .request-selection-subject`,
+    )!;
+    expect(subject).toBeVisible();
+    expect(subject).toHaveTextContent(text);
+    expect(subject).toHaveAttribute('title', text);
+  }
+  expect(within(history).queryByText(/^대상 \d+$/)).not.toBeInTheDocument();
 });

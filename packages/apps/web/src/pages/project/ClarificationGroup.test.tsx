@@ -59,8 +59,9 @@ async function chooseBoth(user: ReturnType<typeof userEvent.setup>) {
 test('independent choices submit exact snapshots once, only after final review', async () => {
   const { user, props } = setup();
   expect(screen.getByText('선택 완료 0 / 2')).toBeInTheDocument();
-  expect(screen.getByText('답변 선택을 기다리고 있습니다.')).toBeInTheDocument();
-  expect(screen.getByText(/선택만으로는 전송되지 않습니다/)).toBeInTheDocument();
+  expect(
+    screen.getByText('조회 조건을 고른 뒤 검토·제출하면 조회를 이어갑니다.'),
+  ).toBeInTheDocument();
   expect(screen.getAllByRole('radio').some((input) => (input as HTMLInputElement).checked)).toBe(
     false,
   );
@@ -427,16 +428,20 @@ test('groups containing only scope questions name the current task before becomi
   );
   const { user, props } = setup(scopes);
   expect(screen.getByText('선택 2 / 2 · 제출 전')).toBeVisible();
-  expect(screen.getByText('아래 항목의 조회 범위는 아직 제출하지 않았습니다.')).toBeVisible();
   expect(screen.queryByText('선택 완료 2 / 2')).toBeNull();
   expect(props.onReply).not.toHaveBeenCalled();
   expect(props.onReplyBatch).not.toHaveBeenCalled();
-  expect(screen.getByRole('region', { name: '조회할 항목 선택' })).toBeVisible();
-  expect(screen.getByRole('heading', { name: '조회할 항목 선택' })).toBeVisible();
+  expect(screen.getByRole('region', { name: '조회할 대상을 확인해 주세요' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: '조회할 대상을 확인해 주세요' })).toBeVisible();
+  expect(
+    screen.getByText(
+      '요청하신 내용을 여러 대상으로 나누어 조회하려고 합니다. 각 항목에서 포함할 대상을 확인해 주세요.',
+    ),
+  ).toBeVisible();
   expect(screen.queryByRole('region', { name: '확인할 사항' })).toBeNull();
   await user.click(screen.getByRole('tab', { name: '검토' }));
   expect(props.onReplyBatch).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: '선택한 항목 조회' }));
+  await user.click(screen.getByRole('button', { name: '선택한 대상 조회' }));
   expect(props.onReplyBatch).toHaveBeenCalledOnce();
   expect(screen.getByRole('region', { name: '답변 제출됨' })).toBeVisible();
   expect(screen.getByRole('heading', { name: '답변 제출됨' })).toBeVisible();
@@ -447,21 +452,18 @@ test('an explicit shared-choice action fills only untouched identical offers and
     ...north,
     answer: { ...north.answer!, clarification: south.answer!.clarification },
   };
-  const onPreview = vi.fn();
   const props = {
     questions: [south, same],
     canReply: true,
     busy: false,
     onReply: vi.fn(),
     onReplyBatch: vi.fn(),
-    onPreview,
   };
   render(<ClarificationGroup {...props} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole('radio', { name: /^일반 비품/ }));
   await user.click(screen.getByRole('button', { name: '같은 답을 1개 항목에도 적용' }));
   expect(screen.getByText('선택 완료 2 / 2')).toBeVisible();
-  expect(onPreview).toHaveBeenLastCalledWith(north.id, { option: 0, remember: false });
   expect(props.onReplyBatch).not.toHaveBeenCalled();
   await user.click(screen.getByRole('tab', { name: '검토' }));
   expect(screen.getAllByText('일반 비품', { exact: true })).toHaveLength(2);

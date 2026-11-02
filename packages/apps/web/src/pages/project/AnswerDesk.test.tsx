@@ -336,6 +336,8 @@ const deskWith = (columns: string[], rows: (string | null)[][], measures?: strin
 
 test('one row of figures is said as figures, each with its name, not as a table to sort', () => {
   deskWith(['매출', '결제 유저 수'], [['93622443', '2343']], ['매출', '결제 유저 수']);
+  expect(document.querySelector('.desk-figures')).toBeInTheDocument();
+  expect(document.querySelector('.desk-record')).not.toBeInTheDocument();
   expect(screen.queryByRole('table')).toBeNull();
   expect(screen.queryByRole('searchbox')).toBeNull();
   expect(screen.queryByLabelText('값으로 찾기')).toBeNull();
@@ -367,4 +369,91 @@ test('a few rows are not offered a search; many are, and its figures are drawn a
   );
   await userEvent.type(screen.getByLabelText('값으로 찾기'), 'c1');
   expect(screen.getByText('3 / 12행')).toBeInTheDocument();
+});
+
+test('one record keeps identifiers and timestamps intact in compact labeled rows', () => {
+  const columns = ['기기 ID', '숫자형 식별자', '모델명', '생성 일시', '이름', '등록된 서비스 수'];
+  const values = [
+    '0002995a-bc40-465c-b0a7-3833f9d72836',
+    '0000764',
+    'NX-D456B/DS',
+    '2025-09-25T13:26:18.643Z',
+    null,
+    '1',
+  ];
+  deskWith(columns, [values], ['등록된 서비스 수']);
+  const record = document.querySelector<HTMLElement>('.desk-record');
+  expect(record).toBeInTheDocument();
+  expect(document.querySelector('.desk-figures')).not.toBeInTheDocument();
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('값으로 찾기')).not.toBeInTheDocument();
+  expect(
+    within(record!)
+      .getAllByRole('term')
+      .map((term) => term.textContent),
+  ).toEqual(columns);
+  expect(
+    within(record!)
+      .getAllByRole('definition')
+      .map((value) => value.textContent),
+  ).toEqual(values.map((value) => value ?? '—'));
+  expect(screen.getByRole('button', { name: /CSV/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'SQL 보기' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'SQL 복사' })).toBeInTheDocument();
+});
+
+test('numeric-looking identifiers without measures remain record fields', () => {
+  deskWith(['고객 코드', '기기 코드'], [['0000764', '20260925']], []);
+  expect(document.querySelector('.desk-record')).toBeInTheDocument();
+  expect(document.querySelector('.desk-figures')).not.toBeInTheDocument();
+  expect(screen.getAllByRole('definition').map((value) => value.textContent)).toEqual([
+    '0000764',
+    '20260925',
+  ]);
+});
+
+test('the result shelf distinguishes sources and regions while keeping the full questions', async () => {
+  const labels = ['기기 원장', '단말 기록(EU)', '단말 기록(US)'];
+  const sources = {
+    ...snapshot,
+    tables: labels.map((label, index) => ({
+      id: `dw.source_${index}`,
+      name: `source_${index}`,
+      label,
+      columns: [],
+    })),
+  } as unknown as KnowledgeSnapshot;
+  const answered = labels.map((label, index) => ({
+    ...question,
+    id: `q${index + 1}`,
+    question: `시리얼 해시가 B2taPjWC로 시작하는 기기의 ${label}에 있는 기록을 알려주세요.`,
+  }));
+  const pick = vi.fn();
+  render(
+    <AnswerDesk
+      answered={answered}
+      picked={answered[0]}
+      snapshot={sources}
+      onPick={pick}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
+    />,
+  );
+  const shelf = document.querySelector<HTMLElement>('.desk-shelf');
+  expect(shelf).toBeInTheDocument();
+  const tabs = within(shelf!).getAllByRole('tab');
+  expect(tabs.map((tab) => tab.textContent)).toEqual(labels);
+  for (const [index, tab] of tabs.entries()) {
+    expect(within(tab).getByTitle(answered[index].question)).toBeInTheDocument();
+  }
+  await userEvent.click(within(shelf!).getByRole('tab', { name: '단말 기록(US)' }));
+  expect(pick).toHaveBeenCalledExactlyOnceWith('q3');
+  expect(screen.getByRole('heading', { name: labels[0] })).toHaveAttribute(
+    'title',
+    answered[0].question,
+  );
+  await userEvent.click(screen.getByText('질문 보기'));
+  expect(screen.getByText(answered[0].question)).toBeVisible();
 });

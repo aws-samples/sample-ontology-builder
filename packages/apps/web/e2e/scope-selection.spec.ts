@@ -191,7 +191,7 @@ test('four planned queries remain unstarted until one scope submission', async (
   const activityInputs = activity.locator(
     'input:enabled, textarea:enabled, button[role=radio]:enabled, button[role=tab]:enabled',
   );
-  const scope = currentChoices.getByRole('region', { name: '조회할 항목 선택' });
+  const scope = currentChoices.getByRole('region', { name: '조회할 대상을 확인해 주세요' });
   const wheelCurrentForm = async (
     viewport: { width: number; height: number },
     tabName = '검토',
@@ -252,25 +252,41 @@ test('four planned queries remain unstarted until one scope submission', async (
   await expect(currentChoices.getByRole('radiogroup')).toHaveCount(1);
   await expect(scope.getByText('4 / 4개 선택', { exact: true })).toBeVisible();
   await expect(page.getByText('이전의 긴 안내문은 표시하지 않습니다.')).toHaveCount(0);
-  await expect(scope.getByRole('button', { name: '선택한 항목 조회', exact: true })).toHaveCount(0);
-  await expect(scope.getByText(/제출해야 선택한 항목의 조회가 시작/)).toBeVisible();
+  await expect(scope.getByRole('button', { name: '선택한 대상 조회', exact: true })).toHaveCount(0);
+  await expect(
+    scope.getByText(
+      '요청하신 내용을 확인할 조회 대상이 4개 있습니다. 포함할 대상을 확인한 뒤 조회를 시작해 주세요.',
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(scope.getByRole('tab', { name: /^질문 \d+$/ })).toHaveCount(0);
   await expect(page.locator('[data-result-id]')).toHaveCount(0);
   await expect(page.locator('.question-progress')).toHaveCount(0);
   expect(posted).toHaveLength(0);
   expect(runtimeCalls).toHaveLength(0);
-  await scope.getByRole('tab', { name: '질문 2', exact: true }).click();
+  await scope.getByRole('tab', { name: '대상 2', exact: true }).click();
   await scope.getByRole('radio', { name: /제외/ }).click();
   expect(posted).toHaveLength(0);
   await scope.screenshot({ path: info.outputPath('scope-question-desktop.png') });
-  await scope.getByRole('tab', { name: '질문 2', exact: true }).focus();
+  await scope.getByRole('tab', { name: '대상 2', exact: true }).focus();
   await page.keyboard.press('End');
   await expect(scope.getByRole('tab', { name: '검토', exact: true })).toBeFocused();
   await expect(scope.getByRole('tabpanel')).toContainText(parts[3].question);
-  await expect(scope.getByText('질문 2 · 제외됨', { exact: true })).toBeVisible();
+  const reviewRows = scope.getByRole('tabpanel').getByRole('listitem');
+  await expect(reviewRows).toHaveCount(parts.length);
+  for (const [index, part] of parts.entries()) {
+    const status = index === 1 ? '제외됨' : '포함됨';
+    await expect(
+      reviewRows.nth(index).getByRole('button', {
+        name: `${index + 1}. ${part.question} (${status})`,
+        exact: true,
+      }),
+    ).toBeVisible();
+  }
   await scope.screenshot({ path: info.outputPath('scope-review-desktop.png') });
   expect(posted).toHaveLength(0);
 
-  await wheelCurrentForm({ width: 390, height: 640 }, '질문 1');
+  await wheelCurrentForm({ width: 390, height: 640 }, '대상 1');
   expect(posted).toHaveLength(0);
   expect(runtimeCalls).toHaveLength(0);
   await scope.getByRole('radio', { name: /^포함/ }).focus();
@@ -295,7 +311,7 @@ test('four planned queries remain unstarted until one scope submission', async (
     expect(runtimeCalls).toHaveLength(0);
     await page.screenshot({ path: info.outputPath(`scope-selection-wheel-${viewport.width}.png`) });
   }
-  await scope.getByRole('button', { name: '선택한 항목 조회', exact: true }).click();
+  await scope.getByRole('button', { name: '선택한 대상 조회', exact: true }).click();
   await expect.poll(() => posted.length).toBe(1);
   expect(posted[0].reply).toEqual({
     scope_selection_id: 'a'.repeat(64),
@@ -360,7 +376,10 @@ test('four planned queries remain unstarted until one scope submission', async (
   await page.reload();
   await expect(currentChoices).toHaveCount(1);
   await expect(
-    currentChoices.getByRole('region', { name: '조회할 항목 선택', includeHidden: true }),
+    currentChoices.getByRole('region', {
+      name: '조회할 대상을 확인해 주세요',
+      includeHidden: true,
+    }),
   ).toHaveCount(0);
   await expect(
     currentChoices.getByRole('radiogroup', {

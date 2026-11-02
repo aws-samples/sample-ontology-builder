@@ -216,7 +216,6 @@ export function AgentExchange({
               failed={groupIds.includes(replyFailedFor ?? '')}
               onReply={shared.act.reply}
               onReplyBatch={shared.act.replyBatch}
-              onPreview={shared.act.preview}
               choiceHost={choiceHost}
               historyId={`group-${question.id}`}
               historyLabel={question.question}

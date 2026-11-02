@@ -237,6 +237,7 @@ afterEach(() => {
   cancels.length = 0;
   questionOptions = { ...questionOptions, stop: false, agent_chat: undefined };
   localStorage.removeItem('knoria-question-model');
+  sessionStorage.removeItem('knoria-draft:p1:c1');
   holdAsk = null;
   holdSources = null;
   holdOptions = null;
@@ -616,6 +617,57 @@ test('viewers cannot connect', async () => {
   await userEvent.click(await screen.findByRole('button', { name: '소스 보기' }));
   await userEvent.click(screen.getByRole('button', { name: '데이터베이스 보기' }));
   expect(screen.queryByRole('button', { name: '연결하기' })).toBeNull();
+});
+
+test.each(['owner', 'editor'])(
+  '%s opens project settings from the header without losing the conversation or draft',
+  async (role) => {
+    const user = userEvent.setup();
+    const saved = {
+      id: 'saved-question',
+      conversation_id: 'c1',
+      question: '현재 대화의 질문',
+      asked_at: '2026-11-01T00:00:00Z',
+      status: 'chat',
+      error: '',
+      answer: { status: 'chat', message: '현재 대화의 답변' },
+    };
+    const router = renderPage([source], role, [saved], [], '/projects/p1?conversation=c1');
+    const draft = await screen.findByLabelText('질문', { exact: true });
+    await waitUntil(() => expect(draft).toBeEnabled());
+    await user.type(draft, '아직 보내지 않은 질문');
+    await screen.findByText('현재 대화의 답변');
+    const location = router.state.location;
+    const settings = await screen.findByRole('button', { name: '프로젝트 설정' });
+    expect(settings).toHaveAttribute('title', '프로젝트 설정');
+    expect(settings).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(settings.closest('[data-header-control="review"]')).not.toBeNull();
+
+    await user.click(settings);
+    const dialog = screen.getByRole('dialog', { name: '프로젝트 설정' });
+    const name = within(dialog).getByRole('textbox', { name: /이름/ });
+    expect(name).toHaveValue('게임 분석');
+    expect(within(dialog).getByRole('group', { name: '지식 언어' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '저장' })).toBeDisabled();
+    await user.clear(name);
+    await user.type(name, '저장하지 않을 이름');
+    await user.click(within(dialog).getByRole('button', { name: '취소' }));
+
+    expect(screen.queryByRole('dialog', { name: '프로젝트 설정' })).toBeNull();
+    expect(draft).toHaveValue('아직 보내지 않은 질문');
+    expect(screen.getByText('현재 대화의 답변')).toBeInTheDocument();
+    expect(router.state.location).toEqual(location);
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(
+      0,
+    );
+    expect(asks).toHaveLength(0);
+  },
+);
+
+test('viewers have no project settings action', async () => {
+  renderPage([source], 'viewer');
+  await screen.findByRole('button', { name: '대화 이력' });
+  expect(screen.queryByRole('button', { name: '프로젝트 설정' })).toBeNull();
 });
 
 test('an analysis in progress shows where it is, without opening anything', async () => {

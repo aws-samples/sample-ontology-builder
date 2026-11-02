@@ -48,8 +48,8 @@ function PageLoading() {
 }
 
 export function App() {
-  // Made once signed in, not when the module loads: after the hosted sign-in the address
-  // is put back where it began, and the router has to start from that one.
+  // Made once signed in, after the callback has selected the project list address.
+  // An already authenticated page load keeps its current route.
   const [router] = useState(() => createBrowserRouter(routes));
   const [queryClient] = useState(
     () =>

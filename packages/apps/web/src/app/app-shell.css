@@ -55,6 +55,7 @@
 .header-control {
   display: flex;
   align-items: center;
+  gap: 8px;
 }
 
 .header-control:empty {
@@ -261,6 +262,47 @@
 
   .language-menu {
     padding-left: 6px;
+  }
+}
+
+/* Keep every project control reachable on the narrowest supported phones. */
+@media (max-width: 359px) {
+  .global-header {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+  .global-header-left,
+  .global-header-right,
+  .header-slot,
+  .header-control,
+  .global-header .conversation-header-actions {
+    gap: 4px;
+  }
+  .header-project {
+    min-width: 16px;
+  }
+  .header-project > svg {
+    flex-shrink: 0;
+  }
+  .global-header .conversation-header-button,
+  .global-header .header-project-settings {
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+  }
+  .global-header .header-review-button {
+    min-height: 30px;
+    padding: 6px 8px;
+  }
+  .global-header .language-menu {
+    padding-left: 4px;
+  }
+  .global-header .language-menu select {
+    font-size: 11px;
+  }
+  .global-header .avatar {
+    width: 30px;
+    height: 30px;
   }
 }
 

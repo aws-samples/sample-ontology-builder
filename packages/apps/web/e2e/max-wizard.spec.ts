@@ -469,6 +469,7 @@ for (const size of [
     await card.getByRole('radio', { name: '직접 입력', exact: true }).check();
     const input = card.getByRole('textbox');
     await input.fill(custom);
+    await expect(page.locator('.request-selection-summary')).toHaveCount(0);
     for (let i = 1; i < 16; i++) {
       await tabs.nth(i).click();
       await card.getByRole('radio').first().check();
@@ -558,6 +559,7 @@ for (const size of [
       await background();
       await expect(page.locator('.composer-notice')).toBeVisible();
       await expect(page.locator('.conversation-choices:visible')).toHaveCount(0);
+      // The user already submitted this answer; retain that attempt alongside the error.
       await expect(page.locator('.request-selection-summary')).toContainText(custom.trim());
       await page.screenshot({ path: info.outputPath('busy-notice.png'), fullPage: true });
       busy = false;

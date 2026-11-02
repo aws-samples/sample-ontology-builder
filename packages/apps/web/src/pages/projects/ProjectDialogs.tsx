@@ -8,9 +8,18 @@ import type { KnowledgeLanguage } from '../../lib/knowledge';
 import { projectsApi, type Project } from '../../lib/projects';
 import { LanguageFields, ProjectFields } from './CreateProjectDialog';
 import { keys } from '../../lib/query-keys';
+import './projects.css';
 
 /** A project's name and description, changed. */
-export function EditProjectDialog({ project, onClose }: { project: Project; onClose: () => void }) {
+export function EditProjectDialog({
+  project,
+  onClose,
+  title,
+}: {
+  project: Project;
+  onClose: () => void;
+  title?: string;
+}) {
   const { t } = useTranslation('projects');
   const { t: tk } = useTranslation('knowledge');
   const queryClient = useQueryClient();
@@ -40,7 +49,7 @@ export function EditProjectDialog({ project, onClose }: { project: Project; onCl
     description.trim() === project.description &&
     chosen.join() === languages.join();
   return (
-    <Dialog open title={t('edit.title')} onClose={onClose}>
+    <Dialog open title={title ?? t('edit.title')} onClose={onClose}>
       <form
         className="create-project-form"
         onSubmit={(event: FormEvent) => {

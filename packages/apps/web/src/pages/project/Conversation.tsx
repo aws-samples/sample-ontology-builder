@@ -1,13 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { locale } from '../../i18n';
 import { useSession } from '../../app/auth';
@@ -16,11 +8,7 @@ import { KnowledgeMark } from '../../components/KnowledgeMark';
 import { ThinkingIndicator } from '../../components/ThinkingIndicator';
 import { AgentTurnPanel } from './AgentTurnPanel';
 import { QuestionProgress } from './QuestionProgress';
-import {
-  RequestSelectionSummary,
-  type SubmittedSelection,
-  type SelectionDraft,
-} from './RequestSelectionSummary';
+import { RequestSelectionSummary, type SubmittedSelection } from './RequestSelectionSummary';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import type { AnalysisRun } from '../../lib/analyses';
 import { answerTables } from '../../lib/answer-basis';
@@ -49,7 +37,7 @@ import { clarificationOffer, isPendingClarification } from './clarification-batc
 import { createConversationProgressIndex } from './conversation-progress';
 import { requestFamilies } from './request-families';
 import { useRequestChoiceHosts } from './useRequestChoiceHosts';
-import { ChoiceDrafts, type DiscardedChoiceDraft } from './ChoiceDrafts';
+import { ChoiceDrafts } from './ChoiceDrafts';
 import { ConversationProgress } from './ConversationProgress';
 import { ConversationActivity, HistoryHost } from './ConversationActivity';
 import { useConversationInUrl } from './conversation-url';
@@ -163,24 +151,7 @@ export function Conversation({
   const [submittedSelections, setSubmittedSelections] = useState<
     Record<string, SubmittedSelection[]>
   >({});
-  const [draftSelections, setDraftSelections] = useState<Record<string, SelectionDraft[]>>({});
   const selectionBucket = JSON.stringify([choiceOwnerKey, projectId, current]);
-  const discardChoiceDrafts = useCallback(
-    (entries: DiscardedChoiceDraft[]) => {
-      setDraftSelections((previous) => {
-        let next = previous;
-        for (const entry of entries) {
-          const bucket = JSON.stringify([choiceOwnerKey, entry.projectId, entry.conversationId]);
-          const kept = (next[bucket] ?? []).filter(
-            (draft) => draft.questionId !== entry.questionId || draft.signature !== entry.signature,
-          );
-          if (kept.length !== (next[bucket]?.length ?? 0)) next = { ...next, [bucket]: kept };
-        }
-        return next;
-      });
-    },
-    [choiceOwnerKey],
-  );
   const exchanges = useMemo(() => exchangesOf(shownThread, turns), [shownThread, turns]);
   const progressIndex = useMemo(
     () => createConversationProgressIndex(shownThread, turns),
@@ -324,34 +295,7 @@ export function Conversation({
   };
   // What a card does, through one stable object: a card is drawn again only when its own
   // question changes, not on every keystroke in the box or every poll of another answer.
-  const previewSelection = (id: string, answer: ClarifyReply | undefined) => {
-    if (!routeReady || clarificationBusy) return;
-    const source = shownThread.find(
-      (question) => question.id === id && question.conversation_id === current,
-    );
-    const offer = source && clarificationOffer(source);
-    if (!source || !offer) return;
-    setDraftSelections((previous) => {
-      const next = new Map(
-        (previous[selectionBucket] ?? []).map((item) => [item.questionId, item]),
-      );
-      next.set(id, {
-        questionId: id,
-        conversationId: source.conversation_id,
-        reply: answer,
-        signature: offer.signature,
-      });
-      return { ...previous, [selectionBucket]: [...next.values()] };
-    });
-  };
   const captureSubmittedSelections = (replies: { id: string; answer: ClarifyReply }[]) => {
-    const sentIds = new Set(replies.map((item) => item.id));
-    setDraftSelections((previous) => ({
-      ...previous,
-      [selectionBucket]: (previous[selectionBucket] ?? []).filter(
-        (item) => !sentIds.has(item.questionId),
-      ),
-    }));
     const submittedAt = new Date().toISOString();
     const selections = replies.flatMap(({ id, answer }) => {
       const source = shownThread.find(
@@ -405,7 +349,6 @@ export function Conversation({
     resume: resumeWhenReady,
     reply: replyWhenReady,
     replyBatch: replyBatchWhenReady,
-    preview: previewSelection,
   });
   useLayoutEffect(() => {
     latest.current = {
@@ -416,7 +359,6 @@ export function Conversation({
       resume: resumeWhenReady,
       reply: replyWhenReady,
       replyBatch: replyBatchWhenReady,
-      preview: previewSelection,
     };
   });
   const act = useMemo<SlotActions>(
@@ -426,7 +368,6 @@ export function Conversation({
       openDesk: (id) => latest.current.openDesk(id),
       reply: (id, answer) => latest.current.reply(id, answer),
       replyBatch: (items) => latest.current.replyBatch(items),
-      preview: (id, answer) => latest.current.preview(id, answer),
       remember: (id, index) => remember.mutate({ id, index }),
       compare: (id) => compare.mutate(id),
       verify: (id) => verify.mutate(id),
@@ -471,12 +412,7 @@ export function Conversation({
     (readUnavailable || (questions.isError && !showRefreshFailure && !pending)),
   );
   return (
-    <ChoiceDrafts
-      key={choiceOwnerKey}
-      projectId={projectId}
-      questions={shownThread}
-      onDiscard={discardChoiceDrafts}
-    >
+    <ChoiceDrafts key={choiceOwnerKey} projectId={projectId} questions={shownThread}>
       <HistoryHost.Provider value={historyHost}>
         <section
           className="question-main"
@@ -547,6 +483,11 @@ export function Conversation({
               {exchanges.map((exchange) => {
                 const family = familyLayout.byQuestion.get(exchange.question.id);
                 const ownsFamily = family?.owner.id === exchange.question.id;
+                const selectionFamily =
+                  ownsFamily &&
+                  !turns.some((turn) => turn.withheld && family.requestIds.includes(turn.id))
+                    ? family
+                    : undefined;
                 return (
                   <Fragment key={cards[exchange.question.id] ?? exchange.question.id}>
                     <AgentExchange
@@ -560,14 +501,11 @@ export function Conversation({
                       requestHeader={
                         ownsFamily ? (
                           <>
-                            {!turns.some(
-                              (turn) => turn.withheld && family.requestIds.includes(turn.id),
-                            ) && (
+                            {selectionFamily && (
                               <RequestSelectionSummary
                                 questions={family.questions}
                                 requestIds={family.requestIds}
                                 submitted={submittedSelections[selectionBucket]}
-                                drafts={draftSelections[selectionBucket]}
                                 snapshot={knowledge.data?.snapshot}
                               />
                             )}
@@ -646,14 +584,16 @@ export function Conversation({
             {options.isError && (
               <LoadError error={options.error} onRetry={() => void options.refetch()} compact />
             )}
-            {!unread && !readUnavailable && (
-              <ConversationProgress
-                progress={progress}
-                onViewAnswer={openDesk}
-                canChoose={routeReady && !clarificationBusy}
-              />
-            )}
             <QuestionComposer
+              status={
+                !unread && !readUnavailable ? (
+                  <ConversationProgress
+                    progress={progress}
+                    onViewAnswer={openDesk}
+                    canChoose={routeReady && !clarificationBusy}
+                  />
+                ) : undefined
+              }
               arriving={arriving}
               ready={ready}
               answering={answering}

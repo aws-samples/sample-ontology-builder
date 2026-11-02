@@ -288,7 +288,7 @@ test('one request reveals all results together after its choices, children and f
   const progress = page.getByRole('complementary', { name: '이 요청의 진행 상황' });
   const choices = page
     .locator('.conversation-choices')
-    .getByRole('region', { name: '조회할 항목 선택' });
+    .getByRole('region', { name: '조회할 대상을 확인해 주세요' });
   const currentRows = page.getByRole('cell', { name: /^CURRENT-/ });
   const requestWork = page.locator('.request-work .thinking-indicator');
   const selection = page.locator('.request-selection-summary');
@@ -344,7 +344,7 @@ test('one request reveals all results together after its choices, children and f
   const staleListRead = page.waitForResponse(
     (response) => response.headers()['x-knoria-test-snapshot'] === 'before-continuation',
   );
-  await choices.getByRole('button', { name: '선택한 항목 조회', exact: true }).click();
+  await choices.getByRole('button', { name: '선택한 대상 조회', exact: true }).click();
   await expect.poll(() => posted.length).toBe(1);
   expect(posted[0]).toMatchObject({
     reply_to: scope.id,

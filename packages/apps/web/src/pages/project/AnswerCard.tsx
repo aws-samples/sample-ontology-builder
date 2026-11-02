@@ -742,7 +742,6 @@ function AnswerCardContent({
   replying = false,
   replyFailed = false,
   onReply,
-  onPreview,
   onRemember,
   onCompare,
   onVerify,
@@ -769,7 +768,6 @@ function AnswerCardContent({
   replyFailed?: boolean;
   replying?: boolean;
   onReply?: (reply: ClarifyReply) => void;
-  onPreview?: (reply: ClarifyReply | undefined) => void;
   onRemember?: (assumption: number) => void;
   onCompare?: () => void;
   /** An editor confirms an answer a later path gave: it becomes an example. */
@@ -981,7 +979,6 @@ function AnswerCardContent({
                 failed={replyFailed}
                 arrived={arrived}
                 onReply={(reply) => onReply?.(reply)}
-                onPreview={onPreview}
               />
             </ChoiceLocation>
           </HistoryRecord>

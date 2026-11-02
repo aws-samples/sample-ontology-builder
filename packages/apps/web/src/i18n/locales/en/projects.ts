@@ -6,6 +6,7 @@ export default {
   heading: 'Connect your knowledge, and discover answers.',
   lede: 'Weave data, documents and APIs into one context, and carry questions through to answers with evidence.',
   new: 'New project',
+  settings: 'Project settings',
   search: 'Search projects',
   searchPlaceholder: 'Search by name or description',
   clearSearch: 'Clear search',

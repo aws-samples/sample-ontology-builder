@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useChoiceLayout } from './useChoiceLayout';
 
@@ -70,4 +70,32 @@ test('submitted content releases its fixed layout and preserves ordinary documen
   rerender(<Choice active="one" enabled={false} />);
   expect(card).not.toHaveAttribute('data-choice-layout');
   expect(card.style.getPropertyValue('--choice-layout-height')).toBe('');
+});
+
+test('content growth and shrinkage update wheel containment without changing the active item', async () => {
+  let contentHeight = 100;
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+    return this.classList.contains('question-thread') ? 224 : 120;
+  });
+  vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+    return this.classList.contains('scope-selection-panel') ? contentHeight : 0;
+  });
+  const { container, rerender } = render(<Choice active="one" />);
+  const panel = container.querySelector<HTMLElement>('.scope-selection-panel')!;
+  expect(panel).not.toHaveAttribute('data-choice-scrollable');
+
+  const input = document.createElement('textarea');
+  contentHeight = 300;
+  panel.append(input);
+  await waitFor(() => expect(panel).toHaveAttribute('data-choice-scrollable'));
+
+  contentHeight = 100;
+  input.remove();
+  await waitFor(() => expect(panel).not.toHaveAttribute('data-choice-scrollable'));
+
+  contentHeight = 300;
+  panel.append(input);
+  await waitFor(() => expect(panel).toHaveAttribute('data-choice-scrollable'));
+  rerender(<Choice active="one" enabled={false} />);
+  expect(panel).not.toHaveAttribute('data-choice-scrollable');
 });

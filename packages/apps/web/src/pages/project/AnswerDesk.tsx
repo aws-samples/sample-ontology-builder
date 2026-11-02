@@ -1,6 +1,6 @@
 import { Code2, Download, GitBranch, Search, Sparkles, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
@@ -23,6 +23,8 @@ import { AnswerBasisDialog } from './AnswerBasisDialog';
 import { ResultTable } from './ResultTable';
 import { AnswerPopulation } from './AnswerPopulation';
 import { SqlDialog } from './SqlDialog';
+import { selectionSubject } from './selection-subject';
+import { questionLabels } from './question-labels';
 import './answer-desk.css';
 
 type Tab = 'data' | 'next' | 'basis';
@@ -135,11 +137,30 @@ function FigureTiles({
   );
 }
 
+/** A record's IDs and attributes are read together, with their exact values. */
+function RecordDetails({ answer, formats }: { answer: Answer; formats: ColumnFormat[] }) {
+  const row = answer.rows[0];
+  return (
+    <dl className="desk-record">
+      {answer.columns.map((column, index) => (
+        <Fragment key={`${column}:${index}`}>
+          <dt>{column}</dt>
+          <dd data-kind={formats[index].kind}>{cellText(row[index], formats[index], true)}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
 function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnapshot }) {
   const { t } = useTranslation('project');
   const [sort, setSort] = useState<{ at: number; up: boolean } | null>(null);
   const [filter, setFilter] = useState('');
   const formats = useMemo(() => answerColumns(answer, snapshot), [answer, snapshot]);
+  const figures =
+    answer.columns.length > 0 &&
+    answer.columns.length <= 4 &&
+    formats.every((format) => format.kind === 'measure' && format.numeric);
   // Shown grown once in this tab per answer: put away and opened again, it does not replay.
   const grown = useGrownOnce(`desk-data:${answer.question}:${answer.sql ?? ''}`);
   const rows = useMemo(() => {
@@ -165,7 +186,11 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
     <div className="desk-data">
       <AnswerPopulation answer={answer} snapshot={snapshot} />
       {answer.rows.length === 1 ? (
-        <FigureTiles answer={answer} formats={formats} grown={grown} />
+        figures ? (
+          <FigureTiles answer={answer} formats={formats} grown={grown} />
+        ) : (
+          <RecordDetails answer={answer} formats={formats} />
+        )
       ) : (
         <>
           <div className="desk-tools">
@@ -369,6 +394,8 @@ export function AnswerDesk({
     }
   }, [open]);
   const answer = picked?.answer;
+  const subject = picked ? selectionSubject(picked.question, snapshot) : '';
+  const fullQuestion = picked ? questionLabels(picked.question, snapshot) : '';
   const shown = open && picked && answer;
   return (
     <AnimatePresence>
@@ -398,15 +425,28 @@ export function AnswerDesk({
               tabs={answered.map((q) => q.id)}
               value={picked.id}
               onChange={onPick}
-              render={(id) => answered.find((q) => q.id === id)!.question}
+              render={(id) => {
+                const question = answered.find((q) => q.id === id)!;
+                return (
+                  <span title={questionLabels(question.question, snapshot)}>
+                    {selectionSubject(question.question, snapshot)}
+                  </span>
+                );
+              }}
             />
           )}
           <header className="desk-head">
             <div>
               <small>{t('desk.title')}</small>
-              <h3 ref={head} tabIndex={-1} title={picked.question}>
-                {picked.question}
+              <h3 ref={head} tabIndex={-1} title={fullQuestion}>
+                {subject}
               </h3>
+              {subject !== fullQuestion && (
+                <details className="desk-question" key={picked.id}>
+                  <summary>{t('desk.question')}</summary>
+                  <p>{fullQuestion}</p>
+                </details>
+              )}
             </div>
             <button
               type="button"
