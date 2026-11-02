@@ -1,9 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 const MIN_BODY_HEIGHT = 120;
+const PREFERRED_CARD_HEIGHT = 440;
 
 /** Keep wizard controls in place while each question or review scrolls independently. */
-export function useChoiceLayout(activeKey: string, enabled = true) {
+export function useChoiceLayout(
+  activeKey: string,
+  enabled = true,
+  { preferredHeight = PREFERRED_CARD_HEIGHT, fitContent = false } = {},
+) {
   const [card, setCard] = useState<HTMLElement | null>(null);
   const layout = useRef<(() => void) | null>(null);
   const attach = useCallback((node: HTMLElement | null) => setCard(node), []);
@@ -14,6 +19,16 @@ export function useChoiceLayout(activeKey: string, enabled = true) {
     const view = card.ownerDocument.defaultView;
     if (!thread || !view) return;
     let observedPanel: HTMLElement | null = null;
+    let fitted: { width: number; height: number } | undefined;
+
+    const updateScrollContainment = () => {
+      const panel = card.querySelector<HTMLElement>('.scope-selection-panel');
+      if (panel)
+        panel.toggleAttribute(
+          'data-choice-scrollable',
+          panel.scrollHeight > panel.clientHeight + 1,
+        );
+    };
 
     const measure = () => {
       const panel = card.querySelector<HTMLElement>('.scope-selection-panel');
@@ -39,10 +54,29 @@ export function useChoiceLayout(activeKey: string, enabled = true) {
         72,
         Math.min(MIN_BODY_HEIGHT, thread.clientHeight - inset - controls),
       );
-      const height = `${Math.ceil(Math.max(thread.clientHeight - inset, chrome + minimumBody))}px`;
+      // Size a short card to its initial content, then keep that height while
+      // choosing and reviewing. Reflow for a new width, never for a new answer.
+      if (fitContent && (!fitted || Math.abs(fitted.width - card.clientWidth) > 1)) {
+        const last = panel.lastElementChild;
+        const contentHeight = last
+          ? last.getBoundingClientRect().bottom -
+            panel.getBoundingClientRect().top +
+            panel.scrollTop +
+            (parseFloat(view.getComputedStyle(last).marginBottom) || 0) +
+            (parseFloat(view.getComputedStyle(panel).paddingBottom) || 0)
+          : 0;
+        fitted = { width: card.clientWidth, height: chrome + contentHeight };
+      }
+      const available = Math.min(
+        thread.clientHeight - inset,
+        preferredHeight,
+        fitted?.height ?? preferredHeight,
+      );
+      const height = `${Math.ceil(Math.max(available, chrome + minimumBody))}px`;
       if (card.style.getPropertyValue('--choice-layout-height') !== height)
         card.style.setProperty('--choice-layout-height', height);
       if (!card.hasAttribute('data-choice-layout')) card.dataset.choiceLayout = '';
+      updateScrollContainment();
       return true;
     };
     const revealControls = () => {
@@ -90,6 +124,17 @@ export function useChoiceLayout(activeKey: string, enabled = true) {
       typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit);
     observer?.observe(thread);
     observer?.observe(card);
+    const content =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver(updateScrollContainment);
+    content?.observe(card, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class', 'hidden', 'open'],
+    });
     fit();
     // The parent's initial choice reveal runs after layout effects. Once it has
     // positioned the card, keep controls reachable on short conversation panes.
@@ -97,11 +142,13 @@ export function useChoiceLayout(activeKey: string, enabled = true) {
     return () => {
       if (frame !== undefined) view.cancelAnimationFrame?.(frame);
       observer?.disconnect();
+      content?.disconnect();
+      observedPanel?.removeAttribute('data-choice-scrollable');
       if (layout.current === fit) layout.current = null;
       delete card.dataset.choiceLayout;
       card.style.removeProperty('--choice-layout-height');
     };
-  }, [card, enabled]);
+  }, [card, enabled, preferredHeight, fitContent]);
 
   useLayoutEffect(() => {
     if (!card || !enabled) return;

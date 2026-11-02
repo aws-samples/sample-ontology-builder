@@ -13,7 +13,6 @@ export type SlotActions = {
   untrace: () => void;
   openDesk: (id: string) => void;
   reply: (id: string, answer: ClarifyReply) => void;
-  preview?: (id: string, answer: ClarifyReply | undefined) => void;
   replyBatch?: (items: ClarificationBatchItem[]) => void;
   remember: (id: string, index: number) => void;
   compare: (id: string) => void;
@@ -126,7 +125,6 @@ export const AnswerSlot = memo(function AnswerSlot({
         replying={replying}
         replyFailed={replyFailed}
         onReply={(answer) => act.reply(question.id, answer)}
-        onPreview={(answer) => act.preview?.(question.id, answer)}
         onRemember={(index) => act.remember(question.id, index)}
         onCompare={() => act.compare(question.id)}
         onVerify={canEdit ? () => act.verify(question.id) : undefined}

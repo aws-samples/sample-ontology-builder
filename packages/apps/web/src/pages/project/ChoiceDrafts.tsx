@@ -118,7 +118,7 @@ export function ChoiceDrafts({
 }: {
   projectId: string;
   questions: Question[];
-  onDiscard: (entries: DiscardedChoiceDraft[]) => void;
+  onDiscard?: (entries: DiscardedChoiceDraft[]) => void;
   children: ReactNode;
 }) {
   const [store] = useState(createChoiceDraftStore);
@@ -128,14 +128,14 @@ export function ChoiceDrafts({
   }, [onDiscard]);
   useLayoutEffect(() => {
     const removed = store.prune(projectId, questions);
-    if (removed.length) discard.current(removed);
+    if (removed.length) discard.current?.(removed);
   }, [store, projectId, questions]);
   const value = useMemo<DraftContext>(
     () => ({
       read: (offer) => store.read(projectId, offer),
       write: (offer, draft) => {
         const removed = store.write(projectId, offer, draft);
-        if (removed.length) discard.current(removed);
+        if (removed.length) discard.current?.(removed);
       },
     }),
     [store, projectId],

@@ -30,7 +30,7 @@
   font-variant-numeric: tabular-nums;
 }
 .scope-selection-description {
-  margin: 9px 0 17px;
+  margin: 8px 0 12px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -103,17 +103,20 @@
 }
 .scope-selection-panel {
   min-height: 0;
-  padding: 21px 4px 18px;
+  padding: 16px 3px 14px;
   animation: scope-selection-appear 140ms ease-out;
 }
 .scope-selection[data-choice-layout] .scope-selection-panel {
   flex: 1 1 0;
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior-y: contain;
+  overscroll-behavior-y: auto;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: rgb(var(--teal-rgb) / 35%) transparent;
+}
+.scope-selection[data-choice-layout] .scope-selection-panel[data-choice-scrollable] {
+  overscroll-behavior-y: contain;
 }
 .scope-selection-panel:focus-visible {
   outline: none;
@@ -125,12 +128,12 @@
   font-size: 11px;
 }
 .scope-selection-panel h4 {
-  margin: 0 0 20px;
+  margin: 0 0 12px;
   color: var(--ink);
-  font-size: 15px;
-  line-height: 1.7;
+  font-size: 14px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
+  white-space: normal;
 }
 .scope-selection-options {
   display: grid;
@@ -141,7 +144,7 @@
   display: flex;
   align-items: flex-start;
   gap: 9px;
-  padding: 13px;
+  padding: 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: rgb(var(--surface-rgb) / 35%);
@@ -180,26 +183,16 @@
   list-style: none;
 }
 .scope-selection-summary li {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 12px 0;
+  padding: 8px 0;
   color: var(--muted);
 }
 .scope-selection-summary li + li {
   border-top: 1px solid var(--line);
 }
-.scope-selection-summary li > span {
-  flex: none;
-  padding-top: 2px;
-}
-.scope-selection-summary li[data-included] > span {
-  color: var(--brand);
-}
 .scope-selection-summary button {
   min-width: 0;
-  display: grid;
-  gap: 4px;
+  display: block;
+  width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
@@ -211,6 +204,7 @@
 .scope-selection-summary button small {
   color: var(--muted);
   font-size: 11px;
+  white-space: nowrap;
 }
 .scope-selection-summary button > span {
   font-size: 13px;

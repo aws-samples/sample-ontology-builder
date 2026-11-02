@@ -3,10 +3,12 @@ import type ko from '../ko/project';
 
 export default {
   requestSelection: {
-    draft: 'Not submitted',
+    scopeCount: '{{count}} detailed queries',
+    scopeCount_one: '{{count}} detailed query',
+    history: 'Selection history',
     allTitle: 'Your selections',
-    title_one: '{{count}} selected question',
-    title: '{{count}} selected questions',
+    title_one: '{{count}} selected query target',
+    title: '{{count}} selected query targets',
   },
   answer: {
     recordScopeUnverified:
@@ -471,7 +473,7 @@ export default {
     title: 'Details to confirm',
     submitted: 'Answers submitted',
     confirmedAll: 'Your answers have been applied.',
-    description: 'Choosing an answer does not send it. Select each answer, then review and submit.',
+    description: 'Choose each answer, then review and submit to continue the queries.',
     tabs: 'Details by item',
     count: 'Selections complete {{ready}} / {{total}}',
     item: 'Item {{number}}',
@@ -483,7 +485,7 @@ export default {
     choose: 'Choose an answer',
     reviewTitle: 'Review your answers',
     remembered: 'Save as a project term',
-    scopePrompt: 'Choose the questions to query. You can include up to {{max}}.',
+    scopePrompt: 'Choose the targets to query. You can include up to {{max}}.',
     completeAll: 'Choose an answer for each item.',
     submit: 'Submit answers and continue',
     retry:
@@ -491,30 +493,36 @@ export default {
   },
   scopeSelection: {
     submitted: 'The selected queries were submitted.',
-    title: 'Choose items to query',
+    title: 'Confirm what to query',
     count: '{{selected}} / {{total}} selected',
-    description: 'Select the items to include. Queries start only after you submit.',
-    limited: 'Choose up to {{max}} items. Queries start only after you submit.',
-    tabs: 'Query selection',
+    description:
+      'We have identified {{count}} query targets for your request. Confirm which ones to include, then start the queries.',
+    limited:
+      'We have identified {{count}} query targets for your request. You can include up to {{max}}. Confirm your selection, then start the queries.',
+    tabs: 'Query targets',
     review: 'Review',
-    questionTab: 'Question {{number}}',
-    reviewTitle: 'Review selected queries',
-    choice: 'Include this question',
+    questionTab: 'Target {{number}}',
+    reviewTitle: 'Review query targets',
+    choice: 'Include this target',
     include: 'Include',
-    includeHint: 'Query this item after submission.',
+    includeHint: 'Check this target when the queries start.',
     skip: 'Skip',
     skipHint: 'Leave it out of this query.',
     included: 'Included',
     skipped: 'Skipped',
-    atLimit: 'You selected the maximum of {{max}}. Skip another question to include this one.',
+    atLimit: 'You included the maximum of {{max}}. Skip another target to include this one.',
     includeAll: 'Include all',
-    chooseOne: 'Include at least one question.',
+    chooseOne: 'Include at least one query target.',
     previous: 'Previous',
     next: 'Next',
-    submit: 'Query selected items',
+    submit: 'Query selected targets',
     submitting: 'Submitting queries…',
     failed: 'Could not submit the queries. Your selection is kept. Please try again.',
     sent: 'The selected queries were submitted.',
+    description_one:
+      'We have identified one query target for your request. Confirm whether to include it, then start the query.',
+    groupDescription:
+      'Your request needs several queries. Confirm which targets to include in each item.',
   },
   clarify: {
     continueBelow: 'Continue the unresolved choices in the current questions below.',
@@ -561,6 +569,7 @@ export default {
     },
   },
   desk: {
+    question: 'View question',
     open: 'See in detail',
     title: 'Result',
     shelf: 'Results of this conversation',

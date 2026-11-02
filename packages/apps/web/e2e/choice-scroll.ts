@@ -78,6 +78,7 @@ export async function expectChoiceThreadScroll(
   await tabs.nth((await tabs.count()) - 2).click();
   await expect(panel).toHaveCSS('overflow-y', 'auto');
   await controlsVisible();
+  const cardHeightBeforeReview = (await card.boundingBox())!.height;
   const beforeReview = (await footer.boundingBox())!.y;
   const reviewButton = footer.getByRole('button', {
     name: '검토',
@@ -92,6 +93,9 @@ export async function expectChoiceThreadScroll(
   await expect
     .poll(async () => Math.abs((await footer.boundingBox())!.y - beforeReview))
     .toBeLessThanOrEqual(1);
+  expect(Math.abs((await card.boundingBox())!.height - cardHeightBeforeReview)).toBeLessThanOrEqual(
+    1,
+  );
   await controlsVisible();
   await contentNotCovered();
 
@@ -132,34 +136,42 @@ export async function expectChoiceThreadScroll(
     await page.mouse.move(point.x, point.y);
   };
 
-  await overPanel();
   const scrollRange = await panel.evaluate((node) => node.scrollHeight - node.clientHeight);
-  await page.mouse.wheel(0, 240);
   if (scrollRange > 1) {
+    await expect(panel).toHaveCSS('overscroll-behavior-y', 'contain');
+    await overPanel();
+    await page.mouse.wheel(0, 240);
     await expect.poll(bodyTop).toBeGreaterThan(0);
     const beforeUp = await bodyTop();
     await page.mouse.wheel(0, -140);
     await expect.poll(bodyTop).toBeLessThan(beforeUp);
+    await contentNotCovered();
+    await overPanel();
+    await page.mouse.wheel(0, 10_000);
+    await expect
+      .poll(() => panel.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+      .toBeLessThanOrEqual(2);
+    await expect
+      .poll(async () => Math.abs((await thread.evaluate((node) => node.scrollTop)) - threadTop))
+      .toBeLessThanOrEqual(1);
+    expect(Math.abs((await footer.boundingBox())!.y - footerTop)).toBeLessThanOrEqual(1);
+  } else {
+    // A fitting body delegates wheel gestures to the conversation. Its outer
+    // scrolling is covered by the short-review regression, without moving these
+    // controls before the remaining visibility checks.
+    await expect(panel).toHaveCSS('overscroll-behavior-y', 'auto');
+    expect(await bodyTop()).toBe(0);
   }
-  await contentNotCovered();
-  await overPanel();
-  await page.mouse.wheel(0, 10_000);
-  await expect
-    .poll(() => panel.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
-    .toBeLessThanOrEqual(2);
-  await expect
-    .poll(async () => Math.abs((await thread.evaluate((node) => node.scrollTop)) - threadTop))
-    .toBeLessThanOrEqual(1);
-  expect(Math.abs((await footer.boundingBox())!.y - footerTop)).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => window.scrollY)).toBe(pageTop);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     viewport.width,
   );
   await contentNotCovered();
 
+  // The inline status ends a compact review row, including its last wrapped line.
   const finalText = panel
     .locator(
-      '.scope-selection-summary > li:last-child button > span, .clarification-group-review > li:last-child p:last-child, .clarification-group-review > li:last-child ul:last-child > li:last-child',
+      '.scope-selection-summary > li:last-child button small, .clarification-group-review > li:last-child p:last-child, .clarification-group-review > li:last-child ul:last-child > li:last-child',
     )
     .last();
   if (await finalText.count()) {

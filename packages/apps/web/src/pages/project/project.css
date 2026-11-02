@@ -3405,6 +3405,14 @@ button.sources-panel-preview:hover .mini-graph circle {
   font-size: 12px;
   white-space: nowrap;
 }
+.header-project-settings {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 9px;
+}
 @media (max-width: 700px) {
   .header-review-button > span {
     display: none;
@@ -3509,7 +3517,7 @@ button.sources-panel-preview:hover .mini-graph circle {
   .question-main:has(.question-thread[data-has-choices]) .conversation-progress {
     flex-wrap: nowrap;
     gap: 6px;
-    margin-bottom: 6px;
+    margin-bottom: 0;
     padding: 6px 8px;
   }
   .question-main:has(.question-thread[data-has-choices]) .conversation-progress-copy {
@@ -3535,12 +3543,6 @@ button.sources-panel-preview:hover .mini-graph circle {
 }
 
 @media (min-width: 600px) and (max-height: 600px) {
-  .question-main:has(.question-thread[data-has-choices]) .question-compose-area {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 8px;
-    align-items: center;
-  }
   .question-main:has(.question-thread[data-has-choices]) .conversation-progress {
     margin: 0;
   }
@@ -3551,15 +3553,26 @@ button.sources-panel-preview:hover .mini-graph circle {
     min-width: 0;
     border-radius: 14px;
   }
+  .question-main:has(.question-thread[data-has-choices])
+    .question-composer
+    > .conversation-progress {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    padding-block: 2px;
+    border-radius: 13px 13px 0 0;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .conversation-progress-results-note {
+    flex-basis: auto;
+  }
   .question-main:has(.question-thread[data-has-choices]) .composer-input {
     grid-column: 1;
-    grid-row: 1;
+    grid-row: 2;
     min-width: 0;
     padding: 7px 10px;
   }
   .question-main:has(.question-thread[data-has-choices]) .composer-footer {
     grid-column: 2;
-    grid-row: 1;
+    grid-row: 2;
     padding: 7px 8px 7px 0;
   }
   .question-main:has(.question-thread[data-has-choices]) .composer-notice,
@@ -3572,5 +3585,17 @@ button.sources-panel-preview:hover .mini-graph circle {
   }
   .question-main:has(.question-thread[data-has-choices]) .composer-hint {
     display: none;
+  }
+}
+
+@media (min-width: 600px) and (max-height: 480px) {
+  .question-main:has(.question-thread[data-has-choices]) .composer-input {
+    padding-block: 4px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .composer-footer {
+    padding-block: 2px;
+  }
+  .question-main:has(.question-thread[data-has-choices]) .question-composer textarea {
+    max-height: 32px;
   }
 }

@@ -6,8 +6,7 @@ import { signInAgain as refusedForSignIn } from '../lib/api';
 import { AuthBoundary } from './auth';
 
 // Signed out, a visitor is shown what Knoria is before the hosted sign-in, never sent
-// there unasked; the button begins it, back to the projects, or to the link the page was
-// opened at.
+// there unasked; the button begins it and always returns to the project list.
 const auth = {
   isLoading: false,
   isAuthenticated: false,
@@ -72,13 +71,13 @@ test('signed out, the landing is shown and nothing is begun until it is asked', 
   expect(auth.signinRedirect).not.toHaveBeenCalled();
 });
 
-test('opened at a link into the app, its button begins the hosted sign-in, back to that link', async () => {
+test('opened at a project link, its button begins the hosted sign-in, back to the project list', async () => {
   reached('navigate');
   window.history.replaceState({}, '', '/projects/p1?open=knowledge#ask');
   page();
   await signIn();
   expect(auth.signinRedirect).toHaveBeenCalledWith({
-    state: { returnTo: '/projects/p1?open=knowledge#ask' },
+    state: { returnTo: '/' },
     // The hosted sign-in in the app's language.
     extraQueryParams: { lang: 'ko' },
   });
@@ -123,7 +122,7 @@ test('a page come back to, not opened at its link, signs in to the projects, not
   expect(cameBackTo()).toBe('/');
 });
 
-test('a request refused for its sign-in comes back to the page that asked, however it was reached', () => {
+test('a request refused for its sign-in returns to the project list, without a redirect loop', () => {
   reached('reload');
   window.history.replaceState({}, '', '/projects/p1?open=knowledge');
   auth.isAuthenticated = true;
@@ -131,5 +130,7 @@ test('a request refused for its sign-in comes back to the page that asked, howev
   page();
   // What a request refused for its sign-in calls (lib/api.ts).
   refusedForSignIn();
-  expect(cameBackTo()).toBe('/projects/p1?open=knowledge');
+  expect(cameBackTo()).toBe('/');
+  refusedForSignIn();
+  expect(auth.signinRedirect).toHaveBeenCalledTimes(1);
 });

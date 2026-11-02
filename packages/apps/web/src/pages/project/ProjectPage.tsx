@@ -32,6 +32,7 @@ import { SourcesModal } from './SourcesModal';
 import { StewardDock } from './StewardDock';
 import { useProjectReads } from './useProjectReads';
 import { useProjectWindows } from './useProjectWindows';
+import { ProjectSettingsControl } from './ProjectSettingsControl';
 import './project.css';
 
 function retainedData<T>({ data, error }: { data: T | undefined; error: Error | null }) {
@@ -186,6 +187,9 @@ export function ProjectPage() {
               <ClipboardCheck size={16} aria-hidden="true" />
               <span>{reviewText('registry.title')}</span>
             </Button>
+          )}
+          {project.data && canImprove && (
+            <ProjectSettingsControl key={projectId} project={project.data} />
           )}
         </HeaderPortal>
         <div className="project-canvas">

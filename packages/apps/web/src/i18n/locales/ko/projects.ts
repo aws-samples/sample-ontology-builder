@@ -3,6 +3,7 @@ export default {
   heading: '지식을 연결하고, 답을 발견하세요.',
   lede: '데이터·문서·API를 하나의 맥락으로 엮어, 질문을 근거 있는 답으로 이어갑니다.',
   new: '새 프로젝트',
+  settings: '프로젝트 설정',
   search: '프로젝트 검색',
   searchPlaceholder: '이름 또는 설명으로 검색',
   clearSearch: '검색 지우기',

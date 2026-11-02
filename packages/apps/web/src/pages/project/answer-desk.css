@@ -30,10 +30,9 @@
 
 .desk-shelf {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  overflow-x: auto;
   padding-bottom: 2px;
-  scrollbar-width: none;
 }
 
 .desk-shelf button {
@@ -53,6 +52,31 @@
   border-color: rgb(var(--teal-rgb) / 60%);
   background: rgb(var(--teal-rgb) / 14%);
   color: var(--ink);
+}
+.desk-shelf button > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.desk-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.desk-question {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.desk-question > summary {
+  width: fit-content;
+  padding-block: 3px;
+  cursor: pointer;
+}
+.desk-question p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .desk-head small {
@@ -152,6 +176,36 @@
 
 .desk-table {
   max-height: 46vh;
+}
+
+.desk-record {
+  display: grid;
+  grid-template-columns: fit-content(36%) minmax(0, 1fr);
+  column-gap: 12px;
+  margin: 0;
+}
+.desk-record > dt,
+.desk-record > dd {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.desk-record > dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.desk-record > dd {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+}
+.desk-record > :nth-last-child(-n + 2) {
+  border-bottom: 0;
 }
 
 /* One row of figures: each value large, with its column's name. */

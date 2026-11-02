@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { sending } from '../../lib/questions';
 import { ConversationProgress } from './ConversationProgress';
+import { QuestionComposer } from './QuestionComposer';
 import type { ConversationProgress as Progress } from './conversation-progress';
 
 const result = {
@@ -60,7 +61,23 @@ test('navigation activates only the saved question tab and never a submit action
         </div>
         <div data-question-id="result">Result</div>
       </div>
-      <ConversationProgress onViewAnswer={vi.fn()} progress={progress} />
+      <QuestionComposer
+        arriving={false}
+        ready
+        answering={false}
+        followUp
+        text="Unsent follow-up"
+        onText={vi.fn()}
+        onSend={submit}
+        error={null}
+        models={[]}
+        model={undefined}
+        onChooseModel={vi.fn()}
+        stoppable={undefined}
+        stopping={false}
+        onStop={vi.fn()}
+        status={<ConversationProgress onViewAnswer={vi.fn()} progress={progress} />}
+      />
     </section>
   );
   const { container, rerender } = render(renderThread(base));
@@ -68,6 +85,7 @@ test('navigation activates only the saved question tab and never a submit action
   const thread = container.querySelector<HTMLElement>('.question-thread')!;
   thread.scrollTo = vi.fn();
   const card = container.querySelector<HTMLElement>('[data-question-id="result"]')!;
+  expect(container.querySelector('.question-composer > .conversation-progress')).not.toBeNull();
   group.scrollIntoView = vi.fn();
   card.scrollIntoView = vi.fn();
   await user.click(screen.getByRole('button', { name: '선택하기' }));
@@ -81,6 +99,7 @@ test('navigation activates only the saved question tab and never a submit action
   expect(thread.scrollTo).toHaveBeenCalledTimes(2);
   expect(card.scrollIntoView).not.toHaveBeenCalled();
   expect(card).toHaveFocus();
+  expect(screen.getByRole('textbox')).toHaveValue('Unsent follow-up');
   expect(submit).not.toHaveBeenCalled();
 });
 

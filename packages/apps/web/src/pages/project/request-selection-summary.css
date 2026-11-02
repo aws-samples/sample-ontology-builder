@@ -65,31 +65,90 @@
   overflow-wrap: anywhere;
 }
 
-.request-selection-draft {
-  display: inline-block;
-  margin-bottom: 4px;
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
-/* Keep the selected values beside their original question number. */
+/* Each saved choice names its source, including any explicit region. */
 .request-selection-entry[data-reference] {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: fit-content(38%) minmax(0, 1fr);
   gap: 2px 10px;
   margin-top: 9px;
   padding-top: 9px;
 }
 .request-selection-entry[data-reference] > .request-selection-subject {
   grid-column: 1;
-  grid-row: 1 / span 2;
+  grid-row: 1;
   margin: 0;
   padding-top: 2px;
+  color: var(--ink);
+  font-weight: 500;
 }
 .request-selection-entry[data-reference] > :not(.request-selection-subject) {
   grid-column: 2;
 }
-.request-selection-entry[data-reference] > .request-selection-draft {
+@media (max-width: 600px) {
+  .request-selection-entry[data-reference] {
+    display: block;
+  }
+  .request-selection-entry[data-reference] > .request-selection-subject {
+    margin-bottom: 4px;
+  }
+}
+
+.request-selection-targets {
+  margin: 10px 0 0;
+  padding-inline-start: 20px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.request-selection-targets > .request-selection-target + .request-selection-target {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.request-selection-target-title {
   margin: 0;
+  color: var(--ink);
+}
+.request-selection-values {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.request-selection-values .request-selection-value {
+  color: var(--brand);
+}
+.request-selection-value-context {
+  margin: 3px 0 0;
+  padding-inline-start: 16px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.request-selection-scopes,
+.request-selection-history {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.request-selection-scopes > summary,
+.request-selection-history > summary {
+  width: fit-content;
+  padding-block: 3px;
+  cursor: pointer;
+}
+.request-selection-scopes > ol {
+  padding-inline-start: 18px;
+  margin: 5px 0 0;
+}
+.request-selection-history {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.request-selection-unassigned {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.request-selection-unassigned section + section {
+  margin-top: 8px;
 }

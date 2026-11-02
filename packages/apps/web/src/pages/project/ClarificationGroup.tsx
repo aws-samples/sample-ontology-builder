@@ -44,7 +44,6 @@ export function ClarificationGroup({
   failed = false,
   onReply,
   onReplyBatch,
-  onPreview,
 }: {
   questions: Question[];
   snapshot?: KnowledgeSnapshot;
@@ -56,7 +55,6 @@ export function ClarificationGroup({
   failed?: boolean;
   onReply: (id: string, reply: ClarifyReply) => void;
   onReplyBatch: (items: ClarificationBatchItem[]) => void;
-  onPreview?: (id: string, reply: ClarifyReply | undefined) => void;
 }) {
   const { t } = useTranslation('project');
   const retained = useChoiceDrafts();
@@ -144,7 +142,10 @@ export function ClarificationGroup({
   );
   const tabs = [...offers.map((offer) => offer.question.id), 'review'];
   const active = tabs.includes(current.active) ? current.active : tabs[0];
-  const choiceLayout = useChoiceLayout(active, !allSubmitted);
+  const choiceLayout = useChoiceLayout(active, !allSubmitted, {
+    preferredHeight: 340,
+    fitContent: true,
+  });
   const at = tabs.indexOf(active);
   const offer = offers.find((item) => item.question.id === active);
   const draft = offer ? current.drafts[offer.question.id] : undefined;
@@ -176,7 +177,6 @@ export function ClarificationGroup({
       sameChoiceOffers.map((item) => {
         const next = { ...current.drafts[item.question.id], choice: draft.choice, remember: false };
         retained.write(item, next);
-        onPreview?.(item.question.id, clarificationReply(item, next));
         return [item.question.id, next];
       }),
     );
@@ -200,10 +200,6 @@ export function ClarificationGroup({
   };
   const update = (change: Partial<ClarificationDraft>) => {
     if (!offer || locked || offer.question.status === 'clarified' || draft?.sent) return;
-    onPreview?.(
-      offer.question.id,
-      clarificationReply(offer, { ...current.drafts[offer.question.id], ...change }),
-    );
     retained.write(offer, { ...current.drafts[offer.question.id], ...change });
     setState((previous) => ({
       ...previous,
@@ -271,6 +267,17 @@ export function ClarificationGroup({
                 total: candidates.length,
               })}
         </output>
+        {!allSubmitted && (
+          <p className="clarification-group-guidance" role="status">
+            {t(
+              locked
+                ? 'clarificationGroup.busy'
+                : scopeOnly
+                  ? 'scopeSelection.groupDescription'
+                  : 'clarificationGroup.description',
+            )}
+          </p>
+        )}
       </header>
       {allSubmitted ? (
         <div className="clarification-group-submitted" role="status">
@@ -289,20 +296,6 @@ export function ClarificationGroup({
         </div>
       ) : (
         <>
-          <div className="clarification-group-guidance">
-            <p className="clarification-group-waiting" role="status">
-              {t(
-                locked
-                  ? 'clarificationGroup.busy'
-                  : scopeOnly
-                    ? 'clarificationGroup.scopeWaiting'
-                    : 'clarificationGroup.waiting',
-              )}
-            </p>
-            <p className="scope-selection-description">
-              {t(scopeOnly ? 'scopeSelection.description' : 'clarificationGroup.description')}
-            </p>
-          </div>
           <TabList
             label={t('clarificationGroup.tabs')}
             tabs={tabs}

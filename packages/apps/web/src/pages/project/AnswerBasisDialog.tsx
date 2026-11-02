@@ -47,7 +47,7 @@ function Lane({
         <span className="basis-lane-icon" aria-hidden="true">
           <Icon size={14} />
         </span>
-        {title}
+        <span className="basis-lane-title">{title}</span>
       </h4>
       <div className="basis-cards">{children}</div>
     </section>
@@ -106,7 +106,6 @@ export function AnswerBasisDialog({
           </Suspense>
         ) : (
           <div className="basis-flow">
-            <span className="basis-flow-line" aria-hidden="true" />
             {basis.terms.length > 0 && (
               <Lane icon={BookOpenText} title={t('basis.terms')} step={step++}>
                 {basis.terms.map((w) => (

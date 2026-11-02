@@ -2,25 +2,44 @@
   display: flex;
   flex-direction: column;
   margin-bottom: 18px;
+  padding: 12px;
+  container-type: inline-size;
+}
+.clarification-group > .scope-selection-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+.clarification-group > .scope-selection-heading > output {
+  justify-self: end;
 }
 .clarification-group-guidance {
-  margin: 12px 0 16px;
-}
-.clarification-group-waiting {
+  grid-column: 1 / -1;
   margin: 0;
-  color: var(--ink);
+  color: var(--muted);
   font-size: 12px;
-  line-height: 1.65;
+  line-height: 1.5;
 }
-.clarification-group-guidance .scope-selection-description {
-  margin: 4px 0 0;
-  line-height: 1.6;
+.clarification-group .scope-selection-heading h3 {
+  font-size: 14px;
+}
+.clarification-group-panel {
+  padding: 10px 3px;
+}
+.clarification-group-panel h4 {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: normal;
 }
 .clarification-group-tabs {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
   gap: 6px;
   overflow: visible;
+  padding-bottom: 6px;
 }
 .clarification-group-tabs > button {
   position: relative;
@@ -55,23 +74,35 @@
 }
 .clarification-group > .scope-selection-footer {
   flex-shrink: 0;
+  min-height: 45px;
+  padding-top: 8px;
+  gap: 8px;
 }
 .clarification-group-prompt {
-  margin: 0 0 15px;
-  line-height: 1.65;
+  margin: 0 0 8px;
+  line-height: 1.5;
   color: var(--ink);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
 .clarification-group-options {
   display: grid;
-  gap: 8px;
+  gap: 6px;
+}
+.clarification-group-options[role='radiogroup']:not(:has(small)) {
+  display: flex;
+  flex-wrap: wrap;
+}
+.clarification-group-options[role='radiogroup']:not(:has(small)) > label {
+  flex: 1 1 max-content;
+  max-width: 100%;
 }
 .clarification-group-option {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 12px;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: rgb(var(--surface-rgb) / 25%);
@@ -88,8 +119,7 @@
 }
 .clarification-group-option > span {
   min-width: 0;
-  display: grid;
-  gap: 5px;
+  display: block;
   font-size: 13px;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -103,12 +133,18 @@
   font-size: 11px;
   line-height: 1.6;
 }
+.clarification-group-option small::before {
+  content: ' · ';
+}
+.clarification-group-panel .clarification-group-note {
+  margin: 8px 0 0;
+}
 .clarification-group fieldset:disabled .clarification-group-option {
   cursor: default;
   opacity: 0.65;
 }
 .clarification-group-remember {
-  margin-top: 16px;
+  margin-top: 10px;
 }
 .clarification-group-review,
 .clarification-group-submitted ul {
@@ -117,7 +153,7 @@
   list-style: none;
 }
 .clarification-group-review > li {
-  padding: 13px 0;
+  padding: 8px 0;
 }
 .clarification-group-review > li + li,
 .clarification-group-submitted li + li {
@@ -138,7 +174,8 @@
 .clarification-group-review strong {
   min-width: 0;
   font-size: 13px;
-  line-height: 1.6;
+  font-weight: 500;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .clarification-group-review button small {
@@ -148,9 +185,9 @@
 }
 .clarification-group-review p,
 .clarification-group-review ul {
-  margin: 8px 0 0;
+  margin: 4px 0 0;
   font-size: 12px;
-  line-height: 1.65;
+  line-height: 1.5;
   color: var(--brand);
   overflow-wrap: anywhere;
 }
@@ -178,6 +215,27 @@
 .clarification-group-submitted li small {
   flex: none;
 }
+@container (min-width: 620px) {
+  .clarification-group > .scope-selection-heading {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .clarification-group > .scope-selection-heading > output {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .clarification-group-guidance {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .clarification-group-review > li:has(> p) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(150px, 0.55fr);
+    gap: 4px 12px;
+  }
+  .clarification-group-review > li > p {
+    margin-top: 0;
+  }
+}
 @media (max-width: 600px) {
   .clarification-group-review button {
     display: grid;
@@ -186,18 +244,18 @@
 }
 
 @media (max-width: 600px), (max-height: 760px) {
-  .clarification-group-guidance {
-    margin: 8px 0 10px;
-  }
-  .clarification-group-guidance .clarification-group-waiting {
-    display: none;
-  }
   .clarification-group > .scope-selection-footer > .clarification-group-note {
     display: none;
   }
 }
 
 @media (max-width: 600px) {
+  .clarification-group {
+    padding: 12px;
+  }
+  .clarification-group-option {
+    min-height: 44px;
+  }
   .clarification-group-tabs {
     grid-template-columns: repeat(auto-fit, minmax(54px, 1fr));
     gap: 4px;

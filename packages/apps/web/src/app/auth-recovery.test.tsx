@@ -42,7 +42,13 @@ const page = () =>
   );
 
 beforeEach(() => {
-  Object.assign(auth, { isAuthenticated: false, error: undefined, user: undefined });
+  Object.assign(auth, {
+    isLoading: false,
+    isAuthenticated: false,
+    activeNavigator: undefined,
+    error: undefined,
+    user: undefined,
+  });
   for (const f of [auth.signinRedirect, auth.clearStaleState, auth.removeUser]) f.mockClear();
 });
 afterEach(() => {
@@ -51,11 +57,15 @@ afterEach(() => {
 });
 
 test('a sign-in answer opened again is begun afresh once, quietly, its answer taken off the address', async () => {
-  window.history.replaceState({}, '', '/?code=old&state=gone');
+  window.history.replaceState({}, '', '/projects/p1?code=old&state=gone#ask');
   auth.error = new Error('No matching state found in storage');
   page();
   await waitUntil(() => expect(auth.signinRedirect).toHaveBeenCalledTimes(1));
   expect(window.location.search).toBe('');
+  expect(auth.signinRedirect).toHaveBeenCalledWith({
+    state: { returnTo: '/' },
+    extraQueryParams: { lang: 'ko' },
+  });
   expect(screen.getByText('로그인 중')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).toBeNull();
 });
@@ -82,6 +92,10 @@ test('stale again after its one retry, it is said, with a way to sign in again, 
   expect(sessionStorage.getItem('knoria-signin-retried')).toBeNull();
   expect(window.location.search).toBe('');
   expect(auth.signinRedirect).toHaveBeenCalledTimes(2);
+  expect(auth.signinRedirect).toHaveBeenLastCalledWith({
+    state: { returnTo: '/' },
+    extraQueryParams: { lang: 'ko' },
+  });
 });
 
 test('any other sign-in failure is said with the way to sign in again, not retried', async () => {
@@ -92,13 +106,37 @@ test('any other sign-in failure is said with the way to sign in again, not retri
   expect(auth.signinRedirect).not.toHaveBeenCalled();
 });
 
-test('a sign-in that comes back right lands where it began', () => {
-  window.history.replaceState({}, '', '/?code=fresh&state=s1');
+test.each([
+  [
+    'a project address from an earlier release',
+    { state: { returnTo: '/projects/p1?open=knowledge#ask' } },
+  ],
+  ['an external address', { state: { returnTo: 'https://other.example/projects/p1' } }],
+  ['a protocol-relative address', { state: { returnTo: '//other.example/projects/p1' } }],
+  ['missing state', {}],
+  ['a missing user', undefined],
+])('a completed sign-in opens the project list despite %s', (_name, user) => {
+  window.history.replaceState({}, '', '/?code=fresh&state=s1#old-project');
   auth.isAuthenticated = true;
   auth.user = { profile: { email: 'a@example.com' } };
   page();
-  given.onSigninCallback?.({ state: { returnTo: '/projects/p1?open=knowledge' } });
-  expect(window.location.pathname + window.location.search).toBe('/projects/p1?open=knowledge');
+  expect(given.onSigninCallback).toBeDefined();
+  given.onSigninCallback?.(user);
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe('/');
   expect(screen.getByText('the app')).toBeInTheDocument();
   expect(auth.signinRedirect).not.toHaveBeenCalled();
+});
+
+test('an already authenticated project visit or refresh keeps its current address', () => {
+  const address = '/projects/p1?open=knowledge#ask';
+  window.history.replaceState({}, '', address);
+  auth.isAuthenticated = true;
+  auth.user = { profile: { email: 'a@example.com' } };
+  for (let visit = 0; visit < 2; visit++) {
+    const shown = page();
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(address);
+    expect(screen.getByText('the app')).toBeInTheDocument();
+    expect(auth.signinRedirect).not.toHaveBeenCalled();
+    shown.unmount();
+  }
 });

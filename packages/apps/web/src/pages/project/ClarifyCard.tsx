@@ -42,7 +42,6 @@ function SingleClarifyCard({
   failed = false,
   arrived = false,
   onReply,
-  onPreview,
 }: {
   question: Question;
   canReply: boolean;
@@ -52,7 +51,6 @@ function SingleClarifyCard({
   /** Asked back just now: its words come in as they arrive. */
   arrived?: boolean;
   onReply: (reply: ClarifyReply) => void;
-  onPreview?: (reply: ClarifyReply | undefined) => void;
 }) {
   const { t } = useTranslation('project');
   const clarification = question.answer?.clarification;
@@ -77,16 +75,7 @@ function SingleClarifyCard({
   type Choice = number | 'text';
   const choices: Choice[] = [...clarification.options.map((_, index) => index), 'text'];
   const readyWith = (c: Choice | null) => (c === 'text' ? text.trim().length > 0 : c !== null);
-  const preview = (nextChoice: Choice | null, nextText: string, nextRemember: boolean) => {
-    onPreview?.(
-      nextChoice === 'text'
-        ? nextText.trim()
-          ? { text: nextText.trim(), remember: keepable && nextRemember }
-          : undefined
-        : nextChoice !== null
-          ? { option: nextChoice, remember: keepable && nextRemember }
-          : undefined,
-    );
+  const retain = (nextChoice: Choice | null, nextText: string, nextRemember: boolean) => {
     if (offer)
       retained.write(offer, {
         ...retained.read(offer),
@@ -97,15 +86,15 @@ function SingleClarifyCard({
   };
   const choose = (next: Choice) => {
     setChoiceState(next);
-    preview(next, text, remember);
+    retain(next, text, remember);
   };
   const updateText = (next: string) => {
     setTextState(next);
-    preview(choice, next, remember);
+    retain(choice, next, remember);
   };
   const updateRemember = (next: boolean) => {
     setRememberState(next);
-    preview(choice, text, next);
+    retain(choice, text, next);
   };
   // What is sent is the choice named, when a key names one, else the one checked.
   const send = (c: Choice | null = choice) => {

@@ -109,7 +109,7 @@ for (const order of permutations)
     const root = scope('root', '시리얼 해시의 원장과 서비스 기록을 확인해 주세요.', planned);
     const companies = planned.map((label, index) =>
       q(`company-${index}`, {
-        question: `${label}의 회사 범위`,
+        question: label,
         parent_id: root.id,
         agent_turn_id: 'step-1',
         status: 'needs_clarification',
@@ -375,6 +375,15 @@ for (const order of permutations)
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           ),
       );
+    const expectTargetOverview = async () => {
+      const overview = page.locator('.request-selection-targets');
+      await expect(overview.locator('.request-selection-target')).toHaveCount(planned.length);
+      for (const [index, label] of planned.entries()) {
+        await expect(overview.locator(`[data-target-number="${index + 1}"]`)).toContainText(label);
+        expect((await overview.innerText()).split(label)).toHaveLength(2);
+      }
+      await expect(page.locator('.request-selection-history')).toHaveJSProperty('open', false);
+    };
     const held = async () => {
       await expect(page.getByRole('cell', { name: /^CURRENT-/ })).toHaveCount(0);
       await expect(page.getByRole('cell', { name: 'PREVIOUS-KEPT', exact: true })).toHaveCount(1);
@@ -427,6 +436,7 @@ for (const order of permutations)
     const host = page.locator('.conversation-choices:visible');
     await expect(host).toHaveCount(1);
     await host.getByRole('tab', { name: '검토', exact: true }).click();
+    await expect(page.locator('.request-selection-summary')).toHaveCount(0);
     await page.evaluate((planned) => {
       const ch = window as unknown as Channel;
       const t = (ch.trace = { active: true, allow: false, seen: false, frames: [] as Frame[] });
@@ -465,7 +475,7 @@ for (const order of permutations)
       draw();
     }, planned);
     try {
-      await host.getByRole('button', { name: '선택한 항목 조회', exact: true }).click();
+      await host.getByRole('button', { name: '선택한 대상 조회', exact: true }).click();
       await accepted(1);
       root.status = 'clarified';
       root.parts = companies.map((item) => item.id);
@@ -473,13 +483,17 @@ for (const order of permutations)
       await expect(host).toHaveCount(1);
       const companyCard = host.locator('.clarification-group');
       await expect(companyCard.getByRole('tab')).toHaveCount(4);
+      const priorSelection = await page.locator('.request-selection-summary').innerHTML();
       for (let i = 0; i < 3; i++) {
         await companyCard.getByRole('tab').nth(i).click();
         await companyCard.getByRole('radio').first().check();
       }
       await companyCard.getByRole('tab', { name: '검토', exact: true }).click();
+      await expect(page.locator('.request-selection-entry')).toHaveCount(1);
+      expect(await page.locator('.request-selection-summary').innerHTML()).toBe(priorSelection);
       await companyCard.getByRole('button', { name: '답변 제출하고 계속', exact: true }).click();
       await accepted(2);
+      await expectTargetOverview();
       companies.forEach((item, index) => {
         item.status = 'clarified';
         item.parts = [index === 0 ? ledger.id : regions[index - 1].id];
@@ -490,8 +504,11 @@ for (const order of permutations)
       await expect(host).toHaveCount(1);
       const regionCard = host.locator('.clarification-group');
       await expect(regionCard.getByRole('tab')).toHaveCount(3);
+      const companySelections = await page.locator('.request-selection-summary').innerHTML();
       await regionCard.getByRole('tab', { name: '검토', exact: true }).click();
-      await regionCard.getByRole('button', { name: '선택한 항목 조회', exact: true }).click();
+      await expect(page.locator('.request-selection-entry')).toHaveCount(4);
+      expect(await page.locator('.request-selection-summary').innerHTML()).toBe(companySelections);
+      await regionCard.getByRole('button', { name: '선택한 대상 조회', exact: true }).click();
       await accepted(3);
       regions.forEach((item, index) => {
         item.status = 'clarified';
@@ -554,6 +571,15 @@ for (const order of permutations)
       await expect(page.getByRole('cell', { name: 'PREVIOUS-KEPT', exact: true })).toHaveCount(1);
       await expect(page.locator('.request-selection-summary')).toHaveCount(1);
       await expect(page.locator('.request-selection-entry')).toHaveCount(6);
+      await expectTargetOverview();
+      const selectionHistory = page.locator('.request-selection-history');
+      await selectionHistory.locator(':scope > summary').click();
+      for (const source of [root, ...companies, ...regions]) {
+        await expect(
+          page.locator(`.request-selection-entry[data-selection-id="${source.id}"]`),
+        ).toBeVisible();
+      }
+      await selectionHistory.locator(':scope > summary').click();
       await expect(page.locator('.conversation-choices:visible')).toHaveCount(0);
       await page.screenshot({ path: info.outputPath('all-results-final.png') });
       await twoFrames();

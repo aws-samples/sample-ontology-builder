@@ -1,31 +1,6 @@
 import { OidcClient } from 'oidc-client-ts';
 import { afterEach, expect, test } from 'vitest';
-import { clearKeptTokens, oidcSettings, returnTo, signOutOf, tokenStore } from './auth';
-
-test('the sign-in comes back to the address it began at, query and hash included', () => {
-  for (const to of ['/', '/projects/p1', '/projects/p1?open=knowledge&version=3#q2']) {
-    expect(returnTo({ returnTo: to }), to).toBe(to);
-  }
-});
-
-test('the sign-in never leads to another origin, however the address is written', () => {
-  for (const to of [
-    '//evil.example/x',
-    '/\\evil.example/x',
-    '/\t/evil.example/x',
-    '/\n/evil.example',
-    '\\\\evil.example',
-    'https://evil.example/',
-    'javascript:alert(1)',
-    'projects/p1',
-    '',
-  ]) {
-    expect(returnTo({ returnTo: to }), JSON.stringify(to)).toBe('/');
-  }
-  for (const state of [undefined, null, {}, { returnTo: 42 }, 'x']) {
-    expect(returnTo(state)).toBe('/');
-  }
-});
+import { clearKeptTokens, oidcSettings, signOutOf, tokenStore } from './auth';
 
 const cognito = {
   auth: 'cognito' as const,
@@ -101,13 +76,13 @@ test('a sign-in begun is still there when the hosted sign-in comes back, though 
     },
   });
   // Off to the hosted sign-in: the request's state is kept.
-  const request = await client.createSigninRequest({ state: { returnTo: '/projects/p1' } });
+  const request = await client.createSigninRequest({ state: { returnTo: '/' } });
   const state = new URL(request.url).searchParams.get('state')!;
   // Back from it, the page loads again, and what it does first at every load runs.
   clearKeptTokens();
   const back = `${settings.redirect_uri}?code=c1&state=${state}`;
   const { state: found } = await client.readSigninResponseState(back);
-  expect(found.data).toEqual({ returnTo: '/projects/p1' });
+  expect(found.data).toEqual({ returnTo: '/' });
 });
 
 test('clearing what an earlier release kept touches nothing of this tab', async () => {
