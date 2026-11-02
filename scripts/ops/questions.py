@@ -4,8 +4,13 @@ import argparse
 import json
 import time
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from ops import Commands
+
+if TYPE_CHECKING:
+    from application.projects.access import Role
+    from application.projects.repository import ProjectRepository
 
 
 def add(commands: Commands) -> None:
@@ -57,10 +62,10 @@ def ask_questions(args: argparse.Namespace) -> None:
         print(json.dumps(answered.model_dump(mode="json"), ensure_ascii=False, indent=1))
 
 
-def owner(projects, project_id: str, role) -> str:
+def owner(projects: ProjectRepository, project_id: str, role: type[Role]) -> str:
     """The project's first owner: a question is answered within its asker's membership and
     scope, and a sub that is no member is refused (7b9fc918f), so ops asks as a member."""
-    owners = sorted(m.sub for m in projects.members(project_id) if m.role == role.OWNER)
+    owners: list[str] = sorted(m.sub for m in projects.members(project_id) if m.role == role.OWNER)
     if not owners:
         raise SystemExit(f"{project_id}: no owner to ask as; pass --as <member sub>")
     return owners[0]
