@@ -12,6 +12,7 @@ def add(commands: Commands) -> None:
     ask = commands.add_parser("ask")
     ask.add_argument("project_id")
     ask.add_argument("questions", nargs="+")
+    ask.add_argument("--as", dest="asker", help="the member who asks (default: the owner)")
     ask.set_defaults(handler=ask_questions)
     passed = commands.add_parser("fallthroughs")
     passed.add_argument("project_id", nargs="?", help="none: every project")
@@ -28,12 +29,15 @@ def ask_questions(args: argparse.Namespace) -> None:
 
     from adapters.persistence.artifacts import S3ArtifactStore
     from adapters.persistence.question_store import DynamoQuestionRepository
+    from adapters.persistence.repository import DynamoProjectRepository
+    from application.projects.access import Role
     from application.questions.question_store import Question
 
     settings = deployed_settings()
     questions = DynamoQuestionRepository(
         settings.table_name, S3ArtifactStore(settings.artifact_bucket)
     )
+    asker = args.asker or owner(DynamoProjectRepository(settings.table_name), args.project_id, Role)
     worker = deployed_function("AnalysisWorker")
     for text in args.questions:
         now = datetime.now(UTC)
@@ -41,7 +45,7 @@ def ask_questions(args: argparse.Namespace) -> None:
             id=f"question-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}",
             project_id=args.project_id,
             question=text,
-            asked_by="ops",
+            asked_by=asker,
             asked_at=now,
             status="running",
         )
@@ -51,6 +55,15 @@ def ask_questions(args: argparse.Namespace) -> None:
         answered = questions.get(args.project_id, question.id)
         assert answered is not None  # put above
         print(json.dumps(answered.model_dump(mode="json"), ensure_ascii=False, indent=1))
+
+
+def owner(projects, project_id: str, role) -> str:
+    """The project's first owner: a question is answered within its asker's membership and
+    scope, and a sub that is no member is refused (7b9fc918f), so ops asks as a member."""
+    owners = sorted(m.sub for m in projects.members(project_id) if m.role == role.OWNER)
+    if not owners:
+        raise SystemExit(f"{project_id}: no owner to ask as; pass --as <member sub>")
+    return owners[0]
 
 
 def since_ms(value: str, now: float) -> int:
