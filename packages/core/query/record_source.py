@@ -169,6 +169,40 @@ def _plain_table(table: exp.Expr) -> bool:
     )
 
 
+_VIEW_PARTS = {"expressions", "from_", "where"}
+
+
+def _read_table(node: exp.Expr) -> exp.Table | None:
+    """The table a FROM or LEFT JOIN item reads all of or a filtered part of: a plain table,
+    or one table filtered in a derived table of its own columns (protect_row_policies
+    writes a table's row rule so). A derived table cannot reach the outer rows, so its
+    filter narrows only that table's rows, as an outer filter on it would."""
+    if _plain_table(node):
+        assert isinstance(node, exp.Table)
+        return node
+    if not isinstance(node, exp.Subquery) or not isinstance(node.this, exp.Select):
+        return None
+    if any(value for key, value in node.args.items() if key not in {"this", "alias"}):
+        return None
+    view = node.this
+    if any(value for key, value in view.args.items() if key not in _VIEW_PARTS):
+        return None
+    origin = view.args.get("from_")
+    inner = origin.this if origin is not None else None
+    if not isinstance(inner, exp.Table) or not _plain_table(inner):
+        return None
+    if not all(isinstance(item, exp.Column | exp.Star) for item in view.expressions):
+        return None
+    if view.find(exp.AggFunc) is not None:
+        return None
+    where = view.args.get("where")
+    for nested in where.find_all(exp.Select) if where is not None else ():
+        exists = nested.find_ancestor(exp.Exists)
+        if exists is None or exists.find_ancestor(exp.Select) is not view:
+            return None
+    return inner
+
+
 def _branches(tree: exp.Expr) -> list[exp.Select]:
     if isinstance(tree, exp.Select):
         return [tree]
@@ -187,8 +221,9 @@ def _driver(snapshot: KnowledgeSnapshot, tree: exp.Select, known: dict[str, str]
     ):
         raise _refuse("Unsupported outer query shape")
     origin = tree.args.get("from_")
-    driver = origin.this if origin is not None else None
-    if not isinstance(driver, exp.Table) or not _plain_table(driver):
+    source = origin.this if origin is not None else None
+    driver = _read_table(source) if source is not None else None
+    if source is None or driver is None:
         raise _refuse("FROM is not a direct unsampled table")
     table_id = known.get(_physical(driver))
     if table_id is None:
@@ -202,10 +237,10 @@ def _driver(snapshot: KnowledgeSnapshot, tree: exp.Select, known: dict[str, str]
             join.args.get("side") != "LEFT"
             or (join.args.get("kind") or "") not in {"", "OUTER"}
             or join.args.get("method")
-            or not _plain_table(join.this)
+            or (read := _read_table(join.this)) is None
         ):
             raise _refuse("A join may remove or replace driving records")
-        joined = by_id.get(known.get(_physical(join.this), ""))
+        joined = by_id.get(known.get(_physical(read), ""))
         if joined is None or joined.source_id != table.source_id:
             raise _refuse("A joined table is outside the verified source")
         joined_columns.update(column.name.lower() for column in joined.columns)
@@ -218,7 +253,7 @@ def _driver(snapshot: KnowledgeSnapshot, tree: exp.Select, known: dict[str, str]
         exists = nested.find_ancestor(exp.Exists)
         if exists is None or exists.find_ancestor(exp.Select) is not tree:
             raise _refuse("Only explicit EXISTS subqueries are verified in record filters")
-    base_alias = driver.alias_or_name.lower()
+    base_alias = source.alias_or_name.lower()
     base_columns = {column.name.lower() for column in table.columns}
     for column in where.find_all(exp.Column):
         if column.find_ancestor(exp.Select) is not tree:

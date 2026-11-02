@@ -3716,6 +3716,13 @@ def _cascade(
                     }
                 )
             )
+        if population is not None and first.status == "failed":
+            # A record list no path could keep its population for is refused, as the
+            # compiler's own refusal of it says, not a failure to retry.
+            from core.query.record_source import UNVERIFIED as UNKEPT
+
+            kept_code = first.refusal is not None and first.refusal.code in KO
+            data_refusal = first.refusal if kept_code else _refusal(UNKEPT, {})
         if data_refusal is not None:
             return begun.settled(
                 first.model_copy(
