@@ -272,7 +272,7 @@ export function CollectionContents({
     item = view.import;
   const notices = (
     <>
-      {item.error && <p className="form-error">{item.error}</p>}
+      {item.error && <p className="form-error">{jobError(item.error)}</p>}
       {item.stopped && <p className="form-error">{jobError(item.stopped)}</p>}
       {action.isError && <LoadError error={action.error} />}
       <SkippedFiles files={view.skipped ?? []} />

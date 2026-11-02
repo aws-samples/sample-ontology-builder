@@ -1021,6 +1021,33 @@ def test_several_years_ask_which_and_a_pick_is_read():
         resolved(held, spec, D(2026, 10, 28), "7월 매출", [f"{YEAR_PICKED}2009"])
 
 
+@pytest.mark.parametrize(
+    ("language", "label", "opening"),
+    [("en", "July, 2013", "The data holds July"), ("ja", "2013年7月", "データには")],
+)
+def test_year_choices_use_the_reader_language_without_changing_the_saved_choice(
+    language, label, opening
+):
+    from core.query.asked_words import READER
+    from core.query.relative_days import PeriodAsked, picked_year
+
+    token = READER.set(language)
+    try:
+        with pytest.raises(PeriodAsked) as asked:
+            resolved(
+                _held("2011-03-01", "2013-12-31"),
+                by_country(period_relative=RelativePeriod(relative="named", month=7)),
+                D(2026, 10, 28),
+                "7월 매출",
+            )
+    finally:
+        READER.reset(token)
+    assert asked.value.asking.question.startswith(opening)
+    assert asked.value.asking.term == "7월"
+    assert asked.value.asking.options[0].label == label
+    assert [picked_year(o) for o in asked.value.asking.options] == [2013, 2012, 2011]
+
+
 def test_the_calendar_s_year_stands_when_the_data_reaches_it_or_holds_no_such_days():
     july = RelativePeriod(relative="named", month=7)
     spec = by_country(period_relative=july)

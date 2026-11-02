@@ -7,6 +7,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, snapshot, table
 
@@ -217,6 +219,24 @@ def test_a_confirmed_conflict_is_asked_and_the_choice_is_learned():
     term = term_from_option(asking, document, source="conversation:c", added_by="alice")
     taught = data.model_copy(update={"terms": [term]})
     assert definition_choice(taught, counted(ACTIVE.id), "활성 공급사는 몇 곳이야?") is None
+
+
+@pytest.mark.parametrize(
+    ("language", "label"), [("en", "Document definition"), ("ja", "文書の定義")]
+)
+def test_document_definition_choice_translates_only_the_host_label(language, label):
+    from core.query.asked_words import READER
+
+    data = with_held(known(), held())
+    original = definition_choice(data, counted(ACTIVE.id), "활성 공급사는 몇 곳이야?")
+    token = READER.set(language)
+    try:
+        localized = definition_choice(data, counted(ACTIVE.id), "활성 공급사는 몇 곳이야?")
+    finally:
+        READER.reset(token)
+    assert localized.options[0].label == f"{label} (공급사 평가 기준.pdf)"
+    assert localized.options[0].description == original.options[0].description
+    assert localized.options[0].meaning == original.options[0].meaning
 
 
 def test_options_differ_in_their_answers():

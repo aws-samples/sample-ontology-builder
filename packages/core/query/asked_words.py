@@ -2,9 +2,8 @@
 
 The code's own questions back (which figure, which threshold, which service, which
 definition, which range) were written in Korean whatever the question's language. Each
-is said here by its kind and its parts, in the language the question was asked in
-(forms.question_language), set once for the answer being read (`READER`, answer.answer);
-Korean when none is set, as before.
+is said here by its kind and its parts, in the selected response language, or the
+question's language when none was selected (`READER`, answer.answer).
 """
 
 from contextvars import ContextVar
@@ -81,7 +80,142 @@ _SAID: dict[str, dict[str, str]] = {
         ),
     },
     "rows": {"ko": "{count}건", "en": "{count} rows", "ja": "{count}件"},
+    "result_rows": {"ko": "{count}행", "en": "{count} rows", "ja": "{count}行"},
     "no_rows": {"ko": "결과 없음", "en": "no rows", "ja": "結果なし"},
+    "more_values": {"ko": " 외 {count}개", "en": " and {count} more", "ja": "、ほか{count}件"},
+    "default_scope_option": {
+        "ko": "{word}({values}) 기준",
+        "en": "{word} ({values}) only",
+        "ja": "{word}({values})のみ",
+    },
+    "all_scope_option": {
+        "ko": "전체 {word} 기준",
+        "en": "All {word}",
+        "ja": "すべての{word}",
+    },
+    "document_definition": {
+        "ko": "문서의 정의 ({word})",
+        "en": "Document definition ({word})",
+        "ja": "文書の定義 ({word})",
+    },
+    "same_definition": {
+        "ko": " (데이터의 '{word}'와 같음)",
+        "en": " (same as '{word}' in the data)",
+        "ja": " (データの「{word}」と同じ)",
+    },
+    "whole_word_option": {
+        "ko": "'{word}'가 낱말로 든 값만 ({count})",
+        "en": "Only values containing '{word}' as a whole word ({count})",
+        "ja": "「{word}」を単語として含む値のみ ({count})",
+    },
+    "substring_option": {
+        "ko": "다른 낱말 안에 든 값까지 ({count}: {values})",
+        "en": "Also include matches within other words ({count}: {values})",
+        "ja": "ほかの単語の一部として含む値も含める ({count}: {values})",
+    },
+    "substring": {
+        "ko": (
+            "'{word}'가 다른 낱말 안에만 든 값({values})이 있습니다. "
+            "어디까지 셀까요? 값을 골라 좁힐 수도 있습니다."
+        ),
+        "en": (
+            "Some values contain '{word}' only within another word ({values}). "
+            "Which matches should be counted? You can also choose specific values."
+        ),
+        "ja": (
+            "「{word}」をほかの単語の一部としてのみ含む値({values})があります。"
+            "どこまで数えますか? 値を選んで絞り込むこともできます。"
+        ),
+    },
+    "year_option": {"ko": "{year}년 {word}", "en": "{word}, {year}", "ja": "{year}年{word}"},
+    "split_question": {
+        "ko": (
+            "이 질문은 {count}개 조회로 나뉩니다. 확인할 항목을 선택한 뒤 제출해 주세요: {options}"
+        ),
+        "en": (
+            "This question requires {count} queries. Select the items to run and submit: {options}"
+        ),
+        "ja": (
+            "この質問は{count}件の照会に分かれます。確認する項目を選んで送信してください: {options}"
+        ),
+    },
+    "split_item": {
+        "ko": (
+            "이 항목은 {count}개 조회로 나뉩니다. 확인할 항목을 선택한 뒤 제출해 주세요: {options}"
+        ),
+        "en": "This item requires {count} queries. Select the items to run and submit: {options}",
+        "ja": (
+            "この項目は{count}件の照会に分かれます。確認する項目を選んで送信してください: {options}"
+        ),
+    },
+    "split_disabled": {
+        "ko": "이 질문은 여러 계산으로 나뉩니다: {options}. 하나씩 물어 주세요.",
+        "en": "This question requires several calculations: {options}. Please ask one at a time.",
+        "ja": "この質問は複数の計算に分かれます: {options}。一つずつ質問してください。",
+    },
+    "split_again": {
+        "ko": "이 질문은 다시 여러 계산으로 나뉩니다: {options}. 하나씩 물어 주세요.",
+        "en": "This question needs further calculations: {options}. Please ask one at a time.",
+        "ja": "この質問はさらに複数の計算に分かれます: {options}。一つずつ質問してください。",
+    },
+    "split_too_many": {
+        "ko": (
+            "조회 항목은 최대 {count}개까지 선택할 수 있습니다. "
+            "항목을 줄이거나 질문을 더 짧게 작성해 주세요: {options}"
+        ),
+        "en": (
+            "Select at most {count} query items. "
+            "Reduce the number of items or shorten the question: {options}"
+        ),
+        "ja": (
+            "照会項目は最大{count}件まで選択できます。"
+            "項目を減らすか、質問を短くしてください: {options}"
+        ),
+    },
+    "split_invalid": {
+        "ko": (
+            "나눈 조회 중 비어 있거나 {count}자를 넘는 항목이 있어 선택지로 "
+            "보여 드릴 수 없습니다. 질문을 더 짧게 나누어 다시 물어 주세요: {options}"
+        ),
+        "en": (
+            "Some query items are empty or exceed {count} characters and cannot be offered. "
+            "Please split the question into shorter parts: {options}"
+        ),
+        "ja": (
+            "空の項目または{count}文字を超える項目があるため、選択肢を表示できません。"
+            "質問を短く分けてください: {options}"
+        ),
+    },
+    "selected_scopes": {
+        "ko": "선택한 {count}개 조회 범위를 각각 확인합니다.",
+        "en": "Checking each of the {count} selected query scopes.",
+        "ja": "選択した{count}件の照会範囲をそれぞれ確認します。",
+    },
+    "service_rows": {
+        "ko": "{word}의 {tables}(으)로 셉니다",
+        "en": "Count using {tables} for {word}",
+        "ja": "{word}の{tables}を使って数えます",
+    },
+    "table_rows": {
+        "ko": "{word}의 행으로 셉니다",
+        "en": "Count rows from {word}",
+        "ja": "{word}の行を数えます",
+    },
+    "each_scope": {
+        "ko": "범위마다 따로 보기",
+        "en": "Show each scope separately",
+        "ja": "範囲ごとに表示",
+    },
+    "each_scope_description": {
+        "ko": "범위마다 값을 하나씩 따로 보여 줍니다(합치지 않습니다)",
+        "en": "Show one value for each scope without combining them",
+        "ja": "範囲ごとに値を個別に表示します(合算しません)",
+    },
+    "codes_option": {
+        "ko": "{word}의 코드로 봅니다",
+        "en": "Use codes from {word}",
+        "ja": "{word}のコードを使います",
+    },
     "prefix": {
         "ko": "'{word}'(으)로 시작하는 값이 여럿입니다. 어느 값인가요? {options}",
         "en": "Several values begin with '{word}'. Which one do you mean? {options}",

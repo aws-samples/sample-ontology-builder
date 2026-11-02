@@ -557,7 +557,7 @@ export function AnalysisProgress({
           <div className="analysis-error-content">
             <code>{rawError.table}</code>
             <pre className="analysis-error-text" tabIndex={0} aria-label={t('analysis.rawError')}>
-              {rawError.message}
+              {jobError(rawError.message)}
             </pre>
           </div>
         )}

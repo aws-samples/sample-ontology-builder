@@ -77,7 +77,7 @@ def database():
         yield db
 
 
-def part(database, region, name):
+def part(database, region, name, response_language=None):
     """One region's part of the question, answered on its own as a split's part is, and
     as the agent reads it (the question's view)."""
 
@@ -103,6 +103,7 @@ def part(database, region, name):
         today=DAY,
         later=[AnswerPath("direct", direct)],
         part=True,
+        response_language=response_language,
     )
     question = {"id": f"q-{region}", "status": given.status, "answer": given.model_dump()}
     return given, answer_view("p", question)
@@ -150,6 +151,20 @@ def test_what_a_turn_found_settles_a_later_ask(database):
     assert settled_against(us, {"customer-a"}) == us
     # A split's answered parts count, as the split's result holds them.
     assert found_values([{"status": "split", "part_results": [eu, us]}]) == found
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [("en", "another part found it"), ("ja", "別の部分で見つかりました")],
+)
+def test_source_labels_do_not_change_the_language_of_a_settled_part(database, language, expected):
+    _, eu = part(database, "eu", "LIC-NAME-0002", response_language=language)
+    _, us = part(database, "us", "LIC-NAME-0002", response_language=language)
+    assert "우리 회사" in us["clarification"]["question"]
+    result = settled([eu, us])[1]
+    assert result["status"] == "answered"
+    assert expected in result["message"]
+    assert "LIC-NAME-0002" in result["message"]
 
 
 # The shape of 2026-10-29 eval AF: the QuerySpec path, the split's parts naming each

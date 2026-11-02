@@ -103,6 +103,121 @@ afterEach(async () => {
   await flush(() => i18n.changeLanguage('ko'));
 });
 
+test('a completed direct reply localizes its child notice without a wording request', async () => {
+  const note = {
+    code: 'period.no_data',
+    params: { start: '2026-10-01', end: '2026-10-31', newest: '2014-05-30' },
+    text: '요청 기간(2026-10-01~2026-10-31)에는 데이터가 없습니다. 최신 데이터는 2014-05-30까지입니다.',
+  };
+  const original = { ...parent, answer: { ...parent.answer!, message: note.text } };
+  const child: Question = {
+    ...result,
+    status: 'not_answerable',
+    error: note.text,
+    answer: {
+      ...result.answer!,
+      status: 'not_answerable',
+      message: note.text,
+      rows: [],
+      notes: [note],
+    },
+  };
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnswerWordingProject.Provider value="p">
+        {view(
+          original,
+          { ...turn, calls: [{ id: 'reply', name: 'reply', status: 'done', elapsed_ms: 1 }] },
+          [child],
+        )}
+      </AnswerWordingProject.Provider>
+    </QueryClientProvider>,
+  );
+  for (const [language, expected] of [
+    ['en', 'There is no data for 2026-10-01–2026-10-31. The newest data is from 2014-05-30.'],
+    [
+      'ja',
+      '指定期間（2026-10-01〜2026-10-31）のデータはありません。最新データは2014-05-30までです。',
+    ],
+  ]) {
+    await flush(() => i18n.changeLanguage(language));
+    await waitFor(() =>
+      expect(container.querySelector('.agent-prose')).toHaveTextContent(expected),
+    );
+    expect(container.querySelector('.agent-results .answer-availability')).toHaveTextContent(
+      expected,
+    );
+    expect(container).not.toHaveTextContent(note.text);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  expect(original.answer.message).toBe(note.text);
+  expect(original.response_language).toBe('en');
+});
+
+test('a completed direct reply localizes its child refusal without rewriting records', async () => {
+  const text = 'dw.orders에 없는 컬럼 주문번호';
+  const original = { ...parent, answer: { ...parent.answer!, message: text } };
+  const child: Question = {
+    ...result,
+    status: 'not_answerable',
+    error: text,
+    answer: {
+      ...result.answer!,
+      status: 'not_answerable',
+      message: text,
+      rows: [],
+      refusal: { code: 'column.unknown', params: { table: 'dw.orders', column: '주문번호' } },
+    },
+  };
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnswerWordingProject.Provider value="p">
+        {view(original, turn, [child])}
+      </AnswerWordingProject.Provider>
+    </QueryClientProvider>,
+  );
+  for (const [language, expected] of [
+    ['en', 'Column 주문번호 does not exist in dw.orders.'],
+    ['ja', 'dw.ordersに列주문번호はありません。'],
+  ]) {
+    await flush(() => i18n.changeLanguage(language));
+    await waitFor(() =>
+      expect(container.querySelector('.agent-prose')).toHaveTextContent(expected),
+    );
+    expect(container.querySelector('.agent-results .answer-problem')).toHaveTextContent(expected);
+    expect(container).not.toHaveTextContent(text);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  expect(original.answer.message).toBe(text);
+  expect(original.response_language).toBe('en');
+});
+
+test.each(['text-note', 'partial-match'])(
+  'a completed reply preserves arbitrary source prose (%s)',
+  async (kind) => {
+    const text = '원문에서 인용한 사용자 문장입니다.';
+    const message = kind === 'text-note' ? text : `${text} Further explanation.`;
+    const note = {
+      code: kind === 'text-note' ? 'text' : 'period.no_data',
+      params: { text, start: '2026-10-01', end: '2026-10-31', newest: '2014-05-30' },
+      text,
+    };
+    const original = { ...parent, answer: { ...parent.answer!, message } };
+    const child = { ...result, answer: { ...result.answer!, notes: [note] } };
+    const { container } = render(view(original, turn, [child]));
+    for (const language of ['en', 'ja']) {
+      await flush(() => i18n.changeLanguage(language));
+      await waitFor(() =>
+        expect(container.querySelector('.agent-prose')).toHaveTextContent(message),
+      );
+    }
+  },
+);
+
 test('a settled calculation is placed before its final explanation', async () => {
   const running = { ...parent, status: 'running' as const, answer: null };
   const { container, rerender } = render(

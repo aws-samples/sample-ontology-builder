@@ -32,6 +32,17 @@ const answer: Answer = {
   scanned_bytes: 0,
 };
 
+const noDataNote: Answer['notes'][number] = {
+  code: 'period.no_data',
+  params: { start: '2026-10-01', end: '2026-10-31', newest: '2014-05-30' },
+  text: '요청 기간(2026-10-01~2026-10-31)에는 데이터가 없습니다. 최신 데이터는 2014-05-30까지입니다.',
+};
+const noDataBeforeNote: Answer['notes'][number] = {
+  code: 'period.no_data_before',
+  params: { start: '2026-10-01', end: '2026-10-31', earliest: '2026-11-01' },
+  text: '요청 기간(2026-10-01~2026-10-31)에는 데이터가 없습니다. 데이터는 2026-11-01부터 있습니다.',
+};
+
 const question = (over: Partial<Question>): Question => ({
   id: 'q1',
   conversation_id: 'c1',
@@ -209,12 +220,14 @@ test('an unresolved-empty refusal keeps the unconfirmed explanation after status
           rows: [],
           refusal: { code: 'review.unresolved_empty' },
           fallthrough: [],
+          notes: [noDataNote],
         },
       })}
     />,
   );
   expect(screen.getByText(unconfirmedEmpty)).toBeVisible();
   expect(screen.queryByText(confirmedEmpty)).toBeNull();
+  expect(screen.queryByText(noDataNote.text)).toBeNull();
 });
 
 test('a current empty-result doubt takes priority over a no-data period note', () => {
@@ -273,40 +286,236 @@ test('a zero over unloaded days is shown as unavailable data, with its evidence 
   expect(screen.getByRole('button', { name: /만들어진 과정|근거|계산/ })).toBeInTheDocument();
 });
 
-test.each(['period.no_data', 'period.no_data_before'])(
-  '%s is informational when no result is available, but execution failures remain errors',
-  (code) => {
+test.each([
+  {
+    note: noDataNote,
+    en: 'There is no data for 2026-10-01–2026-10-31. The newest data is from 2014-05-30.',
+    ja: '指定期間（2026-10-01〜2026-10-31）のデータはありません。最新データは2014-05-30までです。',
+  },
+  {
+    note: noDataBeforeNote,
+    en: 'There is no data for 2026-10-01–2026-10-31. The data begins on 2026-11-01.',
+    ja: '指定期間（2026-10-01〜2026-10-31）のデータはありません。データは2026-11-01からです。',
+  },
+])(
+  '$note.code follows the reader language, but execution failures remain errors',
+  async ({ note, en, ja }) => {
     const missing: Answer = {
       ...answer,
       status: 'not_answerable',
       rows: [],
-      notes: [{ code, params: {}, text: '이 기간의 데이터가 없습니다.' }],
+      notes: [note],
+      fallthrough: [],
     };
     const { container, rerender } = render(
       <AnswerCard
         question={question({
           status: 'not_answerable',
           answer: missing,
-          error: '이 기간의 데이터가 없습니다.',
+          error: note.text,
         })}
       />,
     );
-    expect(container.querySelector('.answer-availability')).toHaveTextContent(
-      '이 기간의 데이터가 없습니다.',
-    );
-    expect(container.querySelector('.answer-problem')).toBeNull();
-    expect(container.querySelector('.answer-figure strong')).toBeNull();
-    rerender(
-      <AnswerCard
-        question={question({
-          status: 'failed',
-          answer: { ...missing, status: 'failed' },
-          error: 'Query timed out',
-        })}
-      />,
-    );
-    expect(container.querySelector('.answer-problem')).toHaveTextContent('Query timed out');
-    expect(container.querySelector('.answer-availability')).toBeNull();
+    try {
+      for (const [language, expected] of [
+        ['ko', note.text],
+        ['en', en],
+        ['ja', ja],
+        ['ko', note.text],
+      ]) {
+        await act(() => i18n.changeLanguage(language));
+        expect(container.querySelector('.answer-availability')).toHaveTextContent(expected);
+        expect(container.querySelector('.answer-problem')).toBeNull();
+        expect(container.querySelector('.answer-figure strong')).toBeNull();
+      }
+      rerender(
+        <AnswerCard
+          question={question({
+            status: 'failed',
+            answer: { ...missing, status: 'failed' },
+            error: 'Query timed out',
+          })}
+        />,
+      );
+      expect(container.querySelector('.answer-problem')).toHaveTextContent('Query timed out');
+      expect(container.querySelector('.answer-availability')).toBeNull();
+    } finally {
+      await act(() => i18n.changeLanguage('ko'));
+    }
+  },
+);
+
+test.each<{
+  note: Answer['notes'][number];
+  status: 'not_answerable' | 'failed';
+  en: string;
+  ja: string;
+}>([
+  {
+    note: {
+      code: 'cost.estimate',
+      params: { size: '12.5GB', limit: '10GB' },
+      text: '이 질문은 실행 전에 약 12.5GB를 읽는 것으로 재어져 한도(10GB)를 넘습니다. 기간을 좁히거나 조건을 더해 다시 물어 주세요.',
+    },
+    status: 'not_answerable',
+    en: 'Measured before running, this question would read about 12.5GB, over the 10GB limit. Ask again with a narrower period or another condition.',
+    ja: '実行前の見積もりでは約 12.5GB を読み、上限（10GB）を超えます。期間を狭めるか条件を加えて聞き直してください。',
+  },
+  {
+    note: {
+      code: 'cost.estimate_fits',
+      params: { size: '12.5GB', limit: '10GB', n: 7 },
+      text: '이 질문은 실행 전에 약 12.5GB를 읽는 것으로 재어져 한도(10GB)를 넘습니다. 기간을 7일로 좁히면 한도 안에 듭니다.',
+    },
+    status: 'not_answerable',
+    en: 'Measured before running, this question would read about 12.5GB, over the 10GB limit. A period of 7 days fits.',
+    ja: '実行前の見積もりでは約 12.5GB を読み、上限（10GB）を超えます。期間を 7 日に狭めれば上限内に収まります。',
+  },
+  {
+    note: {
+      code: 'cost.cap',
+      params: { start: '2026-10-01', end: '2026-10-31', spent: '10.1GB' },
+      text: '2026-10-01~2026-10-31을(를) 읽다가 스캔 상한에 닿아 멈췄습니다(10.1GB 읽음). 기간을 좁히거나 조건을 더해 다시 물어 주세요.',
+    },
+    status: 'not_answerable',
+    en: 'Stopped at the scan limit reading 2026-10-01–2026-10-31 (10.1GB read). Ask again with a narrower period or another condition.',
+    ja: '2026-10-01~2026-10-31を読む途中でスキャン上限に達して止まりました（10.1GB 読込）。期間を狭めるか条件を加えて聞き直してください。',
+  },
+  {
+    note: {
+      code: 'cost.cap_whole',
+      params: { spent: '10.1GB' },
+      text: '기간 없이 읽다가 스캔 상한에 닿아 멈췄습니다(10.1GB 읽음). 기간을 정하거나 조건을 더해 다시 물어 주세요.',
+    },
+    status: 'not_answerable',
+    en: 'Stopped at the scan limit reading with no period (10.1GB read). Ask again with a period or another condition.',
+    ja: '期間なしで読む途中でスキャン上限に達して止まりました（10.1GB 読込）。期間を決めるか条件を加えて聞き直してください。',
+  },
+  {
+    note: {
+      code: 'source.unreachable',
+      params: { reason: 'AccessDenied: 원본 역할' },
+      text: '데이터 원본에 접속하지 못해 질문을 실행하지 못했습니다. AccessDenied: 원본 역할',
+    },
+    status: 'failed',
+    en: 'Could not reach the data source, so the question was not run. AccessDenied: 원본 역할',
+    ja: 'データソースに接続できなかったため、質問を実行できませんでした。AccessDenied: 원본 역할',
+  },
+])(
+  '$note.code localizes the saved failure and path without rewriting diagnostics',
+  async ({ note, status, en, ja }) => {
+    const original = question({
+      status,
+      error: note.text,
+      answer: {
+        ...answer,
+        status,
+        rows: [],
+        notes: [note],
+        fallthrough: [
+          { engine: 'queryspec', kind: 'failed', reason: note.text },
+          { engine: 'direct', kind: 'failed', reason: 'Driver detail: 원본 역할' },
+        ],
+      },
+    });
+    const { container, rerender } = render(<AnswerCard question={original} />);
+    try {
+      for (const [language, expected] of [
+        ['en', en],
+        ['ja', ja],
+        ['ko', note.text],
+      ]) {
+        await act(() => i18n.changeLanguage(language));
+        expect(container.querySelector('.answer-problem')).toHaveTextContent(expected);
+        expect(container.querySelector('.answer-fallthrough')).toHaveTextContent(expected);
+        expect(container.querySelector('.answer-fallthrough')).toHaveTextContent(
+          'Driver detail: 원본 역할',
+        );
+      }
+      // A diagnostic merely containing the note can add information: retain it verbatim.
+      const additional = `${note.text} Extra detail from the source.`;
+      await act(() => i18n.changeLanguage('en'));
+      rerender(<AnswerCard question={{ ...original, error: additional }} />);
+      expect(container.querySelector('.answer-problem')).toHaveTextContent(additional);
+    } finally {
+      await act(() => i18n.changeLanguage('ko'));
+    }
+  },
+);
+
+test.each<{
+  code: string;
+  params: Record<string, string>;
+  text: string;
+  en: string;
+  ja: string;
+}>([
+  {
+    code: 'column.unknown',
+    params: { table: 'dw.orders', column: '주문번호' },
+    text: 'dw.orders에 없는 컬럼 주문번호',
+    en: 'Column 주문번호 does not exist in dw.orders.',
+    ja: 'dw.ordersに列주문번호はありません。',
+  },
+  {
+    code: 'date.form_unknown',
+    params: { column: 'dw.orders.ordered_at', use: 'time_key' },
+    text: 'dw.orders.ordered_at의 날짜 형식을 몰라 time_key(으)로 읽을 수 없습니다.',
+    en: 'The date format of dw.orders.ordered_at is unknown, so it cannot be read as time_key.',
+    ja: 'dw.orders.ordered_atの日付形式が不明なため、time_keyとして読み取れません。',
+  },
+  {
+    code: 'across.sources',
+    params: { tables: 'db_a.orders, db_b.members' },
+    text: '서로 다른 소스의 테이블(db_a.orders, db_b.members)은 한 질문에서 함께 계산하지 않습니다.',
+    en: 'Tables from different sources (db_a.orders, db_b.members) cannot be calculated together in one question.',
+    ja: '異なるソースのテーブル(db_a.orders, db_b.members)を一つの質問でまとめて計算することはできません。',
+  },
+])(
+  '$code localizes only the current refusal and matching path',
+  async ({ code, params, text, en, ja }) => {
+    const original = question({
+      status: 'not_answerable',
+      error: text,
+      answer: {
+        ...answer,
+        status: 'not_answerable',
+        message: text,
+        refusal: { code, params },
+        fallthrough: [
+          { engine: 'queryspec', kind: 'compile', code, reason: text },
+          { engine: 'ontop', kind: 'compile', code: 'other.reason', reason: text },
+          { engine: 'direct', kind: 'compile', code, reason: 'Earlier diagnostic: 원본 값' },
+        ],
+      },
+    });
+    const { container, rerender } = render(<AnswerCard question={original} />);
+    try {
+      for (const [language, expected] of [
+        ['en', en],
+        ['ja', ja],
+      ]) {
+        await act(() => i18n.changeLanguage(language));
+        expect(container.querySelector('.answer-problem')).toHaveTextContent(expected);
+        const paths = container.querySelectorAll('.answer-fallthrough li');
+        expect(paths[0]).toHaveTextContent(expected);
+        expect(paths[1]).toHaveTextContent(text);
+        expect(paths[2]).toHaveTextContent('Earlier diagnostic: 원본 값');
+      }
+      // Older or malformed metadata must keep the diagnostic, never empty placeholders.
+      for (const refusal of [
+        { code, params: {} },
+        { code: 'future.reason', params },
+      ]) {
+        rerender(
+          <AnswerCard question={{ ...original, answer: { ...original.answer!, refusal } }} />,
+        );
+        expect(container.querySelector('.answer-problem')).toHaveTextContent(text);
+        expect(container.querySelector('.answer-problem')).not.toHaveTextContent('{{');
+      }
+    } finally {
+      await act(() => i18n.changeLanguage('ko'));
+    }
   },
 );
 
@@ -371,6 +580,7 @@ test("the plan's own mistake is said as an internal error, kept, in the reader's
       engine: 'queryspec',
       fallthrough: [],
       refusal: { code: 'plan.crash', params: {} },
+      notes: [noDataNote],
     },
   });
   const { rerender } = render(<AnswerCard question={crashed} />);
@@ -378,6 +588,7 @@ test("the plan's own mistake is said as an internal error, kept, in the reader's
     screen.getByText('이 질문을 계산하는 중 내부 오류가 났습니다. 오류는 기록되었습니다.'),
   ).toBeInTheDocument();
   expect(screen.queryByText(/버킷/)).not.toBeInTheDocument();
+  expect(screen.queryByText(noDataNote.text)).toBeNull();
   await i18n.changeLanguage('en');
   rerender(<AnswerCard question={crashed} />);
   expect(
@@ -1186,7 +1397,13 @@ test.each(['records.source_required', 'records.population_unverified'])(
     const q = question({
       status: 'not_answerable',
       error: 'Set records_from.table and use LEFT JOIN or EXISTS.',
-      answer: { ...answer, status: 'not_answerable', rows: [], refusal: { code } },
+      answer: {
+        ...answer,
+        status: 'not_answerable',
+        rows: [],
+        refusal: { code },
+        notes: [noDataNote],
+      },
     });
     render(<AnswerCard question={q} />);
     expect(
@@ -1196,5 +1413,6 @@ test.each(['records.source_required', 'records.population_unverified'])(
     ).toBeVisible();
     expect(screen.queryByText(/records_from/)).toBeNull();
     expect(screen.queryByText('선택한 조회 범위에서 일치하는 기록이 없습니다.')).toBeNull();
+    expect(screen.queryByText(noDataNote.text)).toBeNull();
   },
 );

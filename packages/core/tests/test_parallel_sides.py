@@ -6,6 +6,8 @@ departure's, 0.3909, never asked). Synthetic tables only."""
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, snapshot, table
 
@@ -379,26 +381,40 @@ def test_the_question_back_is_asked_in_the_reader_s_language():
     assert asked("year", word="7월", options="2024年", language="ja").startswith("データには")
 
 
-def test_the_answer_path_asks_back_in_the_question_s_language():
+@pytest.mark.parametrize(
+    ("question", "language", "opening"),
+    [
+        ("What share of trips were late?", None, "Which threshold do you mean"),
+        ("지연된 운행 비율은?", "en", "Which threshold do you mean"),
+        ("지연된 운행 비율은?", "ja", "「지연 비율」はどの基準で見ますか?"),
+        ("What share of trips were late?", "ko", "'지연 비율'은(는) 어느 기준으로 볼까요?"),
+    ],
+)
+def test_the_answer_path_uses_the_selected_language_before_the_question_s(
+    question, language, opening
+):
     from datetime import date
 
     from test_query import FakeModel
 
     from core.analysis.athena import QueryResult
     from core.query.answer import answer
+    from core.query.asked_words import READER
 
     data = with_threshold_readings(
         with_parallel_readings(snapshot([TRIPS], metrics=[ALL, OUT_RATE, IN_COUNT]))
     )
     counter = iter(range(100))
+    before = READER.get()
     got = answer(
-        "What share of trips were late?", data, client=FakeModel(spec().model_dump(mode="json")),
+        question, data, client=FakeModel(spec().model_dump(mode="json")),
         model_id="m", run_sql=lambda *a: QueryResult(["m0"], [[str(next(counter))]], 0),
-        today=date(2026, 10, 25),
+        today=date(2026, 10, 25), response_language=language,
     )  # fmt: skip
     assert got.status == "needs_clarification"
     assert got.clarification is not None
-    assert got.clarification.question.startswith("Which threshold do you mean")
+    assert got.clarification.question.startswith(opening)
+    assert READER.get() == before
 
 
 def test_rewriting_sides_keeps_every_measure_and_what_refers_to_it():

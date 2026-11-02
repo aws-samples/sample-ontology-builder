@@ -154,6 +154,7 @@ export type DocumentEvidence = {
 
 export type Fallthrough = {
   engine: Engine;
+  code?: string;
   kind: 'shape' | 'not_answerable' | 'compile' | 'run' | 'empty' | 'doubted' | 'intent' | 'failed';
   reason: string;
   shape?: string;

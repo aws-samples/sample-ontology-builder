@@ -6,6 +6,7 @@ import { LoadError } from '../../components/LoadError';
 import { locale } from '../../i18n';
 import { formatBytes } from '../../lib/analyses';
 import { evaluationsApi, evaluationKeys, type EvaluationOutcome } from '../../lib/evaluations';
+import { jobError } from '../../lib/jobs';
 import type { QuestionModel } from '../../lib/questions';
 import { EvaluationAnswerView } from './EvaluationAnswerView';
 import { useRealtimeQuery } from '../../lib/useRealtime';
@@ -137,7 +138,7 @@ export function EvaluationResults({
       )}
       {(run.error || action.error || intend.error) && (
         <p className="form-error" role="alert">
-          {action.error?.message ?? intend.error?.message ?? run.error}
+          {action.error?.message ?? intend.error?.message ?? jobError(run.error)}
         </p>
       )}
       <section className="evaluation-performance" aria-label={t('performance')}>

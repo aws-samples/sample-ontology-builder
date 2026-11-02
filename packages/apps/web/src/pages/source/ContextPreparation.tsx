@@ -4,6 +4,7 @@ import { useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { asRead, documentProgress, type DocumentRecord } from '../../lib/documents';
+import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import { liveInterval } from '../../lib/realtime';
 import { useRealtimeQueries } from '../../lib/useRealtime';
@@ -226,12 +227,12 @@ export function ContextPreparation({
   function reason(state: MaterialState, doc: DocumentRecord | null | undefined) {
     if (state === 'partial') return t('reason.partial');
     if (state === 'missing') return t('reason.missing');
-    return doc?.error || t('reason.failed');
+    return doc?.error ? jobError(doc.error) : t('reason.failed');
   }
 
   function failureText() {
     // Nothing of the documents says why: the draft's own words are all there is.
-    if (!blocked.length) return draft.error || t('reason.prepare');
+    if (!blocked.length) return draft.error ? jobError(draft.error) : t('reason.prepare');
     const count = blocked.length;
     if (count === 1)
       return rest

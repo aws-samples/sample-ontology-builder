@@ -519,14 +519,18 @@ def _ask(term: str, ids: list[str], shown: dict[str, str], each: bool = False) -
     every member's figure apart, never summed (a figure per member is right for every
     aggregation; a total across members is not one, a person counted in two)."""
     options = [
-        Option(label=shown[i], description=f"{shown[i]}의 행으로 셉니다", refers=[TermRef(table=i)])
+        Option(
+            label=shown[i],
+            description=asked("table_rows", options="", word=shown[i]),
+            refers=[TermRef(table=i)],
+        )
         for i in ids
     ]
     if each and len(ids) > 1:
         options.append(
             Option(
-                label="범위마다 따로 보기",
-                description="범위마다 값을 하나씩 따로 보여 줍니다(합치지 않습니다)",
+                label=asked("each_scope", options=""),
+                description=asked("each_scope_description", options=""),
                 refers=[TermRef(table=i) for i in ids],
             )
         )

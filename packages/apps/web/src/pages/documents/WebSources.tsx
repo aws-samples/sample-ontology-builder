@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { LoadError } from '../../components/LoadError';
 import { collectionKeys } from '../../lib/document-collections';
+import { jobError } from '../../lib/jobs';
 import {
   DEFAULT_CAPS,
   chosenPages,
@@ -101,7 +102,7 @@ export function WebSourceSteps({
         </p>
       )}
       {source.phase === 'failed' && source.error && (
-        <p className="form-error">{t('web.failed', { error: source.error })}</p>
+        <p className="form-error">{t('web.failed', { error: jobError(source.error) })}</p>
       )}
       {imported && (
         <Imported
@@ -183,7 +184,9 @@ function Imported({
           </details>
         )}
       </header>
-      {source.error && <p className="form-error">{t('web.failed', { error: source.error })}</p>}
+      {source.error && (
+        <p className="form-error">{t('web.failed', { error: jobError(source.error) })}</p>
+      )}
       {canEdit && (
         <>
           {again.isError && <LoadError error={again.error} />}
@@ -349,7 +352,7 @@ function RaiseCaps({
     <div className="web-over-cap">
       <p>
         {t('web.overCap', {
-          reason: source.error,
+          reason: jobError(source.error),
           usd: source.measured_usd.toFixed(2),
           tokens: source.measured_tokens.toLocaleString(),
         })}

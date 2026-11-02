@@ -96,6 +96,23 @@ def test_a_table_no_other_shares_its_label_with_says_nothing():
 
 
 @pytest.mark.parametrize(
+    ("language", "label"),
+    [("en", "Show each scope separately"), ("ja", "範囲ごとに表示")],
+)
+def test_scope_options_translate_host_text_without_changing_references(language, label):
+    from core.query.alike_tables import _ask
+    from core.query.asked_words import READER
+
+    token = READER.set(language)
+    try:
+        asked = _ask("회원", [HOME.id, REGION.id], {HOME.id: "본사", REGION.id: "지역"}, each=True)
+    finally:
+        READER.reset(token)
+    assert [o.label for o in asked.options] == ["본사", "지역", label]
+    assert [r.table for r in asked.options[-1].refers] == [HOME.id, REGION.id]
+
+
+@pytest.mark.parametrize(
     ("mark", "question", "named"),
     [
         ("us", "us 고객 수", True),  # Hangul: a Latin two-letter word is an abbreviation

@@ -1,5 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { expect, test } from 'vitest';
+import i18n from '../../i18n';
+import type { EvaluationAnswer } from '../../lib/evaluations';
 import { EvaluationAnswerView } from './EvaluationAnswerView';
 
 test('shows missing requested explanation beside a correct numerical check', () => {
@@ -47,4 +49,42 @@ test('shows missing requested explanation beside a correct numerical check', () 
   expect(screen.getByText('요청 항목 충족 검토')).toBeInTheDocument();
   expect(screen.getByText(/서비스별 Failed 의미/)).toBeInTheDocument();
   expect(screen.getByText('설명 항목이 빠졌습니다.')).toBeInTheDocument();
+});
+
+test('saved evaluation errors follow the UI language while answer evidence stays verbatim', async () => {
+  const original = '원문에 기록된 한국어 설명';
+  const answer = {
+    status: 'failed',
+    verdict: 'unverified',
+    error: '[job.deadline_passed] 작업 제한 시간이 지났습니다.',
+    message: original,
+    clarification: {
+      verdict: 'unverified',
+      reason: '[job.start_failed] 작업을 시작하지 못했습니다.',
+    },
+    checks: [
+      {
+        kind: 'number',
+        required: true,
+        verdict: 'unverified',
+        reason: '[source.out_of_scope] 볼 수 없는 범위입니다.',
+      },
+    ],
+  } as unknown as EvaluationAnswer;
+  try {
+    await i18n.changeLanguage('en');
+    render(<EvaluationAnswerView label="After" answer={answer} />);
+    expect(screen.getByText(i18n.t('common:job.deadlinePassed'))).toBeInTheDocument();
+    expect(screen.queryByText(answer.error)).not.toBeInTheDocument();
+    expect(screen.getByText(original)).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('common:job.startFailed'))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('common:job.outOfScope'))).toBeInTheDocument();
+    await act(() => i18n.changeLanguage('ja'));
+    expect(screen.getByText(i18n.t('common:job.deadlinePassed'))).toBeInTheDocument();
+    expect(screen.getByText(original)).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('common:job.startFailed'))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('common:job.outOfScope'))).toBeInTheDocument();
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
 });

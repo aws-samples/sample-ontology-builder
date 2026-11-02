@@ -13,6 +13,7 @@ import { Button } from '../../components/Button';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import type { RegistrationSession } from '../../lib/evaluation-imports';
+import { jobError } from '../../lib/jobs';
 
 export function RegistrationConversation({
   sessionId,
@@ -147,7 +148,7 @@ export function RegistrationConversation({
                 <small>
                   {t(item.role === 'user' ? 'registration.you' : 'registration.assistant')}
                 </small>
-                <ModelMarkdown text={item.text} />
+                <ModelMarkdown text={item.role === 'assistant' ? jobError(item.text) : item.text} />
               </article>
             ))}
             {pending && (
@@ -159,7 +160,7 @@ export function RegistrationConversation({
             {live && !(last?.role === 'assistant' && last.text === live) && (
               <article data-role="assistant">
                 <small>{t('registration.assistant')}</small>
-                <ModelMarkdown text={live} />
+                <ModelMarkdown text={jobError(live)} />
               </article>
             )}
           </div>

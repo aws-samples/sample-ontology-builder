@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
+import i18n from '../../i18n';
 import { webApi, type WebPreview, type WebSource } from '../../lib/web-sources';
 import { AddDocumentDialog, LibraryDocumentDialog } from './DocumentLibraryDialogs';
 
@@ -57,6 +58,31 @@ const preview: WebPreview = {
 };
 
 afterEach(() => vi.restoreAllMocks());
+
+test('stored website failures follow the selected UI language', async () => {
+  const failed = {
+    ...source,
+    phase: 'failed',
+    error: '[job.start_failed] 작업을 시작하지 못했습니다.',
+  } as WebSource;
+  vi.spyOn(webApi, 'read').mockResolvedValue({ source: failed, preview: null, report: null });
+  try {
+    await i18n.changeLanguage('en');
+    show([failed]);
+    expect(
+      await screen.findByText(
+        i18n.t('documents:web.failed', { error: i18n.t('common:job.startFailed') }),
+      ),
+    ).toBeVisible();
+    await act(() => i18n.changeLanguage('ja'));
+    expect(
+      screen.getByText(i18n.t('documents:web.failed', { error: i18n.t('common:job.startFailed') })),
+    ).toBeVisible();
+    expect(screen.queryByText(failed.error)).not.toBeInTheDocument();
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
 
 function show(sources: WebSource[] = []) {
   vi.spyOn(webApi, 'list').mockResolvedValue({ sources });

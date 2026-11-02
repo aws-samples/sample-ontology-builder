@@ -14,6 +14,7 @@ listed, so the person can also narrow further. Picked, the reply is the exact li
 import json
 from collections.abc import Callable, Sequence
 
+from core.query.asked_words import asked
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Condition, Dimension, Measure, Option, QuerySpec, TermRef
 from core.query.words import contained_term, is_word_of
@@ -98,9 +99,14 @@ def chosen_values(spec: QuerySpec, chosen: Sequence[str]) -> tuple[QuerySpec, li
     return spec, notes
 
 
-def _listed(values: list[str]) -> str:
+def _listed(values: list[str], *, display: bool = False) -> str:
     shown = ", ".join(values[:SHOWN])
-    return shown + (f" 외 {len(values) - SHOWN}개" if len(values) > SHOWN else "")
+    if len(values) <= SHOWN:
+        return shown
+    more = len(values) - SHOWN
+    return shown + (
+        asked("more_values", options="", count=str(more)) if display else f" 외 {more}개"
+    )
 
 
 # A breakdown of at most this many groups is said group by group in an option's count.
@@ -116,7 +122,7 @@ def _figure(rows: list[list[str | None]] | None) -> str:
         return str(rows[0][0])
     if rows and len(rows) <= GROUPS_SAID and all(len(r) == 2 for r in rows):
         return ", ".join(f"{r[0]} {r[1]}" for r in rows)
-    return f"{len(rows)}행"
+    return asked("result_rows", options="", count=str(len(rows)))
 
 
 # A reading sent back once with the values its containment matched (answer.py): the
@@ -251,14 +257,19 @@ def match_check(
         # values holding the term only inside a longer word.
         options = [
             Option(
-                label=f"'{term}'가 낱말로 든 값만 ({_figure(as_words)})",
-                description=_listed(words),
+                label=asked("whole_word_option", options="", word=term, count=_figure(as_words)),
+                description=_listed(words, display=True),
                 meaning=f"'{term}'가 낱말로 든 값: {_listed(words)}",
                 refers=[ref.model_copy(update={"values": words})],
             ),
             Option(
-                label=f"다른 낱말 안에 든 값까지 ({_figure(as_held)}: {_listed(inside[:3])})",
-                description=_listed(held),
+                label=asked(
+                    "substring_option",
+                    options="",
+                    count=_figure(as_held),
+                    values=_listed(inside[:3], display=True),
+                ),
+                description=_listed(held, display=True),
                 meaning=f"'{term}'가 든 모든 값: {_listed(held)}",
                 refers=[ref.model_copy(update={"values": held})],
             ),
@@ -266,9 +277,8 @@ def match_check(
         return notes, Clarification(
             kind="choice",
             term=term,
-            question=(
-                f"'{term}'가 다른 낱말 안에만 든 값({_listed(inside[:3])})이 있습니다. "
-                "어디까지 셀까요? 값을 골라 좁힐 수도 있습니다."
+            question=asked(
+                "substring", options="", word=term, values=_listed(inside[:3], display=True)
             ),
             options=options,
         )

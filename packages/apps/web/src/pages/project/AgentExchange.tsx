@@ -74,6 +74,35 @@ export function AgentExchange({
     !question.cancel_requested &&
     !turn?.cancel_requested &&
     !['failed', 'cancelled'].includes(turn?.status ?? '');
+  // A direct reply can repeat a child engine's host notice as its final prose.
+  // Keep the original records; only a whole, structured notice is localized.
+  const hostNote =
+    readable && question.status === 'chat' && (!turn || turn.status === 'completed')
+      ? results
+          .filter((result) => !result.withheld && !result.cancel_requested)
+          .flatMap((result) => result.answer?.notes ?? [])
+          .find(
+            (note) =>
+              note.code !== 'text' &&
+              !note.code.startsWith('text.') &&
+              note.text === question.answer?.message,
+          )
+      : undefined;
+  const refusedChild =
+    readable && question.status === 'chat' && (!turn || turn.status === 'completed')
+      ? results.find(
+          (result) =>
+            !result.withheld &&
+            !result.cancel_requested &&
+            result.answer?.refusal &&
+            (result.answer.message === question.answer?.message ||
+              result.error === question.answer?.message),
+        )
+      : undefined;
+  const hostRefusal =
+    refusedChild?.answer?.refusal && question.answer?.message
+      ? { ...refusedChild.answer.refusal, text: question.answer.message }
+      : undefined;
   // Current stored children win over every cached result, including a new pending,
   // clarified or withheld state. Retain the prior arrival order for settled results.
   const early =
@@ -152,6 +181,8 @@ export function AgentExchange({
       <AnswerSlot
         {...shared}
         question={question}
+        hostNote={hostNote}
+        hostRefusal={hostRefusal}
         showAppliedAnswer={!applied.size && !consolidated?.conditionIds.has(question.id)}
         choiceHost={choiceHost}
         turn={turn}

@@ -66,6 +66,57 @@ afterEach(async () => {
   await act(() => i18n.changeLanguage('ko'));
 });
 
+test.each([false, true])(
+  'a canonical terminal host reply uses local messages without a model (agent: %s)',
+  async (withAgent) => {
+    const original: Question = {
+      ...question,
+      status: 'chat',
+      answer: {
+        ...question.answer!,
+        status: 'chat',
+        message: '대화를 찾을 수 없습니다.',
+        reason_shown: '',
+        evidence: [],
+      },
+    };
+    const turn: AgentTurn = {
+      id: original.id,
+      conversation_id: original.conversation_id,
+      status: 'completed',
+      cancel_requested: false,
+      created_at: '',
+      finished_at: '',
+      model_id: 'model',
+      calls: [],
+      question_ids: [],
+      model_calls: 1,
+      input_tokens: 0,
+      output_tokens: 0,
+      model_usd: 0,
+      withheld: '',
+    };
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AnswerWordingProject.Provider value="p">
+          <AnswerCard question={original} agent={withAgent ? { turn } : undefined} />
+        </AnswerWordingProject.Provider>
+      </QueryClientProvider>,
+    );
+    for (const [language, expected] of [
+      ['en', 'The conversation could not be found.'],
+      ['ja', '会話が見つかりません。'],
+    ]) {
+      await act(() => i18n.changeLanguage(language));
+      await waitFor(() => expect(container).toHaveTextContent(expected));
+      expect(container).not.toHaveTextContent(original.answer!.message);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
 test('saved mixed-language prose is really translated without changing results or source quotations', async () => {
   await i18n.changeLanguage('en');
   let finish: (r: Response) => void = () => {};

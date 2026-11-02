@@ -22,3 +22,9 @@ export function sayNote(t: TFunction<'notes'>, note: Note): string {
     interpolation: { escapeValue: false },
   }) as string;
 }
+
+/** A stored diagnostic can repeat a structured note; only that exact message is localized. */
+export function sayNoteText(t: TFunction<'notes'>, text: string, notes: Note[]): string {
+  const note = notes.find((candidate) => candidate.text === text);
+  return note ? sayNote(t, note) : text;
+}

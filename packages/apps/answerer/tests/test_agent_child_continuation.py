@@ -33,8 +33,16 @@ def enabled(app):
 class StoredSplit:
     """A fake durable worker: one slow query, one result, one real persisted choice."""
 
-    def __init__(self, app, *, scope=False, reply_status="answered"):
+    def __init__(
+        self,
+        app,
+        *,
+        scope=False,
+        reply_status="answered",
+        reply_message="This child could not complete.",
+    ):
         self.app, self.scope, self.reply_status = app, scope, reply_status
+        self.reply_message = reply_message
         self.started = []
         self.parent = None
         self.parts = []
@@ -95,9 +103,7 @@ class StoredSplit:
                     knowledge_version=1,
                     columns=["result"],
                     rows=[["selected child result"]] if self.reply_status == "answered" else [],
-                    message=""
-                    if self.reply_status == "answered"
-                    else "This child could not complete.",
+                    message="" if self.reply_status == "answered" else self.reply_message,
                 )
                 parts = []
             update(
@@ -294,6 +300,36 @@ def test_child_reply_failure_or_cancellation_does_not_replan_or_cancel_siblings(
     assert routing.requests == [] and len(worker.started) == 2
     slow = app.state.questions.get(connected, worker.parts[0].id)
     assert slow.status == "running" and not slow.cancel_requested
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("en", "The calculation could not be completed with the selected conditions."),
+        ("ja", "選択した条件で計算を完了できませんでした。"),
+    ],
+)
+def test_empty_child_failure_uses_the_selected_language_without_another_model_call(
+    app, client, as_user, connected, enabled, language, expected
+):
+    worker = StoredSplit(app, reply_status="not_answerable", reply_message="")
+    receipt, _, _ = first_choice(app, client, as_user, connected, worker)
+    prior = enabled.get(connected, receipt["turn"]["id"], "alice")
+    second = create(
+        client,
+        as_user,
+        connected,
+        nonce="localized-child-reply",
+        question="Show every requested service",
+        conversation_id=prior.conversation_id,
+        response_language=language,
+        reply_to=worker.parts[-1].id,
+        reply={"option": 0},
+    )
+    routing = Model()
+    events = run(app, routing, connected, second["turn"]["id"])
+    assert events[-2]["question"]["answer"]["message"] == expected
+    assert routing.requests == []
 
 
 def test_sibling_found_inside_default_settles_choice_before_deciding_to_return_early():

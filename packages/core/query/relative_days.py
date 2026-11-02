@@ -625,6 +625,40 @@ def picked_year(option: Option) -> int | None:
     return int(found.group(1)) if found else None
 
 
+def _named_label(period: RelativePeriod) -> str:
+    """The named days on a choice card; its stable meaning keeps the original note."""
+    language = READER.get()
+    if language == "ko":
+        return _asked(period).text
+    months = (
+        "",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    )
+
+    def day(month: int | None, date: int | None) -> str:
+        if language == "ja":
+            return f"{month}月" + (f"{date}日" if date else "")
+        return months[month or 0] + (f" {date}" if date else "")
+
+    start = day(period.month, period.day)
+    return (
+        f"{start}–{day(period.to_month, period.to_day)}"  # noqa: RUF001
+        if period.relative == "named_range"
+        else start
+    )
+
+
 def _in_data_year(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -660,9 +694,10 @@ def _in_data_year(
     picks = [int(c.removeprefix(YEAR_PICKED)) for c in chosen if c.startswith(YEAR_PICKED)]
     held = [y for y in reversed(picks) if y in years]
     if len(years) > 1 and not held:
+        label = _named_label(r)
         options = [
             Option(
-                label=f"{year}년 {asked}",
+                label=asked_sentence("year_option", options="", word=label, year=str(year)),
                 description=f"{begin}~{end}",
                 meaning=_YEAR_MEANING.format(asked=asked, year=year),
             )
@@ -674,7 +709,7 @@ def _in_data_year(
                 term=asked,
                 question=asked_sentence(
                     "year",
-                    word=asked,
+                    word=label,
                     options=", ".join(f"{y}{_YEAR_SAID.get(READER.get(), '')}" for y in years),
                 ),
                 options=options,

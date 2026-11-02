@@ -2,6 +2,7 @@ import { ArrowUp, Square } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Question, QuestionModel } from '../../lib/questions';
+import { jobError } from '../../lib/jobs';
 import { ModelPicker } from './ModelPicker';
 
 /**
@@ -107,7 +108,7 @@ export function QuestionComposer({
       )}
       {error && (
         <p className="form-error composer-error" role="alert">
-          {error.message}
+          {jobError(error.message)}
         </p>
       )}
       <div className="composer-footer">

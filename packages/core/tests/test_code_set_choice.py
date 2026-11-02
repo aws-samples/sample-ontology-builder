@@ -4,6 +4,8 @@ question names a value of the key of; naming none, asked back (code_set_choice).
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_code_set import CODES, SET
 from test_query_semantics import column, snapshot, table
@@ -53,6 +55,22 @@ def test_naming_no_service_asks_back_between_the_sets_of_the_name():
     assert spec == _paid()
     assert asked is not None and asked.kind == "choice" and asked.term == "상위 지역"
     assert [o.label for o in asked.options] == ["상위 지역 (GAME_A)", "상위 지역 (GAME_B)"]
+    assert [r.values for o in asked.options for r in o.refers] == [["GAME_A"], ["GAME_B"]]
+
+
+@pytest.mark.parametrize(
+    ("language", "phrase"), [("en", "Use codes from"), ("ja", "のコードを使います")]
+)
+def test_code_set_options_localize_host_description_and_keep_source_names(language, phrase):
+    from core.query.asked_words import READER
+
+    token = READER.set(language)
+    try:
+        _, asked = code_set_choice(KNOWN, _paid())
+    finally:
+        READER.reset(token)
+    assert [o.label for o in asked.options] == ["상위 지역 (GAME_A)", "상위 지역 (GAME_B)"]
+    assert all(phrase in o.description for o in asked.options)
     assert [r.values for o in asked.options for r in o.refers] == [["GAME_A"], ["GAME_B"]]
 
 

@@ -6,6 +6,8 @@ import { AnswerCard } from './AnswerCard';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
 import { AgentTurnPanel } from './AgentTurnPanel';
+import type { Note } from '../../lib/notes';
+import type { HostRefusal } from '../../lib/refusals';
 
 /** What a card does, through one stable object (Conversation keeps it stable). */
 export type SlotActions = {
@@ -57,6 +59,8 @@ export const AnswerSlot = memo(function AnswerSlot({
   choiceHost,
   showAppliedAnswer = true,
   hideAnswer = false,
+  hostNote,
+  hostRefusal,
 }: {
   question: Question;
   picked: boolean;
@@ -79,6 +83,9 @@ export const AnswerSlot = memo(function AnswerSlot({
   choiceHost?: HTMLElement | null;
   showAppliedAnswer?: boolean;
   hideAnswer?: boolean;
+  /** A child result's host notice exactly repeated by the completed parent. */
+  hostNote?: Note;
+  hostRefusal?: HostRefusal;
 }) {
   const answered = question.status === 'answered' && Boolean(question.answer);
   return (
@@ -95,6 +102,8 @@ export const AnswerSlot = memo(function AnswerSlot({
     >
       <AnswerCard
         question={question}
+        hostNote={hostNote}
+        hostRefusal={hostRefusal}
         onContentReady={onContentReady}
         embedded={embedded}
         finishing={turn?.status === 'completed' && !turn.withheld && !turn.cancel_requested}

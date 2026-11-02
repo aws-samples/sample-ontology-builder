@@ -37,6 +37,12 @@ def found_values(results: list[dict[str, Any]]) -> set[str]:
 
 
 def _language(text: str) -> str:
+    # These host questions may quote Korean source labels in an English/Japanese
+    # sentence. The quoted label must not select the follow-up's language.
+    if text.startswith("Within the default filter"):
+        return "en"
+    if text.startswith("既定のフィルター"):
+        return "ja"
     if re.search(r"[가-힣]", text):
         return "ko"
     if re.search(r"[぀-ヿ]", text):

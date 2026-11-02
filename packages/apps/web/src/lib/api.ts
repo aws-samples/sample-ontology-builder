@@ -1,11 +1,21 @@
 import i18n from '../i18n';
+import { jobError } from './jobs';
 
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    detail?: unknown,
   ) {
     super(message);
+    // Keep the server's structured response so an already displayed error follows a
+    // language change, just as a stored job error does.
+    if (detail !== undefined) {
+      Object.defineProperty(this, 'message', {
+        configurable: true,
+        get: () => errorMessage(detail) || message,
+      });
+    }
   }
 }
 
@@ -55,7 +65,7 @@ const CODED: Record<
  * refusal an object { code, message, … }.
  */
 export function errorMessage(detail: unknown): string {
-  if (typeof detail === 'string') return detail;
+  if (typeof detail === 'string') return jobError(detail);
   if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
     const { code, message, base_version, active_version, metrics, most } = detail as {
       code?: string;
@@ -81,11 +91,11 @@ export function errorMessage(detail: unknown): string {
         most: most ?? '?',
       });
     }
-    return typeof message === 'string' ? message : '';
+    return typeof message === 'string' ? jobError(message) : '';
   }
   if (Array.isArray(detail)) {
     return detail
-      .map((item) => String(item?.msg ?? '').replace(/^Value error, /, ''))
+      .map((item) => jobError(String(item?.msg ?? '').replace(/^Value error, /, '')))
       .filter(Boolean)
       .join(' ');
   }
@@ -106,7 +116,11 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (response.status === 401) signInAgain();
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new ApiError(response.status, errorMessage(body?.detail) || response.statusText);
+    throw new ApiError(
+      response.status,
+      errorMessage(body?.detail) || response.statusText,
+      body?.detail,
+    );
   }
   // A response with no body (204 No Content, a delete) is a success with nothing to read.
   if (response.status === 204 || response.status === 205) return undefined as T;

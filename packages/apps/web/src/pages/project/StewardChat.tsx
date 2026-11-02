@@ -30,6 +30,7 @@ import { keys } from '../../lib/query-keys';
 import { EvaluationButton } from '../evaluation/EvaluationDialog';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
+import { jobError } from '../../lib/jobs';
 
 /** What the conversation opens with: what it is about, and words to start from. */
 export type StewardStart = { about?: ChatAbout; seed?: string };
@@ -71,7 +72,7 @@ function CheckView({ check }: { check: ChatCheck }) {
         )}
       </summary>
       {check.error ? (
-        <p className="steward-check-error">{check.error}</p>
+        <p className="steward-check-error">{jobError(check.error)}</p>
       ) : (
         <table>
           <thead>
@@ -553,12 +554,12 @@ export function StewardChat({
         )}
         {chat.data?.status === 'failed' && (
           <p className="form-error" role="alert">
-            {t('steward.failed', { error: chat.data.error })}
+            {t('steward.failed', { error: jobError(chat.data.error) })}
           </p>
         )}
         {(send.isError || decide.isError) && (
           <p className="form-error" role="alert">
-            {(send.error ?? decide.error)?.message}
+            {jobError((send.error ?? decide.error)?.message ?? '')}
           </p>
         )}
         <ToEndButton shown={!atEnd} onClick={toEnd} />

@@ -93,7 +93,7 @@ from core.query.service_choice import asked_by_person
 from core.query.spec import QuerySpec
 from core.query.spec_running import hearing_plans, hearing_specs
 from core.query.table_pick_cache import TablePickCache
-from core.response_language import ResponseLanguageClient
+from core.response_language import ResponseLanguage, ResponseLanguageClient
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
 from core.stopping import Cancelled, Spent, StoppedClient
@@ -821,6 +821,7 @@ class QuestionRunner(TermLearning, NewestData):
                 chosen=chosen,
                 billed=billed,
                 stop=stop,
+                response_language=question.response_language,
             )
         if policy().flow and question.term_answer and result.clarification is not None:
             repeated = decision_key(result.clarification)
@@ -911,11 +912,18 @@ class QuestionRunner(TermLearning, NewestData):
             self.knowledge, question.project_id, snapshot.version
         ):
             raise Refused(409, "접근 범위 또는 지식이 바뀌었습니다. 다시 질문해 주세요.")
+        from core.query.asked_words import asked
+
         result = Answer(
             question=question.question,
             status="split",
             parts=parts,
-            message=f"선택한 {len(parts)}개 조회 범위를 각각 확인합니다.",
+            message=asked(
+                "selected_scopes",
+                options="",
+                count=str(len(parts)),
+                language=question.response_language,
+            ),
             knowledge_version=snapshot.version,
             model_id=self.model_id,
         )
@@ -1023,6 +1031,7 @@ class QuestionRunner(TermLearning, NewestData):
         chosen: Sequence[str] = (),
         billed: Billed | None = None,
         stop: Stop | None = None,
+        response_language: ResponseLanguage | None = None,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
@@ -1086,6 +1095,7 @@ class QuestionRunner(TermLearning, NewestData):
                     # A relative period past the data's newest day, counted to it too: under
                     # pins as well, by the pinned newest days (K review fix 3).
                     count_to_the_data=True,
+                    response_language=response_language,
                 )
                 attempt["outcome"] = found.status
                 attempt["failures"] = [
