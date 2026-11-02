@@ -20034,6 +20034,11 @@
       "title": "Result Digest",
       "default": ""
      },
+     "exact_result_digest": {
+      "type": "string",
+      "title": "Exact Result Digest",
+      "default": ""
+     },
      "evidence_mode": {
       "type": "string",
       "enum": [

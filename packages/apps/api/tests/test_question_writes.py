@@ -5,9 +5,21 @@ what another step wrote meanwhile is kept, and a step that keeps meeting writes 
 import logging
 from datetime import UTC, datetime
 
+import pytest
+
+from application.projects.repository import Project
 from application.questions.question_store import OntopRun, Question, QuestionChanged, update
 from core.query.answer import Answer
-from core.query.firewall import EVERYTHING
+
+
+@pytest.fixture(autouse=True)
+def member_project(app):
+    """The worker answers a current member's question in an existing project."""
+    now = datetime.now(UTC)
+    app.state.projects.create(
+        Project(id="p", name="Project", description="", created_at=now, updated_at=now),
+        owner_sub="alice",
+    )
 
 
 def asked(status: str = "running", **fields) -> Question:
@@ -136,7 +148,6 @@ def test_the_paths_tried_are_shown_as_the_cascade_falls_through_and_cleared_at_t
     questions = runner.questions
     questions.put(asked())
     monkeypatch.setattr(runner, "snapshot", lambda *_args: None)
-    monkeypatch.setattr(runner, "scopes", lambda *_args: EVERYTHING)
     monkeypatch.setattr(runner, "later", lambda *_args, **_kwargs: ())
     seen: list[tuple[str, str, list[str]]] = []
 

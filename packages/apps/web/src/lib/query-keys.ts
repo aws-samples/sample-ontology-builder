@@ -10,6 +10,7 @@ const source = (projectId: string, sourceId: string) =>
   [...project(projectId), 'sources', sourceId] as const;
 const document = (projectId: string, documentId: string) =>
   [...project(projectId), 'documents', documentId] as const;
+const review = (projectId: string) => [...project(projectId), 'knowledge-review'] as const;
 
 export const keys = {
   /** The projects a person has: the list. */
@@ -18,6 +19,28 @@ export const keys = {
   project,
   projectGraph: (projectId: string) => [...knowledge(projectId), 'project-graph'] as const,
   projectDetail: (projectId: string) => [...project(projectId), 'detail'] as const,
+  decisions: (projectId: string, ...of: unknown[]) =>
+    [...knowledge(projectId), 'decisions', ...of] as const,
+  decisionStates: (projectId: string, ...of: unknown[]) =>
+    [...knowledge(projectId), 'decision-states', ...of] as const,
+  review: {
+    all: review,
+    settings: (projectId: string) => [...review(projectId), 'settings'] as const,
+    cases: (projectId: string, ...of: unknown[]) => [...review(projectId), 'cases', ...of] as const,
+    case: (projectId: string, id: string, ...of: unknown[]) =>
+      [...review(projectId), 'case', id, ...of] as const,
+    history: (projectId: string, id: string, ...of: unknown[]) =>
+      [...review(projectId), 'history', id, ...of] as const,
+    suggestions: (projectId: string, id: string) =>
+      [...review(projectId), 'suggestions', id] as const,
+    sources: (projectId: string, id: string, revision: number, after: string) =>
+      [...review(projectId), 'sources', id, revision, after] as const,
+    dependency: (projectId: string, id: string, after: string) =>
+      [...review(projectId), 'dependency', id, after] as const,
+    impact: (projectId: string, id: string) => [...review(projectId), 'impact', id] as const,
+    tools: (projectId: string, ...of: unknown[]) => [...review(projectId), 'tools', ...of] as const,
+    automation: (projectId: string) => [...review(projectId), 'automation'] as const,
+  },
 
   sources: (projectId: string) => [...project(projectId), 'sources'] as const,
   source,

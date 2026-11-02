@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { keys } from '../../lib/query-keys';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -16,7 +24,9 @@ import { Dialog } from '../../components/Dialog';
 import { Button } from '../../components/Button';
 import { LoadError } from '../../components/LoadError';
 import { DecisionInboxSkeleton } from './DecisionInboxSkeleton';
-import { ApiError, request } from '../../lib/api';
+import { request } from '../../lib/api';
+import { isAccessError } from '../../lib/query-access';
+import { useProjectAccessEpoch } from '../../lib/useRealtime';
 import {
   knowledgeApi,
   describeMetric,
@@ -31,7 +41,12 @@ import { decisionDisplay, type Decision } from '../../lib/decision-display';
 import { pickKept } from '../../lib/display-text';
 import { PreparingMark } from '../../components/PreparingMark';
 
-export function DecisionInbox({
+export function DecisionInbox(props: ComponentProps<typeof DecisionInboxSession>) {
+  const epoch = useProjectAccessEpoch(props.projectId);
+  return <DecisionInboxSession key={`${props.projectId}:${epoch}`} {...props} />;
+}
+
+function DecisionInboxSession({
   projectId,
   onClose,
   onOpen,
@@ -59,6 +74,7 @@ export function DecisionInbox({
   const [managing, setManaging] = useState(false);
   const [reason, setReason] = useState('');
   const [assignee, setAssignee] = useState('');
+  const [groupAccessError, setGroupAccessError] = useState<Error | null>(null);
   useEffect(() => {
     if (searchInput.trim() === search) return;
     const timer = window.setTimeout(() => {
@@ -69,7 +85,7 @@ export function DecisionInbox({
   }, [searchInput, search]);
   const pageScope = `${filterTarget}|${reviewState}|${search}`;
   const list = useQuery({
-    queryKey: ['knowledge-decisions', projectId, 'all', offset, filterTarget, reviewState, search],
+    queryKey: keys.decisions(projectId, 'all', offset, filterTarget, reviewState, search),
     queryFn: async ({ signal }) => {
       const page = await request<{
         items: Decision[];
@@ -95,8 +111,7 @@ export function DecisionInbox({
     staleTime: 15_000,
     placeholderData: (previous) => previous,
   });
-  const inaccessible =
-    list.error instanceof ApiError && [401, 403, 404].includes(list.error.status);
+  const inaccessible = isAccessError(list.error);
   const data = inaccessible ? undefined : list.data;
   const displayedScope = data?.pageScope ?? pageScope;
   const visibleSelected = managing || selectionScope === displayedScope ? selected : null;
@@ -164,8 +179,8 @@ export function DecisionInbox({
     onSuccess: async (saved) => {
       setSelected((item) => (item?.id === saved.id ? saved : item));
       setManaging(false);
-      await client.invalidateQueries({ queryKey: ['knowledge-decisions', projectId] });
-      await client.invalidateQueries({ queryKey: ['knowledge-decision-states', projectId] });
+      await client.invalidateQueries({ queryKey: keys.decisions(projectId) });
+      await client.invalidateQueries({ queryKey: keys.decisionStates(projectId) });
     },
   });
   const prepare = useMutation({
@@ -238,6 +253,29 @@ export function DecisionInbox({
         total: data.total,
       })
     : '';
+  const accessError = [list.error, save.error, prepare.error, groupAccessError].find(isAccessError);
+  if (accessError)
+    return (
+      <Dialog open title={t('worklist.title')} onClose={onClose} className="decision-inbox-dialog">
+        <LoadError
+          error={accessError}
+          onRetry={() => {
+            void list.refetch().then((result) => {
+              if (result.isSuccess) {
+                if (groupAccessError) {
+                  client.removeQueries({ queryKey: keys.decisions(projectId, 'group-members') });
+                  setSelected(null);
+                  setManaging(false);
+                  setGroupAccessError(null);
+                }
+                save.reset();
+                prepare.reset();
+              }
+            });
+          }}
+        />
+      </Dialog>
+    );
   return (
     <Dialog open title={t('worklist.title')} onClose={onClose} className="decision-inbox-dialog">
       <div className="decision-inbox">
@@ -364,12 +402,13 @@ export function DecisionInbox({
                           selectedId={current?.id}
                           reviewState={data?.viewState ?? reviewState}
                           search={data?.viewSearch ?? search}
-                          receivedAt={list.dataUpdatedAt}
                           initialExpanded={row === 0}
+                          receivedAt={list.dataUpdatedAt}
                           disabled={save.isPending || prepare.isPending || managing}
                           present={presentation}
                           onSelect={selectDecision}
                           onRefresh={refreshSelection}
+                          onAccessError={setGroupAccessError}
                         />
                       );
                     return (

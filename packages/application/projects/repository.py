@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from application.projects.access import Role
+from application.refusals import Refused
 from core.knowledge.model import LANGUAGES
 from core.query.firewall import EVERYTHING, DataScope
 
@@ -84,7 +85,9 @@ class ProjectRepository(Protocol):
 
     def members(self, project_id: str) -> list[Member]: ...
 
-    def scope_of(self, project_id: str, sub: str) -> DataScope: ...
+    def scope_of(self, project_id: str, sub: str) -> DataScope:
+        """The member's scope; Refused(404) when there is no membership. A membership
+        without scope restrictions reads EVERYTHING."""
 
     def set_scope(self, project_id: str, sub: str, scope: DataScope) -> bool:
         """False when `sub` is not a member."""
@@ -171,7 +174,13 @@ class InMemoryProjectRepository:
         ]
 
     def scope_of(self, project_id: str, sub: str) -> DataScope:
-        return self._scopes.get((project_id, sub), EVERYTHING)
+        key = (project_id, sub)
+        # Read the scope before checking membership: close removes the membership before
+        # its scope, so a restriction removed during deletion never becomes EVERYTHING.
+        scope = self._scopes.get(key, EVERYTHING)
+        if key not in self._roles:
+            raise Refused(404, "프로젝트를 찾을 수 없습니다.")
+        return scope
 
     def set_scope(self, project_id: str, sub: str, scope: DataScope) -> bool:
         if (project_id, sub) not in self._roles:

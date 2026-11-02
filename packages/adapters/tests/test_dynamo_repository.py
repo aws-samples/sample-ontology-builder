@@ -108,6 +108,31 @@ def test_a_members_scope_is_kept_on_their_membership(repo):
     }
 
 
+@pytest.mark.parametrize("storage", ["memory", "dynamo"])
+def test_a_missing_membership_never_becomes_an_unrestricted_scope(repo, storage):
+    from application.projects.repository import InMemoryProjectRepository
+    from application.refusals import Refused
+    from core.query.firewall import EVERYTHING, DataScope
+
+    projects = InMemoryProjectRepository() if storage == "memory" else repo
+    projects.create(project(1), owner_sub="alice")
+    assert projects.scope_of("project-001", "alice") == EVERYTHING
+    projects.add_member("project-001", "vera", Role.VIEWER)
+    only = DataScope(tables=frozenset({"dw.sales"}))
+    projects.set_scope("project-001", "vera", only)
+    assert projects.scope_of("project-001", "vera") == only
+
+    with pytest.raises(Refused) as missing:
+        projects.scope_of("project-001", "nobody")
+    assert missing.value.status_code == 404
+
+    projects.close("project-001")
+    for sub in ("alice", "vera"):
+        with pytest.raises(Refused) as removed:
+            projects.scope_of("project-001", sub)
+        assert removed.value.status_code == 404
+
+
 def test_rename_keeps_everything_else_and_misses_an_unknown_project(repo):
     repo.create(project(1), "alice")
     later = datetime(2026, 9, 25, tzinfo=UTC)

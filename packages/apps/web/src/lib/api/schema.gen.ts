@@ -6926,6 +6926,11 @@ export interface components {
              */
             result_digest: string;
             /**
+             * Exact Result Digest
+             * @default
+             */
+            exact_result_digest: string;
+            /**
              * Evidence Mode
              * @default none
              * @enum {string}

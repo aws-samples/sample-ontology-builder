@@ -1,3 +1,4 @@
+import { keys } from '../../lib/query-keys';
 import { answerTranslationEnabled } from '../../lib/config';
 import { AnswerWordingProject } from './AnswerWording';
 import { ClipboardCheck } from 'lucide-react';
@@ -34,11 +35,12 @@ import { useProjectReads } from './useProjectReads';
 import { useProjectWindows } from './useProjectWindows';
 import { ProjectSettingsControl } from './ProjectSettingsControl';
 import './project.css';
+import { isAccessError } from '../../lib/query-access';
 
 function retainedData<T>({ data, error }: { data: T | undefined; error: Error | null }) {
   // Keep settled content during a transient background failure, but never retain
   // data after the server says it is absent or the reader may no longer see it.
-  return error instanceof ApiError && [401, 403, 404].includes(error.status) ? undefined : data;
+  return isAccessError(error) ? undefined : data;
 }
 
 /**
@@ -91,7 +93,7 @@ export function ProjectPage() {
     failed,
   } = useProjectReads(projectId);
   const registrySettings = useQuery({
-    queryKey: ['knowledge-review-settings', projectId],
+    queryKey: keys.review.settings(projectId),
     queryFn: ({ signal }) =>
       request<{ enabled: boolean; mode: string; manual_review?: boolean }>(
         `/projects/${projectId}/knowledge/review/settings`,
@@ -105,7 +107,7 @@ export function ProjectPage() {
     project.isSuccess && !knowledge.isPending && !knowledge.data?.snapshot.tables.length,
   );
   const decisions = useQuery({
-    queryKey: ['knowledge-decisions', projectId],
+    queryKey: keys.decisions(projectId),
     queryFn: ({ signal }) =>
       request<{
         items: {
@@ -144,6 +146,8 @@ export function ProjectPage() {
   const collectionData = retainedData(collections);
   const webData = retainedData(webSources);
   const sourcePage = retainedData(sourceKnowledge);
+  const reviewSettings = retainedData(registrySettings);
+  const decisionData = retainedData(decisions);
   const collectionRows = collectionData?.collections ?? [];
   const documentsReady =
     Boolean(documentData?.some((doc) => doc.analysis_version != null)) ||
@@ -176,7 +180,7 @@ export function ProjectPage() {
     <AnswerWordingProject.Provider value={answerTranslationEnabled() ? projectId : null}>
       <StewardDock projectId={projectId} canEdit={role !== 'viewer'}>
         <HeaderPortal name="review" ready={headerReady}>
-          {registrySettings.data?.enabled && (
+          {reviewSettings?.enabled && (
             <Button
               variant="secondary"
               className="header-review-button"
@@ -214,7 +218,7 @@ export function ProjectPage() {
                 <KnowledgePanel
                   key={projectId}
                   sourceKnowledge={sourcePage}
-                  decisions={decisions.data?.items ? decisions.data : undefined}
+                  decisions={decisionData?.items ? decisionData : undefined}
                   onOpenDecision={(_kind, id) => setDecisionTarget(id)}
                   decisionsLoading={decisions.isPending}
                   loading={
@@ -305,7 +309,7 @@ export function ProjectPage() {
             open={reviewing === 'pending'}
             onClose={() => setReviewing(null)}
           />
-          {registryOpen && (
+          {registryOpen && reviewSettings?.enabled && (
             <Dialog
               open
               onClose={() => setRegistryOpen(false)}
@@ -315,12 +319,9 @@ export function ProjectPage() {
                 projectId={projectId}
                 canEdit={
                   canImprove &&
-                  (registrySettings.data?.manual_review === true ||
-                    registrySettings.data?.mode === 'review')
+                  (reviewSettings.manual_review === true || reviewSettings.mode === 'review')
                 }
-                observe={
-                  registrySettings.data?.mode === 'observe' && !registrySettings.data.manual_review
-                }
+                observe={reviewSettings.mode === 'observe' && !reviewSettings.manual_review}
               />
             </Dialog>
           )}

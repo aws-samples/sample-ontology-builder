@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, test, vi } from 'vitest';
 import { DecisionInbox } from './DecisionInbox';
+import { keys } from '../../lib/query-keys';
 
 const decision = (id: string) => ({
   id,
@@ -17,6 +18,53 @@ const decision = (id: string) => ({
   assignee: '',
 });
 afterEach(() => vi.unstubAllGlobals());
+
+test.each([403, 404])(
+  'a group-only %s removes the selected member detail until the overview is rechecked',
+  async (status) => {
+    const members = [decision('one'), decision('private')];
+    const group = {
+      ...members[0],
+      group: {
+        id: 'group',
+        count: 2,
+        members: ['table'],
+        preview: { items: members, total: 2, next: null },
+      },
+    };
+    let allowed = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (raw: string) => {
+        const url = new URL(raw, 'http://localhost');
+        if (url.searchParams.has('group'))
+          return Response.json({ detail: 'Group access withdrawn' }, { status });
+        return Response.json({
+          items: allowed ? [group] : [decision('remaining')],
+          total: 1,
+          next: null,
+        });
+      }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DecisionInbox projectId="p" onClose={() => {}} onOpen={() => {}} />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Decision private ·/ }));
+    expect(screen.getByRole('heading', { name: 'Decision private' })).toBeInTheDocument();
+    await act(() => client.invalidateQueries({ queryKey: keys.decisions('p', 'group-members') }));
+    await screen.findByText('Group access withdrawn');
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(screen.queryByText('Different counting criteria')).not.toBeInTheDocument();
+    allowed = false;
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByRole('heading', { name: 'Decision remaining' })).toBeInTheDocument();
+    expect(screen.queryByText('Decision private')).not.toBeInTheDocument();
+  },
+);
 
 test('lists all decisions, selects a detail, and opens the selected review', async () => {
   vi.stubGlobal(

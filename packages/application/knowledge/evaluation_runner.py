@@ -41,8 +41,10 @@ from application.knowledge.evaluation_models import (
 )
 from application.knowledge.evaluation_preparation import PreparationArtifacts, PreparationChanged
 from application.knowledge.evaluation_results import (
+    EXACT_DIGEST_PREFIX,
     answer_digest,
     bounded_result,
+    exact_answer_digest,
     full_sql,
     preview,
     result_of,
@@ -563,6 +565,7 @@ def _graded(
         clarification=clarification,
         turns=spent.turns,
         result_digest=answer_digest(answer, actual),
+        exact_result_digest=exact_answer_digest(answer, actual),
         evidence_mode=evidence_mode,
         answer_path=path,
         documents=documents,
@@ -619,7 +622,12 @@ def outcome(old: EvaluationAnswer, new: EvaluationAnswer | None) -> ChangeOutcom
         return "improved"
     if old.verdict == "passed" and new.verdict == "failed":
         return "regressed"
-    if old.result_digest != new.result_digest:
+    # An old checkpoint has only the normalized digest and a display preview. Neither
+    # can establish whether full values stayed the same under the exact comparison.
+    digests = (old.exact_result_digest, new.exact_result_digest)
+    if not all(value.startswith(EXACT_DIGEST_PREFIX) for value in digests):
+        return "unverified"
+    if old.exact_result_digest != new.exact_result_digest:
         return "changed"
     return "unchanged"
 

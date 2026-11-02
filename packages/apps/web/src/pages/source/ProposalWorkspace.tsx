@@ -1,3 +1,4 @@
+import { keys } from '../../lib/query-keys';
 import { ReviewWorkbench } from './ReviewWorkbench';
 import { ReviewKnowledgeDialog } from './ReviewKnowledgeDialog';
 import type { Focus } from './knowledge-focus';
@@ -34,6 +35,8 @@ import './proposal-workspace.css';
 import { useQuery } from '@tanstack/react-query';
 import { request } from '../../lib/api';
 import { DecisionInbox } from '../project/DecisionInbox';
+import { isAccessError } from '../../lib/query-access';
+import { LoadError } from '../../components/LoadError';
 
 type Filter = 'waiting' | 'selected' | 'deferred' | 'all';
 const PAGE = 25;
@@ -85,7 +88,7 @@ export function ProposalWorkspace({
   const [chosen, setChosen] = useState<string | null>(initialDecision ?? null);
   const [teamDecision, setTeamDecision] = useState<string | null>(null);
   const team = useQuery({
-    queryKey: ['knowledge-decision-states', projectId, snapshot.version],
+    queryKey: keys.decisionStates(projectId, snapshot.version),
     queryFn: () =>
       request<{ states: Record<string, { state: string; revision: number }> }>(
         `/projects/${projectId}/knowledge/decisions/states`,
@@ -198,6 +201,8 @@ export function ProposalWorkspace({
   const defer = (decision: ReviewDecision) => {
     setTeamDecision(decision.id);
   };
+  if (isAccessError(team.error))
+    return <LoadError error={team.error} onRetry={() => void team.refetch()} />;
   return (
     <div className="proposal-workspace" data-reading={reading || undefined}>
       {teamDecision !== null && (

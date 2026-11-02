@@ -76,9 +76,9 @@ class DocumentAccess:
         """One request's authorization snapshot; evaluating documents performs no I/O."""
         if member is None:
             member = self.projects.role_of(project, user) is not None
-        if scope is None:
+        if scope is None and member:
             scope = self.projects.scope_of(project, user)
-        whole = scope == EVERYTHING
+        whole = member and scope == EVERYTHING
         return DocumentPolicy(
             project,
             user,
