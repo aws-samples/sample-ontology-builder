@@ -176,7 +176,7 @@ description = "The plan compiler's mutation ratchet: the plan modules changed fr
 run = "uv run python scripts/mutation_gate.py"
 
 [tasks.lint]
-description = "Lint and format-check all packages"
+description = "Lint, typecheck and format-check all packages"
 run = [
   "if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/release/*.sh scripts/merge_queue.sh scripts/cloudshell/*.sh deploy.sh destroy.sh preflight.sh; fi",
   "uv run ruff check .",
@@ -189,6 +189,7 @@ run = [
   "uv run python scripts/api_types.py --check",
   # The mutation gate's tests are every core test of the plan (derived).
   "uv run python scripts/mutation_gate.py --check-selection",
+  "mise run typecheck",
   "pnpm -r lint",
 ]
 
@@ -226,7 +227,7 @@ description = "The rollback read against KNORIA_ROLLBACK_REF when it is set (off
 run = 'if [ -n "${KNORIA_ROLLBACK_REF:-}" ]; then uv run python scripts/rollback_check.py "$KNORIA_ROLLBACK_REF"; else echo "rollback-check skipped: KNORIA_ROLLBACK_REF is not set"; fi'
 
 [tasks.ci]
-description = "The merge gate as CI runs it, with no AWS (the tests' network guard keeps them off it): lint with mypy, the commit checks over every tracked file, every test (web and infra too), the browser smoke tests, and the rollback read against KNORIA_ROLLBACK_REF when it is set (offline: moto, the ref's own read paths)"
+description = "The merge gate as CI runs it, with no AWS (the tests' network guard keeps them off it): lint with mypy and TypeScript, the commit checks over every tracked file, every test (web and infra too), the browser smoke tests, and the rollback read against KNORIA_ROLLBACK_REF when it is set (offline: moto, the ref's own read paths)"
 # CI runs these same tasks as parallel jobs (.gitlab-ci.yml); here they run one after another.
 run = [
   "mise run lint",
@@ -263,7 +264,7 @@ echo "installed $message"
 """
 
 [tasks.typecheck]
-description = "Typecheck the web app"
+description = "Typecheck the web app and infrastructure"
 run = "pnpm -r typecheck"
 
 [tasks.build]
