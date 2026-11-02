@@ -7,7 +7,7 @@ import pytest
 from core.query.contradiction import contradiction, in_spec
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec
-from packages.core.tests.test_query_semantics import column, snapshot, table
+from core.tests.test_query_semantics import column, snapshot, table
 
 
 def inner_case(second="2026-07-05 09:00:00"):
