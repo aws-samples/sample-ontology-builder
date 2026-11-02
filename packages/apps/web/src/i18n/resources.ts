@@ -10,8 +10,12 @@ import koEvaluation from './locales/ko/evaluation';
 import koSources from './locales/ko/sources';
 import koAgent from './locales/ko/agent';
 import koSourceContext from './locales/ko/sourceContext';
+import koServer from './locales/ko/server';
+import koRefusals from './locales/ko/refusals';
 
 export const ko = {
+  refusals: koRefusals,
+  server: koServer,
   sourceContext: koSourceContext,
   agent: koAgent,
   common: koCommon,

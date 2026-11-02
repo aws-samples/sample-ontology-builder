@@ -9,6 +9,7 @@ import {
   type RegistrationSession,
 } from '../../lib/evaluation-imports';
 import type { ReferenceInput } from '../../lib/evaluations';
+import { jobError } from '../../lib/jobs';
 import { ReferenceEditor } from './ReferenceEditor';
 import { newCheck } from './reference-form';
 
@@ -102,7 +103,7 @@ export function RegistrationDraftDetail({
           <strong>{t('registration.needs')}</strong>
           <ul>
             {(notice.length ? notice : draft.issues).map((q, i) => (
-              <li key={i}>{q}</li>
+              <li key={i}>{jobError(q)}</li>
             ))}
           </ul>
         </div>

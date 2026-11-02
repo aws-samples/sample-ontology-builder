@@ -2,6 +2,22 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/common';
 
 export default {
+  refusalParameters: {
+    period: '期間',
+    partition: 'パーティション',
+    referenceDay: '基準日',
+    timeGrain: '時間粒度',
+    share: '割合',
+    cumulative: '累計',
+    sum: '合計',
+    dimension: '集計軸',
+    measure: '測定値',
+    condition: '条件',
+    none: 'なし',
+    unanswerable: 'この質問には回答できません。',
+    nextPeriodUnavailable:
+      ' 次の期間のデータはまだありません。終了した期間について質問してください。',
+  },
   toEnd: '最新へ',
   textPreparing: '翻訳を準備中',
   textPreparingNote: 'この言語の文言はまだ準備中です。元の言語で表示しています。',

@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
+import i18n from '../../i18n';
 import { putFile } from '../../lib/api';
 import {
   MAX_FILE_BYTES,
@@ -48,9 +49,9 @@ const view: CollectionView = {
   skipped_count: 3,
 };
 afterEach(() => vi.restoreAllMocks());
-function show() {
+function show(readView: CollectionView = view) {
   vi.spyOn(collectionApi, 'list').mockResolvedValue({ collections: [collection] });
-  vi.spyOn(collectionApi, 'read').mockResolvedValue(view);
+  vi.spyOn(collectionApi, 'read').mockResolvedValue(readView);
   return render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -64,6 +65,23 @@ function show() {
     </QueryClientProvider>,
   );
 }
+
+test('saved collection failures follow language changes and retain source warnings', async () => {
+  const error = '[job.deadline_passed] 작업 제한 시간이 지났습니다.';
+  const warning = '원문에 기록된 한국어 주의사항';
+  try {
+    await i18n.changeLanguage('en');
+    show({ ...view, import: { ...item, error }, warnings: [warning] });
+    expect(await screen.findByText(i18n.t('common:job.deadlinePassed'))).toBeInTheDocument();
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    await act(() => i18n.changeLanguage('ja'));
+    expect(screen.getByText(i18n.t('common:job.deadlinePassed'))).toBeInTheDocument();
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    expect(screen.queryByText(error)).not.toBeInTheDocument();
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
 
 test('preview never starts analysis automatically, and missing files are kept unless selected', async () => {
   const analyze = vi

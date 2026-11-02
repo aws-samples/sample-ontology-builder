@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Radar } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { jobError } from '../../lib/jobs';
 import {
   knowledgeApi,
   type Change,
@@ -23,7 +24,7 @@ function Compared({ reading }: { reading: Reread }) {
   const { t } = useTranslation('knowledge');
   const compared = reading.compared;
   if (!compared) return null;
-  if (compared.error) return <small className="impact-error">{compared.error}</small>;
+  if (compared.error) return <small className="impact-error">{jobError(compared.error)}</small>;
   if (compared.same) return <small className="impact-same">{t('impact.sameResult')}</small>;
   const first = (rows: (string | null)[][]) => rows[0]?.map((v) => v ?? '—').join(' · ') ?? '—';
   return (
@@ -205,7 +206,7 @@ export function ImpactView({
                 <em>{t(`impact.question.${r.how}`)}</em> {r.question}
               </span>
               {r.how === 'breaks' ? (
-                <small className="impact-error">{r.error}</small>
+                <small className="impact-error">{r.error && jobError(r.error)}</small>
               ) : (
                 <Compared reading={r} />
               )}

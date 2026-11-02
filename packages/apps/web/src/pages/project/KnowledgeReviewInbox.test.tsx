@@ -1,15 +1,106 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { KnowledgeReviewInbox } from './KnowledgeReviewInbox';
 import { waitUntil } from '../../test-wait';
 import { keys } from '../../lib/query-keys';
+import i18n from '../../i18n';
 
 vi.mock('../source/EvidenceReview', () => ({ EvidenceReview: () => null }));
 vi.mock('../documents/DocumentDetail', () => ({ DocumentDetail: () => null }));
 vi.mock('./KnowledgeReviewTools', () => ({ KnowledgeReviewTools: () => null }));
 afterEach(() => vi.unstubAllGlobals());
+
+test('candidate suggestion explanations follow the language while source words and judgments stay intact', async () => {
+  const item = {
+    id: 'root',
+    question: 'Activity definition',
+    target: 'Activity',
+    revision: 1,
+    state: 'open',
+    candidates: 1,
+  };
+  const candidate = {
+    id: 'candidate',
+    label: 'Activity',
+    status: 'open',
+    semantic_revision: 1,
+    support_revision: 1,
+    supports: 1,
+    contradictions: 0,
+    case_revision: 1,
+    value: { description: 'Source definition of activity' },
+  };
+  const reasons = [
+    '적용 범위가 다릅니다. 같은 정의로 합치지 않습니다.',
+    '같은 대상과 범위에 다른 정의가 있습니다.',
+    '표현이 겹치는 후보입니다. 동일성은 확인되지 않았습니다.',
+  ];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (raw: string) => {
+      const path = new URL(raw, 'http://localhost').pathname;
+      if (path.endsWith('/cases')) return Response.json({ items: [item], next: null });
+      if (path.endsWith('/cases/root'))
+        return Response.json({ case: item, candidates: [candidate], next: null });
+      if (path.endsWith('/suggestions'))
+        return Response.json({
+          items: reasons.map((reason, index) => ({
+            other_candidate_id: `other-${index}`,
+            other: { ...candidate, id: `other-${index}`, label: `Alternative ${index}` },
+            reasons: [reason, '공통 표현: active_count, 고객', 'Source diagnostic: 별도 범위'],
+            comparison_basis: 'basis',
+            judgment: {
+              relation: 'related',
+              reason: '담당자가 남긴 판단',
+              revision: 1,
+              basis: 'basis',
+            },
+          })),
+        });
+      return Response.json({ items: [], next: null });
+    }),
+  );
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <KnowledgeReviewInbox projectId="p" canEdit />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: /Activity/ }));
+  await userEvent.click(await screen.findByRole('radio', { name: candidate.value.description }));
+  await screen.findAllByText(/공통 표현: active_count, 고객/);
+  try {
+    for (const [language, expected] of [
+      [
+        'en',
+        [
+          'The scopes differ; these definitions are not merged.',
+          'Different definitions exist for the same subject and scope.',
+          'The wording overlaps, but equivalence has not been established.',
+          'Shared wording: active_count, 고객',
+        ],
+      ],
+      [
+        'ja',
+        [
+          '適用範囲が異なるため、同じ定義として統合しません。',
+          '同じ対象と範囲に異なる定義があります。',
+          '表現は重なりますが、同一性は確認されていません。',
+          '共通の表現：active_count, 고객',
+        ],
+      ],
+    ] as const) {
+      await act(() => i18n.changeLanguage(language));
+      for (const text of expected) expect(container).toHaveTextContent(text);
+      expect(container).toHaveTextContent('Source diagnostic: 별도 범위');
+      expect(container).toHaveTextContent('담당자가 남긴 판단');
+      for (const reason of reasons) expect(container).not.toHaveTextContent(reason);
+    }
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
 
 test.each(
   (['page', 'filter'] as const).flatMap((action) =>

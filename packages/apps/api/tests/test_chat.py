@@ -174,20 +174,32 @@ def test_user_admission_is_shared_between_rest_and_mcp_and_starts_only_two_jobs(
     assert len(started) == 2
 
 
-def test_screen_language_reaches_the_question_model_without_rewriting_the_question(
-    client, as_user, project, model
+@pytest.mark.parametrize(("language", "name"), [("en", "English"), ("ja", "Japanese")])
+def test_screen_language_reaches_the_model_and_host_without_rewriting_the_question(
+    client, as_user, project, model, monkeypatch, language, name
 ):
+    from application.questions.question_runner import QuestionRunner
+
+    host_languages = []
+    original = QuestionRunner.ask
+
+    def observed(self, *args, **kwargs):
+        host_languages.append(kwargs.get("response_language"))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(QuestionRunner, "ask", observed)
     model.calls.clear()
     response = client.post(
         f"/projects/{project}/chat/questions",
         headers=as_user("alice"),
-        json={"question": "결제 건수", "response_language": "en"},
+        json={"question": "결제 건수", "response_language": language},
     )
     assert response.status_code == 202
     assert response.json()["question"] == "결제 건수"
-    assert response.json()["response_language"] == "en"
+    assert response.json()["response_language"] == language
+    assert host_languages == [language]
     assert model.calls
-    assert all("English" in call["system"][-1]["text"] for call in model.calls)
+    assert all(name in call["system"][-1]["text"] for call in model.calls)
 
 
 def test_greeting_uses_ui_language_instead_of_input_language(client, as_user, project, model):

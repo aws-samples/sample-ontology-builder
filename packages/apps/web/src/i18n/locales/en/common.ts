@@ -2,6 +2,22 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/common';
 
 export default {
+  refusalParameters: {
+    period: 'period',
+    partition: 'partition',
+    referenceDay: 'reference day',
+    timeGrain: 'time grain',
+    share: 'share',
+    cumulative: 'running total',
+    sum: 'sum',
+    dimension: 'dimension',
+    measure: 'measure',
+    condition: 'condition',
+    none: 'none',
+    unanswerable: 'This question cannot be answered.',
+    nextPeriodUnavailable:
+      ' The following period is not available yet. Ask about a completed period.',
+  },
   toEnd: 'Jump to the newest',
   textPreparing: 'Translation in preparation',
   textPreparingNote:

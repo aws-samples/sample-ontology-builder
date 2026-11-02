@@ -1,0 +1,864 @@
+import type ko from '../ko/server';
+
+/** Fixed messages emitted by the service; keys preserve existing stored errors. */
+export default {
+  '답할 수 없는 질문입니다.': 'This question cannot be answered.',
+  ' 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요.':
+    ' The following period is not available yet. Ask about a completed period.',
+  ' column {{column}}이(가) 있는 테이블: {{tables}}.':
+    ' Tables containing column {{column}}: {{tables}}.',
+  ' {{label}}은(는) 안쪽 {{inner}}입니다: table "over", column "{{column}}".':
+    ' {{label}} is inner column {{inner}}: table "over", column "{{column}}".',
+  ' 지금까지의 대상 수는 대상마다 첫 날을 구한 뒤(over) 그 날로 세세요.':
+    ' To count subjects to date, find each subject’s first day (over), then count by that day.',
+  ' 하루로 묻거나, 날짜를 일 단위 기준으로 넣어 그날 안에서 구하세요.':
+    ' Ask for one day, or group by day and calculate within each day.',
+  ' 대신 (1) 기간의 마지막 날({{end}}) 하루로 물어 그날의 {{groups}}별 비중을 구하거나, (2) {{day}}을(를) 일 단위 기준으로도 넣어 날마다 그날 안의 비중(within)을 구하세요.':
+    ' Instead, (1) ask for the last day of the period ({{end}}) to calculate shares by {{groups}} on that day, or (2) also group {{day}} by day and calculate shares within each day (within).',
+  ' 대신 (1) 기간 없이 최신일 하루로 물어 그날의 {{groups}}별 비중을 구하거나, (2) {{day}}을(를) 일 단위 기준으로도 넣어 날마다 그날 안의 비중(within)을 구하세요.':
+    ' Instead, (1) ask for the latest day without a period to calculate shares by {{groups}} on that day, or (2) also group {{day}} by day and calculate shares within each day (within).',
+  ' 두 테이블의 같은 값은 각자의 행 번호일 수 있어 같은 대상으로 보지 않았습니다 ({{reasons}}). 같은 대상이면 지식에서 확인해 주세요.':
+    ' Matching values in the two tables may be independent row numbers, so they were not treated as the same subject ({{reasons}}). Confirm them in the knowledge if they identify the same subject.',
+  ' 이을 수 있는 테이블: {{tables}}.': ' Tables that can be linked: {{tables}}.',
+  ' 두 테이블의 같은 값은 각자의 행 번호일 수 있어 같은 대상으로 보지 않았습니다 ({{reasons}}). 같은 대상이면 지식에서 확인해 주세요. 이을 수 있는 테이블: {{tables}}.':
+    ' Matching values in the two tables may be independent row numbers, so they were not treated as the same subject ({{reasons}}). Confirm them in the knowledge if they identify the same subject. Tables that can be linked: {{tables}}.',
+  '{{measure}}: 창의 시작(start_days={{start}})은 끝(end_days={{end}})보다 앞이어야 합니다. 끝은 포함하지 않으니, 기준일 전 7일은 -7과 0입니다.':
+    '{{measure}}: the window start (start_days={{start}}) must precede its end (end_days={{end}}). The end is excluded, so the 7 days before the reference day use -7 and 0.',
+  '{{measure}}: 창의 기준일(anchor)이 세는 행의 날짜 자신({{column}})이라 행마다 늘 창 안이거나 늘 밖입니다. 특정 날짜의 앞뒤 며칠이면 창 대신 그 측정값의 조건(filters)에 날짜 범위를 between으로 적으세요(예: 3월 10일 전 3일은 between [3월 7일, 3월 9일]). 대상마다의 가장 이른·늦은 날 기준이면 anchor_pick을 적으세요.':
+    '{{measure}}: the window anchor is the counted row’s own date ({{column}}), so each row is always inside or always outside the window. For days around a specific date, use a between date range in the measure’s filters instead of a window (for example, the 3 days before March 10 are between [March 7, March 9]). To use each subject’s earliest or latest day, specify anchor_pick.',
+  '{{column}}은(는) 날짜로 나뉜 파티션의 기준일입니다: 질문의 기간이 고른 하루와 이 기준일이 서로 맞지 않습니다. 기준일은 조건이 아니라 period(start·end, column은 그 기준일)로 적으세요.':
+    '{{column}} is the reference day of a date-partitioned table: The day selected by the question’s period does not match this reference day. Specify it in period (start/end, with column set to the reference day), rather than in a condition.',
+  '{{column}}은(는) 날짜로 나뉜 파티션의 기준일입니다: 한 수치에만 붙은 기준일은 다른 수치의 기준일과 섞입니다. 기준일은 조건이 아니라 period(start·end, column은 그 기준일)로 적으세요.':
+    '{{column}} is the reference day of a date-partitioned table: A reference day applied to only one figure would mix with the reference days of other figures. Specify it in period (start/end, with column set to the reference day), rather than in a condition.',
+  '{{column}}은(는) 날짜로 나뉜 파티션의 기준일입니다: 기준일 조건이 여럿입니다. 기준일은 조건이 아니라 period(start·end, column은 그 기준일)로 적으세요.':
+    '{{column}} is the reference day of a date-partitioned table: There are multiple reference-day conditions. Specify it in period (start/end, with column set to the reference day), rather than in a condition.',
+  '{{column}}은(는) 날짜로 나뉜 파티션의 기준일입니다: 하루(=) 또는 이어진 날들(between)이 아닙니다. 기준일은 조건이 아니라 period(start·end, column은 그 기준일)로 적으세요.':
+    '{{column}} is the reference day of a date-partitioned table: The condition is neither one day (=) nor consecutive days (between). Specify it in period (start/end, with column set to the reference day), rather than in a condition.',
+  '{{column}}은(는) 문자로 저장된 시각 컬럼입니다: 이 컬럼의 시각은 UTC가 아닌 시차로 저장되어 시각끼리 견줄 수 없습니다. 하루 단위 period로 적으세요. 날짜는 조건이 아니라 period(start·end, column은 이 컬럼)로 적으세요.':
+    '{{column}} stores timestamps as text: its values use non-UTC offsets, so the timestamps cannot be compared directly. Use a day-based period. Specify dates in period (start/end, with column set to this column), rather than in a condition.',
+  '실행 실패: {{detail}}': 'Execution failed: {{detail}}',
+  '쿼리 실행 실패: {{detail}}': 'Query execution failed: {{detail}}',
+  "'{{name}}' 분석이 진행 중입니다. 끝난 뒤에 지워 주세요.":
+    "'{{name}}' is being analyzed. Wait for the analysis to finish before deleting.",
+  "'{{name}}' 파일을 가져오는 중입니다. 끝난 뒤에 지워 주세요.":
+    "Files for '{{name}}' are being imported. Wait for the import to finish before deleting.",
+  'AWS 리전 형식이 아닙니다 (예: ap-northeast-2).':
+    'Invalid AWS region format (for example, ap-northeast-2).',
+  'Athena 결과 위치는 s3:// 로 시작해야 합니다.':
+    'The Athena results location must start with s3://.',
+  'Athena 카탈로그 이름 형식이 아닙니다 (영문·숫자·_·-·@).':
+    'Invalid Athena catalog name. Use letters, numbers, _, -, or @.',
+  'CSV 기능을 쓰려면 KNORIA_DATALAKE_BUCKET 설정이 필요합니다.':
+    'Set KNORIA_DATALAKE_BUCKET to use CSV imports.',
+  'CSV 소스가 아닙니다.': 'This is not a CSV source.',
+  'CSV 소스는 파일을 추가하거나 삭제하면 테이블 정보가 갱신됩니다.':
+    'CSV table information updates when files are added or deleted.',
+  'IAM 역할 ARN 형식이 아닙니다 (arn:aws:iam::<계정>:role/<이름>).':
+    'Invalid IAM role ARN format (arn:aws:iam::<account>:role/<name>).',
+  'JSON 관계의 변환 계획이 저장된 버전과 다릅니다.':
+    'The JSON relationship transformation plan differs from the saved version.',
+  'JSON 구조 키의 타입은 변경할 수 없습니다.':
+    'The type of a JSON structure key cannot be changed.',
+  'JSON 미리보기가 변경되었습니다. 다시 확인해 주세요.':
+    'The JSON preview changed. Please review it again.',
+  'JSON 변환 계획이 미리보기와 다릅니다.': 'The JSON transformation plan differs from the preview.',
+  'JSON 변환 테이블이 없습니다.': 'There are no JSON conversion tables.',
+  'JSON 컬럼 이름과 순서가 미리보기와 다릅니다.':
+    'The JSON column names or order differ from the preview.',
+  'JSON 테이블은 파일 소스로 저장해야 합니다.': 'JSON tables must be saved as a file source.',
+  'JSON 파일 준비 작업이 설정되지 않았습니다.': 'The JSON file preparation task is not configured.',
+  'JSON 파일 준비가 끝나지 않았습니다.': 'The JSON file is not ready yet.',
+  'JSON 파일에는 확인한 변환 계획이 필요합니다.':
+    'A reviewed transformation plan is required for a JSON file.',
+  'JSON 파일은 CSV로 가져올 수 없습니다.': 'JSON files cannot be imported as CSV.',
+  'JSON 파일은 파일 업로드에서 가져오세요.': 'Import JSON files through file upload.',
+  'JSON 파일의 하위 테이블을 함께 가져와야 합니다.':
+    'Import the child tables of the JSON file together.',
+  'JSON 하위 테이블은 원본 파일과 함께 삭제하세요.':
+    'Delete JSON child tables together with their original file.',
+  'NATURAL JOIN은 읽지 않습니다: 어떤 컬럼으로 잇는지 적어 주세요.':
+    'NATURAL JOIN is not supported. Specify the columns to join on.',
+  'PDF는 30페이지씩 나누어 주세요.': 'Split the PDF into files of up to 30 pages.',
+  'S3 테이블 버킷 이름 형식이 아닙니다 (소문자·숫자·하이픈 3~63자).':
+    'Invalid S3 table bucket name. Use 3–63 lowercase letters, numbers, or hyphens.',
+  'S3 테이블 버킷과 Athena 카탈로그는 함께 지정할 수 없습니다.':
+    'An S3 table bucket and an Athena catalog cannot be specified together.',
+  'SQL로 답한 질문만 예시로 남깁니다.':
+    'Only questions answered with SQL can be saved as examples.',
+  'SQL은 한 문장이어야 합니다.': 'SQL must contain a single statement.',
+  'SQL을 해석하지 못했습니다: {{value0}}': 'The SQL could not be parsed: {{value0}}',
+  'SQL의 구조를 읽지 못했습니다: {{value0}}': 'The SQL structure could not be read: {{value0}}',
+  'SQL의 이름을 모두 풀지 못했습니다: {{value0}}':
+    'Not all names in the SQL could be resolved: {{value0}}',
+  'SQL의 일부 컬럼이 어느 쿼리 단계에 속하는지 읽지 못했습니다.':
+    'Could not determine which query stage some SQL columns belong to.',
+  'SQL의 컬럼 참조 범위를 확인하지 못했습니다.':
+    'The scope of the SQL column references could not be verified.',
+  'USING ({{value0}})의 컬럼이 이 쿼리의 테이블에 없습니다.':
+    "A column in USING ({{value0}}) does not exist in this query's tables.",
+  '[rows.policy_context] 재귀 집계의 제외 범위를 확인하지 못했습니다.':
+    '[rows.policy_context] The exclusion scope for the recursive aggregation could not be verified.',
+  '[rows.policy_context] 중첩 집계의 제외 범위를 확인하지 못했습니다.':
+    '[rows.policy_context] Could not verify the exclusion scope of the nested aggregation.',
+  '[rows.policy_context] 집계 출력의 위치를 확인하지 못했습니다.':
+    '[rows.policy_context] The location of the aggregate output could not be verified.',
+  '[rows.policy_context] 집계 컬럼의 원본을 확인하지 못했습니다.':
+    '[rows.policy_context] The source of an aggregated column could not be verified.',
+  '[rows.policy_context] 집계별 제외 범위를 검증하려면 질문으로 조회해 주세요.':
+    '[rows.policy_context] Submit a question to verify the exclusion scope for each aggregation.',
+  '[rows.policy_missing] 필수 행 제외 규칙을 확인하지 못한 SQL은 실행하지 않습니다.':
+    '[rows.policy_missing] SQL is not executed unless its required row exclusion rules can be verified.',
+  '[{{value0}}] 읽을 수 있는 범위 밖의 테이블입니다.':
+    '[{{value0}}] This table is outside your data access scope.',
+  'xlsx, csv, tsv, pdf, docx, txt, md 파일을 사용하세요.':
+    'Use an xlsx, csv, tsv, pdf, docx, txt, or md file.',
+  '{{file}}: 원문 일부만 읽었습니다. 남은 부분은 파일을 나누어 추가하세요.':
+    '{{file}}: Only part of the source was read. Split the file and add the remaining parts.',
+  '{{value0}} 끝난 뒤에 지워 주세요.': 'Wait until {{value0}} finishes before deleting.',
+  '{{value0}}.{{value1}}은(는) 이 소스의 지식에 없는 테이블입니다.':
+    "{{value0}}.{{value1}} is not a table in this source's knowledge.",
+  '{{value0}}.{{value1}}은(는) 지식에 없는 컬럼입니다.':
+    '{{value0}}.{{value1}} is not a column in the knowledge.',
+  '{{value0}}.{{value1}}은(는) 파티션 컬럼이라 숨길 수 없습니다: 최신 데이터를 이 컬럼으로 찾습니다. 숨기려면 테이블을 범위에서 빼 주세요.':
+    '{{value0}}.{{value1}} is a partition column used to find the newest data and cannot be hidden. Remove the table from the access scope to hide it.',
+  '{{value0}}.{{value1}}을(를) 볼 권한이 없습니다.':
+    'You do not have permission to view {{value0}}.{{value1}}.',
+  '{{value0}}: 미리보기를 먼저 확인해 주세요.': '{{value0}}: Check the preview first.',
+  '{{value0}}: 분석이 확인한 제안이 아니라, 원천에서 확인하지 않고는 적용하지 않습니다.':
+    '{{value0}}: This proposal was not verified by analysis and must be checked against the source before it can be applied.',
+  '{{value0}}에는 {{value1}} 컬럼이 없습니다.': '{{value0}} has no column named {{value1}}.',
+  '{{value0}}을(를) 볼 권한이 없습니다.': 'You do not have permission to view {{value0}}.',
+  '{{value0}}의 행 전체는 읽지 않습니다.': 'Whole rows of {{value0}} are not read.',
+  '{{value0}}이(가) 무엇인지 이 쿼리에서 찾지 못했습니다.':
+    '{{value0}} could not be resolved in this query.',
+  '{{value0}}이(가) 바깥 쿼리와 안쪽 쿼리에서 같은 이름으로 쓰였습니다. 안쪽 테이블의 별칭을 다른 이름으로 바꿔 주세요.':
+    '{{value0}} is used as an alias in both the outer and inner queries. Give the inner table a different alias.',
+  '가져오기가 중단되었습니다.': 'The import was stopped.',
+  '같은 JSON 테이블을 두 번 선택했습니다.': 'The same JSON table was selected twice.',
+  '같은 대상과 범위에 다른 정의가 있습니다.':
+    'Different definitions exist for the same subject and scope.',
+  '같은 실행 ID로 다른 조회 범위를 선택할 수 없습니다.':
+    'The same execution ID cannot be used for a different query scope.',
+  '같은 언어를 두 번 고를 수 없습니다.': 'The same language cannot be selected twice.',
+  '같은 에셋 버전에 다른 내용이 있습니다.': 'The same asset version has different content.',
+  '같은 연결 제안이 이미 검토되었습니다. 기존 결정을 확인하세요.':
+    'This connection proposal has already been reviewed. Check the existing decision.',
+  '같은 요청 ID를 다른 질문에 사용할 수 없습니다.':
+    'The same request ID cannot be used for a different question.',
+  '같은 이름의 다른 테이블이 이미 있습니다.': 'Another table with the same name already exists.',
+  '같은 전제로 제외한 제안입니다. 제외 기억을 해제한 뒤 다시 검토하세요.':
+    'This proposal was excluded under the same conditions. Clear the saved exclusion before reviewing it again.',
+  '같은 조회에서 나온 확인 질문만 함께 답할 수 있습니다.':
+    'Only clarification questions from the same query can be answered together.',
+  '같은 지식에 서로 다른 값을 쓰는 변경이 있습니다. 하나의 기준으로 정리하세요.':
+    'Some changes assign different values to the same knowledge. Resolve them into one consistent set.',
+  '같은 파일의 다른 테이블을 가져오지 못했습니다.':
+    'Another table from the same file could not be imported.',
+  '개념을 찾을 수 없습니다.': 'The concept could not be found.',
+  '개념의 식별 컬럼을 선택하세요.': 'Select the identifying columns for the concept.',
+  '개선 기록의 지문이 맞지 않습니다.': 'The improvement record fingerprint does not match.',
+  '개선 기록의 프로젝트가 맞지 않습니다.': 'The improvement record belongs to a different project.',
+  '거절한 제안을 먼저 다시 열어 주세요.': 'Reopen the rejected proposal first.',
+  '검사할 기준을 입력하세요.': 'Enter the criteria to check.',
+  '검증 조건이 바뀌었습니다. 기준을 다시 검토하세요.':
+    'The validation conditions changed. Review the criteria again.',
+  '검토 목록을 읽는 동안 대안이 바뀌었습니다.':
+    'The alternatives changed while the review list was being loaded.',
+  '검토 전제가 바뀌었습니다. 목록부터 다시 확인하세요.':
+    'The review conditions have changed. Check the list again.',
+  '검토를 기다리는 후보 버전이 아닙니다.': 'This is not a candidate version awaiting review.',
+  '검토한 뒤 지식이 바뀌었습니다. 다시 확인하세요.':
+    'The knowledge changed after your review. Check it again.',
+  '검토한 뒤 지식이 바뀌었습니다. 현재 지식에서 다시 확인하세요.':
+    'The knowledge has changed since your review. Check again against the current knowledge.',
+  '검토한 변경 내용이 달라졌습니다. 다시 확인하세요.':
+    'The changes you reviewed have changed. Review them again.',
+  '검토한 변경 내용이 달라졌습니다. 영향을 다시 확인하세요.':
+    'The changes you reviewed have changed. Check their impact again.',
+  '검토한 변경 내용이나 지식 버전이 바뀌었습니다.':
+    'The reviewed changes or knowledge version have changed.',
+  '검토한 영향이나 지식 버전이 바뀌었습니다.': 'The reviewed impact or knowledge version changed.',
+  '검토한 평가와 자동화 범위를 지정하세요.':
+    'Specify the evaluation you reviewed and the scope of automation.',
+  '결과가 NULL입니다.': 'The result is NULL.',
+  '결과를 받지 못했습니다: {{status}}': 'No result was received: {{status}}',
+  '계산할 수 있는 접근 범위나 지식 기준이 바뀌었습니다.':
+    'The access scope or knowledge used for the calculation has changed.',
+  '공통 표현: {{words}}': 'Shared wording: {{words}}',
+  '과거 N/A 항목을 이번 평가에 포함할지 확인해 주세요.':
+    'Confirm whether to include previously N/A items in this evaluation.',
+  '과거 오답을 구분할 수 있도록 기대 내용이나 결과 기준을 추가하세요.':
+    'Add expected content or result criteria to distinguish the previous incorrect answers.',
+  '과거 추출의 거절 범위를 확인해야 합니다. 원문은 계속 조회할 수 있습니다.':
+    'The rejection scope of the previous extraction needs review. The original source remains available.',
+  '관계에 필요한 개념을 함께 선택하세요: {{value0}}':
+    'Also select the concepts required by the relationship: {{value0}}',
+  '관찰 등록 모드를 켠 뒤 문서 등록을 재시도하세요.':
+    'Enable observation registration mode, then retry document registration.',
+  '구독 요청을 확인해 주세요.': 'Check the subscription request.',
+  '구독을 다시 요청해 주세요.': 'Request the subscription again.',
+  '그 버전의 지식이 없습니다.': 'That knowledge version is unavailable.',
+  '그 사이 지식이 바뀌었습니다. 버전 목록을 다시 확인하세요.':
+    'The knowledge has changed in the meantime. Check the version list again.',
+  '그 제안의 근거를 찾을 수 없습니다.': 'The evidence for that proposal could not be found.',
+  '근거 기록을 찾을 수 없습니다.': 'The evidence record could not be found.',
+  '근거 기록의 프로젝트 또는 지식 버전이 맞지 않습니다.':
+    'The evidence record has a different project or knowledge version.',
+  '근거를 확인할 지식의 프로젝트 또는 버전이 맞지 않습니다.':
+    'The project or version of the knowledge being verified does not match.',
+  '기대 답변이 거절인데 다른 답변 상태 기준이 있습니다. not_answerable로 고쳐 주세요.':
+    'The expected answer is a refusal, but another answer status is specified. Change it to not_answerable.',
+  '기대하는 답변 내용이나 결과를 확인하는 필수 기준을 함께 등록하세요.':
+    'Also register a required check for the expected answer content or result.',
+  '기록된 도구 호출이 아닙니다.': 'This tool call is not recorded.',
+  '기록된 묶음 응답이 아닙니다.': 'This is not a recorded batch response.',
+  '기본 언어 말고는 만들 언어가 없어 번역할 것이 없습니다.':
+    'There is nothing to translate because no language other than the base language is requested.',
+  '기억할 검토 단위와 제외 이유가 필요합니다. 이전 제안은 새로 분석한 뒤 설정하세요.':
+    'A review unit and an exclusion reason are required. Analyze older proposals again before setting these.',
+  '기존 검증을 확인하거나 기준을 다시 검토한 뒤 새 검증을 시작하세요.':
+    'Check the existing validation or review the criteria again before starting a new validation.',
+  '기존 변경의 적용·철회는 해당 검토 화면에서 처리하세요.':
+    'Apply or withdraw existing changes from their review screen.',
+  '기존 실행 SQL을 정답 기준으로 사용할지 사람이 확인해야 합니다.':
+    'A person must confirm whether the previous execution SQL can be used as the answer reference.',
+  '기존 정의가 바뀌었습니다. 새 제안에서 다시 검토하세요.':
+    'The existing definition changed. Review it again in a new proposal.',
+  '기준 SQL 결과가 잘렸습니다. 전체 결과를 비교하지 못했습니다.':
+    'The reference SQL result was truncated. The full results could not be compared.',
+  '기준 SQL에는 프로젝트의 데이터베이스와 테이블을 명시하세요.':
+    "Specify the project's database and tables in the reference SQL.",
+  '기준 SQL을 포함해 관련 테이블은 40개까지 지정할 수 있습니다.':
+    'You can specify up to 40 related tables, including those in the reference SQL.',
+  '기준 SQL의 소스를 하나로 식별할 수 없습니다.':
+    'A single source for the reference SQL could not be identified.',
+  '기준 결과가 너무 큽니다. 집계된 기준 SQL로 나누어 주세요.':
+    'The reference result is too large. Split it into aggregated reference queries.',
+  '기준 질문을 찾을 수 없습니다.': 'The reference question could not be found.',
+  '기준 질문의 설정이 너무 큽니다. 여러 사례로 나누어 주세요.':
+    'The reference question configuration is too large. Split it into multiple cases.',
+  '기준 질문이 너무 큽니다. 여러 사례로 나누어 주세요.':
+    'The reference question is too large. Split it into several cases.',
+  '기준 질문이 수정되었습니다. 현재 기준을 확인한 뒤 평가하세요.':
+    'The reference question was edited. Check the current criteria before evaluating.',
+  '기준은 12개까지입니다. 거절 상태 기준을 넣을 자리를 비워 주세요.':
+    'Up to 12 checks are allowed. Leave room for the refusal status check.',
+  '기준일은 1970년부터 2100년 사이로 지정하세요.': 'Set the reference date between 1970 and 2100.',
+  '남은 스캔 예산이 없습니다. 새 평가를 시작하세요.':
+    'No scan budget remains. Start a new evaluation.',
+  '다른 AWS 계정 연결에는 IAM 역할 ARN이 필요합니다.':
+    'An IAM role ARN is required to connect to another AWS account.',
+  '다른 사람의 제안은 편집 권한이 있어야 취소할 수 있습니다.':
+    "Editor permission is required to cancel another person's proposal.",
+  '다른 사용자의 질문은 중지할 수 없습니다.': "You cannot stop another user's question.",
+  '다른 소스의 제외 규칙은 한 소스의 SQL로 적용하지 않습니다.':
+    'Exclusion rules from another source are not applied through SQL for a single source.',
+  '다른 요청이 이 문서를 방금 분석하기 시작했습니다.':
+    'Another request has just started analyzing this document.',
+  '다른 요청이 이 변경을 이미 처리했습니다.': 'Another request has already processed this change.',
+  '다른 요청이 이 변경을 처리하고 있거나 이미 처리했습니다.':
+    'Another request is processing this change or has already processed it.',
+  '다른 자료 검토가 먼저 확정되었습니다.': 'Another source review was finalized first.',
+  '다시 가져올 실패한 파일이 없습니다.': 'There are no failed files to import again.',
+  '답변 결과가 잘려 전체 SQL 결과를 비교하지 못했습니다.':
+    'The answer result was truncated. The full SQL results could not be compared.',
+  '답변 결과가 잘려 전체 내용을 판정하지 못했습니다.':
+    'The answer was truncated, so its full contents could not be evaluated.',
+  '답변 결과가 잘려 전체 내용의 포함 여부를 확인하지 못했습니다.':
+    'The answer was truncated, so we could not verify whether it contains all required content.',
+  '답변 결과가 잘려 전체 행 수나 수치를 확인하지 못했습니다.':
+    'The answer result was truncated. The total row count or numeric values could not be verified.',
+  '답변 구간의 근거를 확인하지 못했습니다.':
+    'The evidence for an answer section could not be verified.',
+  '답변 저장을 확인하지 못했습니다. 잠시 후 다시 연결해 주세요.':
+    'Could not confirm that the answer was saved. Reconnect in a moment.',
+  '답변에 사용한 자료 묶음이 삭제되거나 철회되었습니다.':
+    'A collection used in the answer has been deleted or withdrawn.',
+  '답변에 사용한 자료가 삭제되거나 철회되었습니다. 다시 질문해 주세요.':
+    'A source used in the answer was deleted or withdrawn. Ask again.',
+  '답변에 사용한 자료의 버전이나 판단이 바뀌었습니다. 다시 질문해 주세요.':
+    'The version or assessment of material used in the answer changed. Please ask again.',
+  '답변에 사용한 자료의 읽기 권한이 바뀌었습니다.':
+    'Read permissions for material used in the answer have changed.',
+  '답변을 준비하는 동안 접근 범위가 바뀌었습니다. 다시 연결해 주세요.':
+    'Your access scope changed while the answer was being prepared. Reconnect.',
+  '답변이 판정 모델의 확인 범위를 넘었습니다. 기준을 나누어 주세요.':
+    'The answer exceeds what the judging model can review. Split the criteria into smaller parts.',
+  '답을 만드는 중인 대화는 삭제할 수 없습니다. 끝나거나 중지한 뒤 삭제하세요.':
+    'A conversation cannot be deleted while an answer is being generated. Wait for it to finish or stop it first.',
+  '답이 나온 질문만 비교할 수 있습니다.': 'Only questions with answers can be compared.',
+  '답이 달라지거나 회귀한 사례가 있습니다. 평가에서 의도한 변경인지 검토하세요.':
+    'Some answers changed or regressed. Review whether those changes were intended in the evaluation.',
+  '대화가 방금 바뀌었습니다. 다시 삭제하세요.':
+    'The conversation just changed. Try deleting it again.',
+  '대화를 시작한 사람이나 프로젝트 소유자만 대화를 삭제할 수 있습니다.':
+    'Only the person who started the conversation or the project owner can delete it.',
+  '대화를 찾을 수 없습니다.': 'The conversation could not be found.',
+  '데이터 범위는 뷰어에게만 정합니다. 편집자와 소유자는 모든 데이터를 봅니다.':
+    'Data scope applies only to viewers. Editors and owners can see all data.',
+  '데이터 연결을 저장한 뒤 적용할 설명을 선택해 주세요.':
+    'Save the data connection before choosing descriptions to apply.',
+  '데이터 일부만 볼 수 있는 멤버는 문서를 볼 수 없습니다.':
+    'Members with access to only part of the data cannot view documents.',
+  '데이터 일부만 볼 수 있는 멤버는 원본 정보를 볼 수 없습니다.':
+    'Members with access to only part of the data cannot view the original source information.',
+  '데이터 접근 범위가 바뀌어 답변을 중단했습니다.':
+    'The answer was stopped because your data access scope changed.',
+  '데이터 접근 범위가 바뀌었습니다.': 'The data access scope changed.',
+  '독립 근거가 변경되었습니다.': 'The independent evidence has changed.',
+  '독립 근거가 삭제되었습니다.': 'The independent evidence was deleted.',
+  '독립 근거의 버전이 바뀌었습니다.': 'The independent evidence version changed.',
+  '독립 문서의 정의를 프로젝트 용어 범위에 적용한다고 확인했습니다.':
+    'Confirmed that the definition from an independent document applies within the project terminology scope.',
+  '독립된 원천의 변경 정의가 필요합니다.':
+    'A change definition from an independent source is required.',
+  '동시에 실행할 수 있는 질문은 사용자당 {{value0}}개입니다. 진행 중인 질문과 분할 작업이 끝난 뒤 다시 요청하세요.':
+    'Each user can run up to {{value0}} questions at once. Try again after the current questions and their subtasks finish.',
+  '동점 비교에 필요한 전체 기준 결과를 확인하지 못했습니다.':
+    'The full reference result needed to compare ties could not be verified.',
+  '되묻기가 발생했습니다. 필요한 선택인지 독립 업무 근거로 확인해야 합니다.':
+    'A clarification was requested. Use independent business evidence to check whether the selection was necessary.',
+  '되묻기의 답변은 2,000자 이내로 입력하세요.':
+    'Keep clarification replies within 2,000 characters.',
+  '되묻기의 데이터 접근 범위가 바뀌었습니다.':
+    'The data access scope for the clarification has changed.',
+  '되묻는 중인 질문이 아닙니다.': 'This question is not awaiting clarification.',
+  '두 평가를 돌린 빌드가 다릅니다({{value0}} / {{value1}}). 같은 빌드로 다시 평가하거나, 다른 빌드끼리 비교함을 밝히세요(--other-builds).':
+    'The evaluations use different builds ({{value0}} / {{value1}}). Evaluate them with the same build, or explicitly allow different builds (--other-builds).',
+  '두 평가를 물은 날이 다릅니다({{value0}} / {{value1}}). 같은 날로 다시 평가하거나(--today), 다른 날끼리 비교함을 밝히세요(--other-days).':
+    'The evaluations use different reference dates ({{value0}} / {{value1}}). Evaluate them with the same date (--today), or explicitly allow different dates (--other-days).',
+  '두 평가의 프로젝트가 다릅니다.': 'The two evaluations belong to different projects.',
+  '등록 도우미가 작업을 마치지 못했습니다. 저장된 초안을 확인하고 이어서 요청하세요.':
+    'The registration assistant could not finish. Review the saved drafts and ask it to continue.',
+  '등록 작업이 중단되었습니다. 저장된 초안부터 계속할 수 있습니다.':
+    'Registration was interrupted. You can continue from the saved drafts.',
+  '등록할 기준 초안을 선택하세요.': 'Select the reference drafts to register.',
+  '로그인이 필요합니다.': 'Please sign in.',
+  '메시지가 너무 큽니다.': 'The message is too large.',
+  '멤버를 찾을 수 없습니다.': 'The member could not be found.',
+  '모델 비교는 한 번에 세 쌍까지 실행하세요.':
+    'Run model comparisons for at most three pairs at a time.',
+  '모델 응답이 허용 크기를 넘었습니다.': 'The model response exceeded the allowed size.',
+  '모델이 응답을 반환하지 않았습니다.': 'The model did not return a response.',
+  '묶음 문서는 자료 묶음에서 새 버전을 가져와 주세요.':
+    'For a document in a collection, import a new version from that collection.',
+  '묶음 문서는 자료 묶음의 가져오기 검토에서 제외해 주세요.':
+    "Exclude collection documents from the collection's import review.",
+  "문서 '{{name}}'을(를) 분석하는 중입니다. 끝난 뒤에 지워 주세요.":
+    "Document '{{name}}' is being analyzed. Wait for the analysis to finish before deleting.",
+  '문서 검색 기준이 바뀌었거나 검색 조건이 유효하지 않습니다.':
+    'The document search basis changed, or the search conditions are invalid.',
+  '문서 분석에 고정한 지식 v{{value0}}을 읽을 수 없습니다.':
+    'The knowledge version pinned for document analysis, v{{value0}}, cannot be read.',
+  '문서 분석에 사용할 활성 지식 v{{value0}}을 읽을 수 없습니다.':
+    'The active knowledge version for document analysis, v{{value0}}, cannot be read.',
+  '문서 분석의 입력 지식 버전이 없습니다.':
+    'The input knowledge version for document analysis is unavailable.',
+  '문서 분석의 입력 지식 버전이 없습니다. 새 분석으로 다시 시작하세요.':
+    'The input knowledge version for the document analysis is missing. Start a new analysis.',
+  '문서 분석의 입력 지식 범위나 버전이 일치하지 않습니다.':
+    'The knowledge scope or version used for document analysis does not match.',
+  '문서 전체 요약을 확인하지 못했습니다.': 'Could not verify the full document summary.',
+  '문서가 다른 요청에서 변경되었습니다. 다시 확인한 뒤 삭제하세요.':
+    'Another request changed the document. Check it again before deleting it.',
+  '문서를 찾을 수 없습니다.': 'The document could not be found.',
+  '문항 revision이 다릅니다.': 'The question revision does not match.',
+  '미리 보기의 견적을 확인해야 시작합니다.': 'Review the estimate in the preview before starting.',
+  '미리보기에 없는 JSON 테이블입니다.': 'This JSON table is not in the preview.',
+  '반영할 변경의 기준 버전과 확인한 영향이 필요합니다.':
+    'The base version and reviewed impact are required to apply the changes.',
+  '발행 이력이 바뀌었습니다.': 'The publication history has changed.',
+  '버전 {{value0}}에서 시작한 변경인데 지식은 지금 버전 {{value1}}입니다. 새 지식에서 다시 확인하세요.':
+    'The change started from version {{value0}}, but the current knowledge is version {{value1}}. Review it against the new knowledge.',
+  '변경을 구독할 권한이 없습니다.': 'You do not have permission to subscribe to these changes.',
+  '변경을 찾을 수 없습니다.': 'The change could not be found.',
+  '변경의 근거 경로가 맞지 않습니다.': 'The evidence path for the change is incorrect.',
+  '변경의 근거 기록이 맞지 않습니다.': 'The evidence record for the change does not match.',
+  '보관된 원문이 이 분석 버전과 맞지 않습니다.':
+    'The stored source text does not match this analysis version.',
+  '볼 수 없는 규칙이 있는 테이블은 직접 쓴 SQL로 읽지 않습니다.':
+    'Tables with rules you cannot view cannot be read using manually written SQL.',
+  '볼 수 없는 규칙이 있는 테이블은 직접 쓴 SQL로 읽지 않습니다. 질문으로 물어 주세요.':
+    'Tables with rules you cannot view cannot be queried with directly written SQL. Ask a question instead.',
+  '볼 수 없는 컬럼이 있는 테이블은 *로 읽지 않습니다.':
+    'Tables containing inaccessible columns cannot be read with *.',
+  '부분 편집은 기존 변경 검토에서 함께 반영하세요.':
+    'Apply partial edits together in the existing change review.',
+  '분석 ID가 다른 연결이나 캡처에 사용됐습니다.':
+    'This analysis ID was used for another connection or capture.',
+  '분석 기록을 찾을 수 없습니다.': 'The analysis record could not be found.',
+  '분석 버전 {{value0}}이(가) 없습니다.': 'Analysis version {{value0}} does not exist.',
+  '분석 버전을 찾을 수 없습니다.': 'The analysis version could not be found.',
+  '분석 시작 작업을 완료하지 못했습니다. 다시 시도해 주세요.':
+    'The analysis start task could not be completed. Try again.',
+  '분석 중인 문서는 지울 수 없습니다.': 'A document cannot be deleted while it is being analyzed.',
+  '분석 중인 문서입니다.': 'This document is being analyzed.',
+  '분석을 시작하지 못했습니다. 다시 시도해 주세요.':
+    'The analysis could not be started. Try again.',
+  '분석이 완료된 문서만 다시 등록할 수 있습니다.':
+    'Only documents with completed analysis can be registered again.',
+  '분석할 수 없는 형식입니다: {{value0}}. 지원 형식: {{value1}}':
+    'This format cannot be analyzed: {{value0}}. Supported formats: {{value1}}',
+  '비공개 검증 문항은 모델 진단 입력으로 사용할 수 없습니다.':
+    'Private validation questions cannot be used as input to model diagnosis.',
+  '사용자가 답한 되묻기만 이어갈 수 있습니다.':
+    'Only a clarification answered by the user can be continued.',
+  '새 지식 검토함에서 정의와 전제를 함께 검토하세요.':
+    'Review the definition and its assumptions together in the new knowledge review inbox.',
+  '샘플 SQL은 선택한 테이블 하나를 조회해야 합니다.':
+    'The sample SQL must query only the selected table.',
+  '샘플 결과가 너무 큽니다. 조회할 컬럼이나 행 수를 줄여 주세요.':
+    'The sample result is too large. Reduce the number of columns or rows.',
+  '생성용으로 고정한 문항만 제안에 사용할 수 있습니다.':
+    'Only questions pinned for generation can be used in a proposal.',
+  '서로 다른 값을 쓰는 변경을 정리한 뒤 평가하세요.':
+    'Resolve changes that assign different values before evaluating them.',
+  '서버가 선택 범위와 실제 실행 참조의 불일치를 기록했습니다.':
+    'The server recorded a mismatch between the selected scope and the references used in execution.',
+  '선택지 또는 직접 입력 중 하나로 답해 주세요.':
+    'Choose an option or enter your own answer, but not both.',
+  '선택지가 바뀌었습니다. 내용을 다시 확인해 주세요.':
+    'The choices changed. Please review them again.',
+  '선택지를 고르거나 직접 입력하세요.': 'Select an option or enter your own answer.',
+  '선택한 과거 자료 버전을 사용할 수 없습니다.':
+    'The selected historical source version is unavailable.',
+  '선택한 과거 자료의 내용이나 판단이 바뀌었습니다.':
+    'The content or assessment of the selected historical material changed.',
+  '선택한 기준 질문의 revision만 지정하세요.':
+    'Specify revisions only for the selected reference questions.',
+  '선택한 기준 질문이 없거나 보관되었습니다.':
+    'The selected reference question is missing or archived.',
+  '선택한 기준은 원래 질문에 이어서 적용해야 합니다.':
+    'The selected criteria must be applied as a continuation of the original question.',
+  '선택한 모델의 비용 상한을 계산할 수 없습니다.':
+    'The cost limit for the selected model could not be calculated.',
+  '선택한 정의가 같은 대상에 서로 다른 값을 씁니다.':
+    'The selected definitions assign different values to the same target.',
+  '선택한 정의를 지금 검토할 수 없습니다.': 'The selected definition cannot be reviewed right now.',
+  '선택한 질문을 찾을 수 없습니다.': 'The selected question could not be found.',
+  '선택한 질문의 결과를 현재 권한으로 볼 수 없습니다.':
+    "Your current permissions do not allow viewing the selected question's result.",
+  '선택한 타입으로 값이 보존되지 않습니다. 컬럼 타입을 확인해 주세요.':
+    'The selected type does not preserve the values. Check the column type.',
+  '선택한 테이블이 이 소스의 카탈로그에 없습니다.':
+    "The selected table is not in this source's catalog.",
+  '선택한 프로젝트에서만 사용할 수 있습니다.':
+    'This operation is only available within the selected project.',
+  '설명 자료 작업을 완료하지 못했습니다. 다시 시도해 주세요.':
+    'The documentation task could not be completed. Try again.',
+  '설명 자료 준비 작업이 설정되지 않았습니다.':
+    'The task for preparing explanatory material is not configured.',
+  '설명 자료를 먼저 확정해 주세요.': 'Confirm the explanatory material first.',
+  '설명 자료를 준비하지 못했습니다.': 'The documentation could not be prepared.',
+  '소스를 찾을 수 없습니다.': 'The source could not be found.',
+  '수정할 초안 ID가 이 대화에 없습니다.': 'The draft ID to edit is not in this conversation.',
+  '수치 검사는 한 행의 결과에 적용합니다. 표는 SQL 결과 비교를 사용하세요.':
+    'Numeric checks apply to a single-row result. Use SQL result comparison for tables.',
+  '시간대나 시간 정밀도를 잃지 않도록 이 컬럼은 문자열로 유지하세요.':
+    'Keep this column as a string to preserve its time zone and time precision.',
+  '신뢰 역할은 역할=프로젝트로 적습니다: {{value0}}':
+    'Specify trusted roles as role=project: {{value0}}',
+  '실시간 연결을 사용할 수 없습니다.': 'The realtime connection is unavailable.',
+  '실제로 읽은 시트·행·페이지 위치를 지정하세요.':
+    'Specify the sheet, row, or page locations that were actually read.',
+  '실행 시간이 끝났습니다. 남은 사례부터 이어서 실행하세요.':
+    'The execution time limit was reached. Resume from the remaining cases.',
+  '실행 중이거나 비용을 확인하지 못한 진단입니다.':
+    'This diagnostic is still running, or its cost could not be verified.',
+  '실행이 끝나지 않아 기대 행동을 확인하지 못했습니다.':
+    'The expected behavior could not be verified because the run did not finish.',
+  '실행이 중단되었습니다. 완료한 사례는 보존했습니다.':
+    'The execution was interrupted. Completed cases have been preserved.',
+  '아직 공개된 분석 버전이 아닙니다.': 'This analysis version has not been published yet.',
+  '아직 분석 결과가 없습니다.': 'No analysis results are available yet.',
+  '아직 적용된 지식이 없습니다.': 'No knowledge has been applied yet.',
+  '아직 적용된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.':
+    'No knowledge has been applied yet. Ask after source analysis finishes.',
+  '아직 테이블 정보를 가져오는 중입니다.': 'Table information is still being loaded.',
+  '알 수 없는 필드입니다: {{value0}}': 'Unknown fields: {{value0}}',
+  '암호를 해제한 PDF를 사용하세요.': 'Use a PDF with password protection removed.',
+  '압축을 푼 파일이 너무 큽니다. 필요한 시트나 문단만 나누어 주세요.':
+    'The decompressed file is too large. Split out only the sheets or passages you need.',
+  '앞의 말에 아직 답하는 중입니다.': 'The previous message is still being answered.',
+  '업로드를 찾을 수 없습니다.': 'The upload could not be found.',
+  '업로드한 원본이 바뀌었습니다. 파일을 새로 추가하세요.':
+    'The uploaded source changed. Add the file again.',
+  '업로드한 파일이 없습니다. 파일을 먼저 올려 주세요.':
+    'No file has been uploaded. Upload the file first.',
+  '없는 선택지입니다.': 'That option does not exist.',
+  '없는 판단입니다.': 'That judgment does not exist.',
+  '에셋 버전이 바뀌었습니다.': 'The asset version has changed.',
+  '에이전트 자체 확인 질문은 묶어서 답할 수 없습니다.':
+    "The agent's own clarification questions cannot be answered as a batch.",
+  '에이전트 챗봇은 아직 기본 경로로 켜지지 않았습니다.':
+    'Agent chat has not been enabled as the default path yet.',
+  '에이전트가 이전 질문을 처리 중입니다. 완료한 뒤 다시 질문하세요.':
+    'The agent is processing the previous question. Ask again after it finishes.',
+  '연결 설명 자료 기능이 아직 활성화되지 않았습니다.':
+    'Connection documentation is not enabled yet.',
+  '연결 설명 자료에서 사용 중인 문서입니다.':
+    'This document is in use as explanatory material for a connection.',
+  '연결을 다시 열어 주세요.': 'Reopen the connection.',
+  '연결을 찾지 못했습니다.': 'The connection could not be found.',
+  '예시로 남길 수 없는 SQL입니다: {{value0}}': 'This SQL cannot be saved as an example: {{value0}}',
+  '예시를 찾을 수 없습니다.': 'The example could not be found.',
+  '오답으로 기록된 실행 SQL입니다. 올바른 비교 SQL이 필요합니다.':
+    'This SQL was recorded as producing an incorrect answer. Correct comparison SQL is required.',
+  '올라오지 않은 파일이 있습니다: {{files}} 외 {{count}}개. 폴더를 다시 올려 주세요.':
+    'Some files were not uploaded: {{files}} and {{count}} more. Upload the folder again.',
+  '올라오지 않은 파일이 있습니다: {{value0}}. 폴더를 다시 올려 주세요.':
+    'Some files were not uploaded: {{value0}}. Upload the folder again.',
+  '완료한 파일은 새 파일로 추가하세요.': 'Add a completed file as a new file.',
+  '외부 정의를 포함한 문서는 읽을 수 없습니다.':
+    'Documents containing external definitions cannot be read.',
+  '원문 근거를 확인할 수 없습니다.': 'The original source evidence could not be verified.',
+  '원문 일부가 잘려 전체 내용을 확인해야 합니다.':
+    'Part of the source was truncated. Review the full contents.',
+  '원문 질문을 그대로 옮겨 주세요. 질문의 뜻을 바꾸어 만들지 않습니다.':
+    'Copy the original question exactly. Do not change its meaning.',
+  '원문이 바뀌었습니다. 다시 검토하세요.': 'The source text changed. Review it again.',
+  '원본 경로는 상위 폴더를 벗어나지 않는 상대 경로여야 합니다.':
+    'The original path must be relative and must not leave its parent folder.',
+  '원본 내용의 동일성을 확인할 수 없습니다.':
+    'The identity of the original content could not be verified.',
+  '원천에서 확인되지 않는 지표가 있어 적용하지 않았습니다. {{value0}}':
+    'The changes were not applied because some metrics could not be verified against the source. {{value0}}',
+  '원천이 지금 확인에 답하지 못해 적용하지 않았습니다. 잠시 뒤 다시 적용해 주세요.':
+    'Not applied: the source could not answer the check just now. Apply it again in a moment.',
+  '웹 자료 처리를 시작하지 못했습니다. 다시 시도해 주세요.':
+    'Web material processing could not be started. Please try again.',
+  '웹 자료를 찾지 못했습니다.': 'The web source could not be found.',
+  '웹 자료의 상태가 바뀌었습니다. 새로 확인해 주세요.':
+    'The web source status changed. Check it again.',
+  '유한한 수치가 아닙니다.': 'This is not a finite number.',
+  '이 JSON 업로드는 다른 소스에서 사용 중입니다. 새로 업로드하세요.':
+    'This JSON upload is being used by another source. Upload it again.',
+  '이 대화에서 답할 수 있는 되묻기가 아닙니다.':
+    'This clarification cannot be answered in this conversation.',
+  '이 대화에서 읽은 파일을 지정하세요.': 'Specify a file that was read in this conversation.',
+  '이 대화에서 읽을 수 있는 파일이 아닙니다.': 'This file cannot be read in this conversation.',
+  '이 대화의 확인 질문을 찾을 수 없습니다.':
+    'The clarification question for this conversation could not be found.',
+  '이 변경은 이전에 적용된 뒤 롤백되었습니다. 다시 적용하려면 새 변경을 검토하세요.':
+    'This change was applied and then rolled back. Review a new change to apply it again.',
+  '이 변경의 평가 결과가 바뀌었습니다. 다시 확인하세요.':
+    'The evaluation results for this change have changed. Check again.',
+  '이 분석에 해당 테이블의 프로파일이 없습니다.': 'This analysis has no profile for that table.',
+  '이 상태의 제안은 기준을 바꿀 수 없습니다.':
+    'The criteria cannot be changed for a proposal in this state.',
+  '이 소스에 이미 등록한 파일입니다.': 'This file is already registered with this source.',
+  '이 소스에 파일이 없습니다.': 'This source has no files.',
+  '이 소스의 분석이 이미 진행 중입니다.': 'Analysis of this source is already in progress.',
+  '이 소스의 파일을 가져오는 중입니다. 끝난 뒤 다시 시도해 주세요.':
+    'Files are being imported for this source. Try again after the import finishes.',
+  '이 실행 ID는 다른 질문에 사용되었습니다.': 'This run ID was used for a different question.',
+  '이 실행 환경은 에이전트 경로로 평가할 수 없습니다.':
+    'This runtime cannot be evaluated through the agent path.',
+  '이 실행에는 되묻기를 판정할 모델이 연결되지 않았습니다.':
+    'No model is connected to evaluate clarifications for this execution.',
+  '이 실행에는 설명을 판정할 모델이 연결되지 않았습니다.':
+    'No model is connected to this run to judge explanations.',
+  '이 실행의 모델 비용 또는 스캔 예산에 도달했습니다. 완료한 사례만 판정했습니다.':
+    'This run reached its model cost or scan budget. Only completed cases were assessed.',
+  '이 원문 조각은 조회 크기 상한을 넘었습니다.': 'This source segment exceeds the read size limit.',
+  '이 입력의 보수적 호출 상한이 지정한 예산을 넘습니다.':
+    'The conservative upper bound on calls for this input exceeds the specified budget.',
+  '이 작업을 할 권한이 없습니다.': 'You do not have permission to perform this action.',
+  '이 정의를 거절한 판단이 있습니다. 기존 검토에서 먼저 확인하세요.':
+    'A decision rejects this definition. Check the existing review first.',
+  '이 정의를 프로젝트 용어로 사용할 범위를 먼저 확인하세요.':
+    'First confirm the scope in which this definition will be used as a project term.',
+  '이 조각에는 페이지 이미지가 없습니다.': 'This segment has no page image.',
+  '이 질문에는 선택할 조회 항목이 없습니다.': 'This question has no query items to select.',
+  '이 질문은 조회 범위 선택을 기다리고 있지 않습니다.':
+    'This question is not waiting for a query scope selection.',
+  '이 질문의 조회 범위를 이어 실행할 수 없습니다.':
+    'The selected query scope for this question cannot be resumed.',
+  '이 턴은 중지되었거나 다른 실행이 처리하고 있습니다.':
+    'This turn was stopped or is being handled by another execution.',
+  '이 프로젝트의 다른 소스가 이미 읽는 데이터베이스입니다: {{value0}}':
+    'Another source in this project already reads these databases: {{value0}}',
+  '이 확인 질문에는 조회 항목 선택이 없습니다.': 'This clarification has no query items to select.',
+  '이력 지문이 맞지 않습니다.': 'The history fingerprint does not match.',
+  '이력의 프로젝트가 맞지 않습니다.': "The history's project does not match.",
+  '이미 등록한 기준은 기준 질문 목록에서 수정하세요.':
+    'Edit registered criteria in the reference question list.',
+  '이미 분석을 시작한 문서입니다.': 'Analysis has already started for this document.',
+  '이미 지금 버전입니다.': 'This is already the current version.',
+  '이미 처리된 변경입니다.': 'This change has already been processed.',
+  '이미지에서 읽은 질문과 기준을 원문 페이지에서 확인해 주세요.':
+    'Verify the questions and criteria read from the image against the original page.',
+  '이어갈 선택지를 찾을 수 없습니다.': 'The option needed to continue could not be found.',
+  '이전 미확정 비용까지 포함하면 지정한 상한을 넘습니다.':
+    'Including the previous unconfirmed cost would exceed the specified limit.',
+  '이전 분석의 원문 위치가 별도로 보관되지 않았습니다.':
+    'The source location from the previous analysis was not stored separately.',
+  '인증된 턴 실행 문맥이 필요합니다.': 'An authenticated turn execution context is required.',
+  '일부 기준을 등록하지 못했습니다. 등록된 항목을 보존했고 나머지를 다시 선택할 수 있습니다.':
+    'Some references could not be registered. Registered items were preserved; you can select the remaining ones again.',
+  '읽을 수 있는 질문이나 표가 없습니다. 파일 내용을 확인하세요.':
+    'No readable questions or tables were found. Check the file contents.',
+  '자동화는 지식 검토 모드에서 설정할 수 있습니다.':
+    'Automation can be configured in knowledge review mode.',
+  '자료 대조를 완료하지 못했습니다. 자료 준비를 다시 시도해 주세요.':
+    'The source comparison could not be completed. Try preparing the sources again.',
+  "자료 묶음 '{{name}}'을(를) 처리하는 중입니다. 끝난 뒤에 지워 주세요.":
+    "Collection '{{name}}' is being processed. Wait for processing to finish before deleting.",
+  '자료 묶음 또는 가져오기 기록을 찾지 못했습니다.':
+    'The document collection or import record could not be found.',
+  '자료 묶음에 없는 파일입니다.': 'This file is not in the collection.',
+  '자료 상태가 바뀌었습니다. 새로 확인해 주세요.':
+    "The material's status has changed. Check it again.",
+  '자료 작업 시간이 지났습니다. 다시 시도해 주세요.':
+    'The source processing time limit was reached. Try again.',
+  '자료 준비 시간이 지났습니다. 다시 준비해 주세요.':
+    'The source preparation time limit was reached. Prepare the sources again.',
+  '자료 처리 제한 시간을 넘었습니다.': 'The material processing time limit was exceeded.',
+  '자료 처리 제한 시간을 넘었습니다. 완료된 문서는 유지됩니다. 다시 시도해 주세요.':
+    'The source processing time limit was reached. Completed documents are preserved. Try again.',
+  '자료 처리를 시작하지 못했습니다. 다시 시도해 주세요.':
+    'Material processing could not be started. Please try again.',
+  '자료가 바뀌어 연결 갱신을 다시 시작해야 합니다.':
+    'The sources changed. Restart the connection update.',
+  '자료가 바뀌었습니다. 새 지식을 불러오세요.': 'The material changed. Reload the knowledge.',
+  '자료를 찾을 수 없습니다.': 'The material could not be found.',
+  '작성된 기준 초안을 확인해 주세요.': 'Review the reference drafts.',
+  '저장된 실행 근거만으로 원인을 확정할 수 없습니다.':
+    'The stored execution evidence is not enough to determine the cause.',
+  '저장된 조회 범위 선택을 확인할 수 없습니다.':
+    'The saved query scope selection could not be verified.',
+  '적용 범위가 다릅니다. 같은 정의로 합치지 않습니다.':
+    'The scopes differ; these definitions are not merged.',
+  '적용 중이거나 적용된 제안은 이 동작으로 바꿀 수 없습니다.':
+    'This action cannot modify a proposal that is being applied or has already been applied.',
+  '적용된 적 없는 후보 버전은 되돌릴 대상이 아닙니다.':
+    'A candidate version that has never been applied cannot be a rollback target.',
+  '적용할 설명을 한 가지 방식으로 선택해 주세요.':
+    'Choose one way to select the descriptions to apply.',
+  '접근 범위 또는 지식이 바뀌었습니다. 다시 질문해 주세요.':
+    'The access scope or knowledge changed. Please ask again.',
+  '접수 시 고정한 입력 지식이 없습니다. 문서 분석을 새로 시작하세요.':
+    'The input knowledge fixed at submission is missing. Start the document analysis again.',
+  '정의 또는 원문이 바뀌었습니다. 다시 검토하세요.':
+    'The definition or original source changed. Review it again.',
+  '정의가 달라지는 에셋 용어는 기존 지식 편집에서 적용 범위를 먼저 정하세요.':
+    'For an asset term that changes an existing definition, first set its scope in the existing knowledge editor.',
+  '제공하지 않은 문항이나 근거가 진단에 포함됐습니다.':
+    'The diagnosis included questions or evidence that were not provided.',
+  '제목과 질문을 입력하세요.': 'Enter a title and a question.',
+  '제시된 조회 범위 중에서 선택해 주세요.': 'Choose from the offered query scopes.',
+  '제시된 조회 항목 중에서 선택해 주세요.': 'Select one of the query items offered.',
+  '제안 또는 전제 정의를 찾을 수 없습니다.':
+    'The proposal or prerequisite definition could not be found.',
+  '제안 상태나 revision이 변경되었습니다.': 'The proposal status or revision changed.',
+  '제안을 검토함으로 보낸 뒤 정의와 근거를 확인해 주세요.':
+    'Send the proposal to the review inbox, then check its definition and evidence.',
+  '제안을 찾을 수 없습니다.': 'The proposal could not be found.',
+  '제외 기억이 바뀌었습니다. 다시 확인하세요.':
+    'The remembered exclusions changed. Check them again.',
+  '조회 범위 선택은 용어 학습과 함께 처리할 수 없습니다.':
+    'Query scope selection cannot be processed together with term learning.',
+  '조회 범위 선택은 용어로 기억할 수 없습니다.':
+    'A query scope selection cannot be saved as a term.',
+  '조회 범위 선택지가 바뀌었습니다. 다시 확인해 주세요.':
+    'The query scope choices changed. Review them again.',
+  '조회 범위를 선택한 질문을 찾을 수 없습니다.':
+    'The question for the selected query scope could not be found.',
+  '조회(SELECT)만 실행합니다.': 'Only read queries (SELECT) are executed.',
+  '준비한 JSON 데이터의 보존 기간이 지났습니다. 파일을 삭제하고 새로 업로드하세요.':
+    'The prepared JSON data has expired. Delete the file and upload it again.',
+  '중복된 도구 호출 ID입니다.': 'The tool call ID is duplicated.',
+  '지식 또는 원문이 바뀌었습니다. 다시 읽으세요.':
+    'The knowledge or original source changed. Read it again.',
+  '지식 또는 자료를 찾을 수 없습니다.': 'The knowledge or material could not be found.',
+  '지식 또는 조회 범위 선택지가 바뀌었습니다. 다시 질문해 주세요.':
+    'The knowledge or query scope options have changed. Please ask again.',
+  '지식 버전이 바뀌었습니다. 새 질문에서 다시 확인해 주세요.':
+    'The knowledge version changed. Check again in a new question.',
+  '지식 버전이 바뀌었습니다. 현재 지식에서 다시 평가하세요.':
+    'The knowledge version changed. Evaluate again using the current knowledge.',
+  '지식에 없는 이름입니다: {{value0}}': 'These names are not in the knowledge: {{value0}}',
+  '지식을 바로 적용하려면 편집 권한이 필요합니다. 제안으로 보내세요.':
+    'Editing permission is required to apply knowledge directly. Submit it as a proposal instead.',
+  '지식이 바뀌었습니다. 확인할 항목을 다시 불러와 주세요.':
+    'The knowledge changed. Reload the items to review.',
+  '지식이 적용된 뒤에 테이블과 컬럼을 골라 정합니다.':
+    'Select the tables and columns after knowledge has been applied.',
+  '지원하지 않는 검사입니다.': 'This check is not supported.',
+  '지원하지 않는 답변 상태입니다.': 'This answer status is not supported.',
+  '직접 확정하는 이유를 적어 주세요.': 'Enter a reason for confirming this manually.',
+  '진단 근거의 범위가 맞지 않습니다.': 'The diagnosis evidence has an incorrect scope.',
+  '진단 근거의 지문이 맞지 않습니다.': 'The diagnostic evidence fingerprint does not match.',
+  '진단 문항이 중복됐습니다.': 'The diagnostic questions contain duplicates.',
+  '진단 응답이 잘렸습니다. 일부를 완료로 처리하지 않았습니다.':
+    'The diagnosis response was truncated. Partial output was not treated as complete.',
+  '진단 중 평가가 변경되었습니다.': 'The evaluation changed during diagnosis.',
+  '진행 중인 평가가 끝난 뒤 결과를 확인하세요.':
+    'Check the results after the current evaluation finishes.',
+  '질문 ID가 턴 기록과 다릅니다.': 'The question ID differs from the turn record.',
+  '질문 접수 시간이 지나 자리가 반환되었습니다. 다시 요청하세요.':
+    'The question admission expired and its slot was released. Submit it again.',
+  '질문 접수 시간이 지났습니다. 다시 요청하세요.':
+    'The question acceptance window expired. Submit it again.',
+  '질문 조회 결과가 턴 기록과 다릅니다.': 'The retrieved question differs from the turn record.',
+  '질문 중지가 아직 켜지지 않았습니다.': 'Stopping questions is not enabled yet.',
+  '질문과 기대 결과, 기준 SQL의 형식을 확인해 주세요.':
+    'Check the format of the question, expected result, and reference SQL.',
+  '질문에 쓸 모델은 Claude만 둡니다(고객 데이터가 갑니다): {{value0}}':
+    'Only Claude models can answer questions because customer data is sent to them: {{value0}}',
+  '질문을 찾을 수 없습니다.': 'The question could not be found.',
+  '질문자 소속은 프로젝트 공통 용어로 만들 수 없습니다.':
+    "The asker's affiliation cannot be made a project-wide term.",
+  '처리를 마치지 못한 문서가 있습니다. 문서를 확인해 주세요.':
+    'Some documents were not fully processed. Check the documents.',
+  '초안이 바뀌었거나 등록 중입니다. 다시 확인하세요.':
+    'The draft changed or is being registered. Check it again.',
+  '최솟값 또는 최댓값을 입력하세요.': 'Enter a minimum or maximum value.',
+  '최솟값은 최댓값보다 클 수 없습니다.': 'The minimum cannot be greater than the maximum.',
+  '추천을 비교하는 동안 후보가 바뀌었습니다.':
+    'The candidate changed while recommendations were being compared.',
+  '카탈로그를 지정한 테이블({{value0}})은 읽지 않습니다.':
+    'Tables specifying a catalog are not read: {{value0}}.',
+  '컬럼 이름 {{value0}}은 영문 소문자·숫자·밑줄만 쓸 수 있습니다.':
+    'Column name {{value0}} may contain only lowercase letters, numbers, and underscores.',
+  '컬럼 이름이 겹칩니다.': 'Column names are duplicated.',
+  '코드나 실행 설정이 바뀌었습니다. 새 평가를 시작하세요.':
+    'The code or execution settings changed. Start a new evaluation.',
+  '턴 상태가 바뀌었습니다. 다시 중지해 주세요.': 'The turn status changed. Try stopping it again.',
+  '턴을 찾을 수 없습니다.': 'The turn could not be found.',
+  '턴의 기록 한도에 도달했습니다.': "The turn's history limit was reached.",
+  '턴이 중지되어 질문을 시작하지 않았습니다.':
+    'The turn was stopped, so the question was not started.',
+  '테이블 {{value0}}에 데이터베이스가 없습니다.': 'Table {{value0}} has no database specified.',
+  '테이블 이름 {{value0}}은 영문 소문자·숫자·밑줄만 쓸 수 있습니다.':
+    'Table name {{value0}} may contain only lowercase letters, numbers, and underscores.',
+  '테이블 이름 {{value0}}이(가) 이미 있습니다.': 'A table named {{value0}} already exists.',
+  '테이블 이름이 겹칩니다.': 'Table names are duplicated.',
+  '테이블 정보를 먼저 가져와 주세요.': 'Fetch the table information first.',
+  '테이블을 찾을 수 없습니다.': 'The table could not be found.',
+  '통과하지 못한 평가 범위를 확인한 뒤 반영하세요.':
+    'Review the evaluation checks that did not pass before applying.',
+  '파일 가져오기 작업이 설정되지 않았습니다.': 'The file import task is not configured.',
+  '파일 미리보기를 먼저 요청하세요.': 'Request a file preview first.',
+  '파일 삭제를 완료하지 못했습니다. 삭제를 다시 시도하세요.':
+    'The file could not be fully deleted. Try deleting it again.',
+  '파일 소스 종류와 설정이 맞지 않습니다.': 'The file source type and configuration do not match.',
+  '파일 소스의 테이블 명세가 저장 상한을 넘었습니다. 더 작은 묶음으로 가져오세요.':
+    "The file source's table specification exceeds the storage limit. Import a smaller collection.",
+  '파일 업로드 기능이 아직 활성화되지 않았습니다.': 'File uploads are not enabled yet.',
+  '파일 업로드가 끝나지 않았습니다.': 'The file upload has not finished.',
+  '파일 없는 출처 위치를 만들 수 없습니다.': 'A source location cannot be created without a file.',
+  '파일 크기가 다릅니다.': 'The file size does not match.',
+  '파일 크기를 확인하세요. 4 MiB 이하 파일을 사용합니다.':
+    'Check the file size. Use a file no larger than 4 MiB.',
+  '파일에서 가져온 질문에는 원문의 파일과 행·페이지 위치가 필요합니다.':
+    'Questions imported from files require the original file and row or page location.',
+  '파일을 가져오는 중에는 설정을 바꿀 수 없습니다.':
+    'Settings cannot be changed while files are being imported.',
+  '파일을 가져오는 중입니다. 완료 후 다시 시도하세요.':
+    'The file is being imported. Try again after it finishes.',
+  '파일을 찾을 수 없습니다.': 'The file could not be found.',
+  '파일의 숨은 컬럼($path 등)은 읽지 않습니다.': 'Hidden file columns such as $path are not read.',
+  '파일이 너무 큽니다. 최대 {{value0}}MB까지 올릴 수 있습니다.':
+    'The file is too large. The maximum upload size is {{value0}} MB.',
+  '파일이 모두 업로드되지 않았거나 크기가 다릅니다.':
+    'Some files have not been uploaded, or their sizes do not match.',
+  '파일이 아직 업로드되지 않았습니다.': 'The file has not been uploaded yet.',
+  '파일이 업로드 크기 상한을 넘었습니다.': 'The file exceeds the upload size limit.',
+  '판단의 전제가 바뀌었습니다. 다시 확인하세요.':
+    'The basis for the decision changed. Check again.',
+  '판정하지 못한 검사가 있습니다. 답변 오류와 채점 한계를 구분해야 합니다.':
+    'Some checks could not be evaluated. Distinguish answer errors from scoring limitations.',
+  '평가 revision이 바뀌었습니다.': 'The evaluation revision changed.',
+  '평가 revision이 변경되었습니다.': 'The evaluation revision has changed.',
+  '평가 결과가 너무 큽니다. 기준 질문을 나누어 주세요.':
+    'The evaluation result is too large. Split the reference questions.',
+  '평가 기준 원본의 동일성을 확인할 수 없습니다.':
+    'Could not verify the identity of the original evaluation criteria.',
+  '평가 기준으로 사용한 문서와 그 복사본은 독립 근거로 선택할 수 없습니다.':
+    'Documents used as evaluation references and their copies cannot be selected as independent evidence.',
+  '평가 기준을 충족하지 못했습니다.': 'The evaluation criteria were not met.',
+  '평가 기준을 통과하지 못했습니다. 독립 업무 근거로 원인을 확인하세요.':
+    'The evaluation criteria were not met. Use independent business evidence to investigate the cause.',
+  '평가 모델이 유효한 점수를 반환하지 않았습니다.':
+    'The evaluation model did not return a valid score.',
+  '평가 모델이 판정 결과를 반환하지 않았습니다.': 'The evaluation model did not return a verdict.',
+  '평가 실행을 찾을 수 없습니다.': 'The evaluation execution could not be found.',
+  '평가 전용 실행기가 아직 연결되지 않았습니다.':
+    'The dedicated evaluation runner is not connected yet.',
+  '평가 정답과 독립된 문서의 기존 정의를 후보로 선택했습니다.':
+    'An existing definition from a document independent of the evaluation answers was selected as a candidate.',
+  '평가가 끝난 뒤 진단할 수 있습니다.': 'Diagnosis is available after the evaluation finishes.',
+  '평가에 선택한 모델이 더 이상 허용되지 않습니다.':
+    'The model selected for the evaluation is no longer allowed.',
+  '평가의 자료·지식·권한 기준이 바뀌었습니다. 새 평가를 시작하세요.':
+    'The evaluation sources, knowledge, or permissions changed. Start a new evaluation.',
+  '평가하려는 변경이 검토한 내용과 다릅니다.':
+    'The changes to evaluate differ from those you reviewed.',
+  '평가할 후보를 현재 프로젝트에서 찾을 수 없습니다.':
+    'The candidate to evaluate could not be found in the current project.',
+  '표현이 겹치는 후보입니다. 동일성은 확인되지 않았습니다.':
+    'The wording overlaps, but equivalence has not been established.',
+  '프로젝트 권한이 바뀌었습니다. 다시 시도해 주세요.': 'Project permissions changed. Try again.',
+  '프로젝트 기준이 바뀌었습니다. 다시 확인하세요.':
+    'The project criteria changed. Review them again.',
+  '프로젝트 멤버에게만 자료 읽기를 허용할 수 있습니다.':
+    'Read access to material can only be granted to project members.',
+  '프로젝트 삭제를 시작하지 못했습니다. 잠시 뒤 다시 시도해 주세요.':
+    'Project deletion could not be started. Try again shortly.',
+  '프로젝트 이름이 맞지 않습니다.': 'The project name does not match.',
+  '프로젝트를 찾을 수 없습니다.': 'The project could not be found.',
+  '프로젝트별로 한 번만 구독해 주세요.': 'Subscribe only once per project.',
+  '프로젝트에서 허용한 모델을 선택하세요.': 'Select a model allowed by the project.',
+  '필수 검사 하나 이상을 선택하세요.': 'Select at least one required check.',
+  '한 기준 질문이 너무 큽니다. 나누어 주세요.':
+    'A reference question is too large. Split it into smaller parts.',
+  '한 대화에는 파일을 5개까지 추가할 수 있습니다.': 'You can add up to 5 files per conversation.',
+  '한 대화의 파일 합계는 8 MiB까지입니다. 나누어 추가해 주세요.':
+    'Files in one conversation can total up to 8 MiB. Split them up before adding them.',
+  '한 등록 대화에는 초안을 200개까지 준비할 수 있습니다.':
+    'Up to 200 drafts can be prepared in one registration conversation.',
+  '한 번에 {{value0}}개 이하의 초안을 작성하세요.':
+    'Create no more than {{value0}} drafts at once.',
+  '한 번에 검토할 독립 묶음은 100개까지 선택하세요.':
+    'Select up to 100 independent groups to review at a time.',
+  '한 번에 작성한 초안이 너무 길어 멈췄습니다. 저장된 초안을 확인하고 이어서 요청하면 더 적게 나눠 작성합니다.':
+    'The drafts were too long to create at once. Review the saved drafts and ask to continue in smaller batches.',
+  '한 번에 테이블 {{value0}}개까지 가져올 수 있습니다.':
+    'Up to {{value0}} tables can be imported at once.',
+  '한 번에 파일 {{value0}}개까지 가져올 수 있습니다.':
+    'Up to {{value0}} files can be imported at once.',
+  '한 번에 평가할 변경은 100개까지 선택하세요.': 'Select up to 100 changes to evaluate at a time.',
+  '한 번에 확인할 수 있는 지표는 {{value0}}개입니다({{value1}}개). 나눠서 적용해 주세요.':
+    'Up to {{value0}} metrics can be verified at once ({{value1}} selected). Apply them in smaller groups.',
+  '허용된 Claude 모델만 사용할 수 있습니다.': 'Only approved Claude models can be used.',
+  '현재 계정 연결에는 IAM 역할 ARN을 지정하지 않습니다.':
+    'Do not specify an IAM role ARN when connecting to the current account.',
+  '현재 계정의 S3 Tables 카탈로그에는 실행 계정 ID가 필요합니다.':
+    "The current account's S3 Tables catalog requires the execution account ID.",
+  '현재 권한으로 답할 수 있는 되묻기가 아닙니다.':
+    'Your current permissions do not allow answering this clarification.',
+  '현재 권한으로 선택한 조회 범위를 사용할 수 없습니다.':
+    'Your current permissions do not allow the selected query scope.',
+  '현재 권한으로 확인 질문에 답할 수 없습니다.':
+    'Your current permissions do not allow you to answer the clarification.',
+  '현재 사용할 수 없는 자료 묶음입니다.': 'This document collection is currently unavailable.',
+  '현재 사용할 수 있는 원문 분석이 필요합니다.':
+    'An available analysis of the source text is required.',
+  '현재 원천에서 확인한 후보를 다시 선택하세요.':
+    'Select the candidate verified against the current source again.',
+  '확인 질문의 상태가 바뀌었습니다. 다시 확인해 주세요.':
+    "The clarification question's state changed. Check again.",
+  '확인한 뒤 지식 버전이 바뀌었습니다.': 'The knowledge version changed after it was checked.',
+  '확인한 영향이 지금 변경이나 지식과 맞지 않습니다. 영향을 다시 확인하세요.':
+    'The reviewed impact does not match the current changes or knowledge. Check the impact again.',
+  '확인한 평가가 이 변경과 맞지 않습니다.': 'The reviewed evaluation does not match this change.',
+  '확인할 결과 컬럼을 지정하세요.': 'Specify the result column to check.',
+  '활성 지식의 프로젝트가 맞지 않습니다.': 'The active knowledge belongs to a different project.',
+  '후보 v{{value0}}은(는) {{value1}} 만들어졌고, 그 뒤 지금 지식 v{{value2}}이 적용되었습니다. 그 사이의 변경이 후보에 없어 적용하지 않습니다. 분석을 다시 실행해 지금 지식 위에 새 후보를 만들거나 이 후보를 버리세요.':
+    'Candidate v{{value0}} was created {{value1}}, before the current knowledge v{{value2}} was applied. It lacks the intervening changes and cannot be applied. Run analysis again to create a candidate on the current knowledge, or discard this candidate.',
+  '후보 v{{version}}은(는) v{{base}}에서 만들어졌고, 그 뒤 지금 지식 v{{active}}이 적용되었습니다. 그 사이의 변경이 후보에 없어 적용하지 않습니다. 분석을 다시 실행해 지금 지식 위에 새 후보를 만들거나 이 후보를 버리세요.':
+    'Candidate v{{version}} was created from v{{base}}, before the current knowledge v{{active}} was applied. It lacks the intervening changes and cannot be applied. Run analysis again to create a candidate on the current knowledge, or discard this candidate.',
+  '후보 v{{version}}은(는) 기준을 알 수 없이 만들어졌고, 그 뒤 지금 지식 v{{active}}이 적용되었습니다. 그 사이의 변경이 후보에 없어 적용하지 않습니다. 분석을 다시 실행해 지금 지식 위에 새 후보를 만들거나 이 후보를 버리세요.':
+    'Candidate v{{version}} was created from an unknown base, before the current knowledge v{{active}} was applied. It lacks the intervening changes and cannot be applied. Run analysis again to create a candidate on the current knowledge, or discard this candidate.',
+} satisfies Record<keyof typeof ko, string>;

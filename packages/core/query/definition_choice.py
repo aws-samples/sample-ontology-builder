@@ -60,8 +60,10 @@ def _document_option(definition: DocumentDefinition, same: list[MetricKnowledge]
     name = definition.document_name or definition.document_id
     alike = ", ".join(m.label for m in same)
     return Option(
-        label=f"문서의 정의 ({name})"[:120],
-        description=(definition.meaning + (f" (데이터의 '{alike}'와 같음)" if alike else ""))[:300],
+        label=asked("document_definition", options="", word=name)[:120],
+        description=(
+            definition.meaning + (asked("same_definition", options="", word=alike) if alike else "")
+        )[:300],
         meaning=f"'{definition.word}'은(는) 문서 '{name}'의 정의: {definition.meaning}",
     )
 

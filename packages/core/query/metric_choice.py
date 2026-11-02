@@ -426,7 +426,7 @@ def _service_asked(
         options.append(
             Option(
                 label=service,
-                description=f"{service}의 {shown}(으)로 셉니다",
+                description=asked("service_rows", options="", word=service, tables=shown),
                 refers=[TermRef(table=t) for t in tables],
             )
         )
@@ -740,7 +740,11 @@ def _implied(chosen_op: str, chosen_value: float, op: str, value: float) -> bool
 
 
 def threshold_choice(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None = None,
+    *,
+    reader: str | None = None,
 ) -> tuple[QuerySpec, Clarification | None]:
     """A spec's metric, or the metric it divides by, read at one threshold of a measure
     beside its other readings (knowledge/thresholds.py, definitions.threshold_pairs:
@@ -765,8 +769,8 @@ def threshold_choice(
         return spec, None
     from core.knowledge.forms import question_language
 
-    # The reader's language: the question's; its options are said in it.
-    reader = question_language(question, snapshot.base_language)
+    # The host-selected response language takes precedence over the question's.
+    reader = reader or question_language(question, snapshot.base_language)
     pairs = threshold_pairs(snapshot)
     tables = {t.id: t for t in snapshot.tables}
     by_id = {m.id: m for m in snapshot.metrics}

@@ -19,6 +19,7 @@ import { pickKept, type KeptTexts, type Picked } from '../../lib/display-text';
 import { isAccessError } from '../../lib/query-access';
 import { useProjectAccessEpoch } from '../../lib/useRealtime';
 import { LoadError } from '../../components/LoadError';
+import { serverMessage } from '../../lib/server-messages';
 
 type ReviewCase = {
   id: string;
@@ -567,7 +568,7 @@ function CandidateSuggestions({
             <p>
               <CandidateText candidate={item.other} />
             </p>
-            <p>{item.reasons.join(' ')}</p>
+            <p>{item.reasons.map((reason) => serverMessage(reason) ?? reason).join(' ')}</p>
             {item.judgment && (
               <p>
                 {t(`registry.relation.${item.judgment.relation}`)}: {item.judgment.reason}

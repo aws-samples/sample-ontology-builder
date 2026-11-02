@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { panelId, TabList, tabId } from '../../components/Tabs';
+import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import {
   contextApi,
@@ -255,7 +256,7 @@ function ReviewContents({
         )}
         {(draft.error || view.analysis?.error) && (
           <p role="alert" className="form-error">
-            {draft.error || view.analysis?.error}
+            {jobError(draft.error || view.analysis?.error || '')}
           </p>
         )}
         {!!view.datasets.length && (

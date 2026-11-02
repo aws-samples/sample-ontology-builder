@@ -106,7 +106,7 @@ def runner(database, ran):
     return run
 
 
-def direct(question, knowledge, database, ran, *sqls):
+def direct(question, knowledge, database, ran, *sqls, response_language=None):
     model = Writing(*sqls)
     run_sql = runner(database, ran)
 
@@ -121,6 +121,7 @@ def direct(question, knowledge, database, ran, *sqls):
         run_sql=run_sql,
         today=DAY,
         later=[AnswerPath("direct", path)],
+        response_language=response_language,
     )
 
 
@@ -154,6 +155,26 @@ def test_an_identifier_of_another_customer_is_asked_back_with_each_count(databas
     counted = ran[-1]
     assert counted.startswith("SELECT COUNT(*)") and "customer-a" not in counted
     assert "test_yn" in counted and serial in counted
+
+
+@pytest.mark.parametrize(
+    ("language", "opening", "all_label"),
+    [
+        ("en", "Within the default filter", "All 고객사"),
+        ("ja", "既定のフィルター", "すべての고객사"),
+    ],
+)
+def test_scope_question_and_options_use_selected_language_but_keep_their_meaning(
+    database, language, opening, all_label
+):
+    sql = HELD.format(serial="S-ALPHA-0001")
+    original = direct(LOOKUP, known(), database, [], sql)
+    localized = direct(LOOKUP, known(), database, [], sql, response_language=language)
+    assert localized.clarification.question.startswith(opening)
+    assert localized.clarification.options[1].label == all_label
+    assert [o.meaning for o in localized.clarification.options] == [
+        o.meaning for o in original.clarification.options
+    ]
 
 
 def test_a_prefix_typed_with_an_ellipsis_is_an_identifier_lookup(database):

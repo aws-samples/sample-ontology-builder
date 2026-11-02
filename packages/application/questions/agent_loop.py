@@ -248,6 +248,11 @@ READ_NOTES = {
     "en": "The answer could not be composed. The documents this question read are:",
     "ja": "回答をまとめられませんでした。この質問で確認した資料は次のとおりです。",
 }
+REPLY_FAILED = {
+    "ko": "선택한 조건으로 계산을 완료하지 못했습니다.",
+    "en": "The calculation could not be completed with the selected conditions.",
+    "ja": "選択した条件で計算を完了できませんでした。",
+}
 FINAL_TOOLS = frozenset({"compose_answer", "begin_answer", "clarify"})
 # Research responses choose tools or the small begin_answer transition. Raising their
 # cap would reserve the final answer's quota on every lookup without helping delivery.
@@ -1185,7 +1190,7 @@ class AgentLoop:
                             turn.text = str(
                                 (call.result or {}).get("message")
                                 or (call.result or {}).get("error")
-                                or "선택한 조건으로 계산을 완료하지 못했습니다."
+                                or REPLY_FAILED[turn.response_language or "ko"]
                             )
                             await self.checkpoint(turn)
                             break

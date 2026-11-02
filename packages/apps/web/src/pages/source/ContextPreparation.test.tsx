@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
+import i18n from '../../i18n';
 import { documentsApi, type DocumentRecord } from '../../lib/documents';
 import { contextApi, type ContextReview } from '../../lib/source-context';
 import { ContextPreparation, type Upload } from './ContextPreparation';
@@ -221,4 +222,33 @@ test('ready: the heading says so and what comes next, every document analysed', 
   expect(screen.getByText('데이터와 맞춰볼 준비가 됐습니다.')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.queryByText(/창을 닫아도/)).not.toBeInTheDocument();
+});
+
+test('stored document failures follow language changes without translating the filename', async () => {
+  const error = '[job.deadline_passed] 작업 제한 시간이 지났습니다.';
+  documents(doc('schema', '한글 설명.pdf', { status: 'failed', error }));
+  try {
+    await i18n.changeLanguage('en');
+    show(draft('failed', { materials: [{ document_id: 'schema', purpose: 'schema' }] }));
+    await loaded('한글 설명.pdf');
+    expect(screen.getByText(i18n.t('common:job.deadlinePassed'))).toBeInTheDocument();
+    expect(screen.queryByText(error)).not.toBeInTheDocument();
+    await act(() => i18n.changeLanguage('ja'));
+    expect(screen.getByText(i18n.t('common:job.deadlinePassed'))).toBeInTheDocument();
+    expect(screen.getByText('한글 설명.pdf')).toBeInTheDocument();
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
+
+test('a stored preparation failure is localized even when all its documents are ready', async () => {
+  documents(doc('schema', 'schema.xlsx'), doc('guide', 'guide.pdf'));
+  try {
+    await i18n.changeLanguage('ja');
+    show(draft('failed', { error: '[job.start_failed] 작업을 시작하지 못했습니다.' }));
+    await loaded('schema.xlsx', 'guide.pdf');
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common:job.startFailed'));
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
 });

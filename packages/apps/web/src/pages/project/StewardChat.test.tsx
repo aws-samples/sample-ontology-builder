@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { StewardDock, useSteward } from './StewardDock';
 import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
+import i18n from '../../i18n';
 
 const proposal = {
   summary: '같은 용어 둘을 하나로',
@@ -94,6 +95,80 @@ function Opener() {
     </button>
   );
 }
+
+test('stored and streamed host failures follow the reader language while conversation text stays intact', async () => {
+  const stored = {
+    ...chat('failed', [
+      said,
+      {
+        ...reply(proposal),
+        text: '문서 원문은 그대로 둡니다.',
+        proposal: null,
+        checks: [{ ...check, error: '[source.out_of_scope] Table source.private does not exist' }],
+      },
+    ]),
+    error: '에이전트 실행을 완료하지 못했습니다.',
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
+      if (url === '/steward/invocations')
+        return streamed([
+          { type: 'chat', chat: stored },
+          {
+            type: 'error',
+            status: 409,
+            message: '지식 버전이 바뀌었습니다. 새 질문에서 다시 확인해 주세요.',
+          },
+        ]);
+      if (url.endsWith('/knowledge/chats/chat-1')) return Response.json(stored);
+      if (url.endsWith('/knowledge/changes?status=pending')) return Response.json({ changes: [] });
+      return Response.json({ chats: [] });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <StewardDock projectId="p1" canEdit>
+        <Opener />
+      </StewardDock>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'open' }));
+  await userEvent.type(screen.getByLabelText('Knoria AI에게'), '확인{Enter}');
+  await screen.findByText('지식 버전이 바뀌었습니다. 새 질문에서 다시 확인해 주세요.');
+  try {
+    for (const [language, failed, changed, outside] of [
+      [
+        'en',
+        'The agent could not complete its run.',
+        'The knowledge version changed. Please ask a new question to check again.',
+        'That table is outside what you can read.',
+      ],
+      [
+        'ja',
+        'エージェントの実行を完了できませんでした。',
+        'ナレッジのバージョンが変わりました。新しい質問で再度確認してください。',
+        '読める範囲の外のテーブルです。',
+      ],
+    ]) {
+      await act(() => i18n.changeLanguage(language));
+      expect(document.querySelector('.steward-check-error')).toHaveTextContent(outside);
+      expect(
+        screen
+          .getAllByRole('alert')
+          .map((node) => node.textContent)
+          .join('\n'),
+      ).toContain(failed);
+      expect(screen.getByText(changed)).toBeInTheDocument();
+      expect(screen.getByText('문서 원문은 그대로 둡니다.')).toBeInTheDocument();
+      expect(screen.getByText(said.text)).toBeInTheDocument();
+    }
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
 
 test('a conversation about a document streams, and an editor applies what it proposes', async () => {
   const sent: { url: string; body: unknown; session?: string }[] = [];

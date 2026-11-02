@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { locale } from '../../i18n';
 import { formatBytes } from '../../lib/analyses';
 import type { EvaluationAnswer } from '../../lib/evaluations';
+import { jobError } from '../../lib/jobs';
 
 export function EvaluationAnswerView({
   answer,
@@ -39,8 +40,8 @@ export function EvaluationAnswerView({
       {answer.evidence_mode === 'unavailable' && (
         <p className="field-hint">{t('candidateEvidence')}</p>
       )}
-      {answer.error && <p className="form-error">{answer.error}</p>}
-      {answer.message && <p>{answer.message}</p>}
+      {answer.error && <p className="form-error">{jobError(answer.error)}</p>}
+      {answer.message && <p>{jobError(answer.message)}</p>}
       {scalar && (
         <div className="evaluation-scalar">
           <strong>{answer.rows?.[0]?.[0] ?? '—'}</strong>
@@ -53,7 +54,7 @@ export function EvaluationAnswerView({
             <strong>
               {t('clarificationGrade')} · {t(`verdict.${answer.clarification.verdict}`)}
             </strong>
-            {answer.clarification.reason && <small>{answer.clarification.reason}</small>}
+            {answer.clarification.reason && <small>{jobError(answer.clarification.reason)}</small>}
           </li>
         </ul>
       )}
@@ -64,7 +65,7 @@ export function EvaluationAnswerView({
               {t(`types.${c.kind}`)} · {t(`verdict.${c.verdict}`)}
             </strong>
             {c.score != null && <span>{c.score.toFixed(2)}</span>}
-            {c.reason && c.kind !== 'status' && <small>{c.reason}</small>}
+            {c.reason && c.kind !== 'status' && <small>{jobError(c.reason)}</small>}
           </li>
         ))}
       </ul>

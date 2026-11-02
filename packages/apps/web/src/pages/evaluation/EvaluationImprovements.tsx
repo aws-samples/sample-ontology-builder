@@ -10,6 +10,7 @@ import {
   type ImprovementProposal,
 } from '../../lib/evaluation-improvements';
 import { evaluationKeys } from '../../lib/evaluations';
+import { jobError } from '../../lib/jobs';
 import './evaluation-improvements.css';
 
 export function EvaluationImprovements({
@@ -172,13 +173,13 @@ export function EvaluationImprovements({
                 <span>{t(`improvements.kind.${d.kind}`)}</span>
                 <span>{t(`improvements.certainty.${d.certainty}`)}</span>
               </div>
-              <p>{d.rationale}</p>
+              <p>{jobError(d.rationale)}</p>
               {d.kind === 'product' && (
                 <Button
                   variant="secondary"
                   onClick={() => {
                     void navigator.clipboard
-                      ?.writeText(`${d.question}\n${d.rationale}`)
+                      ?.writeText(`${d.question}\n${jobError(d.rationale)}`)
                       .then(() => setCopied(d.case_id))
                       .catch(() => setCopied(''));
                   }}
@@ -463,7 +464,7 @@ function ProposalDetail({
   return (
     <article className="improvement-detail">
       <h4>{proposal.title}</h4>
-      <p>{proposal.rationale}</p>
+      <p>{jobError(proposal.rationale)}</p>
       <span>{t(`improvements.state.${status.data?.proposal.state ?? proposal.state}`)}</span>
       <ChangeText changes={proposal.changes} />
       <div className="evaluation-actions">
@@ -494,7 +495,7 @@ function ProposalDetail({
       {showHistory &&
         history.data?.map((item) => (
           <p key={item.revision}>
-            {t(`improvements.state.${item.state}`)} · {item.decided_by} {item.reason}
+            {t(`improvements.state.${item.state}`)} · {item.decided_by} {jobError(item.reason)}
           </p>
         ))}
       {blockers.map((b) => (

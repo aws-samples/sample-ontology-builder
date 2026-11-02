@@ -1,5 +1,6 @@
 import i18n from '../i18n';
 import ko from '../i18n/locales/ko/common';
+import { serverMessage } from './server-messages';
 
 // The codes a job's error is given when it stopped without saying why
 // (application/analysis/deadlines.py), and the codes a question is refused with, written before
@@ -26,11 +27,22 @@ const AGENT_ERRORS = new Map<string, keyof typeof ko.agentError>(
 );
 
 const CODED = /^\[([a-z_]+(?:\.[a-z_]+)+)\]\s*([\s\S]*)$/;
+const EXCEPTION = /^([A-Za-z_][A-Za-z_0-9.]*: )([\s\S]+)$/;
 
 export function jobError(error: string): string {
   const agentError = AGENT_ERRORS.get(error);
   if (agentError) return i18n.t(`common:agentError.${agentError}`);
   const [, code, words] = CODED.exec(error) ?? [null, error, error];
   const known = CODES[code];
-  return known ? i18n.t(`common:job.${known}`) : words;
+  if (known) return i18n.t(`common:job.${known}`);
+  const translated = serverMessage(error) ?? serverMessage(words);
+  if (translated !== undefined) return translated;
+  // Workers retain the exception type with a failure. Localize only a recognized
+  // host message after it; unrecognized diagnostics and their type remain intact.
+  const exception = EXCEPTION.exec(words);
+  if (exception) {
+    const message = serverMessage(exception[2]);
+    if (message !== undefined) return exception[1] + message;
+  }
+  return words;
 }

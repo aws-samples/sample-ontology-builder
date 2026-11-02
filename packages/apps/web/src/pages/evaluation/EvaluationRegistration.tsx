@@ -8,6 +8,7 @@ import {
   type RegistrationSession,
 } from '../../lib/evaluation-imports';
 import { evaluationKeys } from '../../lib/evaluations';
+import { jobError } from '../../lib/jobs';
 import { RegistrationConversation } from './RegistrationConversation';
 import { RegistrationDrafts } from './RegistrationDrafts';
 import { RegistrationFilesDialog } from './RegistrationFilesDialog';
@@ -207,13 +208,13 @@ export default function EvaluationRegistration({ projectId }: { projectId: strin
             )}
             {session?.error && (
               <p className="registration-notice" role="status">
-                {session.error}
+                {jobError(session.error)}
               </p>
             )}
             {!!session?.warnings?.length && (
               <ul className="registration-notice" role="status">
                 {session.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
+                  <li key={warning}>{jobError(warning)}</li>
                 ))}
               </ul>
             )}

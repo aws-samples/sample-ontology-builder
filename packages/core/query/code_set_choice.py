@@ -76,7 +76,7 @@ def _ask(name: str, sets: list[CodeSet]) -> Clarification:
         options=[
             Option(
                 label=said(s),
-                description=f"{said(s)}의 코드로 봅니다",
+                description=asked("codes_option", options="", word=said(s)),
                 refers=[
                     TermRef(table=s.table, column=c, values=[v])
                     for c, v in s.key

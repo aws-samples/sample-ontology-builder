@@ -23,12 +23,15 @@ export function AgentResponse({
   live,
   mode = 'all',
   citations,
+  hostReply,
 }: {
   question: Question;
   turn: AgentTurn;
   live?: LiveTurn;
   mode?: 'all' | 'preface' | 'answer';
   citations?: DocumentReferenceSelection;
+  /** A completed reply that exactly repeats a canonical host notice. */
+  hostReply?: string;
 }) {
   const { t } = useTranslation('agent');
   const language = locale();
@@ -109,7 +112,7 @@ export function AgentResponse({
   const current = sections.length
     ? ''
     : question.status === 'chat'
-      ? (question.answer?.message ?? '')
+      ? (hostReply ?? question.answer?.message ?? '')
       : pendingVisible
         ? pending
         : '';

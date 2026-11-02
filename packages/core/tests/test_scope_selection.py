@@ -28,6 +28,29 @@ def test_large_split_offers_saved_choices_without_changing_the_model_schema():
     assert scope_selection(result.question, 4, parts).id != result.scope_selection.id
 
 
+@pytest.mark.parametrize(
+    ("language", "opening"),
+    [("en", "This question requires 2 queries."), ("ja", "この質問は2件の照会に分かれます。")],
+)
+def test_split_prompt_uses_selected_language_and_preserves_source_queries(language, opening):
+    from core.query.answer import answer
+    from packages.core.tests.test_service_choice import FakeModel, knowing
+
+    parts = ["서울 지점의 매출", "Compare A / B"]
+    result = answer(
+        "두 조회를 실행해 줘",
+        knowing(),
+        client=FakeModel({"answerable": False, "parts": parts, "reason": "Independent queries"}),
+        model_id="m",
+        today=date(2026, 10, 30),
+        response_language=language,
+        run_sql=lambda *_args: pytest.fail("Unselected queries must not execute"),
+    )
+    assert result.clarification.question.startswith(opening)
+    assert [part.question for part in result.scope_selection.parts] == parts
+    assert result.message == result.clarification.question
+
+
 @pytest.mark.parametrize("count", [2, 3, 4, 5, 16])
 def test_every_bounded_multi_query_waits_for_explicit_selection(count):
     result = Answer(question="q", status="running", knowledge_version=1)

@@ -504,9 +504,11 @@ def _split(result: Answer, parts: list[str], split: bool, part: bool = False) ->
     Disabled splitting and unbounded proposals never fall through to a path that
     could execute just one query under the whole question's label.
     """
+    from core.query.asked_words import asked as ask_reader
+
     listed = " / ".join(parts)
     if not split and not part:
-        said = f"이 질문은 여러 계산으로 나뉩니다: {listed}. 하나씩 물어 주세요."
+        said = ask_reader("split_disabled", options=listed)
         return result.model_copy(
             update={
                 "status": "not_answerable",
@@ -521,13 +523,11 @@ def _split(result: Answer, parts: list[str], split: bool, part: bool = False) ->
         else None
     )
     if selection is not None:
-        subject = "이 항목" if part else "이 질문"
-        question = (
-            f"{subject}은 {len(parts)}개 조회로 나뉩니다. "
-            f"확인할 항목을 선택한 뒤 제출해 주세요: {listed}"
+        question = ask_reader(
+            "split_item" if part else "split_question", options=listed, count=str(len(parts))
         )
     elif not split:
-        said = f"이 질문은 다시 여러 계산으로 나뉩니다: {listed}. 하나씩 물어 주세요."
+        said = ask_reader("split_again", options=listed)
         return result.model_copy(
             update={
                 "status": "not_answerable",
@@ -537,16 +537,10 @@ def _split(result: Answer, parts: list[str], split: bool, part: bool = False) ->
             }
         )
     elif len(parts) > EXPLICIT_PARTS:
-        question = (
-            f"조회 항목은 최대 {EXPLICIT_PARTS}개까지 선택할 수 있습니다. "
-            f"항목을 줄이거나 질문을 더 짧게 작성해 주세요: {listed}"
-        )
+        question = ask_reader("split_too_many", options=listed, count=str(EXPLICIT_PARTS))
     else:
         # Not too many: a part empty or longer than one saved query holds (scope_selection).
-        question = (
-            f"나눈 조회 중 비어 있거나 {PART_CHARACTERS}자를 넘는 항목이 있어 선택지로 "
-            f"보여 드릴 수 없습니다. 질문을 더 짧게 나누어 다시 물어 주세요: {listed}"
-        )
+        question = ask_reader("split_invalid", options=listed, count=str(PART_CHARACTERS))
     asked = Clarification(kind="choice", term=result.question, question=question)
     return result.model_copy(
         update={
@@ -1646,7 +1640,9 @@ def _metric_choices(
     if asking is None and not _COMPARING.get():
         spec, asking, _ = namesake_choice(snapshot, spec, question)
     if asking is None and not _COMPARING.get():
-        spec, asking = threshold_choice(snapshot, spec, question)
+        from core.query.asked_words import READER
+
+        spec, asking = threshold_choice(snapshot, spec, question, reader=READER.get())
     return spec, asking
 
 
@@ -4061,7 +4057,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     from core.knowledge.forms import question_language
     from core.query.asked_words import READER
 
-    reading = READER.set(question_language(question, snapshot.base_language))
+    language = options.pop("response_language", None)
+    reading = READER.set(language or question_language(question, snapshot.base_language))
     # A default the person picked every one of its kind for, asked back of this question
     # (outside_default): lifted on every path, only it.
     from core.query.outside_default import lifting

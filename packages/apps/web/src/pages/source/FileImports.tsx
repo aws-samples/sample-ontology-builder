@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
+import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import { fileApi, fileUploadsEnabled, type Source } from '../../lib/sources';
 
@@ -88,7 +89,7 @@ export function FileImports({
             )}
             {[...new Set(file.tables.map((table) => table.error).filter(Boolean))].map((error) => (
               <p key={error} className="csv-import-error">
-                {error}
+                {jobError(error)}
               </p>
             ))}
           </li>

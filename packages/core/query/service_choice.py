@@ -425,7 +425,12 @@ def _ask(concept: str, services: list[Service], shown: dict[str, str]) -> Clarif
     options = [
         Option(
             label=s.name,
-            description=f"{s.name}의 {', '.join(shown[t] for t in sorted(s.tables))}(으)로 셉니다",
+            description=asked(
+                "service_rows",
+                options="",
+                word=s.name,
+                tables=", ".join(shown[t] for t in sorted(s.tables)),
+            ),
             refers=[TermRef(table=t) for t in sorted(s.tables)],
         )
         for s in services

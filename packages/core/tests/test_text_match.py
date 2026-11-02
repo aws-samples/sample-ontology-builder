@@ -102,7 +102,9 @@ ROWS = {
 }
 
 
-def _asked(question: str, pattern: str, customer: str | None = None, chosen=()):
+def _asked(
+    question: str, pattern: str, customer: str | None = None, chosen=(), response_language=None
+):
     db = loaded(CONDITIONS, ROWS)
     filters = [Condition(table="dw.conditions", column="description", op="like", value=pattern)]
     if customer:
@@ -125,9 +127,23 @@ def _asked(question: str, pattern: str, customer: str | None = None, chosen=()):
 
     found = answer(
         question, CONDITIONS, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
-        run_sql=run, today=date(2026, 10, 22), chosen=chosen,
+        run_sql=run, today=date(2026, 10, 22), chosen=chosen, response_language=response_language,
     )  # fmt: skip
     return found, ran
+
+
+@pytest.mark.parametrize(("language", "opening"), [("en", "Some values"), ("ja", "「diabetes」")])
+def test_match_choices_localize_the_host_words_and_keep_the_values_and_meanings(language, opening):
+    original, _ = _asked("당뇨병 환자 수", "%diabetes%")
+    localized, _ = _asked("당뇨병 환자 수", "%diabetes%", response_language=language)
+    assert localized.clarification.question.startswith(opening)
+    for before, after in zip(
+        original.clarification.options, localized.clarification.options, strict=True
+    ):
+        assert after.meaning == before.meaning
+        assert after.refers == before.refers
+        assert after.description == before.description
+        assert after.label != before.label
 
 
 def test_values_holding_the_term_only_inside_a_longer_word_are_asked_with_each_count():

@@ -73,7 +73,9 @@ import { withheldReason } from '../../lib/questions';
 import { SaveReference } from '../evaluation/SaveReference';
 import { DocumentAnswerCard } from './DocumentAnswerCard';
 import { documentReferences, type DocumentReferenceSelection } from './document-references';
-import { sayNote } from '../../lib/notes';
+import { sayNote, sayNoteText, type Note } from '../../lib/notes';
+import { serverMessage } from '../../lib/server-messages';
+import { sayRefusal, type HostRefusal } from '../../lib/refusals';
 import { currentAnswerDoubt, outcomeOfAnswer } from '../../lib/answer-quality';
 import { questionLabels } from './question-labels';
 
@@ -359,7 +361,11 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
             </div>
             <ol className="pipeline" tabIndex={0} aria-label={t('evidence.stages')}>
               <Step n={1} title={t('paths.before')} note={t('paths.beforeNote')} defaultOpen>
-                <Fallthroughs passed={answer.fallthrough ?? []} />
+                <Fallthroughs
+                  passed={answer.fallthrough ?? []}
+                  answer={answer}
+                  error={question.error}
+                />
               </Step>
               {answer.source && (
                 <Step n={2} title="SPARQL" note={t('ontop.note')}>
@@ -627,9 +633,19 @@ function VerifyAnswer({
 }
 
 /** The paths that did not answer, and why. */
-function Fallthroughs({ passed }: { passed: Fallthrough[] }) {
+function Fallthroughs({
+  passed,
+  answer,
+  error,
+}: {
+  passed: Fallthrough[];
+  answer: Answer;
+  error: string;
+}) {
   const { t } = useTranslation('project');
   const { t: tn } = useTranslation('notes');
+  const { t: tr } = useTranslation('refusals');
+  const refusal = sayRefusal(tr, answer.refusal);
   return (
     <ul className="answer-fallthrough">
       {passed.map((f) => (
@@ -640,7 +656,19 @@ function Fallthroughs({ passed }: { passed: Fallthrough[] }) {
             {f.shape ? ` · ${f.shape}` : ''}
           </span>
           {/* An attempt whose words a later path's SQL contradicts is said neutrally. */}
-          {f.shown ? <small>{sayNote(tn, f.shown)}</small> : f.reason && <small>{f.reason}</small>}
+          {f.shown ? (
+            <small>{sayNote(tn, f.shown)}</small>
+          ) : (
+            f.reason && (
+              <small>
+                {refusal &&
+                f.code === answer.refusal?.code &&
+                (f.reason === answer.message || f.reason === error)
+                  ? refusal
+                  : jobError(sayNoteText(tn, f.reason, answer.notes))}
+              </small>
+            )
+          )}
         </li>
       ))}
     </ul>
@@ -761,6 +789,7 @@ function AnswerCardContent({
   showAppliedAnswer = true,
   showProgress = true,
   hideAnswer = false,
+  hostReply,
 }: {
   question: Question;
   canReply?: boolean;
@@ -798,8 +827,12 @@ function AnswerCardContent({
   showAppliedAnswer?: boolean;
   showProgress?: boolean;
   hideAnswer?: boolean;
+  /** The completed reply is an exact host notice, already localized for display. */
+  hostReply?: string;
 }) {
   const { t } = useTranslation('project');
+  const { t: tn } = useTranslation('notes');
+  const { t: tr } = useTranslation('refusals');
   const documentDialogId = useId();
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [lastDraft, setLastDraft] = useState(draft);
@@ -847,21 +880,26 @@ function AnswerCardContent({
   const unavailableData =
     question.status === 'not_answerable' &&
     !answer?.refusal &&
-    answer?.notes.some((note) => ['period.no_data', 'period.no_data_before'].includes(note.code));
+    answer?.notes.find((note) => ['period.no_data', 'period.no_data_before'].includes(note.code));
+  const diagnostic = jobError(sayNoteText(tn, question.error, answer?.notes ?? []));
+  const refusal = sayRefusal(tr, answer?.refusal);
   const problem = RECORD_SCOPE_REFUSALS.has(answer?.refusal?.code ?? '')
     ? t('answer.recordScopeUnverified')
     : unconfirmed && question.status === 'not_answerable'
       ? t('answer.unconfirmedEmpty')
       : crashed
         ? t('answer.internalError')
-        : question.status === 'not_answerable'
-          ? jobError(question.error) || t('answer.cannotAnswer')
-          : t('answer.failed', { error: jobError(question.error) });
+        : (refusal ??
+          (unavailableData
+            ? sayNote(tn, unavailableData)
+            : question.status === 'not_answerable'
+              ? diagnostic || t('answer.cannotAnswer')
+              : t('answer.failed', { error: diagnostic })));
   // The words a reply in words alone says: what follows them comes in once they have.
   const words = question.withheld
     ? t(`answer.withheld.${withheldReason(question.withheld)}`)
     : question.status === 'chat'
-      ? (answer?.message ?? '')
+      ? (hostReply ?? answer?.message ?? '')
       : question.status === 'cancelled'
         ? t('answer.stoppedNote')
         : asking
@@ -929,6 +967,7 @@ function AnswerCardContent({
               turn={agent.turn}
               live={agent.live}
               mode={agent.mode}
+              hostReply={hostReply}
               citations={documentSelection}
             />
           )}
@@ -1147,7 +1186,11 @@ function AnswerCardContent({
               <ReviewDetails active>
                 <AnsweredBy answer={answer} />
                 {(answer.fallthrough ?? []).length > 1 && (
-                  <Fallthroughs passed={answer.fallthrough!} />
+                  <Fallthroughs
+                    passed={answer.fallthrough!}
+                    answer={answer}
+                    error={question.error}
+                  />
                 )}
               </ReviewDetails>
             )}
@@ -1162,7 +1205,7 @@ function AnswerCardContent({
               </button>
             )}
             {!unconfirmed && (answer?.fallthrough ?? []).length > 1 && (
-              <Fallthroughs passed={answer!.fallthrough!} />
+              <Fallthroughs passed={answer!.fallthrough!} answer={answer!} error={question.error} />
             )}
           </>
         )}
@@ -1189,6 +1232,8 @@ function AnswerCardContent({
 
 type PresentedAnswerProps = Parameters<typeof AnswerCardContent>[0] & {
   onContentReady?: (ready: boolean) => void;
+  hostNote?: Note;
+  hostRefusal?: HostRefusal;
 };
 
 function ContentReady({ ready, onReady }: { ready: boolean; onReady?: (ready: boolean) => void }) {
@@ -1198,13 +1243,40 @@ function ContentReady({ ready, onReady }: { ready: boolean; onReady?: (ready: bo
   return null;
 }
 
-export function AnswerCard({ onContentReady, ...props }: PresentedAnswerProps) {
+export function AnswerCard({
+  onContentReady,
+  hostNote,
+  hostRefusal,
+  ...props
+}: PresentedAnswerProps) {
   const projectId = useContext(AnswerWordingProject);
-  return projectId && !props.hideAnswer && props.agent?.mode !== 'preface' ? (
+  const { t: tn } = useTranslation('notes');
+  const { t: tr } = useTranslation('refusals');
+  const message = props.question.answer?.message ?? '';
+  const terminal =
+    props.question.status === 'chat' &&
+    !props.question.withheld &&
+    !props.question.cancel_requested &&
+    (!props.agent ||
+      (props.agent.turn.status === 'completed' &&
+        !props.agent.turn.withheld &&
+        !props.agent.turn.cancel_requested &&
+        !props.agent.turn.published_sections?.length));
+  const hostReply = terminal
+    ? hostNote && hostNote.text === message
+      ? sayNote(tn, hostNote)
+      : ((hostRefusal?.text === message ? sayRefusal(tr, hostRefusal) : undefined) ??
+        serverMessage(message))
+    : undefined;
+  // Canonical host notices need no model wording pass, even in an older conversation.
+  return projectId &&
+    hostReply === undefined &&
+    !props.hideAnswer &&
+    props.agent?.mode !== 'preface' ? (
     <TranslatedAnswerCard {...props} projectId={projectId} onContentReady={onContentReady} />
   ) : (
     <>
-      <AnswerCardContent {...props} />
+      <AnswerCardContent {...props} hostReply={hostReply} />
       <ContentReady ready onReady={onContentReady} />
     </>
   );

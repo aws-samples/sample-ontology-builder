@@ -385,8 +385,10 @@ def asked_back(
     language = READER.get()
     values = _values(outside.term)
     labels: dict[Reading, str] = {
-        "ours": f"{outside.term.term}({values}) 기준",
-        "all": f"전체 {outside.kind} 기준".replace("  ", " "),
+        "ours": asked_sentence(
+            "default_scope_option", options="", word=outside.term.term, values=values
+        ),
+        "all": asked_sentence("all_scope_option", options="", word=outside.kind).replace("  ", " "),
     }
     counts: dict[Reading, str] = {"ours": _shown(inside, language), "all": _shown(every, language)}
     kept = meanings(word, outside.term, outside.kind)
