@@ -1,3 +1,4 @@
+import { keys } from '../../lib/query-keys';
 import { useQuery } from '@tanstack/react-query';
 import { FileText } from 'lucide-react';
 import { useState } from 'react';
@@ -63,7 +64,7 @@ function EvidenceDocument({ projectId, reference }: { projectId: string; referen
   const { documentId, version } = parsed;
   const [at, setAt] = useState(parsed.segment);
   const source = useQuery({
-    queryKey: ['proposal-evidence', projectId, documentId, version ?? 'legacy'],
+    queryKey: keys.documentPart(projectId, documentId, 'proposal-evidence', version ?? 'legacy'),
     queryFn: async () => {
       const [document, outline] = await Promise.all([
         documentsApi.get(projectId, documentId),
@@ -74,7 +75,13 @@ function EvidenceDocument({ projectId, reference }: { projectId: string; referen
     retry: false,
   });
   const part = useQuery({
-    queryKey: ['proposal-evidence-segment', projectId, documentId, version ?? 'legacy', at],
+    queryKey: keys.documentPart(
+      projectId,
+      documentId,
+      'proposal-evidence-segment',
+      version ?? 'legacy',
+      at,
+    ),
     queryFn: () => documentsApi.segments(projectId, documentId, at, 1, version),
     enabled: !!source.data,
     retry: false,

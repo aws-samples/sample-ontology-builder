@@ -1,10 +1,12 @@
-import { useEffect, useId, useState } from 'react';
+import { keys } from '../../lib/query-keys';
+import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react';
 import { request } from '../../lib/api';
 import type { Decision } from '../../lib/decision-display';
 import { LoadError } from '../../components/LoadError';
+import { isAccessError } from '../../lib/query-access';
 
 /** A group is navigation only. Its representative remains an individual decision. */
 export function individualDecision(decision: Decision): Decision {
@@ -25,6 +27,7 @@ export function DecisionGroup({
   present,
   onSelect,
   onRefresh,
+  onAccessError,
 }: {
   projectId: string;
   decision: Decision;
@@ -39,16 +42,18 @@ export function DecisionGroup({
   present: (item: Decision) => { title: string; subject: string };
   onSelect: (item: Decision) => void;
   onRefresh: (items: Decision[]) => void;
+  onAccessError: (error: Error) => void;
 }) {
   const { t } = useTranslation('review');
   const [expanded, setExpanded] = useState(initialExpanded);
   const regionId = useId();
   const group = decision.group!;
   const query = useInfiniteQuery({
-    queryKey: ['knowledge-decisions', projectId, 'group-members', group.id, reviewState, search],
+    queryKey: keys.decisions(projectId, 'group-members', group.id, reviewState, search),
     initialPageParam: 0,
     initialData: group.preview ? { pages: [group.preview], pageParams: [0] } : undefined,
     initialDataUpdatedAt: receivedAt,
+    meta: { discardOnAccessChange: true },
     queryFn: ({ pageParam, signal }) =>
       request<{ items: Decision[]; total: number; next: number | null }>(
         `/projects/${projectId}/knowledge/decisions?limit=20&offset=${pageParam}&include_deferred=true&group=${encodeURIComponent(group.id)}&review_state=${reviewState}&search=${encodeURIComponent(search)}`,
@@ -60,8 +65,18 @@ export function DecisionGroup({
     retry: false,
   });
   useEffect(() => {
-    if (query.data) onRefresh(query.data.pages.flatMap((page) => page.items));
-  }, [query.data, onRefresh]);
+    if (query.data && !isAccessError(query.error))
+      onRefresh(query.data.pages.flatMap((page) => page.items));
+  }, [query.data, query.error, onRefresh]);
+  useLayoutEffect(() => {
+    if (isAccessError(query.error)) onAccessError(query.error);
+  }, [query.error, onAccessError]);
+  if (isAccessError(query.error))
+    return (
+      <li>
+        <LoadError error={query.error} onRetry={() => void query.refetch()} />
+      </li>
+    );
   const items = query.data?.pages.flatMap((page) => page.items) ?? [individualDecision(decision)];
   const active = items.some((item) => item.id === selectedId);
   return (

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { keys } from '../../lib/query-keys';
+import { useState, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from '../../lib/api';
@@ -15,6 +16,9 @@ import { DocumentLoading } from '../documents/DocumentLoading';
 import { ChevronRight } from 'lucide-react';
 import { PreparingMark } from '../../components/PreparingMark';
 import { pickKept, type KeptTexts, type Picked } from '../../lib/display-text';
+import { isAccessError } from '../../lib/query-access';
+import { useProjectAccessEpoch } from '../../lib/useRealtime';
+import { LoadError } from '../../components/LoadError';
 
 type ReviewCase = {
   id: string;
@@ -79,7 +83,12 @@ function base(project: string) {
   return `/projects/${encodeURIComponent(project)}/knowledge/review`;
 }
 
-export function KnowledgeReviewInbox({
+export function KnowledgeReviewInbox(props: ComponentProps<typeof ReviewInbox>) {
+  const epoch = useProjectAccessEpoch(props.projectId);
+  return <ReviewInbox key={`${props.projectId}:${epoch}`} {...props} />;
+}
+
+function ReviewInbox({
   projectId,
   canEdit,
   observe = false,
@@ -94,12 +103,14 @@ export function KnowledgeReviewInbox({
   const [showObservations, setShowObservations] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const list = useQuery({
-    queryKey: ['knowledge-review', projectId, after, showResolved, showObservations],
+    queryKey: keys.review.cases(projectId, after, showResolved, showObservations),
     queryFn: () =>
       request<{ items: ReviewCase[]; next: string | null }>(
         `${base(projectId)}/cases?after=${encodeURIComponent(after)}&include_resolved=${showResolved}&include_observations=${showObservations}`,
       ),
   });
+  if (isAccessError(list.error))
+    return <LoadError error={list.error} onRetry={() => void list.refetch()} />;
   return (
     <section className="knowledge-review-inbox" aria-label={t('registry.title')}>
       <header className="knowledge-review-heading">
@@ -203,7 +214,7 @@ function ReviewCasePanel({
   const [operation, setOperation] = useState(() => crypto.randomUUID());
   const [sourceCandidate, setSourceCandidate] = useState<Candidate | null>(null);
   const item = useQuery({
-    queryKey: ['knowledge-review-case', projectId, id, after],
+    queryKey: keys.review.case(projectId, id, after),
     refetchInterval: 15000,
     queryFn: () =>
       request<{
@@ -248,11 +259,23 @@ function ReviewCasePanel({
       setChosenRevision(null);
       setDependencies({});
       setOperation(crypto.randomUUID());
-      await client.invalidateQueries({ queryKey: ['knowledge-review', projectId] });
-      await client.invalidateQueries({ queryKey: ['knowledge-review-history', projectId, id] });
+      await client.invalidateQueries({ queryKey: keys.review.cases(projectId) });
+      await client.invalidateQueries({ queryKey: keys.review.history(projectId, id) });
       await item.refetch();
     },
   });
+  const accessError = [item.error, prepare.error].find(isAccessError);
+  if (accessError)
+    return (
+      <LoadError
+        error={accessError}
+        onRetry={() => {
+          void item.refetch().then((result) => {
+            if (result.isSuccess) prepare.reset();
+          });
+        }}
+      />
+    );
   return (
     <article aria-label={t('registry.detail')}>
       {item.isError && <p role="alert">{String(item.error)}</p>}
@@ -463,7 +486,7 @@ function CandidateSuggestions({
   const [reason, setReason] = useState('');
   const [relation, setRelation] = useState<Relation>('related');
   const suggestions = useQuery({
-    queryKey: ['knowledge-candidate-suggestions', projectId, id],
+    queryKey: keys.review.suggestions(projectId, id),
     queryFn: () =>
       request<{
         items: {
@@ -496,9 +519,24 @@ function CandidateSuggestions({
       }),
     onSuccess: async () => {
       await suggestions.refetch();
-      await client.invalidateQueries({ queryKey: ['knowledge-review-tools', projectId] });
+      await client.invalidateQueries({ queryKey: keys.review.tools(projectId) });
     },
   });
+  const accessError = [suggestions.error, compare.error, save.error].find(isAccessError);
+  if (accessError)
+    return (
+      <LoadError
+        error={accessError}
+        onRetry={() => {
+          void suggestions.refetch().then((result) => {
+            if (result.isSuccess) {
+              compare.reset();
+              save.reset();
+            }
+          });
+        }}
+      />
+    );
   return (
     <aside>
       <h4>{t('registry.suggestions')}</h4>
@@ -570,7 +608,7 @@ function DecisionApply({ projectId, decision }: { projectId: string; decision: D
   const [reading, setReading] = useState<ReviewedImpact | null>(null);
   const [allowed, setAllowed] = useState(false);
   const preview = useQuery({
-    queryKey: ['knowledge-review-impact', projectId, decision.id],
+    queryKey: keys.review.impact(projectId, decision.id),
     queryFn: () =>
       request<{ base_version: number; impact_token: string; summary: string; changes: Change[] }>(
         `${base(projectId)}/decisions/${decision.id}/impact`,
@@ -590,11 +628,21 @@ function DecisionApply({ projectId, decision }: { projectId: string; decision: D
         }),
       }),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['knowledge-review'] });
-      await client.invalidateQueries({ queryKey: ['knowledge-review-case'] });
-      await client.invalidateQueries({ queryKey: ['knowledge-review-history'] });
+      await client.invalidateQueries({ queryKey: keys.review.all(projectId) });
     },
   });
+  const accessError = [preview.error, apply.error].find(isAccessError);
+  if (accessError)
+    return (
+      <LoadError
+        error={accessError}
+        onRetry={() => {
+          void preview.refetch().then((result) => {
+            if (result.isSuccess) apply.reset();
+          });
+        }}
+      />
+    );
   return (
     <div>
       <h4>{t('registry.impact')}</h4>
@@ -640,7 +688,7 @@ function CandidateSources({
   const [documentId, setDocumentId] = useState('');
   const { t: evidenceText } = useTranslation('knowledge');
   const sources = useQuery({
-    queryKey: ['knowledge-candidate-sources', projectId, id, revision, after],
+    queryKey: keys.review.sources(projectId, id, revision, after),
     queryFn: () =>
       request<{
         items: {
@@ -661,6 +709,8 @@ function CandidateSources({
         `${base(projectId)}/candidates/${id}/sources?revision=${revision}&after=${encodeURIComponent(after)}`,
       ),
   });
+  if (isAccessError(sources.error))
+    return <LoadError error={sources.error} onRetry={() => void sources.refetch()} />;
   return (
     <aside aria-label={t('registry.sources')}>
       <h4>{t('registry.sources')}</h4>
@@ -728,7 +778,7 @@ function DependencyChoice({
   const { t } = useTranslation('review');
   const [after, setAfter] = useState('');
   const choices = useQuery({
-    queryKey: ['knowledge-review-dependency', projectId, id, after],
+    queryKey: keys.review.dependency(projectId, id, after),
     queryFn: () =>
       request<{
         case: ReviewCase;
@@ -737,6 +787,8 @@ function DependencyChoice({
         decision?: Decision;
       }>(`${base(projectId)}/cases/${id}?after=${encodeURIComponent(after)}`),
   });
+  if (isAccessError(choices.error))
+    return <LoadError error={choices.error} onRetry={() => void choices.refetch()} />;
   return (
     <fieldset>
       <legend>{t('registry.requires', { name: target })}</legend>
@@ -766,12 +818,14 @@ function DecisionHistory({ projectId, id }: { projectId: string; id: string }) {
   const { t } = useTranslation('review');
   const [after, setAfter] = useState('');
   const history = useQuery({
-    queryKey: ['knowledge-review-history', projectId, id, after],
+    queryKey: keys.review.history(projectId, id, after),
     queryFn: () =>
       request<{ items: Decision[]; next: string | null }>(
         `${base(projectId)}/cases/${id}/history?after=${encodeURIComponent(after)}`,
       ),
   });
+  if (isAccessError(history.error))
+    return <LoadError error={history.error} onRetry={() => void history.refetch()} />;
   return (
     <details>
       <summary>{t('registry.history')}</summary>

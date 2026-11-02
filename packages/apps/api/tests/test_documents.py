@@ -488,6 +488,29 @@ def test_a_member_kept_to_part_of_the_data_reads_no_documents(app, client, proje
     )
 
 
+def test_document_access_remains_false_for_nonmembers_and_deleted_members(app, project_id):
+    from datetime import UTC, datetime
+
+    from core.documents.model import Document
+    from core.query.firewall import EVERYTHING
+
+    document = Document(
+        id="document-private",
+        project_id=project_id,
+        name="Guide",
+        media_type="text/plain",
+        uploaded_by="alice",
+        uploaded_at=datetime.now(UTC),
+    )
+    access = app.state.document_access
+    assert access.allows(project_id, "alice", document)
+    assert not access.allows(project_id, "outsider", document)
+    # A caller-supplied whole-data scope does not make a nonmember a document reader.
+    assert not access.policy(project_id, "outsider", scope=EVERYTHING).allows(document)
+    app.state.projects.close(project_id)
+    assert not access.allows(project_id, "alice", document)
+
+
 def test_a_document_too_large_to_analyze_is_refused_and_not_kept(app, client, project_id, as_user):
     app.state.document_max_bytes = 10
     document_id = upload(app, client, project_id, as_user)

@@ -110,11 +110,25 @@ export class ChangedQueries {
 
 type Realtime = { connection: RealtimeClient; queries: ChangedQueries };
 const Context = createContext<Realtime | null>(null);
+const AccessEpochs = createContext<Record<string, number>>({});
+
+/** Choices and opened evidence belong to the authority under which they were read. */
+export function useProjectAccessEpoch(project: string): number {
+  return useContext(AccessEpochs)[project] ?? 0;
+}
 
 export function RealtimeProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
+  const [accessEpochs, setAccessEpochs] = useState<Record<string, number>>({});
   const realtime = useMemo(() => {
     const connection = new RealtimeClient((project) => {
+      setAccessEpochs((previous) => ({ ...previous, [project]: (previous[project] ?? 0) + 1 }));
+      // Prefilled review groups would restore their old preview on reset. Their
+      // authority-keyed screen remounts, so remove those reads before it reads again.
+      queryClient.removeQueries({
+        queryKey: keys.project(project),
+        predicate: (query) => query.meta?.discardOnAccessChange === true,
+      });
       // Reset removes cached scoped results immediately and cancels earlier reads.
       void queryClient.resetQueries({ queryKey: keys.project(project) });
       void queryClient.invalidateQueries({ queryKey: keys.projects });
@@ -139,7 +153,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       queries.close();
     };
   }, [realtime]);
-  return <Context.Provider value={realtime}>{children}</Context.Provider>;
+  return (
+    <Context.Provider value={realtime}>
+      <AccessEpochs.Provider value={accessEpochs}>{children}</AccessEpochs.Provider>
+    </Context.Provider>
+  );
 }
 
 /** The query retains its REST function, errors and fallback while the transport reconnects. */

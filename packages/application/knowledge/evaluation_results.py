@@ -12,6 +12,8 @@ from core.query.evaluate import result_digest
 from core.query.spec import ROWS_SHOWN
 from core.sqltree import DIALECT, render
 
+EXACT_DIGEST_PREFIX = "v1:"
+
 
 def result_of(answer: Answer) -> QueryResult:
     return QueryResult(
@@ -84,7 +86,7 @@ def bounded_result(result: ReferenceResult) -> ReferenceResult:
 
 
 def answer_digest(answer: Answer, result: QueryResult) -> str:
-    """Compare complete values, independently from the display preview and latency."""
+    """The original normalized digest, kept for readers rolled back to an older release."""
     content = [
         answer.status,
         result.columns,
@@ -97,3 +99,27 @@ def answer_digest(answer: Answer, result: QueryResult) -> str:
     return hashlib.sha256(
         json.dumps(content, sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()
+
+
+def exact_answer_digest(answer: Answer, result: QueryResult) -> str:
+    """Full values and column types without rounding, trimming or parsing text as numbers.
+
+    Rows remain a multiset: their order does not change an answer, and duplicates count.
+    Required SQL order is graded by the case's checks, independently of this digest.
+    """
+    content = [
+        answer.status,
+        result.columns,
+        result.types,
+        sorted(json.dumps(row, ensure_ascii=False) for row in result.rows),
+        result.truncated,
+        [answer.message, answer.reason_shown] if not result.rows else [],
+    ]
+    if answer.coverage:
+        content.append(answer.coverage.get("state"))
+    return (
+        EXACT_DIGEST_PREFIX
+        + hashlib.sha256(
+            json.dumps(content, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+    )

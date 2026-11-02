@@ -1,9 +1,12 @@
+import { keys } from '../../lib/query-keys';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { ApiError, request } from '../../lib/api';
 import { Dialog } from '../../components/Dialog';
+import { LoadError } from '../../components/LoadError';
+import { isAccessError } from '../../lib/query-access';
 import './knowledge-review-tools.css';
 
 type Label = { left: string; right: string; expected: string; reason: string };
@@ -46,16 +49,16 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
       }
       return matched;
     },
-    onSuccess: () => client.invalidateQueries({ queryKey: ['knowledge-review', projectId] }),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.review.cases(projectId) }),
   });
   const context = useQuery({
-    queryKey: ['knowledge-review-tools', projectId, after],
+    queryKey: keys.review.tools(projectId, after),
     queryFn: () => request<Context>(`${root}/tools-context?after=${encodeURIComponent(after)}`),
     enabled: open,
     retry: false,
   });
   const policy = useQuery({
-    queryKey: ['knowledge-review-automation', projectId],
+    queryKey: keys.review.automation(projectId),
     queryFn: () =>
       request<{ revision: number; policy: { enabled: boolean; evaluation_key: string } | null }>(
         `${root}/automation`,
@@ -133,7 +136,7 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
       }
       return { candidate_ids: [...ids] };
     },
-    onSuccess: () => client.invalidateQueries({ queryKey: ['knowledge-review', projectId] }),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.review.cases(projectId) }),
   });
   const denied = context.error instanceof ApiError && context.error.status === 403;
   const error =
@@ -145,6 +148,27 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
     reconcile.error ??
     exportAsset.error ??
     importAsset.error;
+  const accessError = [
+    context.error,
+    policy.error,
+    evaluate.error,
+    automation.error,
+    run.error,
+    reconcile.error,
+    exportAsset.error,
+    importAsset.error,
+  ].find(isAccessError);
+  const retryAccess = () => {
+    void Promise.all([context.refetch(), policy.refetch()]).then((results) => {
+      if (!results.every((result) => result.isSuccess)) return;
+      evaluate.reset();
+      automation.reset();
+      run.reset();
+      reconcile.reset();
+      exportAsset.reset();
+      importAsset.reset();
+    });
+  };
   return (
     <>
       <Button aria-haspopup="dialog" onClick={() => setOpen(true)}>
@@ -157,8 +181,11 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
         className="knowledge-review-tools-dialog"
       >
         <section className="knowledge-review-tools-body" aria-label={t('registry.tools')}>
-          {denied ? (
-            <p>{t('registry.ownerOnly')}</p>
+          {accessError ? (
+            <LoadError
+              error={denied ? new Error(t('registry.ownerOnly')) : accessError}
+              onRetry={retryAccess}
+            />
           ) : (
             <>
               {error && <p role="alert">{String(error)}</p>}

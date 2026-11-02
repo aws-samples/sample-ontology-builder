@@ -14,6 +14,7 @@ from application.artifacts import ArtifactStore
 from application.knowledge.knowledge_store import load_snapshot
 from application.projects import current_account
 from application.projects.access import Role, require, require_whole_data
+from application.projects.repository import ProjectRepository
 from application.projects.source_access import databases_of
 from application.projects.source_catalog import AthenaGlueConnector
 from application.projects.source_store import (
@@ -363,6 +364,15 @@ def _as_seen(source: Source, role: Role, seen: set[str] | None) -> Source:
     return source.model_copy(update=update)
 
 
+def _require_same_access(
+    projects: ProjectRepository, project_id: str, user: str, role: Role, scope: DataScope
+) -> None:
+    """A source read may outlast deletion or a change to the reader's permissions."""
+    _, current_role = require(projects, project_id, user, Role.VIEWER)
+    if current_role != role or projects.scope_of(project_id, user) != scope:
+        raise HTTPException(409, "프로젝트 권한이 바뀌었습니다. 다시 시도해 주세요.")
+
+
 @router.get("")
 def list_sources(
     project_id: str,
@@ -373,11 +383,14 @@ def list_sources(
     default_budget: DefaultBudget,
 ) -> SourceList:
     _, role = require(projects, project_id, principal.sub, Role.VIEWER)
-    seen = _seen_tables(request, project_id, projects.scope_of(project_id, principal.sub))
+    scope = projects.scope_of(project_id, principal.sub)
+    seen = _seen_tables(request, project_id, scope)
     listed = sorted(sources.list(project_id), key=lambda s: s.created_at)
-    return SourceList(
+    result = SourceList(
         sources=[SourceOut.of(_as_seen(s, role, seen), default_budget) for s in listed]
     )
+    _require_same_access(projects, project_id, principal.sub, role, scope)
+    return result
 
 
 def source_or_404(sources: SourceRepository, project_id: str, source_id: str) -> Source:
@@ -398,9 +411,12 @@ def get_source(
     default_budget: DefaultBudget,
 ) -> SourceOut:
     _, role = require(projects, project_id, principal.sub, Role.VIEWER)
-    seen = _seen_tables(request, project_id, projects.scope_of(project_id, principal.sub))
+    scope = projects.scope_of(project_id, principal.sub)
+    seen = _seen_tables(request, project_id, scope)
     found = _as_seen(source_or_404(sources, project_id, source_id), role, seen)
-    return SourceOut.of(found, default_budget)
+    result = SourceOut.of(found, default_budget)
+    _require_same_access(projects, project_id, principal.sub, role, scope)
+    return result
 
 
 @router.patch("/{source_id}/settings")

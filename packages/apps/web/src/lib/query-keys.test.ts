@@ -44,11 +44,30 @@ test("a project's reads sit under it, apart from the list of projects", async ()
     keys.question('p1', 'c1', 'q1'),
     keys.fallthroughs('p1', 'merged'),
     keys.knowledge.active('p1'),
+    keys.decisions('p1'),
+    keys.decisions('p1', 'all', 0, '', 'open', ''),
+    keys.decisions('p1', 'group-members', 'group', 'open', ''),
+    keys.decisionStates('p1', 3),
+    keys.review.settings('p1'),
+    keys.review.cases('p1', '', false, false),
+    keys.review.case('p1', 'case', ''),
+    keys.review.history('p1', 'case', ''),
+    keys.review.suggestions('p1', 'candidate'),
+    keys.review.sources('p1', 'candidate', 1, ''),
+    keys.review.dependency('p1', 'dependency', ''),
+    keys.review.impact('p1', 'decision'),
+    keys.review.tools('p1', ''),
+    keys.review.automation('p1'),
+    keys.documentPart('p1', 'd1', 'proposal-evidence', 3),
+    keys.documentPart('p1', 'd1', 'proposal-evidence-segment', 3, 0),
   ];
   for (const key of [...under, keys.projects]) client.setQueryData(key, 1);
   await client.invalidateQueries({ queryKey: keys.project('p1') });
   expect(under.every((key) => client.getQueryState(key)?.isInvalidated)).toBe(true);
   expect(client.getQueryState(keys.projects)?.isInvalidated).toBe(false);
+  await client.resetQueries({ queryKey: keys.project('p1') });
+  expect(under.every((key) => client.getQueryData(key) === undefined)).toBe(true);
+  expect(client.getQueryData(keys.projects)).toBe(1);
 });
 
 test('analysis invalidation reaches latest and history without sharing their cached records', async () => {

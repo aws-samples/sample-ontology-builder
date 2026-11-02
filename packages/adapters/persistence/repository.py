@@ -10,6 +10,7 @@ from boto3.dynamodb.conditions import Key
 
 from application.projects.access import Role
 from application.projects.repository import STORED_LANGUAGES, Member, Project
+from application.refusals import Refused
 from core.query.firewall import EVERYTHING, DataScope
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
@@ -226,7 +227,9 @@ class DynamoProjectRepository:
         item = self._table.get_item(Key=_member_key(project_id, sub), ConsistentRead=True).get(
             "Item"
         )
-        return _to_scope(item) if item else EVERYTHING
+        if not item:
+            raise Refused(404, "프로젝트를 찾을 수 없습니다.")
+        return _to_scope(item)
 
     def set_scope(self, project_id: str, sub: str, scope: DataScope) -> bool:
         values: dict[str, Any] = {":denied": sorted(scope.denied_columns)}

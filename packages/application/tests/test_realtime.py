@@ -139,6 +139,37 @@ def test_access_change_wins_even_before_the_membership_stream_record_arrives(rea
     assert service.registry.get("one") is None
 
 
+def test_membership_removed_between_role_and_scope_revokes_only_its_connection(
+    realtime, monkeypatch
+):
+    service, projects, sent, closed, _ = realtime
+    connected(service, "bob")
+    subscribe(service)
+    now = datetime.now(UTC)
+    projects.create(
+        Project(id="other", name="other", description="", created_at=now, updated_at=now), "bob"
+    )
+    connected(service, "bob", "two")
+    subscribe(service, id="two", project="other")
+    sent.clear()
+    get = projects.get
+
+    def get_then_close(project):
+        found = get(project)
+        if project == "p":
+            projects.close(project)
+        return found
+
+    monkeypatch.setattr(projects, "get", get_then_close)
+    other = event(user="bob", id="other-event").model_copy(update={"project_id": "other"})
+    assert service.deliver([event(user="bob"), other]) == set()
+    assert ("one", {"type": "access_changed", "project_id": "p"}) in sent
+    assert ("two", other.message()) in sent
+    assert not any(id == "one" and message["type"] == "changed" for id, message in sent)
+    assert closed == ["one"]
+    assert service.registry.get("two") is not None
+
+
 def test_expiration_is_checked_on_delivery_and_heartbeat_not_just_connect(realtime):
     service, _, sent, closed, clock = realtime
     connected(service)

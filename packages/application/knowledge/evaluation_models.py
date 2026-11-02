@@ -194,7 +194,11 @@ class EvaluationAnswer(BaseModel):
     clarification: CheckResult | None = Field(default=None, exclude_if=lambda v: v is None)
     turns: int = 1
     error: str = ""
+    # The original normalized digest remains for readers rolled back to an older release.
     result_digest: str = ""
+    # Exact values and their column types, with the algorithm version in its prefix.
+    # Empty: written before this digest; the display preview cannot reconstruct it.
+    exact_result_digest: str = Field(default="", exclude_if=lambda v: not v)
     evidence_mode: Literal["base", "unavailable", "none"] = "none"
     # Who answered: the data engine asked directly, or the first-screen agent asked as a
     # person is (its tools: documents, the project graph, ask), with what it composed.

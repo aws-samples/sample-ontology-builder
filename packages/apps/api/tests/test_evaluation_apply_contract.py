@@ -60,16 +60,21 @@ def test_raw_apply_requests_require_both_reviewed_version_and_contents(
     assert active["version"]["version"] == 1
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "column_type"),
+    [("12", "13", "bigint"), ("1000000", "1000001", "bigint"), ("00123", "123", "varchar")],
+)
 def test_changed_values_must_be_reviewed_and_a_new_result_invalidates_old_consent(
-    client, as_user, project, monkeypatch, change
+    client, as_user, project, monkeypatch, change, before, after, column_type
 ):
     def ask(self, _project, question, snapshot, **kwargs):
-        value = "13" if snapshot.table(change["table"]).label == "Revised sales" else "12"
+        value = after if snapshot.table(change["table"]).label == "Revised sales" else before
         return Answer(
             question=question,
             status="answered",
             knowledge_version=snapshot.version,
             columns=["count"],
+            column_types=[column_type],
             rows=[[value]],
         )
 
@@ -81,7 +86,7 @@ def test_changed_values_must_be_reviewed_and_a_new_result_invalidates_old_consen
         json={
             "title": "Count",
             "question": "How many?",
-            "checks": [{"kind": "number", "minimum": 0, "maximum": 100}],
+            "checks": [{"kind": "number", "minimum": 0}],
         },
         headers=as_user("alice"),
     ).json()

@@ -23,6 +23,7 @@ test('shows missing requested explanation beside a correct numerical check', () 
         turns: 1,
         error: '',
         result_digest: '',
+        exact_result_digest: '',
         evidence_mode: 'base',
         answer_path: 'agent',
         documents: [],

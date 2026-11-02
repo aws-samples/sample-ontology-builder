@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { KnowledgeReviewInbox } from './KnowledgeReviewInbox';
 import { waitUntil } from '../../test-wait';
+import { keys } from '../../lib/query-keys';
 
 vi.mock('../source/EvidenceReview', () => ({ EvidenceReview: () => null }));
 vi.mock('../documents/DocumentDetail', () => ({ DocumentDetail: () => null }));
@@ -213,7 +214,7 @@ test('blocks stale choices when another alternative arrives', async () => {
   await userEvent.click(await screen.findByRole('radio', { name: /Person works/ }));
   await userEvent.type(screen.getByLabelText('판단 이유'), '선택');
   change();
-  await client.invalidateQueries({ queryKey: ['knowledge-review-case'] });
+  await client.invalidateQueries({ queryKey: keys.review.case('p', 'root') });
   expect(await screen.findByText(/검토한 뒤 정의나 반례가 바뀌었습니다/)).toBeInTheDocument();
   expect(
     screen.getByRole('button', { name: '프로젝트 공통 기준으로 채택하지 않음' }),
