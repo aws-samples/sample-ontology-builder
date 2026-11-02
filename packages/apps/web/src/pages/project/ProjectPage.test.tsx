@@ -1123,7 +1123,7 @@ test('saved choices remain beside their completed request after a newer independ
   );
 });
 
-test('an unsent older choice draft keeps its DOM and summary while a newer request finishes', async () => {
+test('an unsent older choice draft keeps its DOM, outside the submitted summary, while a newer request finishes', async () => {
   const original = {
     id: 'older-choice',
     conversation_id: 'c1',
@@ -1164,13 +1164,13 @@ test('an unsent older choice draft keeps its DOM and summary while a newer reque
   expect(restored).toBe(radio);
   expect(restored.closest('.conversation-choices')).toBe(oldHost);
   expect(restored).toHaveAttribute('aria-checked', 'true');
+  // The selection summary lists submitted choices only; an unsent draft stays in its card.
   const summary = restored.closest('.agent-exchange')?.querySelector('.request-selection-summary');
-  expect(summary).toHaveTextContent('Keep this earlier choice');
-  expect(summary).toHaveTextContent('제출 전');
+  expect(summary?.textContent ?? '').not.toContain('Keep this earlier choice');
   expect(replies).toEqual([]);
 });
 
-test('returning to a conversation restores the unsent choice shown in its retained draft summary', async () => {
+test('returning to a conversation restores the unsent choice in its card, not in the submitted summary', async () => {
   const original = {
     id: 'draft-choice',
     conversation_id: 'c1',
@@ -1206,8 +1206,9 @@ test('returning to a conversation restores the unsent choice shown in its retain
   await act(() => router.navigate('/projects/p1?conversation=c1'));
   const restored = await screen.findByRole('radio', { name: /Remembered first choice/ });
   expect(
-    restored.closest('.agent-exchange')?.querySelector('.request-selection-summary'),
-  ).toHaveTextContent('Remembered first choice');
+    restored.closest('.agent-exchange')?.querySelector('.request-selection-summary')?.textContent ??
+      '',
+  ).not.toContain('Remembered first choice');
   expect(restored).toHaveAttribute('aria-checked', 'true');
   expect(replies).toEqual([]);
 });
@@ -1238,7 +1239,6 @@ test.each([408, 429, 500, 502, 503, 504, new TypeError('Network request timed ou
     const radio = await screen.findByRole('radio', { name: /Keep this selected scope/ });
     await userEvent.click(radio);
     const host = radio.closest('.conversation-choices');
-    const summary = radio.closest('.agent-exchange')?.querySelector('.request-selection-summary');
     conversationReadFailure = failure;
     await act(() =>
       client.invalidateQueries({ queryKey: keys.conversation('p1', 'c1'), exact: true }),
@@ -1252,7 +1252,6 @@ test.each([408, 429, 500, 502, 503, 504, new TypeError('Network request timed ou
     expect(radio).toBeInTheDocument();
     expect(radio.closest('.conversation-choices')).toBe(host);
     expect(radio).toHaveAttribute('aria-checked', 'true');
-    expect(summary).toBeInTheDocument();
     conversationReadFailure = null;
     await userEvent.click(screen.getByRole('button', { name: '다시 불러오기' }));
     await waitUntil(() =>
