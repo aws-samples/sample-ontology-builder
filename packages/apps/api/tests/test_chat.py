@@ -79,6 +79,35 @@ def test_default_chat_uses_mcp_and_returns_the_same_full_question_once(
     ]
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_chat_options_use_the_service_capability_once_outside_the_event_loop(
+    app, client, as_user, project, monkeypatch, enabled
+):
+    from knoria_api import chat_capabilities
+
+    app.state.agent_chat = enabled
+    calls = []
+    original = chat_capabilities.project_agent_enabled
+
+    def observed(api, project_id, user):
+        # Capability checks can read stores; the synchronous service route owns them.
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+        result = original(api, project_id, user)
+        calls.append((project_id, user, result))
+        return result
+
+    monkeypatch.setattr(chat_capabilities, "project_agent_enabled", observed)
+    path = f"/projects/{project}/chat/question-options"
+    response = client.get(path, headers=as_user("alice"))
+    assert response.status_code == 200, response.text
+    assert response.json()["agent_chat"] is enabled
+    assert calls == [(project, "alice", enabled)]
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=as_user("bob")).status_code == 404
+    assert calls == [(project, "alice", enabled)]
+
+
 def test_inner_api_never_gets_a_forwarded_token_or_a_shared_principal(app, project):
     async def scenario():
         async def options(user):
