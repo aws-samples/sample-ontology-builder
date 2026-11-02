@@ -25,6 +25,7 @@ from core.query.record_source import (
     PopulationUnverified,
     population_paths,
     population_payload,
+    public_message,
     required_records,
     verify_population,
     verify_requested_population,
@@ -283,6 +284,10 @@ def test_cascade_rechecks_a_fallback_that_bypasses_the_direct_executor():
     )
     assert result.status != "answered"
     assert result.fallthrough[-1].code == UNVERIFIED
+    # No path kept the population: a refusal said in plain words, not a failure to
+    # retry (prompt-ab fixture 2026-11-02: an order list with no catalogued join).
+    assert result.status == "not_answerable" and result.refusal is not None
+    assert result.refusal.code == UNVERIFIED and result.message == public_message()
 
 
 def test_contract_context_is_isolated_per_request_and_reset_after_failure():
@@ -550,4 +555,67 @@ def test_malformed_literal_uses_the_structured_population_failure():
     with pytest.raises(PopulationUnverified):
         verify_population(
             knowledge(), "SELECT id FROM dw.ledger WHERE id='unterminated", "dw.ledger"
+        )
+
+
+POLICY_VIEW = (
+    "(SELECT x.parent_id, x.status FROM dw.uploads AS x WHERE NOT EXISTS "
+    "(SELECT 1 FROM dw.ledger AS y WHERE y.id = x.parent_id AND y.serial_hash = 'Z'))"
+)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # protect_row_policies writes a related table's row rule as a derived table of it:
+        # left joined, it cannot remove a ledger record (prompt-ab fixture, 2026-11-02:
+        # every record list beside a row rule was refused, where the base answered it).
+        f"SELECT p.id, u.status FROM dw.ledger p LEFT JOIN {POLICY_VIEW} AS u "
+        "ON p.id = u.parent_id",
+        "SELECT p.id FROM (SELECT x.id, x.serial_hash FROM dw.ledger AS x "
+        "WHERE x.serial_hash LIKE 'B2%') AS p",
+        "SELECT p.id FROM (SELECT * FROM dw.ledger AS x) AS p WHERE p.serial_hash = 'B2one'",
+    ],
+)
+def test_a_table_filtered_in_a_derived_table_of_its_own_keeps_the_population(store, sql):
+    verify_population(knowledge(), sql, "dw.ledger")
+    if "LEFT JOIN" in sql:
+        assert sorted(store.sql(sql).fetchall()) == [
+            ("has-upload", "APPROVED"),
+            ("without-upload", None),
+        ]
+
+
+@pytest.mark.parametrize(
+    "view",
+    [
+        "(SELECT x.parent_id FROM dw.uploads AS x JOIN dw.ledger AS y ON y.id = x.parent_id)",
+        "(SELECT x.parent_id FROM dw.uploads AS x GROUP BY x.parent_id)",
+        "(SELECT MAX(x.parent_id) AS parent_id FROM dw.uploads AS x)",
+        "(SELECT x.parent_id FROM dw.uploads AS x LIMIT 1)",
+        "(SELECT x.parent_id FROM dw.uploads AS x WHERE (SELECT 1) = 1)",
+        "(SELECT x.parent_id FROM (SELECT * FROM dw.uploads) AS x)",
+    ],
+)
+def test_a_derived_table_beyond_one_filtered_table_is_still_unverified(view):
+    with pytest.raises(PopulationUnverified):
+        verify_population(
+            knowledge(),
+            f"SELECT p.id FROM dw.ledger p LEFT JOIN {view} AS u ON p.id = u.parent_id",
+            "dw.ledger",
+        )
+
+
+def test_a_filtered_view_of_the_child_cannot_stand_in_for_the_ledger():
+    with pytest.raises(PopulationUnverified):
+        verify_population(
+            knowledge(),
+            f"SELECT u.parent_id FROM {POLICY_VIEW} AS u",
+            "dw.ledger",
+        )
+    with pytest.raises(PopulationUnverified):
+        verify_population(
+            knowledge(),
+            f"SELECT p.id FROM dw.ledger p JOIN {POLICY_VIEW} AS u ON p.id = u.parent_id",
+            "dw.ledger",
         )
