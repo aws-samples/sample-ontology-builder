@@ -1454,6 +1454,7 @@ def _write() -> dict[str, Any]:
     from project_graph_rollback_fixture import write as write_project_graph
 
     return {
+        "reference_restore": _reference_restore_fixture(),
         "analysis_progress": _analysis_progress(),
         "evaluation_improvements": write_improvements(TABLE, artifacts, AT),
         "evaluation_cases": write_cases(TABLE, artifacts, AT),
@@ -1471,6 +1472,53 @@ def _write() -> dict[str, Any]:
         "newest": newest_dates,
         "evaluation": evaluation,
         "plan": {"columns": planned.columns, "note_codes": [n.code for n in planned.notes]},
+    }
+
+
+def _reference_restore_fixture() -> dict[str, Any]:
+    """An old version with stale comparisons can still be restored without rewriting it."""
+    import hashlib
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.knowledge_store import (
+        load_snapshot,
+        promote_version,
+        publish_version,
+    )
+    from core.knowledge.model import DefinitionPair
+
+    project = "project-reference-restore"
+    artifacts = S3ArtifactStore(BUCKET)
+    knowledge = DynamoKnowledgeRepository(TABLE)
+    basis = _snapshot().model_copy(update={"project_id": project, "version": 1}, deep=True)
+    old = publish_version(
+        artifacts, knowledge, basis, origin="fixture", applied="approved", replaces=None
+    )
+    historical = load_snapshot(artifacts, old)
+    historical.definition_pairs = [
+        DefinitionPair(metrics=(historical.metrics[0].id, "removed-metric"), agree=False)
+    ]
+    # Seed a legacy artifact, as written before publication normalization existed.
+    original = historical.model_dump_json()
+    artifacts.put_json(old.snapshot_key, original)
+    newer = basis.model_copy(update={"version": 2}, deep=True)
+    newer.metrics[0].label += " revised"
+    publish_version(artifacts, knowledge, newer, origin="fixture", applied="approved", replaces=1)
+    restored = promote_version(
+        artifacts, knowledge, project, 1, by=USER, reason="Restore a legacy comparison version"
+    )
+    assert restored.version > 2
+    assert knowledge.pointer(project) == restored.version
+    clean = load_snapshot(artifacts, restored)
+    assert not clean.definition_pairs
+    assert clean.metrics == historical.metrics
+    assert artifacts.get_json(old.snapshot_key) == original
+    return {
+        "project": project,
+        "old": old.version,
+        "restored": restored.version,
+        "original_sha256": hashlib.sha256(original.encode()).hexdigest(),
     }
 
 
@@ -3303,6 +3351,21 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         assert BOUNDED_TABLE_PROBES >= 6 and proof.passed and proof.format == 2
         return "preserved source failures and all three read receipts retained"
 
+    def restored_references() -> str:
+        import hashlib
+
+        data = written["reference_restore"]
+        repo = DynamoKnowledgeRepository(TABLE)
+        old = repo.get(data["project"], data["old"])
+        restored = repo.active(data["project"])
+        assert old is not None and restored is not None
+        assert restored.version == data["restored"]
+        original = artifacts.get_json(old.snapshot_key)
+        assert hashlib.sha256(original.encode()).hexdigest() == data["original_sha256"]
+        assert load_snapshot(artifacts, old).definition_pairs
+        assert not load_snapshot(artifacts, restored).definition_pairs
+        return "legacy comparisons retained in history; clean restored version active"
+
     return [
         ("question", question),
         ("question kept in S3", large_question),
@@ -3346,6 +3409,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("knowledge version", knowledge_version),
         ("knowledge snapshot + replay", snapshot),
         ("knowledge candidates", candidates),
+        *(
+            [("legacy comparison version restored", restored_references)]
+            if written.get("reference_restore")
+            else []
+        ),
         ("evaluation report", evaluation_report),
         ("project", project),
         ("source", source),

@@ -1,25 +1,15 @@
-"""Two definitions of one figure: two valid metrics counting one entity on different
-tables, with no filter (a player active by any event, a player with a session row of the
-day). Both are legitimate; which one the business means is not in the data, so it is a
-person's decision (definition.decide), never a rule. What the data does say is measured:
-whether the two are one figure written twice (equal on every day) or two figures, and
-which is the smaller count.
+"""Compare definitions only after their counted populations have been established.
 
-Candidates are two metrics named as one figure (semantics.namesakes: a name of one, its
-label or its label's alias, is the other's label, alias or synonym), so a question's
-word lands on either, that are alike in structure: both count_distinct, no filter, no
-ratio, on two tables of one source, their counted columns holding one entity (a join
-between them on those columns, both joining one parent key, or a shared domain:
-query/subjects.same_subject), on the knowledge as published: after the merge and
-people's corrections (their labels and synonyms name most namesakes). Names only
-nominate: the structure alone pairs every population of one entity (the active and the
-paying players are both players), and which of two namesakes is right is never read from
-a name; it is measured, then a person's decision. Each is measured in one query, the
-plan compiler's, as a question's answer is: the two metrics by day over the newest DAYS
-days both tables hold, each counted on its own date with its rules (an across query),
-within what the analysis' semantics budget has left; tables of no known newest day are
-counted over all their rows when both are small (WHOLE_ROWS, as a CSV upload is), and not
-at all otherwise.
+Cross-table counts need more than a shared name and entity key: a master list and
+its participating subset are different figures. Eligible counts have matching time
+meaning and verified row grains connected one-to-one with complete coverage and
+equal row counts. Confirmed disjoint families and non-overlapping periods are not
+alternative definitions. A query may still explicitly compare those other figures.
+
+Eligible definitions are measured by the same plan compiler as a question's answer,
+over the newest DAYS days both tables hold, within the analysis budget. Tables of
+no known newest day are counted over all their rows when both are small (WHOLE_ROWS),
+and not at all otherwise.
 
 Two rates of one table over one numerator, one over the outcomes it counts among (the
 successes over the finished ones) and one over every row, are such a pair too
@@ -53,22 +43,23 @@ from typing import Literal
 from pydantic import BaseModel
 
 from core.analysis.athena import QueryFailed, QueryResult
-from core.knowledge.days import newest_day
+from core.knowledge.days import earliest_day, newest_day
 from core.knowledge.model import (
     DefinitionDay,
     DefinitionPair,
     KnowledgeSnapshot,
     MetricKnowledge,
     SummaryMatch,
+    TableKnowledge,
 )
 from core.knowledge.read_budget import ReadBudget
-from core.knowledge.semantics import namesakes
+from core.knowledge.semantics import effective_semantics, namesakes
 from core.knowledge.sql import newest_partition
 from core.query.plan import PlanBug, PlanRefusal, answer_rows, compile_plan
 from core.query.plan.resolve import time_of
 from core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
 from core.query.spec import Dimension, Measure, Period, QuerySpec
-from core.query.subjects import same_subject
+from core.sources.time_roles import audit_time
 from core.sqltree import aliased, all_of, cast, column, fragment, render, select
 from core.sqltree import table as table_ref
 
@@ -93,15 +84,74 @@ def _counts_one(m: MetricKnowledge) -> bool:
     )
 
 
-def _one_entity(snapshot: KnowledgeSnapshot, a: MetricKnowledge, b: MetricKnowledge) -> bool:
-    assert a.target_column is not None and b.target_column is not None
-    for j in snapshot.joins:
-        if len(j.pairs) != 1 or j.parent_conditions:
+def _counted_grain(table: TableKnowledge, metric: MetricKnowledge) -> set[str]:
+    """A verified row is one counted entity, optionally at a recorded time."""
+    if not table.key_verified or metric.target_column not in table.key_columns:
+        return set()
+    clocks = {c.name for c in table.columns if c.role == "time" and not audit_time(c.name)}
+    keys = set(table.key_columns)
+    return keys if keys <= clocks | {metric.target_column} else set()
+
+
+def _same_population(snapshot: KnowledgeSnapshot, a: MetricKnowledge, b: MetricKnowledge) -> bool:
+    """Names and shared entity IDs do not establish equal populations.
+
+    Require measured one-to-one coverage of equally sized, verified grains. This
+    excludes a master list versus only participants, and separately stored periods.
+    Unproven alternatives remain ordinary queryable metrics, not review obligations.
+    """
+    left, right = snapshot.table(a.table), snapshot.table(b.table)
+    if (
+        left.rows is None
+        or left.rows <= 0
+        or left.rows != right.rows
+        or left.role != right.role
+        or left.time_character != right.time_character
+        or effective_semantics(snapshot, a) != effective_semantics(snapshot, b)
+        or bool(a.time_column) != bool(b.time_column)
+        or any(c.excludes_rows_when is not None for t in (left, right) for c in t.columns)
+        or any({a.table, b.table} <= set(f.members) for f in snapshot.partitioned_families)
+    ):
+        return False
+    if a.time_column and b.time_column:
+        if audit_time(a.time_column) or audit_time(b.time_column):
+            return False
+        starts, ends = (
+            [earliest_day(t) for t in (left, right)],
+            [newest_day(t) for t in (left, right)],
+        )
+        if (starts[0] and ends[1] and starts[0] > ends[1]) or (
+            starts[1] and ends[0] and starts[1] > ends[0]
+        ):
+            return False
+    left_grain, right_grain = _counted_grain(left, a), _counted_grain(right, b)
+    if not left_grain or not right_grain:
+        return False
+    for join in snapshot.joins:
+        if (
+            {join.child_table, join.parent_table} != {a.table, b.table}
+            or join.cardinality != "1:1"
+            or not join.inner_safe
+            or join.coverage != 1.0
+            or join.parent_unique is not True
+            or join.parent_conditions
+        ):
             continue
-        ends = {(j.child_table, j.pairs[0][0]), (j.parent_table, j.pairs[0][1])}
-        if ends == {(a.table, a.target_column), (b.table, b.target_column)}:
-            return True
-    return (a.target_column, b.target_column) in same_subject(snapshot, a.table, b.table)
+        pairs = set(join.pairs if join.child_table == a.table else [(y, x) for x, y in join.pairs])
+        if (
+            {x for x, _ in pairs} != left_grain
+            or {y for _, y in pairs} != right_grain
+            or (a.target_column, b.target_column) not in pairs
+        ):
+            continue
+        if a.time_column and (a.time_column, b.time_column) not in pairs:
+            aligned = join.aligned_on
+            if join.child_table != a.table and aligned:
+                aligned = (aligned[1], aligned[0])
+            if aligned != (a.time_column, b.time_column) or join.aligned_coverage != 1.0:
+                continue
+        return True
+    return False
 
 
 def candidate_pairs(snapshot: KnowledgeSnapshot) -> list[tuple[MetricKnowledge, MetricKnowledge]]:
@@ -116,7 +166,7 @@ def candidate_pairs(snapshot: KnowledgeSnapshot) -> list[tuple[MetricKnowledge, 
         and b.table in tables
         and tables[a.table].source_id == tables[b.table].source_id
         and namesakes(a, b)
-        and _one_entity(snapshot, a, b)
+        and _same_population(snapshot, a, b)
     ]
 
 

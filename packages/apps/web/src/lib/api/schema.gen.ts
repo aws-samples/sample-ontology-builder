@@ -4187,6 +4187,10 @@ export interface components {
              */
             review_sources: string;
             rejection?: components["schemas"]["ReviewRejection"] | null;
+            /** Superseded */
+            superseded?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * ChangeSource
@@ -8317,6 +8321,11 @@ export interface components {
              * @default
              */
             graph_manifest_key: string;
+            /**
+             * Reference Normalization Key
+             * @default
+             */
+            reference_normalization_key: string;
         } & {
             [key: string]: unknown;
         };

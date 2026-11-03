@@ -497,6 +497,20 @@ def test_the_cover_s_axis_is_the_column_its_newest_day_is_measured_on():
     assert clock_column([], licences) == "created_at"  # its first time column
 
 
+def test_audit_timestamps_never_supply_the_implicit_data_clock():
+    from core.knowledge.days import clock_column
+    from core.knowledge.model import ColumnKnowledge
+
+    known, _ = _licences("direct", measures=False)
+    [licences] = known.tables
+    audit = ColumnKnowledge(name="last_update", type="timestamp", role="time")
+    only_audit = licences.model_copy(update={"columns": [audit]})
+    metric = known.metrics[0].model_copy(update={"time_column": "last_update"})
+    assert clock_column([metric], only_audit) is None
+    alongside = licences.model_copy(update={"columns": [audit, *licences.columns]})
+    assert clock_column([metric], alongside) == "created_at"
+
+
 def test_a_recounts_reason_shown_drops_the_first_readings_outcome():
     """Live ce91b31e: the recount answered 79 over the six months to 2025-09-21, its
     message right, but the reason shown kept the first reading's "오늘 기준 … 0일 수

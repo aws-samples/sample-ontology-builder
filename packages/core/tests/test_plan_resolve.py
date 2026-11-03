@@ -177,6 +177,67 @@ def test_without_a_period_a_figure_of_two_dates_takes_none():
     assert isinstance(m, TimelessMeasure)
 
 
+def test_audit_clock_is_not_an_implicit_performance_date_but_can_be_named():
+    modified = table(
+        "dw.entries",
+        [column("id", "bigint", "identifier"), column("last_update", "timestamp", "time")],
+        role="dimension",
+    )
+    metric = MetricKnowledge(
+        id="dw.entries.count",
+        name="count",
+        label="entries",
+        table=modified.id,
+        aggregation="count",
+        target_column=None,
+        time_column="last_update",
+    )
+    known = snapshot([modified], metrics=[metric])
+    spec = QuerySpec(
+        answerable=True, measures=[Measure(metric=metric.id, label="entries")], period=JULY
+    )
+    refused("period.no_time", spec, known)
+    no_period = spec.model_copy(update={"period": None})
+    [untimed] = bound(no_period, known).measures
+    assert isinstance(untimed, TimelessMeasure) and untimed.own_date is None
+    named = spec.model_copy(
+        update={
+            "period": JULY.model_copy(
+                update={"column": ColumnRef(table=modified.id, column="last_update")}
+            )
+        }
+    )
+    assert bound(named, known).measures[0].time.name == "last_update"
+    grouped = spec.model_copy(
+        update={
+            "dimensions": [
+                Dimension(
+                    table=modified.id, column="last_update", label="modified day", time_grain="day"
+                )
+            ]
+        }
+    )
+    assert bound(grouped, known).measures[0].time.name == "last_update"
+
+
+def test_creation_dates_remain_available_when_audit_dates_are_also_present():
+    created = table(
+        "dw.entries",
+        [
+            column("id", "bigint", "identifier"),
+            column("last_update", "timestamp", "time"),
+            column("create_date", "date", "time"),
+        ],
+        role="dimension",
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=created.id, aggregation="count", label="new entries")],
+        period=JULY,
+    )
+    assert bound(spec, snapshot([created])).measures[0].time.name == "create_date"
+
+
 def test_a_dated_partition_is_the_period_s_date_only_when_the_table_has_no_other():
     logs = QuerySpec(
         answerable=True,

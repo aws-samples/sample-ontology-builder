@@ -23,6 +23,20 @@ def test_the_question_it_stores_is_answered_by_the_plan_with_its_columns():
     assert planned.columns[0] == "국가" and planned.columns[-1] == "매출"
 
 
+def test_legacy_invalid_comparisons_do_not_block_restore(monkeypatch):
+    from moto import mock_aws
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    with mock_aws():
+        rollback_check._create()
+        receipt = rollback_check._reference_restore_fixture()
+        read = dict(rollback_check._reads({"codes": [], "reference_restore": receipt}))[
+            "legacy comparison version restored"
+        ]
+        assert "clean restored version active" in read()
+
+
 @pytest.mark.parametrize("shell_bucket", ["", "unrelated-live-bucket"])
 def test_source_reader_uses_the_fixture_bucket_regardless_of_shell_settings(
     monkeypatch, shell_bucket

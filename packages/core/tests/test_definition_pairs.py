@@ -36,6 +36,9 @@ EVENTS = table(
     temporal_partition_keys=["base_dt"],
     latest_partition={"base_dt": "2026-07-03"},
     partition_bytes=1,
+    key_columns=["player_id", "base_dt"],
+    key_verified=True,
+    rows=2,
 )
 DAILY = table(
     "g.daily",
@@ -47,6 +50,9 @@ DAILY = table(
     temporal_partition_keys=["base_dt"],
     latest_partition={"base_dt": "2026-07-03"},
     partition_bytes=1,
+    key_columns=["player_id", "base_dt"],
+    key_verified=True,
+    rows=2,
 )
 
 
@@ -73,6 +79,9 @@ def knowing(*metrics: MetricKnowledge):
         [
             join("g.events", "g.players", ("player_id", "player_id")),
             join("g.daily", "g.players", ("player_id", "player_id")),
+            join(
+                "g.daily", "g.events", ("player_id", "player_id"), ("base_dt", "base_dt")
+            ).model_copy(update={"cardinality": "1:1", "coverage": 1.0, "parent_unique": True}),
         ],
         metrics=list(metrics),
     )
@@ -82,9 +91,102 @@ def ids(found) -> list[tuple[str, str]]:
     return [(a.id, b.id) for a, b in found]
 
 
-def test_two_counts_of_one_entity_on_two_tables_with_no_filter_are_a_candidate():
+def test_verified_equivalent_populations_on_two_tables_are_a_candidate():
     known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
     assert ids(candidate_pairs(known)) == [("g.daily.active", "g.events.active")]
+
+
+def test_equal_counts_and_shared_entities_alone_do_not_nominate_populations():
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    for change in (
+        {"cardinality": "N:1"},
+        {"coverage": None},
+        {"coverage": 0.9},
+        {"parent_unique": False},
+        {"inner_safe": False},
+    ):
+        weaker = known.model_copy(
+            update={"joins": [*known.joins[:-1], known.joins[-1].model_copy(update=change)]}
+        )
+        assert candidate_pairs(weaker) == [], change
+    assert candidate_pairs(known.model_copy(update={"joins": known.joins[:-1]})) == []
+
+
+def test_entity_master_and_participating_subset_are_not_definition_alternatives():
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    for change in (
+        {"role": "dimension", "time_character": "current_state"},
+        {"rows": 3},
+        {"key_verified": False},
+        {"key_columns": ["kind", "base_dt"]},
+    ):
+        changed = known.model_copy(
+            update={
+                "tables": [
+                    t.model_copy(update=change) if t.id == "g.events" else t for t in known.tables
+                ]
+            }
+        )
+        assert candidate_pairs(changed) == [], change
+
+
+def test_disjoint_families_and_different_time_meanings_are_not_alternatives():
+    from core.knowledge.model import FamilyPartition
+
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    split = known.model_copy(
+        update={
+            "partitioned_families": [
+                FamilyPartition(members=["g.events", "g.daily"], key="player_id", shared=0)
+            ]
+        }
+    )
+    assert candidate_pairs(split) == []
+    for metric in (
+        ACTIVE_BY_DAY.model_copy(update={"time_semantics": "state"}),
+        ACTIVE_BY_DAY.model_copy(update={"time_column": None}),
+        ACTIVE_BY_DAY.model_copy(update={"time_column": "last_update"}),
+    ):
+        assert candidate_pairs(knowing(ACTIVE_BY_EVENT, metric)) == []
+    disjoint = known.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "earliest_partition": {"base_dt": "2026-08-01"},
+                        "latest_partition": {"base_dt": "2026-08-31"},
+                    }
+                )
+                if t.id == "g.events"
+                else t
+                for t in known.tables
+            ]
+        }
+    )
+    assert candidate_pairs(disjoint) == []
+
+
+def test_unproven_populations_can_still_be_compared_explicitly():
+    from core.knowledge.definitions import pair_query
+
+    known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
+    known = known.model_copy(update={"joins": known.joins[:-1]})
+    assert candidate_pairs(known) == []
+    compiled = pair_query(known, (ACTIVE_BY_EVENT, ACTIVE_BY_DAY))
+    assert compiled is not None
+    sql, read = compiled
+    db = loaded(
+        known,
+        {
+            "g.events": [
+                ("p1", "view", date(2026, 7, 3)),
+                ("p2", "buy", date(2026, 7, 3)),
+            ],
+            "g.daily": [("p1", 3.0, date(2026, 7, 3))],
+        },
+    )
+    days = read([list(row) for row in _ran(db, sql)])
+    assert next(day.values for day in days if day.day == "2026-07-03") == (2.0, 1.0)
 
 
 def test_a_filter_another_entity_another_aggregation_or_one_table_is_no_candidate():

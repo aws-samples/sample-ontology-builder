@@ -45,6 +45,56 @@ def test_rows_are_project_scoped_and_conditional_updates_are_atomic(repository):
     assert repository.get("p", "a").revision == 2
 
 
+def test_reconciliation_writes_check_the_active_knowledge_in_the_same_transaction(repository):
+    current = [1]
+    if isinstance(repository, DynamoExpansionRepository):
+
+        def point(version):
+            repository._table.put_item(
+                Item={"PK": "PROJECT#p", "SK": "KNOWLEDGE#active", "version": version}
+            )
+    else:
+        repository.knowledge_version = lambda project: current[0] if project == "p" else None
+
+        def point(version):
+            current[0] = version
+
+    point(1)
+    repository.transact("p", {"case": None}, {"case": {"state": "open"}}, knowledge_version=1)
+    point(2)
+    with pytest.raises(ExpansionConflict):
+        repository.transact("p", {"case": 1}, {"case": {"state": "resolved"}}, knowledge_version=1)
+    assert repository.get("p", "case").data["state"] == "open"
+
+
+@pytest.mark.parametrize("repository", ["dynamo"], indirect=True)
+def test_pending_change_supersession_cannot_write_after_the_knowledge_changes(repository):
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from application.knowledge.change_store import ChangeBusy, new_change_set
+    from core.knowledge.edit import MetricUpdate
+
+    changes = DynamoChangeRepository("expansion")
+    pending = new_change_set(
+        "p",
+        [MetricUpdate(metric="old", label="Changed")],
+        title="Old change",
+        author="alice",
+        base_version=1,
+    )
+    changes.put(pending)
+    token = changes.claim("p", pending.id)
+    repository._table.put_item(Item={"PK": "PROJECT#p", "SK": "KNOWLEDGE#active", "version": 3})
+    with pytest.raises(ChangeBusy):
+        changes.put(
+            pending.model_copy(
+                update={"status": "discarded", "superseded": {"knowledge_version": 2}}
+            ),
+            claimed=token,
+        )
+    assert changes.get("p", pending.id).status == "pending"
+    changes.release("p", pending.id, token)
+
+
 def test_replayed_observations_do_not_duplicate_candidates_or_sources(repository):
     registry = ExpansionRegistry(repository, InMemoryArtifactStore())
     change = TermAdd(

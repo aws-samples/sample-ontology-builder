@@ -104,6 +104,17 @@ export default {
       '현재 기본 동작과 같은 제외 범위의 확인입니다. 새 제외 동작으로 보지 않으며, 다른 변경과 함께 적용할 때는 전체 영향을 확인합니다.',
   },
   registry: {
+    notApplicable: '현재 지식에 적용할 수 없음',
+    supersededNote:
+      '지식 v{{version}}에서 이 검토의 대상이나 전제가 사라져 종료했습니다. 제안과 판단 이력은 보존됩니다.',
+    applicability: {
+      missing_denominator: '분모 지표를 찾을 수 없습니다: {{reference}}',
+      missing_table: '대상 테이블을 찾을 수 없습니다: {{reference}}',
+      denominator_self: '자기 자신을 분모로 사용할 수 없습니다: {{reference}}',
+      denominator_table: '분모는 같은 테이블의 지표여야 합니다: {{reference}}',
+      denominator_ratio: '분모가 다시 비율 지표일 수는 없습니다: {{reference}}',
+      superseded: '검토의 전제가 사라졌습니다. 현재 지식에서 새로 검토해 주세요.',
+    },
     caseQuestion: '{{name}}: 어떤 정의와 적용 범위를 사용할까요?',
     showObservations: '자료 등록 내역도 보기',
     caseList: '검토 항목',
@@ -196,6 +207,7 @@ export default {
     suggestions: '관련 후보 추천',
     compare: '내용 비교',
     state: {
+      superseded: '전제 변경으로 종료',
       open: '검토 필요',
       prepared: '적용 준비됨',
       resolved: '판단 완료',

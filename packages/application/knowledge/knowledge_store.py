@@ -36,7 +36,12 @@ from core.knowledge.ontop import db_metadata
 from core.knowledge.ontop_rows import MAPPING_FORMAT_FILE, mapping_format
 from core.knowledge.publication import requires_review
 from core.knowledge.rdf import mapping_graph, ontology_graph, validate_iri_names
-from core.knowledge.references import annotate_missing_denominators, validate_references
+from core.knowledge.references import (
+    ReferenceNormalizationReport,
+    annotate_missing_denominators,
+    normalize_references,
+    validate_references,
+)
 from core.knowledge.term_labels import with_term_labels
 from core.outside_errors import answered, error_code, sdk_failed
 
@@ -103,6 +108,7 @@ class KnowledgeVersion(BaseModel):
     source_revision: int | None = Field(default=None, exclude_if=lambda value: value is None)
     evidence_key: str = Field(default="", exclude_if=lambda value: not value)
     graph_manifest_key: str = Field(default="", exclude_if=lambda value: not value)
+    reference_normalization_key: str = Field(default="", exclude_if=lambda value: not value)
     registry_revision: int | None = Field(default=None, exclude=True)
     registry_guards: dict[str, int] = Field(default_factory=dict, exclude=True)
     evaluation_guards: dict[str, int] = Field(default_factory=dict, exclude=True)
@@ -371,6 +377,7 @@ def prepare_snapshot(
         2 if snapshot.source_context else 1,
         3 if snapshot.identifier_format == "scoped-v1" else 1,
     )
+    snapshot, _ = normalize_references(snapshot)
     # The words naming several metrics defined apart follow from the metrics as they now
     # are, whoever changed them (an analysis, a person's synonym): asked back at question
     # time (query/metric_choice.py).
@@ -502,10 +509,13 @@ def publish_version(
         and active.version == replaces
         and _same(previous, snapshot)
         and evidence is None
+        and snapshot._reference_normalization is None
         # The same knowledge in a mapping of an older form is published again, in this
         # release's: its Ontop path reads the form it writes.
         and mapping_form(artifacts, active) == mapping_format(snapshot)
     ):
+        if not candidate:
+            _after_activation(knowledge, previous, previous)
         return active
     prefix = version_prefix(snapshot.project_id, snapshot.version)
     version = KnowledgeVersion(
@@ -527,10 +537,18 @@ def publish_version(
         source_revision=revision,
         evidence_key=provenance.key(snapshot.project_id, snapshot.version),
         graph_manifest_key=f"{prefix}/graph-modules.json",
+        reference_normalization_key=(
+            f"{prefix}/reference-normalization.json" if snapshot._reference_normalization else ""
+        ),
     )
     # The number first: another publish of the same number stops here, before any file.
     knowledge.claim(version)
     try:
+        if version.reference_normalization_key:
+            normalized = ReferenceNormalizationReport.model_validate(
+                snapshot._reference_normalization, context=STORED
+            )
+            artifacts.put_json(version.reference_normalization_key, normalized.model_dump_json())
         inherited = (
             provenance.read(artifacts, snapshot.project_id, replaces)
             if evidence is None and replaces is not None
@@ -581,7 +599,30 @@ def publish_version(
             if not (isinstance(error, VersionConflict) or answered(error) or sdk_failed(error)):
                 raise
             _settle_activate(knowledge, version, error)
+        _after_activation(knowledge, previous, snapshot)
     return version
+
+
+def _after_activation(
+    knowledge: KnowledgeRepository,
+    before: KnowledgeSnapshot | None,
+    after: KnowledgeSnapshot,
+) -> None:
+    """Optional, retryable registry reconciliation after the pointer has committed.
+
+    The callback owns durable retry receipts and checks the current version. A
+    failure cannot make a successful knowledge activation look uncommitted.
+    """
+    reconcile = getattr(knowledge, "after_activation", None)
+    if callable(reconcile):
+        try:
+            reconcile(before, after)
+        except Exception:
+            log.exception(
+                "knowledge.after_activation_failed project=%s version=%s",
+                after.project_id,
+                after.version,
+            )
 
 
 def _settle_activate(
@@ -649,9 +690,14 @@ def promote_version(
     if active is not None and active.version == number:
         raise DecisionRefused(f"v{number}은(는) 이미 적용된 버전입니다.")
     activation_revision = knowledge.source_revision(project_id)
+    # A legacy target needing derived cleanup is republished below, after the same
+    # promotion guards as its original version. Never activate its invalid references
+    # or rewrite its immutable files. Executable defects remain a hard refusal.
+    target_snapshot = load_snapshot(artifacts, target)
+    normalized, normalization = normalize_references(target_snapshot)
+    validate_references(normalized)
+    previous_snapshot = load_snapshot(artifacts, active) if active else None
     if target.schema_version >= 3:
-        target_snapshot = load_snapshot(artifacts, target)
-        previous_snapshot = load_snapshot(artifacts, active) if active else None
         # A new project's first version, scoped from the start (publish_version): no
         # manifest, nothing migrated to verify.
         first = (
@@ -746,10 +792,35 @@ def promote_version(
             target.base_version,
             active.version,
         )
-    knowledge.activate(
-        target.model_copy(update={"source_revision": activation_revision}),
-        active.version if active else None,
-    )
+    if normalization.changed:
+        restored = normalized.model_copy(
+            update={
+                "version": next_version(knowledge, project_id),
+                "created_at": datetime.now(UTC),
+            }
+        )
+        # Carry the requested version's provenance, not the version being replaced.
+        # A missing old ledger must remain explicitly incomplete. Supplying it also
+        # keeps a restore as a new version when only its derived records differ.
+        prior_evidence = provenance.read(artifacts, project_id, number)
+        restored_evidence = provenance.carry(prior_evidence, restored)
+        if prior_evidence is None:
+            restored_evidence.complete = False
+        target = publish_version(
+            artifacts,
+            knowledge,
+            restored,
+            origin=f"restore:{number}",
+            applied="approved",
+            replaces=active.version if active else None,
+            evidence=restored_evidence,
+            source_revision=activation_revision,
+        )
+    else:
+        knowledge.activate(
+            target.model_copy(update={"source_revision": activation_revision}),
+            active.version if active else None,
+        )
     decision = VersionDecision(
         action="promote",
         by=by,
@@ -759,13 +830,33 @@ def promote_version(
         replaced=active.version if active else None,
         forced=not neighbours,
         comparison=comparison,
+        **(
+            {
+                "requested_version": number,
+                "reference_normalization": {
+                    "key": target.reference_normalization_key,
+                    "counts": {
+                        "removed_definition_pairs": len(normalization.removed_definition_pairs),
+                        "changed_name_collisions": len(normalization.changed_name_collisions),
+                        "archived_metric_proposals": len(normalization.archived_metric_proposals),
+                        "archived_declined_definitions": len(
+                            normalization.archived_declined_definitions
+                        ),
+                    },
+                },
+            }
+            if normalization.changed
+            else {}
+        ),
     )
     # Read again: the graph loader may have written the record since it was listed.
-    current = find_version(knowledge, project_id, number) or target
+    current = find_version(knowledge, project_id, target.version) or target
     promoted = current.model_copy(
         update={"status": "published", "decisions": [*current.decisions, decision]}
     )
     knowledge.put_version(promoted)
+    if not normalization.changed:
+        _after_activation(knowledge, previous_snapshot, target_snapshot)
     return promoted
 
 

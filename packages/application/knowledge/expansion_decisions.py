@@ -21,6 +21,7 @@ from application.knowledge.expansion_models import (
 from application.knowledge.expansion_registry import ExpansionRegistry, body
 from application.knowledge.expansion_store import ExpansionConflict
 from application.knowledge.registration_review import candidate_view, reopen_basis
+from application.knowledge.review_applicability import CandidateNotApplicable, require_applicable
 from core.knowledge.edit import (
     Change,
     ConceptAdd,
@@ -125,6 +126,10 @@ class ExpansionDecisions:
         if case_row is None:
             raise LookupError("Review case not found")
         case = ReviewCase.model_validate(case_row.data)
+        from application.knowledge.review_lifecycle import superseded_case
+
+        if superseded_case(self.registry, case) and action != "reopen":
+            raise CandidateNotApplicable([{"code": "superseded", "reference": case.id}])
         if case.revision != revision or (case.state == "prepared" and action != "reopen"):
             raise ExpansionConflict("The case changed after it was reviewed")
         candidates = []
@@ -154,6 +159,8 @@ class ExpansionDecisions:
                 raise ValueError("Select a real support revision before publication")
             if candidate.semantic_revision != choice.semantic_revision:
                 raise ExpansionConflict("The selected definition changed")
+            if action == "adopt":
+                require_applicable(self.registry, candidate, canonical)
             if action == "adopt" and candidate_view(
                 self.registry, project, candidate, canonical
             ).status in {"rejected", "separate"}:
@@ -403,9 +410,14 @@ class ExpansionDecisions:
         self, project: str, decision: DecisionRecord, snapshot: KnowledgeSnapshot
     ) -> None:
         canonical = canonical_snapshot(snapshot, self.identifiers)
+        from application.knowledge.review_lifecycle import superseded_case
+
+        if superseded_case(self.registry, self.registry.review(project, decision.case_id)):
+            raise CandidateNotApplicable([{"code": "superseded", "reference": decision.case_id}])
         if decision.action == "adopt":
             for choice in decision.selected:
                 candidate = self.registry.candidate(project, choice.id)
+                require_applicable(self.registry, candidate, canonical)
                 if candidate_view(self.registry, project, candidate, canonical).status in {
                     "rejected",
                     "separate",

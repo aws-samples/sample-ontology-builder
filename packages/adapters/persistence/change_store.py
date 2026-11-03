@@ -162,7 +162,29 @@ class DynamoChangeRepository:
             request["ConditionExpression"] = "claimed = :claimed"
             request["ExpressionAttributeValues"] = {":claimed": claimed}
         try:
-            if change.rejection is not None:
+            if change.superseded is not None:
+                if claimed is None or change.status != "discarded" or change.rejection is not None:
+                    raise ChangeBusy(change.id)
+                self._table.meta.client.transact_write_items(
+                    TransactItems=[
+                        {"Put": {"TableName": self._table.name, **request}},
+                        {
+                            "ConditionCheck": {
+                                "TableName": self._table.name,
+                                "Key": {
+                                    "PK": f"PROJECT#{change.project_id}",
+                                    "SK": "KNOWLEDGE#active",
+                                },
+                                "ConditionExpression": "#version = :version",
+                                "ExpressionAttributeNames": {"#version": "version"},
+                                "ExpressionAttributeValues": {
+                                    ":version": change.superseded["knowledge_version"]
+                                },
+                            }
+                        },
+                    ]
+                )
+            elif change.rejection is not None:
                 decision = change.rejection
                 if (
                     claimed is None

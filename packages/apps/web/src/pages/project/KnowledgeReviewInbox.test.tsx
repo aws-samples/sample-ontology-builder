@@ -12,6 +12,143 @@ vi.mock('../documents/DocumentDetail', () => ({ DocumentDetail: () => null }));
 vi.mock('./KnowledgeReviewTools', () => ({ KnowledgeReviewTools: () => null }));
 afterEach(() => vi.unstubAllGlobals());
 
+test('unavailable candidates remain readable in English and become applicable after a refresh', async () => {
+  const item = {
+    id: 'root',
+    target: 'Ratio',
+    question: 'Ratio',
+    revision: 1,
+    state: 'open',
+    candidates: 1,
+  };
+  let applicable = false;
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (raw: string) => {
+      const path = new URL(raw, 'http://localhost').pathname;
+      if (path.endsWith('/cases')) return Response.json({ items: [item], next: null });
+      if (path.endsWith('/cases/root'))
+        return Response.json({
+          case: item,
+          next: null,
+          candidates: [
+            {
+              id: 'candidate',
+              label: 'Ratio',
+              status: 'open',
+              semantic_revision: 1,
+              support_revision: 1,
+              supports: 1,
+              contradictions: 0,
+              value: { description: 'Original proposed ratio' },
+              applicability: {
+                applicable,
+                issues: applicable
+                  ? []
+                  : [{ code: 'missing_denominator', reference: 'metric-retired' }],
+              },
+            },
+          ],
+        });
+      return Response.json({ items: [], next: null });
+    }),
+  );
+  try {
+    await i18n.changeLanguage('en');
+    render(
+      <QueryClientProvider client={cache}>
+        <KnowledgeReviewInbox projectId="p" canEdit />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: /Ratio/ }));
+    await userEvent.click(await screen.findByRole('radio', { name: 'Original proposed ratio' }));
+    await userEvent.type(
+      screen.getByLabelText(i18n.t('review:registry.reason')),
+      'Use the reviewed ratio',
+    );
+    const adopt = screen.getByRole('button', { name: i18n.t('review:registry.adopt') });
+    expect(adopt).toBeDisabled();
+    expect(
+      screen.getByText('The denominator metric is unavailable: metric-retired'),
+    ).toBeInTheDocument();
+    applicable = true;
+    await act(() => cache.invalidateQueries({ queryKey: keys.review.case('p', 'root', '') }));
+    await waitFor(() => expect(adopt).toBeEnabled());
+    expect(screen.queryByText('Cannot apply to the current knowledge')).not.toBeInTheDocument();
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
+
+test('superseded reviews remain in English history and cannot be adopted', async () => {
+  const superseded = {
+    reason: 'target_removed',
+    knowledge_version: 9,
+    previous_version: 8,
+    references: ['metric-retired'],
+  };
+  const item = {
+    id: 'root',
+    target: 'Old metric',
+    question: 'Old metric',
+    revision: 2,
+    state: 'resolved',
+    candidates: 1,
+    superseded,
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (raw: string) => {
+      const path = new URL(raw, 'http://localhost').pathname;
+      if (path.endsWith('/cases')) return Response.json({ items: [item], next: null });
+      if (path.endsWith('/cases/root'))
+        return Response.json({
+          case: item,
+          next: null,
+          candidates: [
+            {
+              id: 'candidate',
+              label: 'Old metric',
+              status: 'open',
+              semantic_revision: 1,
+              support_revision: 1,
+              supports: 1,
+              contradictions: 0,
+              value: { description: 'Preserved original definition' },
+              applicability: {
+                applicable: false,
+                issues: [{ code: 'superseded', reference: 'root' }],
+              },
+            },
+          ],
+        });
+      return Response.json({ items: [], next: null });
+    }),
+  );
+  try {
+    await i18n.changeLanguage('en');
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <KnowledgeReviewInbox projectId="p" canEdit />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Superseded')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Old metric/ }));
+    expect(
+      await screen.findByText(/Closed because its target or premise disappeared in knowledge v9/),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'Preserved original definition' }));
+    await userEvent.type(
+      screen.getByLabelText(i18n.t('review:registry.reason')),
+      'The old proposal remains visible',
+    );
+    expect(screen.getByRole('button', { name: i18n.t('review:registry.adopt') })).toBeDisabled();
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
+
 test('candidate suggestion explanations follow the language while source words and judgments stay intact', async () => {
   const item = {
     id: 'root',

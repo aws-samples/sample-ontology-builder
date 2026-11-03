@@ -107,6 +107,17 @@ export default {
       '現在の既定の除外範囲と同じ内容の確認です。新しい除外動作ではありません。他の変更と合わせて適用する場合は全体の影響を確認してください。',
   },
   registry: {
+    notApplicable: '現在のナレッジには適用できません',
+    supersededNote:
+      'ナレッジ v{{version}} で対象または前提がなくなったため、この検討を終了しました。提案と判断履歴は保持されています。',
+    applicability: {
+      missing_denominator: '分母の指標が見つかりません：{{reference}}',
+      missing_table: '対象テーブルが見つかりません：{{reference}}',
+      denominator_self: '指標自身を分母にはできません：{{reference}}',
+      denominator_table: '分母は同じテーブルの指標でなければなりません：{{reference}}',
+      denominator_ratio: '分母に比率の指標は使用できません：{{reference}}',
+      superseded: '検討の前提がなくなりました。現在のナレッジで再検討してください。',
+    },
     caseQuestion: '{{name}}: どの定義と適用範囲を使いますか？',
     showObservations: '資料登録の履歴も表示',
     caseList: '確認項目',
@@ -199,6 +210,7 @@ export default {
     suggestions: '関連する候補',
     compare: '内容を比較',
     state: {
+      superseded: '前提変更により終了',
       open: '確認が必要',
       prepared: '反映の準備済み',
       resolved: '判断済み',

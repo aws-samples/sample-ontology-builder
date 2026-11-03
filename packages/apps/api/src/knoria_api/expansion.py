@@ -24,6 +24,8 @@ from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import ExpansionConflict
 from application.knowledge.identifier_manifest import first_snapshot
 from application.knowledge.knowledge_store import load_snapshot
+from application.knowledge.review_applicability import CandidateNotApplicable, candidate_issues
+from application.knowledge.review_lifecycle import superseded_case
 from application.projects.access import Role, require_whole_data
 from application.projects.repository import knowledge_languages
 from core.knowledge.edit import apply_changes
@@ -42,6 +44,15 @@ class ReviewRoute(APIRoute):
         async def handle(request: Request) -> Response:
             try:
                 return await original(request)
+            except CandidateNotApplicable as error:
+                raise HTTPException(
+                    422,
+                    {
+                        "code": "knowledge.candidate_not_applicable",
+                        "message": str(error),
+                        "issues": error.issues,
+                    },
+                ) from error
             except ExpansionConflict as error:
                 raise HTTPException(409, str(error)) from error
             except LookupError as error:
@@ -88,6 +99,20 @@ def current(request: Request, project: str) -> KnowledgeSnapshot:
     return load_snapshot(request.app.state.artifacts, active) if active else first_snapshot(project)
 
 
+def reconcile_reviews(request: Request, project: str) -> None:
+    lifecycle = getattr(request.app.state, "review_lifecycle", None)
+    if lifecycle is not None:
+        lifecycle.ensure_current(project)
+
+
+def case_payload(service: ExpansionRegistry, case: ReviewCase) -> dict[str, Any]:
+    result = case.model_dump()
+    superseded = superseded_case(service, case)
+    if superseded:
+        result["superseded"] = superseded
+    return result
+
+
 @router.get("/cases")
 def cases(
     project_id: str,
@@ -100,6 +125,7 @@ def cases(
     include_observations: bool = False,
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub)
+    reconcile_reviews(request, project_id)
     from concurrent.futures import ThreadPoolExecutor
 
     from application.knowledge.expansion_basis import canonical_snapshot
@@ -142,7 +168,7 @@ def cases(
     return {
         "items": [
             {
-                **item.model_dump(),
+                **case_payload(registry(request), item),
                 "texts": candidate_texts.view(texts.get(item.id), (item.target, "", ()), languages),
             }
             for item in found
@@ -162,9 +188,12 @@ def expanded_candidate(
     candidate: Candidate,
     snapshot: KnowledgeSnapshot | None = None,
     languages: tuple[str, ...] = (),
+    *,
+    case: ReviewCase | None = None,
 ) -> dict[str, Any]:
     result = candidate.model_dump()
-    result["case_revision"] = registry.review(candidate.project_id, candidate.case_id).revision
+    case = case or registry.review(candidate.project_id, candidate.case_id)
+    result["case_revision"] = case.revision
     value = json.loads(registry.artifacts.get_json(candidate.payload_key))
     nested = value.get("term", value.get("relation", value.get("definition")))
     result["value"] = nested if isinstance(nested, dict) else value
@@ -175,6 +204,11 @@ def expanded_candidate(
         held.get(candidate.id), candidate_texts.words_of(value), languages
     )
     result["requires"] = []
+    if snapshot is not None:
+        issues = candidate_issues(registry, candidate, snapshot, value)
+        if superseded_case(registry, case):
+            issues.append({"code": "superseded", "reference": case.id})
+        result["applicability"] = {"applicable": not issues, "issues": issues}
     if snapshot is not None and value.get("kind") == "relation_type.add":
         known = {concept.name for concept in snapshot.concepts}
         for name in dict.fromkeys((value["relation"]["domain"], value["relation"]["range"])):
@@ -207,6 +241,7 @@ def detail(
     revision: int | None = None,
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub)
+    reconcile_reviews(request, project_id)
     service = registry(request)
     case = service.review(project_id, case_id)
     from knoria_api.knowledge_evidence import service as evidence_service
@@ -228,7 +263,7 @@ def detail(
     held = candidate_texts.read(service.records, project_id, [case.id])
     return {
         "case": {
-            **case.model_dump(),
+            **case_payload(service, case),
             "texts": candidate_texts.view(held.get(case.id), (case.target, "", ()), languages),
         },
         "decision": (
@@ -239,7 +274,8 @@ def detail(
             else None
         ),
         "candidates": [
-            expanded_candidate(service, item, snapshot, languages) for item in candidates
+            expanded_candidate(service, item, normalized, languages, case=case)
+            for item in candidates
         ],
         "next": following,
     }

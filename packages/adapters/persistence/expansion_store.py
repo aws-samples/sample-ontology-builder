@@ -61,6 +61,8 @@ class DynamoExpansionReader:
         expected: dict[str, int | None],
         puts: dict[str, dict[str, Any]],
         deletes: set[str] | None = None,
+        *,
+        knowledge_version: int | None = None,
     ) -> None:
         raise PermissionError("Source knowledge reader cannot write")
 
@@ -72,9 +74,25 @@ class DynamoExpansionRepository(DynamoExpansionReader):
         expected: dict[str, int | None],
         puts: dict[str, dict[str, Any]],
         deletes: set[str] | None = None,
+        *,
+        knowledge_version: int | None = None,
     ) -> None:
         validate_transaction(expected, puts, deletes)
         operations = []
+        if knowledge_version is not None:
+            if len(expected) >= 25:
+                raise ValueError("A guarded registry transaction needs room for its version check")
+            operations.append(
+                {
+                    "ConditionCheck": {
+                        "TableName": self._table.name,
+                        "Key": {"PK": f"PROJECT#{project}", "SK": "KNOWLEDGE#active"},
+                        "ConditionExpression": "#version = :version",
+                        "ExpressionAttributeNames": {"#version": "version"},
+                        "ExpressionAttributeValues": {":version": knowledge_version},
+                    }
+                }
+            )
         for key, revision in expected.items():
             condition: dict[str, Any] = (
                 {"ConditionExpression": "attribute_not_exists(PK)"}
