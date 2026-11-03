@@ -81,73 +81,85 @@ test('unavailable candidates remain readable in English and become applicable af
   }
 });
 
-test('superseded reviews remain in English history and cannot be adopted', async () => {
-  const superseded = {
-    reason: 'target_removed',
-    knowledge_version: 9,
-    previous_version: 8,
-    references: ['metric-retired'],
-  };
-  const item = {
-    id: 'root',
-    target: 'Old metric',
-    question: 'Old metric',
-    revision: 2,
-    state: 'resolved',
-    candidates: 1,
-    superseded,
-  };
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (raw: string) => {
-      const path = new URL(raw, 'http://localhost').pathname;
-      if (path.endsWith('/cases')) return Response.json({ items: [item], next: null });
-      if (path.endsWith('/cases/root'))
-        return Response.json({
-          case: item,
-          next: null,
-          candidates: [
-            {
-              id: 'candidate',
-              label: 'Old metric',
-              status: 'open',
-              semantic_revision: 1,
-              support_revision: 1,
-              supports: 1,
-              contradictions: 0,
-              value: { description: 'Preserved original definition' },
-              applicability: {
-                applicable: false,
-                issues: [{ code: 'superseded', reference: 'root' }],
+test.each([
+  ['en', 'target_removed', /Closed because its target or premise disappeared in knowledge v9/],
+  [
+    'en',
+    'analysis_replaced',
+    /analysis published in knowledge v9 no longer proposes a different calculation/,
+  ],
+  ['ko', 'analysis_replaced', /지식 v9의 분석에서 이 지표에 다른 계산을 제안하지 않아/],
+  ['ja', 'analysis_replaced', /ナレッジ v9 の分析でこの指標に異なる計算が提案されなくなったため/],
+] as const)(
+  'superseded reviews show their %s reason %s and cannot be adopted',
+  async (language, reason, note) => {
+    const superseded = {
+      reason,
+      knowledge_version: 9,
+      previous_version: 8,
+      references: ['metric-retired'],
+    };
+    const item = {
+      id: 'root',
+      target: 'Old metric',
+      question: 'Old metric',
+      revision: 2,
+      state: 'resolved',
+      candidates: 1,
+      superseded,
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (raw: string) => {
+        const path = new URL(raw, 'http://localhost').pathname;
+        if (path.endsWith('/cases')) return Response.json({ items: [item], next: null });
+        if (path.endsWith('/cases/root'))
+          return Response.json({
+            case: item,
+            next: null,
+            candidates: [
+              {
+                id: 'candidate',
+                label: 'Old metric',
+                status: 'open',
+                semantic_revision: 1,
+                support_revision: 1,
+                supports: 1,
+                contradictions: 0,
+                value: { description: 'Preserved original definition' },
+                applicability: {
+                  applicable: false,
+                  issues: [{ code: 'superseded', reference: 'root' }],
+                },
               },
-            },
-          ],
-        });
-      return Response.json({ items: [], next: null });
-    }),
-  );
-  try {
-    await i18n.changeLanguage('en');
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <KnowledgeReviewInbox projectId="p" canEdit />
-      </QueryClientProvider>,
+            ],
+          });
+        return Response.json({ items: [], next: null });
+      }),
     );
-    expect(await screen.findByText('Superseded')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /Old metric/ }));
-    expect(
-      await screen.findByText(/Closed because its target or premise disappeared in knowledge v9/),
-    ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('radio', { name: 'Preserved original definition' }));
-    await userEvent.type(
-      screen.getByLabelText(i18n.t('review:registry.reason')),
-      'The old proposal remains visible',
-    );
-    expect(screen.getByRole('button', { name: i18n.t('review:registry.adopt') })).toBeDisabled();
-  } finally {
-    await act(() => i18n.changeLanguage('ko'));
-  }
-});
+    try {
+      await i18n.changeLanguage(language);
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <KnowledgeReviewInbox projectId="p" canEdit />
+        </QueryClientProvider>,
+      );
+      expect(
+        await screen.findByText(i18n.t('review:registry.state.superseded')),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: /Old metric/ }));
+      expect(await screen.findByText(note)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('radio', { name: 'Preserved original definition' }));
+      await userEvent.type(
+        screen.getByLabelText(i18n.t('review:registry.reason')),
+        'The old proposal remains visible',
+      );
+      expect(screen.getByRole('button', { name: i18n.t('review:registry.adopt') })).toBeDisabled();
+    } finally {
+      await act(() => i18n.changeLanguage('ko'));
+    }
+  },
+);
 
 test('candidate suggestion explanations follow the language while source words and judgments stay intact', async () => {
   const item = {

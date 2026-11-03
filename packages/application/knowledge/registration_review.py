@@ -5,7 +5,9 @@ from typing import Any
 from application.knowledge.expansion_basis import metric_decision_needed
 from application.knowledge.expansion_models import Candidate, ReviewCase
 from application.knowledge.expansion_registry import ExpansionRegistry
-from core.knowledge.edit import MetricAdd, computation
+from core.knowledge.computation import definition_key
+from core.knowledge.edit import MetricAdd
+from core.knowledge.model import MetricComputation
 from core.knowledge.proposal_identity import fingerprint
 
 
@@ -44,17 +46,29 @@ def candidate_view(registry, project, candidate: Candidate, snapshot) -> Candida
         if decision is None or decision.data["action"] != "defer":
             break
         decision_id = decision.data.get("replaces", "")
-    if metric_decision_needed(change, snapshot):
+    current = next(
+        (m for m in snapshot.metrics if (m.table, m.name) == (change.table, change.name)), None
+    )
+    if current is None:
         return candidate
-    current = next(m for m in snapshot.metrics if (m.table, m.name) == (change.table, change.name))
-    from core.knowledge.model import MetricComputation
-
-    proposed = MetricComputation.model_validate(
-        change.definition.model_dump(include=set(MetricComputation.model_fields))
+    if all(
+        getattr(change.definition, field) == getattr(current, field)
+        for field in MetricComputation.model_fields
+    ):
+        return candidate.model_copy(update={"status": "adopted"})
+    if metric_decision_needed(change, snapshot, current):
+        return candidate
+    proposed = current.model_copy(
+        update={
+            field: getattr(change.definition, field) for field in MetricComputation.model_fields
+        }
     )
-    return candidate.model_copy(
-        update={"status": "adopted" if proposed == computation(current) else "rejected"}
-    )
+    metrics = {m.id: m for m in snapshot.metrics}
+    tables = {t.id: t for t in snapshot.tables}
+    adopted = definition_key(
+        proposed, table=current.table, metrics=metrics, tables=tables
+    ) == definition_key(current, table=current.table, metrics=metrics, tables=tables)
+    return candidate.model_copy(update={"status": "adopted" if adopted else "rejected"})
 
 
 def case_view(registry, project, case: ReviewCase, snapshot) -> ReviewCase:

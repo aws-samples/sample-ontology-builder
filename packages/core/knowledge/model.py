@@ -565,6 +565,23 @@ class MetricComputation(Persisted):
     divide_by: str | None = None
 
 
+class MetricAnalysisObservation(Persisted):
+    """A successful analysis's reading of a published metric, held in its version.
+
+    Keys describe the computation under that version's table and denominator evidence,
+    rather than metric names. Empty proposal_key is a receipt: the analysis did not
+    find an acceptable different definition. A differing definition waits for two
+    distinct consecutive observations; another source's or an unread table's analysis
+    does not advance them. Versions never activated supply no evidence to the next
+    merge, which reads the active version alone.
+    """
+
+    run_id: str
+    basis_key: str
+    proposal_key: str = ""
+    confirmations: list[str] = []
+
+
 class RelationType(Persisted):
     """A kind of relation documents state between instances (담당한다, 출시했다).
 
@@ -612,6 +629,11 @@ class MetricKnowledge(Persisted):
     proposed: MetricKnowledge | None = None
     # The analysis run that proposed it, so a person can tell when and why it appeared.
     proposed_by: str | None = None
+    # Additive analysis evidence, not a query rule. Older stored readers keep it, and
+    # snapshots written before it start with no repeated observation.
+    analysis_observation: MetricAnalysisObservation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # Definitions a person declined: no later analysis proposes them again.
     declined: list[MetricComputation] = []
     # Its words in the knowledge's other languages (TextForm), by language.

@@ -11,6 +11,7 @@ from core.knowledge.edit import MetricUpdate, ProposalReject, apply_changes
 from core.knowledge.model import MetricKnowledge
 from core.tests.test_exclusion_scope_row import ANALYSED
 from packages.apps.api.tests.test_automatic_knowledge import _scoped
+from packages.apps.api.tests.test_registration_case_views import confirmed_proposal
 
 
 def world(app, client, as_user, legacy=False):
@@ -33,12 +34,12 @@ def world(app, client, as_user, legacy=False):
     ]
     if not legacy:
         known = _scoped(app, known)
-    known.metrics[0].proposed = known.metrics[0].model_copy(update={"aggregation": "avg"})
+    known = confirmed_proposal(known, "initial")
     publish_version(
         app.state.artifacts,
         app.state.knowledge,
         known,
-        origin="test",
+        origin="initial",
         applied="approved",
         replaces=None,
     )
@@ -109,7 +110,7 @@ def test_snapshot_rejection_blocks_write_even_after_deferral(
         assert response.status_code == 200
     reject(app, known)
     response, _ = decide(client, root, case, headers, "adopt", "old-tab-adopt")
-    assert response.status_code == 409
+    assert response.status_code == 409, response.text
     shown = client.get(root + f"/review/cases/{case}", headers=headers).json()
     assert shown["case"]["state"] == "resolved"
     assert shown["candidates"][0]["status"] == "rejected"

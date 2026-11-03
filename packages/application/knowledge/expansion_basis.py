@@ -3,6 +3,7 @@
 from application.documents.proposal_review import review_key
 from application.knowledge.evidence import declares
 from application.knowledge.identifier_store import IdentifierRepository
+from core.knowledge.computation import definition_key
 from core.knowledge.edit import (
     Change,
     ConceptAdd,
@@ -13,7 +14,7 @@ from core.knowledge.edit import (
     TermAdd,
 )
 from core.knowledge.identifier_references import remap_references
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from core.knowledge.model import KnowledgeSnapshot, MetricComputation, MetricKnowledge
 from core.knowledge.proposal_identity import definition, fingerprint
 
 
@@ -22,9 +23,6 @@ def metric_decision_needed(
 ) -> bool:
     """Labels and already settled computations do not create another calculation choice.
     `existing`: the metric of the snapshot the change names, when the caller has it."""
-    from core.knowledge.edit import computation
-    from core.knowledge.model import MetricComputation
-
     if not isinstance(change, MetricAdd):
         return False
     if existing is None:
@@ -34,10 +32,33 @@ def metric_decision_needed(
         )
     if existing is None:
         return True  # An unmatched identifier is not proof that a decision is unnecessary.
-    proposed = MetricComputation.model_validate(
-        change.definition.model_dump(include=set(MetricComputation.model_fields))
+    if all(
+        getattr(change.definition, field) == getattr(existing, field)
+        for field in MetricComputation.model_fields
+    ):
+        return False  # Most analysis receipts already match; avoid rebuilding their indexes.
+    proposed = existing.model_copy(
+        update={
+            field: getattr(change.definition, field) for field in MetricComputation.model_fields
+        }
     )
-    return proposed != computation(existing) and proposed not in existing.declined
+    metrics = {m.id: m for m in snapshot.metrics}
+    tables = {t.id: t for t in snapshot.tables}
+    proposed_key = definition_key(proposed, table=existing.table, metrics=metrics, tables=tables)
+    return proposed_key != definition_key(
+        existing, table=existing.table, metrics=metrics, tables=tables
+    ) and all(
+        proposed_key
+        != definition_key(
+            existing.model_copy(
+                update={field: getattr(declined, field) for field in MetricComputation.model_fields}
+            ),
+            table=existing.table,
+            metrics=metrics,
+            tables=tables,
+        )
+        for declined in existing.declined
+    )
 
 
 def matches_current(change: Change, snapshot: KnowledgeSnapshot) -> bool:

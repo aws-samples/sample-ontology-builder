@@ -87,9 +87,13 @@ def test_a_reanalysis_keeps_what_it_measured_of_a_published_metric_it_found_unch
     fresh = again([TOTAL])
     [kept] = replace_source(published, fresh, "s").metrics
     assert (kept.time_semantics, kept.proposed) == ("cumulative", None)
-    # Another definition is a proposal: the published one keeps what was known of it.
+    # Another definition must repeat before it is proposed; its measurement never
+    # overwrites what was known of the published computation.
     other = TOTAL.model_copy(update={"target_column": "id", "time_semantics": "state"})
-    [proposed] = replace_source(published, again([other]), "s").metrics
+    first = replace_source(published, again([other]), "s")
+    assert first.metrics[0].time_semantics is None and first.metrics[0].proposed is None
+    repeated = again([other]).model_copy(update={"analysis_runs": ["run-3"]})
+    [proposed] = replace_source(first, repeated, "s").metrics
     assert (proposed.time_semantics, proposed.proposed.time_semantics) == (None, "state")
 
 

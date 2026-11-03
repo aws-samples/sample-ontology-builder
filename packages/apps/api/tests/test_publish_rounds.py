@@ -506,6 +506,76 @@ def test_a_republish_changing_nothing_registers_the_version_stored_not_the_next_
     assert expansion.calls == [1, 1]
 
 
+@pytest.mark.parametrize("held", [False, True])
+def test_after_publish_skips_registry_work_for_held_or_replaced_versions(
+    app, client, as_user, monkeypatch, held
+):
+    from application.analysis.publish_measures import PublishMeasures, publish_measures_key
+    from application.knowledge.knowledge_store import load_snapshot, publish_version
+
+    pipeline = app.state.analysis_starter._pipeline
+    project = connected(client, as_user, "registration-basis")
+    run = only_run(app, project)
+    active = app.state.knowledge.active(project)
+    snapshot = load_snapshot(app.state.artifacts, active).model_copy(deep=True)
+    snapshot.version = 2
+    snapshot.tables[0].description += " A later analysis."
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        snapshot,
+        origin="later",
+        applied="approved",
+        replaces=1,
+        candidate=held,
+    )
+    expansion = Expansion()
+    monkeypatch.setattr(pipeline, "expansion", expansion)
+    measures = PublishMeasures(
+        app.state.artifacts, publish_measures_key(run), resumed=False, round_=0
+    )
+    measures.published = {
+        "version": 2 if held else 1,
+        "candidate": held,
+        "changed": True,
+        "result": {"version": 2 if held else 1},
+        "done": ["supersede", "translations"],
+        "deferred": [],
+    }
+    result = pipeline._after_publish(run, measures, lambda: math.inf)
+    assert result["version"] == (2 if held else 1)
+    assert measures.published["done"] == ["supersede", "translations", "expansion"]
+    assert expansion.calls == []
+
+
+def test_confirmation_history_requires_activation_and_keeps_legacy_ancestry(app, client, as_user):
+    from application.analysis.analysis import published_run_ids
+
+    project = connected(client, as_user, "confirmation-history")
+    knowledge = app.state.knowledge
+    first = knowledge.active(project)
+    unactivated = first.model_copy(
+        update={"version": 2, "origin": "unactivated", "base_version": 1}
+    )
+    held = first.model_copy(
+        update={"version": 3, "origin": "held", "base_version": 1, "status": "candidate"}
+    )
+    latest = first.model_copy(update={"version": 4, "origin": "latest", "base_version": 1})
+    for version in (unactivated, held, latest):
+        knowledge.claim(version)
+    knowledge.activate(latest, 1)
+    assert published_run_ids(knowledge, project, knowledge.list(project), latest) == {
+        first.origin,
+        "latest",
+    }
+    # Existing versions from before activation receipts remain proven by the base chain.
+    knowledge._activated[project].clear()
+    assert published_run_ids(knowledge, project, knowledge.list(project), latest) == {
+        first.origin,
+        "latest",
+    }
+
+
 def test_a_round_near_the_function_s_memory_does_not_begin_the_version_s_write(
     app, client, as_user, monkeypatch, caplog
 ):

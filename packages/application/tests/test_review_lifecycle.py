@@ -343,3 +343,496 @@ def test_concurrent_context_update_invalidates_the_supersession_transaction(worl
         world.lifecycle.ensure_current("p")
     assert world.registry.review("p", candidate.case_id).state == "open"
     assert world.registry.records.page("p", "REVIEW_SUPERSESSION_HISTORY#")[0] == []
+
+
+def analysed(version, *, proposal=False, receipt=True, runs=None):
+    from core.knowledge.model import MetricAnalysisObservation
+
+    run = f"analysis-{version}"
+    value = metric()
+    if proposal:
+        value = value.model_copy(
+            update={
+                "proposed": value.model_copy(update={"aggregation": "count"}),
+                "proposed_by": run,
+            }
+        )
+    if receipt:
+        value = value.model_copy(
+            update={
+                "analysis_observation": MetricAnalysisObservation(
+                    run_id=run, basis_key="basis", proposal_key="changed" if proposal else ""
+                )
+            }
+        )
+    return snapshot(version, [value]).model_copy(
+        update={"analysis_runs": runs or [f"analysis-{n}" for n in range(1, version + 1)]}
+    )
+
+
+def analysis_candidate(world, version=1, *, source_kind="analysis", source_id="source"):
+    return world.registry.observe(
+        "p",
+        MetricAdd(
+            table="db.things",
+            name="count_a",
+            definition=MetricDefinition(label="count_a", aggregation="count"),
+        ),
+        source_kind=source_kind,
+        source_id=source_id,
+        content_version=str(version),
+        locator="metric:db.things.count_a",
+        extractor="structured-analysis",
+        run_id=f"analysis-{version}",
+        knowledge_version=version,
+    )
+
+
+def test_analysis_receipt_supersedes_case_and_retains_immutable_candidates(world):
+    before = analysed(1, proposal=True)
+    activate(world, before, origin="analysis-1")
+    candidate = analysis_candidate(world)
+    contents = world.registry.candidate("p", candidate.id).model_dump()
+    supports = world.registry.supports("p", candidate.id)[0]
+    after = analysed(2)
+    activate(world, after, 1, origin="analysis-2")
+
+    report = world.lifecycle.ensure_current("p")
+    case = world.registry.review("p", candidate.case_id)
+    receipt = superseded_case(world.registry, case)
+    assert report["cases"] == 1
+    assert receipt["reason"] == "analysis_replaced"
+    assert receipt["analysis_run"] == "analysis-2"
+    assert receipt["evidence"] == "metric.analysis_observation"
+    assert world.registry.candidate("p", candidate.id).model_dump() == contents
+    assert world.registry.supports("p", candidate.id)[0] == supports
+    assert world.lifecycle.ensure_current("p") == report
+    with pytest.raises(CandidateNotApplicable) as refused:
+        prepare(world, candidate, after)
+    assert refused.value.issues == [{"code": "superseded", "reference": candidate.case_id}]
+
+
+@pytest.mark.parametrize("kind", ["person", "document", "conversation", "asset"])
+def test_an_analysis_receipt_preserves_cases_with_other_supports(world, kind):
+    activate(world, analysed(1, proposal=True), origin="analysis-1")
+    candidate = analysis_candidate(world)
+    shared = analysis_candidate(world, source_kind=kind, source_id="someone")
+    assert shared.id == candidate.id
+    activate(world, analysed(2), 1, origin="analysis-2")
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    assert world.registry.review("p", candidate.case_id).state == "open"
+
+
+def test_an_analysis_receipt_preserves_an_explicit_prepared_decision(world):
+    before = analysed(1, proposal=True)
+    activate(world, before, origin="analysis-1")
+    candidate = analysis_candidate(world)
+    prepare(world, candidate, before)
+    activate(world, analysed(2), 1, origin="analysis-2")
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    assert world.registry.review("p", candidate.case_id).state == "prepared"
+
+
+def test_confirmed_proposal_and_unread_table_keep_their_review(world):
+    before = analysed(1, proposal=True)
+    activate(world, before, origin="analysis-1")
+    candidate = analysis_candidate(world)
+    # Another source published; this table's failed/held reading remains unchanged.
+    after = snapshot(2, before.metrics).model_copy(
+        update={"analysis_runs": ["analysis-1", "other-source"]}
+    )
+    activate(world, after, 1, origin="other-source")
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    assert world.registry.review("p", candidate.case_id).state == "open"
+
+
+def test_newer_analysis_reopens_same_candidate_after_automatic_supersession(world):
+    activate(world, analysed(1, proposal=True), origin="analysis-1")
+    candidate = analysis_candidate(world)
+    activate(world, analysed(2), 1, origin="analysis-2")
+    world.lifecycle.ensure_current("p")
+    closed = world.registry.review("p", candidate.case_id)
+    # Replaying its old registration does not revive the obsolete alternative.
+    assert analysis_candidate(world).id == candidate.id
+    assert world.registry.review("p", candidate.case_id).state == "resolved"
+
+    activate(world, analysed(3, proposal=True), 2, origin="analysis-3")
+    revived = analysis_candidate(world, 3)
+    case = world.registry.review("p", candidate.case_id)
+    assert revived.id == candidate.id
+    assert revived.semantic_revision == candidate.semantic_revision + 1
+    assert (case.state, case.revision) == ("open", closed.revision + 1)
+    assert superseded_case(world.registry, case) is None
+    assert len(world.registry.records.page("p", "REVIEW_SUPERSESSION_HISTORY#")[0]) == 1
+
+
+def test_support_added_while_reconciling_prevents_automatic_supersession(world, monkeypatch):
+    activate(world, analysed(1, proposal=True), origin="analysis-1")
+    candidate = analysis_candidate(world)
+    activate(world, analysed(2), 1, origin="analysis-2")
+    original = world.registry.records.transact
+    added = False
+
+    def concurrent(project, expected, puts, deletes=None, **kwargs):
+        nonlocal added
+        if not added and any(key.startswith("REVIEW_SUPERSESSION#") for key in puts):
+            added = True
+            analysis_candidate(world, source_kind="person", source_id="alice")
+        return original(project, expected, puts, deletes, **kwargs)
+
+    monkeypatch.setattr(world.registry.records, "transact", concurrent)
+    with pytest.raises(ExpansionConflict):
+        world.lifecycle.ensure_current("p")
+    assert world.registry.review("p", candidate.case_id).state == "open"
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+
+
+def legacy_receipt(world, version):
+    world.registry.observe_raw(
+        "p",
+        source_kind="analysis",
+        source_id="source",
+        content_version=str(version),
+        locator="metric:db.things.count_a",
+        extractor="structured-analysis:registration-v1",
+        run_id=f"analysis-{version}",
+        knowledge_version=version,
+        scope={"table": "db.things"},
+        kind="metric",
+        target="count_a",
+        references=[],
+        payload={
+            "classification": {"disposition": "observation"},
+            "change": MetricAdd(
+                table="db.things",
+                name="count_a",
+                definition=MetricDefinition(
+                    label="count_a", aggregation="count_distinct", target_column="id"
+                ),
+            ).model_dump(mode="json"),
+        },
+    )
+
+
+def test_legacy_published_receipt_reconciles_previously_completed_version(world):
+    activate(world, analysed(1, proposal=True, receipt=False), origin="analysis-1")
+    candidate = analysis_candidate(world)
+    activate(world, analysed(2, receipt=False), 1, origin="analysis-2")
+    legacy_receipt(world, 2)
+    # A previous release finished target-removal reconciliation for this same version.
+    key = JOBS + f"{2:012d}"
+    world.registry.records.transact(
+        "p", {key: None}, {key: {"state": "complete", "cases": 0, "changes": 0}}
+    )
+    assert world.lifecycle.ensure_current("p")["cases"] == 1
+    receipt = superseded_case(world.registry, world.registry.review("p", candidate.case_id))
+    assert receipt["analysis_version"] == 2
+    assert receipt["evidence"].startswith("OBSERVATION#")
+
+
+def test_missing_legacy_receipt_does_not_infer_analysis_success(world):
+    activate(world, analysed(1, proposal=True, receipt=False), origin="analysis-1")
+    candidate = analysis_candidate(world)
+    activate(world, analysed(2, receipt=False), 1, origin="analysis-2")
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    assert world.registry.review("p", candidate.case_id).state == "open"
+
+
+def test_never_activated_analysis_cannot_supply_legacy_retirement_evidence(world):
+    activate(world, analysed(1, proposal=True, receipt=False), origin="analysis-1")
+    candidate = analysis_candidate(world)
+    value = analysed(2, receipt=False)
+    key = "snapshots/2"
+    world.artifacts.put_json(key, value.model_dump_json())
+    unactivated = world.knowledge.get("p", 1).model_copy(
+        update={"version": 2, "origin": "analysis-2", "snapshot_key": key, "base_version": 1}
+    )
+    world.knowledge.claim(unactivated)
+    legacy_receipt(world, 2)
+    activate(world, analysed(3, receipt=False), 1, origin="analysis-3")
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    assert world.registry.review("p", candidate.case_id).state == "open"
+
+
+def test_receipt_older_than_a_candidate_does_not_retire_that_candidate(world):
+    activate(world, analysed(1), origin="analysis-1")
+    candidate = analysis_candidate(world, 2)
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    assert world.registry.review("p", candidate.case_id).state == "open"
+
+
+def test_a_filtered_declined_definition_does_not_hide_a_live_different_proposal(world):
+    from core.analysis.interpret import Filter
+    from core.knowledge.edit import computation
+
+    before = analysed(1, proposal=True)
+    declined = computation(
+        metric().model_copy(update={"filters": [Filter(column="id", op="!=", value="0")]})
+    )
+    before = before.model_copy(
+        update={"metrics": [before.metrics[0].model_copy(update={"declined": [declined]})]}
+    )
+    activate(world, before, origin="analysis-1")
+    candidate = analysis_candidate(world)
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    assert world.registry.review("p", candidate.case_id).state == "open"
+
+
+def test_many_automatic_alternatives_share_one_guarded_supersession(world):
+    activate(world, analysed(1, proposal=True), origin="analysis-1")
+    candidates = [
+        world.registry.observe(
+            "p",
+            MetricAdd(
+                table="db.things",
+                name="count_a",
+                definition=MetricDefinition(
+                    label="count_a", aggregation="count", target_column=f"alternative_{n}"
+                ),
+            ),
+            source_kind="analysis",
+            source_id="source",
+            content_version="1",
+            locator=f"alternative:{n}",
+            extractor="test",
+            run_id="analysis-1",
+            knowledge_version=1,
+        )
+        for n in range(30)
+    ]
+    activate(world, analysed(2), 1, origin="analysis-2")
+    assert world.lifecycle.ensure_current("p")["cases"] == 1
+    case = world.registry.review("p", candidates[0].case_id)
+    assert case.candidates == 30 and case.state == "resolved"
+    assert all(world.registry.candidate("p", c.id) == c for c in candidates)
+
+
+def test_stale_analysis_observation_cannot_refresh_basis_or_register(world):
+    activate(world, analysed(1, proposal=True), origin="analysis-1")
+    candidate = analysis_candidate(world)
+    activate(world, analysed(2), 1, origin="analysis-2")
+    world.lifecycle.ensure_current("p")
+    before = world.registry.candidate("p", candidate.id)
+    with pytest.raises(ExpansionConflict):
+        world.registry.refresh_basis("p", candidate.id, "changed", expected_knowledge_version=1)
+    assert world.registry.candidate("p", candidate.id) == before
+    with pytest.raises(ExpansionConflict):
+        world.registry.observe(
+            "p",
+            MetricAdd(
+                table="db.things",
+                name="count_a",
+                definition=MetricDefinition(label="count_a", aggregation="count"),
+            ),
+            source_kind="analysis",
+            source_id="source",
+            content_version="1",
+            locator="metric:db.things.count_a",
+            extractor="structured-analysis",
+            run_id="analysis-1",
+            knowledge_version=1,
+            expected_knowledge_version=1,
+        )
+    assert world.registry.candidate("p", candidate.id) == before
+
+
+def test_stale_receipt_retry_checks_active_version_even_when_already_observed(world):
+    activate(world, analysed(1), origin="analysis-1")
+    options = {
+        "source_kind": "analysis",
+        "source_id": "source",
+        "content_version": "1",
+        "locator": "receipt",
+        "extractor": "test",
+        "run_id": "analysis-1",
+        "knowledge_version": 1,
+        "kind": "metric",
+        "target": "count_a",
+        "references": [],
+        "payload": {},
+        "expected_knowledge_version": 1,
+    }
+    first = world.registry.observe_raw("p", **options)
+    activate(world, analysed(2), 1, origin="analysis-2")
+    with pytest.raises(ExpansionConflict):
+        world.registry.observe_raw("p", **options)
+    observations, _ = world.registry.records.page("p", "OBSERVATION#")
+    assert len(observations) == 1 and observations[0].data["observation"]["id"] == first.id
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+def test_person_settling_legacy_proposal_is_not_attributed_to_an_analysis(world, accepted):
+    from core.knowledge.edit import computation
+
+    before = analysed(1, proposal=True, receipt=False)
+    activate(world, before, origin="analysis-1")
+    candidate = analysis_candidate(world)
+    proposed = before.metrics[0].proposed
+    settled = (
+        proposed
+        if accepted
+        else before.metrics[0].model_copy(
+            update={
+                "proposed": None,
+                "proposed_by": None,
+                "declined": [computation(proposed)],
+            }
+        )
+    )
+    after = snapshot(2, [settled]).model_copy(update={"analysis_runs": ["analysis-1"]})
+    activate(world, after, 1, origin="change:user-decision")
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    assert superseded_case(world.registry, world.registry.review("p", candidate.case_id)) is None
+
+
+def many_review_cases(world, count=3):
+    before = analysed(1, proposal=True)
+    after = analysed(2)
+    before_metrics, after_metrics = [], []
+    for index in range(count):
+        identity = {"id": f"db.things.count_{index}", "name": f"count_{index}"}
+        before_metrics.append(before.metrics[0].model_copy(update=identity))
+        after_metrics.append(after.metrics[0].model_copy(update=identity))
+    before = before.model_copy(update={"metrics": before_metrics})
+    after = after.model_copy(update={"metrics": after_metrics})
+    activate(world, before, origin="analysis-1")
+    candidates = [
+        world.registry.observe(
+            "p",
+            MetricAdd(
+                table=value.table,
+                name=value.name,
+                definition=MetricDefinition(label=value.name, aggregation="count"),
+            ),
+            source_kind="analysis",
+            source_id="source",
+            content_version="1",
+            locator=value.id,
+            extractor="test",
+            run_id="analysis-1",
+            knowledge_version=1,
+        )
+        for value in before_metrics
+    ]
+    activate(world, after, 1, origin="analysis-2")
+    return before, after, sorted(candidates, key=lambda candidate: candidate.case_id)
+
+
+def test_bounded_reads_resume_and_count_targeted_case_cleanup_once(world, monkeypatch):
+    import application.knowledge.review_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "READ_CASE_LIMIT", 1)
+    _, after, candidates = many_review_cases(world)
+    first = world.lifecycle.ensure_current("p")
+    assert (first["state"], first["cases"]) == ("pending", 1)
+    # A stale tab may try a case the list cursor has not reached. The write itself
+    # checks that case and cannot adopt an obsolete automatic definition.
+    assert world.registry.review("p", candidates[-1].case_id).state == "open"
+    with pytest.raises(CandidateNotApplicable):
+        prepare(world, candidates[-1], after)
+    assert world.registry.records.page("p", "DECISION#")[0] == []
+    second = world.lifecycle.ensure_current("p")
+    assert (second["state"], second["cases"]) == ("pending", 2)
+    final = world.lifecycle.ensure_current("p")
+    assert (final["state"], final["cases"]) == ("complete", 3)
+    assert len(world.registry.records.page("p", "REVIEW_SUPERSESSION_HISTORY#")[0]) == 3
+    assert world.lifecycle.ensure_current("p") == final
+
+
+def test_publication_finishes_reconciliation_without_the_read_limit(world, monkeypatch):
+    import application.knowledge.review_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "READ_CASE_LIMIT", 1)
+    before, after, _ = many_review_cases(world)
+    report = world.lifecycle(before, after)
+    assert (report["state"], report["cases"]) == ("complete", 3)
+
+
+def test_interrupted_case_write_resumes_before_the_cursor_without_duplicate_history(
+    world, monkeypatch
+):
+    import application.knowledge.review_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "READ_CASE_LIMIT", 1)
+    many_review_cases(world)
+    original = world.lifecycle._supersede_case
+
+    def interrupted(*args, **kwargs):
+        original(*args, **kwargs)
+        raise RuntimeError("interrupted after case")
+
+    monkeypatch.setattr(world.lifecycle, "_supersede_case", interrupted)
+    with pytest.raises(RuntimeError, match="interrupted after case"):
+        world.lifecycle.ensure_current("p")
+    monkeypatch.setattr(world.lifecycle, "_supersede_case", original)
+    reports = [world.lifecycle.ensure_current("p") for _ in range(3)]
+    assert [report["cases"] for report in reports] == [1, 2, 3]
+    assert reports[-1]["state"] == "complete"
+    assert len(world.registry.records.page("p", "REVIEW_SUPERSESSION_HISTORY#")[0]) == 3
+
+
+@pytest.mark.parametrize(
+    ("later_origin", "superseded"),
+    [("translate:analysis-2", True), ("change:manual", False), ("analysis-3", False)],
+)
+def test_legacy_equal_candidate_requires_unchanged_computation_since_its_analysis(
+    world, later_origin, superseded
+):
+    activate(world, analysed(1, proposal=True, receipt=False), origin="analysis-1")
+    earlier = analysis_candidate(world)
+    after = analysed(2, receipt=False)
+    activate(world, after, 1, origin="analysis-2")
+    world.registry.observe(
+        "p",
+        MetricAdd(
+            table="db.things",
+            name="count_a",
+            definition=MetricDefinition(
+                label="Different words", aggregation="count_distinct", target_column="id"
+            ),
+        ),
+        source_kind="analysis",
+        source_id="source",
+        content_version="2",
+        locator="metric:db.things.count_a",
+        extractor="structured-analysis",
+        run_id="analysis-2",
+        knowledge_version=2,
+    )
+    translated = snapshot(3, after.metrics).model_copy(
+        update={"analysis_runs": after.analysis_runs}
+    )
+    activate(world, translated, 2, origin=later_origin)
+    assert world.lifecycle.ensure_current("p")["cases"] == int(superseded)
+    case = world.registry.review("p", earlier.case_id)
+    assert case.state == ("resolved" if superseded else "open")
+
+
+def test_missing_ancestry_cannot_prove_a_legacy_observation_was_published(world):
+    activate(world, analysed(1, proposal=True, receipt=False), origin="analysis-1")
+    candidate = analysis_candidate(world)
+    activate(world, analysed(2, receipt=False), 1, origin="analysis-2")
+    legacy_receipt(world, 2)
+    translated = analysed(3, receipt=False).model_copy(update={"analysis_runs": ["analysis-2"]})
+    activate(world, translated, 2, origin="translate:analysis-2")
+    # The historical version metadata is unavailable: no proof through this gap.
+    world.knowledge._versions.pop(("p", 2))
+    with pytest.raises(LookupError, match="Review basis version 2 is unavailable"):
+        world.lifecycle.ensure_current("p")
+    assert world.registry.review("p", candidate.case_id).state == "open"
+
+
+def test_an_old_attempt_cannot_overwrite_a_newer_reconciliation_cursor(world, monkeypatch):
+    import application.knowledge.review_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "READ_CASE_LIMIT", 1)
+    many_review_cases(world)
+    first = world.lifecycle.ensure_current("p")
+    second = world.lifecycle.ensure_current("p")
+    assert first["case_cursor"] != second["case_cursor"]
+    key = JOBS + f"{2:012d}"
+    with pytest.raises(ExpansionConflict, match="Another worker"):
+        world.lifecycle._report("p", key, first)
+    assert world.registry.records.get("p", key).data == second
+    final = world.lifecycle.ensure_current("p")
+    assert (final["state"], final["cases"]) == ("complete", 3)

@@ -331,3 +331,24 @@ def test_a_metric_folded_away_by_another_named_later_folds_into_that_one():
     assert set(out) == {"c", "rate"}
     assert out["c"].synonyms == ["확정 수", "완료 수"]
     assert out["rate"].divide_by == "d.devices.c"
+
+
+def test_an_unconfirmed_analysis_definition_keeps_its_published_target():
+    from core.knowledge.model import MetricAnalysisObservation
+    from core.knowledge.namesakes import fold_published
+
+    first = known("first", "확정 수", FINISHED)
+    waiting = known("waiting", "완료 수", FINISHED).model_copy(
+        update={
+            "analysis_observation": MetricAnalysisObservation(
+                run_id="r1",
+                basis_key="current",
+                proposal_key="different",
+                confirmations=["r1"],
+            )
+        }
+    )
+    done = fold_published(_published(first, waiting), ["d.devices"])
+    assert waiting.id in {m.id for m in done.metrics}
+    kept = next(m for m in done.metrics if m.id == waiting.id)
+    assert kept.analysis_observation == waiting.analysis_observation

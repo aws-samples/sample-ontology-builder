@@ -45,6 +45,7 @@ from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import (
     InMemoryKnowledgeRepository,
     KnowledgeRepository,
+    KnowledgeVersion,
     VersionConflict,
     discard_version,
     load_snapshot,
@@ -252,6 +253,35 @@ def renamed_tables(fresh: KnowledgeSnapshot, named: KnowledgeSnapshot) -> dict[s
         for t in fresh.tables
         if (t.database, t.name) in ids and ids[(t.database, t.name)] != t.id
     }
+
+
+def published_run_ids(
+    knowledge: KnowledgeRepository,
+    project: str,
+    versions: Iterable[KnowledgeVersion],
+    active: KnowledgeVersion | None,
+) -> frozenset[str]:
+    """A retry cannot become new evidence after the snapshot's short run list rolls over."""
+    known = {version.version: version for version in versions}
+    proven = knowledge.activated_versions(project)
+    # Older versions predate activation receipts. The active base chain also proves
+    # publication; a claimed or held candidate outside that chain proves nothing.
+    current = active
+    walked = set()
+    while current is not None and current.version not in walked:
+        walked.add(current.version)
+        proven.add(current.version)
+        known[current.version] = current
+        current = (
+            known.get(current.base_version) or knowledge.get(project, current.base_version)
+            if current.base_version is not None
+            else None
+        )
+    return frozenset(
+        version.origin
+        for number, version in known.items()
+        if number in proven and version.status == "published"
+    )
 
 
 def refuse_outside_failures(profiles: dict[str, TableProfile]) -> None:
@@ -873,10 +903,27 @@ class Pipeline:
                 effective,
                 run.source_id,
                 held=held,
+                observed_tables=frozenset(
+                    table.id
+                    for table in effective.tables
+                    if profiles[f"{table.database}.{table.name}"].status == "profiled"
+                    and interpretations[f"{table.database}.{table.name}"].status == "interpreted"
+                ),
+                prior_runs=published_run_ids(self.knowledge, run.project_id, versions, active),
             )
             # The published per-member metrics of a family it confirmed, made once too;
             # one a person's edit or term names stays.
-            snapshot = one_metric_per_family(snapshot, keep=named_metrics(snapshot))
+            snapshot = one_metric_per_family(
+                snapshot,
+                keep=named_metrics(snapshot)
+                | {
+                    metric.id
+                    for metric in snapshot.metrics
+                    if metric.proposed
+                    or metric.declined
+                    or (metric.analysis_observation and metric.analysis_observation.proposal_key)
+                },
+            )
             # Published metrics of the tables analysed computing alike made one too, but for
             # those a person named (namesakes.fold_published).
             snapshot = fold_published(snapshot, (t.id for t in effective.tables))
@@ -1175,7 +1222,18 @@ class Pipeline:
             return 0
 
         def expand() -> int:
-            if self.expansion is None:
+            if self.expansion is None or marker["candidate"]:
+                return 0
+            stored = self.knowledge.get(run.project_id, number)
+            active = self.knowledge.active(run.project_id)
+            # A late round must not recreate the reviews of a version already replaced.
+            # Held versions have no effect on the active project's decisions.
+            if (
+                stored is None
+                or stored.status != "published"
+                or active is None
+                or active.version != number
+            ):
                 return 0
             _, left = self.expansion.register_analysis(
                 published(), run.id, run.source_id, remaining_s=remaining_s

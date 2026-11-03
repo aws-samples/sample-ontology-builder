@@ -121,6 +121,8 @@ class ExpansionDecisions:
             if decision.action == "adopt" and decision.state != "applied":
                 self.check_basis(project, decision, snapshot)
             return decision
+        if self.registry.before_review is not None:
+            self.registry.before_review(project, case_id)
         case_key = "CASE#" + case_id
         case_row = self.registry.records.get(project, case_key)
         if case_row is None:
@@ -155,6 +157,8 @@ class ExpansionDecisions:
             if row is None:
                 raise ExpansionConflict("Selected candidate no longer exists")
             candidate = Candidate.model_validate(row.data)
+            if candidate.case_id != case_id and self.registry.before_review is not None:
+                self.registry.before_review(project, candidate.case_id)
             if action == "adopt" and not 1 <= choice.support_revision <= candidate.support_revision:
                 raise ValueError("Select a real support revision before publication")
             if candidate.semantic_revision != choice.semantic_revision:
@@ -409,6 +413,8 @@ class ExpansionDecisions:
     def check_basis(
         self, project: str, decision: DecisionRecord, snapshot: KnowledgeSnapshot
     ) -> None:
+        if self.registry.before_review is not None:
+            self.registry.before_review(project, decision.case_id)
         canonical = canonical_snapshot(snapshot, self.identifiers)
         from application.knowledge.review_lifecycle import superseded_case
 
