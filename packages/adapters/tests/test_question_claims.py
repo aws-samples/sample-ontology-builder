@@ -242,9 +242,8 @@ def transaction_failure(*, recognized=True):
     )
 
 
+@pytest.mark.parametrize("questions", ["dynamo"], indirect=True)
 def test_a_transient_conversation_conflict_retries_claim_and_executes_once(questions, monkeypatch):
-    if not isinstance(questions, DynamoQuestionRepository):
-        pytest.skip("Dynamo transaction behavior")
     asked(questions)
     original = questions._dynamo.meta.client.transact_write_items
     claims = []
@@ -271,14 +270,13 @@ def test_a_transient_conversation_conflict_retries_claim_and_executes_once(quest
     assert questions.get("p", "question-1").answer.message == "done"
 
 
+@pytest.mark.parametrize("questions", ["dynamo"], indirect=True)
 @pytest.mark.parametrize("recognized", [False, True])
 def test_persistent_claim_failure_is_terminal_without_running_a_model(
     questions, monkeypatch, recognized
 ):
     from application.analysis.deadlines import START_FAILED
 
-    if not isinstance(questions, DynamoQuestionRepository):
-        pytest.skip("Dynamo transaction behavior")
     asked(questions)
     original = questions._dynamo.meta.client.transact_write_items
     error = transaction_failure(recognized=recognized)
