@@ -249,6 +249,21 @@ class ExpansionIntake:
         out of its 15 minutes after the version was published. Receipts are information,
         not decisions: those not written before `remaining_s` (what is left of the
         invocation) falls under RECEIPT_RESERVE_S are left, said in the log."""
+        expected_version = None
+        if self.knowledge is not None:
+            stored = self.knowledge.get(snapshot.project_id, snapshot.version)
+            active = self.knowledge.active(snapshot.project_id)
+            if (
+                stored is None
+                or stored.status != "published"
+                or active is None
+                or active.version != snapshot.version
+            ):
+                return [], 0
+            expected_version = snapshot.version
+            # Register what was published, including its confirmed proposals. A caller's
+            # in-memory candidate is not evidence of what the active version contains.
+            snapshot = load_snapshot(self.registry.artifacts, stored)
         current = self._current_snapshot(snapshot.project_id)
         if snapshot.identifier_format == "legacy" and self.identifiers is not None:
             from core.knowledge.identifier_references import remap_references
@@ -283,6 +298,17 @@ class ExpansionIntake:
             and any(sources.get(binding.table) == source_id for binding in concept.bindings)
         ]
         for metric in snapshot.metrics:
+            if metric.proposed is not None and metric.proposed_by != run_id:
+                continue
+            observation = metric.analysis_observation
+            if expected_version is not None and (
+                observation is None or observation.run_id != run_id
+            ):
+                # A carried legacy/partial table has no proof of a successful read.
+                # Do not fabricate a receipt that could close its existing reviews.
+                continue
+            if observation is not None and observation.run_id != run_id:
+                continue
             metric = metric.proposed or metric
             if sources.get(metric.table) != source_id:
                 continue
@@ -358,6 +384,7 @@ class ExpansionIntake:
                 scope=scope,
                 original=change.model_dump(mode="json"),
                 review_basis=review_basis(change, current) if current is not None else None,
+                expected_knowledge_version=expected_version,
             )
             key = "DECISION_CONTEXT#" + candidate.case_id
             previous = self.registry.records.get(snapshot.project_id, key)
@@ -378,6 +405,7 @@ class ExpansionIntake:
                     snapshot.project_id,
                     {key: previous.revision if previous else None},
                     {key: context},
+                    knowledge_version=expected_version,
                 )
             registered.append(self._registered(candidate, change, current).id)
             if isinstance(change, MetricAdd | ConceptAdd):
@@ -388,7 +416,7 @@ class ExpansionIntake:
                 "expansion.decisions_left",
                 extra={"project": snapshot.project_id, "run": run_id, "left": left},
             )
-        left += self._receipts(snapshot, run_id, source_id, receipts, remaining_s)
+        left += self._receipts(snapshot, run_id, source_id, receipts, remaining_s, expected_version)
         return registered, left
 
     def _prepare_texts(self, project, worded, current, remaining_s) -> None:
@@ -442,7 +470,9 @@ class ExpansionIntake:
             found.append((f"default_filter:{term.term}", change, {}, need))
         return found
 
-    def _receipts(self, snapshot, run_id, source_id, receipts, remaining_s) -> int:
+    def _receipts(
+        self, snapshot, run_id, source_id, receipts, remaining_s, expected_version=None
+    ) -> int:
         """Each receipt written, RECEIPT_WRITERS at once, while the invocation has time."""
 
         def write(item) -> bool:
@@ -466,6 +496,7 @@ class ExpansionIntake:
                     "classification": registration.model_dump(),
                     "change": change.model_dump(mode="json"),
                 },
+                expected_knowledge_version=expected_version,
             )
             return True
 

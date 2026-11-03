@@ -229,10 +229,11 @@ def test_an_edit_outlives_a_reanalysis(client, project_id, as_user):
     ]
     client.post(f"/projects/{project_id}/sources/{source['id']}/analyses", headers=as_user("alice"))
     knowledge = active(client, project_id, as_user)
-    # The re-analysis found the same, and the edit replayed over it: nothing changed,
-    # so it made no version, and the edit still stands.
-    assert knowledge["version"]["version"] == 2
+    # The successful observation gets its own version even when the computation
+    # agrees. The person's label still stands after the edit is replayed.
+    assert knowledge["version"]["version"] == 3
     assert table(knowledge, "sales_txn")["label"] == "공통 매출"
+    assert all(metric["proposed"] is None for metric in knowledge["snapshot"]["metrics"])
 
 
 def test_a_change_applied_after_another_moved_the_knowledge_is_a_409(app, client, as_user):

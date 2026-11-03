@@ -106,14 +106,17 @@ _AS_LIST = {"=": "in", "!=": "not in"}
 
 def condition_key(condition: Filter) -> tuple[str, str, tuple[str, ...]]:
     """A condition as compared with another: `= 'on'` and `in ['on']` alike, a list's values
-    in any order (name_collisions, family_metrics). Values as written, never normalised:
+    as a set (name_collisions, family_metrics), unary conditions without an operand.
+    Values as written, never normalised:
     on a text column "4.0" is not "4", nor "On" "on", and a float's formatting would make
     1000001 1000002 (core.literals)."""
+    if condition.op in {"is null", "is not null"}:
+        return (condition.column, condition.op, ())
     values = condition.value if isinstance(condition.value, list) else [condition.value]
     op = _AS_LIST.get(condition.op, condition.op)
     listed = op in {"in", "not in"}
     said = [str(v) for v in values]
-    return (condition.column, op, tuple(sorted(said) if listed else said))
+    return (condition.column, op, tuple(sorted(set(said)) if listed else said))
 
 
 class Metric(BaseModel):

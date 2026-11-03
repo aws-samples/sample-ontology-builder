@@ -10,7 +10,7 @@ reads a count (a check on what a writer counted, a catalog) reads it here, once.
 from dataclasses import dataclass
 from typing import Literal
 
-from core.knowledge.model import MetricKnowledge, TableKnowledge
+from core.knowledge.model import MetricComputation, MetricKnowledge, TableKnowledge
 
 Standing = Literal["whole_key", "key_part", "not_key", "rows", "no_key"]
 
@@ -57,7 +57,7 @@ def one_per_row(table: TableKnowledge) -> frozenset[str]:
     return frozenset([*(key if len(key) == 1 else []), *single]) - repeating
 
 
-def counts_rows(table: TableKnowledge, metric: MetricKnowledge) -> bool:
+def counts_rows(table: TableKnowledge, metric: MetricKnowledge | MetricComputation) -> bool:
     """Whether `metric` counts `table`'s rows: count(*), or the values (distinct or not) of a
     column holding one a row (one_per_row). Two such counts under the same conditions and
     time column are one figure, whichever key they name: count_distinct(key) is count(*)

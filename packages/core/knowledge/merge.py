@@ -4,8 +4,8 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Callable
 
+from core.knowledge.computation import definition_key
 from core.knowledge.concepts import parent_row_references
-from core.knowledge.counted import counts_rows
 from core.knowledge.edit import no_value_basis
 from core.knowledge.identifiers import binding_key, column_parts
 from core.knowledge.model import (
@@ -15,10 +15,12 @@ from core.knowledge.model import (
     DefinitionPair,
     JoinKnowledge,
     KnowledgeSnapshot,
+    MetricAnalysisObservation,
     MetricComputation,
     MetricKnowledge,
     TableKnowledge,
 )
+from core.knowledge.proposal_identity import fingerprint
 from core.sources.json_files import SYSTEM
 from core.sources.value_definitions import defined_code
 
@@ -255,6 +257,9 @@ def replace_source(
     fresh: KnowledgeSnapshot,
     source_id: str,
     held: frozenset[str] = frozenset(),
+    *,
+    observed_tables: frozenset[str] | None = None,
+    prior_runs: frozenset[str] = frozenset(),
 ) -> KnowledgeSnapshot:
     """`fresh` replaces everything `active` knew about `source_id`; other sources stay.
 
@@ -272,14 +277,35 @@ def replace_source(
     Published metrics outlive a re-analysis: the model does not answer the same way
     twice, and "매출" must not change its meaning because it was asked again. A metric
     of a table that still exists keeps its definition; a different new definition is
-    kept beside it as a proposal, unless a person declined that definition before.
-    Only new metrics are added outright.
+    kept beside it as a proposal after two consecutive successful analyses find it,
+    unless a person declined that definition before. Only new metrics are added outright.
+
+    `observed_tables`: tables completely profiled and interpreted by this run. Others
+    keep their proposal and observation while their table metadata is still merged;
+    a partial or budget-skipped read cannot confirm or retire a proposal. None means
+    all fresh tables not held.
+
+    `prior_runs`: the caller's complete set of proven activated analysis runs. The
+    snapshot's short run history alone cannot identify a retry of a much older run.
 
     A table is named by its database and name alone: a source naming a table another
     source already holds is refused, not merged over it.
     """
     run = fresh.analysis_runs[-1] if fresh.analysis_runs else None
     if active is None:
+        tables = {table.id: table for table in fresh.tables}
+        observed = set(tables) if observed_tables is None else set(tables) & observed_tables
+        metrics = {metric.id: metric for metric in fresh.metrics}
+        fresh = fresh.model_copy(
+            update={
+                "metrics": [
+                    _observed_metric(metric, metric, run, prior_runs, metrics, tables)
+                    if metric.table in observed
+                    else metric
+                    for metric in fresh.metrics
+                ]
+            }
+        )
         return _stamped(parent_row_references(fresh), run)
     held = frozenset(held) & {t.id for t in active.tables if t.source_id == source_id}
     if held:
@@ -293,6 +319,7 @@ def replace_source(
         )
     replaced = {t.id for t in active.tables if t.source_id == source_id and t.id not in held}
     fresh_tables = {t.id for t in fresh.tables}
+    observed = fresh_tables if observed_tables is None else fresh_tables & observed_tables
     gone = replaced | fresh_tables
 
     def keeps(table_id: str) -> bool:
@@ -317,33 +344,46 @@ def replace_source(
         else:
             concepts[concept.name] = concept
     fresh_metrics = {m.id: m for m in fresh.metrics}
+    # A proposed ratio will use the definitions the merged snapshot actually keeps:
+    # published denominators stay, while new or formerly invalid ones take this read.
+    computations = {
+        **fresh_metrics,
+        **{m.id: m for m in active.metrics if m.status != "invalid"},
+    }
+    counted = {**{t.id: t for t in active.tables}, **{t.id: t for t in fresh.tables}}
+    seen_runs = prior_runs | frozenset(active.analysis_runs)
     metrics = [m for m in active.metrics if keeps(m.table)]
     for published in active.metrics:
         if keeps(published.table) or published.table not in fresh_tables:
             continue
         new = fresh_metrics.pop(published.id, None)
         if published.status == "invalid" and new is not None:
-            metrics.append(new)  # nothing usable was published; the new one is no change
-            continue
-        differs = (
-            new is not None
-            and _definition(new) != _definition(published)
-            and all(_definition(new) != _definition(d) for d in published.declined)
-        )
-        metrics.append(
-            published.model_copy(
-                update={
-                    "proposed": new if differs else None,
-                    "proposed_by": run if differs else None,
-                    # What this analysis measured of the published definition itself.
-                    **(measured(new) if new is not None and not differs else {}),
-                }
+            # Nothing usable was published; replacing it still records which table
+            # this run successfully read, without any proposal confirmation.
+            metrics.append(
+                _observed_metric(new, new, run, seen_runs, computations, counted)
+                if published.table in observed
+                else new
             )
+            continue
+        metrics.append(
+            _observed_metric(published, new, run, seen_runs, computations, counted)
+            if published.table in observed
+            else published
         )
     # A table's rows as counted: the fresh analysis's for the tables it read.
-    counted = {**{t.id: t for t in active.tables}, **{t.id: t for t in fresh.tables}}
     metrics = _one_per_definition(
-        [*metrics, *fresh_metrics.values()], {m.id for m in active.metrics}, counted
+        [
+            *metrics,
+            *(
+                _observed_metric(metric, metric, run, seen_runs, computations, counted)
+                if metric.table in observed
+                else metric
+                for metric in fresh_metrics.values()
+            ),
+        ],
+        {m.id for m in active.metrics},
+        counted,
     )
     published = {(t.id, c.name): c for t in active.tables for c in t.columns}
     tables = [
@@ -436,6 +476,72 @@ def replace_source(
         }
     )
     return _stamped(parent_row_references(merged), run)
+
+
+def _observed_metric(
+    published: MetricKnowledge,
+    new: MetricKnowledge | None,
+    run: str | None,
+    seen_runs: frozenset[str],
+    metrics: dict[str, MetricKnowledge],
+    tables: dict[str, TableKnowledge],
+) -> MetricKnowledge:
+    """One table successfully read: record it, propose only a repeated definition.
+
+    Retrying a run that already contributed to the active lineage cannot add another
+    confirmation or replace a later run's decision. A different current computation
+    invalidates the earlier basis, including a denominator changed by a person.
+    """
+    before = published.analysis_observation
+    if run is not None and (
+        run in seen_runs
+        or (before is not None and (run == before.run_id or run in before.confirmations))
+    ):
+        return published
+
+    def key(metric: MetricKnowledge | MetricComputation) -> str:
+        if isinstance(metric, MetricComputation):
+            metric = published.model_copy(
+                update={field: getattr(metric, field) for field in MetricComputation.model_fields}
+            )
+        return fingerprint(
+            [
+                "metric-analysis-1",
+                definition_key(metric, table=published.table, metrics=metrics, tables=tables),
+            ]
+        )
+
+    basis = key(published)
+    proposed = key(new) if new is not None and new.status == "valid" else ""
+    differs = bool(
+        proposed and proposed != basis and all(proposed != key(d) for d in published.declined)
+    )
+    confirmations: list[str] = []
+    if differs and run is not None:
+        if before is not None and (before.basis_key, before.proposal_key) == (basis, proposed):
+            confirmations = list(dict.fromkeys(before.confirmations))
+        confirmations = [*confirmations, run][-2:]
+    observation = (
+        MetricAnalysisObservation(
+            run_id=run,
+            basis_key=basis,
+            proposal_key=proposed if differs else "",
+            confirmations=confirmations,
+        )
+        if run is not None
+        else None
+    )
+    confirmed = len(confirmations) == 2
+    return published.model_copy(
+        update={
+            "proposed": new if confirmed else None,
+            "proposed_by": run if confirmed else None,
+            "analysis_observation": observation,
+            # Measurements of a different (even unconfirmed) definition are not the
+            # published computation's measurements.
+            **(measured(new) if new is not None and proposed == basis else {}),
+        }
+    )
 
 
 def _without(fresh: KnowledgeSnapshot, held: frozenset[str]) -> KnowledgeSnapshot:
@@ -659,20 +765,7 @@ def measured(newer: MetricKnowledge) -> dict[str, object]:
 
 
 def _definition(metric: MetricKnowledge | MetricComputation) -> tuple:
-    def value_key(value: str | list[str], op: str) -> str:
-        # Membership is a set; ordered operands (BETWEEN, composite keys) are not.
-        if op in {"in", "not in"} and isinstance(value, list):
-            value = sorted(set(value))
-        return json.dumps(value, ensure_ascii=False)
-
-    filters = sorted({(f.column, f.op, value_key(f.value, f.op)) for f in metric.filters})
-    return (
-        metric.aggregation,
-        metric.target_column,
-        tuple(filters),
-        metric.time_column,
-        metric.divide_by,
-    )
+    return definition_key(metric, table=metric.table if isinstance(metric, MetricKnowledge) else "")
 
 
 def _one_per_definition(
@@ -713,17 +806,7 @@ def _counted_definition(
 ) -> tuple:
     """_definition, a count of the table's rows one however keyed (counts_rows), and a
     ratio's denominator by its definition so read, not by its id."""
-    found = _definition(metric)
-    table = tables.get(metric.table)
-    if table is not None and counts_rows(table, metric):
-        found = ("rows", None, *found[2:])
-    over = by_id.get(metric.divide_by) if metric.divide_by else None
-    if over is not None and over is not metric:
-        found = (
-            *found[:-1],
-            _counted_definition(over.model_copy(update={"divide_by": None}), tables, {}),
-        )
-    return found
+    return definition_key(metric, table=metric.table, metrics=by_id, tables=tables)
 
 
 def _fold(

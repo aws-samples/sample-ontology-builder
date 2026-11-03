@@ -3,6 +3,7 @@ import pytest
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.knowledge_store import publish_version
 from core.knowledge.edit import ProposalReject, apply_changes
+from core.knowledge.merge import replace_source
 from core.knowledge.model import MetricKnowledge
 from packages.apps.api.tests.test_automatic_knowledge import _scoped, snapshot
 
@@ -21,6 +22,16 @@ def known(app, project, legacy):
         )
     ]
     return value if legacy else _scoped(app, value)
+
+
+def confirmed_proposal(value, run):
+    """A review fixture with the same changed computation seen by two distinct runs."""
+    fresh = value.model_copy(deep=True)
+    fresh.metrics[0].aggregation = "avg"
+    fresh.analysis_runs = [run + "-first"]
+    source = next(table.source_id for table in value.tables if table.id == value.metrics[0].table)
+    first = replace_source(value, fresh, source)
+    return replace_source(first, fresh.model_copy(update={"analysis_runs": [run]}), source)
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -57,8 +68,21 @@ def test_calculation_candidates_are_not_lost_by_identifier_normalization(
         identifiers=app.state.identifiers,
         knowledge=app.state.knowledge,
     )
-    assert len(intake.analysis(candidate, "new", "source")) == 1
     root = f"/projects/{project}/knowledge"
+    assert intake.analysis(candidate, "new", "source") == []
+    assert client.get(root + "/decisions", headers=as_user("alice")).json()["total"] == 0
+    published = confirmed_proposal(base, "published")
+    published.version = 3
+    version = publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        published,
+        origin="published",
+        applied="automatic",
+        replaces=1,
+    )
+    assert version.status == "published"
+    assert len(intake.analysis(published, "published", "source")) == 1
     assert client.get(root + "/decisions", headers=as_user("alice")).json()["total"] == 1
     assert len(client.get(root + "/review/cases", headers=as_user("alice")).json()["items"]) == 1
 
@@ -70,13 +94,12 @@ def test_rejected_metric_is_resolved_in_both_lists_and_candidate_detail(
     project = client.post(
         "/projects", json={"name": "Review history"}, headers=as_user("alice")
     ).json()["id"]
-    base = known(app, project, legacy)
-    base.metrics[0].proposed = base.metrics[0].model_copy(update={"aggregation": "avg"})
+    base = confirmed_proposal(known(app, project, legacy), "first")
     publish_version(
         app.state.artifacts,
         app.state.knowledge,
         base,
-        origin="base",
+        origin="first",
         applied="approved",
         replaces=None,
     )

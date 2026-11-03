@@ -110,13 +110,16 @@ export default {
     notApplicable: '現在のナレッジには適用できません',
     supersededNote:
       'ナレッジ v{{version}} で対象または前提がなくなったため、この検討を終了しました。提案と判断履歴は保持されています。',
+    analysisSupersededNote:
+      'ナレッジ v{{version}} の分析でこの指標に異なる計算が提案されなくなったため、以前の検討を終了しました。提案と判断履歴は保持されています。',
     applicability: {
       missing_denominator: '分母の指標が見つかりません：{{reference}}',
       missing_table: '対象テーブルが見つかりません：{{reference}}',
       denominator_self: '指標自身を分母にはできません：{{reference}}',
       denominator_table: '分母は同じテーブルの指標でなければなりません：{{reference}}',
       denominator_ratio: '分母に比率の指標は使用できません：{{reference}}',
-      superseded: '検討の前提がなくなりました。現在のナレッジで再検討してください。',
+      superseded:
+        'この検討は新しいナレッジにより終了しました。現在のナレッジで再検討してください。',
     },
     caseQuestion: '{{name}}: どの定義と適用範囲を使いますか？',
     showObservations: '資料登録の履歴も表示',

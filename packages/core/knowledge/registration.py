@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, MetricComputation
 
 
 class DecisionNeed(BaseModel):
@@ -48,12 +48,15 @@ def classify(
 
 def snapshot_decisions(snapshot: KnowledgeSnapshot) -> list[dict[str, Any]]:
     """Only proposals that change a computation; grouping needs an explicit convention."""
+    from core.knowledge.computation import definition_key
     from core.knowledge.edit import computation
     from core.knowledge.proposal_identity import fingerprint
     from core.knowledge.sql import rule_scope
     from core.knowledge.value_semantics import annotated
 
     snapshot = annotated(snapshot)
+    metrics = {m.id: m for m in snapshot.metrics}
+    tables = {t.id: t for t in snapshot.tables}
     decisions = {}
 
     def add(key, title, reason, members, kind, priority=2, premise=None):
@@ -75,7 +78,26 @@ def snapshot_decisions(snapshot: KnowledgeSnapshot) -> list[dict[str, Any]]:
         entry["_premises"].append(fingerprint(premise))
 
     for metric in snapshot.metrics:
-        if metric.proposed is not None and computation(metric.proposed) != computation(metric):
+        if metric.proposed is None:
+            continue
+        proposed = definition_key(
+            metric.proposed, table=metric.table, metrics=metrics, tables=tables
+        )
+        settled = [
+            metric,
+            *(
+                metric.model_copy(
+                    update={
+                        field: getattr(declined, field) for field in MetricComputation.model_fields
+                    }
+                )
+                for declined in metric.declined
+            ),
+        ]
+        if all(
+            proposed != definition_key(value, table=metric.table, metrics=metrics, tables=tables)
+            for value in settled
+        ):
             add(
                 "metric:" + metric.id,
                 f"{metric.label or metric.name}: 계산 기준",

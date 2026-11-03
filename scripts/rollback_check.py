@@ -182,6 +182,7 @@ def _snapshot() -> Any:
         ConceptBinding,
         JoinKnowledge,
         KnowledgeSnapshot,
+        MetricAnalysisObservation,
         MetricComputation,
         MetricKnowledge,
         NameCollision,
@@ -416,6 +417,12 @@ def _snapshot() -> Any:
                         update={"filters": [Filter(column="status", op="=", value="paid")]}
                     ),
                     "proposed_by": "analysis",
+                    "analysis_observation": MetricAnalysisObservation(
+                        run_id="analysis",
+                        basis_key="published-computation",
+                        proposal_key="observed-computation",
+                        confirmations=["earlier-analysis", "analysis"],
+                    ),
                     "declined": [
                         MetricComputation(
                             aggregation="avg", target_column="amount", time_column="paid_at"

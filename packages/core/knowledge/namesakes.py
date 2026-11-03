@@ -24,7 +24,7 @@ counted (keys verified, columns counted unique), before the knowledge is merged:
 from collections import defaultdict
 from collections.abc import Iterable
 
-from core.analysis.interpret import condition_key
+from core.knowledge.computation import definition_key
 from core.knowledge.counted import counts_rows
 from core.knowledge.model import (
     KnowledgeSnapshot,
@@ -80,19 +80,7 @@ def _computes(
             None,
         )
 
-    def own(m: MetricKnowledge) -> tuple:
-        table = tables.get(m.table)
-        rows = table is not None and counts_rows(table, m)
-        return (
-            m.table,
-            "rows" if rows else m.aggregation,
-            None if rows else m.target_column,
-            tuple(sorted(condition_key(f) for f in m.filters)),
-            m.time_column,
-        )
-
-    over = by_id.get(metric.divide_by) if metric.divide_by else None
-    return (own(metric), own(over) if over is not None else metric.divide_by)
+    return definition_key(metric, table=metric.table, metrics=by_id, tables=tables)
 
 
 def one_per_definition(
@@ -139,10 +127,11 @@ def fold_alike(
             # a valid one computing alike ("최신 패치 단말 수", its condition not written, is
             # no name of every device).
             continue
-        computes = _computes(metric, by_id, counted)
         if metric.divide_by in merged:
-            over = by_id[merged[metric.divide_by]]
-            computes = (computes[0], _computes(over, by_id, counted)[0])
+            compared = metric.model_copy(update={"divide_by": merged[metric.divide_by]})
+        else:
+            compared = metric
+        computes = _computes(compared, by_id, counted)
         first = kept.setdefault(computes, metric.id)
         if first == metric.id:
             continue
@@ -198,7 +187,12 @@ def fold_published(snapshot: KnowledgeSnapshot, analysed: Iterable[str]) -> Know
     as published (definitions.py)."""
     tables = set(analysed)
     keep = named_metrics(snapshot) | {
-        m.id for m in snapshot.metrics if m.table not in tables or m.proposed or m.declined
+        m.id
+        for m in snapshot.metrics
+        if m.table not in tables
+        or m.proposed
+        or m.declined
+        or (m.analysis_observation and m.analysis_observation.proposal_key)
     }
     metrics = fold_alike(snapshot.metrics, snapshot.tables, keep)
     if len(metrics) == len(snapshot.metrics):

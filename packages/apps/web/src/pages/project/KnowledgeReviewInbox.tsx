@@ -333,9 +333,12 @@ function ReviewCasePanel({
       )}
       {item.data?.case.superseded && (
         <p role="status">
-          {t('registry.supersededNote', {
-            version: item.data.case.superseded.knowledge_version,
-          })}
+          {t(
+            item.data.case.superseded.reason === 'analysis_replaced'
+              ? 'registry.analysisSupersededNote'
+              : 'registry.supersededNote',
+            { version: item.data.case.superseded.knowledge_version },
+          )}
         </p>
       )}
       {item.data?.candidates.map((candidate) => (

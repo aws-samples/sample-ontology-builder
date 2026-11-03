@@ -353,6 +353,19 @@ def _metrics_snapshot(count):
     return known
 
 
+def _observed(snapshot, run_id="run"):
+    from core.knowledge.model import MetricAnalysisObservation
+
+    for metric in snapshot.metrics:
+        metric.analysis_observation = MetricAnalysisObservation(
+            run_id=run_id,
+            basis_key="current",
+            proposal_key="different" if metric.proposed else "",
+            confirmations=["previous", run_id] if metric.proposed else [],
+        )
+    return snapshot
+
+
 def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_left(caplog):
     from application.knowledge.expansion_intake import RECEIPT_RESERVE_S
     from application.knowledge.identifier_store import InMemoryIdentifierRepository
@@ -364,10 +377,24 @@ def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_l
     analysed = known.model_copy(deep=True)
     analysed.version = 2
     # One metric computed otherwise by the new analysis: a decision; the rest receipts.
-    analysed.metrics[0] = analysed.metrics[0].model_copy(update={"aggregation": "avg"})
+    analysed.metrics[0] = analysed.metrics[0].model_copy(
+        update={
+            "proposed": analysed.metrics[0].model_copy(update={"aggregation": "avg"}),
+            "proposed_by": "run",
+        }
+    )
+    publish_version(
+        artifacts,
+        knowledge,
+        _observed(analysed),
+        origin="run",
+        applied="automatic",
+        replaces=1,
+    )
 
     def intake():
         registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+        registry.records.knowledge_version = knowledge.pointer
         return registry, ExpansionIntake(
             registry, "observe", InMemoryIdentifierRepository(), knowledge
         )
@@ -438,6 +465,7 @@ def test_a_default_filter_s_unreached_columns_are_one_decision_for_a_person():
         concepts=[
             Concept(
                 name="customer", label="고객사",
+                    identifiers=["db.devices.customer_id", "db.uploads.customer_id"],
                 bindings=[
                     ConceptBinding(table="db.devices", columns=["customer_id"]),
                     ConceptBinding(table="db.uploads", columns=["customer_id"]),
@@ -447,8 +475,9 @@ def test_a_default_filter_s_unreached_columns_are_one_decision_for_a_person():
     )  # fmt: skip
     artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
     publish_version(artifacts, knowledge, known, origin="t", applied="approved", replaces=None)
-    analysed = known.model_copy(update={"version": 2})
+    analysed = known
     registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    registry.records.knowledge_version = knowledge.pointer
     intake = ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), knowledge)
     decisions, left = intake.register_analysis(analysed, "run", "source")
     assert left == 0
@@ -460,3 +489,99 @@ def test_a_default_filter_s_unreached_columns_are_one_decision_for_a_person():
         registry.candidate("p", d).kind != "term"
         for d in intake.register_analysis(analysed, "run2", "other")[0]
     )
+
+
+def test_held_and_replaced_analysis_versions_cannot_open_reviews():
+    from application.knowledge.identifier_store import InMemoryIdentifierRepository
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+
+    artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    base = _metrics_snapshot(1)
+    publish_version(
+        artifacts, knowledge, base, origin="initial", applied="automatic", replaces=None
+    )
+    analysed = base.model_copy(deep=True)
+    analysed.version = 2
+    analysed.metrics[0].proposed = base.metrics[0].model_copy(update={"aggregation": "avg"})
+    analysed.metrics[0].proposed_by = "run"
+    _observed(analysed)
+    publish_version(
+        artifacts,
+        knowledge,
+        analysed,
+        origin="run",
+        applied="automatic",
+        replaces=1,
+        candidate=True,
+    )
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    registry.records.knowledge_version = knowledge.pointer
+    intake = ExpansionIntake(registry, "review", InMemoryIdentifierRepository(), knowledge)
+    assert intake.register_analysis(analysed, "run", "source") == ([], 0)
+    assert registry.records.page("p", "OBSERVATION#")[0] == []
+    assert registry.cases("p")[0] == []
+
+    published = analysed.model_copy(update={"version": 3})
+    publish_version(artifacts, knowledge, published, origin="run", applied="automatic", replaces=1)
+    [candidate], left = intake.register_analysis(published, "run", "source")
+    assert left == 0
+    before = registry.candidate("p", candidate).support_revision
+    assert intake.register_analysis(analysed, "run", "source") == ([], 0)
+    assert registry.candidate("p", candidate).support_revision == before
+
+
+def test_publication_during_analysis_registration_cannot_leave_a_stale_candidate(monkeypatch):
+    import pytest
+
+    from application.knowledge.expansion_store import ExpansionConflict
+    from application.knowledge.identifier_store import InMemoryIdentifierRepository
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+
+    artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    base = _metrics_snapshot(1)
+    base.metrics[0].proposed = base.metrics[0].model_copy(update={"aggregation": "avg"})
+    base.metrics[0].proposed_by = "run"
+    _observed(base)
+    publish_version(artifacts, knowledge, base, origin="run", applied="automatic", replaces=None)
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    registry.records.knowledge_version = knowledge.pointer
+    intake = ExpansionIntake(registry, "review", InMemoryIdentifierRepository(), knowledge)
+    artifact = registry.artifact
+    advanced = False
+
+    def publish_before_registration(project, content):
+        nonlocal advanced
+        if not advanced:
+            advanced = True
+            newer = base.model_copy(deep=True)
+            newer.version = 2
+            newer.metrics[0].proposed = None
+            newer.metrics[0].proposed_by = None
+            publish_version(
+                artifacts, knowledge, newer, origin="newer", applied="automatic", replaces=1
+            )
+        return artifact(project, content)
+
+    monkeypatch.setattr(registry, "artifact", publish_before_registration)
+    with pytest.raises(ExpansionConflict):
+        intake.register_analysis(base, "run", "source")
+    assert knowledge.pointer("p") == 2
+    assert registry.cases("p")[0] == []
+    assert registry.records.page("p", "CANDIDATE#")[0] == []
+    assert intake.register_analysis(base, "run", "source") == ([], 0)
+
+
+def test_an_unread_legacy_metric_gets_no_new_analysis_receipt():
+    from application.knowledge.identifier_store import InMemoryIdentifierRepository
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+
+    artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    unread = _metrics_snapshot(1)
+    publish_version(
+        artifacts, knowledge, unread, origin="partial", applied="automatic", replaces=None
+    )
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    registry.records.knowledge_version = knowledge.pointer
+    intake = ExpansionIntake(registry, "review", InMemoryIdentifierRepository(), knowledge)
+    assert intake.register_analysis(unread, "partial", "source") == ([], 0)
+    assert registry.records.page("p", "OBSERVATION#")[0] == []

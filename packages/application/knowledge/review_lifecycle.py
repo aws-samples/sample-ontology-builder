@@ -2,9 +2,12 @@
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any
+from uuid import uuid4
 
 from application.artifacts import ArtifactStore
+from application.knowledge.analysis_review import AnalysisReviews
 from application.knowledge.change_store import (
     ChangeBusy,
     ChangeRepository,
@@ -29,6 +32,9 @@ from core.knowledge.model import KnowledgeSnapshot
 
 SUPERSEDED = "REVIEW_SUPERSESSION#"
 JOBS = "REVIEW_RECONCILE#"
+POLICY = "analysis-lifecycle-v1"
+READ_CASE_LIMIT = 20
+READ_BUDGET_S = 3.0
 
 
 def superseded_case(registry: ExpansionRegistry, case: ReviewCase) -> dict[str, Any] | None:
@@ -65,21 +71,57 @@ class ReviewLifecycle:
         if active is None:
             return {"state": "complete", "cases": 0, "changes": 0, "version": None}
         row = self.registry.records.get(project, JOBS + f"{active.version:012d}")
-        if row is not None and row.data["state"] == "complete":
+        if row is not None and row.data["state"] == "complete" and row.data.get("policy") == POLICY:
             return row.data
         after = self._snapshot(project, active.version)
         before = self._snapshot(project, active.base_version) if active.base_version else None
-        return self.reconcile(before, after)
+        return self.reconcile(
+            before, after, case_limit=READ_CASE_LIMIT, time_budget_s=READ_BUDGET_S
+        )
+
+    def ensure_case_current(self, project: str, case_id: str) -> None:
+        """A decision checks its own case even while the list's cleanup is incomplete."""
+        active = self.knowledge.active(project)
+        if active is None:
+            return
+        try:
+            after = canonical_snapshot(self._snapshot(project, active.version), self.identifiers)
+            before = (
+                canonical_snapshot(self._snapshot(project, active.base_version), self.identifiers)
+                if active.base_version
+                else None
+            )
+            case = self.registry.review(project, case_id)
+            context = self.registry.records.get(project, "DECISION_CONTEXT#" + case_id)
+            self._case(
+                case,
+                before,
+                after,
+                context,
+                AnalysisReviews(self.registry, self.knowledge, after),
+            )
+        finally:
+            self._snapshots.clear()
 
     def __call__(
         self, before: KnowledgeSnapshot | None, after: KnowledgeSnapshot
     ) -> dict[str, Any]:
         if before is not None and before.version == after.version:
-            return self.ensure_current(after.project_id)
+            active = self.knowledge.active(after.project_id)
+            before = (
+                self._snapshot(after.project_id, active.base_version)
+                if active is not None and active.base_version
+                else None
+            )
         return self.reconcile(before, after)
 
     def reconcile(
-        self, before: KnowledgeSnapshot | None, after: KnowledgeSnapshot
+        self,
+        before: KnowledgeSnapshot | None,
+        after: KnowledgeSnapshot,
+        *,
+        case_limit: int | None = None,
+        time_budget_s: float | None = None,
     ) -> dict[str, Any]:
         project = after.project_id
         if before is not None and before.project_id != project:
@@ -89,13 +131,18 @@ class ReviewLifecycle:
             raise ExpansionConflict("Review reconciliation requires the current published version")
         job_key = JOBS + f"{after.version:012d}"
         old = self.registry.records.get(project, job_key)
-        if old is not None and old.data["state"] == "complete":
+        if old is not None and old.data["state"] == "complete" and old.data.get("policy") == POLICY:
             return old.data
+        resuming = old is not None and old.data.get("policy") == POLICY
         report = {
             "state": "pending",
+            "policy": POLICY,
+            "attempt": uuid4().hex,
             "version": after.version,
             "previous_version": before.version if before else None,
-            "cases": 0,
+            "cases": old.data.get("cases", 0) if resuming else 0,
+            "case_cursor": old.data.get("case_cursor", "") if resuming else "",
+            "cases_complete": old.data.get("cases_complete", False) if resuming else False,
             "changes": 0,
             "change_ids": list(old.data.get("change_ids", [])) if old else [],
         }
@@ -105,32 +152,51 @@ class ReviewLifecycle:
             {job_key: report},
             knowledge_version=after.version,
         )
+        job_guard = {job_key: (old.revision if old else 0) + 1}
         try:
+            started = monotonic()
             normalized = canonical_snapshot(after, self.identifiers)
             previous = canonical_snapshot(before, self.identifiers) if before else None
-            contexts = {
-                row.key.removeprefix("DECISION_CONTEXT#"): row
-                for row in self._partition(project, "DECISION_CONTEXT#")
-            }
-            superseded = {
-                row.key.removeprefix(SUPERSEDED): row.data
-                for row in self._partition(project, SUPERSEDED)
-            }
-            cursor = ""
-            while True:
-                cases, following = self.registry.cases(project, cursor, 100)
-                for case in cases:
-                    receipt = superseded.get(case.id)
+            analyses = AnalysisReviews(self.registry, self.knowledge, normalized)
+            processed = 0
+            while not report["cases_complete"]:
+                cases, following = self.registry.cases(
+                    project, report["case_cursor"], min(100, case_limit or 100)
+                )
+                for index, case in enumerate(cases):
+                    receipt = (
+                        self.registry.records.get(project, SUPERSEDED + case.id)
+                        if case.state == "resolved"
+                        else None
+                    )
                     if (
                         case.state == "resolved"
                         and receipt is not None
-                        and receipt["case_revision"] == case.revision
-                        and receipt["knowledge_version"] == after.version
-                    ) or self._case(case, previous, normalized, contexts.get(case.id)):
+                        and receipt.data["case_revision"] == case.revision
+                        and receipt.data["knowledge_version"] == after.version
+                    ) or self._case(
+                        case,
+                        previous,
+                        normalized,
+                        self.registry.records.get(project, "DECISION_CONTEXT#" + case.id),
+                        analyses,
+                        job_guard,
+                    ):
                         report["cases"] += 1
+                    report["case_cursor"] = "CASE#" + case.id
+                    processed += 1
+                    exhausted = (case_limit is not None and processed >= case_limit) or (
+                        time_budget_s is not None and monotonic() - started >= time_budget_s
+                    )
+                    if exhausted and (index < len(cases) - 1 or following is not None):
+                        # A case is atomic and may exceed this soft budget. Progress is
+                        # saved between cases; a crash before this save re-counts the
+                        # same supersession receipt without writing history twice.
+                        self._report(project, job_key, report)
+                        self._snapshots.clear()
+                        return report
                 if following is None:
-                    break
-                cursor = following
+                    report["cases_complete"] = True
             # The publishing operation writes its final ChangeSet journal after CAS.
             # It must not supersede its own still-pending journal in that interval.
             publishing = {
@@ -180,27 +246,20 @@ class ReviewLifecycle:
         self._snapshots.clear()
         return report
 
-    def _partition(self, project, prefix):
-        cursor = ""
-        while True:
-            rows, following = self.registry.records.page(project, prefix, 100, cursor)
-            yield from rows
-            if following is None:
-                return
-            cursor = following
-
     def _report(self, project, key, report):
         row = self.registry.records.get(project, key)
-        if row is not None and row.data["state"] == "complete":
+        if row is None or row.data.get("attempt") != report["attempt"]:
+            raise ExpansionConflict("Another worker resumed review reconciliation")
+        if row is not None and row.data["state"] == "complete" and row.data.get("policy") == POLICY:
             return
         self.registry.records.transact(
             project,
             {key: row.revision},
             {key: report},
-            knowledge_version=report["version"] if report["state"] == "complete" else None,
+            knowledge_version=report["version"] if "error" not in report else None,
         )
 
-    def _case(self, case, before, after, context=None) -> bool:
+    def _case(self, case, before, after, context=None, analyses=None, job_guard=None) -> bool:
         if case.state not in {"open", "prepared", "deferred"}:
             return False
         affected = (context.data.get("need") or {}).get("affected", []) if context else []
@@ -253,28 +312,54 @@ class ReviewLifecycle:
         ):
             lost.append("table:" + table)
         if not lost:
+            proof = analyses.proof(case) if analyses is not None else None
+            if proof:
+                outcome, guards = proof
+                self._supersede_case(
+                    case,
+                    outcome["references"],
+                    before,
+                    after,
+                    context,
+                    reason="analysis_replaced",
+                    evidence=outcome,
+                    guards={**(job_guard or {}), **guards},
+                )
+                return True
             return False
-        self._supersede_case(case, sorted(set(lost)), before, after, context)
+        self._supersede_case(case, sorted(set(lost)), before, after, context, guards=job_guard)
         return True
 
-    def _supersede_case(self, case, lost, before, after, context):
+    def _supersede_case(
+        self,
+        case,
+        lost,
+        before,
+        after,
+        context,
+        *,
+        reason="target_removed",
+        evidence=None,
+        guards=None,
+    ):
         project = case.project_id
         key = "CASE#" + case.id
         row = self.registry.records.get(project, key)
-        if row is None or row.data["revision"] != case.revision:
+        if row is None or row.data != body(case):
             raise ExpansionConflict("The review changed during reconciliation")
         marker_key = SUPERSEDED + case.id
         marker = self.registry.records.get(project, marker_key)
         now = datetime.now(UTC)
         receipt = {
             "state": "superseded",
-            "reason": "target_removed",
+            "reason": reason,
             "references": lost,
             "knowledge_version": after.version,
             "previous_version": before.version if before else None,
             "case_revision": case.revision + 1,
             "at": now.isoformat(),
             "previous_case": body(case),
+            **(evidence or {}),
         }
         history = f"REVIEW_SUPERSESSION_HISTORY#{case.id}#{case.revision + 1:012d}"
         epoch_key = "SEMANTIC#" + case.id
@@ -287,6 +372,7 @@ class ReviewLifecycle:
                 history: None,
                 epoch_key: epoch.revision if epoch else None,
                 "DECISION_CONTEXT#" + case.id: context.revision if context else None,
+                **(guards or {}),
             },
             {
                 key: body(
@@ -375,4 +461,5 @@ def attach_review_lifecycle(
     if isinstance(changes, InMemoryChangeRepository):
         changes._knowledge = knowledge
     knowledge.after_activation = service
+    registry.before_review = service.ensure_case_current
     return service

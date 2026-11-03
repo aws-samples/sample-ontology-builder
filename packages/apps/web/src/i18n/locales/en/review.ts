@@ -113,13 +113,15 @@ export default {
     notApplicable: 'Cannot apply to the current knowledge',
     supersededNote:
       'Closed because its target or premise disappeared in knowledge v{{version}}. The proposal and decision history are preserved.',
+    analysisSupersededNote:
+      'Closed because the analysis published in knowledge v{{version}} no longer proposes a different calculation for this metric. The proposal and decision history are preserved.',
     applicability: {
       missing_denominator: 'The denominator metric is unavailable: {{reference}}',
       missing_table: 'The target table is unavailable: {{reference}}',
       denominator_self: 'A metric cannot be its own denominator: {{reference}}',
       denominator_table: 'The denominator must belong to the same table: {{reference}}',
       denominator_ratio: 'The denominator cannot itself be a ratio: {{reference}}',
-      superseded: 'The review premise no longer exists. Review it against the current knowledge.',
+      superseded: 'This review has been superseded. Review it against the current knowledge.',
     },
     caseQuestion: '{{name}}: which definition and scope should apply?',
     showObservations: 'Include source registration history',

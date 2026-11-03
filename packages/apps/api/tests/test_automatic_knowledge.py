@@ -155,7 +155,7 @@ def test_exclusion_scope_change_tracks_the_actual_sql_and_decision_basis():
 def test_rejected_metric_does_not_resurface_as_a_registry_decision(app):
     from application.knowledge.expansion_intake import ExpansionIntake
     from core.knowledge.edit import ProposalReject, apply_changes
-    from core.knowledge.model import MetricKnowledge
+    from core.knowledge.model import MetricAnalysisObservation, MetricKnowledge
     from knoria_api.knowledge_decisions import all_decisions
 
     known = snapshot("p")
@@ -172,6 +172,10 @@ def test_rejected_metric_does_not_resurface_as_a_registry_decision(app):
     ]
     known = _scoped(app, known)
     known.metrics[0].proposed = known.metrics[0].model_copy(update={"aggregation": "avg"})
+    known.metrics[0].proposed_by = "first"
+    known.metrics[0].analysis_observation = MetricAnalysisObservation(
+        run_id="first", basis_key="sum", proposal_key="avg", confirmations=["prior", "first"]
+    )
     publish_version(
         app.state.artifacts,
         app.state.knowledge,
@@ -202,9 +206,26 @@ def test_rejected_metric_does_not_resurface_as_a_registry_decision(app):
     known.version = 3
     assert intake.analysis(known, "repeat", "source") == []
     assert all_decisions(app.state, "p")[0] == []
-    # A genuinely different computation remains reviewable.
-    known.metrics[0].proposed.aggregation = "count"
-    assert intake.analysis(known, "different", "source")
+    # A different confirmed computation in a published version remains reviewable.
+    different = rejected.model_copy(deep=True)
+    different.version = 3
+    different.metrics[0].proposed = different.metrics[0].model_copy(update={"aggregation": "count"})
+    different.metrics[0].proposed_by = "different"
+    different.metrics[0].analysis_observation = MetricAnalysisObservation(
+        run_id="different",
+        basis_key="sum",
+        proposal_key="count",
+        confirmations=["prior-different", "different"],
+    )
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        different,
+        origin="different",
+        applied="approved",
+        replaces=2,
+    )
+    assert intake.analysis(different, "different", "source")
     assert len(all_decisions(app.state, "p")[0]) == 1
 
 
@@ -239,6 +260,14 @@ def test_metric_wording_changes_do_not_create_calculation_decisions(app):
     updated.metrics[0].label = "Total revenue"
     updated.metrics[0].description = "Amount collected"
     updated.metrics[0].synonyms = ["Receipts"]
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        updated,
+        origin="wording",
+        applied="approved",
+        replaces=1,
+    )
     intake = ExpansionIntake(
         app.state.expansion_registry,
         mode="review",

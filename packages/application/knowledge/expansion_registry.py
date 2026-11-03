@@ -3,6 +3,7 @@
 import json
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -40,6 +41,7 @@ def body(model) -> dict:
 class ExpansionRegistry:
     records: ExpansionRepository
     artifacts: ArtifactStore
+    before_review: Callable[[str, str], None] | None = None
 
     @staticmethod
     def content_key(project: str, content: Any) -> str:
@@ -68,6 +70,7 @@ class ExpansionRegistry:
         scope: dict[str, str] | None = None,
         original_family: str = "",
         created_at=None,
+        expected_knowledge_version: int | None = None,
     ) -> Observation:
         id = fingerprint(
             [project, source_kind, source_id, content_version, locator, extractor, run_id]
@@ -81,6 +84,7 @@ class ExpansionRegistry:
         if found:
             if found.data["observation"]["payload_digest"] != digest:
                 raise ExpansionConflict("Repeated observation has different original content")
+            self._check_version(project, found, expected_knowledge_version)
             return Observation.model_validate(found.data["observation"])
         self.artifact(project, payload)
         self.artifact(project, references)
@@ -113,13 +117,19 @@ class ExpansionRegistry:
                     key: {"observation": body(observation), "candidate_id": ""},
                     source_key: {"observation_id": id, "candidate_id": ""},
                 },
+                knowledge_version=expected_knowledge_version,
             )
         except ExpansionConflict:
             found = self.records.get(project, key)
             if found is None or found.data["observation"]["payload_digest"] != digest:
                 raise
+            self._check_version(project, found, expected_knowledge_version)
             return Observation.model_validate(found.data["observation"])
         return observation
+
+    def _check_version(self, project, row, number):
+        if number is not None:
+            self.records.transact(project, {row.key: row.revision}, {}, knowledge_version=number)
 
     def observe(
         self,
@@ -139,6 +149,7 @@ class ExpansionRegistry:
         original_family: str = "",
         polarity: str = "supports",
         review_basis: str | None = None,
+        expected_knowledge_version: int | None = None,
     ) -> Candidate:
         table = getattr(change, "table", None)
         implied = {"table": table} if isinstance(table, str) else {}
@@ -176,7 +187,9 @@ class ExpansionRegistry:
         if observed:
             if observed.data["observation"]["payload_digest"] != digest:
                 raise ExpansionConflict("The same observation identity has different content")
-            return self.refresh_basis(project, observed.data["candidate_id"], review_basis)
+            return self.refresh_basis(
+                project, observed.data["candidate_id"], review_basis, expected_knowledge_version
+            )
         self.artifact(project, contents)
         self.artifact(project, refs)
         self.artifact(project, original)
@@ -210,7 +223,9 @@ class ExpansionRegistry:
             if observed:
                 if observed.data["observation"]["payload_digest"] != digest:
                     raise ExpansionConflict("The same observation identity has different content")
-                return self.refresh_basis(project, observed.data["candidate_id"], review_basis)
+                return self.refresh_basis(
+                    project, observed.data["candidate_id"], review_basis, expected_knowledge_version
+                )
             exact, grouped = (
                 self.records.get(project, exact_key),
                 self.records.get(project, case_key),
@@ -259,15 +274,29 @@ class ExpansionRegistry:
                 and candidate.review_basis
                 and review_basis != candidate.review_basis
             )
-            changed_meaning = old_candidate is None or polarity == "contradicts" or moved_basis
+            supersession_key = "REVIEW_SUPERSESSION#" + case_id
+            supersession = self.records.get(project, supersession_key)
+            reappeared = bool(
+                review.state == "resolved"
+                and supersession
+                and supersession.data["case_revision"] == review.revision
+                and (
+                    source_kind != "analysis"
+                    or knowledge_version > supersession.data["knowledge_version"]
+                )
+            )
+            changed_meaning = (
+                old_candidate is None or polarity == "contradicts" or moved_basis or reappeared
+            )
             candidate = candidate.model_copy(
                 update={
                     "support_revision": candidate.support_revision + 1,
                     "supports": candidate.supports + (polarity == "supports"),
                     "contradictions": candidate.contradictions + (polarity == "contradicts"),
-                    "semantic_revision": candidate.semantic_revision + (polarity == "contradicts"),
+                    "semantic_revision": candidate.semantic_revision
+                    + (polarity == "contradicts" or reappeared),
                     "status": "open"
-                    if polarity == "contradicts" or moved_basis
+                    if polarity == "contradicts" or moved_basis or reappeared
                     else candidate.status,
                     "review_basis": review_basis
                     if review_basis is not None
@@ -298,6 +327,8 @@ class ExpansionRegistry:
             )
             support_key = f"SUPPORT#{candidate_id}#{support.revision:012d}#{observation_id}"
             source_key = f"SOURCE#{fingerprint([source_kind, source_id])}#{observation_id}"
+            support_epoch_key = "SUPPORT_EPOCH#" + case_id
+            support_epoch = self.records.get(project, support_epoch_key)
             expected = {
                 observed_key: None,
                 support_key: None,
@@ -306,6 +337,8 @@ class ExpansionRegistry:
                 review_key: old_case.revision if old_case else None,
                 exact_key: exact.revision if exact else None,
                 case_key: grouped.revision if grouped else None,
+                supersession_key: supersession.revision if supersession else None,
+                support_epoch_key: support_epoch.revision if support_epoch else None,
             }
             puts = {
                 observed_key: {"observation": body(observation), "candidate_id": candidate_id},
@@ -313,6 +346,7 @@ class ExpansionRegistry:
                 source_key: {"candidate_id": candidate_id, "observation_id": observation_id},
                 candidate_key: body(candidate),
                 review_key: body(review),
+                support_epoch_key: {"observation_id": observation_id},
             }
             if exact is None:
                 puts[exact_key] = {"id": candidate_id}
@@ -339,13 +373,21 @@ class ExpansionRegistry:
                 puts.pop(review_key)
                 expected.pop(review_key)
             try:
-                self.records.transact(project, expected, puts)
+                self.records.transact(
+                    project, expected, puts, knowledge_version=expected_knowledge_version
+                )
                 return candidate
             except ExpansionConflict:
                 time.sleep(min(0.001 * 2**attempt, 0.05))
         raise ExpansionConflict("Observation registration is busy; retry the same operation")
 
-    def refresh_basis(self, project: str, id: str, basis: str | None) -> Candidate:
+    def refresh_basis(
+        self,
+        project: str,
+        id: str,
+        basis: str | None,
+        expected_knowledge_version: int | None = None,
+    ) -> Candidate:
         for _ in range(8):
             row = self.records.get(project, "CANDIDATE#" + id)
             if row is None:
@@ -354,6 +396,7 @@ class ExpansionRegistry:
             if candidate.project_id != project:
                 raise ExpansionConflict("Candidate belongs to another project")
             if basis is None or candidate.review_basis == basis:
+                self._check_version(project, row, expected_knowledge_version)
                 return candidate
             case = self.records.get(project, "CASE#" + candidate.case_id)
             assert case is not None
@@ -389,6 +432,7 @@ class ExpansionRegistry:
                         ),
                         epoch_key: {"changed_at": now.isoformat()},
                     },
+                    knowledge_version=expected_knowledge_version,
                 )
                 return candidate
             except ExpansionConflict:
