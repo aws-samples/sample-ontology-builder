@@ -19,6 +19,8 @@ class DynamoImprovementRepository(DynamoExpansionReader):
         expected: dict[str, int | None],
         puts: dict[str, dict[str, Any]],
         deletes: set[str] | None = None,
+        *,
+        knowledge_version: int | None = None,
     ) -> None:
         validate_transaction(expected, puts, deletes)
         operations = [
@@ -32,6 +34,18 @@ class DynamoImprovementRepository(DynamoExpansionReader):
                 }
             }
         ]
+        if knowledge_version is not None:
+            operations.append(
+                {
+                    "ConditionCheck": {
+                        "TableName": self._table.name,
+                        "Key": {"PK": f"PROJECT#{project}", "SK": "KNOWLEDGE#active"},
+                        "ConditionExpression": "#version = :version",
+                        "ExpressionAttributeNames": {"#version": "version"},
+                        "ExpressionAttributeValues": {":version": knowledge_version},
+                    }
+                }
+            )
         for key, revision in expected.items():
             condition = (
                 {"ConditionExpression": "attribute_not_exists(PK)"}

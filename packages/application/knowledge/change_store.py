@@ -66,6 +66,9 @@ class ChangeSet(BaseModel):
     review_key: str = Field(default="", exclude_if=lambda value: not value)
     review_sources: str = Field(default="", exclude_if=lambda value: not value)
     rejection: ReviewRejection | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The stored status stays "discarded", readable by older releases. This is a
+    # publication supersession, not a person's rejection of the proposed meaning.
+    superseded: dict[str, Any] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def new_change_set(
@@ -225,6 +228,20 @@ class InMemoryChangeRepository:
                 del self._claims[(project_id, change_id)]
 
     def put(self, change: ChangeSet, claimed: str | None = None) -> None:
+        if change.superseded is not None:
+            if self._knowledge is None or claimed is None or change.status != "discarded":
+                raise ChangeBusy(change.id)
+            with self._knowledge.source_epoch.lock, self._lock:
+                key = change.project_id, change.id
+                if (
+                    self._claims.get(key, ("",))[0] != claimed
+                    or self._knowledge.pointer(change.project_id)
+                    != change.superseded["knowledge_version"]
+                ):
+                    raise ChangeBusy(change.id)
+                self._items[key] = change
+                del self._claims[key]
+            return
         if change.rejection is not None:
             decision = change.rejection
             if (

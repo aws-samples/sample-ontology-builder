@@ -284,6 +284,15 @@ def create_app(
     app.state.expansion_decisions = ExpansionDecisions(
         app.state.expansion_registry, app.state.identifiers
     )
+    from application.knowledge.review_lifecycle import attach_review_lifecycle
+
+    app.state.review_lifecycle = attach_review_lifecycle(
+        app.state.knowledge,
+        app.state.artifacts,
+        app.state.expansion_registry,
+        app.state.knowledge_changes,
+        app.state.identifiers,
+    )
     # Words prepared in the project's other languages where they are made (a document's
     # analysis, a proposal registered): the knowledge's translator, a test's translate_fn.
     app.state.text_preparer = TextPreparer(

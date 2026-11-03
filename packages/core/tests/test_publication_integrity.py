@@ -190,10 +190,10 @@ def test_code_domain_ids_cannot_collapse_two_dictionaries(render):
         render(snapshot)
 
 
-def test_existing_missing_denominator_is_warned_but_new_and_changed_ones_are_refused():
+def test_historical_missing_denominator_is_readable_but_cannot_be_republished():
     from core.knowledge.edit import MetricUpdate
     from core.knowledge.integrity_errors import KnowledgeIntegrityError
-    from core.knowledge.references import MISSING_DENOMINATOR
+    from core.knowledge.references import MISSING_DENOMINATOR, annotate_missing_denominators
 
     metric = MetricKnowledge(
         id="dw.sales.ratio",
@@ -207,10 +207,12 @@ def test_existing_missing_denominator_is_warned_but_new_and_changed_ones_are_ref
     )
     old = known().model_copy(update={"metrics": [metric]})
     renamed = apply_change(old, MetricUpdate(metric=metric.id, label="Revenue per payer"))
-    warned = validate_references(renamed, old)
+    warned = annotate_missing_denominators(renamed)
     assert warned.metrics[0].problems == [MISSING_DENOMINATOR + "분모 지표가 없습니다: missing"]
     assert old.metrics[0].problems == []
-    assert validate_references(warned, old).metrics[0].problems == warned.metrics[0].problems
+    assert annotate_missing_denominators(warned).metrics[0].problems == warned.metrics[0].problems
+    with pytest.raises(KnowledgeIntegrityError):
+        validate_references(renamed, old)
     for changed in [
         metric.model_copy(update={"id": "dw.sales.new"}),
         metric.model_copy(update={"divide_by": "other_missing"}),
@@ -230,3 +232,80 @@ def test_existing_missing_denominator_is_warned_but_new_and_changed_ones_are_ref
     assert validate_references(restored, warned).metrics[0].problems == []
     with pytest.raises(KnowledgeIntegrityError):
         validate_references(old, restored)
+
+
+def test_reference_normalization_is_pure_idempotent_and_preserves_historical_definitions():
+    from core.knowledge.integrity_errors import KnowledgeIntegrityError
+    from core.knowledge.model import DefinitionPair, MetricComputation, NameCollision
+    from core.knowledge.references import normalize_references
+
+    metric = MetricKnowledge(
+        id="amount", name="amount", label="Amount", table="dw.sales",
+        aggregation="sum", target_column="amount", time_column=None,
+    )  # fmt: skip
+    denominator = metric.model_copy(
+        update={"id": "rows", "name": "rows", "aggregation": "count", "target_column": None}
+    )
+    metric = metric.model_copy(
+        update={
+            "divide_by": denominator.id,
+            "proposed": metric.model_copy(update={"divide_by": "future-denominator"}),
+            "declined": [
+                MetricComputation(
+                    aggregation="sum",
+                    target_column="amount",
+                    time_column=None,
+                    divide_by="old-denominator",
+                ),
+                MetricComputation(
+                    aggregation="sum",
+                    target_column="amount",
+                    time_column=None,
+                    divide_by=denominator.id,
+                ),
+            ],
+        }
+    )
+    good = DefinitionPair(metrics=("amount", "rows"), smaller="rows", decided="amount")
+    original = known().model_copy(
+        update={
+            "metrics": [metric, denominator],
+            "definition_pairs": [
+                good,
+                DefinitionPair(metrics=("amount", "gone")),
+                DefinitionPair(metrics=("amount", "amount")),
+                DefinitionPair(metrics=("amount", "rows"), smaller="gone"),
+                DefinitionPair(metrics=("amount", "rows"), decided="gone"),
+            ],
+            "name_collisions": [
+                NameCollision(word="amount", metrics=["amount", "gone", "rows", "rows"]),
+                NameCollision(word="old", metrics=["amount", "gone"]),
+            ],
+            "edits": [{"kind": "metric.remove", "metric": "old-denominator"}],
+        }
+    )
+    before = original.model_dump_json()
+    normalized, report = normalize_references(original)
+    assert normalized.definition_pairs == [good]
+    assert normalized.name_collisions == [NameCollision(word="amount", metrics=["amount", "rows"])]
+    assert [item.reason for item in report.removed_definition_pairs] == [
+        "missing_metric",
+        "same_metric",
+        "invalid_smaller",
+        "invalid_decision",
+    ]
+    assert len(report.changed_name_collisions) == 2
+    assert report.model_dump(mode="json")["changed"]
+    assert normalized.metrics[0].proposed is None
+    assert normalized.metrics[0].declined == [metric.declined[1]]
+    assert report.archived_metric_proposals[0].value == metric.proposed
+    assert report.archived_declined_definitions[0].value == metric.declined[0]
+    assert normalized.metrics[0].divide_by == metric.divide_by
+    assert normalized.metrics[1] == denominator and normalized.edits == original.edits
+    assert original.model_dump_json() == before
+    again, second = normalize_references(normalized)
+    assert again is normalized and not second.changed
+    assert validate_references(normalized).metrics == normalized.metrics
+    with pytest.raises(KnowledgeIntegrityError) as invalid:
+        validate_references(original)
+    assert invalid.value.detail["code"] == "knowledge.invalid_derived_reference"

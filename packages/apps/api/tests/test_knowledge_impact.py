@@ -107,7 +107,7 @@ def test_new_integrity_errors_are_structured_422_in_impact_propose_and_legacy_ap
     assert app.state.knowledge_changes.get(project_id, pending.id).status == "pending"
 
 
-def test_legacy_missing_denominator_allows_ordinary_edits_and_is_visible_in_problems(
+def test_legacy_missing_denominator_is_readable_but_blocks_republication_until_repaired(
     app, client, project_id, as_user, scoped
 ):
     from core.knowledge.edit import MetricUpdate
@@ -124,7 +124,8 @@ def test_legacy_missing_denominator_allows_ordinary_edits_and_is_visible_in_prob
     impact = client.post(
         paths + "/impact", json={"changes": [change.model_dump()]}, headers=as_user("alice")
     )
-    assert impact.status_code == 200, impact.text
+    assert impact.status_code == 422, impact.text
+    assert impact.json()["detail"]["code"] == "knowledge.missing_denominator"
     result = client.post(
         paths + "/changes",
         json={
@@ -140,13 +141,55 @@ def test_legacy_missing_denominator_allows_ordinary_edits_and_is_visible_in_prob
         },
         headers=as_user("alice"),
     )
-    assert result.status_code == 201, result.text
+    assert result.status_code == 422, result.text
+    assert result.json()["detail"]["code"] == "knowledge.missing_denominator"
     from application.knowledge.knowledge_store import load_snapshot
 
     now = load_snapshot(app.state.artifacts, app.state.knowledge.active(project_id))
     metric = next(m for m in now.metrics if m.id == rows)
-    assert metric.label == "Readable label" and metric.divide_by == "missing"
+    assert app.state.knowledge.active(project_id).version == before.version
+    assert metric.label != "Readable label" and metric.divide_by == "missing"
     assert any("knowledge.missing_denominator" in p for p in metric.problems)
+
+
+def test_restore_creates_clean_reference_version_without_rewriting_history(
+    app, client, project_id, as_user
+):
+    from datetime import UTC, datetime
+
+    from application.knowledge.knowledge_store import load_snapshot, publish_version
+
+    def old_references(snapshot):
+        metric = snapshot["metrics"][0]["id"]
+        snapshot["definition_pairs"] = [{"metrics": [metric, "retired-metric"]}]
+        snapshot["name_collisions"] = [{"word": "old name", "metrics": [metric, "retired-metric"]}]
+
+    old = rewrite_active(app, project_id, old_references)
+    original = app.state.artifacts.get_json(old.snapshot_key)
+    newer = load_snapshot(app.state.artifacts, old).model_copy(
+        update={"version": old.version + 1, "created_at": datetime.now(UTC)}, deep=True
+    )
+    newer.tables[0].label = "Current table label"
+    current = publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        newer,
+        origin="change:new-label",
+        applied="approved",
+        replaces=old.version,
+    )
+    response = client.post(
+        f"/projects/{project_id}/knowledge/versions/{old.version}/restore",
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 200, response.text
+    restored = app.state.knowledge.active(project_id)
+    assert restored.version > current.version
+    normalized = load_snapshot(app.state.artifacts, restored)
+    assert normalized.definition_pairs == []
+    assert all("retired-metric" not in group.metrics for group in normalized.name_collisions)
+    assert app.state.artifacts.get_json(old.snapshot_key) == original
+    assert restored.reference_normalization_key
 
 
 def test_final_publication_integrity_error_is_also_structured_422(

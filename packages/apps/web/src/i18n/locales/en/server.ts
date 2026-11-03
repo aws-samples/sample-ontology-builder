@@ -2,6 +2,8 @@ import type ko from '../ko/server';
 
 /** Fixed messages emitted by the service; keys preserve existing stored errors. */
 export default {
+  '선택한 후보를 현재 지식에 적용할 수 없습니다. 참조하는 지표와 테이블을 확인해 주세요.':
+    'The selected candidate cannot be applied to the current knowledge. Check its referenced metrics and tables.',
   '답할 수 없는 질문입니다.': 'This question cannot be answered.',
   ' 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요.':
     ' The following period is not available yet. Ask about a completed period.',

@@ -85,6 +85,46 @@ def test_a_grounded_metric_has_no_issues():
     assert check(result, TABLE, PROFILE) == []
 
 
+def test_maintenance_dates_are_not_proposed_as_business_metric_clocks():
+    dated = TABLE.model_copy(
+        update={
+            "columns": [
+                *TABLE.columns,
+                Column(name="last_update", type="timestamp"),
+                Column(name="create_date", type="date"),
+            ]
+        }
+    )
+    result = interpretation(
+        metric(name="revenue", time_column="last_update"),
+        metric(
+            name="created_count",
+            aggregation="count",
+            target_column=None,
+            time_column="create_date",
+        ),
+        metric(
+            name="last_modified",
+            aggregation="max",
+            target_column="last_update",
+            time_column="last_update",
+        ),
+    )
+    issues = check(result, dated, PROFILE)
+    assert len(issues) == 1
+    assert issues[0].where == "metric revenue"
+    assert "Audit timestamp" in issues[0].problem
+
+
+def test_maintenance_clock_names_do_not_include_creation_or_activity_dates():
+    from core.sources.time_roles import audit_time
+
+    for name in ("last_update", "updated_at", "modifiedAt", "upd_dttm", "load_date", "etl_ts"):
+        assert audit_time(name), name
+    for name in ("create_date", "created_at", "signup_on", "payment_date", "last_login_at"):
+        assert not audit_time(name), name
+
+
 def test_unknown_columns_non_numeric_sums_and_unseen_values_are_reported():
     result = interpretation(
         metric(name="a", target_column="nope"),

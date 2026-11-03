@@ -14317,6 +14317,18 @@
         "type": "null"
        }
       ]
+     },
+     "superseded": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Superseded"
      }
     },
     "type": "object",
@@ -23247,6 +23259,11 @@
      "graph_manifest_key": {
       "type": "string",
       "title": "Graph Manifest Key",
+      "default": ""
+     },
+     "reference_normalization_key": {
+      "type": "string",
+      "title": "Reference Normalization Key",
       "default": ""
      }
     },

@@ -79,6 +79,7 @@ from application.knowledge.display_texts import TextPreparer
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
+from application.knowledge.review_lifecycle import attach_review_lifecycle
 from application.knowledge.translation import TRANSLATE_ROUNDS, Translation
 from application.projects.csv_import import CsvImportPipeline
 from application.projects.json_import import JsonPreparation
@@ -134,6 +135,21 @@ logs.configure()
 
 
 @cache
+def _knowledge() -> DynamoKnowledgeRepository:
+    settings = get_settings()
+    knowledge = DynamoKnowledgeRepository(settings.table_name)
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    attach_review_lifecycle(
+        knowledge,
+        artifacts,
+        ExpansionRegistry(DynamoExpansionRepository(settings.table_name), artifacts),
+        DynamoChangeRepository(settings.table_name),
+        DynamoIdentifierRepository(settings.table_name),
+    )
+    return knowledge
+
+
+@cache
 def _expansion() -> ExpansionIntake | None:
     settings = get_settings()
     if settings.knowledge_review_mode == "legacy":
@@ -145,7 +161,7 @@ def _expansion() -> ExpansionIntake | None:
         ),
         settings.knowledge_review_mode,
         DynamoIdentifierRepository(settings.table_name),
-        DynamoKnowledgeRepository(settings.table_name),
+        _knowledge(),
         texts=CandidateTexts(
             _text_preparer(),
             lambda project_id: knowledge_languages(
@@ -176,7 +192,7 @@ def _analysis() -> Pipeline:
         profile_fn=profile_source_table,
         query_factory=source_query,
         interpret_fn=interpret_with_bedrock,
-        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        knowledge=_knowledge(),
         identifiers=DynamoIdentifierRepository(settings.table_name),
         expansion=_expansion(),
         semantics_budget_share=settings.semantics_budget_share,
@@ -198,7 +214,7 @@ def _translation() -> Translation:
     settings = get_settings()
     return Translation(
         artifacts=S3ArtifactStore(settings.artifact_bucket),
-        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        knowledge=_knowledge(),
         projects=DynamoProjectRepository(settings.table_name),
         # The analysis's model: customer words go to Claude alone (the stack's check).
         translate=translate_with_bedrock(settings.llm_model_id),
@@ -295,7 +311,7 @@ def _collections() -> Collections:
         DynamoCollectionRepository(settings.table_name),
         DynamoDocumentRepository(settings.table_name),
         S3CollectionFiles(settings.document_bucket),
-        DynamoKnowledgeRepository(settings.table_name),
+        _knowledge(),
         S3ArtifactStore(settings.artifact_bucket),
         DynamoChangeRepository(settings.table_name),
         analysis_profile=settings.llm_model_id
@@ -377,7 +393,7 @@ def _source_knowledge():
         S3DocumentFiles(settings.document_bucket),
         DynamoDocumentRepository(settings.table_name),
         DynamoCollectionRepository(settings.table_name),
-        DynamoKnowledgeRepository(settings.table_name),
+        _knowledge(),
     )
     state = SimpleNamespace(
         projects=DynamoProjectRepository(settings.table_name),
@@ -402,7 +418,7 @@ def _documents() -> DocumentPipeline:
         documents=DynamoDocumentRepository(settings.table_name),
         files=S3DocumentFiles(settings.document_bucket),
         artifacts=S3ArtifactStore(settings.artifact_bucket),
-        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        knowledge=_knowledge(),
         expansion=_expansion(),
         source_knowledge=_source_knowledge(),
         model_id=settings.llm_model_id,
@@ -438,7 +454,7 @@ def _context() -> ContextService:
         files=S3DocumentFiles(settings.document_bucket),
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         sources=DynamoSourceRepository(settings.table_name),
-        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        knowledge=_knowledge(),
         project_open=project_open,
     )
 

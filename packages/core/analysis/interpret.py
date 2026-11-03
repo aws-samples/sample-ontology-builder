@@ -35,6 +35,7 @@ from core.analysis.unseen import unseen_values
 from core.bedrock import LONG_OUTPUT_TOKENS
 from core.languages import LANGUAGE_NAMES
 from core.sources.catalog import Table, labels_shown
+from core.sources.time_roles import audit_time
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -129,7 +130,9 @@ class Metric(BaseModel):
         description="이 지표에 항상 적용해야 하는 조건. 근거가 없으면 비워 두고 unknowns에 적는다",
     )
     time_column: str | None = Field(
-        default=None, description="기간 조건을 걸 시간 컬럼. 모르면 null"
+        default=None,
+        description="기간 조건을 걸 업무 시간 컬럼. "
+        "관리·수정·적재 시각은 기본값으로 쓰지 않고, 모르면 null",
     )
     divide_by: str | None = Field(
         default=None,
@@ -222,6 +225,10 @@ Rules:
   (or count of rows), optional filters, and the time column that scopes a period.
   Filters use values seen in the profile. Do not turn every number into a metric:
   pick the measures a business user would ask about.
+- Row maintenance timestamps (last_update, updated_at, modified_at, load/ETL time)
+  are not default dates for business figures. Leave time_column null when no business
+  date is known. A creation date may count registrations, but not all current entities.
+  A metric explicitly taking min/max of the maintenance timestamp itself is valid.
 - A column with `outcome_values` marks outcomes, listed by the operation they are the
   outcomes of (the code table's category, or the action its labels name): a rate (a
   success rate) is one operation's successes over its finished ones, the values that
@@ -462,6 +469,16 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
             if not holds_time(column.type, profiles.get(metric.time_column)):
                 issues.append(
                     Issue(where=where, problem=f"{TIME_COLUMN_PROBLEM}{metric.time_column}")
+                )
+            elif audit_time(metric.time_column) and not (
+                metric.target_column == metric.time_column and metric.aggregation in {"min", "max"}
+            ):
+                issues.append(
+                    Issue(
+                        where=where,
+                        problem="Audit timestamp is not an implicit business date: "
+                        + metric.time_column,
+                    )
                 )
         named = [c for c in metric.filters if known(where, c.column)]
         issues += [

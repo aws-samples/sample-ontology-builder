@@ -31,6 +31,12 @@ type ReviewCase = {
   current_decision: string;
   /** Its target's words in the project's languages, prepared when it was registered. */
   texts?: KeptTexts;
+  superseded?: {
+    reason: string;
+    knowledge_version: number;
+    previous_version: number | null;
+    references: string[];
+  };
 };
 type Candidate = {
   case_revision?: number;
@@ -45,7 +51,41 @@ type Candidate = {
   requires?: { target: string; case_id: string }[];
   /** Its words in the project's languages, prepared when it was registered. */
   texts?: KeptTexts;
+  applicability?: {
+    applicable: boolean;
+    issues: { code: string; reference: string }[];
+  };
 };
+
+function CandidateApplicability({ candidate }: { candidate: Candidate }) {
+  const { t } = useTranslation('review');
+  if (candidate.applicability?.applicable !== false) return null;
+  const known = [
+    'missing_denominator',
+    'missing_table',
+    'denominator_self',
+    'denominator_table',
+    'denominator_ratio',
+    'superseded',
+  ] as const;
+  return (
+    <div role="status">
+      <strong>{t('registry.notApplicable')}</strong>
+      <ul>
+        {candidate.applicability.issues.map((issue, index) => {
+          const code = known.find((value) => value === issue.code);
+          return (
+            <li key={index}>
+              {code
+                ? t(`registry.applicability.${code}`, { reference: issue.reference })
+                : t('registry.notApplicable')}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 /** A case's target as the reader reads it: its kept words in the screen's language. */
 function caseTarget(item: ReviewCase): Picked {
@@ -164,7 +204,9 @@ function ReviewInbox({
                   <PreparingMark picked={caseTarget(item)} />
                   <span className="knowledge-review-case-meta">
                     <span>{t('registry.alternatives', { count: item.candidates })}</span>
-                    <span data-state={item.state}>{t(`registry.state.${item.state}`)}</span>
+                    <span data-state={item.state}>
+                      {t(`registry.state.${item.superseded ? 'superseded' : item.state}`)}
+                    </span>
                   </span>
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
@@ -225,7 +267,7 @@ function ReviewCasePanel({
         decision?: Decision;
       }>(`${base(projectId)}/cases/${encodeURIComponent(id)}?after=${encodeURIComponent(after)}`),
   });
-  const selected = choice;
+  const selected = item.data?.candidates.find((candidate) => candidate.id === choice?.id) ?? choice;
   const activeDecision = decision ?? item.data?.decision;
   const missingDependency = selected?.requires?.some(
     (need) => !need.case_id || !dependencies[need.case_id],
@@ -289,6 +331,13 @@ function ReviewCasePanel({
           <PreparingMark picked={caseTarget(item.data.case)} />
         </h3>
       )}
+      {item.data?.case.superseded && (
+        <p role="status">
+          {t('registry.supersededNote', {
+            version: item.data.case.superseded.knowledge_version,
+          })}
+        </p>
+      )}
       {item.data?.candidates.map((candidate) => (
         <div className="knowledge-review-alternative" key={candidate.id}>
           <label>
@@ -310,6 +359,7 @@ function ReviewCasePanel({
             </span>
           </label>
           <CandidateFields value={candidate.value} />
+          <CandidateApplicability candidate={candidate} />
           <p>
             {t('registry.sourcesCount', { count: candidate.supports })} ·{' '}
             {t('registry.contradictionsCount', { count: candidate.contradictions })} ·{' '}
@@ -369,6 +419,11 @@ function ReviewCasePanel({
               !choice ||
               selected?.status === 'rejected' ||
               selected?.status === 'separate' ||
+              selected?.applicability?.applicable === false ||
+              item.data?.case.superseded != null ||
+              Object.values(dependencies).some(
+                (candidate) => candidate.applicability?.applicable === false,
+              ) ||
               missingDependency ||
               !reason.trim() ||
               prepare.isPending

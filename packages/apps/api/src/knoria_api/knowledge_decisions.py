@@ -39,6 +39,9 @@ router = APIRouter(
 def all_decisions(
     state: Any, project_id: str
 ) -> tuple[list[dict[str, Any]], KnowledgeVersion | None]:
+    lifecycle = getattr(state, "review_lifecycle", None)
+    if lifecycle is not None:
+        lifecycle.ensure_current(project_id)
     artifacts = decision_artifacts(state)
     # Overlap the immutable snapshot read with the registry partition reads.
     with ThreadPoolExecutor(max_workers=1) as reads:

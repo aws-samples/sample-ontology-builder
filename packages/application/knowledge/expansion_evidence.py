@@ -92,6 +92,10 @@ class ExpansionEvidence:
             if row is None:
                 continue
             case = ReviewCase.model_validate(row.data)
+            from application.knowledge.review_lifecycle import superseded_case
+
+            if superseded_case(self.registry, case):
+                continue
             if case.state == "open":
                 continue
             if case.current_decision:

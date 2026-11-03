@@ -54,6 +54,111 @@ def selected(candidate):
     ]
 
 
+def test_unavailable_denominator_is_visible_blocked_and_recovers_when_restored(
+    expansion_world, app, client, as_user
+):
+    from application.knowledge.expansion_basis import canonical_snapshot
+    from application.knowledge.knowledge_store import publish_version
+    from core.knowledge.edit import MetricAdd, MetricDefinition
+    from core.knowledge.model import ColumnKnowledge, MetricKnowledge, TableKnowledge
+
+    world, _ = expansion_world
+    current = world.snapshot().model_copy(
+        update={
+            "version": 2,
+            "tables": [
+                TableKnowledge(
+                    id="db.things",
+                    database="db",
+                    name="things",
+                    source_id="source",
+                    columns=[ColumnKnowledge(name="id", type="bigint", role="identifier")],
+                )
+            ],
+        }
+    )
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        current,
+        origin="test",
+        applied="approved",
+        replaces=1,
+    )
+    canonical = canonical_snapshot(world.snapshot(), app.state.identifiers)
+    candidate = app.state.expansion_registry.observe(
+        world.project,
+        MetricAdd(
+            table=canonical.tables[0].id,
+            name="new_ratio",
+            definition=MetricDefinition(
+                label="New ratio", aggregation="count", divide_by="metric_missing"
+            ),
+        ),
+        source_kind="person",
+        source_id="alice",
+        content_version="1",
+        locator="new ratio",
+        extractor="test",
+        run_id="test",
+        knowledge_version=2,
+    )
+    base = f"/projects/{world.project}/knowledge/review"
+    read = client.get(base + f"/cases/{candidate.case_id}", headers=as_user("alice")).json()
+    assert read["candidates"][0]["applicability"] == {
+        "applicable": False,
+        "issues": [{"code": "missing_denominator", "reference": "metric_missing"}],
+    }
+    payload = {
+        "revision": read["case"]["revision"],
+        "selected": selected(candidate),
+        "action": "adopt",
+        "reason": "Checked",
+        "operation_id": "ratio",
+    }
+    refused = client.post(
+        base + f"/cases/{candidate.case_id}/decisions",
+        headers=as_user("alice"),
+        json=payload,
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "knowledge.candidate_not_applicable"
+    assert app.state.expansion_registry.candidate(world.project, candidate.id).status == "open"
+
+    repaired = current.model_copy(
+        update={
+            "version": 3,
+            "metrics": [
+                MetricKnowledge(
+                    id="metric_missing",
+                    name="denominator",
+                    label="Denominator",
+                    table="db.things",
+                    aggregation="count",
+                    target_column=None,
+                    time_column=None,
+                )
+            ],
+        }
+    )
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        repaired,
+        origin="test",
+        applied="approved",
+        replaces=2,
+    )
+    read = client.get(base + f"/cases/{candidate.case_id}", headers=as_user("alice")).json()
+    assert read["candidates"][0]["applicability"] == {"applicable": True, "issues": []}
+    accepted = client.post(
+        base + f"/cases/{candidate.case_id}/decisions",
+        headers=as_user("alice"),
+        json=payload,
+    )
+    assert accepted.status_code == 200, accepted.text
+
+
 def test_review_preserves_sources_and_publishes_only_after_impact_confirmation(
     expansion_world,
     app,

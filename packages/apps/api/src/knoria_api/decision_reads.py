@@ -61,6 +61,8 @@ class DecisionRecords:
         expected: dict[str, int | None],
         puts: dict[str, dict[str, Any]],
         deletes: set[str] | None = None,
+        *,
+        knowledge_version: int | None = None,
     ) -> None:
         raise PermissionError("Decision read view cannot write")
 

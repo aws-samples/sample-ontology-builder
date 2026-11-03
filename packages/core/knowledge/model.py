@@ -709,6 +709,10 @@ class TermKnowledge(Persisted):
 
 
 class KnowledgeSnapshot(Persisted):
+    # Publication preparation may run before the final writer. Carry its exact
+    # normalization archive to that writer without adding it to the stored snapshot.
+    _reference_normalization: dict[str, Any] | None = PrivateAttr(default=None)
+
     # The schema of the release that wrote it (SNAPSHOT_SCHEMA); stored before it: 1.
     schema_version: int = 1
     identifier_format: IdentifierFormat = Field(

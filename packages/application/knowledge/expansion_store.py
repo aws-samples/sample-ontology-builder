@@ -3,6 +3,7 @@
 import copy
 import json
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -33,6 +34,8 @@ class ExpansionRepository(Protocol):
         expected: dict[str, int | None],
         puts: dict[str, dict[str, Any]],
         deletes: set[str] | None = None,
+        *,
+        knowledge_version: int | None = None,
     ) -> None: ...
 
 
@@ -52,6 +55,7 @@ class InMemoryExpansionRepository:
     def __init__(self, lock: Any = None) -> None:
         self._lock = lock or threading.RLock()
         self._rows: dict[tuple[str, str], Row] = {}
+        self.knowledge_version: Callable[[str], int | None] = lambda _project: None
 
     def get(self, project, key):
         with self._lock:
@@ -72,9 +76,14 @@ class InMemoryExpansionRepository:
             selected = rows[:limit]
             return copy.deepcopy(selected), selected[-1].key if len(rows) > limit else None
 
-    def transact(self, project, expected, puts, deletes=None):
+    def transact(self, project, expected, puts, deletes=None, *, knowledge_version=None):
         validate_transaction(expected, puts, deletes)
         with self._lock:
+            if (
+                knowledge_version is not None
+                and self.knowledge_version(project) != knowledge_version
+            ):
+                raise ExpansionConflict("Knowledge changed during review reconciliation")
             for key, revision in expected.items():
                 actual = self._rows.get((project, key))
                 if (actual.revision if actual else None) != revision:
