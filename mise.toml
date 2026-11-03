@@ -265,6 +265,8 @@ echo "installed $message"
 
 [tasks.typecheck]
 description = "Typecheck the web app and infrastructure"
+# The web app's typecheck outgrew node's default heap on the CI runner (OOM, 2026-11-02).
+env = { NODE_OPTIONS = "--max-old-space-size=6144" }
 run = "pnpm -r typecheck"
 
 [tasks.build]
