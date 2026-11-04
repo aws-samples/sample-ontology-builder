@@ -11,6 +11,11 @@ export default {
     title: '{{count}} selected query targets',
   },
   answer: {
+    refineTime: 'Specify the period and aggregation to ask again',
+    refineTimeHint:
+      'Keep the subject and filters, and specify the period (for example, 2025) and aggregation (such as average or total).',
+    refineTimeSend: 'Ask the revised question',
+    refineTimeSent: 'Revised question sent',
     recordScopeUnverified:
       'The query could not be confirmed to preserve the requested records. This result does not establish whether those records exist.',
     population: {
@@ -406,6 +411,8 @@ export default {
     },
   },
   page: {
+    pendingKnowledge:
+      '{{count}} knowledge candidates await review. Questions use the currently active knowledge.',
     refreshFailed:
       'The conversation could not be refreshed. Your last loaded content is still shown.',
     refreshRetry: 'Refresh again',

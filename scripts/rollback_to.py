@@ -195,13 +195,25 @@ def running_candidates(table_name: str) -> list[Any]:
 
     from application.analysis import deadlines
     from application.analysis.analysis_store import AnalysisRun
+    from application.analysis.republish import PublicationJob
 
     runs = [AnalysisRun.model_validate_json(i["run"]) for i in _items(table_name, "ANALYSIS#")]
     # Read as the API reads it: one past its deadline stopped for certain and publishes
     # nothing later, so it does not hold the rollback (a stale record would, forever).
     now = datetime.now(UTC)
-    return [
+    analyses = [
         r for r in (deadlines.run(r, now) for r in runs) if r.candidate and r.status == "running"
+    ]
+    publications = [
+        PublicationJob.model_validate_json(i["job"]) for i in _items(table_name, "PUBLICATION#")
+    ]
+    return [
+        *analyses,
+        *(
+            j
+            for j in publications
+            if j.status == "running" and now - j.created_at < deadlines.PIPELINE_DEADLINE
+        ),
     ]
 
 

@@ -3,7 +3,24 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import type { CsvPreview } from '../../lib/sources';
-import { CsvUploadDialog } from './CsvUploadDialog';
+import { CsvUploadDialog, TableEditor } from './CsvUploadDialog';
+
+test('comma amounts suggest checking the original without converting values or types', () => {
+  const changed = vi.fn();
+  render(
+    <TableEditor
+      preview={{ delimiter: ',', rows: [['1,100'], ['200']] }}
+      spec={{
+        table_name: 'amounts',
+        columns: [{ name: 'amount', source_name: '금액', type: 'string' }],
+      }}
+      onChange={changed}
+    />,
+  );
+  expect(screen.getByRole('note')).toHaveTextContent('천 단위 구분자인지 확인');
+  expect(screen.getByRole('combobox')).toHaveValue('string');
+  expect(changed).not.toHaveBeenCalled();
+});
 
 vi.mock('../../lib/sources', async (original) => {
   const actual = await original<typeof import('../../lib/sources')>();

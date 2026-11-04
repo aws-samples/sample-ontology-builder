@@ -344,8 +344,20 @@ export function TableEditor({
       ...spec,
       columns: spec.columns.map((c, i) => (i === index ? { ...c, type } : c)),
     });
+  const commaColumns = spec.columns
+    .filter((_, index) =>
+      preview.rows.some((row) =>
+        /^[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test((row[index] ?? '').trim()),
+      ),
+    )
+    .map((column) => column.source_name || column.name);
   return (
     <div className="csv-table-editor">
+      {!json && commaColumns.length > 0 && (
+        <p className="field-hint" role="note">
+          {t('csv.commaAmounts', { columns: commaColumns.join(', ') })}
+        </p>
+      )}
       {!json && (
         <p className="field-hint">
           {t('csv.delimiter', {

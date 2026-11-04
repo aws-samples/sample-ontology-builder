@@ -107,3 +107,39 @@ def test_a_read_that_raises_leaves_no_evidence_and_says_so():
     assert read.found == [] and read.partial
     complete = graph_evidence("reader", Documents(3), call=lambda *a, **k: {"bindings": []})
     assert not complete("p", SNAPSHOT, SPEC).partial
+
+
+def test_parallel_reads_keep_timing_in_the_callers_trace_without_source_text():
+    from core.query.execution_trace import Trace, tracing
+
+    def call(*args, **kwargs):
+        return {
+            "bindings": [row("d000")],
+            "timings": {
+                "cold_start": True,
+                "lambda_request_id": "request-1",
+                "connect_ms": 17.0,
+                "response_wait_ms": float("nan"),
+                "body_read_ms": -1,
+                "sign_ms": True,
+                "request_ms": 10**1000,
+                "handler_ms": 0,
+                "private": "do not keep this",
+            },
+        }
+
+    trace = Trace({"turn_id": "turn-1"})
+    with tracing(trace):
+        read = graph_evidence("reader", Documents(60), call=call)("p", SNAPSHOT, SPEC)
+    assert not read.partial and read.found
+    observations = [s for s in trace.spans if s["kind"] == "evidence.invoke"]
+    assert len(observations) == 2
+    for observed in observations:
+        assert observed["connect_ms"] == 17
+        assert observed["cold_start"] is True
+        assert observed["outside_handler_ms"] == observed["invoke_ms"]
+        assert observed["lambda_request_id"] == "request-1"
+        assert (
+            not {"private", "response_wait_ms", "body_read_ms", "sign_ms", "request_ms"}
+            & observed.keys()
+        )

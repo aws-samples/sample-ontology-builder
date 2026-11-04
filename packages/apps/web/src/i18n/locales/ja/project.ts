@@ -9,6 +9,11 @@ export default {
     title: '選択した照会対象 {{count}}件',
   },
   answer: {
+    refineTime: '期間と集計方法を指定して再質問',
+    refineTimeHint:
+      '対象と条件を維持し、期間（例：2025年）と集計方法（平均・合計など）を具体的に入力してください。',
+    refineTimeSend: '修正した質問を送信',
+    refineTimeSent: '修正した質問を送信しました',
     recordScopeUnverified:
       '要求された記録の範囲を維持する照会を確定できませんでした。この結果だけでは記録の有無を判断できません。',
     population: {
@@ -387,6 +392,8 @@ export default {
     },
   },
   page: {
+    pendingKnowledge:
+      '反映待ちの知識候補が{{count}}件あります。質問には現在適用されている知識を使用します。',
     refreshFailed: '会話を更新できませんでした。最後に読み込んだ内容を表示しています。',
     refreshRetry: '再読み込み',
     refreshing: '再読み込み中…',

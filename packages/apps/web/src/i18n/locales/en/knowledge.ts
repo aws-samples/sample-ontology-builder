@@ -297,6 +297,17 @@ export default {
     unsafe: 'A confirmed question would answer differently · check if this is intended',
   },
   versions: {
+    republish: 'Rebuild candidate on current knowledge',
+    republishHint:
+      'If other knowledge was applied first, rebuild a candidate from the saved analysis against the current knowledge.',
+    republishConfirm:
+      'This repeats data validation and may take time and incur query costs. Review and apply the resulting candidate separately.',
+    republishWorking: 'Rebuilding the candidate. Questions continue to use the active knowledge.',
+    republishReady: 'The candidate is ready. Review its changes before applying it.',
+    republishUnchanged:
+      'The result matches the current knowledge, so no new candidate was created.',
+    republishFailed:
+      'The candidate could not be rebuilt. Check the latest analysis of this source before trying again.',
     loading: 'Loading version changes',
     browser: {
       title: 'Changed items',

@@ -12,6 +12,13 @@ from mcp_contract.api import ApiError
 from mcp_contract.data import encoded, page
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
+from application.analysis.analysis_store import SourceBusy
+from application.analysis.republish import (
+    PublicationJob,
+    PublicationStartRefused,
+    Republish,
+    RepublishRefused,
+)
 from application.artifacts import ArtifactStore
 from application.knowledge.change_store import ChangeRepository
 from application.knowledge.knowledge_store import (
@@ -379,6 +386,41 @@ def _candidate(knowledge: KnowledgeRepository, project_id: str, number: int) -> 
     if version.status != "candidate":
         raise HTTPException(409, "검토를 기다리는 후보 버전이 아닙니다.")
     return version
+
+
+@router.get("/versions/{number}/republish")
+def publication_status(
+    project_id: str,
+    number: int,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> PublicationJob | None:
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    service: Republish = request.app.state.republish
+    return service.latest(project_id, number)
+
+
+@router.post("/versions/{number}/republish", status_code=202)
+def republish_candidate(
+    project_id: str,
+    number: int,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> PublicationJob:
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    service: Republish = request.app.state.republish
+    try:
+        return service.start(
+            project_id, number, principal.sub, request.app.state.publication_starter
+        )
+    except SourceBusy as error:
+        raise HTTPException(409, "이 소스의 분석이나 후보 준비가 이미 진행 중입니다.") from error
+    except RepublishRefused as error:
+        raise HTTPException(409, str(error)) from error
+    except PublicationStartRefused as error:
+        raise HTTPException(503, str(error)) from error
 
 
 @router.post("/versions/{number}/promote")

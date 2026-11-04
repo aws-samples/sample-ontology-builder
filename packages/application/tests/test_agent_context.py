@@ -332,10 +332,16 @@ def test_the_last_allowed_response_is_asked_to_answer_in_its_own_words():
     ],
 )
 def test_past_a_tool_or_data_question_limit_the_turn_answers_from_what_it_gathered(limits, script):
+    from core.query.execution_trace import Trace, tracing
+
     model = Script(**script)
     roomy = LIMITS.model_copy(update={"context_bytes": 160_000, **limits})
     loop, turn = loop_for(model, roomy)
-    asyncio.run(loop._run(turn))
+    trace = Trace({})
+    with tracing(trace):
+        asyncio.run(loop._run(turn))
+    events = [s for s in trace.spans if s["kind"] == "agent.limit"]
+    assert any(s["resource"] in limits and s["action"] == "drop_tool" for s in events)
     assert turn.status == "completed", turn.error
     assert turn.text.startswith("사용 중인 프로파일은 30개입니다.") and "작업 한도" in turn.text
     assert len(turn.calls) <= roomy.tool_calls

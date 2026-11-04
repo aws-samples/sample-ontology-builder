@@ -280,6 +280,46 @@ def composition_tokens(turn: AgentTurn) -> int:
     return max(turn.limits.output_tokens, ceiling)
 
 
+def response_tokens(turn: AgentTurn, forced: str | None = None) -> int:
+    """The per-response cap, distinct from the turn's accumulated output tokens."""
+    if forced == "compose_answer":
+        return composition_tokens(turn)
+    return (
+        max(turn.limits.output_tokens, SOURCE_RESPONSE_TOKENS)
+        if turn.source_revisions
+        else turn.limits.output_tokens
+    )
+
+
+def budget_state(turn: AgentTurn) -> dict[str, Any]:
+    """Quantities only: diagnostics must not copy questions, tool arguments or source text."""
+    return {
+        "configured": turn.limits.model_dump(),
+        "used": {
+            "model_calls": turn.model_calls,
+            "charged_tool_calls": spent(turn),
+            "raw_tool_calls": len(turn.calls),
+            "data_calls": sum(call.name in DATA_TOOLS for call in turn.calls),
+            "input_tokens": turn.input_tokens,
+            "output_tokens_total": turn.output_tokens,
+            "elapsed_ms": max(
+                0, round((datetime.now(UTC) - turn.created_at).total_seconds() * 1000)
+            ),
+        },
+    }
+
+
+def limit_observed(
+    resource: str, used: int | None, maximum: int | None, *, action: str, reason: str = ""
+) -> None:
+    from core.query.execution_trace import span
+
+    with span(
+        "agent.limit", resource=resource, used=used, maximum=maximum, action=action, reason=reason
+    ):
+        pass
+
+
 # Model calls kept back from the agent's own choices for the host's final compose.
 RESERVED = 1
 
@@ -853,7 +893,12 @@ class AgentLoop:
             model = model.with_language(turn.response_language)
         from core.query.execution_trace import span
 
-        with span("agent.model", call=turn.model_calls, forced=forced or None):
+        with span(
+            "agent.model",
+            call=turn.model_calls,
+            forced=forced or None,
+            output_tokens_limit=response_tokens(turn, forced),
+        ):
             if forced == "compose_answer" and isinstance(model, StreamingComposingAgentModel):
                 return await self._stream_composition(turn, model, schemas)
             # Keep the full schema set for budget accounting and execution, but source
@@ -863,13 +908,7 @@ class AgentLoop:
                 shown = [
                     s for s in schemas if s.get("toolSpec", {}).get("name") != "compose_answer"
                 ]
-            budget = (
-                composition_tokens(turn)
-                if forced == "compose_answer"
-                else max(turn.limits.output_tokens, SOURCE_RESPONSE_TOKENS)
-                if turn.source_revisions
-                else turn.limits.output_tokens
-            )
+            budget = response_tokens(turn, forced)
             if forced is not None and isinstance(model, ComposingAgentModel):
                 # Not streamed: the forced call's text is its JSON input, never shown.
                 return await model.complete(
@@ -1004,6 +1043,12 @@ class AgentLoop:
             turn.cancel_requested = True
             raise StopTurn()
         if datetime.now(UTC) >= turn.deadline:
+            limit_observed(
+                "seconds",
+                max(0, int((datetime.now(UTC) - turn.created_at).total_seconds())),
+                turn.limits.seconds,
+                action="stop",
+            )
             raise TurnLimit("실행 시간 한도에 도달했습니다.")
         if isinstance(rescoped, BaseException):
             raise rescoped
@@ -1046,6 +1091,7 @@ class AgentLoop:
                         first_result_ms=first_result_ms(turn),
                         total_ms=total_ms(turn),
                         results_early=len(turn.ready) or None,
+                        budget=budget_state(turn),
                     )
             finally:
                 if self.record_trace:
@@ -1211,6 +1257,9 @@ class AgentLoop:
                         break
                     await self.check(turn)
                 if turn.model_calls >= turn.limits.model_calls:
+                    limit_observed(
+                        "model_calls", turn.model_calls, turn.limits.model_calls, action="fallback"
+                    )
                     await self._answer_gathered(turn, "calls", "모델 호출 한도에 도달했습니다.")
                     break
                 if turn.model_calls + reserved(schemas) + 1 >= turn.limits.model_calls:
@@ -1238,6 +1287,12 @@ class AgentLoop:
                     else None
                 )
                 if reply.stop == "max_tokens":
+                    limit_observed(
+                        "output_tokens",
+                        reply.output_tokens,
+                        response_tokens(turn, forced),
+                        action="compose" if self._can_compose(turn, schemas) else "stop",
+                    )
                     if turn.published_sections:
                         raise TurnLimit(
                             "답변 생성이 길이 한도에서 중단되었습니다. 다시 질문해 주세요."
@@ -1453,15 +1508,25 @@ class AgentLoop:
         if used <= limit * COMPACT_AT and not turn.wrap_up:
             return True
         if used > limit * COMPACT_AT:
+            before = used
             target = int(limit * COMPACT_TO)
-            # A small data answer's rows go only when the request would pass the bound.
-            compact(turn.messages, used - target, keep_last=True, needed=used - limit)
-            used = self._context_bytes(turn, schemas)
-            if used > limit:
-                compact(turn.messages, used - target, keep_last=False, needed=used - limit)
-                turn.wrap_up = True
+            from core.query.execution_trace import span
+
+            with span(
+                "agent.context",
+                before_bytes=before,
+                limit_bytes=limit,
+            ) as observed:
+                # A small data answer's rows go only when the request would pass the bound.
+                compact(turn.messages, used - target, keep_last=True, needed=used - limit)
                 used = self._context_bytes(turn, schemas)
+                if used > limit:
+                    compact(turn.messages, used - target, keep_last=False, needed=used - limit)
+                    turn.wrap_up = True
+                    used = self._context_bytes(turn, schemas)
+                observed.update(after_bytes=used, compacted_bytes=max(0, before - used))
         if used > limit:
+            limit_observed("context_bytes", used, limit, action="fallback")
             await self._answer_gathered(turn)
             return False
         if turn.wrap_up and not any(
@@ -1519,11 +1584,39 @@ class AgentLoop:
                 and name not in FINAL_TOOLS
                 and not (name == "ask" and unasked and calls < turn.limits.tool_calls)
             ):
+                resource = (
+                    "model_calls"
+                    if turn.model_calls + kept_back >= turn.limits.model_calls
+                    else "tool_calls"
+                    if calls + 1 >= turn.limits.tool_calls
+                    else "wrap_up"
+                )
+                used = (
+                    turn.model_calls
+                    if resource == "model_calls"
+                    else calls
+                    if resource == "tool_calls"
+                    else None
+                )
+                limit_observed(
+                    resource,
+                    used,
+                    getattr(turn.limits, resource, None),
+                    action="drop_tool",
+                    reason="wrap_up",
+                )
                 dropped = dropped or told
             elif turn.documents_spent and tool_phase(name) == "documents":
                 # The documents' share is spent (_keep_data_room): not run. A response
                 # left with nothing else ignored DOCUMENTS_SPENT and is answered as one
                 # past a limit; the turn is not wrapped up for it.
+                limit_observed(
+                    "tool_calls",
+                    calls,
+                    turn.limits.tool_calls,
+                    action="drop_tool",
+                    reason="reserved_for_data",
+                )
                 dropped = dropped or ("calls", "도구 호출 한도에 도달했습니다.")
                 continue
             elif (
@@ -1531,8 +1624,10 @@ class AgentLoop:
                 and calls >= turn.limits.tool_calls
                 and not (name == "compose_answer" and turn.final_compose == "sent")
             ):
+                limit_observed("tool_calls", calls, turn.limits.tool_calls, action="drop_tool")
                 dropped = dropped or ("calls", "도구 호출 한도에 도달했습니다.")
             elif name == "ask" and asks >= turn.limits.asks:
+                limit_observed("asks", asks, turn.limits.asks, action="drop_tool")
                 dropped = dropped or ("calls", "이번 턴의 데이터 질문 한도에 도달했습니다.")
             else:
                 admitted.add(index)
@@ -1710,6 +1805,17 @@ class AgentLoop:
                         **({"answered_parts": answered} if answered else {}),
                     }
                 call.result = model_result(result, self._room(turn, results))
+                if call.result.get("host_truncated"):
+                    from core.query.execution_trace import span
+
+                    with span(
+                        "agent.result",
+                        tool=call.name,
+                        call_id=call.id,
+                        truncated=True,
+                        configured_bytes=turn.limits.result_bytes,
+                    ):
+                        pass
                 call.status = (
                     "failed"
                     if result.get("tool_error") or result.get("status") in {"failed", "cancelled"}

@@ -121,6 +121,7 @@ class RoundReads:
         key: str,
         *,
         resumed: bool,
+        allow_new: bool = False,
         remaining_s: Callable[[], float] = lambda: math.inf,
         save_every_s: float | None = SAVE_EVERY_S,
         incremental: bool = False,
@@ -159,7 +160,7 @@ class RoundReads:
                     identity: json.loads(value)
                     for identity, value in zip(self._pieces, loaded, strict=True)
                 }
-            elif base is None:
+            elif base is None and not allow_new:
                 raise KeyError(self._key)
             for read in (base or {}).get("reads", []):
                 self._reads.setdefault((read["cap"], read["sql"]), read["outcome"])

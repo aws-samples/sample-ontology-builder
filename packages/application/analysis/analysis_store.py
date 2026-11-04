@@ -161,6 +161,9 @@ class AnalysisRepository(Protocol):
         before the run is written, so two starts at once are one run. A run written ended
         lets it go; one whose end never came, after SOURCE_HELD_FOR."""
 
+    def release_source(self, run: AnalysisRun) -> None:
+        """Release only this owner's source reservation, without changing an analysis."""
+
     def fail_unreadable(self, project_id: str, run_id: str, error: str) -> bool:
         """A run whose record cannot be read (UnreadableRun) written failed with `error`,
         from its item's summary alone, its source let go: only while the item is as read
@@ -277,6 +280,9 @@ class InMemoryAnalysisRepository:
             key = (run.project_id, run.source_id)
             if self._held.get(key, ("",))[0] == run.id:
                 del self._held[key]
+
+    def release_source(self, run: AnalysisRun) -> None:
+        self._let_go(run)
 
     def put(self, run: AnalysisRun) -> None:
         if run.status != "running":

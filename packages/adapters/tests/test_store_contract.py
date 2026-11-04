@@ -75,6 +75,32 @@ def later(minutes: int) -> datetime:
     return AT + timedelta(minutes=minutes)
 
 
+def test_publication_jobs_are_separate_scoped_records_and_keep_the_latest(kind):
+    from adapters.persistence.publication_jobs import DynamoPublicationJobs
+    from application.analysis.republish import MemoryPublicationJobs, PublicationJob, job_prefix
+
+    jobs = store(kind, MemoryPublicationJobs, DynamoPublicationJobs)
+    first = PublicationJob(
+        id=job_prefix(2) + "001",
+        project_id="p",
+        candidate=2,
+        base_version=3,
+        run_id="analysis-1",
+        source_id="source-1",
+        by="editor",
+        created_at=AT,
+    )
+    second = first.model_copy(update={"id": job_prefix(2) + "002"})
+    jobs.put(first)
+    jobs.put(second)
+    jobs.put(first.model_copy(update={"status": "failed", "error": "republish.failed"}))
+    assert jobs.latest("p", 2).id == second.id
+    assert jobs.get("p", first.id).status == "failed"
+    assert jobs.get("other", first.id) is None
+    assert jobs.latest("other", 2) is None
+    assert jobs.latest("p", 3) is None
+
+
 def source_stores(kind):
     from adapters.persistence.document_collections import DynamoCollectionRepository
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository

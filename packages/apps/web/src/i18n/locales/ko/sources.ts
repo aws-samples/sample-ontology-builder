@@ -379,6 +379,8 @@ export default {
     confirmRemove: '{{file}} 파일과 이 파일에서 만든 테이블 {{count}}개를 삭제할까요?',
   },
   csv: {
+    commaAmounts:
+      '{{columns}} 샘플에 쉼표가 든 숫자 형태의 값이 있습니다. 천 단위 구분자인지 확인하고, 숫자로 계산하려면 원본에서 구분자를 정리한 뒤 다시 업로드해 주세요. 타입만 숫자로 바꾸면 변환에 실패할 수 있습니다.',
     files: '파일 {{count}}개 · 가져올 준비 {{ready}}개',
     columnCount: '컬럼 {{count}}',
     showColumns: '컬럼 보기',

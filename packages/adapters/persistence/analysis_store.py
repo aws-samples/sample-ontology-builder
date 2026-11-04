@@ -104,6 +104,9 @@ class DynamoAnalysisRepository:
             if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
 
+    def release_source(self, run: AnalysisRun) -> None:
+        self._let_go(run)
+
     def put(self, run: AnalysisRun) -> None:
         if run.status != "running":
             self._let_go(run)

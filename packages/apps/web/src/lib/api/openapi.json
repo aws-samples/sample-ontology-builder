@@ -2947,6 +2947,114 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/versions/{number}/republish": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Publication Status",
+    "operationId": "publication_status_projects__project_id__knowledge_versions__number__republish_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "number",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Number"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/PublicationJob"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "title": "Response Publication Status Projects  Project Id  Knowledge Versions  Number  Republish Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Republish Candidate",
+    "operationId": "republish_candidate_projects__project_id__knowledge_versions__number__republish_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "number",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Number"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PublicationJob"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/versions/{number}/promote": {
    "post": {
     "tags": [
@@ -26344,6 +26452,81 @@
      "selections"
     ],
     "title": "Propose"
+   },
+   "PublicationJob": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "candidate": {
+      "type": "integer",
+      "title": "Candidate"
+     },
+     "base_version": {
+      "type": "integer",
+      "title": "Base Version"
+     },
+     "run_id": {
+      "type": "string",
+      "title": "Run Id"
+     },
+     "source_id": {
+      "type": "string",
+      "title": "Source Id"
+     },
+     "by": {
+      "type": "string",
+      "title": "By"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "running",
+       "succeeded",
+       "failed"
+      ],
+      "title": "Status",
+      "default": "running"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "project_id",
+     "candidate",
+     "base_version",
+     "run_id",
+     "source_id",
+     "by",
+     "created_at"
+    ],
+    "title": "PublicationJob"
    },
    "PublishedSection": {
     "properties": {

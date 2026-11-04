@@ -17,6 +17,7 @@ from adapters.execution.evaluations import evaluation_starter
 from adapters.execution.json_import import LambdaJsonPreparer
 from adapters.execution.office_renderer import docker_renderer
 from adapters.execution.project_deletion import LambdaEraseStarter
+from adapters.execution.republish import PublicationStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.execution.table_samples import worker_samples
 from adapters.execution.translation import translation_starter
@@ -45,6 +46,7 @@ from adapters.persistence.expansion_store import DynamoExpansionRepository
 from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import S3Prefixes
+from adapters.persistence.publication_jobs import DynamoPublicationJobs
 from adapters.persistence.question_store import (
     DynamoConversationRepository,
     DynamoQuestionRepository,
@@ -68,6 +70,7 @@ from application.analysis.analysis import (
 from application.analysis.analysis_store import InMemoryAnalysisRepository
 from application.analysis.deadlines import Overdue
 from application.analysis.progress import InMemoryProgressRepository
+from application.analysis.republish import MemoryPublicationJobs, PublicationJob, Republish
 from application.artifacts import InMemoryArtifactStore
 from application.documents.document_pipeline import DocumentPipeline, InlineDocumentStarter
 from application.documents.document_search import DocumentSearch
@@ -391,6 +394,34 @@ def create_app(
         )
         starter = InlineStarter(pipeline)
     app.state.analysis_starter = starter
+    app.state.republish = Republish(
+        DynamoPublicationJobs(settings.table_name)
+        if settings.table_name
+        else MemoryPublicationJobs(),
+        app.state.analyses,
+        app.state.sources,
+        app.state.knowledge,
+    )
+    if settings.analysis_state_machine_arn:
+        app.state.publication_starter = PublicationStarter(settings.analysis_state_machine_arn)
+    else:
+
+        def publish_inline(job: PublicationJob) -> None:
+            service: Republish = app.state.republish
+            event: dict[str, Any] = {"project_id": job.project_id, "job_id": job.id, "round": 0}
+            try:
+                while True:
+                    made = service.publish(event, pipeline)
+                    if not made["continue"]:
+                        break
+                    event["round"] = made["round"]
+                graph_loader(job.project_id, made["version"])
+                service.finish(event)
+            except Exception:
+                service.finish(event, failed=True)
+                raise
+
+        app.state.publication_starter = publish_inline
 
     app.state.csv_max_file_bytes = settings.csv_max_file_bytes
     app.state.document_max_bytes = settings.document_max_bytes

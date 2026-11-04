@@ -76,6 +76,140 @@ def versions(app, project_id):
     return {v.version: v for v in app.state.knowledge.list(project_id)}
 
 
+def test_republish_endpoint_reuses_analysis_and_requires_separate_activation(
+    app, client, project_id, as_user, connector, monkeypatch
+):
+    run = candidate(app, client, project_id, as_user, connector)
+    client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [relabel(app, project_id)], "apply": True},
+        headers=as_user("alice"),
+    )
+    assert app.state.knowledge.active(project_id).version == 3
+    pipeline = app.state.analysis_starter._pipeline
+    monkeypatch.setattr(
+        pipeline, "interpret_fn", lambda *a, **kw: pytest.fail("reuse saved interpretation")
+    )
+    before = {r.id for r in app.state.analyses.list(project_id, run.source_id)}
+    readings = pipeline.readings.of_source(project_id, run.source_id).runs()
+    # A semantic-review candidate can come from an originally automatic analysis.
+    app.state.analyses.put(
+        app.state.analyses.get(project_id, run.id).model_copy(
+            update={"candidate": False},
+        )
+    )
+    response = client.post(
+        f"/projects/{project_id}/knowledge/versions/2/republish",
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 202, response.text
+    job = response.json()
+    assert job["status"] == "succeeded" and job["version"] == 4
+    assert job["run_id"] == run.id and job["by"] == "alice"
+    assert app.state.knowledge.active(project_id).version == 3
+    found = versions(app, project_id)
+    assert found[4].status == "candidate" and found[4].base_version == 3
+    snapshot = load_snapshot(app.state.artifacts, found[4])
+    assert snapshot.table(in_version(app, project_id, 1, "game_dw.sales_txn")).label == "공통 매출"
+    assert before == {r.id for r in app.state.analyses.list(project_id, run.source_id)}
+    assert pipeline.readings.of_source(project_id, run.source_id).runs() == readings
+    latest = client.get(
+        f"/projects/{project_id}/knowledge/versions/2/republish",
+        headers=as_user("alice"),
+    ).json()
+    assert latest == job
+    # Completing the publication released only its own source reservation.
+    app.state.analyses.hold_source(run.model_copy(update={"id": "next-analysis"}))
+
+
+def test_republish_refuses_concurrent_source_work_and_recovers_a_failed_job(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    app.state.publication_starter = lambda _: None
+    url = f"/projects/{project_id}/knowledge/versions/2/republish"
+    started = client.post(url, headers=as_user("alice"))
+    assert started.status_code == 202
+    assert client.post(url, headers=as_user("alice")).status_code == 409
+    assert client.get(url, headers=as_user("bob")).status_code == 404
+    assert client.post(url, headers=as_user("bob")).status_code == 404
+    job = started.json()
+    app.state.republish.finish({"project_id": project_id, "job_id": job["id"]}, failed=True)
+    assert client.post(url, headers=as_user("alice")).status_code == 202
+
+
+def test_republish_rejects_a_recaptured_source_before_scheduling(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    source = _source(app, project_id)
+    client.post(f"/projects/{project_id}/sources/{source.id}/capture", headers=as_user("alice"))
+    app.state.publication_starter = lambda _: pytest.fail("must not schedule")
+    refused = client.post(
+        f"/projects/{project_id}/knowledge/versions/2/republish",
+        headers=as_user("alice"),
+    )
+    assert refused.status_code == 409
+
+
+def test_a_lost_publication_response_resumes_without_making_another_version(
+    app,
+    client,
+    project_id,
+    as_user,
+    connector,
+    monkeypatch,
+):
+    candidate(app, client, project_id, as_user, connector)
+    app.state.publication_starter = lambda _: None
+    job = client.post(
+        f"/projects/{project_id}/knowledge/versions/2/republish",
+        headers=as_user("alice"),
+    ).json()
+    service, pipeline = app.state.republish, app.state.analysis_starter._pipeline
+    save = service.jobs.put
+    lost = False
+
+    def lose_result(record):
+        nonlocal lost
+        if record.version is not None and not lost:
+            lost = True
+            raise OSError("response lost")
+        save(record)
+
+    monkeypatch.setattr(service.jobs, "put", lose_result)
+    event = {"project_id": project_id, "job_id": job["id"], "round": 0}
+    with pytest.raises(OSError, match="response lost"):
+        service.publish(event, pipeline)
+    count = len(versions(app, project_id))
+    result = service.publish(event, pipeline)
+    assert len(versions(app, project_id)) == count
+    assert service.jobs.get(project_id, job["id"]).version == result["version"]
+    assert app.state.knowledge.active(project_id).version == 1
+
+
+def test_rejected_execution_start_releases_the_source_reservation(
+    app,
+    client,
+    project_id,
+    as_user,
+    connector,
+):
+    from application.analysis.republish import PublicationStartRefused
+
+    candidate(app, client, project_id, as_user, connector)
+
+    def rejected(_):
+        raise PublicationStartRefused("후보 준비 작업을 시작하지 못했습니다.")
+
+    app.state.publication_starter = rejected
+    url = f"/projects/{project_id}/knowledge/versions/2/republish"
+    assert client.post(url, headers=as_user("alice")).status_code == 503
+    assert client.get(url, headers=as_user("alice")).json()["status"] == "failed"
+    app.state.publication_starter = lambda _: None
+    assert client.post(url, headers=as_user("alice")).status_code == 202
+
+
 def test_a_candidate_analysis_publishes_beside_the_active_version_and_questions_keep_it(
     app, client, project_id, as_user, connector, model
 ):
@@ -388,7 +522,7 @@ def test_only_an_editor_of_all_the_data_applies_or_discards_a_candidate(
         project_id, "eve", DataScope(tables=frozenset({"game_dw.sales_txn"}))
     )
     for user, status in (("vic", 403), ("eve", 403), ("mallory", 404)):
-        for action in ("promote", "discard"):
+        for action in ("promote", "discard", "republish"):
             refused = _decide(client, as_user, project_id, 2, action, user=user)
             assert refused.status_code == status, (user, action, refused.status_code)
     found = versions(app, project_id)

@@ -247,6 +247,30 @@ def test_a_running_candidate_analysis_refuses_the_rollback(table, tree):
     assert len(rollback_to.waiting(table)) == 1
 
 
+def test_a_running_republication_refuses_rollback_until_it_ends_or_expires(table, tree):
+    from adapters.persistence.publication_jobs import DynamoPublicationJobs
+    from application.analysis.republish import PublicationJob
+
+    published(table, "p1", candidates=1)
+    jobs = DynamoPublicationJobs(table)
+    job = PublicationJob(
+        id="republish-1",
+        project_id="p1",
+        candidate=2,
+        base_version=1,
+        source_id="s",
+        run_id="analysis-1",
+        by="alice",
+        created_at=datetime.now(UTC),
+    )
+    jobs.put(job)
+    with pytest.raises(rollback_to.Refused, match="p1/republish-1"):
+        rollback_to.rollback("release", tree, table, deploy=lambda _: 0, format_of=FIRST)
+    assert len(rollback_to.waiting(table)) == 1
+    jobs.put(job.model_copy(update={"created_at": datetime.now(UTC) - timedelta(hours=3)}))
+    assert rollback_to.running_candidates(table) == []
+
+
 def test_the_task_runs_the_rollback_script():
     import tomllib
 
