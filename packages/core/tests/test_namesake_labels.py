@@ -7,7 +7,7 @@ metric whose definition it found unchanged."""
 from test_query_semantics import column, snapshot, table
 
 from core.knowledge.edit import ProposalAccept, ProposalReject, apply_change
-from core.knowledge.merge import replace_source
+from core.knowledge.merge import merge_source, replace_source
 from core.knowledge.model import MetricKnowledge
 from core.knowledge.semantics import propose_labels
 
@@ -90,10 +90,11 @@ def test_a_reanalysis_keeps_what_it_measured_of_a_published_metric_it_found_unch
     # Another definition must repeat before it is proposed; its measurement never
     # overwrites what was known of the published computation.
     other = TOTAL.model_copy(update={"target_column": "id", "time_semantics": "state"})
-    first = replace_source(published, again([other]), "s")
-    assert first.metrics[0].time_semantics is None and first.metrics[0].proposed is None
+    first = merge_source(published, again([other]), "s")
+    assert first.snapshot.metrics[0].time_semantics is None
+    assert first.snapshot.metrics[0].proposed is None
     repeated = again([other]).model_copy(update={"analysis_runs": ["run-3"]})
-    [proposed] = replace_source(first, repeated, "s").metrics
+    [proposed] = replace_source(first.snapshot, repeated, "s", readings=first.readings).metrics
     assert (proposed.time_semantics, proposed.proposed.time_semantics) == (None, "state")
 
 

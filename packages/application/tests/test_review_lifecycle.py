@@ -24,6 +24,7 @@ from core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
+from packages.application.tests.test_metric_readings import keep_readings
 
 
 def metric(name="count_a", denominator=None):
@@ -345,9 +346,8 @@ def test_concurrent_context_update_invalidates_the_supersession_transaction(worl
     assert world.registry.records.page("p", "REVIEW_SUPERSESSION_HISTORY#")[0] == []
 
 
-def analysed(version, *, proposal=False, receipt=True, runs=None):
-    from core.knowledge.model import MetricAnalysisObservation
-
+def analysed(world, version, *, proposal=False, receipt=True, runs=None):
+    """Version `version` as its analysis made it; `receipt`: the run's readings kept."""
     run = f"analysis-{version}"
     value = metric()
     if proposal:
@@ -357,17 +357,12 @@ def analysed(version, *, proposal=False, receipt=True, runs=None):
                 "proposed_by": run,
             }
         )
-    if receipt:
-        value = value.model_copy(
-            update={
-                "analysis_observation": MetricAnalysisObservation(
-                    run_id=run, basis_key="basis", proposal_key="changed" if proposal else ""
-                )
-            }
-        )
-    return snapshot(version, [value]).model_copy(
+    made = snapshot(version, [value]).model_copy(
         update={"analysis_runs": runs or [f"analysis-{n}" for n in range(1, version + 1)]}
     )
+    if receipt:
+        keep_readings(world.registry.records, made, run)
+    return made
 
 
 def analysis_candidate(world, version=1, *, source_kind="analysis", source_id="source"):
@@ -389,12 +384,12 @@ def analysis_candidate(world, version=1, *, source_kind="analysis", source_id="s
 
 
 def test_analysis_receipt_supersedes_case_and_retains_immutable_candidates(world):
-    before = analysed(1, proposal=True)
+    before = analysed(world, 1, proposal=True)
     activate(world, before, origin="analysis-1")
     candidate = analysis_candidate(world)
     contents = world.registry.candidate("p", candidate.id).model_dump()
     supports = world.registry.supports("p", candidate.id)[0]
-    after = analysed(2)
+    after = analysed(world, 2)
     activate(world, after, 1, origin="analysis-2")
 
     report = world.lifecycle.ensure_current("p")
@@ -403,7 +398,9 @@ def test_analysis_receipt_supersedes_case_and_retains_immutable_candidates(world
     assert report["cases"] == 1
     assert receipt["reason"] == "analysis_replaced"
     assert receipt["analysis_run"] == "analysis-2"
-    assert receipt["evidence"] == "metric.analysis_observation"
+    assert receipt["analysis_version"] == 2
+    assert receipt["evidence"].startswith("METRIC_READING#")
+    assert receipt["evidence_kind"] == "metric_reading"
     assert world.registry.candidate("p", candidate.id).model_dump() == contents
     assert world.registry.supports("p", candidate.id)[0] == supports
     assert world.lifecycle.ensure_current("p") == report
@@ -414,27 +411,27 @@ def test_analysis_receipt_supersedes_case_and_retains_immutable_candidates(world
 
 @pytest.mark.parametrize("kind", ["person", "document", "conversation", "asset"])
 def test_an_analysis_receipt_preserves_cases_with_other_supports(world, kind):
-    activate(world, analysed(1, proposal=True), origin="analysis-1")
+    activate(world, analysed(world, 1, proposal=True), origin="analysis-1")
     candidate = analysis_candidate(world)
     shared = analysis_candidate(world, source_kind=kind, source_id="someone")
     assert shared.id == candidate.id
-    activate(world, analysed(2), 1, origin="analysis-2")
+    activate(world, analysed(world, 2), 1, origin="analysis-2")
     assert world.lifecycle.ensure_current("p")["cases"] == 0
     assert world.registry.review("p", candidate.case_id).state == "open"
 
 
 def test_an_analysis_receipt_preserves_an_explicit_prepared_decision(world):
-    before = analysed(1, proposal=True)
+    before = analysed(world, 1, proposal=True)
     activate(world, before, origin="analysis-1")
     candidate = analysis_candidate(world)
     prepare(world, candidate, before)
-    activate(world, analysed(2), 1, origin="analysis-2")
+    activate(world, analysed(world, 2), 1, origin="analysis-2")
     assert world.lifecycle.ensure_current("p")["cases"] == 0
     assert world.registry.review("p", candidate.case_id).state == "prepared"
 
 
 def test_confirmed_proposal_and_unread_table_keep_their_review(world):
-    before = analysed(1, proposal=True)
+    before = analysed(world, 1, proposal=True)
     activate(world, before, origin="analysis-1")
     candidate = analysis_candidate(world)
     # Another source published; this table's failed/held reading remains unchanged.
@@ -447,16 +444,16 @@ def test_confirmed_proposal_and_unread_table_keep_their_review(world):
 
 
 def test_newer_analysis_reopens_same_candidate_after_automatic_supersession(world):
-    activate(world, analysed(1, proposal=True), origin="analysis-1")
+    activate(world, analysed(world, 1, proposal=True), origin="analysis-1")
     candidate = analysis_candidate(world)
-    activate(world, analysed(2), 1, origin="analysis-2")
+    activate(world, analysed(world, 2), 1, origin="analysis-2")
     world.lifecycle.ensure_current("p")
     closed = world.registry.review("p", candidate.case_id)
     # Replaying its old registration does not revive the obsolete alternative.
     assert analysis_candidate(world).id == candidate.id
     assert world.registry.review("p", candidate.case_id).state == "resolved"
 
-    activate(world, analysed(3, proposal=True), 2, origin="analysis-3")
+    activate(world, analysed(world, 3, proposal=True), 2, origin="analysis-3")
     revived = analysis_candidate(world, 3)
     case = world.registry.review("p", candidate.case_id)
     assert revived.id == candidate.id
@@ -467,9 +464,9 @@ def test_newer_analysis_reopens_same_candidate_after_automatic_supersession(worl
 
 
 def test_support_added_while_reconciling_prevents_automatic_supersession(world, monkeypatch):
-    activate(world, analysed(1, proposal=True), origin="analysis-1")
+    activate(world, analysed(world, 1, proposal=True), origin="analysis-1")
     candidate = analysis_candidate(world)
-    activate(world, analysed(2), 1, origin="analysis-2")
+    activate(world, analysed(world, 2), 1, origin="analysis-2")
     original = world.registry.records.transact
     added = False
 
@@ -515,9 +512,9 @@ def legacy_receipt(world, version):
 
 
 def test_legacy_published_receipt_reconciles_previously_completed_version(world):
-    activate(world, analysed(1, proposal=True, receipt=False), origin="analysis-1")
+    activate(world, analysed(world, 1, proposal=True, receipt=False), origin="analysis-1")
     candidate = analysis_candidate(world)
-    activate(world, analysed(2, receipt=False), 1, origin="analysis-2")
+    activate(world, analysed(world, 2, receipt=False), 1, origin="analysis-2")
     legacy_receipt(world, 2)
     # A previous release finished target-removal reconciliation for this same version.
     key = JOBS + f"{2:012d}"
@@ -531,17 +528,17 @@ def test_legacy_published_receipt_reconciles_previously_completed_version(world)
 
 
 def test_missing_legacy_receipt_does_not_infer_analysis_success(world):
-    activate(world, analysed(1, proposal=True, receipt=False), origin="analysis-1")
+    activate(world, analysed(world, 1, proposal=True, receipt=False), origin="analysis-1")
     candidate = analysis_candidate(world)
-    activate(world, analysed(2, receipt=False), 1, origin="analysis-2")
+    activate(world, analysed(world, 2, receipt=False), 1, origin="analysis-2")
     assert world.lifecycle.ensure_current("p")["cases"] == 0
     assert world.registry.review("p", candidate.case_id).state == "open"
 
 
 def test_never_activated_analysis_cannot_supply_legacy_retirement_evidence(world):
-    activate(world, analysed(1, proposal=True, receipt=False), origin="analysis-1")
+    activate(world, analysed(world, 1, proposal=True, receipt=False), origin="analysis-1")
     candidate = analysis_candidate(world)
-    value = analysed(2, receipt=False)
+    value = analysed(world, 2, receipt=False)
     key = "snapshots/2"
     world.artifacts.put_json(key, value.model_dump_json())
     unactivated = world.knowledge.get("p", 1).model_copy(
@@ -549,23 +546,86 @@ def test_never_activated_analysis_cannot_supply_legacy_retirement_evidence(world
     )
     world.knowledge.claim(unactivated)
     legacy_receipt(world, 2)
-    activate(world, analysed(3, receipt=False), 1, origin="analysis-3")
+    activate(world, analysed(world, 3, receipt=False), 1, origin="analysis-3")
     assert world.lifecycle.ensure_current("p")["cases"] == 0
     assert world.registry.review("p", candidate.case_id).state == "open"
 
 
 def test_receipt_older_than_a_candidate_does_not_retire_that_candidate(world):
-    activate(world, analysed(1), origin="analysis-1")
+    activate(world, analysed(world, 1), origin="analysis-1")
     candidate = analysis_candidate(world, 2)
     assert world.lifecycle.ensure_current("p")["cases"] == 0
     assert world.registry.review("p", candidate.case_id).state == "open"
+
+
+def test_a_reanalysis_making_no_version_closes_the_case_by_its_readings(world):
+    # A case opened by an earlier analysis whose proposal the knowledge no longer holds.
+    activate(world, analysed(world, 1, receipt=False), origin="analysis-1")
+    candidate = analysis_candidate(world)
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    # The next run reads every metric as published: no version, but its readings kept,
+    # the epoch advanced, so the finished reconciliation is done again.
+    keep_readings(world.registry.records, analysed(world, 1, receipt=False), "analysis-2")
+    assert world.knowledge.active("p").version == 1
+    assert world.lifecycle.ensure_current("p")["cases"] == 1
+    receipt = superseded_case(world.registry, world.registry.review("p", candidate.case_id))
+    assert (receipt["analysis_run"], receipt["analysis_version"]) == ("analysis-2", 1)
+    assert world.lifecycle.ensure_current("p")["cases"] == 1
+
+
+def test_readings_of_another_definition_another_lineage_or_a_proposal_close_nothing(world):
+    from core.knowledge.edit import computation
+
+    activate(world, analysed(world, 1, receipt=False), origin="analysis-1")
+    candidate = analysis_candidate(world)
+    held = analysed(world, 1, receipt=False)
+    # Read against a definition a person has since changed.
+    edited = held.model_copy(
+        update={"metrics": [held.metrics[0].model_copy(update={"target_column": "other"})]}
+    )
+    keep_readings(world.registry.records, edited, "analysis-2", version=1)
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    # Read against a candidate never activated.
+    keep_readings(world.registry.records, held, "analysis-3", version=7)
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    # A reading that proposed what the knowledge does not hold (a reading after it
+    # still unwritten, or a person's decision).
+    proposing = held.metrics[0].model_copy(
+        update={"proposed": held.metrics[0].model_copy(update={"aggregation": "sum"})}
+    )
+    keep_readings(
+        world.registry.records,
+        held.model_copy(update={"metrics": [proposing]}),
+        "analysis-4",
+        version=1,
+    )
+    assert computation(proposing.proposed) != computation(held.metrics[0])
+    assert world.lifecycle.ensure_current("p")["cases"] == 0
+    assert world.registry.review("p", candidate.case_id).state == "open"
+
+
+def test_a_reconciliation_of_the_release_before_is_current_until_readings_arrive(world):
+    activate(world, analysed(world, 1, receipt=False), origin="analysis-1")
+    key = JOBS + f"{1:012d}"
+    finished = {
+        "state": "complete",
+        "policy": "analysis-lifecycle-v1",
+        "cases": 0,
+        "changes": 0,
+        "version": 1,
+    }
+    world.registry.records.transact("p", {key: None}, {key: finished})
+    assert world.lifecycle.ensure_current("p") == finished
+    keep_readings(world.registry.records, analysed(world, 1, receipt=False), "analysis-2")
+    report = world.lifecycle.ensure_current("p")
+    assert report["readings_epoch"] == 1 and report["state"] == "complete"
 
 
 def test_a_filtered_declined_definition_does_not_hide_a_live_different_proposal(world):
     from core.analysis.interpret import Filter
     from core.knowledge.edit import computation
 
-    before = analysed(1, proposal=True)
+    before = analysed(world, 1, proposal=True)
     declined = computation(
         metric().model_copy(update={"filters": [Filter(column="id", op="!=", value="0")]})
     )
@@ -579,7 +639,7 @@ def test_a_filtered_declined_definition_does_not_hide_a_live_different_proposal(
 
 
 def test_many_automatic_alternatives_share_one_guarded_supersession(world):
-    activate(world, analysed(1, proposal=True), origin="analysis-1")
+    activate(world, analysed(world, 1, proposal=True), origin="analysis-1")
     candidates = [
         world.registry.observe(
             "p",
@@ -600,7 +660,7 @@ def test_many_automatic_alternatives_share_one_guarded_supersession(world):
         )
         for n in range(30)
     ]
-    activate(world, analysed(2), 1, origin="analysis-2")
+    activate(world, analysed(world, 2), 1, origin="analysis-2")
     assert world.lifecycle.ensure_current("p")["cases"] == 1
     case = world.registry.review("p", candidates[0].case_id)
     assert case.candidates == 30 and case.state == "resolved"
@@ -608,9 +668,9 @@ def test_many_automatic_alternatives_share_one_guarded_supersession(world):
 
 
 def test_stale_analysis_observation_cannot_refresh_basis_or_register(world):
-    activate(world, analysed(1, proposal=True), origin="analysis-1")
+    activate(world, analysed(world, 1, proposal=True), origin="analysis-1")
     candidate = analysis_candidate(world)
-    activate(world, analysed(2), 1, origin="analysis-2")
+    activate(world, analysed(world, 2), 1, origin="analysis-2")
     world.lifecycle.ensure_current("p")
     before = world.registry.candidate("p", candidate.id)
     with pytest.raises(ExpansionConflict):
@@ -637,7 +697,7 @@ def test_stale_analysis_observation_cannot_refresh_basis_or_register(world):
 
 
 def test_stale_receipt_retry_checks_active_version_even_when_already_observed(world):
-    activate(world, analysed(1), origin="analysis-1")
+    activate(world, analysed(world, 1), origin="analysis-1")
     options = {
         "source_kind": "analysis",
         "source_id": "source",
@@ -653,7 +713,7 @@ def test_stale_receipt_retry_checks_active_version_even_when_already_observed(wo
         "expected_knowledge_version": 1,
     }
     first = world.registry.observe_raw("p", **options)
-    activate(world, analysed(2), 1, origin="analysis-2")
+    activate(world, analysed(world, 2), 1, origin="analysis-2")
     with pytest.raises(ExpansionConflict):
         world.registry.observe_raw("p", **options)
     observations, _ = world.registry.records.page("p", "OBSERVATION#")
@@ -664,7 +724,7 @@ def test_stale_receipt_retry_checks_active_version_even_when_already_observed(wo
 def test_person_settling_legacy_proposal_is_not_attributed_to_an_analysis(world, accepted):
     from core.knowledge.edit import computation
 
-    before = analysed(1, proposal=True, receipt=False)
+    before = analysed(world, 1, proposal=True, receipt=False)
     activate(world, before, origin="analysis-1")
     candidate = analysis_candidate(world)
     proposed = before.metrics[0].proposed
@@ -686,8 +746,8 @@ def test_person_settling_legacy_proposal_is_not_attributed_to_an_analysis(world,
 
 
 def many_review_cases(world, count=3):
-    before = analysed(1, proposal=True)
-    after = analysed(2)
+    before = analysed(world, 1, proposal=True, receipt=False)
+    after = analysed(world, 2, receipt=False)
     before_metrics, after_metrics = [], []
     for index in range(count):
         identity = {"id": f"db.things.count_{index}", "name": f"count_{index}"}
@@ -695,6 +755,7 @@ def many_review_cases(world, count=3):
         after_metrics.append(after.metrics[0].model_copy(update=identity))
     before = before.model_copy(update={"metrics": before_metrics})
     after = after.model_copy(update={"metrics": after_metrics})
+    keep_readings(world.registry.records, after, "analysis-2")
     activate(world, before, origin="analysis-1")
     candidates = [
         world.registry.observe(
@@ -778,9 +839,9 @@ def test_interrupted_case_write_resumes_before_the_cursor_without_duplicate_hist
 def test_legacy_equal_candidate_requires_unchanged_computation_since_its_analysis(
     world, later_origin, superseded
 ):
-    activate(world, analysed(1, proposal=True, receipt=False), origin="analysis-1")
+    activate(world, analysed(world, 1, proposal=True, receipt=False), origin="analysis-1")
     earlier = analysis_candidate(world)
-    after = analysed(2, receipt=False)
+    after = analysed(world, 2, receipt=False)
     activate(world, after, 1, origin="analysis-2")
     world.registry.observe(
         "p",
@@ -809,11 +870,13 @@ def test_legacy_equal_candidate_requires_unchanged_computation_since_its_analysi
 
 
 def test_missing_ancestry_cannot_prove_a_legacy_observation_was_published(world):
-    activate(world, analysed(1, proposal=True, receipt=False), origin="analysis-1")
+    activate(world, analysed(world, 1, proposal=True, receipt=False), origin="analysis-1")
     candidate = analysis_candidate(world)
-    activate(world, analysed(2, receipt=False), 1, origin="analysis-2")
+    activate(world, analysed(world, 2, receipt=False), 1, origin="analysis-2")
     legacy_receipt(world, 2)
-    translated = analysed(3, receipt=False).model_copy(update={"analysis_runs": ["analysis-2"]})
+    translated = analysed(world, 3, receipt=False).model_copy(
+        update={"analysis_runs": ["analysis-2"]}
+    )
     activate(world, translated, 2, origin="translate:analysis-2")
     # The historical version metadata is unavailable: no proof through this gap.
     world.knowledge._versions.pop(("p", 2))

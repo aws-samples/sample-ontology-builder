@@ -515,7 +515,7 @@ def publish_version(
         and mapping_form(artifacts, active) == mapping_format(snapshot)
     ):
         if not candidate:
-            _after_activation(knowledge, previous, previous)
+            after_activation(knowledge, previous, previous)
         return active
     prefix = version_prefix(snapshot.project_id, snapshot.version)
     version = KnowledgeVersion(
@@ -599,16 +599,18 @@ def publish_version(
             if not (isinstance(error, VersionConflict) or answered(error) or sdk_failed(error)):
                 raise
             _settle_activate(knowledge, version, error)
-        _after_activation(knowledge, previous, snapshot)
+        after_activation(knowledge, previous, snapshot)
     return version
 
 
-def _after_activation(
+def after_activation(
     knowledge: KnowledgeRepository,
     before: KnowledgeSnapshot | None,
     after: KnowledgeSnapshot,
 ) -> None:
-    """Optional, retryable registry reconciliation after the pointer has committed.
+    """Optional, retryable registry reconciliation after the pointer has committed, or
+    after an analysis's metric readings over the active version are written (analysis
+    ._after_publish: `before` and `after` that version).
 
     The callback owns durable retry receipts and checks the current version. A
     failure cannot make a successful knowledge activation look uncommitted.
@@ -856,7 +858,7 @@ def promote_version(
     )
     knowledge.put_version(promoted)
     if not normalization.changed:
-        _after_activation(knowledge, previous_snapshot, target_snapshot)
+        after_activation(knowledge, previous_snapshot, target_snapshot)
     return promoted
 
 

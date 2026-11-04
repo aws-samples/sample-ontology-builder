@@ -566,14 +566,15 @@ class MetricComputation(Persisted):
 
 
 class MetricAnalysisObservation(Persisted):
-    """A successful analysis's reading of a published metric, held in its version.
+    """A successful analysis's reading of a metric (merge.merge_source), kept beside the
+    knowledge, never in a version (application.knowledge.metric_readings).
 
-    Keys describe the computation under that version's table and denominator evidence,
-    rather than metric names. Empty proposal_key is a receipt: the analysis did not
-    find an acceptable different definition. A differing definition waits for two
-    distinct consecutive observations; another source's or an unread table's analysis
-    does not advance them. Versions never activated supply no evidence to the next
-    merge, which reads the active version alone.
+    Keys describe the computation under the merged version's table and denominator
+    evidence, rather than metric names. Empty proposal_key is a receipt: the analysis did
+    not find an acceptable different definition. A differing definition waits for two
+    distinct consecutive readings; another source's or an unread table's analysis does
+    not advance them. Readings of a version never activated are no evidence for the
+    next merge, which reads those of the active version's lineage alone.
     """
 
     run_id: str
@@ -629,11 +630,6 @@ class MetricKnowledge(Persisted):
     proposed: MetricKnowledge | None = None
     # The analysis run that proposed it, so a person can tell when and why it appeared.
     proposed_by: str | None = None
-    # Additive analysis evidence, not a query rule. Older stored readers keep it, and
-    # snapshots written before it start with no repeated observation.
-    analysis_observation: MetricAnalysisObservation | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
     # Definitions a person declined: no later analysis proposes them again.
     declined: list[MetricComputation] = []
     # Its words in the knowledge's other languages (TextForm), by language.

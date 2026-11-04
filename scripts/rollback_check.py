@@ -182,7 +182,6 @@ def _snapshot() -> Any:
         ConceptBinding,
         JoinKnowledge,
         KnowledgeSnapshot,
-        MetricAnalysisObservation,
         MetricComputation,
         MetricKnowledge,
         NameCollision,
@@ -417,12 +416,6 @@ def _snapshot() -> Any:
                         update={"filters": [Filter(column="status", op="=", value="paid")]}
                     ),
                     "proposed_by": "analysis",
-                    "analysis_observation": MetricAnalysisObservation(
-                        run_id="analysis",
-                        basis_key="published-computation",
-                        proposal_key="observed-computation",
-                        confirmations=["earlier-analysis", "analysis"],
-                    ),
                     "declined": [
                         MetricComputation(
                             aggregation="avg", target_column="amount", time_column="paid_at"
@@ -1467,6 +1460,7 @@ def _write() -> dict[str, Any]:
         "evaluation_cases": write_cases(TABLE, artifacts, AT),
         "project_graph": write_project_graph(TABLE, BUCKET, AT, artifacts),
         "expansion": _expansion_fixture(),
+        "metric_readings": _metric_readings_fixture(),
         "document_definitions": _document_definition_fixture(),
         "identifiers": identifiers,
         "first_scoped": _first_scoped_fixture(),
@@ -1583,6 +1577,42 @@ def _expansion_fixture() -> dict[str, Any]:
         "changes": decision.changesets,
         "candidate": candidate.id,
         "review_basis": candidate.review_basis,
+    }
+
+
+def _metric_readings_fixture() -> dict[str, Any]:
+    """An analysis's readings of its metrics, kept beside the knowledge (2026-11-04,
+    metric_readings): a run's rows written, its head recorded, the project's epoch."""
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.expansion_store import DynamoExpansionRepository
+    from application.knowledge.metric_readings import EPOCH, MetricReadings, head_key, row_key
+    from core.knowledge.model import MetricAnalysisObservation
+
+    project = PROJECT + "-readings"
+    artifacts = S3ArtifactStore(BUCKET)
+    readings = MetricReadings(DynamoExpansionRepository(TABLE))
+    locator = ("game", "payments", "revenue")
+    key = readings.stage(
+        artifacts,
+        f"projects/{project}/analysis/{RUN}/metric-readings-v1.json",
+        project,
+        SOURCE,
+        RUN,
+        1,
+        {
+            locator: MetricAnalysisObservation(
+                run_id=RUN,
+                basis_key="published-computation",
+                proposal_key="observed-computation",
+                confirmations=[RUN],
+            )
+        },
+        retried=False,
+    )
+    assert key is not None and readings.record(artifacts, key) == 0
+    return {
+        "project": project,
+        "keys": [row_key(SOURCE, locator), head_key(SOURCE), EPOCH],
     }
 
 
@@ -3294,6 +3324,27 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
             assert read.model_dump().get("review_basis") == data["review_basis"]
         return "prepared review drafts are not exposed as legacy pending changes"
 
+    def metric_readings() -> str:
+        from adapters.persistence.artifacts import S3ArtifactStore
+        from adapters.persistence.expansion_store import DynamoExpansionRepository
+        from application.knowledge.expansion_registry import ExpansionRegistry
+
+        data = written["metric_readings"]
+        project = data["project"]
+        repo = DynamoExpansionRepository(TABLE)
+        assert all(repo.get(project, key) is not None for key in data["keys"])
+        # The review lists read their own rows beside these as before.
+        assert ExpansionRegistry(repo, S3ArtifactStore(BUCKET)).cases(project)[0] == []
+        try:
+            from application.knowledge.metric_readings import MetricReadings
+        except ModuleNotFoundError:
+            return "readings rows kept beside the review rows; this release reads none"
+        kept = MetricReadings(repo).of_source(project, SOURCE)
+        [found] = kept.newest({1}).values()
+        assert found.run_id == RUN and found.confirmations == [RUN]
+        assert kept.head is not None and kept.head["state"] == "recorded"
+        return "a run's readings, its head recorded and the epoch read"
+
     def document_definitions() -> str:
         from adapters.persistence.artifacts import S3ArtifactStore
         from adapters.persistence.expansion_store import DynamoExpansionRepository
@@ -3402,6 +3453,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         *(
             [("document definitions: candidates and card", document_definitions)]
             if written.get("document_definitions")
+            else []
+        ),
+        *(
+            [("analysis metric readings beside the knowledge", metric_readings)]
+            if written.get("metric_readings")
             else []
         ),
         ("verified query", verified_query),

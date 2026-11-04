@@ -8661,33 +8661,6 @@ export interface components {
             definition: components["schemas"]["MetricDefinition"];
         };
         /**
-         * MetricAnalysisObservation
-         * @description A successful analysis's reading of a published metric, held in its version.
-         *
-         *     Keys describe the computation under that version's table and denominator evidence,
-         *     rather than metric names. Empty proposal_key is a receipt: the analysis did not
-         *     find an acceptable different definition. A differing definition waits for two
-         *     distinct consecutive observations; another source's or an unread table's analysis
-         *     does not advance them. Versions never activated supply no evidence to the next
-         *     merge, which reads the active version alone.
-         */
-        MetricAnalysisObservation: {
-            /** Run Id */
-            run_id: string;
-            /** Basis Key */
-            basis_key: string;
-            /**
-             * Proposal Key
-             * @default
-             */
-            proposal_key: string;
-            /**
-             * Confirmations
-             * @default []
-             */
-            confirmations: string[];
-        };
-        /**
          * MetricComputation
          * @description What a metric computes, the part a re-analysis compares: a metric's identity.
          */
@@ -8799,7 +8772,6 @@ export interface components {
             proposed?: components["schemas"]["MetricKnowledge"] | null;
             /** Proposed By */
             proposed_by?: string | null;
-            analysis_observation?: components["schemas"]["MetricAnalysisObservation"] | null;
             /**
              * Declined
              * @default []

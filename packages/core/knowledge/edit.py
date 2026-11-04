@@ -861,7 +861,6 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     "problems": [],
                     "unverified": None,
                     "time_semantics": None,
-                    "analysis_observation": None,
                 }
             edited = metric.model_copy(update=fields)
             if computation(edited) != computation(metric):
@@ -912,7 +911,6 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     update={
                         "proposed": None,
                         "proposed_by": None,
-                        "analysis_observation": None,
                         "declined": declined,
                         "i18n": worded,
                     }
@@ -933,12 +931,7 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 snapshot,
                 index,
                 metric.model_copy(
-                    update={
-                        "proposed": None,
-                        "proposed_by": None,
-                        "analysis_observation": None,
-                        "declined": declined,
-                    }
+                    update={"proposed": None, "proposed_by": None, "declined": declined}
                 ),
             )
         case TermAdd():

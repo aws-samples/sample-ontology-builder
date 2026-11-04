@@ -6,6 +6,7 @@ from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.registration_review import classification
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+from packages.application.tests.test_metric_readings import keep_readings
 
 
 def test_document_replay_keeps_one_publication_observation_without_creating_approval_work():
@@ -353,19 +354,6 @@ def _metrics_snapshot(count):
     return known
 
 
-def _observed(snapshot, run_id="run"):
-    from core.knowledge.model import MetricAnalysisObservation
-
-    for metric in snapshot.metrics:
-        metric.analysis_observation = MetricAnalysisObservation(
-            run_id=run_id,
-            basis_key="current",
-            proposal_key="different" if metric.proposed else "",
-            confirmations=["previous", run_id] if metric.proposed else [],
-        )
-    return snapshot
-
-
 def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_left(caplog):
     from application.knowledge.expansion_intake import RECEIPT_RESERVE_S
     from application.knowledge.identifier_store import InMemoryIdentifierRepository
@@ -386,7 +374,7 @@ def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_l
     publish_version(
         artifacts,
         knowledge,
-        _observed(analysed),
+        analysed,
         origin="run",
         applied="automatic",
         replaces=1,
@@ -395,6 +383,7 @@ def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_l
     def intake():
         registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
         registry.records.knowledge_version = knowledge.pointer
+        keep_readings(registry.records, analysed, "run")
         return registry, ExpansionIntake(
             registry, "observe", InMemoryIdentifierRepository(), knowledge
         )
@@ -504,7 +493,6 @@ def test_held_and_replaced_analysis_versions_cannot_open_reviews():
     analysed.version = 2
     analysed.metrics[0].proposed = base.metrics[0].model_copy(update={"aggregation": "avg"})
     analysed.metrics[0].proposed_by = "run"
-    _observed(analysed)
     publish_version(
         artifacts,
         knowledge,
@@ -516,6 +504,7 @@ def test_held_and_replaced_analysis_versions_cannot_open_reviews():
     )
     registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
     registry.records.knowledge_version = knowledge.pointer
+    keep_readings(registry.records, analysed, "run")
     intake = ExpansionIntake(registry, "review", InMemoryIdentifierRepository(), knowledge)
     assert intake.register_analysis(analysed, "run", "source") == ([], 0)
     assert registry.records.page("p", "OBSERVATION#")[0] == []
@@ -523,6 +512,7 @@ def test_held_and_replaced_analysis_versions_cannot_open_reviews():
 
     published = analysed.model_copy(update={"version": 3})
     publish_version(artifacts, knowledge, published, origin="run", applied="automatic", replaces=1)
+    keep_readings(registry.records, published, "run")
     [candidate], left = intake.register_analysis(published, "run", "source")
     assert left == 0
     before = registry.candidate("p", candidate).support_revision
@@ -541,10 +531,10 @@ def test_publication_during_analysis_registration_cannot_leave_a_stale_candidate
     base = _metrics_snapshot(1)
     base.metrics[0].proposed = base.metrics[0].model_copy(update={"aggregation": "avg"})
     base.metrics[0].proposed_by = "run"
-    _observed(base)
     publish_version(artifacts, knowledge, base, origin="run", applied="automatic", replaces=None)
     registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
     registry.records.knowledge_version = knowledge.pointer
+    keep_readings(registry.records, base, "run")
     intake = ExpansionIntake(registry, "review", InMemoryIdentifierRepository(), knowledge)
     artifact = registry.artifact
     advanced = False
