@@ -297,6 +297,8 @@ export default {
     'Only the person who started the conversation or the project owner can delete it.',
   '이 요청의 대화 생성이 완료되지 않았습니다. 잠시 후 다시 시도하세요.':
     'Creating the conversation for this request has not finished. Please try again shortly.',
+  '이 소스의 분석이나 후보 준비가 이미 진행 중입니다.':
+    'An analysis or candidate preparation for this source is already in progress.',
   '대화를 찾을 수 없습니다.': 'The conversation could not be found.',
   '데이터 범위는 뷰어에게만 정합니다. 편집자와 소유자는 모든 데이터를 봅니다.':
     'Data scope applies only to viewers. Editors and owners can see all data.',

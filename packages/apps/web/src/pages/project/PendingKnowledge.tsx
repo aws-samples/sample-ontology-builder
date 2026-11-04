@@ -12,7 +12,7 @@ export function PendingKnowledge({ projectId, enabled }: { projectId: string; en
     queryFn: () => knowledgeApi.versions(projectId),
     enabled,
   });
-  const waiting = versions.data?.versions.filter((v) => v.status === 'candidate') ?? [];
+  const waiting = versions.data?.versions?.filter((v) => v.status === 'candidate') ?? [];
   const latest = waiting.reduce((number, v) => Math.max(number, v.version), 0);
   if (!enabled || !latest) return null;
   return (
