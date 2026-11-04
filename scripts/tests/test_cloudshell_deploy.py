@@ -587,6 +587,89 @@ def test_the_installs_in_a_region_are_found_by_their_stacks_and_edge_tags(tmp_pa
     assert edge_only.stdout.split() == []  # their edge stacks serve other regions
 
 
+def test_empty_install_inventory_succeeds_with_the_deployers_pipefail(tmp_path: Path):
+    env = _fake_aws(tmp_path, {"stacks": {}, "roles": {}})
+    result = _bash(
+        'set -euo pipefail; source "$1"; installs_in "$2"',
+        str(INSTALL_SH),
+        REGION,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("failed_region", [REGION, "us-east-1"])
+def test_install_inventory_preserves_lookup_failures(failed_region):
+    result = _bash(
+        'set -euo pipefail; source "$1"; broken_region="$3"; '
+        'knoria_stacks() { if [[ "$1" == "$broken_region" ]]; then return 7; fi; }; '
+        'installs_in "$2"',
+        str(INSTALL_SH),
+        REGION,
+        failed_region,
+    )
+    assert result.returncode == 1
+
+
+def test_install_inventory_does_not_hide_a_sort_failure():
+    result = _bash(
+        'set -euo pipefail; source "$1"; '
+        'knoria_stacks() { return 0; }; sort() { return 19; }; installs_in "$2"',
+        str(INSTALL_SH),
+        REGION,
+    )
+    assert result.returncode == 19
+
+
+def test_codebuild_app_finds_tsx_without_a_package_manager_parent(tmp_path: Path):
+    root = tmp_path / "source with spaces"
+    binaries = root / "packages/infra/node_modules/.bin"
+    binaries.mkdir(parents=True)
+    cdk = binaries / "cdk"
+    cdk.write_text('#!/bin/sh\nexec /bin/sh -c "$CDK_TEST_APP"\n')
+    tsx = binaries / "tsx"
+    tsx.write_text('#!/bin/sh\nprintf "tsx-ready:%s\\n" "$*"\n')
+    cdk.chmod(0o755)
+    tsx.chmod(0o755)
+    build = (ROOT / "scripts/cloudshell/build-deploy.sh").read_text()
+    setup = "CDK=" + build.split("CDK=", 1)[1].split("# The public base images", 1)[0]
+    app = json.loads((ROOT / "packages/infra/cdk.json").read_text())["app"]
+    result = _bash(
+        'set -euo pipefail; ROOT="$1"; ACCOUNT_ID=000000000000; AWS_REGION="$2";\n'
+        + setup
+        + '\ncd "$ROOT/packages/infra"; "$CDK"',
+        str(root),
+        REGION,
+        env={"PATH": os.defpath, "CDK_TEST_APP": app},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "tsx-ready:main.ts"
+
+
+def test_deploy_explains_bash_requirement_before_using_external_tools(tmp_path: Path):
+    deploy = ROOT / "deploy.sh"
+    assert "Requires Bash 4+" in deploy.read_text()
+    # Reproduce on the reported platform when its legacy shell is present.
+    legacy = Path("/bin/bash")
+    if not legacy.exists():
+        return
+    major = subprocess.check_output(
+        [str(legacy), "-c", 'printf "%s" "${BASH_VERSINFO[0]}"'], text=True
+    )
+    if int(major) >= 4:
+        return
+    result = subprocess.run(
+        [str(legacy), str(deploy), "--help"],
+        env={"PATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "requires Bash 4+" in result.stderr
+    assert "command not found" not in result.stderr
+
+
 def _state_of(tmp_path: Path, install_id: str, region: str) -> str:
     env = _fake_aws(tmp_path, _account())
     script = f'source "{REGION_SH}"; REGION="$2"; install_names "$1"; install_state'

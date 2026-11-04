@@ -94,8 +94,9 @@ installs_in() {  # region -> install IDs with a stack there (its edge stack serv
       fi
     done <<<"$here"
     while IFS=$'\t' read -r name tag; do
-      [[ "$name" =~ $INSTALL_STACK_RE && "${BASH_REMATCH[2]}" == Edge && "$tag" == "$region" ]] &&
+      if [[ "$name" =~ $INSTALL_STACK_RE && "${BASH_REMATCH[2]}" == Edge && "$tag" == "$region" ]]; then
         echo "${BASH_REMATCH[1]}"
+      fi
     done <<<"$edges"
   } | sort -u
 }

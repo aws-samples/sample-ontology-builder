@@ -375,6 +375,35 @@ def test_one_failed_child_rolls_back_that_file_and_retry_keeps_other_files(
         )
 
 
+def test_deleting_a_failed_json_file_removes_all_its_errors_but_keeps_other_files_errors(
+    client, warehouse, project_id, as_user
+):
+    first = upload(
+        client, warehouse, project_id, as_user, "first.json", [{"items": [{"amount": 3}]}]
+    )
+    second = upload(
+        client, warehouse, project_id, as_user, "second.json", [{"items": [{"amount": 4}]}]
+    )
+    good = upload(client, warehouse, project_id, as_user, "good.csv", b"id\n1\n")
+    warehouse.lossy = {"amount": 1}
+    response = create(client, project_id, as_user, first, second, good)
+    assert response.status_code == 201, response.text
+    source = response.json()
+    removed = [t for t in source["config"]["tables"] if t["upload_id"] == first["upload_id"]]
+    retained = [t for t in source["config"]["tables"] if t["upload_id"] == second["upload_id"]]
+    assert len(removed) == len(retained) == 2
+    assert all(t["status"] == "failed" for t in [*removed, *retained])
+    base = f"/projects/{project_id}/sources/{source['id']}/files"
+    deleted = client.delete(f"{base}/{first['upload_id']}", headers=as_user("alice"))
+    assert deleted.status_code == 200, deleted.text
+    assert all(t["table_name"] not in deleted.json()["last_error"] for t in removed)
+    assert all(t["table_name"] in deleted.json()["last_error"] for t in retained)
+    last = client.delete(f"{base}/{second['upload_id']}", headers=as_user("alice"))
+    assert last.status_code == 200, last.text
+    assert last.json()["last_error"] == ""
+    assert last.json()["capture"]["table_count"] == 1
+
+
 def test_a_duplicate_finalize_does_not_start_a_second_analysis(
     app, client, warehouse, project_id, as_user
 ):
@@ -416,6 +445,7 @@ def test_file_cleanup_failure_keeps_references_for_a_second_delete(
     second = client.delete(path, headers=as_user("alice"))
     assert second.status_code == 200, second.text
     assert second.json()["config"]["tables"] == []
+    assert second.json()["last_error"] == ""
 
 
 def _age_preparation(app, project_id, upload_id, days):

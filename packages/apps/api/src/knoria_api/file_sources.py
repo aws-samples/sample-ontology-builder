@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from application.analysis.deadlines import failed_import
 from application.projects.access import Role, require, require_whole_data
+from application.projects.csv_import import import_errors
 from application.projects.csv_warehouse import PREVIEW_BYTES, Upload
 from application.projects.file_sources import (
     JsonSelection,
@@ -373,14 +374,12 @@ def delete_file(
                     }
                 )
             )
+        remaining = [t for t in config.tables if t.upload_id != upload_id]
         updated = source.model_copy(
             update={
                 "status": "ready",
-                "config": config.model_copy(
-                    update={
-                        "tables": [t for t in config.tables if t.upload_id != upload_id],
-                    }
-                ),
+                "config": config.model_copy(update={"tables": remaining}),
+                "last_error": import_errors(remaining),
                 "capture": CaptureSummary(
                     captured_at=catalog.captured_at,
                     table_count=len(catalog.tables),
