@@ -295,6 +295,8 @@ export default {
     'The conversation just changed. Try deleting it again.',
   '대화를 시작한 사람이나 프로젝트 소유자만 대화를 삭제할 수 있습니다.':
     'Only the person who started the conversation or the project owner can delete it.',
+  '이 요청의 대화 생성이 완료되지 않았습니다. 잠시 후 다시 시도하세요.':
+    'Creating the conversation for this request has not finished. Please try again shortly.',
   '대화를 찾을 수 없습니다.': 'The conversation could not be found.',
   '데이터 범위는 뷰어에게만 정합니다. 편집자와 소유자는 모든 데이터를 봅니다.':
     'Data scope applies only to viewers. Editors and owners can see all data.',
