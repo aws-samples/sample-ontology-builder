@@ -4,7 +4,7 @@ import hashlib
 from datetime import date, datetime
 from typing import Any, Literal, Self
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_intake import ClarificationReply, QuestionInput
@@ -206,6 +206,11 @@ class TurnInput(QuestionInput):
     reply_to: str = Field(default="", max_length=240)
     reply: ClarificationReply | None = None
     reply_batch: list[ClarificationBatchItem] = Field(default_factory=list, max_length=16)
+
+    @field_validator("conversation_id")
+    @classmethod
+    def new_conversation(cls, value: str | None) -> str | None:
+        return value or None
 
     @model_validator(mode="after")
     def valid_batch(self) -> Self:

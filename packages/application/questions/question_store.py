@@ -66,6 +66,8 @@ class ConversationMissing(Exception):
 
     def __init__(self, project_id: str, conversation_id: str) -> None:
         super().__init__(f"[{self.code}] {project_id}: 대화 {conversation_id}가 없습니다.")
+        self.project_id = project_id
+        self.conversation_id = conversation_id
 
 
 class Conversation(BaseModel):

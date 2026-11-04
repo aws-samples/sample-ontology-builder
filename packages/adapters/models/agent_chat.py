@@ -6,6 +6,7 @@ from typing import Any
 from botocore.config import Config
 
 from adapters.models.bedrock import model_client
+from adapters.models.reasoning import without_reasoning
 from application.questions.agent_errors import ModelUnavailable
 from application.questions.agent_loop import SYSTEM, ModelReply
 from application.questions.cost_metrics import spent
@@ -39,7 +40,10 @@ def cached(request: dict[str, Any], *, read_next: bool = True) -> dict[str, Any]
     would be read by nothing: the compose request itself never reads the tool loop's
     (2026-10-31, Sonnet 5.5 on Bedrock: a structured-output format leaves only the tools
     read, a thinking change none, and the loop's tools are not the compose's)."""
-    messages = request["messages"]
+    # Normalize before choosing cache boundaries. The loop may have changed its tools
+    # or compacted results; compose changes the request's format as well. Never cache
+    # or send private signatures against one of those new prefixes.
+    messages = without_reasoning(request["messages"])
     if messages and read_next:
         messages = [
             *messages[:-1],

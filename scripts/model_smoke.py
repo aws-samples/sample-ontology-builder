@@ -11,6 +11,11 @@ one turn with their actual tool specs. The evaluator reads a synthetic scanned P
 prepares a private draft; it has no production stores. A Converse or BedrockModel call
 site in the source that no path here reached fails the full check.
 
+The history probes additionally continue actual model responses through tool switching,
+compaction and composition. Their preparation calls enable adaptive/max thinking to
+obtain real signatures; subsequent requests use the product's normal settings. They
+cannot be replaced by the single recorded-request replay.
+
     mise exec -- uv run python scripts/model_smoke.py [--model MODEL_ID] [--path NAME ...]
 """
 
@@ -36,6 +41,7 @@ from unittest import mock
 
 import boto3
 from botocore.exceptions import ClientError
+from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from prompt_ab import unnamed
 from strands.models import BedrockModel
 
@@ -314,6 +320,8 @@ class Recorder:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.history_note = ""
+        self.seed_reasoning = False
 
     def converse(self, **kwargs: Any) -> dict[str, Any]:
         self.calls.append((site(sys._getframe(1)), copy.deepcopy(kwargs)))
@@ -334,6 +342,47 @@ class Recorder:
                 pass
 
         return {"stream": EmptyStream()}
+
+
+class LiveRecorder(Recorder):
+    """Observe actual chained provider calls without substituting their replies."""
+
+    def __init__(self, client: Any) -> None:
+        super().__init__()
+        self.client = client
+        self.usages: list[dict[str, Any]] = []
+
+    def converse_stream(self, **kwargs: Any) -> dict[str, Any]:
+        if self.seed_reasoning:
+            # A trivial synthetic read can legitimately produce no reasoning under
+            # the production medium effort. Obtain a real signed fixture explicitly;
+            # continuation and composition below use the product's own settings.
+            fields = kwargs.get("additionalModelRequestFields", {})
+            kwargs = {
+                **kwargs,
+                "additionalModelRequestFields": {
+                    **fields,
+                    "thinking": {"type": "adaptive"},
+                    "output_config": {**fields.get("output_config", {}), "effort": "max"},
+                },
+                "inferenceConfig": {**kwargs["inferenceConfig"], "maxTokens": 4096},
+            }
+        self.calls.append((site(sys._getframe(1)), copy.deepcopy(kwargs)))
+        index = len(self.usages)
+        self.usages.append({})
+        response = self.client.converse_stream(**kwargs)
+        source = response["stream"]
+
+        def events() -> Any:
+            try:
+                for event in source:
+                    if usage := event.get("metadata", {}).get("usage"):
+                        self.usages[index] = dict(usage)
+                    yield event
+            finally:
+                source.close()
+
+        return {**response, "stream": events()}
 
 
 Check = Callable[[dict[str, Any]], str]
@@ -404,6 +453,9 @@ class Path:
     tool: bool = True
     retry: bool = True
     streaming: bool = False
+    # A provider signature can only be exercised by continuing the real response.
+    # These paths execute against LiveRecorder, not the single-request replay.
+    live: bool = False
 
 
 def _registered_grader(client: Recorder, model: str) -> evaluation_checks.Judge:
@@ -1060,6 +1112,166 @@ def source_label(response: dict[str, Any]) -> str:
     return "" if "자료기준" in said and "미승인" in said else "source approval label missing"
 
 
+def agent_signed_history(client: Recorder, model_id: str, *, compacted: bool) -> Any:
+    """Actual signed tool responses followed by tool switching, compaction and compose.
+
+    Tool data is synthetic and no source service is called. The model responses, including
+    their signatures, must come from the provider; a response without signed reasoning
+    fails this path rather than silently claiming the regression was exercised.
+    """
+    from adapters.models.agent_streaming import StreamingClaudeAgentModel
+    from adapters.models.answer_coverage import needed as needs_coverage
+    from application.questions.agent_context import compact
+    from application.questions.agent_models import ToolCall
+    from application.questions.agent_words import untrusted
+
+    schemas = [
+        tool
+        for tool in agent_tools()
+        if tool["toolSpec"]["name"] in {"get_document_evidence", "begin_answer", "compose_answer"}
+    ]
+    validators = {
+        tool["toolSpec"]["name"]: Draft202012Validator(tool["toolSpec"]["inputSchema"]["json"])
+        for tool in schemas
+    }
+    question = (
+        "문서 policy의 세그먼트 0을 먼저 읽고 활성 사용자 기준과 제외 조건을 알려줘. "
+        "그 원문이 다른 세그먼트를 추가로 확인하라고 하면 그것도 읽고 답해줘. "
+        "아직 읽지 않은 조건은 추측하지 마."
+    )
+    turn = smoke_turn(model_id, question, [{"role": "user", "content": [{"text": question}]}])
+    loop = smoke_loop(
+        StreamingClaudeAgentModel((model_id,), client=client, engine=None),
+        SimpleNamespace(),
+        can_publish_sections=lambda t: not needs_coverage(t),
+    )
+    definition = "이 자료에서 활성 사용자는 최근 7일 로그인한 사용자이다."
+    exclusion = "탈퇴한 계정은 활성 사용자 집계에서 제외한다."
+
+    def signed(reply: Any) -> bool:
+        return any(
+            (block.get("reasoningContent", {}).get("reasoningText") or {}).get("signature")
+            or block.get("reasoningContent", {}).get("redactedContent")
+            for block in reply.content
+        )
+
+    def call_of(reply: Any, name: str) -> dict[str, Any]:
+        calls = [block["toolUse"] for block in reply.content if "toolUse" in block]
+        if reply.stop != "tool_use" or len(calls) != 1 or calls[0]["name"] != name:
+            raise ValueError(f"history smoke expected one {name} tool call")
+        errors = list(validators[name].iter_errors(calls[0]["input"]))
+        if errors:
+            raise ValueError(f"{name}: {errors[0].message}"[:600])
+        return cast(dict[str, Any], calls[0])
+
+    def keep(reply: Any, call: dict[str, Any], result: dict[str, Any]) -> None:
+        turn.messages.extend(
+            [
+                {"role": "assistant", "content": copy.deepcopy(reply.content)},
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "toolResult": {
+                                "toolUseId": call["toolUseId"],
+                                "status": "success",
+                                "content": [{"text": untrusted(result)}],
+                            }
+                        }
+                    ],
+                },
+            ]
+        )
+        turn.calls.append(
+            ToolCall(
+                id=call["toolUseId"],
+                name=call["name"],
+                arguments=call["input"],
+                status="completed",
+                result=result,
+            )
+        )
+
+    async def run() -> Any:
+        # Repeat the unchanged first request to check real cache reuse. Only the last
+        # response becomes the conversation's tool call; none of its reasoning is faked.
+        client.seed_reasoning = True
+        await loop.response(turn, schemas)
+        first = await loop.response(turn, schemas)
+        if len(client.calls) != 2 or client.calls[0][1] != client.calls[1][1]:
+            raise ValueError("the cache warm-up changed its request")
+        signed_responses = 0
+        for index in range(2 if compacted else 1):
+            reply = first if index == 0 else await loop.response(turn, schemas)
+            if not signed(reply):
+                raise ValueError(
+                    "the model returned no signed reasoning; history path not exercised"
+                )
+            signed_responses += 1
+            call = call_of(reply, "get_document_evidence")
+            if (
+                call["input"].get("document_id") != "policy"
+                or call["input"].get("segment_index") != index
+            ):
+                raise ValueError("the model requested a different synthetic source segment")
+            message = (
+                definition + " 제외 조건은 세그먼트 1을 추가로 확인하세요."
+                if compacted and index == 0
+                else definition + " " + exclusion
+            )
+            payload: dict[str, Any] = {
+                "document": {"id": "policy", "name": "활성 사용자 정책.md", "analysis_version": 1},
+                "message": message,
+                "text": message,
+                "uri": f"knoria://projects/smoke/documents/policy/analyses/1/segments/{index}",
+                "host_answer_references": SOURCE_REFERENCES,
+            }
+            if compacted and index == 0:
+                payload["text"] += "\n" + ("부록: 이 절의 원문을 확인했습니다. " * 300)
+            keep(reply, call, payload)
+            turn.source_revisions = copy.deepcopy(SOURCE_REVISIONS)
+        client.seed_reasoning = False
+        saved = compact(turn.messages, 1, keep_last=True) if compacted else 0
+        if compacted and saved <= 0:
+            raise ValueError("the history path did not compact an earlier tool result")
+        retained = copy.deepcopy(turn.messages)
+        transition = await loop.response(turn, schemas)
+        begin = call_of(transition, "begin_answer")
+        if turn.messages != retained:
+            raise ValueError("sending the continuation changed its stored transcript")
+        keep(
+            transition,
+            begin,
+            {"status": "begin_answer", "host_answer_references": SOURCE_REFERENCES},
+        )
+        turn.composition_pending = True
+        turn.final_compose = "sent"
+        retained = copy.deepcopy(turn.messages)
+        reply = await loop.response(turn, schemas, "compose_answer")
+        if turn.messages != retained:
+            raise ValueError("composition changed its stored transcript")
+        for _, request in client.calls:
+            if any(
+                "reasoningContent" in block
+                for message in request.get("messages", [])
+                for block in message.get("content", [])
+            ):
+                raise ValueError("a transformed request replayed private reasoning")
+        if any(
+            "cachePoint" in block
+            for message in client.calls[-1][1]["messages"]
+            for block in message["content"]
+        ):
+            raise ValueError("final composition wrote a message cache point")
+        client.history_note = (
+            f"{signed_responses} real signed read responses (adaptive/max seed); "
+            f"{saved} bytes compacted; production continuation/composition settings"
+        )
+        return reply
+
+    return asyncio.run(run())
+
+
 def source_not_sql(response: dict[str, Any]) -> str:
     problem = agent_tool_input(response)
     if problem:
@@ -1077,8 +1289,6 @@ def source_not_sql(response: dict[str, Any]) -> str:
 
 def agent_tool_input(response: dict[str, Any]) -> str:
     """A tool the agent may call, with input its schema holds ('' when so)."""
-    from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
-
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     if tool is None:
@@ -1316,6 +1526,22 @@ def paths(model: str) -> list[Path]:
             retry=False,
             streaming=True,
         ),
+        Path(
+            "agent_chat.history_compose",
+            lambda c, m: agent_signed_history(c, m, compacted=False),
+            source_label,
+            retry=False,
+            streaming=True,
+            live=True,
+        ),
+        Path(
+            "agent_chat.history_compacted",
+            lambda c, m: agent_signed_history(c, m, compacted=True),
+            source_label,
+            retry=False,
+            streaming=True,
+            live=True,
+        ),
         Path("agent_chat.source_not_sql", agent_source_boundary(True), source_not_sql, retry=False),
         Path(
             "pages.analyze_page",
@@ -1511,6 +1737,8 @@ def send(
 
 
 def replay(path: Path, model: str, client: Any) -> Row:
+    if path.live:
+        return live_history(path, model, client)
     recorder = Recorder()
     # An empty answer is not one every path can finish on.
     with contextlib.suppress(Exception):
@@ -1559,6 +1787,45 @@ def replay(path: Path, model: str, client: Any) -> Row:
         row.answer = "EMPTY" if invalid else "ok"
     if invalid:
         row.notes.append(invalid)
+    return row
+
+
+def live_history(path: Path, model: str, client: Any) -> Row:
+    from application.questions.agent_errors import ModelUnavailable
+
+    recorder = LiveRecorder(client)
+    row = Row(path.name, [])
+    try:
+        reply = path.run(recorder, model)
+        response = {
+            "output": {"message": {"content": reply.content}},
+            "stopReason": reply.stop,
+        }
+        row.request = "ok"
+        invalid = path.check(response)
+        row.answer = "INVALID" if invalid else "valid"
+        if invalid:
+            row.notes.append(invalid)
+        row.notes.append(recorder.history_note)
+    except Exception as error:
+        row.request = (
+            "REFUSED"
+            if isinstance(error, ClientError)
+            else "FAILED"
+            if isinstance(error, ModelUnavailable)
+            else "ok"
+        )
+        row.answer = "INVALID"
+        row.notes.append(f"{type(error).__name__}: {error}"[:600])
+    row.calls = len(recorder.calls)
+    row.sites = sorted({where for where, _ in recorder.calls})
+    row.notes.append(
+        "cache read/write input tokens by call: "
+        + ", ".join(
+            f"{u.get('cacheReadInputTokens', 0)}/{u.get('cacheWriteInputTokens', 0)}"
+            for u in recorder.usages
+        )
+    )
     return row
 
 
