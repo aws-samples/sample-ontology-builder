@@ -27,6 +27,7 @@ from application.questions.question_models import claude_only, picked
 from application.questions.question_store import (
     AnsweredScope,
     Conversation,
+    ConversationMissing,
     ConversationRepository,
     KnowledgeAdded,
     Question,
@@ -181,6 +182,21 @@ class AgentService:
         old = self.turns.requested(project, user, body.request_id)
         if old:
             self._same_request(old, body)
+            if self.conversations.get(project, old.conversation_id) is None:
+                # A crash between turn and conversation writes, or a deleted
+                # conversation, must neither be resurrected nor hold the user's slot
+                # forever. A concurrent intake still inside its claim window can finish.
+                latest = self.turns.get(project, old.id) or old
+                held = self.turns.active(user)
+                if held is not None and held.id == latest.id:
+                    reclaimed = supersede_stalled(self.turns, user, datetime.now(UTC))
+                    if reclaimed is not None:
+                        latest = self.settle(reclaimed)
+                if latest.status in ENDED:
+                    return self.settle(latest)
+                raise Refused(
+                    409, "이 요청의 대화 생성이 완료되지 않았습니다. 잠시 후 다시 시도하세요."
+                )
             self.keep(old)
             # Read again: a newer writer (a supersede, a runner) may have moved the turn
             # on since `requested`. Its projection is written by that writer after its
@@ -317,6 +333,9 @@ class AgentService:
                 "agent.turn_stalled turn=%s claimed=%s", superseded.id, bool(superseded.lease)
             )
             self.settle(superseded)
+        # Validate the prepared request before it can reserve a slot. The second check
+        # remains necessary: another intake may win the same request ID concurrently.
+        self._same_request(turn, body)
         turn = self.turns.create(turn)
         # A simultaneous intake of the same request id may have won: it is held to this
         # request as an early retry is, so a turn of another conversation is never given.
@@ -356,7 +375,7 @@ class AgentService:
             or turn.reply_to != body.reply_to
             or turn.reply != body.reply
             or turn.reply_batch != body.reply_batch
-            or (body.conversation_id is not None and turn.conversation_id != body.conversation_id)
+            or (body.conversation_id and turn.conversation_id != body.conversation_id)
             or (
                 body.model_id is not None
                 and turn.model_id != picked(self.models, body.model_id).model_id
@@ -508,7 +527,18 @@ class AgentService:
         if not turn.cleanup_pending or turn.status not in ENDED:
             return turn
         self.cancel_children(turn)
-        self.project(turn)
+        if self.conversations.get(turn.project_id, turn.conversation_id) is not None:
+            try:
+                self.project(turn)
+            except ConversationMissing as error:
+                # The conversation can disappear between the read and the guarded
+                # Question write. Do not hide failures about another conversation or
+                # transient store failures, and never recreate a deleted conversation.
+                if (error.project_id, error.conversation_id) != (
+                    turn.project_id,
+                    turn.conversation_id,
+                ) or self.conversations.get(turn.project_id, turn.conversation_id) is not None:
+                    raise
         turn.cleanup_pending = False
         with suppress(TurnChanged):  # another reader finished the same cleanup
             self.turns.save(turn)

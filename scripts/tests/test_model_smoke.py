@@ -1,5 +1,6 @@
 """The model smoke's checks of what the model answers, beyond whether it is accepted."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -158,3 +159,131 @@ def test_source_label_smoke_sends_the_streamed_final_writer_and_reads_its_render
     labelled = _composed([{"text": "자료 기준, 미승인: " + said, "references": ["policy"]}])
     assert "label" in path.check(labelled)
     assert "refused" in path.check(_composed([{"text": said, "references": ["segment-0"]}]))
+
+
+class HistoryClient:
+    """Exercise the live driver's control flow; these are not provider signature checks."""
+
+    def __init__(self, compacted=False, *, signed=True, refused_at=None):
+        self.compacted, self.signed, self.refused_at = compacted, signed, refused_at
+        self.requests = []
+
+    def converse_stream(self, **request):
+        from botocore.exceptions import ClientError
+
+        index = len(self.requests)
+        self.requests.append(request)
+        if index == self.refused_at:
+            raise ClientError(
+                {"Error": {"Code": "ValidationException", "Message": "Invalid signature"}},
+                "ConverseStream",
+            )
+
+        def events():
+            final = "outputConfig" in request
+            if final:
+                value = json.dumps(
+                    {
+                        "sections": [
+                            {"text": "최근 7일 로그인한 사용자입니다.", "references": ["policy"]}
+                        ]
+                    }
+                )
+                yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": value}}}
+                yield {"contentBlockStop": {"contentBlockIndex": 0}}
+            else:
+                read = index < 2 or (self.compacted and index == 2)
+                if read and self.signed:
+                    yield {
+                        "contentBlockDelta": {
+                            "contentBlockIndex": 0,
+                            "delta": {"reasoningContent": {"text": "private"}},
+                        }
+                    }
+                    yield {
+                        "contentBlockDelta": {
+                            "contentBlockIndex": 0,
+                            "delta": {
+                                "reasoningContent": {"signature": "synthetic-test-signature"}
+                            },
+                        }
+                    }
+                    yield {"contentBlockStop": {"contentBlockIndex": 0}}
+                name = "get_document_evidence" if read else "begin_answer"
+                args = (
+                    {
+                        "document_id": "policy",
+                        "segment_index": int(index == 2),
+                        "commentary": "문서를 확인하겠습니다.",
+                    }
+                    if read
+                    else {}
+                )
+                yield {
+                    "contentBlockStart": {
+                        "contentBlockIndex": 1,
+                        "start": {"toolUse": {"toolUseId": f"call-{index}", "name": name}},
+                    }
+                }
+                yield {
+                    "contentBlockDelta": {
+                        "contentBlockIndex": 1,
+                        "delta": {"toolUse": {"input": json.dumps(args)}},
+                    }
+                }
+                yield {"contentBlockStop": {"contentBlockIndex": 1}}
+            yield {"messageStop": {"stopReason": "end_turn" if final else "tool_use"}}
+            yield {"metadata": {"usage": {"cacheReadInputTokens": 100 if index else 0}}}
+
+        return {"stream": events()}
+
+
+@pytest.mark.parametrize("compacted", [False, True])
+def test_history_smoke_continues_actual_client_replies_instead_of_replaying_one_request(compacted):
+    from model_smoke import replay
+
+    name = "agent_chat.history_compacted" if compacted else "agent_chat.history_compose"
+    path = next(p for p in paths("test-model") if p.name == name)
+    assert path.live and path.streaming and not path.retry
+    client = HistoryClient(compacted)
+    row = replay(path, "global.anthropic.claude-sonnet-5-5", client)
+    assert (row.request, row.answer) == ("ok", "valid"), row.notes
+    assert row.calls == (5 if compacted else 4)
+    assert client.requests[0] == client.requests[1]
+    assert client.requests[0]["additionalModelRequestFields"]["thinking"] == {"type": "adaptive"}
+    assert client.requests[0]["additionalModelRequestFields"]["output_config"]["effort"] == "max"
+    assert client.requests[0]["inferenceConfig"]["maxTokens"] == 4096
+    assert "thinking" not in client.requests[-2].get("additionalModelRequestFields", {})
+    assert (
+        client.requests[-2]["additionalModelRequestFields"]["output_config"]["effort"] == "medium"
+    )
+    assert all(
+        "reasoningContent" not in block
+        for request in client.requests
+        for message in request["messages"]
+        for block in message["content"]
+    )
+    if compacted:
+        assert "compacted_by_host" in json.dumps(client.requests[3]["messages"])
+    for request in client.requests[:-1]:
+        assert request["system"][-2].get("cachePoint")
+        assert request["toolConfig"]["tools"][-1].get("cachePoint")
+        assert request["messages"][-1]["content"][-1].get("cachePoint")
+    assert all("cachePoint" not in b for m in client.requests[-1]["messages"] for b in m["content"])
+
+
+def test_history_smoke_cannot_pass_without_a_signed_provider_reply():
+    from model_smoke import replay
+
+    path = next(p for p in paths("test-model") if p.name == "agent_chat.history_compose")
+    row = replay(path, "global.anthropic.claude-sonnet-5-5", HistoryClient(signed=False))
+    assert row.answer == "INVALID" and row.calls == 2
+    assert any("no signed reasoning" in note for note in row.notes)
+
+
+def test_history_provider_refusal_blocks_gate_without_replaying_an_unsigned_first_request():
+    from model_smoke import replay
+
+    path = next(p for p in paths("test-model") if p.name == "agent_chat.history_compose")
+    row = replay(path, "global.anthropic.claude-sonnet-5-5", HistoryClient(refused_at=2))
+    assert row.request == "REFUSED" and row.answer == "INVALID" and row.calls == 3
