@@ -26,6 +26,10 @@
 # gates read the CI pipeline, the deployed-app tag and the running release, none of which a
 # new account has. This path says what it skips instead (KNORIA_CI_SKIP, the approval).
 #
+if (( BASH_VERSINFO[0] < 4 )); then
+  echo "deploy.sh requires Bash 4+ (found $BASH_VERSION). Run it in CloudShell or with Bash 4+." >&2
+  exit 2
+fi
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -55,6 +59,8 @@ source "$SCRIPT_DIR/scripts/cloudshell/region.sh"
 usage() {
   cat <<EOF
 Usage: ./deploy.sh [OPTIONS]
+
+  Requires Bash 4+; macOS's default Bash 3.2 is not supported.
 
   --source LOCATION         What to deploy, made by \`git archive --format=zip HEAD\`:
                               s3://bucket/key.zip         an S3 object

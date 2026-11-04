@@ -127,6 +127,40 @@ def test_tables_can_be_added_and_removed(client, warehouse, project_id, as_user)
     assert [t["name"] for t in catalog["tables"]] == ["country"]
 
 
+@pytest.mark.parametrize("route", ["csv-tables", "files"])
+def test_deleting_failed_csv_tables_recalculates_only_remaining_errors(
+    client, warehouse, project_id, as_user, route
+):
+    previews = upload(
+        client,
+        warehouse,
+        project_id,
+        as_user,
+        {"bad_a.csv": SALES, "bad_b.csv": SALES, "country.csv": COUNTRY},
+    )
+    warehouse.lossy = {"payment_amount": 3}
+    source = create(client, project_id, as_user, previews).json()
+    tables = {table["table_name"]: table for table in source["config"]["tables"]}
+    assert all(tables[name]["status"] == "failed" for name in ("bad_a", "bad_b"))
+    base = f"/projects/{project_id}/sources/{source['id']}"
+
+    def remove(name):
+        target = name if route == "csv-tables" else tables[name]["upload_id"]
+        response = client.delete(f"{base}/{route}/{target}", headers=as_user("alice"))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    one_left = remove("bad_a")
+    assert "bad_a" not in one_left["last_error"]
+    assert "bad_b" in one_left["last_error"]
+    assert "payment_amount 3행" in one_left["last_error"]
+    none_left = remove("bad_b")
+    assert none_left["last_error"] == ""
+    assert [table["table_name"] for table in none_left["config"]["tables"]] == ["country"]
+    assert none_left["capture"]["table_count"] == 1
+    assert client.get(base, headers=as_user("alice")).json()["last_error"] == ""
+
+
 def test_import_requires_a_preview_first(client, warehouse, project_id, as_user):
     [ticket] = client.post(
         f"/projects/{project_id}/csv-uploads", json={"files": ["s.csv"]}, headers=as_user("alice")

@@ -9,7 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 
 from application.projects.access import Role, require
-from application.projects.csv_import import CsvImportStarter, CsvUploadRepository, glue_database_for
+from application.projects.csv_import import (
+    CsvImportStarter,
+    CsvUploadRepository,
+    glue_database_for,
+    import_errors,
+)
 from application.projects.csv_warehouse import PREVIEW_BYTES, CsvWarehouse, Upload
 from application.projects.file_sources import TableChoice, csv_tables, start_import, upload_of
 from application.projects.source_store import (
@@ -330,11 +335,11 @@ def delete_table(
     catalog = warehouse.capture(config.glue_database)
     key = catalog_key(project_id, source_id, catalog.captured_at)
     save_catalog(artifacts, key, catalog)
+    remaining = [t for t in config.tables if t.table_name != table_name]
     updated = source.model_copy(
         update={
-            "config": config.model_copy(
-                update={"tables": [t for t in config.tables if t.table_name != table_name]}
-            ),
+            "config": config.model_copy(update={"tables": remaining}),
+            "last_error": import_errors(remaining),
             "capture": CaptureSummary(
                 captured_at=catalog.captured_at, table_count=len(catalog.tables), catalog_key=key
             ),

@@ -154,6 +154,7 @@ pnpm install --frozen-lockfile
 pnpm --filter @knoria/web build
 
 CDK="$ROOT/packages/infra/node_modules/.bin/cdk"
+export PATH="${CDK%/*}:$PATH"
 export CDK_DEFAULT_ACCOUNT="$ACCOUNT_ID" CDK_DEFAULT_REGION="$AWS_REGION"
 # The public base images pull with a token: anonymous pulls share CodeBuild's rate limit.
 aws ecr-public get-login-password --region us-east-1 |

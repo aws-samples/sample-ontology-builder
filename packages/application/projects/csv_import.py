@@ -9,7 +9,7 @@ import hashlib
 import logging
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -45,6 +45,13 @@ log = logging.getLogger(__name__)
 # the data from under one (an empty location would read as an empty table).
 PREPARED_USABLE = timedelta(days=6)
 PREPARED_GONE = "준비한 JSON 데이터의 보존 기간이 지났습니다. 파일을 삭제하고 새로 업로드하세요."
+
+
+def import_errors(tables: Iterable[CsvTable]) -> str:
+    """The failures of the tables still present, shared by import and successful deletion."""
+    return "; ".join(
+        f"{table.table_name}: {table.error}" for table in tables if table.status == "failed"
+    )[:2000]
 
 
 def prepared_gone(upload: Upload, now: datetime) -> bool:
@@ -380,7 +387,6 @@ class CsvImportPipeline:
         )
         key = catalog_key(source.project_id, source.id, catalog.captured_at)
         save_catalog(self.artifacts, key, catalog)
-        failed = [t for t in tables if t.status == "failed"]
         updated = source.model_copy(
             update={
                 "config": source.config.model_copy(update={"tables": tables}),
@@ -390,7 +396,7 @@ class CsvImportPipeline:
                     table_count=len(catalog.tables),
                     catalog_key=key,
                 ),
-                "last_error": "; ".join(f"{t.table_name}: {t.error}" for t in failed)[:2000],
+                "last_error": import_errors(tables),
                 "updated_at": now,
             }
         )
