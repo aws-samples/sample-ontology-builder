@@ -8,6 +8,7 @@ from typing import Annotated, Any, cast
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from adapters.persistence.connection_settings import connection_settings
 from adapters.warehouse.source_access import own_region
 from application.analysis.analysis import start_run
 from application.artifacts import ArtifactStore
@@ -195,7 +196,7 @@ def list_databases(
                 body,
                 project_id,
                 current_account.databases(project_id, projects, sources),
-                request.app.state.connection_settings,
+                connection_settings(request.app.state.connection_settings),
                 region=own_region(),
             )
         result = DatabaseList(
@@ -266,7 +267,7 @@ def create_source(
                 body.config,
                 project_id,
                 current_account.databases(project_id, projects, sources),
-                request.app.state.connection_settings,
+                connection_settings(request.app.state.connection_settings),
                 region=own_region(),
             )
         capture = _capture(connector, artifacts, project_id, source_id, body.config)

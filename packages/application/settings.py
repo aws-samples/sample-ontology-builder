@@ -121,6 +121,9 @@ class Settings(BaseSettings):
     # Each entry fixes its region, catalog, databases, workgroup and result location.
     # Owned warehouse copies are granted automatically, without configuration.
     current_account_connections: dict[str, list[AthenaGlueConfig]] = {}
+    # Deployment-owned immutable S3 asset: s3://bucket/key#<sha256 of exact JSON bytes>.
+    # When set, it replaces inline grants; an unreadable reference must fail closed.
+    current_account_connections_ref: str = ""
     current_account_scoped_reader_role_arn: str = ""
     # The install's worker role, which a customer's role trusts beside the project's External
     # ID (the stack sets it on the API); empty: not deployed, so none to name.
