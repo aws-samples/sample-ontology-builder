@@ -16,6 +16,7 @@ from application.knowledge.expansion_basis import (
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
+from application.knowledge.metric_readings import MetricReadings, locators
 from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.edit import ConceptAdd, MetricAdd, MetricDefinition, RelationTypeAdd, TermAdd
 from core.knowledge.identifier_references import remap_references
@@ -297,17 +298,21 @@ class ExpansionIntake:
             if not concept.source.startswith(("document:", "collection:", "asset:"))
             and any(sources.get(binding.table) == source_id for binding in concept.bindings)
         ]
+        # What this run read of each metric (metric_readings): kept beside the version,
+        # which a run reading every metric as published does not replace.
+        kept = MetricReadings(self.registry.records).of_source(snapshot.project_id, source_id)
+        read = kept.read_by(run_id, snapshot.version)
+        newest = {locator: readings[0] for locator, readings in kept.rows.items() if readings}
+        located = locators(snapshot, source_id)
         for metric in snapshot.metrics:
             if metric.proposed is not None and metric.proposed_by != run_id:
                 continue
-            observation = metric.analysis_observation
-            if expected_version is not None and (
-                observation is None or observation.run_id != run_id
-            ):
+            locator = located.get(metric.id)
+            if expected_version is not None and locator not in read:
                 # A carried legacy/partial table has no proof of a successful read.
                 # Do not fabricate a receipt that could close its existing reviews.
                 continue
-            if observation is not None and observation.run_id != run_id:
+            if expected_version is None and locator in newest and newest[locator].run_id != run_id:
                 continue
             metric = metric.proposed or metric
             if sources.get(metric.table) != source_id:

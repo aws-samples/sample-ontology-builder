@@ -172,7 +172,9 @@ def fold_alike(
     return out
 
 
-def fold_published(snapshot: KnowledgeSnapshot, analysed: Iterable[str]) -> KnowledgeSnapshot:
+def fold_published(
+    snapshot: KnowledgeSnapshot, analysed: Iterable[str], waiting: Iterable[str] = ()
+) -> KnowledgeSnapshot:
     """The knowledge as merged over an analysis of the `analysed` tables, their valid
     metrics computing alike made one (fold_alike), published or not.
 
@@ -182,18 +184,16 @@ def fold_published(snapshot: KnowledgeSnapshot, analysed: Iterable[str]) -> Know
     question saying a word of both was asked which (2026-10-27: 77 such on one project's
     tables, one of them two labels of one ratio, each published). Those a person's edit or
     term names, or a proposal or a declined definition waits on, are never folded away
-    (fold_alike's `keep`); other tables' metrics are not this analysis's to fold. A
-    definition pair holding one folded away goes: it is measured again from the knowledge
-    as published (definitions.py)."""
+    (fold_alike's `keep`), nor those `waiting` (ids) for a different definition read once
+    to be read again (merge.merge_source's readings); other tables' metrics are not this
+    analysis's to fold. A definition pair holding one folded away goes: it is measured
+    again from the knowledge as published (definitions.py)."""
     tables = set(analysed)
-    keep = named_metrics(snapshot) | {
-        m.id
-        for m in snapshot.metrics
-        if m.table not in tables
-        or m.proposed
-        or m.declined
-        or (m.analysis_observation and m.analysis_observation.proposal_key)
-    }
+    keep = (
+        named_metrics(snapshot)
+        | set(waiting)
+        | {m.id for m in snapshot.metrics if m.table not in tables or m.proposed or m.declined}
+    )
     metrics = fold_alike(snapshot.metrics, snapshot.tables, keep)
     if len(metrics) == len(snapshot.metrics):
         return snapshot

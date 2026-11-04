@@ -155,8 +155,9 @@ def test_exclusion_scope_change_tracks_the_actual_sql_and_decision_basis():
 def test_rejected_metric_does_not_resurface_as_a_registry_decision(app):
     from application.knowledge.expansion_intake import ExpansionIntake
     from core.knowledge.edit import ProposalReject, apply_changes
-    from core.knowledge.model import MetricAnalysisObservation, MetricKnowledge
+    from core.knowledge.model import MetricKnowledge
     from knoria_api.knowledge_decisions import all_decisions
+    from packages.application.tests.test_metric_readings import keep_readings
 
     known = snapshot("p")
     known.metrics = [
@@ -173,9 +174,6 @@ def test_rejected_metric_does_not_resurface_as_a_registry_decision(app):
     known = _scoped(app, known)
     known.metrics[0].proposed = known.metrics[0].model_copy(update={"aggregation": "avg"})
     known.metrics[0].proposed_by = "first"
-    known.metrics[0].analysis_observation = MetricAnalysisObservation(
-        run_id="first", basis_key="sum", proposal_key="avg", confirmations=["prior", "first"]
-    )
     publish_version(
         app.state.artifacts,
         app.state.knowledge,
@@ -184,6 +182,7 @@ def test_rejected_metric_does_not_resurface_as_a_registry_decision(app):
         applied="approved",
         replaces=None,
     )
+    keep_readings(app.state.expansion_records, known, "first")
     intake = ExpansionIntake(
         app.state.expansion_registry,
         mode="review",
@@ -211,12 +210,6 @@ def test_rejected_metric_does_not_resurface_as_a_registry_decision(app):
     different.version = 3
     different.metrics[0].proposed = different.metrics[0].model_copy(update={"aggregation": "count"})
     different.metrics[0].proposed_by = "different"
-    different.metrics[0].analysis_observation = MetricAnalysisObservation(
-        run_id="different",
-        basis_key="sum",
-        proposal_key="count",
-        confirmations=["prior-different", "different"],
-    )
     publish_version(
         app.state.artifacts,
         app.state.knowledge,
@@ -225,6 +218,7 @@ def test_rejected_metric_does_not_resurface_as_a_registry_decision(app):
         applied="approved",
         replaces=2,
     )
+    keep_readings(app.state.expansion_records, different, "different")
     assert intake.analysis(different, "different", "source")
     assert len(all_decisions(app.state, "p")[0]) == 1
 

@@ -7,8 +7,10 @@ from functools import cached_property
 from application.knowledge.expansion_models import Support
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.knowledge_store import TRANSLATION_ORIGIN, KnowledgeRepository
+from application.knowledge.metric_readings import MetricReadings
 from core.knowledge.computation import definition_key
 from core.knowledge.edit import MetricAdd
+from core.knowledge.merge import reading_key
 from core.knowledge.model import STORED, KnowledgeSnapshot, MetricComputation
 from core.knowledge.proposal_identity import fingerprint
 
@@ -17,7 +19,11 @@ from core.knowledge.proposal_identity import fingerprint
 class AnalysisReviews:
     registry: ExpansionRegistry
     knowledge: KnowledgeRepository
+    # The knowledge as reviewed: its identifiers canonical (expansion_basis).
     snapshot: KnowledgeSnapshot
+    # The same version as stored, whose identifiers the analysis readings were keyed
+    # with; None: `snapshot` is it.
+    stored: KnowledgeSnapshot | None = None
 
     @cached_property
     def metrics(self):
@@ -150,19 +156,48 @@ class AnalysisReviews:
             return None
         return outcome, {epoch_key: epoch.revision if epoch else None}
 
+    @cached_property
+    def basis(self):
+        """Each metric's computation as the readings name it, by its physical locator."""
+        stored = self.stored or self.snapshot
+        tables = {table.id: table for table in stored.tables}
+        usable = {metric.id: metric for metric in stored.metrics if metric.status != "invalid"}
+        return {
+            (table.database, table.name, metric.name): reading_key(
+                metric, metrics=usable, tables=tables
+            )
+            for metric in stored.metrics
+            if (table := tables.get(metric.table)) is not None
+        }
+
     def _outcome(self, metric, source_id):
-        observation = metric.analysis_observation
-        if observation is not None:
-            version = next((v for v in self.versions if v.origin == observation.run_id), None)
-            if version is None:
+        table = self.tables[metric.table]
+        locator = (table.database, table.name, metric.name)
+        kept = MetricReadings(self.registry.records).of_metric(
+            self.snapshot.project_id, source_id, locator
+        )
+        if kept is not None:
+            key, readings = kept
+            published = {n for n, v in self.lineage.items() if v.status == "published"}
+            reading = next((r for r in readings if r.knowledge_version in published), None)
+            if (
+                reading is None
+                # Read against another definition than the one now held: a person's
+                # edit since, which the analysis has not read yet.
+                or reading.basis_key != self.basis.get(locator)
+                # It proposed what the knowledge no longer holds: a newer reading still
+                # to be written, or a person's decision.
+                or (reading.proposal_key and len(reading.confirmations) >= 2)
+            ):
                 return None
             return {
-                "analysis_run": observation.run_id,
-                "analysis_version": version.version,
-                "evidence": "metric.analysis_observation",
+                "analysis_run": reading.run_id,
+                "analysis_version": reading.knowledge_version,
+                "evidence": key,
+                "evidence_kind": "metric_reading",
                 "references": ["metric:" + metric.id],
             }
-        # Legacy snapshots contain no successful-table marker. A persisted receipt is
+        # Older analyses kept no reading of a metric. A persisted receipt is
         # positive evidence, unlike an absent candidate or an incomplete intake step.
         # The newest observation for this source/metric wins; an unfinished run cannot
         # make the previous differing observation appear to be a receipt.

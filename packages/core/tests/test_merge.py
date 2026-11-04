@@ -4,10 +4,11 @@ import pytest
 
 from core.analysis.interpret import Filter
 from core.knowledge.edit import ExclusionReject, ExclusionSet, ProposalReject, apply_changes
-from core.knowledge.merge import replace_source
+from core.knowledge.merge import merge_source, replace_source
 from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
+    MetricAnalysisObservation,
     MetricKnowledge,
     TableKnowledge,
 )
@@ -49,12 +50,48 @@ def snapshot(version: int, *metrics: MetricKnowledge) -> KnowledgeSnapshot:
     )
 
 
+class Analyses:
+    """Successive analyses of sources, each merged over the readings those before it left,
+    as the app keeps them beside the knowledge (application.knowledge.metric_readings)."""
+
+    def __init__(
+        self,
+        readings: dict[str, MetricAnalysisObservation] | None = None,
+        seen: frozenset[str] = frozenset(),
+    ) -> None:
+        self.readings = dict(readings or {})
+        # Every run a kept reading names: none of them reads anew.
+        self.seen = seen
+        self.retried = False
+
+    def fork(self) -> Analyses:
+        """Another lineage from here: its readings are not this one's."""
+        return Analyses(self.readings, self.seen)
+
+    def __call__(
+        self, active: KnowledgeSnapshot | None, fresh: KnowledgeSnapshot, source="s1", **kwargs
+    ) -> KnowledgeSnapshot:
+        merged = merge_source(
+            active,
+            fresh,
+            source,
+            readings=self.readings,
+            prior_runs=kwargs.pop("prior_runs", frozenset()) | self.seen,
+            **kwargs,
+        )
+        self.readings |= merged.readings
+        self.seen |= {r for o in merged.readings.values() for r in (o.run_id, *o.confirmations)}
+        self.retried = merged.retried
+        return merged.snapshot
+
+
 def test_repeated_reanalyses_propose_but_do_not_redefine_a_published_metric():
     unfiltered = revenue(filters=[])
     new_metric = revenue(id="dw.sales.rows", name="rows", aggregation="count", target_column=None)
-    merged = replace_source(snapshot(1, revenue()), snapshot(2, unfiltered, new_metric), "s1")
+    analyse = Analyses()
+    merged = analyse(snapshot(1, revenue()), snapshot(2, unfiltered, new_metric))
     assert merged.metrics[0].proposed is None
-    merged = replace_source(merged, snapshot(3, unfiltered, new_metric), "s1")
+    merged = analyse(merged, snapshot(3, unfiltered, new_metric))
     by_id = {m.id: m for m in merged.metrics}
     assert by_id["dw.sales.revenue"].filters == revenue().filters
     assert by_id["dw.sales.revenue"].proposed == unfiltered
@@ -121,11 +158,10 @@ def test_database_bindings_extend_a_document_concept_without_replacing_its_defin
 
 def test_an_invalid_published_metric_is_simply_replaced():
     broken = revenue(status="invalid", problems=["plan failed"])
-    merged = replace_source(snapshot(1, broken), snapshot(2, revenue()), "s1")
-    [metric] = merged.metrics
-    assert metric.model_copy(update={"analysis_observation": None}) == revenue()
-    assert metric.analysis_observation.run_id == "run2"
-    assert metric.analysis_observation.confirmations == []
+    merged = merge_source(snapshot(1, broken), snapshot(2, revenue()), "s1")
+    assert merged.snapshot.metrics == [revenue()]
+    reading = merged.readings[revenue().id]
+    assert (reading.run_id, reading.proposal_key, reading.confirmations) == ("run2", "", [])
 
 
 def test_the_same_computation_under_a_new_name_becomes_a_synonym():
@@ -201,12 +237,13 @@ def test_terms_users_defined_survive_a_reanalysis():
 def test_a_proposal_names_the_analysis_that_made_it():
     published = snapshot(1, revenue())
     again = snapshot(2, revenue(filters=[]))
-    merged = replace_source(published, again, "s1")
-    merged = replace_source(merged, snapshot(3, revenue(filters=[])), "s1")
+    analyse = Analyses()
+    merged = analyse(published, again)
+    merged = analyse(merged, snapshot(3, revenue(filters=[])))
     [metric] = merged.metrics
     assert metric.proposed is not None and metric.proposed_by == "run3"
     # The next analysis that agrees with the published definition clears it.
-    agreeing = replace_source(merged, snapshot(4, revenue()), "s1")
+    agreeing = analyse(merged, snapshot(4, revenue()))
     assert agreeing.metrics[0].proposed is None and agreeing.metrics[0].proposed_by is None
 
 
@@ -228,38 +265,38 @@ def test_an_exclusion_the_checks_held_back_names_the_analysis_too():
 def test_a_declined_definition_is_not_proposed_again():
     published = snapshot(1, revenue())
     unfiltered = revenue(filters=[])
-    proposed = replace_source(published, snapshot(2, unfiltered), "s1")
-    proposed = replace_source(proposed, snapshot(3, unfiltered), "s1")
+    analyse = Analyses()
+    proposed = analyse(published, snapshot(2, unfiltered))
+    proposed = analyse(proposed, snapshot(3, unfiltered))
     declined = apply_changes(proposed, [ProposalReject(metric="dw.sales.revenue")])
-    again = replace_source(declined, snapshot(4, revenue(filters=[])), "s1")
+    again = analyse.fork()(declined, snapshot(4, revenue(filters=[])))
     assert again.metrics[0].proposed is None
     # A definition not declined yet is still proposed.
-    other = replace_source(declined, snapshot(5, revenue(time_column="amt")), "s1")
+    other = analyse(declined, snapshot(5, revenue(time_column="amt")))
     assert other.metrics[0].proposed is None
-    other = replace_source(other, snapshot(6, revenue(time_column="amt")), "s1")
+    other = analyse(other, snapshot(6, revenue(time_column="amt")))
     assert other.metrics[0].proposed is not None
 
 
 @pytest.mark.parametrize("op", ["in", "not in"])
 def test_declined_membership_is_not_reproposed_with_reordered_or_duplicate_values(op):
     published = snapshot(1, revenue())
-    proposed = replace_source(
+    analyse = Analyses()
+    proposed = analyse(
         published,
         snapshot(2, revenue(filters=[Filter(column="yn", op=op, value=["A", "B"])])),
-        "s1",
     )
-    proposed = replace_source(
+    proposed = analyse(
         proposed,
         snapshot(3, revenue(filters=[Filter(column="yn", op=op, value=["A", "B"])])),
-        "s1",
     )
     declined = apply_changes(proposed, [ProposalReject(metric="dw.sales.revenue")])
     repeated = revenue(filters=[Filter(column="yn", op=op, value=["B", "A", "A"])])
-    assert replace_source(declined, snapshot(4, repeated), "s1").metrics[0].proposed is None
+    assert analyse.fork()(declined, snapshot(4, repeated)).metrics[0].proposed is None
     changed = revenue(filters=[Filter(column="yn", op=op, value=["A", "C"])])
-    waiting = replace_source(declined, snapshot(5, changed), "s1")
+    waiting = analyse(declined, snapshot(5, changed))
     assert waiting.metrics[0].proposed is None
-    assert replace_source(waiting, snapshot(6, changed), "s1").metrics[0].proposed is not None
+    assert analyse(waiting, snapshot(6, changed)).metrics[0].proposed is not None
 
 
 def test_ordered_filter_bounds_remain_different():
@@ -375,12 +412,13 @@ def test_an_accepted_proposal_outlives_the_next_reanalysis():
         snapshot(1, revenue()),
         [MetricUpdate(metric="dw.sales.revenue", filters=[Filter(column="yn", op="=", value="Y")])],
     )
-    proposing, _ = replay(replace_source(corrected, snapshot(2, revenue(filters=[])), "s1"))
-    proposing, _ = replay(replace_source(proposing, snapshot(3, revenue(filters=[])), "s1"))
+    analyse = Analyses()
+    proposing, _ = replay(analyse(corrected, snapshot(2, revenue(filters=[]))))
+    proposing, _ = replay(analyse(proposing, snapshot(3, revenue(filters=[]))))
     assert proposing.metrics[0].proposed.filters == []
     accepted = recorded(proposing, [ProposalAccept(metric="dw.sales.revenue")])
     assert accepted.metrics[0].filters == []
-    again, skipped = replay(replace_source(accepted, snapshot(4, revenue(filters=[])), "s1"))
+    again, skipped = replay(analyse(accepted, snapshot(4, revenue(filters=[]))))
     assert (again.metrics[0].filters, skipped) == ([], [])
 
 
@@ -406,8 +444,9 @@ def test_a_ratio_lost_by_an_older_writer_is_not_folded_into_the_sum_it_now_looks
     # Published by code that did not know divide_by: the ratio reads as the plain sum.
     lost = revenue(id="dw.sales.arppu", name="arppu", label="ARPPU", filters=[])
     ratio = lost.model_copy(update={"divide_by": "dw.sales.rows"})
-    merged = replace_source(snapshot(1, rows, total, lost), snapshot(2, rows, total, ratio), "s1")
-    merged = replace_source(merged, snapshot(3, rows, total, ratio), "s1")
+    analyse = Analyses()
+    merged = analyse(snapshot(1, rows, total, lost), snapshot(2, rows, total, ratio))
+    merged = analyse(merged, snapshot(3, rows, total, ratio))
     by_id = {m.id: m for m in merged.metrics}
     assert "ARPPU" not in by_id["dw.sales.total"].synonyms
     assert by_id["dw.sales.arppu"].proposed.divide_by == "dw.sales.rows"

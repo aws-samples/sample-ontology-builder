@@ -428,6 +428,7 @@ def test_the_steps_after_the_version_resume_in_the_next_round_and_publish_nothin
         "publish.step",
         "publish.step",
         "publish.step",
+        "publish.step",
     ]
 
 
@@ -544,7 +545,8 @@ def test_after_publish_skips_registry_work_for_held_or_replaced_versions(
     }
     result = pipeline._after_publish(run, measures, lambda: math.inf)
     assert result["version"] == (2 if held else 1)
-    assert measures.published["done"] == ["supersede", "translations", "expansion"]
+    # A round of the release before staged no readings: none to write.
+    assert measures.published["done"] == ["supersede", "translations", "readings", "expansion"]
     assert expansion.calls == []
 
 

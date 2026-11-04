@@ -2,7 +2,8 @@
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 
 from core.knowledge.computation import definition_key
 from core.knowledge.concepts import parent_row_references
@@ -252,6 +253,23 @@ def _confirmed_roles(
     return [t.model_copy(update={"role": given[t.id]}) if t.id in given else t for t in tables]
 
 
+@dataclass(frozen=True)
+class SourceMerge:
+    """A source's knowledge merged, and what this run read of each metric.
+
+    `readings`: by metric id, this run's reading of every metric of a table it read
+    whole. They are kept beside the knowledge (application.knowledge.metric_readings),
+    never in it: a version means the knowledge changed, and a run that reads every
+    metric as published changes none. `retried`: the run had already been merged into
+    the active lineage, so it read nothing new, and its readings were recorded or lost
+    with its first merge.
+    """
+
+    snapshot: KnowledgeSnapshot
+    readings: dict[str, MetricAnalysisObservation] = field(default_factory=dict)
+    retried: bool = False
+
+
 def replace_source(
     active: KnowledgeSnapshot | None,
     fresh: KnowledgeSnapshot,
@@ -260,7 +278,30 @@ def replace_source(
     *,
     observed_tables: frozenset[str] | None = None,
     prior_runs: frozenset[str] = frozenset(),
+    readings: Mapping[str, MetricAnalysisObservation] | None = None,
 ) -> KnowledgeSnapshot:
+    """merge_source's knowledge, for a caller that keeps no readings of its own."""
+    return merge_source(
+        active,
+        fresh,
+        source_id,
+        held,
+        observed_tables=observed_tables,
+        prior_runs=prior_runs,
+        readings=readings,
+    ).snapshot
+
+
+def merge_source(
+    active: KnowledgeSnapshot | None,
+    fresh: KnowledgeSnapshot,
+    source_id: str,
+    held: frozenset[str] = frozenset(),
+    *,
+    observed_tables: frozenset[str] | None = None,
+    prior_runs: frozenset[str] = frozenset(),
+    readings: Mapping[str, MetricAnalysisObservation] | None = None,
+) -> SourceMerge:
     """`fresh` replaces everything `active` knew about `source_id`; other sources stay.
 
     `held`: tables this analysis failed (their profile or interpretation crashed or
@@ -281,17 +322,42 @@ def replace_source(
     unless a person declined that definition before. Only new metrics are added outright.
 
     `observed_tables`: tables completely profiled and interpreted by this run. Others
-    keep their proposal and observation while their table metadata is still merged;
-    a partial or budget-skipped read cannot confirm or retire a proposal. None means
-    all fresh tables not held.
+    keep their proposal, and their metrics get no reading, while their table metadata is
+    still merged; a partial or budget-skipped read cannot confirm or retire a proposal.
+    None means all fresh tables not held.
 
-    `prior_runs`: the caller's complete set of proven activated analysis runs. The
-    snapshot's short run history alone cannot identify a retry of a much older run.
+    `readings`: by metric id, the newest reading of the active lineage, as the caller
+    keeps them; a metric with none starts its two readings with this run.
+
+    `prior_runs`: the caller's complete set of runs already part of the active lineage:
+    proven activated analysis runs and the runs whose readings it keeps. The snapshot's
+    short run history alone cannot identify a retry of a much older run.
 
     A table is named by its database and name alone: a source naming a table another
     source already holds is refused, not merged over it.
     """
     run = fresh.analysis_runs[-1] if fresh.analysis_runs else None
+    before = readings or {}
+    read: dict[str, MetricAnalysisObservation] = {}
+    retried = False
+
+    def observe(
+        published: MetricKnowledge,
+        new: MetricKnowledge | None,
+        seen_runs: frozenset[str],
+        computations: dict[str, MetricKnowledge],
+        counted: dict[str, TableKnowledge],
+    ) -> MetricKnowledge:
+        nonlocal retried
+        metric, reading = _observed_metric(
+            published, new, run, seen_runs, computations, counted, before.get(published.id)
+        )
+        if reading is None:
+            retried = retried or run is not None
+        else:
+            read[published.id] = reading
+        return metric
+
     if active is None:
         tables = {table.id: table for table in fresh.tables}
         observed = set(tables) if observed_tables is None else set(tables) & observed_tables
@@ -299,14 +365,14 @@ def replace_source(
         fresh = fresh.model_copy(
             update={
                 "metrics": [
-                    _observed_metric(metric, metric, run, prior_runs, metrics, tables)
+                    observe(metric, metric, prior_runs, metrics, tables)
                     if metric.table in observed
                     else metric
                     for metric in fresh.metrics
                 ]
             }
         )
-        return _stamped(parent_row_references(fresh), run)
+        return SourceMerge(_stamped(parent_row_references(fresh), run), read, retried)
     held = frozenset(held) & {t.id for t in active.tables if t.source_id == source_id}
     if held:
         fresh = _without(fresh, held)
@@ -361,13 +427,13 @@ def replace_source(
             # Nothing usable was published; replacing it still records which table
             # this run successfully read, without any proposal confirmation.
             metrics.append(
-                _observed_metric(new, new, run, seen_runs, computations, counted)
+                observe(new, new, seen_runs, computations, counted)
                 if published.table in observed
                 else new
             )
             continue
         metrics.append(
-            _observed_metric(published, new, run, seen_runs, computations, counted)
+            observe(published, new, seen_runs, computations, counted)
             if published.table in observed
             else published
         )
@@ -376,7 +442,7 @@ def replace_source(
         [
             *metrics,
             *(
-                _observed_metric(metric, metric, run, seen_runs, computations, counted)
+                observe(metric, metric, seen_runs, computations, counted)
                 if metric.table in observed
                 else metric
                 for metric in fresh_metrics.values()
@@ -475,7 +541,23 @@ def replace_source(
             "reference_reviews": [r for r in merged.reference_reviews if r.table in alive],
         }
     )
-    return _stamped(parent_row_references(merged), run)
+    return SourceMerge(_stamped(parent_row_references(merged), run), read, retried)
+
+
+def reading_key(
+    metric: MetricKnowledge,
+    *,
+    metrics: Mapping[str, MetricKnowledge],
+    tables: Mapping[str, TableKnowledge],
+) -> str:
+    """A metric's computation as an analysis reading names it (MetricAnalysisObservation's
+    keys): on its table's evidence, a ratio by its denominator's computation."""
+    return fingerprint(
+        [
+            "metric-analysis-1",
+            definition_key(metric, table=metric.table, metrics=metrics, tables=tables),
+        ]
+    )
 
 
 def _observed_metric(
@@ -485,31 +567,28 @@ def _observed_metric(
     seen_runs: frozenset[str],
     metrics: dict[str, MetricKnowledge],
     tables: dict[str, TableKnowledge],
-) -> MetricKnowledge:
-    """One table successfully read: record it, propose only a repeated definition.
+    before: MetricAnalysisObservation | None,
+) -> tuple[MetricKnowledge, MetricAnalysisObservation | None]:
+    """One table successfully read: its reading, and a definition proposed only when
+    the reading repeats `before`, the newest one of the active lineage.
 
     Retrying a run that already contributed to the active lineage cannot add another
-    confirmation or replace a later run's decision. A different current computation
-    invalidates the earlier basis, including a denominator changed by a person.
+    confirmation or replace a later run's decision: the metric stays as published, with
+    no reading. A different current computation invalidates the earlier basis,
+    including a definition or denominator changed by a person.
     """
-    before = published.analysis_observation
     if run is not None and (
         run in seen_runs
         or (before is not None and (run == before.run_id or run in before.confirmations))
     ):
-        return published
+        return published, None
 
     def key(metric: MetricKnowledge | MetricComputation) -> str:
         if isinstance(metric, MetricComputation):
             metric = published.model_copy(
                 update={field: getattr(metric, field) for field in MetricComputation.model_fields}
             )
-        return fingerprint(
-            [
-                "metric-analysis-1",
-                definition_key(metric, table=published.table, metrics=metrics, tables=tables),
-            ]
-        )
+        return reading_key(metric, metrics=metrics, tables=tables)
 
     basis = key(published)
     proposed = key(new) if new is not None and new.status == "valid" else ""
@@ -536,12 +615,11 @@ def _observed_metric(
         update={
             "proposed": new if confirmed else None,
             "proposed_by": run if confirmed else None,
-            "analysis_observation": observation,
             # Measurements of a different (even unconfirmed) definition are not the
             # published computation's measurements.
             **(measured(new) if new is not None and proposed == basis else {}),
         }
-    )
+    ), observation
 
 
 def _without(fresh: KnowledgeSnapshot, held: frozenset[str]) -> KnowledgeSnapshot:

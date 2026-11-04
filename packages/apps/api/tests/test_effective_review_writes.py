@@ -10,6 +10,7 @@ from application.projects.source_store import CsvConfig, Source
 from core.knowledge.edit import MetricUpdate, ProposalReject, apply_changes
 from core.knowledge.model import MetricKnowledge
 from core.tests.test_exclusion_scope_row import ANALYSED
+from packages.application.tests.test_metric_readings import keep_readings
 from packages.apps.api.tests.test_automatic_knowledge import _scoped
 from packages.apps.api.tests.test_registration_case_views import confirmed_proposal
 
@@ -43,6 +44,7 @@ def world(app, client, as_user, legacy=False):
         applied="approved",
         replaces=None,
     )
+    keep_readings(app.state.expansion_records, known, "initial")
     intake = ExpansionIntake(
         app.state.expansion_registry,
         mode="review",

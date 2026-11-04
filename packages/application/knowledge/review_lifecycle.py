@@ -18,6 +18,7 @@ from application.knowledge.expansion_models import ReviewCase
 from application.knowledge.expansion_registry import ExpansionRegistry, body
 from application.knowledge.expansion_store import ExpansionConflict, InMemoryExpansionRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
+from application.knowledge.metric_readings import epoch as readings_epoch
 from core.knowledge.edit import (
     DefinitionDecide,
     DefinitionUndecide,
@@ -35,6 +36,18 @@ JOBS = "REVIEW_RECONCILE#"
 POLICY = "analysis-lifecycle-v1"
 READ_CASE_LIMIT = 20
 READ_BUDGET_S = 3.0
+
+
+def _finished(row, epoch: int) -> bool:
+    """A reconciliation finished under this policy, over the analysis readings as now
+    kept: each run that writes readings advances the epoch (metric_readings), and a
+    reconciliation of the release before, which read none, is one of epoch 0."""
+    return (
+        row is not None
+        and row.data["state"] == "complete"
+        and row.data.get("policy") == POLICY
+        and row.data.get("readings_epoch", 0) == epoch
+    )
 
 
 def superseded_case(registry: ExpansionRegistry, case: ReviewCase) -> dict[str, Any] | None:
@@ -71,7 +84,7 @@ class ReviewLifecycle:
         if active is None:
             return {"state": "complete", "cases": 0, "changes": 0, "version": None}
         row = self.registry.records.get(project, JOBS + f"{active.version:012d}")
-        if row is not None and row.data["state"] == "complete" and row.data.get("policy") == POLICY:
+        if _finished(row, readings_epoch(self.registry.records, project)):
             return row.data
         after = self._snapshot(project, active.version)
         before = self._snapshot(project, active.base_version) if active.base_version else None
@@ -98,7 +111,12 @@ class ReviewLifecycle:
                 before,
                 after,
                 context,
-                AnalysisReviews(self.registry, self.knowledge, after),
+                AnalysisReviews(
+                    self.registry,
+                    self.knowledge,
+                    after,
+                    self._snapshot(project, active.version),
+                ),
             )
         finally:
             self._snapshots.clear()
@@ -131,12 +149,20 @@ class ReviewLifecycle:
             raise ExpansionConflict("Review reconciliation requires the current published version")
         job_key = JOBS + f"{after.version:012d}"
         old = self.registry.records.get(project, job_key)
-        if old is not None and old.data["state"] == "complete" and old.data.get("policy") == POLICY:
+        epoch = readings_epoch(self.registry.records, project)
+        if _finished(old, epoch):
             return old.data
-        resuming = old is not None and old.data.get("policy") == POLICY
+        # A reconciliation under older readings starts over: each case is read again.
+        resuming = (
+            old is not None
+            and old.data.get("policy") == POLICY
+            and old.data["state"] != "complete"
+            and old.data.get("readings_epoch", 0) == epoch
+        )
         report = {
             "state": "pending",
             "policy": POLICY,
+            "readings_epoch": epoch,
             "attempt": uuid4().hex,
             "version": after.version,
             "previous_version": before.version if before else None,
@@ -157,7 +183,7 @@ class ReviewLifecycle:
             started = monotonic()
             normalized = canonical_snapshot(after, self.identifiers)
             previous = canonical_snapshot(before, self.identifiers) if before else None
-            analyses = AnalysisReviews(self.registry, self.knowledge, normalized)
+            analyses = AnalysisReviews(self.registry, self.knowledge, normalized, after)
             processed = 0
             while not report["cases_complete"]:
                 cases, following = self.registry.cases(

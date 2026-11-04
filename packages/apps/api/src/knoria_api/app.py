@@ -92,6 +92,7 @@ from application.knowledge.knowledge_store import (
     NewerKnowledge,
     VersionConflict,
 )
+from application.knowledge.metric_readings import MetricReadings
 from application.knowledge.translation import (
     InlineTranslationStarter,
     TranslateFn,
@@ -379,6 +380,7 @@ def create_app(
             knowledge=app.state.knowledge,
             identifiers=app.state.identifiers,
             expansion=app.state.expansion_intake,
+            readings=MetricReadings(app.state.expansion_records),
             semantics_budget_share=settings.semantics_budget_share,
             questions=app.state.questions,
             languages=lambda project_id: knowledge_languages(app.state.projects, project_id),

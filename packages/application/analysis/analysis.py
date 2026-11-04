@@ -27,6 +27,7 @@ from application.analysis.analysis_store import (
     interpretation_key,
     profile_key,
     relationships_key,
+    run_prefix,
     save_profile,
     without_per_source,
 )
@@ -41,17 +42,20 @@ from application.analysis.round_reads import (
     publish_reads_key,
 )
 from application.artifacts import ArtifactStore
+from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import (
     InMemoryKnowledgeRepository,
     KnowledgeRepository,
     KnowledgeVersion,
     VersionConflict,
+    after_activation,
     discard_version,
     load_snapshot,
     next_version,
     publish_version,
 )
+from application.knowledge.metric_readings import MetricReadings, locators
 from application.knowledge.translation import TranslationStarter
 from application.projects.json_links import structural_links
 from application.projects.repository import STORED_LANGUAGES
@@ -90,7 +94,7 @@ from core.knowledge.discriminator import measure_scope_values
 from core.knowledge.edit import replay
 from core.knowledge.forms import carried
 from core.knowledge.labels import label_collisions
-from core.knowledge.merge import replace_source
+from core.knowledge.merge import SourceMerge, merge_source
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.namesakes import fold_published, one_per_definition
 from core.knowledge.null_meanings import with_null_readings
@@ -255,6 +259,27 @@ def renamed_tables(fresh: KnowledgeSnapshot, named: KnowledgeSnapshot) -> dict[s
     }
 
 
+def active_lineage(
+    knowledge: KnowledgeRepository,
+    project: str,
+    versions: Iterable[KnowledgeVersion],
+    active: KnowledgeVersion | None,
+) -> dict[int, KnowledgeVersion]:
+    """The active version and those it was built over, by number: what a merge over it
+    holds, so the only versions whose analysis readings are its evidence."""
+    known = {version.version: version for version in versions}
+    chain: dict[int, KnowledgeVersion] = {}
+    current = active
+    while current is not None and current.version not in chain:
+        chain[current.version] = current
+        current = (
+            known.get(current.base_version) or knowledge.get(project, current.base_version)
+            if current.base_version is not None
+            else None
+        )
+    return chain
+
+
 def published_run_ids(
     knowledge: KnowledgeRepository,
     project: str,
@@ -263,23 +288,13 @@ def published_run_ids(
 ) -> frozenset[str]:
     """A retry cannot become new evidence after the snapshot's short run list rolls over."""
     known = {version.version: version for version in versions}
-    proven = knowledge.activated_versions(project)
     # Older versions predate activation receipts. The active base chain also proves
     # publication; a claimed or held candidate outside that chain proves nothing.
-    current = active
-    walked = set()
-    while current is not None and current.version not in walked:
-        walked.add(current.version)
-        proven.add(current.version)
-        known[current.version] = current
-        current = (
-            known.get(current.base_version) or knowledge.get(project, current.base_version)
-            if current.base_version is not None
-            else None
-        )
+    chain = active_lineage(knowledge, project, known.values(), active)
+    proven = knowledge.activated_versions(project) | set(chain)
     return frozenset(
         version.origin
-        for number, version in known.items()
+        for number, version in {**known, **chain}.items()
         if number in proven and version.status == "published"
     )
 
@@ -319,6 +334,11 @@ class Pipeline:
     progress: ProgressRepository | None = None
     identifiers: IdentifierRepository | None = None
     expansion: Any = None
+    # Each analysis's reading of each metric, kept beside the knowledge
+    # (application.knowledge.metric_readings): the registry's rows, the app's own.
+    readings: MetricReadings = field(
+        default_factory=lambda: MetricReadings(InMemoryExpansionRepository())
+    )
 
     def _report(self, run: AnalysisRun) -> Reporter:
         return Reporter(self.progress, run.project_id, run.id)
@@ -898,7 +918,24 @@ class Pipeline:
                 self.identifiers,
                 frozenset(failed),
             )
-            snapshot = replace_source(
+            # What the analyses of the active lineage read of each of the source's
+            # metrics: a different definition is proposed when this run reads it again.
+            lineage = {
+                number
+                for number, version in active_lineage(
+                    self.knowledge, run.project_id, versions, active
+                ).items()
+                if version.status == "published"
+            }
+            read_before = self.readings.of_source(run.project_id, run.source_id)
+            located = locators(previous, run.source_id) | locators(effective, run.source_id)
+            last_read = read_before.newest(lineage) if read_before.complete(lineage, run.id) else {}
+            prior = {
+                metric: last_read[locator]
+                for metric, locator in located.items()
+                if locator in last_read
+            }
+            merged = merge_source(
                 previous,
                 effective,
                 run.source_id,
@@ -909,24 +946,28 @@ class Pipeline:
                     if profiles[f"{table.database}.{table.name}"].status == "profiled"
                     and interpretations[f"{table.database}.{table.name}"].status == "interpreted"
                 ),
-                prior_runs=published_run_ids(self.knowledge, run.project_id, versions, active),
+                prior_runs=published_run_ids(self.knowledge, run.project_id, versions, active)
+                | read_before.runs(),
+                readings=prior,
             )
+            snapshot = merged.snapshot
+            # A different definition read once waits to be read again: not folded away.
+            waiting = {
+                metric
+                for metric, reading in {**prior, **merged.readings}.items()
+                if reading.proposal_key
+            }
             # The published per-member metrics of a family it confirmed, made once too;
             # one a person's edit or term names stays.
             snapshot = one_metric_per_family(
                 snapshot,
                 keep=named_metrics(snapshot)
-                | {
-                    metric.id
-                    for metric in snapshot.metrics
-                    if metric.proposed
-                    or metric.declined
-                    or (metric.analysis_observation and metric.analysis_observation.proposal_key)
-                },
+                | waiting
+                | {metric.id for metric in snapshot.metrics if metric.proposed or metric.declined},
             )
             # Published metrics of the tables analysed computing alike made one too, but for
             # those a person named (namesakes.fold_published).
-            snapshot = fold_published(snapshot, (t.id for t in effective.tables))
+            snapshot = fold_published(snapshot, (t.id for t in effective.tables), waiting)
             # Their metrics named apart from other services', the words several services'
             # share given to the registry's count or to none (service_namesakes.py).
             snapshot = told_apart(snapshot, (t.id for t in effective.tables))
@@ -1113,6 +1154,7 @@ class Pipeline:
                 )
                 continue
             break
+        staged = self._stage_readings(run, version, merged, located)
         if unverified:
             log.warning("verify.unverified %s", json.dumps(unverified, sort_keys=True))
         # The version is written: the run says so before anything else is done, so a
@@ -1159,6 +1201,8 @@ class Pipeline:
             "version": version.version,
             "candidate": version.status == "candidate",
             "changed": active is None or version.version != active.version,
+            # This run's readings of the metrics, written after it (_after_publish).
+            "readings": staged,
             "result": {
                 "version": version.version,
                 "metrics": version.metrics,
@@ -1176,6 +1220,39 @@ class Pipeline:
     # round, it is deferred and said). Expansion stops itself sooner within
     # (expansion_intake.DECISION_RESERVE_S, RECEIPT_RESERVE_S), its rest resumed alike.
     AFTER_PUBLISH_RESERVE_S = 120.0
+
+    def _stage_readings(
+        self,
+        run: AnalysisRun,
+        version: KnowledgeVersion,
+        merged: SourceMerge,
+        located: dict[str, tuple[str, str, str]],
+    ) -> str | None:
+        """The run's readings kept for the step that writes them, as read against (or
+        published as) `version`. The version is written: readings the store refuses here
+        are said and lost, never the run's failure (the next run reads over the readings
+        kept before this one)."""
+        try:
+            return self.readings.stage(
+                self.artifacts,
+                f"{run_prefix(run)}/metric-readings-v{version.version}.json",
+                run.project_id,
+                run.source_id,
+                run.id,
+                version.version,
+                {
+                    located[metric]: reading
+                    for metric, reading in merged.readings.items()
+                    if metric in located
+                },
+                retried=merged.retried,
+            )
+        except Exception as error:
+            log.warning(
+                "publish.readings_unstaged %s",
+                json.dumps({"run": run.id, "error": f"{type(error).__name__}: {error}"[:300]}),
+            )
+            return None
 
     def _after_publish(
         self,
@@ -1221,19 +1298,32 @@ class Pipeline:
                 self.translations(run.project_id)
             return 0
 
-        def expand() -> int:
-            if self.expansion is None or marker["candidate"]:
-                return 0
-            stored = self.knowledge.get(run.project_id, number)
-            active = self.knowledge.active(run.project_id)
+        def current() -> bool:
             # A late round must not recreate the reviews of a version already replaced.
             # Held versions have no effect on the active project's decisions.
-            if (
-                stored is None
-                or stored.status != "published"
-                or active is None
-                or active.version != number
-            ):
+            stored = self.knowledge.get(run.project_id, number)
+            active = self.knowledge.active(run.project_id)
+            return (
+                stored is not None
+                and stored.status == "published"
+                and active is not None
+                and active.version == number
+            )
+
+        def read() -> int:
+            # None staged: the run read nothing anew, or a round of a release that kept
+            # no readings wrote this marker.
+            if not marker.get("readings"):
+                return 0
+            left = self.readings.record(self.artifacts, marker["readings"], remaining_s)
+            if not left and not marker["candidate"] and current():
+                # The review lifecycle reads the readings now written: a case they show
+                # replaced closes even where the knowledge, and so its version, is the same.
+                after_activation(self.knowledge, published(), published())
+            return left
+
+        def expand() -> int:
+            if self.expansion is None or marker["candidate"] or not current():
                 return 0
             _, left = self.expansion.register_analysis(
                 published(), run.id, run.source_id, remaining_s=remaining_s
@@ -1242,6 +1332,7 @@ class Pipeline:
 
         for name, step in (
             ("supersede", supersede),
+            ("readings", read),
             ("translations", translate),
             ("expansion", expand),
         ):

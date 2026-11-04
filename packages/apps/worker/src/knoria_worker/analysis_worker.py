@@ -79,6 +79,7 @@ from application.knowledge.display_texts import TextPreparer
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
+from application.knowledge.metric_readings import MetricReadings
 from application.knowledge.review_lifecycle import attach_review_lifecycle
 from application.knowledge.translation import TRANSLATE_ROUNDS, Translation
 from application.projects.csv_import import CsvImportPipeline
@@ -195,6 +196,7 @@ def _analysis() -> Pipeline:
         knowledge=_knowledge(),
         identifiers=DynamoIdentifierRepository(settings.table_name),
         expansion=_expansion(),
+        readings=MetricReadings(DynamoExpansionRepository(settings.table_name)),
         semantics_budget_share=settings.semantics_budget_share,
         questions=DynamoQuestionRepository(
             settings.table_name, S3ArtifactStore(settings.artifact_bucket)

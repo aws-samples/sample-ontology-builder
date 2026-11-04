@@ -24094,39 +24094,6 @@
     ],
     "title": "MetricAdd"
    },
-   "MetricAnalysisObservation": {
-    "properties": {
-     "run_id": {
-      "type": "string",
-      "title": "Run Id"
-     },
-     "basis_key": {
-      "type": "string",
-      "title": "Basis Key"
-     },
-     "proposal_key": {
-      "type": "string",
-      "title": "Proposal Key",
-      "default": ""
-     },
-     "confirmations": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array",
-      "title": "Confirmations",
-      "default": []
-     }
-    },
-    "additionalProperties": false,
-    "type": "object",
-    "required": [
-     "run_id",
-     "basis_key"
-    ],
-    "title": "MetricAnalysisObservation",
-    "description": "A successful analysis's reading of a published metric, held in its version.\n\nKeys describe the computation under that version's table and denominator evidence,\nrather than metric names. Empty proposal_key is a receipt: the analysis did not\nfind an acceptable different definition. A differing definition waits for two\ndistinct consecutive observations; another source's or an unread table's analysis\ndoes not advance them. Versions never activated supply no evidence to the next\nmerge, which reads the active version alone."
-   },
    "MetricComputation": {
     "properties": {
      "aggregation": {
@@ -24442,16 +24409,6 @@
        }
       ],
       "title": "Proposed By"
-     },
-     "analysis_observation": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/MetricAnalysisObservation"
-       },
-       {
-        "type": "null"
-       }
-      ]
      },
      "declined": {
       "items": {

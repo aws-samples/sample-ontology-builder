@@ -3,8 +3,9 @@ import pytest
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.knowledge_store import publish_version
 from core.knowledge.edit import ProposalReject, apply_changes
-from core.knowledge.merge import replace_source
+from core.knowledge.merge import merge_source, replace_source
 from core.knowledge.model import MetricKnowledge
+from packages.application.tests.test_metric_readings import keep_readings
 from packages.apps.api.tests.test_automatic_knowledge import _scoped, snapshot
 
 
@@ -30,8 +31,13 @@ def confirmed_proposal(value, run):
     fresh.metrics[0].aggregation = "avg"
     fresh.analysis_runs = [run + "-first"]
     source = next(table.source_id for table in value.tables if table.id == value.metrics[0].table)
-    first = replace_source(value, fresh, source)
-    return replace_source(first, fresh.model_copy(update={"analysis_runs": [run]}), source)
+    first = merge_source(value, fresh, source)
+    return replace_source(
+        first.snapshot,
+        fresh.model_copy(update={"analysis_runs": [run]}),
+        source,
+        readings=first.readings,
+    )
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -82,6 +88,7 @@ def test_calculation_candidates_are_not_lost_by_identifier_normalization(
         replaces=1,
     )
     assert version.status == "published"
+    keep_readings(app.state.expansion_records, published, "published")
     assert len(intake.analysis(published, "published", "source")) == 1
     assert client.get(root + "/decisions", headers=as_user("alice")).json()["total"] == 1
     assert len(client.get(root + "/review/cases", headers=as_user("alice")).json()["items"]) == 1
@@ -103,6 +110,7 @@ def test_rejected_metric_is_resolved_in_both_lists_and_candidate_detail(
         applied="approved",
         replaces=None,
     )
+    keep_readings(app.state.expansion_records, base, "first")
     intake = ExpansionIntake(
         app.state.expansion_registry,
         mode="review",
