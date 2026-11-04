@@ -1125,6 +1125,29 @@ describe('app', () => {
   );
   const limit = (name: string) => Number(deadlines.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
 
+  test('republication starts at saved publication, keeps its own failure record and bounds rounds', () => {
+    const definition = analysisDefinition();
+    expect(definition.StartAt).toBe('AnalysisOperation');
+    expect(definition.States.AnalysisOperation.Default).toBe('Pipeline');
+    expect(definition.States.AnalysisOperation.Choices[0].Next).toBe('Republication');
+    const republication = definition.States.Republication;
+    const states = republication.Branches[0].States;
+    expect(states.RepublishFirst.Next).toBe('RepublishSaved');
+    expect(states.RepublishSaved.Parameters.action).toBe('republish_publish');
+    expect(states.RepublishSaved.Parameters['job_id.$']).toBe('$$.Execution.Input.job_id');
+    expect(states.Republished.Choices[0].And).toContainEqual({
+      Variable: '$.publish.round',
+      NumericLessThan: PUBLISH_ROUNDS,
+    });
+    expect(states.Republished.Default).toBe('LoadRepublishedGraph');
+    expect(states.LoadRepublishedGraph.Next).toBe('FinishRepublication');
+    expect(states.FinishRepublication.Parameters.action).toBe('republish_finish');
+    expect(republication.Catch[0].Next).toBe('RecordRepublicationFailure');
+    expect(definition.States.RecordRepublicationFailure.Parameters.action).toBe('republish_fail');
+    expect(JSON.stringify(states)).not.toContain('"action":"interpret"');
+    expect(JSON.stringify(states)).not.toContain('"action":"prepare"');
+  });
+
   test('a link and a publish run in rounds that fit the machine, beside the stages around them', () => {
     expect(LINK_ROUNDS).toBe(limit('LINK_ROUNDS'));
     expect(PUBLISH_ROUNDS).toBe(limit('PUBLISH_ROUNDS'));

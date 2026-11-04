@@ -667,6 +667,65 @@ export class AppStack extends Stack {
           new Fail(this, 'AnalysisFailed'),
         ),
       );
+    const publicationIds = {
+      'project_id.$': '$$.Execution.Input.project_id',
+      'job_id.$': '$$.Execution.Input.job_id',
+    };
+    const rebuild = stage(
+      'RepublishSaved',
+      'republish_publish',
+      { ...publicationIds, 'round.$': '$.publish.round' },
+      '$.publish',
+    );
+    const rebuilt = new Choice(this, 'Republished')
+      .when(
+        Condition.and(
+          Condition.booleanEquals('$.publish.continue', true),
+          Condition.numberLessThan('$.publish.round', PUBLISH_ROUNDS),
+        ),
+        rebuild,
+      )
+      .when(
+        Condition.booleanEquals('$.publish.continue', true),
+        new Fail(this, 'RepublishUnfinished'),
+      )
+      .otherwise(
+        throttledAgain(
+          new LambdaInvoke(this, 'LoadRepublishedGraph', {
+            lambdaFunction: graphLoader,
+            payload: TaskInput.fromObject({
+              'project_id.$': '$$.Execution.Input.project_id',
+              'version.$': '$.publish.version',
+            }),
+            payloadResponseOnly: true,
+            retryOnServiceExceptions: true,
+            resultPath: '$.graph',
+          }),
+        ).next(stage('FinishRepublication', 'republish_finish', publicationIds)),
+      );
+    const republication = new Parallel(this, 'Republication', { outputPath: '$[0]' })
+      .branch(
+        new Pass(this, 'RepublishFirst', {
+          result: Result.fromObject({ round: 0 }),
+          resultPath: '$.publish',
+        })
+          .next(rebuild)
+          .next(rebuilt),
+      )
+      .addCatch(
+        runReadAgain(stage('RecordRepublicationFailure', 'republish_fail', publicationIds)).next(
+          new Fail(this, 'RepublicationFailed'),
+        ),
+      );
+    const operation = new Choice(this, 'AnalysisOperation')
+      .when(
+        Condition.and(
+          Condition.isPresent('$.republish'),
+          Condition.booleanEquals('$.republish', true),
+        ),
+        republication,
+      )
+      .otherwise(pipeline);
     const analysis = new StateMachine(this, 'Analysis', {
       tracingEnabled: true,
       logs: {
@@ -674,7 +733,7 @@ export class AppStack extends Stack {
         level: LogLevel.ERROR,
         includeExecutionData: false,
       },
-      definitionBody: DefinitionBody.fromChainable(pipeline),
+      definitionBody: DefinitionBody.fromChainable(operation),
       timeout: Duration.hours(2),
     });
     // A policy of its own: in the role's shared policy it would make the worker (which

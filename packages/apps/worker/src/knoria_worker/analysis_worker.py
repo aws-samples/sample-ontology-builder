@@ -49,6 +49,7 @@ from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.import_spend import DynamoImportSpend
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import DynamoRecords, S3Prefixes, SharedQueryResults
+from adapters.persistence.publication_jobs import DynamoPublicationJobs
 from adapters.persistence.question_store import DynamoQuestionRepository
 from adapters.persistence.realtime_notice import DynamoNotice
 from adapters.persistence.repository import DynamoProjectRepository
@@ -67,6 +68,7 @@ from adapters.warehouse.project_deletion import athena_executions, glue_dropper,
 from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
 from application import process_memory
 from application.analysis.analysis import Pipeline
+from application.analysis.republish import Republish
 from application.documents.collections import Collections
 from application.documents.document_pipeline import DocumentPipeline
 from application.documents.document_queue import QueueJob, QueueTurns
@@ -209,6 +211,23 @@ def _analysis() -> Pipeline:
         context_current=lambda run, revision: _context().current(run, revision),
         progress=DynamoProgressRepository(settings.table_name),
     )
+
+
+def _republish() -> Republish:
+    pipeline = _analysis()
+    return Republish(
+        DynamoPublicationJobs(get_settings().table_name),
+        pipeline.runs,
+        pipeline.sources,
+        _knowledge(),
+    )
+
+
+def _republish_round(
+    event: dict[str, Any],
+    remaining_s: Callable[[], float],
+) -> dict[str, Any]:
+    return _republish().publish(event, _analysis(), remaining_s)
 
 
 @cache
@@ -1365,6 +1384,9 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
 
 
 ACTIONS = {
+    "republish_publish": lambda: _republish_round,
+    "republish_finish": lambda: _republish().finish,
+    "republish_fail": lambda: partial(_republish().finish, failed=True),
     "prepare": lambda: _analysis().prepare,
     "profile": lambda: _analysis().profile,
     "profile_failed": lambda: _analysis().profile_failed,
@@ -1434,7 +1456,14 @@ ACTIONS = {
 # The actions that act on a deleted project: its erasure, and the sweep.
 _UNFENCED = {"delete_project", "redrive_erasures"}
 # The actions that end within the invocation's own time, told what is left of it.
-_TIMED = {"redrive_erasures", "link", "publish", "evaluate_registered", "translate"}
+_TIMED = {
+    "redrive_erasures",
+    "link",
+    "publish",
+    "republish_publish",
+    "evaluate_registered",
+    "translate",
+}
 
 
 def _remaining(context: Any) -> Callable[[], float]:

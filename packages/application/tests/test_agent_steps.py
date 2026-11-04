@@ -254,6 +254,11 @@ def test_the_turn_records_its_first_result_and_total_on_its_span():
     assert span["first_result_ms"] == first_result_ms(turn) and span["first_result_ms"] >= 1000
     assert span["total_ms"] == total_ms(turn) >= span["first_result_ms"]
     assert span["results_early"] == 1
+    budget = span["budget"]
+    assert budget["configured"] == turn.limits.model_dump()
+    assert budget["used"]["model_calls"] == turn.model_calls
+    assert budget["used"]["data_calls"] == 1
+    assert budget["used"]["output_tokens_total"] == turn.output_tokens
 
 
 def test_taking_back_a_preface_keeps_every_number_already_given():

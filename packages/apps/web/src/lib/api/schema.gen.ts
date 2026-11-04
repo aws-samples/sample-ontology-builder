@@ -833,6 +833,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/versions/{number}/republish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Publication Status */
+        get: operations["publication_status_projects__project_id__knowledge_versions__number__republish_get"];
+        put?: never;
+        /** Republish Candidate */
+        post: operations["republish_candidate_projects__project_id__knowledge_versions__number__republish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/versions/{number}/promote": {
         parameters: {
             query?: never;
@@ -9640,6 +9658,41 @@ export interface components {
             /** Review Token */
             review_token?: string | null;
         };
+        /** PublicationJob */
+        PublicationJob: {
+            /** Id */
+            id: string;
+            /** Project Id */
+            project_id: string;
+            /** Candidate */
+            candidate: number;
+            /** Base Version */
+            base_version: number;
+            /** Run Id */
+            run_id: string;
+            /** Source Id */
+            source_id: string;
+            /** By */
+            by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Status
+             * @default running
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed";
+            /** Version */
+            version?: number | null;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
         /**
          * PublishedSection
          * @description Complete source paragraph whose references and live access were checked.
@@ -15015,6 +15068,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KnowledgeVersion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publication_status_projects__project_id__knowledge_versions__number__republish_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicationJob"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    republish_candidate_projects__project_id__knowledge_versions__number__republish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicationJob"];
                 };
             };
             /** @description Validation Error */

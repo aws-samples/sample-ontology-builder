@@ -76,6 +76,7 @@ import { documentReferences, type DocumentReferenceSelection } from './document-
 import { sayNote, sayNoteText, type Note } from '../../lib/notes';
 import { serverMessage } from '../../lib/server-messages';
 import { sayRefusal, type HostRefusal } from '../../lib/refusals';
+import { RefineTimeQuestion } from './RefineTimeQuestion';
 import { currentAnswerDoubt, outcomeOfAnswer } from '../../lib/answer-quality';
 import { questionLabels } from './question-labels';
 
@@ -1182,6 +1183,12 @@ function AnswerCardContent({
             {question.status === 'not_answerable' && answer && (
               <AnswerPopulation answer={answer} snapshot={snapshot} confirmEmpty={false} />
             )}
+            {question.status === 'not_answerable' &&
+              answer?.refusal?.code === 'plan.unplanned' &&
+              String(answer.refusal.params?.field ?? '').startsWith('time') &&
+              onAsk && (
+                <RefineTimeQuestion key={question.id} question={question.question} onAsk={onAsk} />
+              )}
             {unconfirmed && answer && (
               <ReviewDetails active>
                 <AnsweredBy answer={answer} />

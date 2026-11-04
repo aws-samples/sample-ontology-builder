@@ -44,6 +44,7 @@ import { useConversationInUrl } from './conversation-url';
 import { ConversationMenu } from './ConversationMenu';
 import { examples, stoppableOf } from './question-thread';
 import { QuestionComposer } from './QuestionComposer';
+import { PendingKnowledge } from './PendingKnowledge';
 import { StartPath, type StartWith } from './StartPath';
 import { useSteward } from './StewardDock';
 import { useQuestionLifecycle } from './useQuestionLifecycle';
@@ -569,6 +570,7 @@ export function Conversation({
             {readUnavailable ? '' : told}
           </p>
           <div className="question-compose-area" data-conversation={Boolean(current) || undefined}>
+            <PendingKnowledge projectId={projectId} enabled={enabled && !readUnavailable} />
             {showRefreshFailure && (
               <div className="conversation-refresh" role="status">
                 <span>{t('page.refreshFailed')}</span>

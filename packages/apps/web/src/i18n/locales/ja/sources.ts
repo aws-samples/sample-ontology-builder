@@ -387,6 +387,8 @@ export default {
     confirmRemove: '{{file}} と、このファイルから作成した {{count}}個のテーブルを削除しますか？',
   },
   csv: {
+    commaAmounts:
+      '{{columns}}のサンプルにカンマを含む数値形式の値があります。桁区切りか確認し、計算に使う場合は元ファイルの区切りを整理して再アップロードしてください。型だけを数値に変えると変換に失敗する場合があります。',
     files: 'ファイル {{count}} 件 · 取り込み準備完了 {{ready}} 件',
     columnCount: 'カラム {{count}}',
     showColumns: 'カラムを見る',

@@ -68,6 +68,9 @@ def test_duplicate_and_numeric_headers_get_distinct_names():
         (["2026-01-01 10:00:00", "2026-01-01T11:30"], "timestamp"),
         (["TRUE", "false"], "boolean"),
         (["1", "abc"], "string"),
+        (["100", "1,100"], "string"),
+        (["1,100", "2,000"], "string"),
+        (["1,23", "4,56"], "string"),
         (["", " "], "string"),
         # Beyond bigint: an id of 19 digits and more is kept as written, not rounded.
         (["12345678901234567890"], "string"),
@@ -83,6 +86,17 @@ def test_duplicate_and_numeric_headers_get_distinct_names():
 )
 def test_type_inference(values, expected):
     assert infer_type(values) == expected
+
+
+def test_a_comma_amount_after_the_inference_sample_is_checked_by_import():
+    data = ("amount\n" + "100\n" * 200 + '"1,100"\n' + "200\n").encode()
+    result = preview(data, "amount.csv")
+    assert result.spec.columns[0].type == "bigint"
+    # Preview cannot prove later rows safe. Import's existing check must keep detecting
+    # a nonempty string that TRY_CAST cannot read, rather than silently dropping it.
+    check = lossy_rows_sql("db", "raw", result.spec)
+    assert check is not None and "TRY_CAST(NULLIF(trim(\"amount\"), '') AS bigint)" in check
+    assert "IS NULL" in check
 
 
 def test_unreadable_and_empty_files_are_rejected():

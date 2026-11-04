@@ -691,7 +691,20 @@ export type Translations = {
   } | null;
 };
 
+export type PublicationJob = {
+  id: string;
+  status: 'running' | 'succeeded' | 'failed';
+  version: number | null;
+  error: string;
+};
+
 export const knowledgeApi = {
+  republish: (projectId: string, version: number) =>
+    request<PublicationJob>(`${project(projectId)}/knowledge/versions/${version}/republish`, {
+      method: 'POST',
+    }),
+  publication: (projectId: string, version: number) =>
+    request<PublicationJob | null>(`${project(projectId)}/knowledge/versions/${version}/republish`),
   /** The knowledge's languages and what each but the base holds of the active version. */
   translations: (projectId: string) =>
     request<Translations>(`${project(projectId)}/knowledge/translations`),

@@ -58,6 +58,33 @@ const question = (over: Partial<Question>): Question => ({
   ...over,
 });
 
+test('an unsupported time expression lets the person edit and explicitly submit a new question', async () => {
+  const ask = vi.fn();
+  render(
+    <AnswerCard
+      question={question({
+        question: '동네의 2025년 시세',
+        status: 'not_answerable',
+        answer: {
+          ...answer,
+          status: 'not_answerable',
+          rows: [],
+          refusal: { code: 'plan.unplanned', params: { field: 'time_sense' } },
+        },
+      })}
+      onAsk={ask}
+    />,
+  );
+  const editor = screen.getByRole('textbox', { name: '기간과 집계 기준을 정해 다시 질문하기' });
+  expect(editor).toHaveValue('동네의 2025년 시세');
+  expect(screen.getByRole('button', { name: '수정한 질문으로 다시 묻기' })).toBeDisabled();
+  await userEvent.clear(editor);
+  await userEvent.type(editor, '동네의 2025년 평균 거래가');
+  expect(ask).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: '수정한 질문으로 다시 묻기' }));
+  expect(ask).toHaveBeenCalledExactlyOnceWith('동네의 2025년 평균 거래가');
+});
+
 test('term review stays folded until opened and proposes the selected meaning', async () => {
   const user = userEvent.setup();
   const onRemember = vi.fn();

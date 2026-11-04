@@ -10,6 +10,7 @@ import { KnowledgeLoader } from '../../components/KnowledgeLoader';
 import { LoadError } from '../../components/LoadError';
 import { VersionChangeList, type ChangeFilter } from './VersionChangeList';
 import { changeLabels } from './version-change-labels';
+import { RepublishCandidate } from './RepublishCandidate';
 
 const ORDER: Reached['how'][] = ['added', 'changed', 'removed', 'depends'];
 // What people name first; columns, joins and code lists are the detail under them.
@@ -193,6 +194,14 @@ export function VersionChanges({
         </span>
       </header>
       {decision && <p className="version-decision">{decision}</p>}
+      {canEdit && (
+        <RepublishCandidate
+          projectId={projectId}
+          version={version}
+          current={current}
+          candidate={candidate}
+        />
+      )}
       {confirming && (
         <div className="version-restore">
           <p>{t('versions.restoreConfirm', { version, current })}</p>

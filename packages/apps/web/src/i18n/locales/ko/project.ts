@@ -6,6 +6,11 @@ export default {
     title: '선택한 조회 대상 {{count}}개',
   },
   answer: {
+    refineTime: '기간과 집계 기준을 정해 다시 질문하기',
+    refineTimeHint:
+      '대상과 조건은 유지하고, 기간(예: 2025년)과 집계 방식(평균·합계 등)을 구체적으로 적어 주세요.',
+    refineTimeSend: '수정한 질문으로 다시 묻기',
+    refineTimeSent: '수정한 질문을 보냈습니다',
     recordScopeUnverified:
       '요청한 기록 범위를 유지하는 조회를 확정하지 못했습니다. 이 결과만으로 기록 유무를 판단할 수 없습니다.',
     population: {
@@ -385,6 +390,8 @@ export default {
     },
   },
   page: {
+    pendingKnowledge:
+      '반영 대기 중인 지식 후보가 {{count}}개 있습니다. 질문에는 현재 적용된 지식을 사용합니다.',
     refreshFailed: '최신 대화를 불러오지 못했습니다. 마지막으로 확인한 내용을 표시합니다.',
     refreshRetry: '다시 불러오기',
     refreshing: '다시 불러오는 중…',

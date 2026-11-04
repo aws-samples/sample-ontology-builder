@@ -681,17 +681,27 @@ class Pipeline:
         report.finish("interpret")
         self.runs.put(run.model_copy(update={"stage": "publish"}))
         round_ = int(event.get("round", 0))
+        publication = event.get("publication_job_id")
+        # A UI republication has its own read journal. Retrying its first invocation
+        # resumes that journal too, without reusing another publication's measurements.
+        suffix = (
+            f".publication-{uuid.uuid5(uuid.NAMESPACE_URL, str(publication)).hex}"
+            if publication
+            else ""
+        )
+        resumed = round_ > 0 or bool(publication)
         reads = RoundReads(
             self.artifacts,
-            publish_reads_key(run),
-            resumed=round_ > 0,
+            publish_reads_key(run) + suffix,
+            resumed=resumed,
+            allow_new=bool(publication) and round_ == 0,
             remaining_s=remaining_s,
             incremental=True,
         )
         # What the definition pairs and scope coverage found in the rounds before, and the
         # time they may still take (publish_measures.py).
         measures = PublishMeasures(
-            self.artifacts, publish_measures_key(run), resumed=round_ > 0, round_=round_
+            self.artifacts, publish_measures_key(run) + suffix, resumed=resumed, round_=round_
         )
         try:
             snapshot = None
@@ -1137,7 +1147,13 @@ class Pipeline:
                         applied="automatic",
                         replaces=active.version if active else None,
                         # A first version with a table not read waits as a candidate.
-                        candidate=(run.candidate and active is not None) or bool(held),
+                        candidate=(
+                            (
+                                (run.candidate or bool(event.get("review_only")))
+                                and active is not None
+                            )
+                            or bool(held)
+                        ),
                     )
                     steps["publish_version_s"] = round(time.monotonic() - publishing, 1)
                     if version.status == "candidate" and not held and not run.candidate:

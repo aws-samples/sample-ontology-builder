@@ -399,6 +399,8 @@ export default {
     confirmRemove: 'Delete {{file}} and the {{count}} tables created from it?',
   },
   csv: {
+    commaAmounts:
+      'Samples in {{columns}} contain numeric-looking text with commas. Check whether they are thousands separators. To calculate with these values, clean the separators in the source and upload again. Changing only the type may fail conversion.',
     files: '{{count}} files · {{ready}} ready to import',
     files_one: '{{count}} file · {{ready}} ready to import',
     columnCount: '{{count}} columns',
