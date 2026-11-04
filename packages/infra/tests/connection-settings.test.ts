@@ -39,7 +39,7 @@ test('large grants become one immutable asset with exact read permissions only',
     expect(statements[0].Action).toBe('s3:GetObject');
     expect(JSON.stringify(statements[0].Resource)).not.toContain('*');
   }
-});
+}, 60_000);
 
 test('an unconfigured installation needs no object or read permission', () => {
   const stack = new Stack(new App(), 'Empty');

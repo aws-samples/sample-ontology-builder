@@ -155,7 +155,11 @@ test('the source screen links to the candidate it made, which is reviewed and ap
   await page.goto(`/projects/${projectId}?open=databases&source=s1`);
   // The source opens on its table map; the materials are a step of its analysis.
   await page.getByRole('tab', { name: '분석' }).click();
-  const review = page.getByRole('link', { name: '후보 v13 검토하기' });
+  // The pending-candidate notice links the same version from the conversation too; this
+  // test is about the source screen's own link.
+  const review = page
+    .getByRole('region', { name: '분석' })
+    .getByRole('link', { name: '후보 v13 검토하기' });
   await expect(review).toBeVisible();
   await review.scrollIntoViewIfNeeded();
   await picture(page, '1-source-link');
