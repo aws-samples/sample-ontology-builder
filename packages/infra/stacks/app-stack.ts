@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { connectionSettings } from '../constructs/connection-settings.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -1966,7 +1967,12 @@ export class AppStack extends Stack {
       KNORIA_COPIES_BUCKET: props.copies.bucketName,
       KNORIA_COPY_WORKGROUP: copyWorkgroupName,
       KNORIA_COPY_SCOPED_READER_ROLE_ARN: copyScopedReader.roleArn,
-      KNORIA_CURRENT_ACCOUNT_CONNECTIONS: props.currentAccountConnections ?? '{}',
+      KNORIA_CURRENT_ACCOUNT_CONNECTIONS_REF: connectionSettings(
+        this,
+        props.repoRoot,
+        props.currentAccountConnections ?? '{}',
+        [apiRole, workerRole],
+      ),
       KNORIA_CURRENT_ACCOUNT_SCOPED_READER_ROLE_ARN: props.currentAccountScopedReaderRoleArn ?? '',
       KNORIA_LLM_MODEL_ID: props.llmModelId,
       KNORIA_DOCUMENT_EMBEDDING_MODEL: 'amazon.nova-2-multimodal-embeddings-v1:0',

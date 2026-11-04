@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+from adapters.persistence.connection_settings import connection_settings
 from adapters.persistence.current_account import deployed_databases
 from adapters.warehouse import athena_glue as glue_access
 from adapters.warehouse.source_access import own_region
@@ -49,7 +50,7 @@ class BotoAthenaGlueConnector:
             access,
             project_id,
             self.current_databases(project_id),
-            self.settings,
+            connection_settings(self.settings),
             region=own_region(),
         )
 
