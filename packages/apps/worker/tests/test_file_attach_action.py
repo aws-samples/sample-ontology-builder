@@ -14,7 +14,7 @@ COPIES, LAKE, TABLE = "copies", "lake", "records"
 
 @pytest.fixture
 def worker(monkeypatch):
-    from knoria_worker import analysis_worker
+    from knoria_worker import analysis_worker, operator_worker
 
     for name in ("AWS_PROFILE", "AWS_REGION"):
         monkeypatch.delenv(name, raising=False)
@@ -42,7 +42,7 @@ def worker(monkeypatch):
         monkeypatch.setattr(analysis_worker, "project_open", lambda project: True)
         yield (
             s3,
-            lambda **event: analysis_worker.handler(
+            lambda **event: operator_worker.handler(
                 {
                     "action": "file_attach",
                     "project_id": "project-1",

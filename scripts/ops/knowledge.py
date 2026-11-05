@@ -218,7 +218,7 @@ def measure_family_partitions(args: argparse.Namespace) -> None:
     if active is None:
         sys.exit(f"{args.project_id} has no active knowledge version")
     snapshot = load_snapshot(artifacts, active)
-    worker = deployed_function("AnalysisWorker")
+    worker = deployed_function("OperatorWorker")
     if snapshot.source_context:
         from application.projects.source_context_objects import load_revisions
         from core.source_context.project import runtime_view

@@ -1,14 +1,12 @@
-"""The worker's operator actions (an evaluation, its `split` for the run, a replay, a
-promotion) are reached only by an operator invoking the worker (scripts/knoria_ops.py),
-never by a request to the API: every event the API sends the worker is a literal of named
-keys, none spread from a request's body, none an operator action, none carrying `split`.
-A body's field cannot reach the worker's event."""
+"""Operator actions live in a separate Lambda registry, never the API's worker registry.
+API events still name their keys explicitly and never carry evaluator overrides."""
 
 import ast
 import sys
 from pathlib import Path
 
 from knoria_worker.analysis_worker import ACTIONS
+from knoria_worker.operator_worker import ACTIONS as OPERATOR_ACTIONS
 
 sys.path.insert(0, str(Path(__file__).parents[4] / "packages/adapters/tests"))
 from code_paths import sources
@@ -19,6 +17,7 @@ OPERATOR = {
     "source_inventory", "source_probe_inventory", "copy_manifest", "copy_objects",
     "copy_catalog", "copy_counts",
     "copy_connect", "copy_delete",
+    "file_attach", "redrive_erasures",
 }  # fmt: skip
 
 
@@ -65,7 +64,8 @@ def test_every_event_the_api_sends_the_worker_names_its_keys_and_none_is_an_oper
 
 
 def test_the_operator_actions_are_the_worker_s_and_the_ops_script_s():
-    assert set(ACTIONS) >= OPERATOR
+    assert set(OPERATOR_ACTIONS) == OPERATOR | {"ask", "publish", "source_query"}
+    assert set(ACTIONS).isdisjoint(OPERATOR)
     # The ops script and its commands' modules (scripts/ops/).
     scripts = Path(__file__).parents[4] / "scripts"
     ops = "".join(

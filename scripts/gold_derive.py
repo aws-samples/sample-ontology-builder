@@ -408,7 +408,7 @@ class Warehouse:
         from knoria_ops import deployed_function, invoke, load_deployed_settings
 
         load_deployed_settings()
-        self._invoke, self._worker = invoke, deployed_function("AnalysisWorker")
+        self._invoke, self._worker = invoke, deployed_function("OperatorWorker")
         self.project, self.source = project, source
         self.cap = int(max_scanned_gib * 1024**3)
         self._ran: dict[str, Any] = {}

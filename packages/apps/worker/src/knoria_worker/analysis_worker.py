@@ -246,9 +246,11 @@ def _translation() -> Translation:
 
 
 def _start_translation(project_id: str, round_: int = 0) -> None:
-    """A round of the project's translation, run by this worker in an invocation of its own
-    (its name its own, as a split question's parts: an environment naming it is a cycle)."""
-    translation_starter(os.environ.get("AWS_LAMBDA_FUNCTION_NAME", ""))(project_id, round_)
+    """Continue on the analysis worker, including when an operator published the version."""
+    function = get_settings().question_function_name or os.environ.get(
+        "AWS_LAMBDA_FUNCTION_NAME", ""
+    )
+    translation_starter(function)(project_id, round_)
 
 
 def _translate(event: dict[str, Any], remaining: Callable[[], float]) -> dict[str, Any]:
@@ -1401,7 +1403,6 @@ ACTIONS = {
     "csv_finalize": lambda: _csv_import().finalize,
     "csv_fail": lambda: _csv_import().fail,
     "json_prepare": lambda: _json_preparation().run,
-    "file_attach": lambda: _file_attach,
     "context_prepare": lambda: _context_prepare,
     "context_apply": lambda: _context_apply,
     "context_fail": lambda: _context_fail,
@@ -1429,26 +1430,11 @@ ACTIONS = {
     "ask": lambda: _questions().run,
     "measure": lambda: _measure,
     "delete_project": lambda: _delete_project,
-    "redrive_erasures": lambda: _redrive_erasures,
     "compare": lambda: _compare,
-    "evaluate": lambda: _evaluate,
     "evaluate_registered": lambda: _evaluate_registered,
-    "probe": lambda: _probe,
-    "replay": lambda: _replay,
-    "promote_version": lambda: _promote_version,
-    "discard_version": lambda: _discard_version,
     "athena_glue": lambda: _athena_glue,
     "source_query": lambda: _source_query,
     "source_sample": lambda: _source_sample,
-    "source_inventory": lambda: _source_inventory,
-    "source_probe_inventory": lambda: _source_probe_inventory,
-    "copy_manifest": lambda: _copy_manifest,
-    "copy_objects": lambda: _copy_objects,
-    "copy_catalog": lambda: _copy_catalog,
-    "copy_counts": lambda: _copy_counts,
-    "copy_connect": lambda: _copy_connect,
-    "copy_delete": lambda: _copy_delete,
-    "scope_probe": lambda: _scope_probe,
     "translate": lambda: _translate,
 }
 
@@ -1489,29 +1475,24 @@ def project_open(project_id: str) -> bool:
     return _records().state(project_id) == "active"
 
 
-# Where an operator's asynchronous invocation keeps its result (knoria_ops invoke_async):
-# no long synchronous response to lose (2026-10-06: a 10-minute one was dropped).
-RESULTS = "ops-results/"
-
-
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
-    kept = event.pop("result_key", None)
-    if kept is not None and not (isinstance(kept, str) and kept.startswith(RESULTS)):
-        raise ValueError(f"a result is kept under {RESULTS} alone")
-    if kept is None:
-        return _handle(event, context)
-    # Kept, not raised: an asynchronous invocation that raised would be run again.
-    try:
-        done = _handle(event, context)
-    except Exception as error:
-        done = {"failed": f"{type(error).__name__}: {error}"[:1000], "raised": True}
-    S3ArtifactStore(get_settings().artifact_bucket).put_json(kept, json.dumps(done, default=str))
-    return done
+    if not isinstance(event, dict) or "result_key" in event:
+        raise ValueError("the analysis worker does not accept operator result keys")
+    return _handle(dict(event), context)
 
 
 def _handle(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    return dispatch(event, context, ACTIONS)
+
+
+def dispatch(
+    event: dict[str, Any],
+    context: Any,
+    actions: dict[str, Callable[[], Callable[..., Any]]],
+) -> dict[str, Any]:
+    """Run one entrypoint's allowlist with the shared project fence and cleanup."""
     action = event.pop("action", None)
-    if action not in ACTIONS:
+    if not isinstance(action, str) or action not in actions:
         raise ValueError(f"unknown action: {action!r}")
     said = {"action": action, "project": event.get("project_id", "")}
     project = event.get("project_id")
@@ -1522,7 +1503,7 @@ def _handle(event: dict[str, Any], context: Any) -> dict[str, Any]:
         return {"skipped": "project.deleted"}
     started = time.monotonic()
     try:
-        run = ACTIONS[action]()
+        run = actions[action]()
         # The sweep, a link and a publish read how long this invocation has left.
         done = run(event, _remaining(context)) if action in _TIMED else run(event)
     except Exception:

@@ -51,7 +51,7 @@ def inventory(args: argparse.Namespace) -> None:
     from knoria_ops import deployed_function, invoke
 
     counted = invoke(
-        deployed_function("AnalysisWorker"),
+        deployed_function("OperatorWorker"),
         {
             "action": "source_inventory",
             "project_id": args.project_id,
@@ -86,7 +86,7 @@ def warehouse_copy(args: argparse.Namespace, settings: Any) -> int:
     difference stops), the new project, and the delete. Returns the exit code."""
     from knoria_ops import deployed_function, invoke
 
-    worker = deployed_function("AnalysisWorker")
+    worker = deployed_function("OperatorWorker")
     ids = {"project_id": args.project, "source_id": args.source, "import_id": args.import_id}
     if args.step in ("manifest", "catalog", "connect", "delete"):
         action = {"manifest": "copy_manifest", "catalog": "copy_catalog",

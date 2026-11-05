@@ -83,7 +83,7 @@ def decide_version(args: argparse.Namespace) -> None:
     from knoria_ops import deployed_function, invoke
 
     decided = invoke(
-        deployed_function("AnalysisWorker"),
+        deployed_function("OperatorWorker"),
         {
             "action": f"{args.command}_version",
             "project_id": args.project_id,

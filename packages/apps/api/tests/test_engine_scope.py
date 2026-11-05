@@ -402,7 +402,9 @@ def test_the_scope_probe_is_an_operator_s_alone_no_api_path_asks_for_it(monkeypa
     named = [
         where
         for f, where in sources()
-        if "scope_probe" in f.read_text() and where != "knoria_worker/analysis_worker.py"
+        if "scope_probe" in f.read_text()
+        # Defined in the analysis worker, dispatched only by the operator entrypoint.
+        and where not in {"knoria_worker/analysis_worker.py", "knoria_worker/operator_worker.py"}
     ]
     assert named == []
     # The API's one worker event for a source: a query, whatever it is asked.

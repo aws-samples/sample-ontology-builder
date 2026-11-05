@@ -43,7 +43,7 @@ def ask_questions(args: argparse.Namespace) -> None:
         settings.table_name, S3ArtifactStore(settings.artifact_bucket)
     )
     asker = args.asker or owner(DynamoProjectRepository(settings.table_name), args.project_id, Role)
-    worker = deployed_function("AnalysisWorker")
+    worker = deployed_function("OperatorWorker")
     for text in args.questions:
         now = datetime.now(UTC)
         question = Question(
