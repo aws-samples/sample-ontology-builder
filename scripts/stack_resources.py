@@ -16,7 +16,7 @@ def stack_resource(kind: str, prefix: str, client: Any = None) -> str:
     """The physical ID of the one `kind` (AWS::Lambda::Function, ...) resource whose
     logical ID starts with `prefix`; none or several is an error."""
     client = client or boto3.client("cloudformation")
-    found = [
+    found: list[str] = [
         r["PhysicalResourceId"]
         for page in client.get_paginator("list_stack_resources").paginate(StackName=STACK)
         for r in page["StackResourceSummaries"]
