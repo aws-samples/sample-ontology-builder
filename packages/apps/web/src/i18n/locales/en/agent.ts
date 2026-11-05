@@ -1,6 +1,31 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/agent';
 export default {
+  preview: {
+    title: 'Calculation result',
+    waiting:
+      'The calculation and result checks are complete. Supporting document evidence is still being checked.',
+  },
+  calculation: {
+    title: 'Current calculation criteria',
+    measures: 'Measures',
+    groups: 'Groups',
+    filters: 'Default filters',
+    relationships: 'Relations',
+    period: 'Period',
+  },
+  activity: {
+    preparing_knowledge: 'Loading the project knowledge and definitions needed for this question.',
+    searching_schema: 'Finding measures and tables relevant to the question.',
+    interpreting_question:
+      'Using the definitions and relationships to establish the calculation criteria.',
+    checking_data_dates: 'Checking the reference dates and freshness of the data.',
+    running_query: 'Querying the data using these criteria.',
+    verifying_result: 'Checking that the result matches the question’s conditions.',
+    finding_evidence: 'Checking the document evidence to include with the answer.',
+  },
+  readyResults:
+    'Completed calculations are shown below. The remaining checks and explanation are still being prepared.',
   basis: {
     source: 'Source-based · not approved',
     project: 'Project definition',
@@ -14,6 +39,13 @@ export default {
   moreSteps: '{{count}} earlier steps',
   stepNow: '{{label}}…',
   steps: {
+    preparing_knowledge: { plain: 'Preparing project knowledge' },
+    searching_schema: { plain: 'Finding relevant knowledge' },
+    interpreting_question: { plain: 'Establishing calculation criteria' },
+    checking_data_dates: { plain: 'Checking data reference dates' },
+    running_query: { plain: 'Querying data' },
+    verifying_result: { plain: 'Verifying the result' },
+    finding_evidence: { plain: 'Checking document evidence' },
     understanding: { plain: 'Understand' },
     checking_definition: {
       metric: 'Check metric',
@@ -47,6 +79,10 @@ export default {
     },
   },
   query: {
+    prepare: 'Preparing project knowledge',
+    search: 'Finding relevant knowledge',
+    data_clock: 'Checking data reference dates',
+    evidence: 'Checking document evidence',
     interpret: 'Prepare the query criteria',
     retry: 'Recheck the query criteria',
     query: 'Query data',

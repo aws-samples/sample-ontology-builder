@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, computed_field, model_validator
 
 from core.query.answer import Answer
 from core.query.firewall import DataScope
@@ -197,9 +197,14 @@ class PlannedCalculation(BaseModel):
     latest: str = ""
     whole: bool = False
     default_filters: list[str] = []
+    # Replaced with each validated plan, never a transcript of abandoned attempts.
+    attempt: int = 0
+    revision: int = 0
+    groups: list[str] = []
+    relationships: list[str] = []
 
 
-def planned_of(spec: QuerySpec, notes: Sequence[Note]) -> PlannedCalculation:
+def planned_of(spec: QuerySpec, notes: Sequence[Note], *, attempt: int = 0) -> PlannedCalculation:
     """`spec`, about to run, and the notes said of it so far, as planned."""
     said = {n.code: n.params for n in notes}
     terms = [str(n.params.get("term", "")) for n in notes if n.code == "scope.default_filter"]
@@ -211,6 +216,13 @@ def planned_of(spec: QuerySpec, notes: Sequence[Note]) -> PlannedCalculation:
         latest="" if period else str(said.get("period.latest", {}).get("latest", "")),
         whole=period is None and "period.whole" in said,
         default_filters=list(dict.fromkeys(t for t in terms if t))[:6],
+        attempt=attempt,
+        groups=[dimension.label for dimension in spec.dimensions if dimension.label][:12],
+        relationships=[
+            f"{n.params.get('reference', '')}: {n.params['relationship']}".lstrip(": ")
+            for n in notes
+            if n.code == "join.selected" and n.params.get("relationship")
+        ][:12],
     )
 
 
@@ -221,6 +233,25 @@ class QuestionSpend(BaseModel):
 
     tokens: dict[str, int] = {}
     billed_bytes: int = 0
+
+
+class CalculationPreview(BaseModel):
+    """A checked calculation while its worker still gathers auxiliary evidence."""
+
+    id: str
+    revision: int
+    created_at: datetime
+    expires_at: datetime
+    # Filled by a fresh scoped read, never taken from the stored certificate. Readers
+    # measure remaining life on their monotonic clock, not a possibly skewed wall clock.
+    observed_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
+    answer: Answer
+
+
+class PendingCalculation(CalculationPreview):
+    """Private storage proof. Public reads construct CalculationPreview only."""
+
+    run_token: str
 
 
 class Question(BaseModel):
@@ -250,6 +281,12 @@ class Question(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     answer: Answer | None = None
+    # Only within_scope fills the public field. Direct serialization of a stored
+    # question never publishes an unprojected calculation or its run token.
+    pending_calculation: PendingCalculation | None = Field(default=None, exclude=True)
+    calculation_preview: CalculationPreview | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     error: str = ""
     # A failed question's spend (QuestionSpend); None: none, or it is on its answer.
     spent: QuestionSpend | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -322,6 +359,12 @@ class Question(BaseModel):
 
     @property
     def rev(self) -> int:
+        return self._rev
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def revision(self) -> int:
+        """The repository revision fences an old preview against a newer clear."""
         return self._rev
 
     def __eq__(self, other: object) -> bool:
@@ -503,7 +546,14 @@ def claim(
         if question.lease is not None:
             log.warning("question.lease_reclaimed question=%s", question.id)
         lease = RunLease(token=token, until=now + holds_for)
-        return question.model_copy(update={"started_at": now, "lease": lease})
+        return question.model_copy(
+            update={
+                "started_at": now,
+                "lease": lease,
+                "pending_calculation": None,
+                "calculation_preview": None,
+            }
+        )
 
     return update(questions, project_id, question_id, claimed, tries=tries)
 
@@ -543,7 +593,7 @@ def stored_json(question: Question) -> str:
     served it (answer_scope.within_scope: withheld, or with some of it left out) is never
     written (unwithheld): it is not the question, only what that reader may see of it."""
     unwithheld(question)
-    body = question.model_dump_json()
+    body = question.model_dump_json(exclude={"revision", "calculation_preview"})
     crash = question.answer.plan_crash if question.answer is not None else None
     compared = question.ontop.compared_within if question.ontop is not None else None
     if (
@@ -552,6 +602,7 @@ def stored_json(question: Question) -> str:
         and question.answered_within is None
         and compared is None
         and not question.progress
+        and question.pending_calculation is None
     ):
         return body
     data = json.loads(body)
@@ -565,6 +616,8 @@ def stored_json(question: Question) -> str:
         data["answered_within"] = json.loads(question.answered_within.model_dump_json())
     if question.progress:
         data["progress"] = [step.model_dump(mode="json") for step in question.progress]
+    if question.pending_calculation is not None:
+        data["pending_calculation"] = question.pending_calculation.model_dump(mode="json")
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -583,10 +636,22 @@ def with_progress(
     """
     progress = list(question.progress)
     tried = list(tried)
-    if not progress or (progress[-1].stage, progress[-1].step, progress[-1].tried) != (
-        stage,
-        step,
-        tried,
+    changed_plan = (planned.model_dump(exclude={"revision"}) if planned is not None else None) != (
+        question.planned.model_dump(exclude={"revision"}) if question.planned is not None else None
+    )
+    if (
+        changed_plan
+        or not progress
+        or (
+            progress[-1].stage,
+            progress[-1].step,
+            progress[-1].tried,
+        )
+        != (
+            stage,
+            step,
+            tried,
+        )
     ):
         progress.append(
             QuestionProgress(
@@ -602,7 +667,11 @@ def with_progress(
             "step": step,
             "tried": tried,
             "progress": progress[-256:],
-            "planned": planned,
+            "planned": (
+                planned.model_copy(update={"revision": progress[-1].sequence})
+                if planned is not None
+                else None
+            ),
         }
     )
 

@@ -3,10 +3,12 @@ answer's own spec reads the read begun for it; a spec read again otherwise reads
 a read past the wait is none, said partial."""
 
 import threading
+from concurrent.futures import Future
 
 from application.questions import evidence as early
 from application.questions.evidence import EarlyEvidence
 from core.documents.evidence import DocumentEvidence, EvidenceRead
+from core.query.execution_trace import fingerprint
 from core.query.spec import QuerySpec
 
 
@@ -69,3 +71,48 @@ def test_a_read_past_the_wait_is_none_and_said_partial(monkeypatch):
         release.set()
 
     assert (got.found, got.partial) == ([], True)
+
+
+def test_ready_evidence_does_not_publish_a_preview_or_wait_for_a_grace():
+    reads = EarlyEvidence(lambda *_: found("unexpected"), "p", None)
+    ready = Future()
+    ready.set_result(found("ready"))
+    chosen = spec("ready")
+    reads._begun[fingerprint(chosen.model_dump(mode="json"))] = ready
+    callbacks = []
+    result = reads.read(chosen, on_wait=lambda: callbacks.append("publish"))
+    assert result.found[0].text == "ready"
+    assert callbacks == []
+
+
+def test_preview_notification_consumes_the_original_wait_deadline(monkeypatch):
+    clock, calls = [100.0], []
+    monkeypatch.setattr(early.time, "monotonic", lambda: clock[0])
+    chosen = spec("slow")
+
+    class Slow:
+        def cancelled(self):
+            return False
+
+        def result(self, *, timeout):
+            calls.append(timeout)
+            if len(calls) == 1:
+                clock[0] += timeout
+                raise early.FutureTimeout()
+            return found("late")
+
+        def done(self):
+            return False
+
+    reads = EarlyEvidence(lambda *_: found("unexpected"), "p", None)
+    reads._begun[fingerprint(chosen.model_dump(mode="json"))] = Slow()
+    published = []
+
+    def publish():
+        published.append(True)
+        clock[0] += 2.0
+
+    assert reads.read(chosen, on_wait=publish).found[0].text == "late"
+    assert published == [True]
+    assert calls[0] == early.PREVIEW_GRACE_S
+    assert abs(calls[1] - (early.EVIDENCE_WAIT_S - early.PREVIEW_GRACE_S - 2.0)) < 0.001

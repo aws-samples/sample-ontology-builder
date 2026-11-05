@@ -5,6 +5,8 @@ import type { AnswerEvent, Following } from './answerStream';
 import type { LiveEvent } from './agentProgress';
 import type { components } from './api/schema.gen';
 import type { ClarificationBatchItem, ClarifyReply, Question } from './questions';
+import { beginResponseTiming } from './responseTiming';
+import { observeCalculationPreview } from './calculation-preview-clock';
 
 /** A passage a document answer cites, as its reader may see it (agent_models.DocumentPassage). */
 export type DocumentPassage = components['schemas']['DocumentPassage'];
@@ -23,6 +25,20 @@ export type PublishedAnswerSection = {
     documents?: string[];
     sources?: { document_id: string }[];
   }[];
+};
+
+/** The current, permission-filtered calculation intentions; each snapshot replaces all. */
+export type CurrentCalculation = {
+  question_id: string;
+  revision: number;
+  attempt: number;
+  stage: string;
+  step: string;
+  measures: string[];
+  groups: string[];
+  filters: string[];
+  relationships: string[];
+  period: string;
 };
 
 export type AgentTurn = {
@@ -55,6 +71,14 @@ export type AgentTurn = {
   narration?: { sequence: number; source: 'agent' | 'host'; kind: string; text: string }[];
   /** The document passages its ended answer cites, of documents its reader may see now. */
   document_evidence?: DocumentPassage[];
+  current_plans?: CurrentCalculation[];
+  /** Authoritative current preview IDs, replaced by each turn snapshot. */
+  calculation_previews?: {
+    part_id: string;
+    call_id: string;
+    preview_id: string;
+    ready_at: string;
+  }[];
 };
 
 export type AgentConnection = 'connecting' | 'live' | 'disconnected' | 'closed';
@@ -112,6 +136,7 @@ type Stream = {
   turn?: AgentTurn;
   progress?: LiveEvent;
   ready: LiveEvent[];
+  previews: LiveEvent[];
   narration: LiveEvent[];
 };
 const connected = new Map<string, Map<symbol | undefined, Stream>>();
@@ -126,6 +151,7 @@ function attach(stream: Stream, following: Following) {
     ...stream.narration,
     ...(stream.progress ? [stream.progress] : []),
     ...stream.ready,
+    ...stream.previews,
   ])
     following.live?.(event);
 }
@@ -137,6 +163,7 @@ export function leaveAgent(following: Following) {
 }
 
 export function resumeAgent(project: string, question: Question, following: Following) {
+  if (question.status === 'running') beginResponseTiming(question.id, 'resume');
   const key = `${project}/${question.id}`;
   const scopes = connected.get(key) ?? new Map<symbol | undefined, Stream>();
   const existing = scopes.get(following.accessEpoch);
@@ -151,6 +178,7 @@ export function resumeAgent(project: string, question: Question, following: Foll
     observers: new Set([following]),
     state: 'connecting',
     ready: [],
+    previews: [],
     narration: [],
   };
   const each = (tell: (observer: Following) => void) => [...stream.observers].forEach(tell);
@@ -172,6 +200,7 @@ export function resumeAgent(project: string, question: Question, following: Foll
       } else if (
         event.type === 'progress' ||
         event.type === 'result_ready' ||
+        event.type === 'calculation_ready' ||
         event.type === 'narration'
       ) {
         if (event.type === 'progress') stream.progress = event;
@@ -180,6 +209,22 @@ export function resumeAgent(project: string, question: Question, following: Foll
             !stream.narration.some((e) => e.type === 'narration' && e.sequence === event.sequence)
           )
             stream.narration.push(event);
+        } else if (event.type === 'calculation_ready') {
+          observeCalculationPreview(event.question);
+          const previous = stream.previews.find(
+            (item) => item.type === 'calculation_ready' && item.part_id === event.part_id,
+          );
+          if (
+            !previous ||
+            previous.type !== 'calculation_ready' ||
+            (event.question.revision ?? 0) >= (previous.question.revision ?? 0)
+          )
+            stream.previews = [
+              ...stream.previews.filter(
+                (item) => item.type !== 'calculation_ready' || item.part_id !== event.part_id,
+              ),
+              event,
+            ];
         } else if (
           !stream.ready.some((e) => e.type === 'result_ready' && e.part_id === event.part_id)
         )
@@ -223,6 +268,7 @@ export async function askAgent(
 ): Promise<Question> {
   // The durable turn is accepted before the runtime connection starts. Reconnecting
   // invokes that turn ID, never submits another question.
+  const started = performance.now();
   const received = await request<Receipt>(`${base(input.projectId)}/turns`, {
     method: 'POST',
     body: JSON.stringify({
@@ -236,6 +282,7 @@ export async function askAgent(
       ...(input.replyBatch ? { reply_batch: input.replyBatch } : {}),
     }),
   });
+  beginResponseTiming(received.question.id, 'submit', started);
   // resumeAgent publishes the accepted question synchronously. Keep its reply
   // relationship visible before the new turn can become the latest request.
   void resumeAgent(input.projectId, received.question, following).catch(() => {

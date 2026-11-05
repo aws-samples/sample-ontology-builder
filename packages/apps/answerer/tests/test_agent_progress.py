@@ -13,7 +13,7 @@ from packages.apps.answerer.tests.test_answerer import CLARIFY, COUNTED
 
 # What the stream sent before these events: an old client's whole contract.
 OLD = {"accepted", "agent_turn", "stage", "answer", "done", "working", "error"}
-NEW = {"progress", "result_ready", "narration"}
+NEW = {"progress", "result_ready", "calculation_ready", "narration"}
 
 
 @pytest.fixture
@@ -25,6 +25,105 @@ def enabled(app):
 
 def kinds(events):
     return [e["type"] for e in events]
+
+
+@pytest.mark.parametrize("first_read_unavailable", [False, True])
+def test_checked_calculation_is_visible_while_evidence_and_worker_remain_running(
+    app,
+    client,
+    as_user,
+    connected,
+    model,
+    enabled,
+    services,
+    source_queries,
+    monkeypatch,
+    first_read_unavailable,
+):
+    import asyncio
+    import threading
+
+    from core.analysis.athena import QueryResult
+    from core.documents.evidence import EvidenceRead
+    from knoria_answerer import agent_stream
+    from knoria_answerer.agent_stream import AgentServices, stream
+
+    release = threading.Event()
+    read_attempts = []
+    loop = None
+    ready_event = agent_stream.calculation_ready_event
+
+    def temporarily_unavailable(*args):
+        read_attempts.append(args[-1].preview_id)
+        if first_read_unavailable and len(read_attempts) == 1:
+            # The next observer checkpoint retries the same certificate after a
+            # scoped read could not produce an event. No new calculation is needed.
+            asyncio.run_coroutine_threadsafe(agent_stream.changed(args[-2]), loop)
+            return None
+        return ready_event(*args)
+
+    monkeypatch.setattr(agent_stream, "calculation_ready_event", temporarily_unavailable)
+
+    def evidence(*_):
+        assert release.wait(timeout=10)
+        return EvidenceRead()
+
+    app.state.question_runner.evidence = evidence
+    source_queries.result = QueryResult(["n"], [["3"]], 73)
+    model.spec = COUNTED
+    routing = Model(
+        tool("ask", {"question": "결제 건수"}),
+        ModelReply([{"text": "결제 건수를 조회했습니다."}]),
+    )
+    receipt = create(client, as_user, connected)
+    turn_id = receipt["turn"]["id"]
+    agent_services = AgentServices(services, routing)
+
+    async def scenario():
+        nonlocal loop
+        loop = asyncio.get_running_loop()
+        events = []
+        async for event in stream(agent_services, "alice", connected, turn_id):
+            events.append(event)
+            if event["type"] != "calculation_ready":
+                continue
+            preview = event["question"]["calculation_preview"]
+            stored = app.state.questions.get(connected, event["part_id"])
+            assert stored.status == "running"
+            assert stored.lease is not None and stored.finished_at is None
+            assert event["question"]["answer"] is None
+            assert preview["id"] == event["preview_id"]
+            assert preview["answer"]["rows"]
+            assert event["question"]["revision"] >= preview["revision"]
+            assert "run_token" not in json.dumps(event)
+            # A second reader reconnects to the stored certificate without re-execution.
+            again = stream(agent_services, "alice", connected, turn_id)
+            try:
+                async for replay in again:
+                    if replay["type"] == "calculation_ready":
+                        assert replay["preview_id"] == event["preview_id"]
+                        break
+            finally:
+                await again.aclose()
+            release.set()
+        return events
+
+    try:
+        events = asyncio.run(asyncio.wait_for(scenario(), timeout=15))
+    finally:
+        release.set()
+    assert kinds(events).index("calculation_ready") < kinds(events).index("result_ready")
+    assert kinds(events)[-2:] == ["answer", "done"]
+    preview = next(event for event in events if event["type"] == "calculation_ready")
+    assert read_attempts.count(preview["preview_id"]) >= (3 if first_read_unavailable else 2)
+    final = next(event for event in events if event["type"] == "result_ready")
+    assert (
+        preview["question"]["calculation_preview"]["answer"]["rows"]
+        == final["question"]["answer"]["rows"]
+    )
+    stored = app.state.questions.get(connected, final["part_id"])
+    assert stored.pending_calculation is None and stored.lease is None
+    assert enabled.get(connected, turn_id, "alice").calculation_previews == []
 
 
 def test_progress_is_one_current_step_with_history_and_a_settled_result_precedes_the_answer(
@@ -164,6 +263,9 @@ def test_old_events_are_unchanged_by_the_new_ones(app, client, as_user, connecte
         "withheld",
         # Added: the turn's narration kept after it ends, ignored by an old reader.
         "narration",
+        # The latest observed plans replace prior attempts; they are not narration.
+        "current_plans",
+        "calculation_previews",
         # Added: the passages a document answer cites, for its card (agent_evidence).
         "document_evidence",
         # Additive, cumulative paragraphs available before final completion.

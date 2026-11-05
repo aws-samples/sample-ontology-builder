@@ -109,6 +109,8 @@ def question(found: Question, now: datetime) -> Question:
                 "stage": "",
                 "step": "",
                 "tried": [],
+                "pending_calculation": None,
+                "calculation_preview": None,
             }
         )
     compared = found.ontop

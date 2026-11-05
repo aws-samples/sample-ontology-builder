@@ -61,6 +61,8 @@ files = [
     "packages/application/questions/question_intake.py",
     "packages/application/questions/admission.py",
     "packages/application/questions/join_selection.py",
+    "packages/application/questions/calculation_preview.py",
+    "packages/application/questions/response_metrics.py",
     "packages/adapters/execution/deployed_runner.py",
     "packages/mcp_contract",
     "packages/apps/api/src/knoria_api",

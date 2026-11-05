@@ -50,6 +50,13 @@ StepCode = Literal[
     "composing",
     "checking_answer",
     "coverage_repair",
+    "preparing_knowledge",
+    "searching_schema",
+    "interpreting_question",
+    "checking_data_dates",
+    "running_query",
+    "verifying_result",
+    "finding_evidence",
 ]
 
 
@@ -77,6 +84,15 @@ class ReadyPart(BaseModel):
     ready_at: datetime
 
 
+class CalculationReady(BaseModel):
+    """A checked calculation still owned by its running evidence-gathering worker."""
+
+    part_id: str
+    call_id: str
+    preview_id: str
+    ready_at: datetime
+
+
 class NarrationLine(BaseModel):
     """A sentence the person is told and kept as the turn works (agent_steps.narrate):
     the agent's own words before a tool call (source agent, its `text`), or a fact the
@@ -89,6 +105,21 @@ class NarrationLine(BaseModel):
     text: str = ""
     words: dict[str, str | int] = {}
     at: datetime
+
+
+class CurrentPlan(BaseModel):
+    """A running calculation's latest public plan, replaced rather than narrated."""
+
+    question_id: str
+    revision: int = 0
+    attempt: int = 0
+    stage: str = ""
+    step: str = ""
+    measures: list[str] = []
+    groups: list[str] = []
+    filters: list[str] = []
+    relationships: list[str] = []
+    period: str = ""
 
 
 class DocumentPassage(BaseModel):
@@ -345,6 +376,10 @@ class AgentTurn(BaseModel):
     ready: list[ReadyPart] = Field(default_factory=list, exclude_if=lambda v: not v)
     # The sentences the person is told as the turn works, accumulated (agent_steps).
     narration: list[NarrationLine] = Field(default_factory=list, exclude_if=lambda v: not v)
+    current_plans: list[CurrentPlan] = Field(default_factory=list, exclude_if=lambda v: not v)
+    calculation_previews: list[CalculationReady] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
     # The document passages the tools returned (agent_evidence.kept_from), bounded; once
     # the turn ends, those its answer cites (agent_evidence.cited), else none.
     document_evidence: list[DocumentPassage] = Field(
@@ -352,6 +387,12 @@ class AgentTurn(BaseModel):
     )
     # When the person had a first useful result: the first ready part, else the answer.
     first_result_at: datetime | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Private feedback history: preview certificates are cleared or withdrawn, but
+    # their readiness times remain observations, never proof of a settled result.
+    response_preview_at: list[datetime] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # Private, durable at-most-once metric markers; never included in TurnView.
+    response_timing_reported: bool = Field(default=False, exclude_if=lambda v: not v)
+    display_timing_reported: bool = Field(default=False, exclude_if=lambda v: not v)
     error: str = ""
     model_calls: int = 0
     input_tokens: int = 0
@@ -388,7 +429,7 @@ class AgentTurn(BaseModel):
     def advance(self, phase: Phase, call_id: str = "", *, stage: str = "", step: str = "") -> bool:
         from application.questions.agent_steps import follow
 
-        follow(self, phase, call_id)
+        follow(self, phase, call_id, stage=stage, step=step)
         last = self.progress[-1] if self.progress else None
         if last and (last.phase, last.call_id, last.stage, last.step) == (
             phase,
@@ -513,6 +554,8 @@ class TurnView(BaseModel):
     withheld: str = ""
     # What the turn told the person as it worked, kept after it ends (agent_steps).
     narration: list[NarrationView] = []
+    current_plans: list[CurrentPlan] = []
+    calculation_previews: list[CalculationReady] = []
     # The document passages its answer cites, of documents its reader may see now.
     document_evidence: list[DocumentPassage] = []
     published_sections: list[PublishedSection] = []
@@ -551,6 +594,14 @@ def view(
         progress=[] if withheld else turn.progress,
         withheld=withheld,
         narration=[] if withheld else narration_views(turn),
+        current_plans=(
+            [] if withheld or turn.cancel_requested or turn.status in ENDED else turn.current_plans
+        ),
+        calculation_previews=(
+            []
+            if withheld or turn.cancel_requested or turn.status in ENDED
+            else turn.calculation_previews
+        ),
         document_evidence=passages_shown(turn, readable_documents) if not withheld else [],
         published_sections=[]
         if withheld or turn.cancel_requested or turn.status in {"failed", "cancelled"}
@@ -567,7 +618,7 @@ def passages_shown(turn: AgentTurn, readable: set[str] | None) -> list[DocumentP
 
 def narration_views(turn: AgentTurn) -> list[NarrationView]:
     """The turn's narration lines, each said in its language (agent_steps.narration_text)."""
-    from application.questions.agent_steps import narration_text
+    from application.questions.agent_steps import PLAN_KINDS, narration_text
 
     language = turn.response_language or "ko"
     return [
@@ -578,5 +629,5 @@ def narration_views(turn: AgentTurn) -> list[NarrationView]:
             text=text,
         )
         for line in turn.narration
-        if (text := narration_text(line, language))
+        if line.kind not in PLAN_KINDS and (text := narration_text(line, language))
     ]

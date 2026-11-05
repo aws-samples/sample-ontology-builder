@@ -23,6 +23,7 @@ opening on a question, the turns a follow-up is read in the light of.
 """
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from threading import Lock
 
 import sqlglot
@@ -307,6 +308,8 @@ SAID_QUESTION = frozenset(
         "applied_answer",
         # What a running calculation is about to compute (its metrics, period, filters).
         "planned",
+        "pending_calculation",  # private storage proof, never serialized directly
+        "calculation_preview",  # filled only after separately projecting its answer
         # Ambiguous, so not served: the indices of the assumptions confirmed name nothing,
         # but each points to one of assumed_terms, which is not served.
         "remembered",
@@ -649,6 +652,34 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
     data. Withheld whole (NARROWED) when neither holds. `names`: how the project's
     knowledge names the tables its SQL reads (relations; lazily). A copy served with any of it left
     out is never stored (question_store.as_served: stored_json refuses it)."""
+    if question.pending_calculation is not None or question.calculation_preview is not None:
+        from application.questions.calculation_preview import active
+        from application.questions.question_store import CalculationPreview
+
+        observed_at = datetime.now(UTC)
+        pending = active(question, observed_at)
+        clean = question.model_copy(
+            update={"pending_calculation": None, "calculation_preview": None}
+        )
+        shown = within_scope(clean, scope, names)
+        if pending is None or shown.withheld:
+            return shown
+        # The same SQL, notes, evidence and scope rules used for a stored answer.
+        # It is a projection only: neither this answered probe nor the public
+        # preview is ever written back as the authoritative running question.
+        checked = within_scope(
+            clean.model_copy(update={"answer": pending.answer, "status": "answered"}),
+            scope,
+            names,
+        )
+        if checked.withheld or checked.answer is None:
+            return shown
+        preview = CalculationPreview(
+            **pending.model_dump(exclude={"answer", "run_token", "observed_at"}),
+            observed_at=observed_at,
+            answer=checked.answer,
+        )
+        return as_served(shown, {"calculation_preview": preview, "pending_calculation": pending})
     if scope == EVERYTHING:
         return question
     unsaid = _cleared(question, SAID_QUESTION)

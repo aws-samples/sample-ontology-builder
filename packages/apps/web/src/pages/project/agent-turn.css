@@ -18,6 +18,119 @@
   min-width: 0;
 }
 
+/* A certified result is useful immediately, including its number. */
+.agent-result[data-certified-result] .qa-card[data-arrived] > *,
+.agent-result[data-certified-result] .answer-figure strong,
+.calculation-preview .answer-figure strong {
+  animation: none;
+}
+
+.calculation-preview {
+  min-width: 0;
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--glass);
+}
+
+.calculation-preview-title {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.calculation-preview-status {
+  margin: 5px 0 16px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.7;
+}
+
+.calculation-preview-result {
+  margin-block: 12px;
+}
+
+.calculation-preview-basis {
+  margin-block: 12px;
+  font-size: var(--text-xs);
+  line-height: 1.7;
+}
+
+.calculation-preview-basis p {
+  margin: 0 0 4px;
+  font-weight: 500;
+}
+
+.calculation-preview-basis dl,
+.calculation-preview-basis dd {
+  margin: 0;
+}
+
+.calculation-preview-basis dl > div {
+  display: flex;
+  gap: 10px;
+}
+
+.calculation-preview-basis dt {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.calculation-preview-basis dd {
+  overflow-wrap: anywhere;
+}
+
+.agent-results-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.agent-work-note {
+  margin: 8px 0 0 36px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.7;
+}
+
+.current-calculation {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.7;
+}
+
+.current-calculation-title {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.current-calculation dl {
+  margin: 0;
+}
+
+.current-calculation dl + dl {
+  margin-top: 10px;
+}
+
+.current-calculation dl > div {
+  display: flex;
+  gap: 10px;
+}
+
+.current-calculation dt {
+  flex: 0 0 4em;
+}
+
+.current-calculation dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .agent-result-pending-subject {
   margin: 0 0 8px;
   color: var(--muted);
@@ -192,6 +305,7 @@
       .scope-selection,
       .agent-result-pending-subject,
       .empty-results,
+      .calculation-preview,
       .applied-conditions
     )
   ) {

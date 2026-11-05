@@ -147,7 +147,13 @@ function ReviewDetails({ active, children }: { active: boolean; children: ReactN
   );
 }
 
-function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnapshot }) {
+export function CalculationResult({
+  answer,
+  snapshot,
+}: {
+  answer: Answer;
+  snapshot?: KnowledgeSnapshot;
+}) {
   const { t } = useTranslation('project');
   // What each column is, from the spec, the knowledge and the engine: never from its values.
   const formats = answerColumns(answer, snapshot);
@@ -234,7 +240,7 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
   );
 }
 
-function DataAvailability({ answer }: { answer: Answer }) {
+export function CalculationAvailability({ answer }: { answer: Answer }) {
   const { t } = useTranslation('notes');
   const notes = answer.notes.filter((note) =>
     ['period.no_data', 'period.no_data_before', 'period.covered_until'].includes(note.code),
@@ -1032,10 +1038,10 @@ function AnswerCardContent({
                 </p>
               )
             ) : (
-              <DataAvailability answer={answer} />
+              <CalculationAvailability answer={answer} />
             )}
             <AnswerPopulation answer={answer} snapshot={snapshot} />
-            <Result answer={answer} snapshot={snapshot} />
+            <CalculationResult answer={answer} snapshot={snapshot} />
             <ReviewDetails active={unconfirmed}>
               <AnswerReason text={answer.reason_shown ?? ''} />
               {/* What to heed and how it was read come after the answer, not before it. */}

@@ -9,10 +9,12 @@ export function ConversationProgress({
   progress,
   onViewAnswer,
   canChoose = true,
+  showingResults = false,
 }: {
   progress: Progress | undefined;
   onViewAnswer: (id: string) => void;
   canChoose?: boolean;
+  showingResults?: boolean;
 }) {
   const { t } = useTranslation('project');
   const container = useRef<HTMLElement>(null);
@@ -111,7 +113,9 @@ export function ConversationProgress({
           <strong>{t(`progress.${title}`)}</strong>
           <p>{counts.join(' · ')}</p>
           {working && (
-            <p className="conversation-progress-results-note">{t('progress.resultsTogether')}</p>
+            <p className="conversation-progress-results-note">
+              {t(showingResults ? 'progress.resultsArriving' : 'progress.resultsTogether')}
+            </p>
           )}
         </div>
       </div>
