@@ -8,11 +8,14 @@ from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 
+from botocore.exceptions import ClientError
+
 from adapters.models.agent_chat import ClaudeAgentModel, cached, provider_error, tool_effort
 from adapters.models.forced_tool import asked_as, cut
+from application.questions.agent_errors import ModelUnavailable, ModelUsage
 from application.questions.agent_loop import SYSTEM, ModelReply
 from application.questions.answer_grounding import AnswerPiece
-from application.questions.cost_metrics import spent
+from application.questions.cost_metrics import spent, unmeasured
 from core.bedrock import model, tokens_of, usd
 from core.response_language import ResponseLanguage, StreamingResponseLanguageClient
 
@@ -65,19 +68,43 @@ class ResponseBlocks:
             self.usage = metadata.get("usage", {})
         if any(key.endswith("Exception") for key in event):
             # Provider errors can echo inputs. Only the error type leaves this adapter.
-            raise RuntimeError(next(key for key in event if key.endswith("Exception")))
+            code = next(key for key in event if key.endswith("Exception"))
+            error = ClientError({"Error": {"Code": code}}, "ConverseStream")
+            classified = provider_error(error)
+            raise RuntimeError(code) if classified is error else classified
         return None
+
+    @property
+    def usage_known(self) -> bool:
+        return {"inputTokens", "outputTokens"} <= self.usage.keys()
+
+    def record_usage(self, model_id: str, engine: str | None) -> None:
+        """Called once by the request owner, including failed or cancelled streams."""
+        if engine is None:
+            return
+        if self.usage_known:
+            spent(tokens_of(self.usage), model_id, engine)
+        else:
+            unmeasured(model_id, engine)
+
+    def failed_usage(self, error: ModelUnavailable, model_id: str) -> None:
+        if self.usage_known:
+            tokens = tokens_of(self.usage)
+            error.usage = ModelUsage(
+                input_tokens=tokens["input"] + tokens["cached"] + tokens["written"],
+                output_tokens=tokens["output"],
+                usd=usd(tokens, model_id),
+            )
 
     def reply(self, model_id: str) -> ModelReply:
         if not self.stop:
             raise RuntimeError("모델 응답 연결이 완료 전에 끝났습니다.")
         tokens = tokens_of(self.usage)
-        spent(tokens, model_id, "agent_chat")
         return ModelReply(
             content=[self.blocks[index] for index in sorted(self.blocks)],
             input_tokens=tokens["input"] + tokens["cached"] + tokens["written"],
             output_tokens=tokens["output"],
-            usd=usd(tokens, model_id),
+            usd=usd(tokens, model_id) if self.usage_known else None,
             stop=self.stop,
         )
 
@@ -306,8 +333,14 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
             if text:
                 await on_text(text)
 
-        await self._receive(request, take)
-        return blocks.reply(model_id)
+        try:
+            await self._receive(request, take)
+            return blocks.reply(model_id)
+        except ModelUnavailable as error:
+            blocks.failed_usage(error, model_id)
+            raise
+        finally:
+            blocks.record_usage(model_id, self.engine)
 
     async def stream_compose(
         self,
@@ -371,10 +404,16 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
             for section in blocks.take(event):
                 await on_section(section)
 
-        await self._receive(prepared, take)
-        if blocks.blocks.stop == "max_tokens":
-            cut("compose_answer", request, {"usage": blocks.blocks.usage})
-        return blocks.reply(model_id)
+        try:
+            await self._receive(prepared, take)
+            if blocks.blocks.stop == "max_tokens":
+                cut("compose_answer", request, {"usage": blocks.blocks.usage})
+            return blocks.reply(model_id)
+        except ModelUnavailable as error:
+            blocks.blocks.failed_usage(error, model_id)
+            raise
+        finally:
+            blocks.blocks.record_usage(model_id, self.engine)
 
     async def _receive(
         self,

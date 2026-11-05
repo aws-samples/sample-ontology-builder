@@ -11,6 +11,7 @@ from adapters.models.agent_streaming import (
     ResponseBlocks,
     StreamingClaudeAgentModel,
 )
+from application.questions.agent_errors import ModelUnavailable
 from application.questions.answer_grounding import GroundedAnswer
 
 MODEL = "global.anthropic.claude-sonnet-5"
@@ -112,7 +113,7 @@ def test_an_incomplete_or_error_stream_is_not_a_completed_answer():
     blocks.take(delta(0, text="일부만"))
     with pytest.raises(RuntimeError, match="완료 전에"):
         blocks.reply(MODEL)
-    with pytest.raises(RuntimeError, match="modelStreamErrorException"):
+    with pytest.raises(ModelUnavailable, match=r"agent\.model_unavailable"):
         blocks.take({"modelStreamErrorException": {"message": "private customer data"}})
 
 

@@ -1390,8 +1390,19 @@ class AgentLoop:
         except Exception as error:
             log.exception("agent.turn_failed turn=%s", turn.id)
             if isinstance(error, ModelUnavailable):
-                # The provider may have processed the request even without returning usage.
-                turn.model_usd = None
+                # A stream can fail after its usage metadata. Retain received usage;
+                # otherwise the provider's cost is unknown, never zero.
+                usage = error.usage
+                if usage is None:
+                    turn.model_usd = None
+                else:
+                    turn.input_tokens += usage.input_tokens
+                    turn.output_tokens += usage.output_tokens
+                    turn.model_usd = (
+                        turn.model_usd + usage.usd
+                        if turn.model_usd is not None and usage.usd is not None
+                        else None
+                    )
             if await self._composed_before(turn):
                 # The repair's call failed (a provider timeout, a tool error raised): the
                 # answer composed before it stands, its missing parts said (b94768e6c

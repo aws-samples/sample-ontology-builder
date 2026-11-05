@@ -103,7 +103,7 @@ def test_the_question_path_s_client_waits_a_bounded_time_and_retries_adaptively(
 
     config = made["c"]
     assert config.read_timeout <= 120 and config.connect_timeout <= 10
-    assert config.retries == {"mode": "adaptive", "max_attempts": 3}
+    assert config.retries == {"mode": "adaptive", "total_max_attempts": 3}
     bedrock.question_client.cache_clear()
 
 

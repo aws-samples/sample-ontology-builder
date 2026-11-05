@@ -154,3 +154,14 @@ def test_what_the_model_cost_is_read_back_by_day_path_and_model(monkeypatch):
         (today, "queryspec", opus): (1, 0.5, 0, 1_000),
         (today, "direct", unpriced): (1, None, 1, 1_000),
     }
+
+
+def test_missing_usage_is_counted_without_claiming_zero_cost(capsys):
+    import json
+
+    cost_metrics.unmeasured(SONNET, "agent_chat")
+    line = json.loads(capsys.readouterr().out)
+    assert line["Uses"] == line["UnknownUsageUses"] == 1
+    assert line["Engine"] == "agent_chat" and line["Model"] == SONNET
+    assert "ModelUsd" not in line
+    assert "InputTokens" not in line and "OutputTokens" not in line
