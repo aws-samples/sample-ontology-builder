@@ -1,10 +1,13 @@
 """Compare a Git revision and the working tree on the same local stored query specs.
 
     uv run python scripts/compile_impact.py --roots docs/local \
-        packages/core/tests/golden --base HEAD --out /tmp/compile-impact.json
+        packages/core/tests/golden --base HEAD \
+        --full-out docs/local/compile-impact.full.json \
+        --summary-out docs/evals/compile-impact.json
 
 Both cores are frozen before reading the corpus and run in separate offline processes.
-Only anonymous hashes, counts and public compiler codes are written to --out. Original
+Only anonymous hashes, counts and public compiler codes enter the full report. The
+public summary excludes per-case rows and pins the exact full report by SHA-256. Original
 questions, snapshots and filenames are used only in an automatically removed temporary
 directory. No model or warehouse query runs. This measures compilation changes, not
 answer accuracy; structural key-path candidates do not establish semantic equivalence.
@@ -26,6 +29,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+
+from evaluation_artifacts import separate_paths, write_reports
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIP = {
@@ -388,12 +393,11 @@ def compare(
         left, right = before[hashed], after[hashed]
         transition = f"{left['status']}->{right['status']}"
         transitions[transition] += 1
-        outcome = (
-            right.get("disposition", right["status"])
-            if right["status"] == "ambiguous"
-            else right["status"]
-        )
-        behaviors[f"{left['status']}->{outcome}"] += 1
+        outcomes = [
+            row.get("disposition", row["status"]) if row["status"] == "ambiguous" else row["status"]
+            for row in (left, right)
+        ]
+        behaviors[f"{outcomes[0]}->{outcomes[1]}"] += 1
         if right["status"] == "ambiguous":
             causes[right.get("cause", "unknown")] += 1
             dispositions[right.get("disposition", "refusal")] += 1
@@ -418,13 +422,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--roots", nargs="+", required=True, type=Path)
     parser.add_argument("--base", default="HEAD")
-    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--full-out", required=True, type=Path)
+    parser.add_argument("--summary-out", required=True, type=Path)
     parser.add_argument("--repo", type=Path, default=ROOT)
     parser.add_argument("--timeout", type=float, default=10)
     parser.add_argument("--max-file-mb", type=int, default=100)
     args = parser.parse_args(argv)
     if args.timeout <= 0 or args.max_file_mb < 1 or any(not root.exists() for root in args.roots):
         parser.error("roots must exist and limits must be positive")
+    separate_paths(args.full_out, args.summary_out)
     with tempfile.TemporaryDirectory(prefix="knoria-compile-impact-") as temporary:
         folder = Path(temporary)
         versions = freeze(args.repo.resolve(), args.base, folder)
@@ -465,8 +471,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ),
             },
         }
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+        write_reports("compile-impact", result, args.full_out, args.summary_out)
         print(json.dumps({"stage": "finished", **summary}), flush=True)
     return 0
 
