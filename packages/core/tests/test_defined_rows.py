@@ -476,3 +476,27 @@ def test_a_sum_over_a_count_of_an_entity_keeps_every_one():
     [[value]] = _ran(loaded(known, rows), compiled.sql)
     assert value == 0.5 and "ratio.defined_rows" not in [n.code for n in compiled.notes]
     assert not per_row(per_rider, {m.id: m for m in known.metrics}, {trips.id: trips})
+
+
+def test_an_explicit_defined_population_reads_only_its_own_compared_values():
+    """An existence check on another table is no compared value: it neither defines the
+    population nor refuses it, and the conditions after it are still read."""
+    from core.query.plan.resolve_fields import _defined_rows
+
+    numerator = [
+        Condition(table="d.other", column="id", op="is not null"),
+        Condition(table="d.trips", column="late", op=">", value="0"),
+    ]
+    found = _defined_rows(TRIPS, numerator, TRIPS_N, "defined_rows")
+    assert found == [Condition(table="d.trips", column="late", op="is not null")]
+
+
+def test_an_explicit_defined_population_compared_on_another_table_is_refused_by_name():
+    from core.query.plan.errors import Unsupported
+    from core.query.plan.resolve_fields import _defined_rows
+
+    numerator = [Condition(table="d.other", column="late", op=">", value="0")]
+    with pytest.raises(Unsupported) as refused:
+        _defined_rows(TRIPS, numerator, TRIPS_N, "defined_rows")
+    assert refused.value.code == "plan.unplanned"
+    assert refused.value.params == {"field": "denominator_scope"}
