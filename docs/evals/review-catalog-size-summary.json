@@ -1,0 +1,361 @@
+{
+  "live_calls": 0,
+  "comparison": "Same current system, schema and question; catalog encoding only",
+  "chosen": "real join IDs, compact catalog JSON, omit empty parent_conditions",
+  "limitations": [
+    "Token estimates are not observed provider usage.",
+    "Unfitted requests above budget are measured but never sent.",
+    "legacy_strings is the old join representation, not a full HEAD request."
+  ],
+  "rows": [
+    {
+      "snapshot_hash": "e50213524bb619fe1862052eae383522b3670068c093bb4d53b080e8036407ce",
+      "tables": 14,
+      "joins": 20,
+      "unfitted_format_comparison": {
+        "long_object": {
+          "request_bytes": 115742,
+          "prompt_characters": 93055,
+          "estimated_tokens": 48951,
+          "within_context_budget": true
+        },
+        "compact_object": {
+          "request_bytes": 112552,
+          "prompt_characters": 89905,
+          "estimated_tokens": 47960,
+          "within_context_budget": true
+        },
+        "legacy_strings": {
+          "request_bytes": 111918,
+          "prompt_characters": 89591,
+          "estimated_tokens": 47862,
+          "within_context_budget": true
+        },
+        "alias_ids_only": {
+          "request_bytes": 114186,
+          "prompt_characters": 91499,
+          "estimated_tokens": 48462,
+          "within_context_budget": true
+        }
+      },
+      "saved_bytes": 3190,
+      "saved_percent": 2.76,
+      "current_fitted_request": {
+        "request_bytes": 112552,
+        "prompt_characters": 89905,
+        "estimated_tokens": 47960,
+        "within_context_budget": true
+      }
+    },
+    {
+      "snapshot_hash": "f024fbaeb13ddb9d19b8ce16bfe82ceb8f22795b42cc4fc8b5a8dc04191c2983",
+      "tables": 17,
+      "joins": 58,
+      "unfitted_format_comparison": {
+        "long_object": {
+          "request_bytes": 274186,
+          "prompt_characters": 211067,
+          "estimated_tokens": 117194,
+          "within_context_budget": true
+        },
+        "compact_object": {
+          "request_bytes": 263658,
+          "prompt_characters": 200603,
+          "estimated_tokens": 113904,
+          "within_context_budget": true
+        },
+        "legacy_strings": {
+          "request_bytes": 259509,
+          "prompt_characters": 197624,
+          "estimated_tokens": 112967,
+          "within_context_budget": true
+        },
+        "alias_ids_only": {
+          "request_bytes": 269460,
+          "prompt_characters": 206341,
+          "estimated_tokens": 115708,
+          "within_context_budget": true
+        }
+      },
+      "saved_bytes": 10528,
+      "saved_percent": 3.84,
+      "current_fitted_request": {
+        "request_bytes": 263658,
+        "prompt_characters": 200603,
+        "estimated_tokens": 113904,
+        "within_context_budget": true
+      }
+    },
+    {
+      "snapshot_hash": "f76098bed50ddd6d310a21d3a0f71cfd4bd342eccd864a3769b292f83f1b636c",
+      "tables": 17,
+      "joins": 58,
+      "unfitted_format_comparison": {
+        "long_object": {
+          "request_bytes": 299318,
+          "prompt_characters": 232577,
+          "estimated_tokens": 126080,
+          "within_context_budget": true
+        },
+        "compact_object": {
+          "request_bytes": 287889,
+          "prompt_characters": 221212,
+          "estimated_tokens": 122507,
+          "within_context_budget": true
+        },
+        "legacy_strings": {
+          "request_bytes": 284641,
+          "prompt_characters": 219134,
+          "estimated_tokens": 121853,
+          "within_context_budget": true
+        },
+        "alias_ids_only": {
+          "request_bytes": 294592,
+          "prompt_characters": 227851,
+          "estimated_tokens": 124594,
+          "within_context_budget": true
+        }
+      },
+      "saved_bytes": 11429,
+      "saved_percent": 3.82,
+      "current_fitted_request": {
+        "request_bytes": 287889,
+        "prompt_characters": 221212,
+        "estimated_tokens": 122507,
+        "within_context_budget": true
+      }
+    },
+    {
+      "snapshot_hash": "af5eaa118b01e245eb4b8afd64e084c59176cf151e6c0f808c85cdadac35be05",
+      "tables": 17,
+      "joins": 53,
+      "unfitted_format_comparison": {
+        "long_object": {
+          "request_bytes": 312075,
+          "prompt_characters": 243060,
+          "estimated_tokens": 130763,
+          "within_context_budget": true
+        },
+        "compact_object": {
+          "request_bytes": 300121,
+          "prompt_characters": 231168,
+          "estimated_tokens": 127024,
+          "within_context_budget": true
+        },
+        "legacy_strings": {
+          "request_bytes": 299022,
+          "prompt_characters": 231125,
+          "estimated_tokens": 127010,
+          "within_context_budget": true
+        },
+        "alias_ids_only": {
+          "request_bytes": 307800,
+          "prompt_characters": 238785,
+          "estimated_tokens": 129419,
+          "within_context_budget": true
+        }
+      },
+      "saved_bytes": 11954,
+      "saved_percent": 3.83,
+      "current_fitted_request": {
+        "request_bytes": 300121,
+        "prompt_characters": 231168,
+        "estimated_tokens": 127024,
+        "within_context_budget": true
+      }
+    },
+    {
+      "snapshot_hash": "4e6ef1cb4d58c8d33f53821a77aeeae7c92b655efe1db99a0eacd01c36b5d9bb",
+      "tables": 17,
+      "joins": 50,
+      "unfitted_format_comparison": {
+        "long_object": {
+          "request_bytes": 247927,
+          "prompt_characters": 188940,
+          "estimated_tokens": 106631,
+          "within_context_budget": true
+        },
+        "compact_object": {
+          "request_bytes": 237992,
+          "prompt_characters": 179065,
+          "estimated_tokens": 103526,
+          "within_context_budget": true
+        },
+        "legacy_strings": {
+          "request_bytes": 235531,
+          "prompt_characters": 177596,
+          "estimated_tokens": 103064,
+          "within_context_budget": true
+        },
+        "alias_ids_only": {
+          "request_bytes": 243883,
+          "prompt_characters": 184896,
+          "estimated_tokens": 105359,
+          "within_context_budget": true
+        }
+      },
+      "saved_bytes": 9935,
+      "saved_percent": 4.01,
+      "current_fitted_request": {
+        "request_bytes": 237992,
+        "prompt_characters": 179065,
+        "estimated_tokens": 103526,
+        "within_context_budget": true
+      }
+    },
+    {
+      "snapshot_hash": "5c3a6916fa117d03e8e7a29fdb7421f6448c1d2444d26e3e0adccb514f7c171f",
+      "tables": 17,
+      "joins": 58,
+      "unfitted_format_comparison": {
+        "long_object": {
+          "request_bytes": 266615,
+          "prompt_characters": 206461,
+          "estimated_tokens": 112903,
+          "within_context_budget": true
+        },
+        "compact_object": {
+          "request_bytes": 256368,
+          "prompt_characters": 196278,
+          "estimated_tokens": 109700,
+          "within_context_budget": true
+        },
+        "legacy_strings": {
+          "request_bytes": 251948,
+          "prompt_characters": 193028,
+          "estimated_tokens": 108678,
+          "within_context_budget": true
+        },
+        "alias_ids_only": {
+          "request_bytes": 261889,
+          "prompt_characters": 201735,
+          "estimated_tokens": 111416,
+          "within_context_budget": true
+        }
+      },
+      "saved_bytes": 10247,
+      "saved_percent": 3.84,
+      "current_fitted_request": {
+        "request_bytes": 256368,
+        "prompt_characters": 196278,
+        "estimated_tokens": 109700,
+        "within_context_budget": true
+      }
+    },
+    {
+      "snapshot_hash": "2ab95ef4ab98ca84b073c14ee9374e85f34da503c015c0d4da8686df230fb240",
+      "tables": 233,
+      "joins": 669,
+      "unfitted_format_comparison": {
+        "long_object": {
+          "request_bytes": 2658045,
+          "prompt_characters": 1983051,
+          "estimated_tokens": 1191783,
+          "within_context_budget": false
+        },
+        "compact_object": {
+          "request_bytes": 2544426,
+          "prompt_characters": 1870762,
+          "estimated_tokens": 1156472,
+          "within_context_budget": false
+        },
+        "legacy_strings": {
+          "request_bytes": 2548792,
+          "prompt_characters": 1886182,
+          "estimated_tokens": 1161321,
+          "within_context_budget": false
+        },
+        "alias_ids_only": {
+          "request_bytes": 2635858,
+          "prompt_characters": 1960864,
+          "estimated_tokens": 1184806,
+          "within_context_budget": false
+        }
+      },
+      "saved_bytes": 113619,
+      "saved_percent": 4.27,
+      "current_fitted_request": {
+        "refused": "context.too_large",
+        "estimated_tokens": 1032996,
+        "budget": 200000
+      }
+    },
+    {
+      "snapshot_hash": "47942136e4f29a039ec6d200dad91a1d7b9af39650806c23f71841088ca0c7e0",
+      "tables": 233,
+      "joins": 669,
+      "unfitted_format_comparison": {
+        "long_object": {
+          "request_bytes": 2691253,
+          "prompt_characters": 2000234,
+          "estimated_tokens": 1214155,
+          "within_context_budget": false
+        },
+        "compact_object": {
+          "request_bytes": 2577190,
+          "prompt_characters": 1887501,
+          "estimated_tokens": 1178704,
+          "within_context_budget": false
+        },
+        "legacy_strings": {
+          "request_bytes": 2582000,
+          "prompt_characters": 1903365,
+          "estimated_tokens": 1183693,
+          "within_context_budget": false
+        },
+        "alias_ids_only": {
+          "request_bytes": 2669066,
+          "prompt_characters": 1978047,
+          "estimated_tokens": 1207178,
+          "within_context_budget": false
+        }
+      },
+      "saved_bytes": 114063,
+      "saved_percent": 4.24,
+      "current_fitted_request": {
+        "refused": "context.too_large",
+        "estimated_tokens": 1055367,
+        "budget": 200000
+      }
+    },
+    {
+      "snapshot_hash": "351da2a991c841d0b4ba7dd2dec62838d6e41b5dee638b56a0a646c87d7cc95c",
+      "tables": 2,
+      "joins": 2,
+      "unfitted_format_comparison": {
+        "long_object": {
+          "request_bytes": 61748,
+          "prompt_characters": 53063,
+          "estimated_tokens": 25739,
+          "within_context_budget": true
+        },
+        "compact_object": {
+          "request_bytes": 61574,
+          "prompt_characters": 52893,
+          "estimated_tokens": 25686,
+          "within_context_budget": true
+        },
+        "legacy_strings": {
+          "request_bytes": 61412,
+          "prompt_characters": 52765,
+          "estimated_tokens": 25646,
+          "within_context_budget": true
+        },
+        "alias_ids_only": {
+          "request_bytes": 61684,
+          "prompt_characters": 52999,
+          "estimated_tokens": 25719,
+          "within_context_budget": true
+        }
+      },
+      "saved_bytes": 174,
+      "saved_percent": 0.28,
+      "current_fitted_request": {
+        "request_bytes": 61574,
+        "prompt_characters": 52893,
+        "estimated_tokens": 25686,
+        "within_context_budget": true
+      }
+    }
+  ]
+}

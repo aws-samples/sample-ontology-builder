@@ -1,0 +1,363 @@
+{
+  "schema_version": 1,
+  "reviewed_at_utc": "2026-11-05T02:56:47.357272+00:00",
+  "source_comparison": {
+    "base_ref": "HEAD",
+    "base_commit": "1c6c911d3e2918e0fca2912ad6f9117e5491bb58",
+    "current_fingerprint": "48420f5b115e7c10006d01fe5473b789601433db30abbc22cc7246cbfd7c7835",
+    "fingerprint_matches_comparison": true,
+    "fingerprint_scope": "code-config-v2"
+  },
+  "scope": {
+    "changed_compile_inputs": 5,
+    "distinct_stored_questions": 1,
+    "distinct_stored_specs": 5,
+    "distinct_snapshots": 1,
+    "distinct_relationship_pairs": 1,
+    "distinct_pin_sets": 2
+  },
+  "automatic_assessment": {
+    "classification": "unknown",
+    "retained_without_change": true,
+    "source": "docs/COMPILE-IMPACT.json",
+    "explanation_ko": "자동 분류는 날짜 파티션이 있는 복합 키를 검증된 단일 관계 키로 취급하지 않는다. 두 경로의 대상 열도 다르고 하나는 N:1이어서 키 경로 동등성 규칙을 충족하지 못했다. unknown은 역할이 같다는 뜻이 아니다."
+  },
+  "manual_assessment": {
+    "classification": "distinct_semantic_roles",
+    "equivalent_key_path_candidate": false,
+    "shared_question_intent_ko": "상위 개체의 특정 코드 속성별로 서로 다른 소유자 수를 구하는 질문이다. 원문의 이름과 문장은 공개하지 않는다.",
+    "path_a_meaning_ko": "하위 개체의 고유 식별자를 상위 개체에 저장된 대표 하위 개체 참조와 맞춘다. 대표 또는 최고 단계 하위 개체로 선정된 관계의 역방향 조회다.",
+    "path_b_meaning_ko": "하위 개체에 저장된 소유자 식별자로 그 소유자의 상위 개체를 찾는 소유 관계다.",
+    "head_selected_path": "B",
+    "head_path_alignment": "consistent_with_question_and_stored_metric",
+    "head_path_alignment_ko": "질문과 저장된 지표는 소유자 수를 세며, 실제 지표도 T1.C3의 count_distinct다. 따라서 T1.C3를 상위 소유자 키 T2.C1에 연결하는 B가 이 집계의 의미에 맞다. 이 판단은 coverage가 높다는 사실만으로 내린 것이 아니다.",
+    "head_numeric_correctness": "not_evaluated",
+    "head_error_demonstrated": false,
+    "new_behavior": "additional_user_confirmation",
+    "new_behavior_ko": "이 5개 실행 입력은 모두 같은 질문의 변형이며, 기존에 의미상 적절한 B로 컴파일되던 경로에 두 가지 관계 선택이 추가됐다. 이를 기존 오답 5건의 수정으로 세면 안 된다.",
+    "evidence_basis": [
+      "stored_question_semantics",
+      "stored_column_labels_and_descriptions",
+      "stored_metric_definition",
+      "join_pairs",
+      "snapshot_grain_and_alignment"
+    ],
+    "limitations_ko": [
+      "실제 행이나 SQL 결과를 실행하지 않았으므로 과거 또는 현재 답의 수치 정확성은 판정하지 않았다.",
+      "동등한 결과가 우연히 나올 가능성과 관계 의미의 동등성은 다르다. 두 경로가 모든 데이터에서 같은 결과를 낸다는 증거는 없다.",
+      "저장 지표가 세는 모집단은 T1에 출현하는 소유자다. 업무상 전체 소유자 모집단의 완전성까지 검증한 것은 아니다."
+    ],
+    "head_selection_basis_ko": "HEAD의 경로 선택 코드를 읽어 확인했다. 두 후보는 모두 1개 조인으로 길이가 같고, HEAD는 경로의 최소 coverage가 유일하게 가장 큰 후보를 고른다. 기록된 값 1.0 대 0.6859에서 B가 선택된다. 이는 결과 행을 실행해 확인한 증거와는 구분한다."
+  },
+  "anonymous_semantic_evidence": [
+    {
+      "alias": "T1",
+      "meaning_ko": "하위 개체의 일자별 상태 스냅샷",
+      "grain": [
+        "T1.C1",
+        "T1.C46"
+      ]
+    },
+    {
+      "alias": "T2",
+      "meaning_ko": "상위 소유자 개체의 일자별 상태 스냅샷",
+      "grain": [
+        "T2.C1",
+        "T2.C56"
+      ]
+    },
+    {
+      "alias": "T1.C1",
+      "meaning_ko": "하위 개체의 고유 식별자"
+    },
+    {
+      "alias": "T1.C3",
+      "meaning_ko": "하위 개체가 속한 소유자의 식별자"
+    },
+    {
+      "alias": "T2.C1",
+      "meaning_ko": "상위 소유자 개체의 식별자"
+    },
+    {
+      "alias": "T2.C28",
+      "meaning_ko": "상위 개체가 지정한 대표 또는 최고 단계 하위 개체의 식별자"
+    },
+    {
+      "alias": "T2.C8",
+      "meaning_ko": "소유자 개체에 저장된 코드 분류 속성"
+    },
+    {
+      "alias": "T1.C46 / T2.C56",
+      "meaning_ko": "양쪽 스냅샷의 기준 일자. 두 경로 모두 같은 일자로 정렬된다."
+    }
+  ],
+  "structural_evidence": {
+    "tables": [
+      {
+        "table": "T1",
+        "role": "snapshot",
+        "grain_columns": [
+          "T1.C1",
+          "T1.C46"
+        ],
+        "grain_text_present": true,
+        "key_columns": [
+          "T1.C46",
+          "T1.C1"
+        ],
+        "key_verified": true,
+        "unique_sets": [],
+        "counted_not_unique": [],
+        "temporal_partition_keys": [
+          "T1.C46"
+        ],
+        "latest_partition_present": true,
+        "columns": [
+          {
+            "column": "T1.C1",
+            "type": "text",
+            "role": "identifier",
+            "exclusion_present": false
+          },
+          {
+            "column": "T1.C3",
+            "type": "text",
+            "role": "identifier",
+            "exclusion_present": false
+          },
+          {
+            "column": "T1.C46",
+            "type": "text",
+            "role": "time",
+            "exclusion_present": false
+          }
+        ]
+      },
+      {
+        "table": "T2",
+        "role": "snapshot",
+        "grain_columns": [
+          "T2.C1",
+          "T2.C56"
+        ],
+        "grain_text_present": true,
+        "key_columns": [
+          "T2.C56",
+          "T2.C1"
+        ],
+        "key_verified": true,
+        "unique_sets": [],
+        "counted_not_unique": [],
+        "temporal_partition_keys": [
+          "T2.C56"
+        ],
+        "latest_partition_present": true,
+        "columns": [
+          {
+            "column": "T2.C1",
+            "type": "text",
+            "role": "identifier",
+            "exclusion_present": false
+          },
+          {
+            "column": "T2.C8",
+            "type": "text",
+            "role": "code",
+            "exclusion_present": false
+          },
+          {
+            "column": "T2.C28",
+            "type": "text",
+            "role": "identifier",
+            "exclusion_present": false
+          },
+          {
+            "column": "T2.C56",
+            "type": "text",
+            "role": "time",
+            "exclusion_present": false
+          }
+        ]
+      }
+    ],
+    "paths": [
+      {
+        "path": "A",
+        "joins": [
+          {
+            "join": "J1",
+            "from": "T1",
+            "to": "T2",
+            "pairs": [
+              [
+                "T1.C1",
+                "T2.C28"
+              ]
+            ],
+            "parent_conditions": [],
+            "cardinality": "1:1",
+            "inner_safe": false,
+            "coverage": 0.6859,
+            "parent_unique": true,
+            "parent_repeats": 0,
+            "child_columns_equal_verified_key": false,
+            "parent_columns_equal_verified_key": false,
+            "aligned_on": [
+              "T1.C46",
+              "T2.C56"
+            ]
+          }
+        ],
+        "weakest_coverage": 0.6859,
+        "composed_mapping_complete": true,
+        "composed_pairs": [
+          [
+            "T1.C1",
+            "T2.C28"
+          ]
+        ]
+      },
+      {
+        "path": "B",
+        "joins": [
+          {
+            "join": "J2",
+            "from": "T1",
+            "to": "T2",
+            "pairs": [
+              [
+                "T1.C3",
+                "T2.C1"
+              ]
+            ],
+            "parent_conditions": [],
+            "cardinality": "N:1",
+            "inner_safe": true,
+            "coverage": 1.0,
+            "parent_unique": true,
+            "parent_repeats": 0,
+            "child_columns_equal_verified_key": false,
+            "parent_columns_equal_verified_key": false,
+            "aligned_on": [
+              "T1.C46",
+              "T2.C56"
+            ]
+          }
+        ],
+        "weakest_coverage": 1.0,
+        "composed_mapping_complete": true,
+        "composed_pairs": [
+          [
+            "T1.C3",
+            "T2.C1"
+          ]
+        ]
+      }
+    ],
+    "measures": [
+      {
+        "index": 0,
+        "table": "T1",
+        "aggregation": "count_distinct",
+        "target": "T1.C3",
+        "metric_filters": [],
+        "measure_filters": [],
+        "derived_operation": null
+      }
+    ],
+    "dimensions": [
+      {
+        "index": 0,
+        "table": "T2",
+        "column": "T2.C8",
+        "time_grain": null,
+        "via": []
+      }
+    ],
+    "period_present": false,
+    "question_filters": [],
+    "ambiguous_field": "dimensions.0",
+    "target_reference_count": 1,
+    "parent_conditions_in_both_paths": [],
+    "key_mapping_comparison_ko": "A는 T1.C1→T2.C28, B는 T1.C3→T2.C1이다. 출발 열과 도착 열이 모두 다르므로 같은 키를 다른 중간 경로로 전달하는 모양이 아니다.",
+    "coverage_ko": "A의 저장된 coverage는 0.6859, B는 1.0이다. 이 차이는 연결 범위 차이의 증거이며, 질문의 의도나 수치 오류 자체를 증명하지는 않는다."
+  },
+  "cases": [
+    {
+      "case_hash": "0030416c665542cf1a1c3e47",
+      "question_hash": "31470ab25dab80c3ea26b166",
+      "stored_spec_hash": "93872901d9a960069a5e7942",
+      "pins_hash": "c12b7694926858afc2c88d5a",
+      "automatic_classification": "unknown",
+      "manual_classification": "distinct_semantic_roles",
+      "head_selected_path": "B",
+      "head_path_alignment": "consistent_with_question_and_stored_metric",
+      "current_behavior": "clarification",
+      "offered_options": 2,
+      "numeric_correctness": "not_evaluated"
+    },
+    {
+      "case_hash": "0a90cd26a65bd6586677f06a",
+      "question_hash": "31470ab25dab80c3ea26b166",
+      "stored_spec_hash": "6b75bf5d5573ae9d87c216b5",
+      "pins_hash": "fd9b4f0d308c48e84e57b890",
+      "automatic_classification": "unknown",
+      "manual_classification": "distinct_semantic_roles",
+      "head_selected_path": "B",
+      "head_path_alignment": "consistent_with_question_and_stored_metric",
+      "current_behavior": "clarification",
+      "offered_options": 2,
+      "numeric_correctness": "not_evaluated"
+    },
+    {
+      "case_hash": "2c415bcb76683cfd91e74e77",
+      "question_hash": "31470ab25dab80c3ea26b166",
+      "stored_spec_hash": "972982cb2bd4c00ba4632cf5",
+      "pins_hash": "c12b7694926858afc2c88d5a",
+      "automatic_classification": "unknown",
+      "manual_classification": "distinct_semantic_roles",
+      "head_selected_path": "B",
+      "head_path_alignment": "consistent_with_question_and_stored_metric",
+      "current_behavior": "clarification",
+      "offered_options": 2,
+      "numeric_correctness": "not_evaluated"
+    },
+    {
+      "case_hash": "2c7b8a4fc02de8fb447c238e",
+      "question_hash": "31470ab25dab80c3ea26b166",
+      "stored_spec_hash": "f0102b552dd5586f4efe3438",
+      "pins_hash": "fd9b4f0d308c48e84e57b890",
+      "automatic_classification": "unknown",
+      "manual_classification": "distinct_semantic_roles",
+      "head_selected_path": "B",
+      "head_path_alignment": "consistent_with_question_and_stored_metric",
+      "current_behavior": "clarification",
+      "offered_options": 2,
+      "numeric_correctness": "not_evaluated"
+    },
+    {
+      "case_hash": "30bcd91beb65e0f392d9d410",
+      "question_hash": "31470ab25dab80c3ea26b166",
+      "stored_spec_hash": "b4865546a43cda271319e1b2",
+      "pins_hash": "c12b7694926858afc2c88d5a",
+      "automatic_classification": "unknown",
+      "manual_classification": "distinct_semantic_roles",
+      "head_selected_path": "B",
+      "head_path_alignment": "consistent_with_question_and_stored_metric",
+      "current_behavior": "clarification",
+      "offered_options": 2,
+      "numeric_correctness": "not_evaluated"
+    }
+  ],
+  "method": {
+    "input_remapping": "compile_impact.inventory, matched by the five stored anonymous case hashes",
+    "read_only": true,
+    "network_calls": false,
+    "model_calls": false,
+    "sql_execution": false,
+    "compiler_modified": false,
+    "raw_text_retained_in_public_artifact": false,
+    "semantic_review_ko": "원본 질문, 컬럼 설명, 지표 정의를 로컬 메모리에서 읽고 식별자를 제거한 의미 단서와 조인 구조를 함께 검토했다. 원문 문장, 고객 식별자, 실제 테이블·컬럼 이름은 이 파일에 넣지 않았다.",
+    "alias_scope": "T/C/J aliases are consistent across these five inputs only"
+  }
+}

@@ -81,6 +81,14 @@ run = "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/loc
 description = "The web app's and the infra package's tests (vitest)"
 run = "pnpm -r test"
 
+[tasks.test-oracle-smoke]
+description = "Run bounded independent-oracle surveys before a merge; nightly CI runs the wider surveys"
+env = { KNORIA_ORACLE = "1", KNORIA_ORACLE_EXAMPLES = "200" }
+run = [
+  "uv run pytest -q packages/core/tests/oracle/test_plan_differential.py::test_every_single_table_spec_is_refused_or_answers_as_the_interpreter_counts packages/core/tests/oracle/test_plan_differential.py::test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts packages/core/tests/oracle/test_plan_differential.py::test_a_population_picked_first_answers_as_the_interpreter_counts",
+  "uv run pytest -q packages/core/tests/oracle/test_plan_differential.py::test_generated_ratios_answer_as_the_interpreter_counts packages/core/tests/oracle/test_plan_differential.py::test_unsupported_generated_ratio_populations_are_not_counted_as_answers packages/core/tests/oracle/test_plan_differential.py::test_explicit_relationships_answer_as_the_interpreter_follows_each_role",
+]
+
 [tasks.model-smoke]
 description = "Send the configured model every request the code sends it, tool schemas included; a deploy needs it to pass"
 run = [
@@ -233,6 +241,7 @@ run = [
   "mise run lint",
   "mise run tree-check",
   "mise run test",
+  "mise run test-oracle-smoke",
   "mise run e2e",
   "mise run rollback-ref-check",
 ]

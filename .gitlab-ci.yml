@@ -135,6 +135,7 @@ test-core-a:
   script:
     - mise run ci-setup-python
     - mise run test-core-a
+    - mise run test-oracle-smoke
   artifacts:
     when: always
     reports:

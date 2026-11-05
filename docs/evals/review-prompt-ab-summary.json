@@ -1,0 +1,1367 @@
+{
+  "scope": "Synthetic intent specs, replayed with each side's core; review and fallback disabled",
+  "base": "1c6c911d3e2918e0fca2912ad6f9117e5491bb58",
+  "measured_dirty_tree": true,
+  "candidate_request_digests": {
+    "intent": "ee27fe3685113d49606ea1f0a7cae80708dc0c8b11ad4f5f549e763b68577b53",
+    "direct": "f8dd7199918fc90ba67354ff4f8b59063b435691c96b8872fae0a0d0628c02b7",
+    "sparql": "36d9e31e4f86d890e6a0de7ffce16503f388cf91a82f2e96442be547c6282ca6",
+    "review": "56bdfe70aa1e6f3a6eddb11b7349eddc27fbe02f2f130df0e432996fbe106134",
+    "interpret": "d83f059680a0757c78c5aa7840a5b9ecad47907292490f6feb13cd619257105a"
+  },
+  "source_report_sha256": "da4e94e987a7b5e98204b22932f0e921c54c4749865d773bb6d6927ba08405c4",
+  "graded_sources": {
+    "base_ref": "1c6c911d3e2918e0fca2912ad6f9117e5491bb58",
+    "base_commit": "1c6c911d3e2918e0fca2912ad6f9117e5491bb58",
+    "fingerprint_scope": "code-config-v2",
+    "base_fingerprint": "a201fff21b2936a17520a16131d702107ca3d37c5c0e36566b53dcc53f4e7b34",
+    "current_fingerprint": "48420f5b115e7c10006d01fe5473b789601433db30abbc22cc7246cbfd7c7835"
+  },
+  "fixture_sha256": {
+    "snapshot.json": "254fc01ac430d8f72b5d82a1ddb8bf0efd4e8ad098be245d9035091253a9fbf5",
+    "rows.json": "1b91de08608213caa74344dfc4b69f2f72b7310feb6a3eb07a8e2fe35d31eb1d",
+    "cases.jsonl": "6806ca990e33884a6e600d1750607740ed6efc5620e4305bbf44e1593a48c0f8"
+  },
+  "model": "global.anthropic.claude-sonnet-5-5",
+  "calls": 66,
+  "spent": {
+    "base": 0.30864856,
+    "candidate": 0.29492023
+  },
+  "prompt_ab_verdict": "OK",
+  "sides": {
+    "base": {
+      "runs": 33,
+      "matched": 13,
+      "observed_tokens": {
+        "inputTokens": 5349,
+        "cacheReadInputTokens": 713216,
+        "cacheWriteInputTokens": 22288,
+        "outputTokens": 14285,
+        "all_input_tokens": 740853
+      },
+      "by_case": {
+        "ratio_default_ko": {
+          "runs": 3,
+          "matched": 3
+        },
+        "ratio_format_ko": {
+          "runs": 3,
+          "matched": 0
+        },
+        "ratio_all_ko": {
+          "runs": 3,
+          "matched": 3
+        },
+        "ratio_format_en": {
+          "runs": 3,
+          "matched": 0
+        },
+        "ratio_all_en": {
+          "runs": 3,
+          "matched": 3
+        },
+        "ratio_format_ja": {
+          "runs": 3,
+          "matched": 0
+        },
+        "ratio_all_ja": {
+          "runs": 3,
+          "matched": 0
+        },
+        "role_origin": {
+          "runs": 3,
+          "matched": 0
+        },
+        "role_destination": {
+          "runs": 3,
+          "matched": 3
+        },
+        "role_both": {
+          "runs": 3,
+          "matched": 0
+        },
+        "role_unspecified": {
+          "runs": 3,
+          "matched": 1
+        }
+      },
+      "results": [
+        {
+          "case": "ratio_default_ko",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_default_ko",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_default_ko",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ko",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ko",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ko",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ko",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ko",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ko",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_en",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_en",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_en",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_en",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_en",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_en",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ja",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ja",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ja",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ja",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ja",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ja",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_origin",
+          "run": 0,
+          "kind": "origin",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_origin",
+          "run": 1,
+          "kind": "origin",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_origin",
+          "run": 2,
+          "kind": "origin",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_destination",
+          "run": 0,
+          "kind": "destination",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_destination",
+          "run": 1,
+          "kind": "destination",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_destination",
+          "run": 2,
+          "kind": "destination",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_both",
+          "run": 0,
+          "kind": "both",
+          "status": "not_answerable",
+          "match": false,
+          "rows": [],
+          "notes": [],
+          "refusal": null
+        },
+        {
+          "case": "role_both",
+          "run": 1,
+          "kind": "both",
+          "status": "not_answerable",
+          "match": false,
+          "rows": [],
+          "notes": [],
+          "refusal": null
+        },
+        {
+          "case": "role_both",
+          "run": 2,
+          "kind": "both",
+          "status": "not_answerable",
+          "match": false,
+          "rows": [],
+          "notes": [],
+          "refusal": null
+        },
+        {
+          "case": "role_unspecified",
+          "run": 0,
+          "kind": "clarification",
+          "status": "needs_clarification",
+          "match": true,
+          "rows": [],
+          "notes": [],
+          "refusal": null
+        },
+        {
+          "case": "role_unspecified",
+          "run": 1,
+          "kind": "clarification",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_unspecified",
+          "run": 2,
+          "kind": "clarification",
+          "status": "answered",
+          "match": false,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        }
+      ]
+    },
+    "candidate": {
+      "runs": 33,
+      "matched": 33,
+      "observed_tokens": {
+        "inputTokens": 5349,
+        "cacheReadInputTokens": 758688,
+        "cacheWriteInputTokens": 23709,
+        "outputTokens": 12227,
+        "all_input_tokens": 787746
+      },
+      "by_case": {
+        "ratio_default_ko": {
+          "runs": 3,
+          "matched": 3
+        },
+        "ratio_format_ko": {
+          "runs": 3,
+          "matched": 3
+        },
+        "ratio_all_ko": {
+          "runs": 3,
+          "matched": 3
+        },
+        "ratio_format_en": {
+          "runs": 3,
+          "matched": 3
+        },
+        "ratio_all_en": {
+          "runs": 3,
+          "matched": 3
+        },
+        "ratio_format_ja": {
+          "runs": 3,
+          "matched": 3
+        },
+        "ratio_all_ja": {
+          "runs": 3,
+          "matched": 3
+        },
+        "role_origin": {
+          "runs": 3,
+          "matched": 3
+        },
+        "role_destination": {
+          "runs": 3,
+          "matched": 3
+        },
+        "role_both": {
+          "runs": 3,
+          "matched": 3
+        },
+        "role_unspecified": {
+          "runs": 3,
+          "matched": 3
+        }
+      },
+      "results": [
+        {
+          "case": "ratio_default_ko",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_default_ko",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_default_ko",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ko",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ko",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ko",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ko",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ko",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ko",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_en",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_en",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_en",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_en",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_en",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_en",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ja",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ja",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_format_ja",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.3333333333333333"
+            ]
+          ],
+          "notes": [
+            "text",
+            "ratio.defined_rows"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ja",
+          "run": 0,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [
+            "text"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ja",
+          "run": 1,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [],
+          "refusal": null
+        },
+        {
+          "case": "ratio_all_ja",
+          "run": 2,
+          "kind": "ratio",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "0.25"
+            ]
+          ],
+          "notes": [],
+          "refusal": null
+        },
+        {
+          "case": "role_origin",
+          "run": 0,
+          "kind": "origin",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "CA",
+              "2"
+            ],
+            [
+              "NY",
+              "1"
+            ],
+            [
+              "WA",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text",
+            "join.selected"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_origin",
+          "run": 1,
+          "kind": "origin",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "CA",
+              "2"
+            ],
+            [
+              "NY",
+              "1"
+            ],
+            [
+              "WA",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text",
+            "join.selected"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_origin",
+          "run": 2,
+          "kind": "origin",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "CA",
+              "2"
+            ],
+            [
+              "NY",
+              "1"
+            ],
+            [
+              "WA",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text",
+            "join.selected"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_destination",
+          "run": 0,
+          "kind": "destination",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text",
+            "join.selected"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_destination",
+          "run": 1,
+          "kind": "destination",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text",
+            "join.selected"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_destination",
+          "run": 2,
+          "kind": "destination",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "WA",
+              "2"
+            ],
+            [
+              "CA",
+              "1"
+            ],
+            [
+              "NY",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text",
+            "join.selected"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_both",
+          "run": 0,
+          "kind": "both",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "CA",
+              "NY",
+              "1"
+            ],
+            [
+              "CA",
+              "WA",
+              "1"
+            ],
+            [
+              "NY",
+              "WA",
+              "1"
+            ],
+            [
+              "WA",
+              "CA",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text",
+            "join.selected",
+            "join.selected"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_both",
+          "run": 1,
+          "kind": "both",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "CA",
+              "NY",
+              "1"
+            ],
+            [
+              "CA",
+              "WA",
+              "1"
+            ],
+            [
+              "NY",
+              "WA",
+              "1"
+            ],
+            [
+              "WA",
+              "CA",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text",
+            "join.selected",
+            "join.selected"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_both",
+          "run": 2,
+          "kind": "both",
+          "status": "answered",
+          "match": true,
+          "rows": [
+            [
+              "CA",
+              "NY",
+              "1"
+            ],
+            [
+              "CA",
+              "WA",
+              "1"
+            ],
+            [
+              "NY",
+              "WA",
+              "1"
+            ],
+            [
+              "WA",
+              "CA",
+              "1"
+            ]
+          ],
+          "notes": [
+            "text",
+            "join.selected",
+            "join.selected"
+          ],
+          "refusal": null
+        },
+        {
+          "case": "role_unspecified",
+          "run": 0,
+          "kind": "clarification",
+          "status": "needs_clarification",
+          "match": true,
+          "rows": [],
+          "notes": [],
+          "refusal": null
+        },
+        {
+          "case": "role_unspecified",
+          "run": 1,
+          "kind": "clarification",
+          "status": "needs_clarification",
+          "match": true,
+          "rows": [],
+          "notes": [],
+          "refusal": null
+        },
+        {
+          "case": "role_unspecified",
+          "run": 2,
+          "kind": "clarification",
+          "status": "needs_clarification",
+          "match": true,
+          "rows": [],
+          "notes": [],
+          "refusal": null
+        }
+      ]
+    }
+  },
+  "limitations": [
+    "Small synthetic sample; not customer execution accuracy.",
+    "Compares each prompt together with its own execution core, not the isolated effect of the prompt.",
+    "Clarification cases check the needs_clarification status, not option wording.",
+    "The prompt_ab verdict counts shape failures, not the numeric expectations graded here."
+  ]
+}
