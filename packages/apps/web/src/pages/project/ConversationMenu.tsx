@@ -181,6 +181,7 @@ export function ConversationMenu({
               placeholder={t('conversations.find')}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                 if (event.key === 'Enter' && shown[0]) choose(shown[0].id);
               }}
             />

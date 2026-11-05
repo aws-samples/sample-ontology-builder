@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -156,6 +156,23 @@ test('even a short list offers search in the popup', async () => {
   render(<Top />);
   await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
   expect(screen.getByRole('searchbox', { name: '대화 찾기' })).toBeVisible();
+});
+
+test.each([
+  { isComposing: true, keyCode: 13 },
+  { isComposing: false, keyCode: 229 },
+])('confirming IME text keeps the history open (%j)', async (composition) => {
+  const onPick = vi.fn();
+  render(<Top onPick={onPick} />);
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  const input = screen.getByRole('searchbox', { name: '대화 찾기' });
+  fireEvent.change(input, { target: { value: '첫' } });
+  fireEvent.keyDown(input, { key: 'Enter', ...composition });
+  expect(onPick).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog', { name: '대화 이력' })).toBeVisible();
+  expect(input).toHaveValue('첫');
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: false, keyCode: 13 });
+  expect(onPick).toHaveBeenCalledWith('c1');
 });
 
 test('each conversation has a delete that asks first, saying what goes and what stays', async () => {
