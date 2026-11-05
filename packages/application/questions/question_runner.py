@@ -861,6 +861,7 @@ class QuestionRunner(TermLearning, NewestData):
                 stop=stop,
                 response_language=question.response_language,
                 engine=ReplayEngine(selected_relationship) if selected_relationship else None,
+                relationship_replay=selected_relationship is not None,
             )
         if policy().flow and question.term_answer and result.clarification is not None:
             repeated = decision_key(result.clarification)
@@ -1084,6 +1085,7 @@ class QuestionRunner(TermLearning, NewestData):
         billed: Billed | None = None,
         stop: Stop | None = None,
         response_language: ResponseLanguage | None = None,
+        relationship_replay: bool = False,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
@@ -1095,6 +1097,17 @@ class QuestionRunner(TermLearning, NewestData):
         billed = billed if billed is not None else Billed()
         stopped = stop.requested if stop is not None else None
         fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
+        from core.query.plan_only import selected_join_paths
+
+        # Only the server's selected_spec path opts in, after validating the saved
+        # choice and relationship signature. Other replays keep their usual path.
+        replay_selected = (
+            relationship_replay
+            and isinstance(engine, ReplayEngine)
+            and selected_join_paths(engine.spec)
+        )
+        if relationship_replay and not replay_selected:
+            raise ValueError("A verified relationship replay requires its selected spec")
         if pins is None:
             # Plan against the cached knowledge. Only a plan that needs to execute
             # refreshes its clocks; choices and proposals start no background scans.
@@ -1179,7 +1192,8 @@ class QuestionRunner(TermLearning, NewestData):
         # A question back or a refusal the knowledge alone decides is said before any
         # model call, the tables' linking too (answer.early_choice, answer.early_missing).
         if (
-            not linking.needed(snapshot)
+            replay_selected
+            or not linking.needed(snapshot)
             or early_choice(snapshot, text, chosen) is not None
             or early_missing(snapshot, text) is not None
         ):
