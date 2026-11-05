@@ -68,7 +68,7 @@ def evaluate_cases(args: argparse.Namespace) -> None:
         event["split"] = args.split == "on"
     if args.model:
         event["model_id"] = args.model
-    report = invoke_async(deployed_function("AnalysisWorker"), event)
+    report = invoke_async(deployed_function("OperatorWorker"), event)
     if args.out:
         write_report(args.out, report, "evaluate")
     print(f"split questions: {report.get('split_questions')}")
@@ -151,7 +151,7 @@ def probe_shapes(args: argparse.Namespace) -> None:
         with open(args.reuse, encoding="utf-8") as reused:
             shapes = json.load(reused)["shapes"]
         event["questions"] = {s["shape"]: s["question"] for s in shapes if s["question"]}
-    report = invoke_async(deployed_function("AnalysisWorker"), event)
+    report = invoke_async(deployed_function("OperatorWorker"), event)
     if args.out:
         write_report(args.out, report, "probe")
     marks = {"held": "O", "passed": "X", "none": "-"}
@@ -179,7 +179,7 @@ def replay_report(args: argparse.Namespace) -> None:
     cases = [c.model_dump(mode="json") for c in cases_of(recorded, gold)]
     version = args.version or recorded["knowledge_version"]
     report = invoke_async(
-        deployed_function("AnalysisWorker"),
+        deployed_function("OperatorWorker"),
         {
             "action": "replay",
             "project_id": recorded["project_id"],

@@ -320,8 +320,8 @@ describe('app', () => {
     }
   });
 
-  test('projects left deleting are erased again by the worker every half hour', () => {
-    const [worker] = lambdaNamed('AnalysisWorker');
+  test('projects left deleting are erased again by the operator worker every half hour', () => {
+    const [worker] = lambdaNamed('OperatorWorker');
     app.hasResourceProperties('AWS::Events::Rule', {
       ScheduleExpression: 'rate(30 minutes)',
       Targets: Match.arrayWith([
@@ -331,6 +331,47 @@ describe('app', () => {
         }),
       ]),
     });
+  });
+
+  test('operator dispatch has no application invoke grant and retains its own result environment', () => {
+    const [operatorId, operator] = lambdaNamed('OperatorWorker');
+    const [workerId, worker] = lambdaNamed('AnalysisWorker');
+    expect(operator.Properties.Handler).toBe('knoria_worker.operator_worker.handler');
+    expect(operator.Properties.Timeout).toBe(900);
+    // Customer role trust is unchanged; only invocation authority is separated here.
+    expect(operator.Properties.Role).toEqual(worker.Properties.Role);
+    const env = operator.Properties.Environment.Variables;
+    expect(env.KNORIA_ARTIFACT_BUCKET).toEqual(
+      worker.Properties.Environment.Variables.KNORIA_ARTIFACT_BUCKET,
+    );
+    expect(env.KNORIA_TRUSTED_ROLES).toEqual(
+      worker.Properties.Environment.Variables.KNORIA_TRUSTED_ROLES,
+    );
+    expect(env.KNORIA_GRAPH_LOADER_FUNCTION_NAME).toEqual(
+      worker.Properties.Environment.Variables.KNORIA_GRAPH_LOADER_FUNCTION_NAME,
+    );
+    expect(env.KNORIA_QUESTION_FUNCTION_NAME).toEqual({ Ref: workerId });
+    app.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
+      FunctionName: { Ref: operatorId },
+      MaximumRetryAttempts: 0,
+    });
+    const statements = Object.values(app.findResources('AWS::IAM::Policy'))
+      .flatMap((policy) => policy.Properties.PolicyDocument.Statement)
+      .filter((statement) =>
+        [statement.Action]
+          .flat()
+          .some((action: string) => ['*', 'lambda:*', 'lambda:InvokeFunction'].includes(action)),
+      );
+    for (const statement of statements) {
+      expect(JSON.stringify(statement.Resource)).not.toContain(operatorId);
+      expect([statement.Resource].flat()).not.toContain('*');
+    }
+    const permissions = Object.values(app.findResources('AWS::Lambda::Permission')).filter(
+      (permission) => JSON.stringify(permission.Properties.FunctionName).includes(operatorId),
+    );
+    expect(permissions).toHaveLength(1);
+    expect(permissions[0].Properties.Principal).toBe('events.amazonaws.com');
+    expect(JSON.stringify(permissions[0].Properties.SourceArn)).toContain('EraseRedrive');
   });
 
   test.each([false, true])(
@@ -487,7 +528,7 @@ describe('app', () => {
       (a) => a.Properties.MetricName === 'AsyncEventsDropped',
     );
     expect(alarms.map((a) => a.Properties.Dimensions[0].Value.Ref).sort()).toEqual(
-      [id, mcpId].sort(),
+      [id, mcpId, lambdaNamed('OperatorWorker')[0]].sort(),
     );
     // What it adds to IAM: the answerer's invoke of it, and the shared role's writes to
     // its logs. The remote MCP's role still invokes only its own question worker.
@@ -970,7 +1011,7 @@ describe('app', () => {
     expect(JSON.stringify(props.RoleArn)).not.toContain('text2sql-api-role');
   });
 
-  test('only the analysis, evaluation-only, two question-only and JSON workers share the customer-trusted role', () => {
+  test('only the analysis, operator, evaluation-only, two question-only and JSON workers share the customer-trusted role', () => {
     const trusted = Object.entries(app.findResources('AWS::Lambda::Function'))
       .filter(([, fn]) => JSON.stringify(fn.Properties.Role).includes('role/text2sql-api-role'))
       .map(([id]) => id)
@@ -978,6 +1019,7 @@ describe('app', () => {
     expect(trusted).toEqual(
       [
         lambdaNamed('AnalysisWorker')[0],
+        lambdaNamed('OperatorWorker')[0],
         lambdaNamed('EvaluationWorker')[0],
         lambdaNamed('McpQuestionWorker')[0],
         lambdaNamed('ChatQuestionWorker')[0],
@@ -1581,11 +1623,11 @@ describe('app', () => {
 
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
-    // Errors and throttles of eleven functions, the two question workers' dropped async
-    // invocations, seven kinds of run, the API's 5xx, and the answers' failed share,
+    // Errors and throttles of twelve functions, the question/operator workers' dropped
+    // async invocations, seven kinds of run, the API's 5xx, and the answers' failed share,
     // latency and model cost, the progress stream's lag, and the analysis queue's dead
     // letters.
-    expect(alarms).toHaveLength(11 * 2 + 2 + 7 + 1 + 3 + 1 + 1);
+    expect(alarms).toHaveLength(12 * 2 + 3 + 7 + 1 + 3 + 1 + 1);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );

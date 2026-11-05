@@ -36,7 +36,7 @@ def make_probe_plan(
     from adapters.execution.probe_payload import unpack_inventory
 
     catalogs, inventories, descriptors = {}, {}, {}
-    worker = deployed_function("AnalysisWorker")
+    worker = deployed_function("OperatorWorker")
     required_sources = {table.source_id for table in snapshot.tables}
     for source in _inventory(migrations).sources.list(snapshot.project_id):
         if source.id not in required_sources:
@@ -124,7 +124,7 @@ def probe_executor(
     from application.knowledge.identifier_probes import MAX_QUERY_BYTES
 
     query = worker_query(
-        deployed_function("AnalysisWorker"), MAX_QUERY_BYTES, expected_catalog=DEFAULT_CATALOG
+        deployed_function("OperatorWorker"), MAX_QUERY_BYTES, expected_catalog=DEFAULT_CATALOG
     )
     sources = {source.id: source for source in _inventory(migrations).sources.list(project)}
 

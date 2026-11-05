@@ -111,7 +111,7 @@ export interface AppStackProps extends StackProps {
   documentVectorIndexArn: string;
   /**
    * The install's names (stacks/install-names.ts). Its worker role is the existing IAM role
-   * the worker runs as: the one function that reaches customer accounts. Customer roles
+   * the workers run as when reaching customer accounts. Customer roles
    * trust it by name, so it lives outside every stack; CDK only attaches policies to it.
    * Everything else runs as a role of its own.
    */
@@ -287,8 +287,8 @@ export class AppStack extends Stack {
       code: FunctionCode.fromInline(runtimeRewrite('evaluator')),
     });
 
-    // The role trusted by customer accounts is shared by the analysis worker and the
-    // evaluation-only worker. The internet-facing API invokes those bounded entrypoints.
+    // Customer accounts trust this role by name. Worker entrypoints share its data
+    // permissions; their invocation permissions are granted separately below.
     const workerRole = Role.fromRoleName(this, 'DbAccessRole', names.workerRole, {
       mutable: true,
     });
@@ -362,6 +362,26 @@ export class AppStack extends Stack {
       memorySize: 4096,
       // Questions arrive as async invocations; the worker records its own failures, and a
       // retry would run the question's query again.
+      retryAttempts: 0,
+    });
+    // Only deployment/operator credentials and the erasure schedule invoke this entry.
+    // No application role gets InvokeFunction for it. Its shared data role remains a
+    // separate limitation: this is an invocation boundary, not parser isolation.
+    const operatorLogs = new LogGroup(this, 'OperatorWorkerLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    operatorLogs.grantWrite(workerRole);
+    const operatorWorker = new PythonFunction(this, 'OperatorWorker', {
+      tracing: Tracing.ACTIVE,
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-worker',
+      handler: 'knoria_worker.operator_worker.handler',
+      role: workerRole,
+      logGroup: operatorLogs,
+      timeout: Duration.minutes(15),
+      ephemeralStorageSize: Size.gibibytes(4),
+      memorySize: 4096,
       retryAttempts: 0,
     });
     const evaluationLogs = new LogGroup(this, 'EvaluationWorkerLogs', {
@@ -440,7 +460,7 @@ export class AppStack extends Stack {
     new Rule(this, 'EraseRedrive', {
       schedule: Schedule.rate(Duration.minutes(30)),
       targets: [
-        new LambdaFunction(worker, {
+        new LambdaFunction(operatorWorker, {
           event: RuleTargetInput.fromObject({ action: 'redrive_erasures' }),
           retryAttempts: 0,
         }),
@@ -1987,7 +2007,14 @@ export class AppStack extends Stack {
       // The install's Glue prefixes and metric namespace (none: the legacy install's).
       ...names.environment,
     };
-    for (const fn of [apiFunction, worker, evaluationWorker, jsonPrepareWorker, graphLoader]) {
+    for (const fn of [
+      apiFunction,
+      worker,
+      operatorWorker,
+      evaluationWorker,
+      jsonPrepareWorker,
+      graphLoader,
+    ]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
     }
     // The role a customer's role trusts (by name, beside the project's External ID): the
@@ -2016,6 +2043,15 @@ export class AppStack extends Stack {
         .map(([role, project]) => `${role}=${project}`)
         .join(','),
     );
+    operatorWorker.addEnvironment(
+      'KNORIA_TRUSTED_ROLES',
+      Object.entries(props.trustedRoles ?? {})
+        .map(([role, project]) => `${role}=${project}`)
+        .join(','),
+    );
+    // An operator's split question and post-promotion translation continue through the
+    // regular worker, never by invoking this operator entry again.
+    operatorWorker.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
     apiFunction.addEnvironment(
       'KNORIA_DOCUMENT_COLLECTION_STATE_MACHINE_ARN',
       documentCollection.stateMachineArn,
@@ -2023,6 +2059,8 @@ export class AppStack extends Stack {
     // A term learned in a conversation is loaded into the graph as soon as it is published.
     worker.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
     worker.addEnvironment('KNORIA_GRAPH_READER_FUNCTION_NAME', graphReader.functionName);
+    operatorWorker.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
+    operatorWorker.addEnvironment('KNORIA_GRAPH_READER_FUNCTION_NAME', graphReader.functionName);
     evaluationWorker.addEnvironment('KNORIA_GRAPH_READER_FUNCTION_NAME', graphReader.functionName);
     apiFunction.addEnvironment('KNORIA_GRAPH_READER_FUNCTION_NAME', graphReader.functionName);
     evaluationWorker.addEnvironment(
@@ -2064,6 +2102,10 @@ export class AppStack extends Stack {
     });
     if (props.ontopTranslator) {
       worker.addEnvironment('KNORIA_ONTOP_FUNCTION_NAME', props.ontopTranslator.functionName);
+      operatorWorker.addEnvironment(
+        'KNORIA_ONTOP_FUNCTION_NAME',
+        props.ontopTranslator.functionName,
+      );
       evaluationWorker.addEnvironment(
         'KNORIA_ONTOP_FUNCTION_NAME',
         props.ontopTranslator.functionName,
@@ -2478,6 +2520,8 @@ export class AppStack extends Stack {
     monitoring.watchFunction('ChatQuestions', chatQuestionWorker);
     monitoring.watchAsyncDrops('ChatQuestions', chatQuestionWorker);
     monitoring.watchFunction('Worker', worker);
+    monitoring.watchFunction('Operator', operatorWorker);
+    monitoring.watchAsyncDrops('Operator', operatorWorker);
     monitoring.watchFunction('GraphLoader', graphLoader);
     monitoring.watchFunction('GraphReader', graphReader);
     monitoring.watchFunction('DocumentOcr', ocr);

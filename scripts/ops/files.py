@@ -91,7 +91,7 @@ def attach(args: argparse.Namespace, settings: Any) -> int:
     if unknown:
         sys.exit(f"not in the plan: {unknown}")
     state, lock = _load(args.state), threading.Lock()
-    worker = deployed_function("AnalysisWorker")
+    worker = deployed_function("OperatorWorker")
     uploads = DynamoUploadRepository(settings.table_name)
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     preparer = LambdaJsonPreparer(settings.json_function_name)

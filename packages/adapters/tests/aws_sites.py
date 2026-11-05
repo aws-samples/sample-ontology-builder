@@ -60,6 +60,7 @@ ENTRY = {
     ),
     "worker": (
         "knoria_worker/analysis_worker.py",
+        "knoria_worker/operator_worker.py",
         "knoria_worker/evaluation_worker.py",
         "knoria_evaluation_worker/handler.py",
         "knoria_worker/question_worker.py",

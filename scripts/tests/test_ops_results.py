@@ -21,50 +21,49 @@ finally:
 
 @pytest.fixture
 def store(monkeypatch):
-    from knoria_worker import analysis_worker
+    from knoria_worker import operator_worker
 
     kept = InMemoryArtifactStore()
-    monkeypatch.setattr(analysis_worker, "S3ArtifactStore", lambda bucket: kept)
+    monkeypatch.setattr(operator_worker, "S3ArtifactStore", lambda bucket: kept)
     monkeypatch.setattr(
-        analysis_worker, "get_settings", lambda: SimpleNamespace(artifact_bucket="b")
+        operator_worker, "get_settings", lambda: SimpleNamespace(artifact_bucket="b")
     )
-    monkeypatch.setitem(analysis_worker.ACTIONS, "echo", lambda: lambda event: {"got": event})
+    monkeypatch.setitem(operator_worker.ACTIONS, "echo", lambda: lambda event: {"got": event})
     return kept
 
 
 def test_a_result_asked_for_is_kept_under_ops_results(store):
-    from knoria_worker import analysis_worker
+    from knoria_worker import operator_worker
 
-    done = analysis_worker.handler({"action": "echo", "a": 1, "result_key": "ops-results/x"}, None)
+    done = operator_worker.handler({"action": "echo", "a": 1, "result_key": "ops-results/x"}, None)
     assert done == {"got": {"a": 1}}
     assert json.loads(store.get_json("ops-results/x")) == done
 
 
-def test_what_the_worker_raised_is_kept_not_raised(store):
-    from knoria_worker import analysis_worker
+def test_what_the_worker_raised_is_kept_not_raised(store, monkeypatch):
+    from knoria_worker import operator_worker
 
-    done = analysis_worker.handler({"action": "nothing", "result_key": "ops-results/y"}, None)
-    assert done["raised"] and "unknown action" in done["failed"]
+    def failed(event):
+        raise ValueError("operator run failed")
+
+    monkeypatch.setitem(operator_worker.ACTIONS, "echo", lambda: failed)
+    done = operator_worker.handler({"action": "echo", "result_key": "ops-results/y"}, None)
+    assert done["raised"] and "operator run failed" in done["failed"]
     assert json.loads(store.get_json("ops-results/y")) == done
 
 
 def test_a_result_is_kept_under_ops_results_alone(store):
-    from knoria_worker import analysis_worker
+    from knoria_worker import operator_worker
 
     with pytest.raises(ValueError, match="ops-results/"):
-        analysis_worker.handler({"action": "echo", "result_key": "projects/p/x.json"}, None)
+        operator_worker.handler({"action": "echo", "result_key": "projects/p/x.json"}, None)
 
 
 def test_without_a_result_key_the_worker_raises_as_before(store):
-    from knoria_worker import analysis_worker
+    from knoria_worker import operator_worker
 
-    with pytest.raises(ValueError, match="unknown action"):
-        analysis_worker.handler({"action": "nothing"}, None)
-
-
-class Missing(Exception):
-    def __init__(self):
-        self.response = {"Error": {"Code": "NoSuchKey"}}
+    with pytest.raises(ValueError, match="unknown operator action"):
+        operator_worker.handler({"action": "nothing"}, None)
 
 
 class Polled:
@@ -76,7 +75,9 @@ class Polled:
     def get_json(self, key):
         self.asked.append(key)
         if len(self.asked) <= self.after:
-            raise Missing()
+            from application.artifacts import ArtifactNotFound
+
+            raise ArtifactNotFound(key)
         return json.dumps(self.result)
 
     def delete(self, key):
@@ -194,6 +195,7 @@ def test_evaluate_invokes_in_a_clean_environment(monkeypatch, lambdas, tmp_path)
     knoria_ops.main()
     (call,) = lambdas
     assert call["InvocationType"] == "Event" and out.exists()
+    assert call["FunctionName"] == "OperatorWorker"
 
 
 def test_a_differing_table_is_said_by_index_with_each_side_s_state():

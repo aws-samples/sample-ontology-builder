@@ -365,11 +365,12 @@ def test_a_discarded_candidate_keeps_its_files_and_is_never_made_active(
 
 @pytest.fixture
 def worker(app, settings, monkeypatch):
-    from knoria_worker import analysis_worker
+    from knoria_worker import analysis_worker, operator_worker
 
     monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
     monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)
-    return lambda event: analysis_worker.handler(event, None)
+    # Evaluation and probes are operator actions: the analysis worker refuses them.
+    return lambda event: operator_worker.handler(event, None)
 
 
 def test_a_candidate_is_evaluated_and_probed_read_only_by_the_worker(

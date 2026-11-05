@@ -75,15 +75,19 @@ def question_cost(args: argparse.Namespace) -> None:
 
     rows = spend(args.days, boto3.client("cloudwatch"))
 
-    def dollars(usd: float | None, unpriced: int) -> str:
+    def dollars(usd: float | None, unpriced: int, unknown: int = 0) -> str:
         said = f"${usd:.2f}" if usd is not None else "-"
-        return f"{said} (+{unpriced} unpriced)" if unpriced else said
+        if unpriced:
+            said += f" (+{unpriced} unpriced)"
+        if unknown:
+            said += f" (+{unknown} usage unknown)"
+        return said
 
     print(f"{'day':10}  {'path':10} {'model':48} {'uses':>5} {'usd':>9} {'cache written':>14}")
     for row in rows:
         print(
             f"{row.day:10}  {row.engine:10} {row.model:48} {row.uses:>5}"
-            f" {dollars(row.usd, row.unpriced):>9} {row.written:>14,}"
+            f" {dollars(row.usd, row.unpriced, row.unknown):>9} {row.written:>14,}"
         )
     print(f"\nby model, the last {args.days} days:")
     for name in sorted({r.model for r in rows}):
@@ -91,12 +95,15 @@ def question_cost(args: argparse.Namespace) -> None:
         priced = [r.usd for r in of if r.usd is not None]
         total = sum(priced) if priced else None
         uses, unpriced = sum(r.uses for r in of), sum(r.unpriced for r in of)
-        print(f"  {name:48} {uses:>5} uses  {dollars(total, unpriced)}")
+        unknown_usage = sum(r.unknown for r in of)
+        print(f"  {name:48} {uses:>5} uses  {dollars(total, unpriced, unknown_usage)}")
     known = [r.usd for r in rows if r.usd is not None]
     unknown = sum(r.unpriced for r in rows)
+    unknown_usage = sum(r.unknown for r in rows)
     print(
         f"{sum(r.uses for r in rows)} uses, ${sum(known):.2f}"
         + (f" and {unknown} unpriced" if unknown else "")
+        + (f" and {unknown_usage} usage unknown" if unknown_usage else "")
         + f" in the last {args.days} days"
     )
 

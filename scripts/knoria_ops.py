@@ -175,6 +175,7 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
     import uuid
 
     from adapters.persistence.artifacts import S3ArtifactStore
+    from application.artifacts import ArtifactNotFound
 
     key = f"ops-results/{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}.json"
     body = json.dumps({**payload, "result_key": key}).encode()
@@ -193,10 +194,8 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
         waited += poll
         try:
             kept: dict[str, Any] = json.loads(store.get_json(key))
-        except Exception as error:
-            if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
-                continue  # not done yet
-            raise
+        except ArtifactNotFound:
+            continue  # not done yet
         store.delete(key)
         if kept.get("raised"):
             sys.exit(f"{function} failed: {kept['failed']}")

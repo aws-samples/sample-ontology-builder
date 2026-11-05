@@ -121,14 +121,14 @@ def test_a_probe_report_is_replayed_by_its_shapes(app, project_id):
 def test_the_worker_replays_over_a_named_version_and_the_ops_script_prints_it(
     app, project_id, settings, source_queries, monkeypatch
 ):
-    from knoria_worker import analysis_worker
+    from knoria_worker import analysis_worker, operator_worker
 
     monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
     monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)
     source_queries.result = QueryResult(["n"], [["3"]], 10)
     report = evaluated(app, project_id)
     cases = [c.model_dump(mode="json") for c in cases_of(report)]
-    done = analysis_worker.handler(
+    done = operator_worker.handler(
         {"action": "replay", "project_id": project_id, "version": 1, "cases": cases}, None
     )
     assert done["knowledge_version"] == 1 and done["same_spec_different_result"] == 0

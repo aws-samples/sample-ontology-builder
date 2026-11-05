@@ -70,7 +70,7 @@ def test_a_family_is_measured_through_the_worker_bounded_and_nothing_is_written(
 ):
     _run(monkeypatch)
     [(function, payload)] = deployed.invoked
-    assert function == "fn-AnalysisWorker" and payload["action"] == "source_query"
+    assert function == "fn-OperatorWorker" and payload["action"] == "source_query"
     assert payload["source_id"] == "s" and payload["max_scanned_bytes"] == 2 * 1024**3
     assert "count_if" in payload["sql"]
     said = capsys.readouterr().out

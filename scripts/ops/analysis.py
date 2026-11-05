@@ -139,7 +139,7 @@ def scope_probe(args: argparse.Namespace) -> None:
     from knoria_ops import deployed_function, invoke
 
     probed = invoke(
-        deployed_function("AnalysisWorker"),
+        deployed_function("OperatorWorker"),
         {
             "action": "scope_probe",
             "project_id": args.project_id,
@@ -183,7 +183,7 @@ def republish_run(args: argparse.Namespace) -> None:
     from knoria_ops import deployed_function, invoke
 
     ids = {"project_id": args.project_id, "run_id": args.run_id}
-    worker = deployed_function("AnalysisWorker")
+    worker = deployed_function("OperatorWorker")
     published = invoke(worker, {"action": "publish", **ids})
     # A large source's publish runs in rounds, as the state machine runs it.
     while published.get("continue"):
