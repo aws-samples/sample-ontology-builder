@@ -1,5 +1,6 @@
 """Offline comparison uses identical private inputs and emits only anonymous evidence."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -60,7 +61,15 @@ def report():
         "today": "2026-10-01",
         "cases": [
             {"question": "PRIVATE CUSTOMER QUESTION", "spec": {"change": change}}
-            for change in ("ambiguous", "refuse", "recover", "rewrite", "format", "stable")
+            for change in (
+                "ambiguous",
+                "still_ambiguous",
+                "refuse",
+                "recover",
+                "rewrite",
+                "format",
+                "stable",
+            )
         ],
     }
 
@@ -128,7 +137,7 @@ def compiler_repo(tmp_path):
         "    assert question == 'PRIVATE CUSTOMER QUESTION'\n"
         "    if spec.change == 'refuse' or (spec.change == 'recover' and not CURRENT):\n"
         "        raise PlanRefusal('example.refused')\n"
-        "    if spec.change == 'ambiguous' and CURRENT:\n"
+        "    if spec.change == 'still_ambiguous' or (spec.change == 'ambiguous' and CURRENT):\n"
         "        raise PlanRefusal('path.ambiguous')\n"
         "    sql = 'SELECT 1 AS n'\n"
         "    if spec.change == 'rewrite' and CURRENT: sql = 'SELECT 2 AS n'\n"
@@ -159,6 +168,7 @@ def test_head_and_worktree_are_isolated_and_transitions_are_anonymous(
     write(inputs / "PRIVATE_REPORT.json", report())
     write(inputs / "snapshot.json", snapshot())
     out = tmp_path / "result.json"
+    full = tmp_path / "local" / "full.json"
     assert (
         compile_impact.main(
             [
@@ -168,23 +178,40 @@ def test_head_and_worktree_are_isolated_and_transitions_are_anonymous(
                 str(inputs),
                 "--base",
                 "HEAD",
-                "--out",
+                "--full-out",
+                str(full),
+                "--summary-out",
                 str(out),
             ]
         )
         == 0
     )
     result = json.loads(out.read_text())
+    assert result["artifact_type"] == "compile-impact-summary"
+    assert result["full_report"]["sha256"] == hashlib.sha256(full.read_bytes()).hexdigest()
+    assert result["full_report"]["bytes"] == full.stat().st_size
+    full_result = json.loads(full.read_text())
+    assert full_result["artifact_type"] == "compile-impact-full"
+    assert len(full_result["cases"]) == 7
+    assert "cases" not in result and "excluded" not in result
     assert result["base_commit"] == git(compiler_repo, "rev-parse", "HEAD")
     assert result["base_fingerprint"] != result["current_fingerprint"]
     assert result["status_transitions"] == {
         "compiled->ambiguous": 1,
+        "ambiguous->ambiguous": 1,
         "refused->refused": 1,
         "refused->compiled": 1,
         "compiled->compiled": 3,
     }
-    assert result["current_ambiguity_dispositions"] == {"clarification": 1}
-    assert result["current_ambiguity_structural_causes"] == {"different_role_keys": 1}
+    assert result["behavior_transitions"] == {
+        "compiled->clarification": 1,
+        "clarification->clarification": 1,
+        "refused->refused": 1,
+        "refused->compiled": 1,
+        "compiled->compiled": 3,
+    }
+    assert result["current_ambiguity_dispositions"] == {"clarification": 2}
+    assert result["current_ambiguity_structural_causes"] == {"different_role_keys": 2}
     assert result["both_compiled_sql"] == {
         "identical": 1,
         "normalized_changed": 1,
@@ -252,15 +279,15 @@ def test_inventory_deduplicates_exact_inputs_and_does_not_guess_a_snapshot(tmp_p
     write(root / "same.json", report())
     write(root / "snapshot.json", snapshot())
     manifest, counts, excluded = compile_impact.inventory([root, root])
-    assert len(manifest["cases"]) == 6 and counts["duplicate_compile_inputs"] == 6
+    assert len(manifest["cases"]) == 7 and counts["duplicate_compile_inputs"] == 7
     assert not excluded
     altered = snapshot()
     altered["metrics"] = [{"id": "different"}]
     write(root / "other-snapshot.json", altered)
     manifest, counts, excluded = compile_impact.inventory([root])
     assert not manifest["cases"]
-    assert counts["excluded_occurrences_conflicting_snapshot"] == 12
-    assert len(excluded) == 6
+    assert counts["excluded_occurrences_conflicting_snapshot"] == 14
+    assert len(excluded) == 7
     assert {row["excluded"] for row in excluded} == {"conflicting_snapshot"}
 
 
@@ -269,7 +296,7 @@ def test_inventory_counts_missing_snapshots_and_dates(tmp_path):
     value = report()
     write(root / "report.json", value)
     manifest, counts, excluded = compile_impact.inventory([root])
-    assert not manifest["cases"] and len(excluded) == 6
+    assert not manifest["cases"] and len(excluded) == 7
     assert counts["missing_snapshot_keys"] == 1
     write(root / "snapshot.json", snapshot())
     value.pop("today")
