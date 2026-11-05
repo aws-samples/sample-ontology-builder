@@ -18,13 +18,9 @@ import boto3
 
 
 def _function_env(logical: str) -> dict[str, str]:
-    resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
-    [function] = [
-        r["PhysicalResourceId"]
-        for r in resources["StackResources"]
-        if r["ResourceType"] == "AWS::Lambda::Function"
-        and r["LogicalResourceId"].startswith(logical)
-    ]
+    from stack_resources import stack_resource
+
+    function = stack_resource("AWS::Lambda::Function", logical)
     config = boto3.client("lambda").get_function_configuration(FunctionName=function)
     variables: dict[str, str] = config.get("Environment", {}).get("Variables", {})
     return variables
