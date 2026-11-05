@@ -14,6 +14,7 @@ from urllib.parse import unquote
 from pydantic import BaseModel, Field
 from rdflib import Literal
 
+from core.documents.evidence_index import membership_key
 from core.documents.model import Document
 from core.knowledge.concepts import entity_iri
 from core.knowledge.model import KnowledgeSnapshot
@@ -119,25 +120,43 @@ def evidence_requests(
     An instance is only said about where a document's analysis named an instance of its
     concept (an entity linked to the instance's IRI is of that concept, resolve.link):
     the documents' concept index (Document.concepts) picks those, the ones naming the
-    most such instances first, at most CANDIDATES. No index says which document defines
-    a word, so the words are asked of every analysed document's graph, CHUNK at a time."""
+    most such instances first, at most CANDIDATES. Words are asked in the original
+    CHUNK-sized groups. A complete version-matched membership receipt can skip an
+    entire group proven empty; missing receipts keep the original read.
+
+    Never compact or regroup surviving graphs: each query has its own LIMIT and no
+    ORDER BY. Even removing an empty graph from a nonempty query could change its
+    planner's row order, and merging groups would share a formerly separate LIMIT."""
     analysed = sorted((d for d in documents if d.analysis_version is not None), key=lambda d: d.id)
 
     def named(document: Document) -> str:
         return document_graph_name(project_id, document.id, document.analysis_version or 0)
 
+    def possible(group: list[Document], entities: list[str], words: list[str]) -> bool:
+        keys = {
+            *(membership_key("entity", value) for value in entities),
+            *(membership_key("term", value) for value in words),
+        }
+        return any(
+            document.evidence_index is None
+            or document.evidence_index.may_contain(
+                project_id, document.id, document.analysis_version, keys
+            )
+            for document in group
+        )
+
     requests: list[EvidenceRequest] = []
     if asked.entities:
         counted = [(sum(d.concepts.get(c, 0) for c in asked.concepts), d) for d in analysed]
         ranked = sorted((pair for pair in counted if pair[0] > 0), key=lambda p: -p[0])
-        candidates = [named(d) for _, d in ranked[:CANDIDATES]]
-        if candidates:
-            requests.append(EvidenceRequest(candidates, asked.entities, []))
+        candidates = [d for _, d in ranked[:CANDIDATES]]
+        if candidates and possible(candidates, asked.entities, []):
+            requests.append(EvidenceRequest([named(d) for d in candidates], asked.entities, []))
     if asked.words:
-        graphs = [named(d) for d in analysed]
         requests += [
-            EvidenceRequest(graphs[at : at + CHUNK], [], asked.words)
-            for at in range(0, len(graphs), CHUNK)
+            EvidenceRequest([named(d) for d in group], [], asked.words)
+            for at in range(0, len(analysed), CHUNK)
+            if possible(group := analysed[at : at + CHUNK], [], asked.words)
         ]
     return requests
 

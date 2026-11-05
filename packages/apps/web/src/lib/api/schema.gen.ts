@@ -6151,6 +6151,7 @@ export interface components {
             concepts: {
                 [key: string]: number;
             };
+            evidence_index?: components["schemas"]["EvidenceMembership"] | null;
             /**
              * Failed Batches
              * @default {}
@@ -7337,6 +7338,31 @@ export interface components {
              * @enum {string}
              */
             origin: "native" | "ocr" | "vision" | "rendered";
+        };
+        /** EvidenceMembership */
+        EvidenceMembership: {
+            /**
+             * Format
+             * @default document-evidence-1
+             * @constant
+             */
+            format: "document-evidence-1";
+            /**
+             * Complete
+             * @default true
+             * @constant
+             */
+            complete: true;
+            /** Project Id */
+            project_id: string;
+            /** Document Id */
+            document_id: string;
+            /** Analysis Version */
+            analysis_version: number;
+            /** Keys */
+            keys: string[];
+            /** Digest */
+            digest: string;
         };
         /** EvidenceReport */
         EvidenceReport: {
@@ -8597,6 +8623,7 @@ export interface components {
             concepts: {
                 [key: string]: number;
             };
+            evidence_index?: components["schemas"]["EvidenceMembership"] | null;
             /**
              * Failed Batches
              * @default {}

@@ -7,8 +7,9 @@ substring of one segment's text, and where it sits. See docs/DOCUMENTS-DESIGN.md
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from core.documents.evidence_index import EvidenceMembership, read_membership
 from core.knowledge.model import TextForm
 
 DocumentStatus = Literal["uploaded", "processing", "analyzed", "failed"]
@@ -117,6 +118,11 @@ class Document(BaseModel):
     summary: str = ""
     # Concept -> how many of its instances the document names.
     concepts: dict[str, int] = {}
+    # Server-owned negative membership proof for exactly analysis_version. None
+    # (including an invalid/unknown stored receipt) keeps the full graph search.
+    evidence_index: EvidenceMembership | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # Batches of the current analysis whose extraction failed (the state machine's Map
     # caught it: a worker timed out), each with why: the analysis is of the others.
     failed_batches: dict[int, str] = {}
@@ -137,6 +143,11 @@ class Document(BaseModel):
     search_index: str = ""
     source: DocumentSource | None = None
     claims_withheld: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    @field_validator("evidence_index", mode="before")
+    @classmethod
+    def optional_evidence_index(cls, value: object) -> EvidenceMembership | None:
+        return read_membership(value)
 
     def publication(self) -> DocumentPublication | None:
         if self.analysis_version is None:
