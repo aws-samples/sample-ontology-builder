@@ -99,3 +99,22 @@ test('empty and absent projection markers preserve ordinary execution monotonici
   const empty = { ...done, projection_scope: '', withheld: '' };
   expect(newestQuestion(running, empty)).toBe(empty);
 });
+
+test('an old preview cannot restore a newer running snapshot that removed it', () => {
+  const cleared = { ...running, revision: 5, calculation_preview: null };
+  const preview = {
+    ...running,
+    revision: 4,
+    calculation_preview: {
+      id: 'old-run',
+      revision: 4,
+      created_at: '',
+      expires_at: '',
+      answer: done.answer!,
+    },
+  };
+  expect(newestQuestion(preview, cleared)).toBe(cleared);
+  expect(newestQuestion(cleared, preview)).toBe(cleared);
+  const withheld = { ...preview, withheld: 'access.narrowed' };
+  expect(newestQuestion(withheld, cleared)).toBe(withheld);
+});

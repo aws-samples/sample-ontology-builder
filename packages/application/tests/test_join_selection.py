@@ -90,6 +90,82 @@ def test_runner_executes_saved_role_without_reinterpreting_or_learning_it(monkey
     assert chosen_of([before, current], current) == []
 
 
+def test_plan_revision_changes_and_retry_clears_it_in_the_same_progress_write():
+    from application.questions.question_store import planned_of, with_progress
+    from core.query.notes import note
+
+    known, _rows, before, current = questions()
+    spec = selected_spec(current, [before, current], known)
+    plan = planned_of(
+        spec,
+        [note("join.selected", reference="주", relationship="출발 공항")],
+        attempt=1,
+    )
+    running = with_progress(current, stage="queryspec", step="query", tried=[], planned=plan)
+    assert running.planned.revision == running.progress[-1].sequence == 1
+    assert running.planned.groups == ["주"]
+    assert running.planned.relationships == ["주: 출발 공항"]
+    assert (
+        with_progress(running, stage="queryspec", step="query", tried=[], planned=plan) == running
+    )
+    retry = with_progress(running, stage="queryspec", step="retry", tried=[])
+    assert retry.planned is None and retry.progress[-1].sequence == 2
+    next_plan = plan.model_copy(update={"attempt": 2})
+    again = with_progress(retry, stage="queryspec", step="query", tried=[], planned=next_plan)
+    assert again.planned.revision == 3 and again.planned.attempt == 2
+    later = with_progress(again, stage="ontop", step="", tried=["queryspec"])
+    assert later.planned is None
+
+
+def test_running_plan_is_scoped_and_cleared_before_retry_or_another_path(monkeypatch):
+    from application.questions.answer_scope import within_scope
+    from application.questions.question_store import AnsweredScope
+    from core.query.firewall import DataScope
+    from core.query.spec_running import plans
+
+    known, rows, before, current = questions()
+    scope = DataScope(tables=frozenset(table.id for table in known.tables))
+    before = before.model_copy(update={"answered_within": AnsweredScope.of(scope)})
+    store = InMemoryQuestionRepository()
+    store.put(before)
+    store.put(current)
+    runner = QuestionRunner(
+        store,
+        InMemoryKnowledgeRepository(),
+        InMemoryArtifactStore(),
+        InMemorySourceRepository(),
+        "unused",
+        model_client=lambda: None,
+        query_factory=lambda *_: None,
+    )
+    monkeypatch.setattr(runner, "snapshot", lambda *_: known)
+    monkeypatch.setattr(runner, "relations", lambda *_: lambda name: name)
+
+    def execute(_project, _text, snapshot, *_args, **options):
+        spec = options["engine"].spec
+        options["on_path"]("queryspec")
+        options["on_step"]("interpret")
+        plans(spec, [])
+        options["on_step"]("query")
+        stored = store.get("p", current.id)
+        assert stored.planned.attempt == 1
+        assert within_scope(stored, scope, lambda name: name).planned == stored.planned
+        narrower = DataScope(tables=frozenset({"d.flights"}))
+        assert within_scope(stored, narrower, lambda name: name).planned is None
+        options["on_step"]("retry")
+        assert store.get("p", current.id).planned is None
+        plans(spec, [])
+        options["on_step"]("query")
+        assert store.get("p", current.id).planned.attempt == 2
+        options["on_path"]("ontop")
+        assert store.get("p", current.id).planned is None
+        return ask(snapshot, spec, on_duck(snapshot, rows))
+
+    monkeypatch.setattr(runner, "ask", execute)
+    result = runner._answered(current, scope, None, Stop("p", current.id, lambda: False), Billed())
+    assert result["status"] == "answered"
+
+
 def test_old_role_does_not_apply_to_a_later_unrelated_question():
     known, _rows, before, current = questions()
     later = current.model_copy(

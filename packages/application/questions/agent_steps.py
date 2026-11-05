@@ -24,6 +24,8 @@ from typing import Any
 
 from application.questions.agent_models import (
     AgentTurn,
+    CalculationReady,
+    CurrentPlan,
     NarrationLine,
     Phase,
     ReadyPart,
@@ -41,6 +43,41 @@ MAX_WORD = 80
 # Each step's sentence: (with its words, without). A sentence with words is used only when
 # every slot it names is filled.
 TEMPLATES: dict[StepCode, dict[str, tuple[tuple[str, str], ...]]] = {
+    "preparing_knowledge": {
+        "ko": (("", "접근 가능한 프로젝트 지식과 정의를 준비하고 있습니다"),),
+        "en": (("", "Preparing the project knowledge and definitions you can access"),),
+        "ja": (("", "アクセス可能なプロジェクトの知識と定義を準備しています"),),
+    },
+    "searching_schema": {
+        "ko": (("", "질문에 필요한 데이터와 연결 관계를 찾고 있습니다"),),
+        "en": (("", "Finding the data and relationships needed for the question"),),
+        "ja": (("", "質問に必要なデータと関連を探しています"),),
+    },
+    "interpreting_question": {
+        "ko": (("", "찾은 지식으로 지표와 계산 조건을 확인하고 있습니다"),),
+        "en": (("", "Interpreting the measures and conditions using the project knowledge"),),
+        "ja": (("", "プロジェクトの知識から指標と計算条件を確認しています"),),
+    },
+    "checking_data_dates": {
+        "ko": (("", "계산에 필요한 데이터의 기준 날짜를 확인하고 있습니다"),),
+        "en": (("", "Checking the data dates needed for the calculation"),),
+        "ja": (("", "計算に必要なデータの基準日を確認しています"),),
+    },
+    "running_query": {
+        "ko": (("", "확인한 조건으로 데이터를 계산하고 있습니다"),),
+        "en": (("", "Calculating the data with the checked conditions"),),
+        "ja": (("", "確認した条件でデータを計算しています"),),
+    },
+    "verifying_result": {
+        "ko": (("", "계산 결과가 질문의 의미와 맞는지 검토하고 있습니다"),),
+        "en": (("", "Verifying that the calculation answers the question"),),
+        "ja": (("", "計算結果が質問の意味に合っているか確認しています"),),
+    },
+    "finding_evidence": {
+        "ko": (("", "계산 결과와 함께 보여 드릴 문서 근거를 확인하고 있습니다"),),
+        "en": (("", "Checking the document evidence to show with the calculation"),),
+        "ja": (("", "計算結果と一緒に示す文書の根拠を確認しています"),),
+    },
     "understanding": {
         "ko": (("", "질문을 이해하고 있습니다"),),
         "en": (("", "Understanding the question"),),
@@ -369,10 +406,24 @@ def step_to(
     return True
 
 
-def follow(turn: AgentTurn, phase: Phase, call_id: str = "") -> None:
+def follow(
+    turn: AgentTurn, phase: Phase, call_id: str = "", *, stage: str = "", step: str = ""
+) -> None:
     """The step the host's phase (AgentTurn.advance) is, for the person."""
     call = next((c for c in turn.calls if c.id == call_id), None) if call_id else None
     code = _code(phase, call)
+    if call is not None and phase in {"query", "review"}:
+        observed: dict[str, StepCode] = {
+            "prepare": "preparing_knowledge",
+            "search": "searching_schema",
+            "interpret": "interpreting_question",
+            "retry": "interpreting_question",
+            "data_clock": "checking_data_dates",
+            "query": "running_query",
+            "review": "verifying_result",
+            "evidence": "finding_evidence",
+        }
+        code = observed.get(step, code)
     current = turn.steps[-1] if turn.steps else None
     if (
         current is not None
@@ -443,6 +494,11 @@ def close(turn: AgentTurn, now: datetime | None = None) -> None:
     when no part was ready before it (a completed turn's words or its ask-back)."""
     if not _kept(turn):
         return
+    turn.current_plans = []
+    for preview in turn.calculation_previews:
+        if preview.ready_at not in turn.response_preview_at:
+            turn.response_preview_at.append(preview.ready_at)
+    turn.calculation_previews = []
     now = now or datetime.now(UTC)
     if turn.steps and turn.steps[-1].finished_at is None:
         turn.steps[-1].finished_at = now
@@ -500,6 +556,51 @@ def note_ready(
     if added and turn.first_result_at is None:
         turn.first_result_at = now
     return added
+
+
+def observe_calculation(
+    turn: AgentTurn, call_id: str, result: dict[str, Any], now: datetime | None = None
+) -> bool:
+    """Replace preview certificates from current reads without completing the call."""
+    if not _kept(turn):
+        return False
+    now = now or datetime.now(UTC)
+    before = list(turn.calculation_previews)
+    part_id = result.get("question_id")
+    if not isinstance(part_id, str):
+        return False
+    turn.calculation_previews = [
+        item
+        for item in before
+        if item.part_id != part_id and not (result.get("withheld") and item.call_id == call_id)
+    ]
+    certificate = result.get("calculation_ready")
+    if (
+        result.get("status") == "running"
+        and not result.get("withheld")
+        and not result.get("cancel_requested")
+        and isinstance(certificate, dict)
+        and isinstance(certificate.get("id"), str)
+        and certificate["id"]
+    ):
+        try:
+            ready = datetime.fromisoformat(certificate["ready_at"])
+            expires = datetime.fromisoformat(certificate["expires_at"])
+            if ready.tzinfo is not None and expires > now:
+                turn.calculation_previews.append(
+                    CalculationReady(
+                        part_id=part_id,
+                        call_id=call_id,
+                        preview_id=certificate["id"],
+                        ready_at=ready,
+                    )
+                )
+                if ready not in turn.response_preview_at:
+                    turn.response_preview_at.append(ready)
+        except KeyError, TypeError, ValueError:
+            pass
+    turn.calculation_previews.sort(key=lambda item: item.part_id)
+    return before != turn.calculation_previews
 
 
 def split_done(turn: AgentTurn, call_id: str, parts: list[dict[str, Any]]) -> bool:
@@ -773,26 +874,80 @@ def _planned_words(turn: AgentTurn, planned: dict[str, Any]) -> list[dict[str, A
 
 
 def narrate_plan(turn: AgentTurn, question: dict[str, Any], now: datetime | None = None) -> bool:
-    """A data question (or a split's part) as get_question serves it while it runs: what
-    its calculation is about to compute is said once, before its rows come, never for one
-    withheld. Whether a line was added."""
+    """Replace one question's current plan from its latest authorized durable read.
+
+    A retry, path change, cancellation or completed question removes its old plan.
+    Plans never enter append-only narration: a calculation can still be rejected by
+    review after its SQL runs. The public turn view is the authoritative replacement.
+    """
     if not _kept(turn) or not isinstance(question, dict):
         return False
     planned, part_id = question.get("planned"), question.get("question_id")
+    if not isinstance(part_id, str):
+        return False
+    before = list(turn.current_plans)
+    turn.current_plans = [plan for plan in before if plan.question_id != part_id]
+    # Remove plans kept by an older reader, including on a fallback or terminal read.
+    old_narration = len(turn.narration)
+    turn.narration = [
+        line
+        for line in turn.narration
+        if not (line.source == "host" and line.call_id == part_id and line.kind in PLAN_KINDS)
+    ]
     if (
         not isinstance(planned, dict)
-        or not isinstance(part_id, str)
         or question.get("status") != "running"
         or question.get("withheld")
+        or question.get("cancel_requested")
+        or question.get("stage") not in (None, "", "queryspec")
+        or question.get("step") not in (None, "", "query", "review", "evidence")
     ):
-        return False
-    if any(line.call_id == part_id for line in turn.narration if line.source == "host"):
-        return False
-    now = now or datetime.now(UTC)
-    found = _planned_words(turn, planned)
-    for fact in found:
-        _say(turn, {"source": "host", "call_id": part_id, **fact}, now)
-    return bool(found)
+        return before != turn.current_plans or old_narration != len(turn.narration)
+    read = names_read(turn.messages)
+    known = labels(turn)["metric"]
+
+    def safe(value: object) -> str:
+        word = _word(value)
+        return word if word and not leaks(word, read) else ""
+
+    def words_of(name: str) -> list[str]:
+        values = planned.get(name)
+        if not isinstance(values, list):
+            return []
+        return list(dict.fromkeys(word for value in values[:12] if (word := safe(value))))
+
+    measures = []
+    for measure in (planned.get("measures") or [])[:12]:
+        if not isinstance(measure, dict):
+            continue
+        label = known.get(str(measure.get("metric", ""))) or safe(measure.get("label"))
+        if label and label not in measures:
+            measures.append(label)
+    period = ""
+    for fact in _planned_words(turn, {**planned, "measures": [], "default_filters": []}):
+        if fact["kind"] == "plan_period":
+            period = narration_text(
+                NarrationLine(sequence=0, source="host", at=now or datetime.now(UTC), **fact),
+                turn.response_language,
+            )
+    revision = planned.get("revision", 0)
+    attempt = planned.get("attempt", 0)
+    current = CurrentPlan(
+        question_id=part_id,
+        revision=revision if isinstance(revision, int) and revision >= 0 else 0,
+        attempt=attempt if isinstance(attempt, int) and attempt >= 0 else 0,
+        stage=str(question.get("stage") or "queryspec"),
+        step=str(question.get("step") or "query"),
+        measures=measures,
+        groups=words_of("groups"),
+        filters=words_of("default_filters"),
+        relationships=words_of("relationships"),
+        period=period,
+    )
+    if any((current.measures, current.groups, current.filters, current.relationships, period)):
+        turn.current_plans.append(current)
+    turn.current_plans.sort(key=lambda plan: plan.question_id)
+    return before != turn.current_plans or old_narration != len(turn.narration)
 
 
 def narrate_data(
@@ -818,6 +973,10 @@ def narrate_data(
     added = False
     for part in parts:
         part_id = part.get("question_id")
+        if isinstance(part_id, str):
+            turn.current_plans = [
+                plan for plan in turn.current_plans if plan.question_id != part_id
+            ]
         if (
             not isinstance(part_id, str)
             or part_id in said

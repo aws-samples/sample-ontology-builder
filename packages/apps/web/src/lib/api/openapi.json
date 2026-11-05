@@ -4753,6 +4753,60 @@
     }
    }
   },
+  "/projects/{project_id}/chat/turns/{turn_id}/display-timing": {
+   "post": {
+    "tags": [
+     "agent-turns"
+    ],
+    "summary": "Display Timing",
+    "operationId": "display_timing_projects__project_id__chat_turns__turn_id__display_timing_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "turn_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Turn Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DisplayTiming"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/changes": {
    "get": {
     "tags": [
@@ -13712,6 +13766,83 @@
     "title": "Box",
     "description": "A region of a page, as fractions of its width and height."
    },
+   "CalculationPreview": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Expires At"
+     },
+     "observed_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Observed At"
+     },
+     "answer": {
+      "$ref": "#/components/schemas/Answer"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "revision",
+     "created_at",
+     "expires_at",
+     "answer"
+    ],
+    "title": "CalculationPreview",
+    "description": "A checked calculation while its worker still gathers auxiliary evidence."
+   },
+   "CalculationReady": {
+    "properties": {
+     "part_id": {
+      "type": "string",
+      "title": "Part Id"
+     },
+     "call_id": {
+      "type": "string",
+      "title": "Call Id"
+     },
+     "preview_id": {
+      "type": "string",
+      "title": "Preview Id"
+     },
+     "ready_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Ready At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "part_id",
+     "call_id",
+     "preview_id",
+     "ready_at"
+    ],
+    "title": "CalculationReady",
+    "description": "A checked calculation still owned by its running evidence-gathering worker."
+   },
    "CallView": {
     "properties": {
      "id": {
@@ -17345,6 +17476,77 @@
     ],
     "title": "CsvTableSpec"
    },
+   "CurrentPlan": {
+    "properties": {
+     "question_id": {
+      "type": "string",
+      "title": "Question Id"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "default": 0
+     },
+     "attempt": {
+      "type": "integer",
+      "title": "Attempt",
+      "default": 0
+     },
+     "stage": {
+      "type": "string",
+      "title": "Stage",
+      "default": ""
+     },
+     "step": {
+      "type": "string",
+      "title": "Step",
+      "default": ""
+     },
+     "measures": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Measures",
+      "default": []
+     },
+     "groups": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Groups",
+      "default": []
+     },
+     "filters": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Filters",
+      "default": []
+     },
+     "relationships": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Relationships",
+      "default": []
+     },
+     "period": {
+      "type": "string",
+      "title": "Period",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "question_id"
+    ],
+    "title": "CurrentPlan",
+    "description": "A running calculation's latest public plan, replaced rather than narrated."
+   },
    "DatabaseList": {
     "properties": {
      "databases": {
@@ -18336,6 +18538,72 @@
     },
     "type": "object",
     "title": "DiscardInput"
+   },
+   "DisplayTiming": {
+    "properties": {
+     "origin": {
+      "type": "string",
+      "enum": [
+       "submit",
+       "resume"
+      ],
+      "title": "Origin"
+     },
+     "first_feedback_ms": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 3600000.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Feedback Ms"
+     },
+     "first_result_ms": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 3600000.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Result Ms"
+     },
+     "max_silence_ms": {
+      "type": "integer",
+      "maximum": 3600000.0,
+      "minimum": 0.0,
+      "title": "Max Silence Ms"
+     },
+     "total_ms": {
+      "type": "integer",
+      "maximum": 3600000.0,
+      "minimum": 0.0,
+      "title": "Total Ms"
+     },
+     "backgrounded": {
+      "type": "boolean",
+      "title": "Backgrounded"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "origin",
+     "first_feedback_ms",
+     "first_result_ms",
+     "max_silence_ms",
+     "total_ms",
+     "backgrounded"
+    ],
+    "title": "DisplayTiming",
+    "description": "One completed observation; names, text, IDs and arbitrary metrics are rejected."
    },
    "Document": {
     "properties": {
@@ -25647,6 +25915,58 @@
     "title": "PartitionPin",
     "description": "The partition the sample was read from, plus the table's partition range.\n\nOnly temporal keys are pinned (to their newest value). Other keys (a code group,\na service) split the table into parts that are all needed, so they are read whole."
    },
+   "PendingCalculation": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Expires At"
+     },
+     "observed_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Observed At"
+     },
+     "answer": {
+      "$ref": "#/components/schemas/Answer"
+     },
+     "run_token": {
+      "type": "string",
+      "title": "Run Token"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "revision",
+     "created_at",
+     "expires_at",
+     "answer",
+     "run_token"
+    ],
+    "title": "PendingCalculation",
+    "description": "Private storage proof. Public reads construct CalculationPreview only."
+   },
    "Period": {
     "properties": {
      "start": {
@@ -25794,6 +26114,32 @@
       },
       "type": "array",
       "title": "Default Filters",
+      "default": []
+     },
+     "attempt": {
+      "type": "integer",
+      "title": "Attempt",
+      "default": 0
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "default": 0
+     },
+     "groups": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Groups",
+      "default": []
+     },
+     "relationships": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Relationships",
       "default": []
      }
     },
@@ -32744,6 +33090,22 @@
       "title": "Narration",
       "default": []
      },
+     "current_plans": {
+      "items": {
+       "$ref": "#/components/schemas/CurrentPlan"
+      },
+      "type": "array",
+      "title": "Current Plans",
+      "default": []
+     },
+     "calculation_previews": {
+      "items": {
+       "$ref": "#/components/schemas/CalculationReady"
+      },
+      "type": "array",
+      "title": "Calculation Previews",
+      "default": []
+     },
      "document_evidence": {
       "items": {
        "$ref": "#/components/schemas/DocumentPassage"
@@ -34169,6 +34531,16 @@
        }
       ]
      },
+     "calculation_preview": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CalculationPreview"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "error": {
       "type": "string",
       "title": "Error",
@@ -34314,6 +34686,12 @@
       "type": "string",
       "title": "Projection Scope",
       "default": ""
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "description": "The repository revision fences an old preview against a newer clear.",
+      "readOnly": true
      }
     },
     "type": "object",
@@ -34323,7 +34701,8 @@
      "question",
      "asked_by",
      "asked_at",
-     "status"
+     "status",
+     "revision"
     ],
     "title": "Question"
    },

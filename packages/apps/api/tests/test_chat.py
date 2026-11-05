@@ -54,6 +54,11 @@ def test_default_chat_uses_mcp_and_returns_the_same_full_question_once(
     question = sent.json()
     direct = client.get(root + f"/questions/{question['id']}", headers=as_user("alice")).json()
     assert question == direct
+    assert question["revision"] > 0
+    assert (
+        client.get(root + f"/chat/questions/{question['id']}", headers=as_user("alice")).json()
+        == direct
+    )
     assert {"spec", "read", "column_types", "scanned_bytes"} <= question["answer"].keys()
     assert source_queries.sql == [question["answer"]["sql"]]
     assert [name for name, _ in calls].count("ask") == 1
@@ -73,8 +78,10 @@ def test_default_chat_uses_mcp_and_returns_the_same_full_question_once(
         root + f"/questions/{question['id']}/progress", headers=as_user("alice")
     ).json()
     assert [(e["stage"], e["step"]) for e in progress["events"]] == [
+        ("", "prepare"),
         ("queryspec", ""),
         ("queryspec", "interpret"),
+        ("queryspec", "data_clock"),
         ("queryspec", "query"),
     ]
 
@@ -149,6 +156,58 @@ def test_auth_ownership_and_service_refusals_keep_their_http_status(app, client,
     assert not json.loads(client.get(root + "/conversations", headers=as_user("bob")).text)[
         "conversations"
     ]
+
+
+def test_chat_reply_preserves_the_canonical_question_revision(
+    client, as_user, project, model, scoped
+):
+    from packages.apps.api.tests.test_questions import CLARIFY
+
+    root = f"/projects/{project}"
+    answer = model.spec
+    model.spec = scoped(project, CLARIFY)
+    asked = client.post(
+        root + "/chat/questions",
+        json={"question": "하늘별 결제 건수"},
+        headers=as_user("alice"),
+    ).json()
+    assert asked["status"] == "needs_clarification"
+    model.spec = answer
+    reply = client.post(
+        root + f"/chat/questions/{asked['id']}/reply",
+        json={"option": 0},
+        headers=as_user("alice"),
+    )
+    assert reply.status_code == 202
+    answered = reply.json()
+    assert answered["status"] == "answered" and answered["revision"] > 0
+    assert (
+        answered
+        == client.get(root + f"/questions/{answered['id']}", headers=as_user("alice")).json()
+    )
+
+
+def test_chat_cancellation_preserves_the_canonical_question_revision(app, client, as_user, project):
+    class Queued:
+        def start(self, question):
+            pass
+
+    app.state.question_starter = Queued()
+    app.state.stop_questions = True
+    root = f"/projects/{project}"
+    asked = client.post(
+        root + "/chat/questions", json={"question": "결제 건수"}, headers=as_user("alice")
+    ).json()
+    assert asked["status"] == "running"
+    cancelled = client.post(
+        root + f"/chat/questions/{asked['id']}/cancel", headers=as_user("alice")
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json()["revision"] > asked["revision"]
+    assert (
+        cancelled.json()
+        == client.get(root + f"/questions/{asked['id']}", headers=as_user("alice")).json()
+    )
 
 
 def test_user_admission_is_shared_between_rest_and_mcp_and_starts_only_two_jobs(

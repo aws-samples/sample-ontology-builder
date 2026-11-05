@@ -1,6 +1,7 @@
 import { locale } from '../i18n';
 import type { Note } from './notes';
 import { request } from './api';
+import { observeCalculationPreview } from './calculation-preview-clock';
 
 export type Dimension = { table: string; column: string; label: string; time_grain: string | null };
 /** A figure made of the other measures (by their order): a difference, a share, a ratio … */
@@ -172,7 +173,11 @@ export type Fallthrough = {
 };
 
 export type Question = {
+  /** Present on server projections; optimistic local entries may not have it yet. */
+  project_id?: string;
   id: string;
+  /** Current repository revision, including explicit preview removal. */
+  revision?: number;
   conversation_id: string;
   question: string;
   asked_at: string;
@@ -203,6 +208,15 @@ export type Question = {
   /** While it runs: the paths tried before the one now trying, that did not answer. */
   tried?: Engine[];
   answer: Answer | null;
+  /** Checked calculation while the worker still gathers supplementary evidence. */
+  calculation_preview?: {
+    id: string;
+    revision: number;
+    created_at: string;
+    expires_at: string;
+    observed_at?: string;
+    answer: Answer;
+  } | null;
   error: string;
   term_answer: {
     question_id: string;
@@ -246,7 +260,8 @@ export function withheldReason(code: string): 'narrowed' | 'other' {
 }
 
 /** A path's step: reading the question (again, after a failed reading), querying, reviewing. */
-export type Step = 'interpret' | 'retry' | 'query' | 'review';
+export type Step =
+  'prepare' | 'search' | 'interpret' | 'retry' | 'data_clock' | 'query' | 'review' | 'evidence';
 
 export type OntopRun = {
   status: 'running' | 'answered' | 'not_answerable' | 'failed';
@@ -328,6 +343,7 @@ export const isRunning = (question: Question) =>
  * wherever it is read: the stream, a poll, the conversation.
  */
 export function asShown(question: Question): Question {
+  observeCalculationPreview(question);
   return question.status === 'running' && question.cancel_requested
     ? { ...question, status: 'cancelled', stage: '', step: '', tried: [] }
     : question;

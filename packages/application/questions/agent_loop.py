@@ -51,6 +51,7 @@ from application.questions.answer_grounding import AnswerSection, references, re
 from application.questions.emf import say
 from application.questions.outside_parts import found_values, settled_against
 from application.questions.question_store import AnsweredScope
+from application.questions.response_metrics import server_finished
 from application.refusals import Refused
 from core.bedrock import MAX_OUTPUT_TOKENS
 from core.bedrock import model as model_name
@@ -1446,12 +1447,16 @@ class AgentLoop:
                 # children stopped only after (as AgentService.end): a runner taken over
                 # leaves both to the one that took the turn.
                 turn.cleanup_pending = turn.status in {"failed", "cancelled"}
+                metrics_due = not turn.response_timing_reported
+                turn.response_timing_reported = True
                 try:
                     await self.checkpoint(turn)
                     written = True
                 except TurnChanged:
                     written = False
                 if written:
+                    if metrics_due:
+                        server_finished(turn)
                     await asyncio.to_thread(self.service.settle, turn)
 
     def _room(self, turn: AgentTurn, results: list[dict[str, Any]]) -> int:

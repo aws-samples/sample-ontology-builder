@@ -17,6 +17,12 @@ export function newestQuestion(incoming: Question, previous?: Question): Questio
     previous.status === 'cancelled'
   )
     return incoming;
+  if (
+    incoming.revision !== undefined &&
+    previous.revision !== undefined &&
+    incoming.revision < previous.revision
+  )
+    return previous;
   if (incoming.status === 'running' && previous.status !== 'running') return previous;
   if (
     previous.status === 'clarified' &&

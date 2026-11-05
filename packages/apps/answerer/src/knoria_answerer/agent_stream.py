@@ -17,6 +17,7 @@ from application.questions.agent_loop import AgentModel
 from application.questions.agent_models import (
     ENDED,
     AgentTurn,
+    CalculationReady,
     ReadyPart,
     TurnView,
     passages_shown,
@@ -24,6 +25,7 @@ from application.questions.agent_models import (
 )
 from application.questions.agent_service import AgentService
 from application.questions.agent_steps import (
+    PLAN_KINDS,
     narration_event,
     progress_event,
     progress_key,
@@ -90,6 +92,8 @@ def same_draft(before: TurnView, after: TurnView) -> bool:
         and before.question_ids == after.question_ids
         and before.progress == after.progress
         and before.narration == after.narration
+        and before.current_plans == after.current_plans
+        and before.calculation_previews == after.calculation_previews
         and before.published_sections == after.published_sections
         and before.document_evidence == after.document_evidence
         and not (before.withheld or after.withheld)
@@ -388,6 +392,43 @@ def ready_event(
     }
 
 
+def calculation_ready_event(
+    api: FastAPI, principal: Principal, turn: AgentTurn, part: CalculationReady
+) -> dict[str, Any] | None:
+    """Revalidate the live calculation certificate and scope for every delivery."""
+    try:
+        question = get_question(
+            turn.project_id,
+            part.part_id,
+            principal,
+            api.state.projects,
+            api.state.questions,
+            api.state.question_runner,
+        )
+    except HTTPException:
+        return None
+    preview = question.calculation_preview
+    if (
+        question.withheld
+        or question.status != "running"
+        or question.cancel_requested
+        or question.agent_turn_id != turn.id
+        or preview is None
+        or preview.id != part.preview_id
+    ):
+        return None
+    return {
+        "type": "calculation_ready",
+        "turn_id": turn.id,
+        "part_id": part.part_id,
+        "call_id": part.call_id,
+        "preview_id": preview.id,
+        "ready_at": preview.created_at.isoformat(),
+        "elapsed_ms": max(0, int((preview.created_at - turn.created_at).total_seconds() * 1000)),
+        "question": question.model_dump(mode="json"),
+    }
+
+
 async def _work(services: AgentServices, turn: AgentTurn) -> None:
     ended = services.base.busy()
     try:
@@ -484,6 +525,7 @@ async def stream(
         sent_sequence = 0
         narrated = 0
         offered: set[str] = set()
+        previewed: set[str] = set()
         while True:
             frame: SourceFrame | None = None
             if turn.status in ENDED or turn.source_scope is not None or turn.published_sections:
@@ -531,6 +573,15 @@ async def stream(
                 current = current.model_copy(
                     update={"document_evidence": passages_shown(turn, readable_documents)}
                 )
+            # Queued frames may replay old progress transitions. A calculation plan
+            # is only the latest observed plan, never a historical narration line.
+            # Use the same freshly authorized turn that fences this frame.
+            current = current.model_copy(
+                update={
+                    "current_plans": ([] if withheld else view(turn).current_plans),
+                    "calculation_previews": ([] if withheld else view(turn).calculation_previews),
+                }
+            )
             if seen != (current.revision, withheld) and (
                 seen is None or current.revision >= seen[0] or withheld
             ):
@@ -542,7 +593,7 @@ async def stream(
             if not withheld:
                 # Narration accumulates: each line once, in order, above the current step.
                 for line in turn.narration:
-                    if line.sequence > narrated:
+                    if line.sequence > narrated and line.kind not in PLAN_KINDS:
                         yield narration_event(turn, line)
                         narrated = line.sequence
                 # The documents its steps name, as this reader may see them now.
@@ -560,6 +611,18 @@ async def stream(
                 ):
                     yield step
                     progressed, sent_sequence = key, step["sequence"]
+                for preview in turn.calculation_previews:
+                    if preview.preview_id in previewed:
+                        continue
+                    latest = await asyncio.to_thread(services.agent.get, project, turn_id, user)
+                    if latest.cancel_requested or latest.status in {"failed", "cancelled"}:
+                        break
+                    event = await asyncio.to_thread(
+                        calculation_ready_event, api, principal, turn, preview
+                    )
+                    if event is not None:
+                        previewed.add(preview.preview_id)
+                        yield event
                 for part in turn.ready:
                     if part.part_id in offered:
                         continue

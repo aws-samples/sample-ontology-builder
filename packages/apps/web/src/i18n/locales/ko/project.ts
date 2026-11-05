@@ -431,6 +431,7 @@ export default {
     finished: '처리 종료 {{count}}개',
     pendingAfterWork: '처리 후 선택 {{count}}개',
     resultsTogether: '모든 항목의 처리가 끝나면 결과를 함께 표시합니다.',
+    resultsArriving: '확인된 계산 결과부터 표시하고 있습니다. 나머지 항목은 계속 처리합니다.',
     label: '이 요청의 진행 상황',
     working: '선택한 항목을 확인하고 있습니다',
     waiting: '선택을 기다리고 있습니다',

@@ -156,6 +156,20 @@ def answer_view(
         # What its calculation is about to compute, for the host to say while it runs.
         if isinstance(question.get("planned"), dict):
             found["planned"] = question["planned"]
+        preview = question.get("calculation_preview")
+        if isinstance(preview, dict) and not question.get("cancel_requested"):
+            # The public Question scope filter alone supplies this certificate.
+            # It does not turn a running worker into a completed tool result.
+            found["calculation_ready"] = {
+                "id": preview["id"],
+                "revision": preview["revision"],
+                "ready_at": preview["created_at"],
+                "expires_at": preview["expires_at"],
+            }
+            found["next_action"] = (
+                "The checked calculation can be previewed, but the question is still running. "
+                "Continue get_question until it ends; evidence and final spend are not complete."
+            )
     for key in ("stage", "step", "finished_at", "knowledge_added", "cancel_requested"):
         if question.get(key) is not None:
             found[key] = question[key]
