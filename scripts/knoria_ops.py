@@ -139,15 +139,9 @@ GROUPS = (
 
 
 def deployed_function(prefix: str) -> str:
-    resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
-    function: str
-    [function] = [
-        r["PhysicalResourceId"]
-        for r in resources["StackResources"]
-        if r["ResourceType"] == "AWS::Lambda::Function"
-        and r["LogicalResourceId"].startswith(prefix)
-    ]
-    return function
+    from stack_resources import stack_resource
+
+    return stack_resource("AWS::Lambda::Function", prefix)
 
 
 def invoke(function: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -255,14 +249,9 @@ def scan_all(table: Any, **scan: Any) -> list[dict[str, Any]]:
 
 
 def deployed_log_group(prefix: str) -> str:
-    resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
-    group: str
-    [group] = [
-        r["PhysicalResourceId"]
-        for r in resources["StackResources"]
-        if r["ResourceType"] == "AWS::Logs::LogGroup" and r["LogicalResourceId"].startswith(prefix)
-    ]
-    return group
+    from stack_resources import stack_resource
+
+    return stack_resource("AWS::Logs::LogGroup", prefix)
 
 
 def build_parser() -> argparse.ArgumentParser:
