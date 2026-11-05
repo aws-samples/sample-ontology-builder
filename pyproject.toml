@@ -49,6 +49,7 @@ strict = true
 files = [
     "packages/core/query/plan",
     "packages/core/query/join_choice.py",
+    "packages/core/query/linking.py",
     "packages/core/analysis/link.py",
     "packages/core/analysis/link_axes.py",
     "packages/core/analysis/link_columns.py",

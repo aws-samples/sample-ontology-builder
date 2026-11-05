@@ -19,7 +19,7 @@ import logging
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Literal
@@ -34,6 +34,7 @@ from core.knowledge.model import (
 )
 from core.query.context import ContextTooLarge, converse_within, estimated_tokens
 from core.query.table_pick_cache import TablePickCache, digest, request_key
+from core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +110,11 @@ def _texts_of(
 
 def documents(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
     """Each table's tokens, by table id."""
+    return {key: tokens(text) for key, text in _document_texts(snapshot)}
+
+
+def _document_texts(snapshot: KnowledgeSnapshot) -> tuple[tuple[str, str], ...]:
+    """Exact visible text, before expensive tokenization or statistics."""
     codes = {d.id: d for d in snapshot.code_domains}
     metrics: dict[str, list[MetricKnowledge]] = defaultdict(list)
     terms: dict[str, list[TermKnowledge]] = defaultdict(list)
@@ -117,28 +123,31 @@ def documents(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
     for term in snapshot.terms:
         for table_id in {ref.table for ref in term.refers if ref.table}:
             terms[table_id].append(term)
-    return {
-        t.id: tokens(" ".join(_texts_of(snapshot, t, codes, metrics[t.id], terms[t.id])))
+    return tuple(
+        (
+            t.id,
+            " ".join(_texts_of(snapshot, t, codes, metrics[t.id], terms[t.id])),
+        )
         for t in snapshot.tables
-    }
+    )
 
 
 @lru_cache(maxsize=8)
-def _index(project: str, version: int, docs: tuple[tuple[str, tuple[str, ...]], ...]) -> Bm25:
+def _index(project: str, version: int, docs: tuple[tuple[str, str], ...]) -> Bm25:
     # The exact visible content is part of the key: two users on one version may see
     # different tables/columns. Never reuse an unrestricted index for a restricted view.
-    return Bm25({key: list(words) for key, words in docs})
+    return Bm25({key: tokens(text) for key, text in docs})
 
 
 def index_for(snapshot: KnowledgeSnapshot) -> Bm25:
-    docs = tuple((key, tuple(words)) for key, words in documents(snapshot).items())
+    docs = _document_texts(snapshot)
     return _index(snapshot.project_id, snapshot.version, docs)
 
 
 class Bm25:
     """The tables ranked for a question by BM25 over their documents."""
 
-    def __init__(self, docs: dict[str, list[str]]) -> None:
+    def __init__(self, docs: Mapping[str, Sequence[str]]) -> None:
         self.ids = list(docs)
         self.counts = {i: Counter(d) for i, d in docs.items()}
         self.lengths = {i: len(d) for i, d in docs.items()}
@@ -148,19 +157,33 @@ class Bm25:
             having.update(counted.keys())
         n = len(docs)
         self.idf = {t: math.log(1 + (n - k + 0.5) / (k + 0.5)) for t, k in having.items()}
+        # Build only the postings actually queried. Eagerly indexing every term
+        # slows a first/cold question, especially when catalogs contain many codes.
+        self.postings: dict[str, tuple[tuple[str, int], ...]] = {}
 
     def rank(self, question: str) -> list[tuple[str, float]]:
         asked = set(tokens(question))
-        scored = []
-        for i in self.ids:
-            counted, length = self.counts[i], self.lengths[i]
-            score = 0.0
-            for t in asked:
-                f = counted.get(t, 0)
-                if f:
-                    norm = f + _K1 * (1 - _B + _B * length / (self.average or 1))
-                    score += self.idf[t] * f * (_K1 + 1) / norm
-            scored.append((i, score))
+        scores: dict[str, float] = {}
+        # Accumulate only matching postings. The final stable sort preserves the
+        # snapshot's tie order. Floating totals can differ at roundoff precision
+        # between interpreters whose query-term sets have different hash order.
+        for t in asked:
+            if t not in self.idf:
+                continue
+            posting = self.postings.get(t)
+            if posting is None:
+                posting = tuple(
+                    (id_, frequency)
+                    for id_, counts in self.counts.items()
+                    if (frequency := counts.get(t, 0))
+                )
+                # Concurrent readers may compute the same immutable posting.
+                # Entries are bounded by this index's already known vocabulary.
+                self.postings[t] = posting
+            for i, f in posting:
+                norm = f + _K1 * (1 - _B + _B * self.lengths[i] / (self.average or 1))
+                scores[i] = scores.get(i, 0.0) + self.idf[t] * f * (_K1 + 1) / norm
+        scored = [(i, scores.get(i, 0.0)) for i in self.ids]
         # Ties in the order the knowledge lists the tables: the same for the same question.
         return sorted(scored, key=lambda s: -s[1])
 
@@ -411,9 +434,7 @@ def needed(snapshot: KnowledgeSnapshot) -> bool:
     from core.query import intent, trim
 
     whole = "CATALOG " + json.dumps(intent.catalog(snapshot), ensure_ascii=False)
-    around = (
-        intent.SYSTEM + intent.BLOCK["text"] + json.dumps(intent.tool_spec(), ensure_ascii=False)
-    )
+    around = intent.SYSTEM + BLOCK["text"] + json.dumps(intent.tool_spec(), ensure_ascii=False)
     tokens = estimated_tokens(around + whole)
     # Once a question: how near the knowledge is to where linking turns on. Past
     # NEAR_TOKENS a project is measured on its own knowledge before it crosses.
