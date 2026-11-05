@@ -43,3 +43,19 @@ def test_the_cost_is_said_by_path_and_model_then_by_model(monkeypatch, capsys):
     assert [line.split()[0] for line in by_model] == [OPUS, SONNET, UNPRICED]
     assert "4 uses  $0.80" in by_model[1] and "2 uses  - (+2 unpriced)" in by_model[2]
     assert out[-1] == "7 uses, $2.05 and 2 unpriced in the last 2 days"
+
+
+def test_unknown_usage_remains_visible_in_the_cost_report(monkeypatch, capsys):
+    monkeypatch.setattr(knoria_ops.boto3, "client", lambda service: service)
+    monkeypatch.setattr(
+        cost_metrics,
+        "spend",
+        lambda days, cloudwatch: [
+            Spent("2026-11-05", "agent_chat", SONNET, 2, 0.1, 0, 0, unknown=1)
+        ],
+    )
+    monkeypatch.setattr(sys, "argv", ["knoria_ops", "cost", "--days", "2"])
+    knoria_ops.main()
+    out = capsys.readouterr().out
+    assert "$0.10 (+1 usage unknown)" in out
+    assert "2 uses, $0.10 and 1 usage unknown in the last 2 days" in out

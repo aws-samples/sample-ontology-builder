@@ -1,5 +1,6 @@
 """Safe model-port failures, independent of any provider SDK or private request text."""
 
+from dataclasses import dataclass
 from typing import Literal
 
 from core.response_language import ResponseLanguage
@@ -29,11 +30,21 @@ _MESSAGES: dict[str, dict[FailureReason, str]] = {
 }
 
 
+@dataclass(frozen=True)
+class ModelUsage:
+    """Usage actually received before a provider failure, never an estimate."""
+
+    input_tokens: int
+    output_tokens: int
+    usd: float | None
+
+
 class ModelUnavailable(RuntimeError):
-    """A recognized transient provider failure whose usage was not received."""
+    """A recognized transient provider failure, with usage only when received."""
 
     def __init__(self, reason: FailureReason) -> None:
         self.reason = reason
+        self.usage: ModelUsage | None = None
         super().__init__(f"agent.model_{reason}")
 
     def message(self, language: ResponseLanguage | None) -> str:

@@ -42,6 +42,16 @@ def spent(tokens: dict[str, int], model_id: str, engine: str) -> None:
     )
 
 
+def unmeasured(model_id: str, engine: str) -> None:
+    """A request ended without usage: count it without claiming zero tokens or dollars."""
+    say(
+        {"Uses": 1, "UnknownUsageUses": 1},
+        {},
+        DIMENSIONS,
+        {"Engine": engine or "none", "Model": model_id or "unknown"},
+    )
+
+
 @dataclass(frozen=True)
 class Spent:
     """A day's uses of one model by one path (none: nothing answered), and their cost;
@@ -54,6 +64,7 @@ class Spent:
     usd: float | None
     unpriced: int
     written: int
+    unknown: int = 0
 
 
 def spend(days: int, cloudwatch: Any) -> list[Spent]:
@@ -78,6 +89,7 @@ def spend(days: int, cloudwatch: Any) -> list[Spent]:
             ("uses", "Uses"),
             ("unpriced", "UnpricedUses"),
             ("written", "WrittenTokens"),
+            ("unknown", "UnknownUsageUses"),
         ):
             metric = {
                 "Namespace": namespace,
@@ -117,6 +129,7 @@ def spend(days: int, cloudwatch: Any) -> list[Spent]:
             v.get("usd"),
             int(v.get("unpriced", 0)),
             int(v.get("written", 0)),
+            int(v.get("unknown", 0)),
         )
         for (day, engine, model), v in sorted(found.items())
         if v.get("uses")

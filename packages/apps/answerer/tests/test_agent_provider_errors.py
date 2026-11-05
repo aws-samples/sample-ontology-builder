@@ -2,7 +2,7 @@
 
 import pytest
 
-from application.questions.agent_errors import ModelUnavailable
+from application.questions.agent_errors import ModelUnavailable, ModelUsage
 from application.questions.agent_models import AgentLimits
 from packages.apps.answerer.tests.test_agent import Model, create, run
 
@@ -79,6 +79,23 @@ def test_unrelated_programming_error_keeps_the_generic_failure_message(
     events = run(app, model, connected, receipt["turn"]["id"])
     assert events[-2]["question"]["error"] == "에이전트 실행을 완료하지 못했습니다."
     assert model.calls == 1
+
+
+def test_usage_received_before_a_stream_error_is_retained_in_the_failed_turn(
+    app, client, as_user, connected, enabled
+):
+    class MeteredFailure(Timeout):
+        async def stream(self, *args):
+            self.calls += 1
+            error = ModelUnavailable("unavailable")
+            error.usage = ModelUsage(input_tokens=11, output_tokens=7, usd=0.25)
+            raise error
+
+    receipt = create(client, as_user, connected)
+    run(app, MeteredFailure(), connected, receipt["turn"]["id"])
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert turn.status == "failed"
+    assert (turn.input_tokens, turn.output_tokens, turn.model_usd) == (11, 7, 0.25)
 
 
 def test_a_provider_failure_after_cancel_keeps_cancellation_authoritative(

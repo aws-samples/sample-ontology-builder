@@ -23,12 +23,14 @@ KEY = "AWS_BEARER_TOKEN_BEDROCK"
 
 # A question's model calls: a person waits, and the worker has 900 s for the question and
 # every path it passes to. A call waits at most 120 s for its answer (the largest prompt
-# answers well inside it) and is asked 3 times in all, the client waiting between them as
-# the service throttles; past that the path is refused as model.busy (query/context.py).
+# answers well inside it) and is asked 3 times in all. These are per-attempt timeouts,
+# not a wall-clock deadline: connects and adaptive backoff also consume the worker's
+# remaining time. Later paths reserve that overhead (question_runner.LATER_PATHS_BY).
+# Past the retries the path is refused as model.busy (query/context.py).
 QUESTION_CONFIG = Config(
     connect_timeout=10,
     read_timeout=120,
-    retries={"mode": "adaptive", "max_attempts": 3},
+    retries={"mode": "adaptive", "total_max_attempts": 3},
 )
 
 

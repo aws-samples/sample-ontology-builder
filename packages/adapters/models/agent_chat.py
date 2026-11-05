@@ -9,7 +9,7 @@ from adapters.models.bedrock import model_client
 from adapters.models.reasoning import without_reasoning
 from application.questions.agent_errors import ModelUnavailable
 from application.questions.agent_loop import SYSTEM, ModelReply
-from application.questions.cost_metrics import spent
+from application.questions.cost_metrics import spent, unmeasured
 from application.questions.question_models import claude_only
 from core.bedrock import model, tokens_of, usd
 from core.outside_errors import error_code, sdk_failed
@@ -88,7 +88,10 @@ def tool_effort(request: dict[str, Any]) -> dict[str, Any]:
 
 def provider_error(error: Exception) -> Exception:
     """Classify only recognized provider transport/service failures, never request text."""
-    if sdk_failed(error, "ReadTimeoutError") or error_code(error) == "ModelTimeoutException":
+    # ConverseStream event codes begin with lower case; SDK service codes use upper
+    # case. Both identify the same failures, independent of private error messages.
+    code = (error_code(error) or "").casefold()
+    if sdk_failed(error, "ReadTimeoutError") or code == "modeltimeoutexception":
         return ModelUnavailable("timeout")
     if sdk_failed(
         error,
@@ -98,11 +101,12 @@ def provider_error(error: Exception) -> Exception:
         "EndpointConnectionError",
     ):
         return ModelUnavailable("connection")
-    if error_code(error) in {
-        "ThrottlingException",
-        "ServiceUnavailableException",
-        "ModelNotReadyException",
-        "InternalServerException",
+    if code in {
+        "throttlingexception",
+        "serviceunavailableexception",
+        "modelnotreadyexception",
+        "internalserverexception",
+        "modelstreamerrorexception",
     }:
         return ModelUnavailable("unavailable")
     return error
@@ -157,15 +161,25 @@ class ClaudeAgentModel:
         )
         if forced is None:
             request = tool_effort(request)
-        response = await asyncio.to_thread(self._invoke, request)
-        tokens = tokens_of(response.get("usage", {}))
+        try:
+            response = await asyncio.to_thread(self._invoke, request)
+        except BaseException:
+            if self.engine is not None:
+                unmeasured(model_id, self.engine)
+            raise
+        usage = response.get("usage")
+        known = isinstance(usage, dict) and {"inputTokens", "outputTokens"} <= usage.keys()
+        tokens = tokens_of(usage if known else {})
         if self.engine is not None:
-            spent(tokens, model_id, self.engine)
+            if known:
+                spent(tokens, model_id, self.engine)
+            else:
+                unmeasured(model_id, self.engine)
         return ModelReply(
             content=response["output"]["message"]["content"],
             input_tokens=tokens["input"] + tokens["cached"] + tokens["written"],
             output_tokens=tokens["output"],
-            usd=usd(tokens, model_id),
+            usd=usd(tokens, model_id) if known else None,
             stop=response.get("stopReason", "end_turn"),
         )
 
