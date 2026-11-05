@@ -1,0 +1,11 @@
+{"id": "ratio_default_ko", "question": "지연 비율을 알려 주세요.", "as_of": "2026-11-05", "kind": "ratio", "expected": 0.3333333333333333}
+{"id": "ratio_format_ko", "question": "지연 비율을 알려 주세요. 모든 숫자를 소수점 둘째 자리로 표시해 주세요.", "as_of": "2026-11-05", "kind": "ratio", "expected": 0.3333333333333333}
+{"id": "ratio_all_ko", "question": "지연 시간이 없는 항공편도 포함한 전체 운행 중 지연 항공편의 비율을 알려 주세요.", "as_of": "2026-11-05", "kind": "ratio", "expected": 0.25}
+{"id": "ratio_format_en", "question": "What is the delay rate? Show all numbers with two decimal places.", "as_of": "2026-11-05", "kind": "ratio", "expected": 0.3333333333333333}
+{"id": "ratio_all_en", "question": "What fraction of all flights were delayed, including flights with missing delay values in the denominator?", "as_of": "2026-11-05", "kind": "ratio", "expected": 0.25}
+{"id": "ratio_format_ja", "question": "遅延率を教えてください。すべての数値を小数点以下2桁で表示してください。", "as_of": "2026-11-05", "kind": "ratio", "expected": 0.3333333333333333}
+{"id": "ratio_all_ja", "question": "遅延時間が欠損している運航も分母に含め、全運航のうち遅延した運航の割合を教えてください。", "as_of": "2026-11-05", "kind": "ratio", "expected": 0.25}
+{"id": "role_origin", "question": "출발 공항의 주별 항공편 수를 알려 주세요.", "as_of": "2026-11-05", "kind": "origin", "expected": {"CA": 2, "NY": 1, "WA": 1}}
+{"id": "role_destination", "question": "도착 공항의 주별 항공편 수를 알려 주세요.", "as_of": "2026-11-05", "kind": "destination", "expected": {"CA": 1, "NY": 1, "WA": 2}}
+{"id": "role_both", "question": "출발 공항의 주와 도착 공항의 주 조합별 항공편 수를 알려 주세요.", "as_of": "2026-11-05", "kind": "both", "expected": [["CA", "NY", 1], ["CA", "WA", 1], ["NY", "WA", 1], ["WA", "CA", 1]]}
+{"id": "role_unspecified", "question": "공항의 주별 항공편 수를 알려 주세요.", "as_of": "2026-11-05", "kind": "clarification", "expected": null}

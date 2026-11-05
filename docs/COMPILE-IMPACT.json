@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "measured_at_utc": "2026-11-05T02:31:34.960383+00:00",
+  "base_ref": "HEAD",
+  "base_commit": "1c6c911d3e2918e0fca2912ad6f9117e5491bb58",
+  "fingerprint_scope": "code-config-v2",
+  "base_fingerprint": "a201fff21b2936a17520a16131d702107ca3d37c5c0e36566b53dcc53f4e7b34",
+  "current_fingerprint": "48420f5b115e7c10006d01fe5473b789601433db30abbc22cc7246cbfd7c7835",
+  "counts": {
+    "candidate_files": 40806,
+    "parsed_files": 15701,
+    "unrecognized_prefix_files": 25105,
+    "snapshot_occurrences": 6331,
+    "reports": 1675,
+    "case_occurrences": 53218,
+    "with_spec": 33597,
+    "without_spec": 19621,
+    "unreadable_files": 2,
+    "needed_snapshot_keys": 24,
+    "mapped_snapshot_keys": 11,
+    "conflicting_snapshot_keys": 5,
+    "missing_snapshot_keys": 8,
+    "excluded_occurrences_conflicting_snapshot": 25190,
+    "excluded_occurrences_missing_or_invalid_day": 46,
+    "duplicate_compile_inputs": 3026,
+    "excluded_occurrences_missing_snapshot": 1746,
+    "unique_compile_inputs": 3589,
+    "unique_spec_snapshot_pairs": 3582,
+    "unique_excluded_inputs": 18577
+  },
+  "status_transitions": {
+    "compiled->ambiguous": 5,
+    "compiled->compiled": 3539,
+    "refused->refused": 45
+  },
+  "behavior_transitions": {
+    "compiled->clarification": 5,
+    "compiled->compiled": 3539,
+    "refused->refused": 45
+  },
+  "both_compiled_sql": {
+    "identical": 3539
+  },
+  "current_ambiguity_dispositions": {
+    "clarification": 5
+  },
+  "current_ambiguity_structural_causes": {
+    "unknown": 5
+  },
+  "method": {
+    "inputs": "identical raw stored spec, snapshot, pins, recorded date and question",
+    "deduplication": "exact JSON compiler inputs; no snapshot conflict guessed",
+    "sql": "hashes only; normalized by sqlglot Trino rendering, no execution",
+    "offline": true,
+    "classification": "structural metadata only; key-path candidates do not prove semantic or row equivalence",
+    "coverage": "local JSON/JSONL with recognizable prefixes or evaluation/snapshot/knowledge/golden paths",
+    "limitations": "not a random sample; exclusions are not part of the comparison denominator"
+  },
+  "full_anonymous_artifact_sha256": "ddd542c84dfd56b8e04fb9db9ee54dbaf4e36104d12c96c5708ef983b823ce9b",
+  "changed_cases": [
+    {
+      "case_hash": "0030416c665542cf1a1c3e47",
+      "base_status": "compiled",
+      "current_status": "ambiguous",
+      "disposition": "clarification",
+      "cause": "unknown",
+      "options": 2
+    },
+    {
+      "case_hash": "0a90cd26a65bd6586677f06a",
+      "base_status": "compiled",
+      "current_status": "ambiguous",
+      "disposition": "clarification",
+      "cause": "unknown",
+      "options": 2
+    },
+    {
+      "case_hash": "2c415bcb76683cfd91e74e77",
+      "base_status": "compiled",
+      "current_status": "ambiguous",
+      "disposition": "clarification",
+      "cause": "unknown",
+      "options": 2
+    },
+    {
+      "case_hash": "2c7b8a4fc02de8fb447c238e",
+      "base_status": "compiled",
+      "current_status": "ambiguous",
+      "disposition": "clarification",
+      "cause": "unknown",
+      "options": 2
+    },
+    {
+      "case_hash": "30bcd91beb65e0f392d9d410",
+      "base_status": "compiled",
+      "current_status": "ambiguous",
+      "disposition": "clarification",
+      "cause": "unknown",
+      "options": 2
+    }
+  ],
+  "scope_note": "This cohort uses exact raw JSON snapshot matching and recognizes reports across all supplied roots. It is not the earlier current-only cohort and is not a global error or accuracy rate.",
+  "fingerprint_note": "code-config-v2 excludes tests, dependencies, build outputs, caches and bytecode on both sides. Earlier current fingerprints included runtime caches and are not comparable to this source fingerprint.",
+  "current_fingerprint_verified_against_workspace": true
+}

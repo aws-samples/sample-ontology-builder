@@ -367,7 +367,7 @@ def selection(root: Path = ROOT) -> list[str]:
     where = root / "packages"
     return sorted(
         found
-        for test in tests_for([plan], root)
+        for test in tests_for([plan], root, transitive=False)
         if test.startswith("packages/core/tests/")
         and not (found := str((root / test).relative_to(where))).startswith(NOT_RUN)
     )

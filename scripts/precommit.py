@@ -21,6 +21,7 @@ one (the commit-msg hook, `--message`): history keeps a message as it keeps a fi
     uv run python scripts/precommit.py --range A..B    (each commit of a range: CI, merge-one)
 """
 
+import ast
 import hashlib
 import json
 import os
@@ -335,33 +336,109 @@ def module_of(path: str) -> str | None:
     return (found.group(1) or found.group(2)).replace("/", ".").removesuffix(".__init__")
 
 
-def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
-    """The test modules to run: those staged, and those importing a staged module."""
+def tests_for(paths: list[str], root: Path = ROOT, *, transitive: bool = True) -> list[str]:
+    """Changed tests and consumers of changed code, including shared test helpers.
+
+    The mutation runner requests direct imports: its per-function reachability
+    determines what each mutant executes. Commit checks include fixture consumers.
+    """
     chosen = {p for p in paths if re.search(r"/tests/(.*/)?test_[^/]+\.py$", p)}
-    modules = [m for m in (module_of(p) for p in paths) if m]
-    if modules:
-        wanted = re.compile(
-            r"^\s*(from|import)\s+(" + "|".join(re.escape(m) for m in modules) + r")\b", re.M
-        )
-        # `from package import module` (one line, or wrapped in parentheses) imports it too.
-        by_name = [
-            re.compile(
-                rf"^\s*from\s+{re.escape(package)}\s+import\s+"
-                rf"(\([^)]*\b{re.escape(name)}\b[^)]*\)|[^\n(]*\b{re.escape(name)}\b)",
-                re.M,
+    modules = {m for m in (module_of(p) for p in paths) if m}
+    files = sorted(
+        {
+            *root.glob("packages/*/tests/**/*.py"),
+            *root.glob(f"{APPS}/*/tests/**/*.py"),
+            *root.glob("scripts/tests/**/*.py"),
+        }
+    )
+
+    def names(path: str) -> set[str]:
+        parts = Path(path).with_suffix("").parts
+        if "tests" not in parts:
+            return set()
+        local = parts[parts.index("tests") + 1 :]
+        if local and local[-1] == "__init__":
+            local = local[:-1]
+        # Tests use both bare helper names (test_query) and package-relative imports.
+        return {
+            ".".join(local),
+            ".".join(parts),
+            ".".join(parts[1:]) if parts[0] == "packages" else "",
+            parts[-1],
+        } - {"", "__init__"}
+
+    for path in paths:
+        modules.update(names(path))
+        if transitive and Path(path).name == "conftest.py":
+            folder = root / Path(path).parent
+            chosen.update(
+                str(file.relative_to(root))
+                for file in files
+                if file.is_relative_to(folder) and file.name.startswith("test_")
             )
-            for package, _, name in (m.rpartition(".") for m in modules)
-            if package
+    if not modules:
+        return sorted(chosen)
+    pending: dict[str, set[str]] = {}
+    for file in files:
+        path = str(file.relative_to(root))
+        dependencies: set[str] = set()
+        tree = ast.parse(file.read_text(encoding="utf-8"), filename=path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                dependencies.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                parent = node.module or ""
+                if parent:
+                    dependencies.add(parent)
+                dependencies.update(
+                    f"{parent}.{alias.name}" if parent else alias.name for alias in node.names
+                )
+        pending[path] = dependencies
+
+    if not transitive:
+        return sorted(
+            chosen
+            | {
+                path
+                for path, dependencies in pending.items()
+                if re.search(r"/tests/(.*/)?test_[^/]+\.py$", path)
+                and any(
+                    dependency == module or dependency.startswith(module + ".")
+                    for dependency in dependencies
+                    for module in modules
+                )
+            }
+        )
+
+    # A changed fixture can affect another fixture and then a test. Walk to a fixed
+    # point; conservative bare-name matches are preferable to silently missing tests.
+    affected = set(paths)
+    while True:
+        reached = {
+            path
+            for path, dependencies in pending.items()
+            if path not in affected
+            and any(
+                dependency == module or dependency.startswith(module + ".")
+                for dependency in dependencies
+                for module in modules
+            )
+        }
+        fixture_folders = [
+            Path(path).parent for path in affected | reached if Path(path).name == "conftest.py"
         ]
-        tests = [
-            *root.glob("packages/*/tests/**/test_*.py"),
-            *root.glob(f"{APPS}/*/tests/**/test_*.py"),
-            *root.glob("scripts/tests/**/test_*.py"),
-        ]
-        for test in sorted(tests):
-            text = test.read_text(encoding="utf-8")
-            if wanted.search(text) or any(p.search(text) for p in by_name):
-                chosen.add(str(test.relative_to(root)))
+        reached.update(
+            path
+            for path in pending
+            if path not in affected
+            and any(Path(path).is_relative_to(folder) for folder in fixture_folders)
+        )
+        if not reached:
+            break
+        affected.update(reached)
+        for path in reached:
+            modules.update(names(path))
+    chosen.update(path for path in affected if re.search(r"/tests/(.*/)?test_[^/]+\.py$", path))
     return sorted(chosen)
 
 

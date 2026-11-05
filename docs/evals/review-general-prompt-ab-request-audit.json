@@ -1,0 +1,111 @@
+{
+  "base": "1c6c911d3e2918e0fca2912ad6f9117e5491bb58",
+  "changed_paths": [
+    "intent"
+  ],
+  "changed_sections": {
+    "intent": [
+      "system",
+      "toolConfig"
+    ]
+  },
+  "request_counts": {
+    "base": {
+      "intent": 22,
+      "direct": 22,
+      "sparql": 22,
+      "review": 11,
+      "interpret": 2
+    },
+    "candidate": {
+      "intent": 22,
+      "direct": 22,
+      "sparql": 22,
+      "review": 11,
+      "interpret": 2
+    }
+  },
+  "request_digests": {
+    "base": {
+      "intent": "68cccaa8e5f9a37f58d2c62c0ad70dce150fb9ebaa9ac2fc01ac7e39206f2691",
+      "direct": "f8dd7199918fc90ba67354ff4f8b59063b435691c96b8872fae0a0d0628c02b7",
+      "sparql": "36d9e31e4f86d890e6a0de7ffce16503f388cf91a82f2e96442be547c6282ca6",
+      "review": "56bdfe70aa1e6f3a6eddb11b7349eddc27fbe02f2f130df0e432996fbe106134",
+      "interpret": "d83f059680a0757c78c5aa7840a5b9ecad47907292490f6feb13cd619257105a"
+    },
+    "candidate": {
+      "intent": "ee27fe3685113d49606ea1f0a7cae80708dc0c8b11ad4f5f549e763b68577b53",
+      "direct": "f8dd7199918fc90ba67354ff4f8b59063b435691c96b8872fae0a0d0628c02b7",
+      "sparql": "36d9e31e4f86d890e6a0de7ffce16503f388cf91a82f2e96442be547c6282ca6",
+      "review": "56bdfe70aa1e6f3a6eddb11b7349eddc27fbe02f2f130df0e432996fbe106134",
+      "interpret": "d83f059680a0757c78c5aa7840a5b9ecad47907292490f6feb13cd619257105a"
+    }
+  },
+  "core_sha256": {
+    "base": "a201fff21b2936a17520a16131d702107ca3d37c5c0e36566b53dcc53f4e7b34",
+    "candidate": "48420f5b115e7c10006d01fe5473b789601433db30abbc22cc7246cbfd7c7835"
+  },
+  "fixture_sha256": {
+    "snapshot.json": "fefbff197484da9dea7867f74bf2de4fbaefb1c048a55d94287aeeea07bbadb6",
+    "cases.json": "5b814f31b29d1f7aeecb6d3831650d76ab751a8d30333f60ed891f55e1b9e540"
+  },
+  "conservative_single_call_max_usd": {
+    "base": 0.25776575,
+    "candidate": 0.267564
+  },
+  "candidate_core_after_sha256": "48420f5b115e7c10006d01fe5473b789601433db30abbc22cc7246cbfd7c7835",
+  "limits": {
+    "max_calls": 132,
+    "max_usd_total": 3.0,
+    "max_usd_per_side": 1.5,
+    "workers_per_side": 1
+  },
+  "commands": {
+    "detect": [
+      ".venv/bin/python",
+      "scripts/prompt_ab.py",
+      "--base",
+      "HEAD",
+      "--detect-only",
+      "--limit",
+      "22",
+      "--max-calls",
+      "132",
+      "--max-usd",
+      "3"
+    ],
+    "measure": [
+      "mise",
+      "exec",
+      "--",
+      ".venv/bin/python",
+      "scripts/prompt_ab.py",
+      "--base",
+      "HEAD",
+      "--paths",
+      "intent",
+      "--runs",
+      "3",
+      "--limit",
+      "22",
+      "--max-calls",
+      "132",
+      "--max-usd",
+      "3",
+      "--workers",
+      "1",
+      "--model",
+      "global.anthropic.claude-sonnet-5-5"
+    ],
+    "summarize": [
+      ".venv/bin/python",
+      "scripts/summarize_prompt_ab.py",
+      "--report",
+      ".git/knoria/prompt-ab/20261105T025301Z-1c6c911d3e29.json",
+      "--request-audit",
+      "docs/evals/review-general-prompt-ab-request-audit.json",
+      "--out",
+      "docs/evals/review-general-prompt-ab-summary.json"
+    ]
+  }
+}

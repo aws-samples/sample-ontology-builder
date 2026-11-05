@@ -1,0 +1,890 @@
+{
+  "scope": "Default synthetic intent non-regression A/B. Checks authored-spec structure, compilation, selected tables, and applicable time-shape expectations; does not execute SQL or grade numeric answers.",
+  "base_commit": "1c6c911d3e2918e0fca2912ad6f9117e5491bb58",
+  "candidate": "working tree",
+  "candidate_dirty": true,
+  "source_report_basename": "20261105T025301Z-1c6c911d3e29.json",
+  "source_report_sha256": "8287bde09a3203e515eeecfe9b2f066f257ae0caa24c91ecc83e23008ec6d259",
+  "request_audit_basename": "review-general-prompt-ab-request-audit.json",
+  "request_audit_sha256": "7868917c1a00ffa95a0e5502a16b0c1a0bb8aadcf4c57fd4771ccbc3b3051bc5",
+  "core_sha256": {
+    "base": "a201fff21b2936a17520a16131d702107ca3d37c5c0e36566b53dcc53f4e7b34",
+    "candidate": "48420f5b115e7c10006d01fe5473b789601433db30abbc22cc7246cbfd7c7835"
+  },
+  "candidate_core_unchanged_before_after": true,
+  "source_stability": "The base core was extracted from Git; the live candidate fingerprint was identical before and after the run.",
+  "fixture_sha256": {
+    "snapshot.json": "fefbff197484da9dea7867f74bf2de4fbaefb1c048a55d94287aeeea07bbadb6",
+    "cases.json": "5b814f31b29d1f7aeecb6d3831650d76ab751a8d30333f60ed891f55e1b9e540"
+  },
+  "model": "global.anthropic.claude-sonnet-5-5",
+  "fixture_today": "2026-07-31",
+  "detected_changed_paths": [
+    "intent"
+  ],
+  "changed_request_sections": {
+    "intent": [
+      "system",
+      "toolConfig"
+    ]
+  },
+  "measured_paths": [
+    "intent"
+  ],
+  "unchanged_unmeasured_paths": [
+    "direct",
+    "sparql",
+    "review",
+    "interpret"
+  ],
+  "request_digests": {
+    "base": {
+      "intent": "68cccaa8e5f9a37f58d2c62c0ad70dce150fb9ebaa9ac2fc01ac7e39206f2691",
+      "direct": "f8dd7199918fc90ba67354ff4f8b59063b435691c96b8872fae0a0d0628c02b7",
+      "sparql": "36d9e31e4f86d890e6a0de7ffce16503f388cf91a82f2e96442be547c6282ca6",
+      "review": "56bdfe70aa1e6f3a6eddb11b7349eddc27fbe02f2f130df0e432996fbe106134",
+      "interpret": "d83f059680a0757c78c5aa7840a5b9ecad47907292490f6feb13cd619257105a"
+    },
+    "candidate": {
+      "intent": "ee27fe3685113d49606ea1f0a7cae80708dc0c8b11ad4f5f549e763b68577b53",
+      "direct": "f8dd7199918fc90ba67354ff4f8b59063b435691c96b8872fae0a0d0628c02b7",
+      "sparql": "36d9e31e4f86d890e6a0de7ffce16503f388cf91a82f2e96442be547c6282ca6",
+      "review": "56bdfe70aa1e6f3a6eddb11b7349eddc27fbe02f2f130df0e432996fbe106134",
+      "interpret": "d83f059680a0757c78c5aa7840a5b9ecad47907292490f6feb13cd619257105a"
+    }
+  },
+  "limits": {
+    "max_calls": 132,
+    "max_usd_total": 3.0,
+    "max_usd_per_side": 1.5,
+    "workers_per_side": 1
+  },
+  "case_count": 22,
+  "runs_per_case_per_side": 3,
+  "calls": 132,
+  "unasked_calls": 0,
+  "seconds": 209,
+  "estimated_cost_usd": {
+    "base": 0.49768730000000005,
+    "candidate": 0.5194871000000001,
+    "total": 1.0171744,
+    "basis": "Repository model list-price table; not an AWS invoice."
+  },
+  "unknown_cost_bound_usd": {
+    "base": 0.0,
+    "candidate": 0.0
+  },
+  "observed_tokens": {
+    "base": {
+      "observed_usage_calls": 66,
+      "inputTokens": 10575,
+      "cacheReadInputTokens": 1554605,
+      "cacheWriteInputTokens": 23917,
+      "outputTokens": 21604,
+      "all_input_tokens": 1589097
+    },
+    "candidate": {
+      "observed_usage_calls": 66,
+      "inputTokens": 10575,
+      "cacheReadInputTokens": 1637935,
+      "cacheWriteInputTokens": 25199,
+      "outputTokens": 22432,
+      "all_input_tokens": 1673709
+    }
+  },
+  "verdict": "OK",
+  "verdict_reasons": [],
+  "flag_threshold_per_metric": 6.6,
+  "bad_metric_names": [
+    "invalid",
+    "refused",
+    "asked",
+    "compile_error",
+    "split",
+    "time_unasked",
+    "time_dropped"
+  ],
+  "metrics": {
+    "base": {
+      "invalid": 0,
+      "refused": 0,
+      "asked": 0,
+      "compile_error": 0,
+      "split": 0,
+      "time_unasked": 0,
+      "time_dropped": 0,
+      "answered": 66,
+      "metric_measures": 66,
+      "raw_measures": 0,
+      "derived_measures": 6,
+      "days_written": 0,
+      "days_unstated": 0,
+      "time_unjudged": 57
+    },
+    "candidate": {
+      "invalid": 0,
+      "refused": 0,
+      "asked": 0,
+      "compile_error": 0,
+      "split": 0,
+      "time_unasked": 0,
+      "time_dropped": 0,
+      "answered": 66,
+      "metric_measures": 66,
+      "raw_measures": 0,
+      "derived_measures": 6,
+      "days_written": 0,
+      "days_unstated": 0,
+      "time_unjudged": 57
+    }
+  },
+  "choice_changes": {
+    "moved": 0,
+    "away": 0,
+    "toward": 0,
+    "away_questions": [],
+    "moved_questions": []
+  },
+  "case_results": [
+    {
+      "case_id": "total_month",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "asker_role_paren",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "asker_role_basis",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "breakdown_month",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "top_n_code",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "trend_by_day",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "by_month",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "ratio_metric",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "snapshot_count",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "join_dimension",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "filtered",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "count_month",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "other_event",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "explicit_period",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "running_month",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "running_day",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "each_day_unlisted",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "date_by_date_en",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "period_only_week",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "relative_yesterday",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "relative_last_week",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "relative_last_7_days",
+      "sides": {
+        "base": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        },
+        "candidate": {
+          "runs": 3,
+          "flagged_runs": 0,
+          "bad_metrics": {
+            "invalid": 0,
+            "refused": 0,
+            "asked": 0,
+            "compile_error": 0,
+            "split": 0,
+            "time_unasked": 0,
+            "time_dropped": 0
+          }
+        }
+      }
+    }
+  ],
+  "case_metric_regressions": [],
+  "limitations": [
+    "22 distinct synthetic questions repeated 3 times per version, not independent customer cases.",
+    "Prompt/schema and each version's core both participate; not an isolated prompt-only causal estimate.",
+    "OK means no regression in recorded heuristic checks, not a statistical quality guarantee.",
+    "No SQL execution or numeric-answer scoring; not a measure of customer execution accuracy.",
+    "Runs without a gradeable time-shape gold (time_unjudged): base 57/66, candidate 57/66.",
+    "Direct, SPARQL, review and interpretation requests were unchanged and were not sent to the model.",
+    "Agent-chat and streaming implementation is outside these measured paths."
+  ],
+  "commands": {
+    "detect": [
+      ".venv/bin/python",
+      "scripts/prompt_ab.py",
+      "--base",
+      "HEAD",
+      "--detect-only",
+      "--limit",
+      "22",
+      "--max-calls",
+      "132",
+      "--max-usd",
+      "3"
+    ],
+    "measure": [
+      "mise",
+      "exec",
+      "--",
+      ".venv/bin/python",
+      "scripts/prompt_ab.py",
+      "--base",
+      "HEAD",
+      "--paths",
+      "intent",
+      "--runs",
+      "3",
+      "--limit",
+      "22",
+      "--max-calls",
+      "132",
+      "--max-usd",
+      "3",
+      "--workers",
+      "1",
+      "--model",
+      "global.anthropic.claude-sonnet-5-5"
+    ],
+    "summarize": [
+      ".venv/bin/python",
+      "scripts/summarize_prompt_ab.py",
+      "--report",
+      ".git/knoria/prompt-ab/20261105T025301Z-1c6c911d3e29.json",
+      "--request-audit",
+      "docs/evals/review-general-prompt-ab-request-audit.json",
+      "--out",
+      "docs/evals/review-general-prompt-ab-summary.json"
+    ]
+  }
+}
