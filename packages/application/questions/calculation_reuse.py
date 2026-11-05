@@ -130,10 +130,8 @@ class CalculationReuse:
                     return result
             except KeyError, ValueError, TypeError:
                 pass
-            except Exception as error:
-                code = getattr(error, "response", {}).get("Error", {}).get("Code")
-                if code not in {"NoSuchKey", "404"}:
-                    log.warning("calculation.cache_unavailable")
+            except Exception:
+                log.warning("calculation.cache_unavailable")
             if not self.authorized():
                 raise Refused("계산할 수 있는 접근 범위나 지식 기준이 바뀌었습니다.")
             record["reused"] = False

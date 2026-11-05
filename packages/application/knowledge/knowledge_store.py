@@ -43,7 +43,7 @@ from core.knowledge.references import (
     validate_references,
 )
 from core.knowledge.term_labels import with_term_labels
-from core.outside_errors import answered, error_code, sdk_failed
+from core.outside_errors import answered, sdk_failed
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
@@ -345,10 +345,6 @@ def mapping_form(artifacts: ArtifactStore, version: KnowledgeVersion) -> int:
         return int(json.loads(artifacts.get_json(key))["format"])
     except KeyError:
         return 1
-    except Exception as error:
-        if error_code(error) in ("NoSuchKey", "404"):
-            return 1
-        raise
 
 
 def require_migration_artifacts(artifacts: ArtifactStore, version: KnowledgeVersion) -> None:

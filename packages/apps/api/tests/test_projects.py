@@ -40,6 +40,23 @@ def test_unknown_project_is_404(client, as_user):
     assert client.get("/projects/project-missing", headers=as_user("alice")).status_code == 404
 
 
+def test_changing_a_members_scope_persists_the_verified_actor(client, as_user):
+    from application.projects.access import Role
+    from core.query.firewall import EVERYTHING, DataScope
+
+    project = client.post("/projects", json={"name": "a"}, headers=as_user("alice")).json()["id"]
+    projects = client.app.state.projects
+    projects.add_member(project, "vera", Role.VIEWER)
+    path = f"/projects/{project}/members/vera/scope"
+    assert client.put(path, json={"tables": []}, headers=as_user("vera")).status_code == 403
+    assert projects.scope_changes(project, "vera") == []
+    assert client.put(path, json={"tables": []}, headers=as_user("alice")).status_code == 200
+    [change] = projects.scope_changes(project, "vera")
+    assert (change.actor, change.member_sub) == ("alice", "vera")
+    assert change.before == EVERYTHING and change.after == DataScope(tables=frozenset())
+    assert change.at.tzinfo is not None
+
+
 def test_an_editor_renames_a_project_and_a_viewer_cannot(client, as_user):
     from application.projects.access import Role
 

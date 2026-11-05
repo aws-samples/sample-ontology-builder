@@ -25,7 +25,6 @@ from application.knowledge.knowledge_store import (
 )
 from core.knowledge.edit import EditError, apply_changes
 from core.knowledge.model import STORED, KnowledgeSnapshot
-from core.outside_errors import error_code
 
 REFERENCE = re.compile(r"document:([^#]+)(?:#(?:analysis-(\d+)/)?segment-(\d+))?")
 
@@ -220,11 +219,6 @@ class EvidenceReview:
             except KeyError:
                 complete, gap = False, True
                 continue
-            except Exception as error:
-                if error_code(error) not in ("NoSuchKey", "404"):
-                    raise
-                complete, gap = False, True
-                continue
             historical_meanings = evidence.meanings(historical)
             # Old web forms also repeated the whole definition. Replay in order:
             # a manual no-op after a document's edit in the same batch is not authorship.
@@ -250,10 +244,6 @@ class EvidenceReview:
                                     personal_changes.add((change_set.id, index))
                                 shadow = after
                     except KeyError, EditError:
-                        personal_changes = None
-                    except Exception as error:
-                        if error_code(error) not in ("NoSuchKey", "404"):
-                            raise
                         personal_changes = None
                 if personal_changes is None:
                     complete = False
@@ -314,10 +304,6 @@ class EvidenceReview:
         try:
             groups = json.loads(self.files.get_json(root + "/proposals.json"))
         except KeyError:
-            groups = []
-        except Exception as error:
-            if error_code(error) not in ("NoSuchKey", "404"):
-                raise
             groups = []
         refs = dict(change.evidence_by_change)
         complete = True

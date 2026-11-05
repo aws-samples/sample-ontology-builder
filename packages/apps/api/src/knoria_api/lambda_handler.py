@@ -91,7 +91,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     if not verified and settings.origin_check != "off":
         log.warning(
             "origin.unverified",
-            extra={"check": settings.origin_check, "configured": bool(secret), "sent": bool(sent)},
+            extra={
+                "check": settings.origin_check,
+                "configured": bool(secret),
+                "sent": bool(sent),
+                "request_id": getattr(context, "aws_request_id", ""),
+            },
         )
         if settings.origin_check == "enforce":
             return _REFUSED

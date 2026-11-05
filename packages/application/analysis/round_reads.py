@@ -35,9 +35,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from application.analysis.analysis_store import AnalysisRun, run_prefix
-from application.artifacts import ArtifactStore
+from application.artifacts import ArtifactNotFound, ArtifactStore
 from core.analysis.athena import QUERY_TIMEOUT_S, QueryFailed, QueryResult, ScanStopped
-from core.outside_errors import error_code
 
 log = logging.getLogger(__name__)
 
@@ -235,10 +234,8 @@ class RoundReads:
     def _optional(self, key: str) -> dict | None:
         try:
             return json.loads(self._artifacts.get_json(key))
-        except Exception as error:
-            if isinstance(error, KeyError) or error_code(error) in {"NoSuchKey", "404", "NotFound"}:
-                return None
-            raise
+        except ArtifactNotFound:
+            return None
 
     def factory(self, query_factory: Factory) -> Factory:
         """`query_factory`, each read answered by what was kept of it, or run (when the

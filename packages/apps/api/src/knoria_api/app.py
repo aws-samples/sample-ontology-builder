@@ -656,18 +656,28 @@ def create_app(
     ) -> Response:
         """One line per request: the route (its template, not the ids in it), how it went."""
         started = time.monotonic()
-        response = await call_next(request)
-        route = request.scope.get("route")
-        log.info(
-            "request",
-            extra={
-                "method": request.method,
-                "route": getattr(route, "path", request.url.path),
-                "status": response.status_code,
-                "ms": int((time.monotonic() - started) * 1000),
-                "project": request.path_params.get("project_id", ""),
-            },
-        )
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+        finally:
+            route = request.scope.get("route")
+            context = request.scope.get("aws.context")
+            log.info(
+                "request",
+                extra={
+                    "method": request.method,
+                    "route": getattr(route, "path", request.url.path),
+                    "status": status,
+                    "ms": int((time.monotonic() - started) * 1000),
+                    "project": request.path_params.get("project_id", ""),
+                    "question_id": request.path_params.get("question_id")
+                    or getattr(request.state, "question_id", ""),
+                    "turn_id": request.path_params.get("turn_id", ""),
+                    "actor": getattr(request.state, "actor", ""),
+                    "request_id": getattr(context, "aws_request_id", ""),
+                },
+            )
         return response
 
     @app.exception_handler(VersionConflict)

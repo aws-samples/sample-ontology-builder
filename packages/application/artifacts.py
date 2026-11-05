@@ -1,13 +1,20 @@
-"""Immutable JSON artifacts in S3 (captured catalogs, profiles, knowledge snapshots)."""
+"""JSON artifact storage, independent of the persistence implementation."""
 
 from typing import Protocol
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
 
+class ArtifactNotFound(KeyError):
+    """The requested artifact does not exist; access and transport failures are distinct."""
+
+
 class ArtifactStore(Protocol):
     def put_json(self, key: str, body: str) -> None: ...
-    def get_json(self, key: str) -> str: ...
+    def get_json(self, key: str) -> str:
+        """Read an artifact, raising ArtifactNotFound only when it does not exist."""
+        ...
+
     def delete(self, key: str) -> None: ...
 
 
@@ -19,7 +26,10 @@ class InMemoryArtifactStore:
         self._items[key] = body
 
     def get_json(self, key: str) -> str:
-        return self._items[key]
+        try:
+            return self._items[key]
+        except KeyError:
+            raise ArtifactNotFound(key) from None
 
     def delete(self, key: str) -> None:
         self._items.pop(key, None)

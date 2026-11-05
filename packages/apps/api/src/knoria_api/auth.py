@@ -81,7 +81,10 @@ def build_authenticator(settings: Settings) -> Authenticator:
 def current_principal(request: Request) -> Principal:
     authenticator: Authenticator = request.app.state.authenticator
     try:
-        return authenticator.authenticate(request.headers.get("authorization", ""))
+        principal = authenticator.authenticate(request.headers.get("authorization", ""))
+        # The request log records only the verified opaque subject, never the token.
+        request.state.actor = principal.sub
+        return principal
     except Unauthenticated as error:
         raise HTTPException(401, "로그인이 필요합니다.") from error
 

@@ -5,9 +5,8 @@ import hashlib
 from pydantic import BaseModel, Field
 
 from application.analysis.analysis_store import AnalysisRun, run_prefix
-from application.artifacts import ArtifactStore
+from application.artifacts import ArtifactNotFound, ArtifactStore
 from core.analysis.link_relationships import Relationship
-from core.outside_errors import error_code
 from core.sources.catalog import Catalog, Table
 
 
@@ -29,10 +28,8 @@ def read(
 ) -> TableInput | None:
     try:
         stored = artifacts.get_json(key(run, phase, database, table))
-    except Exception as error:
-        if isinstance(error, KeyError) or error_code(error) in {"NoSuchKey", "404", "NotFound"}:
-            return None
-        raise
+    except ArtifactNotFound:
+        return None
     value = TableInput.model_validate_json(stored)
     if value.catalog_key != run.catalog_key or value.context_revision != run.context_revision:
         return None

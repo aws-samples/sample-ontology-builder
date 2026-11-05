@@ -287,6 +287,7 @@ def ask(
     conversations: Conversations,
     starter: Starter,
     runner: Runner,
+    request: Request,
 ) -> Question:
     """Ask a question, answered by the model its asker picked (`model_id`, one of the
     choices; another or none: the default)."""
@@ -300,6 +301,7 @@ def ask(
         body,
         runner.pick(body.model_id).model_id,
     )
+    request.state.question_id = question.id
     if question.status != "running":
         return question  # a greeting or a thanks, replied to
     return _seen(projects, runner.relations, principal.sub, _start(questions, starter, question))

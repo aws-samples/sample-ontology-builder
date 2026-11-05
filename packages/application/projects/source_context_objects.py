@@ -6,17 +6,12 @@ import re
 from application.artifacts import ArtifactStore
 from application.documents.document_store import document_prefix
 from core.knowledge.model import KnowledgeSnapshot
-from core.outside_errors import error_code
 from core.source_context.model import ContextError, MaterialRef, Revision
 
 
 def missing(error: Exception) -> bool:
-    """An object that is not there: the in-memory stores' KeyError, or S3's answer."""
-    return isinstance(error, KeyError | FileNotFoundError) or error_code(error) in {
-        "NoSuchKey",
-        "NotFound",
-        "404",
-    }
+    """An absent object; adapters translate their provider's errors at the boundary."""
+    return isinstance(error, KeyError | FileNotFoundError)
 
 
 def material_key(project: str, ref: MaterialRef) -> str:

@@ -14,6 +14,7 @@ from botocore.exceptions import ClientError
 
 from adapters.persistence.source_epoch import advance, conflicted
 from application.analysis.analysis_store import as_json
+from application.artifacts import ArtifactNotFound
 from application.documents.document_store import DocumentBusy, Stored
 from core.documents.model import Document
 
@@ -392,7 +393,12 @@ class S3DocumentFiles:
         self.write(key, body.encode(), "application/json")
 
     def get_json(self, key: str) -> str:
-        return self.read(key).decode()
+        try:
+            return self.read(key).decode()
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") in {"NoSuchKey", "NotFound", "404"}:
+                raise ArtifactNotFound(key) from error
+            raise
 
     def upload_url(self, key: str, media_type: str, expires_s: int, size: int | None = None) -> str:
         # The content type is signed, and with `size` the length too: S3 refuses a PUT

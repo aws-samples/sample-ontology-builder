@@ -9,6 +9,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from adapters.persistence.artifacts import S3ArtifactStore
+from application.artifacts import ArtifactNotFound, InMemoryArtifactStore
 
 SNAPSHOT = "projects/p/knowledge/v0175/snapshot.json"
 REVISION = f"projects/p/sources/s/context/{'a' * 64}/revision.json"
@@ -54,8 +55,26 @@ class Storage:
 @pytest.fixture
 def storage(monkeypatch):
     fake = Storage()
-    monkeypatch.setattr("adapters.persistence.artifacts.boto3.client", lambda _service: fake)
+    monkeypatch.setattr("adapters.persistence.artifacts.boto3.client", lambda _service, **_: fake)
     return fake
+
+
+@pytest.mark.parametrize("code", ["NoSuchKey", "NotFound", "404"])
+def test_missing_provider_objects_have_one_port_error(storage, monkeypatch, code):
+    store = S3ArtifactStore("bucket")
+    monkeypatch.setattr(storage, "get_object", lambda **_: (_ for _ in ()).throw(error(404, code)))
+    with pytest.raises(ArtifactNotFound) as raised:
+        store.get_json("missing.json")
+    assert raised.value.args == ("missing.json",)
+
+
+def test_memory_and_document_json_stores_share_missing_contract(storage):
+    from adapters.persistence.document_store import S3DocumentFiles
+    from application.documents.document_store import InMemoryDocumentFiles
+
+    for store in (InMemoryArtifactStore(), InMemoryDocumentFiles(), S3DocumentFiles("bucket")):
+        with pytest.raises(ArtifactNotFound):
+            store.get_json("missing.json")
 
 
 @pytest.mark.parametrize("key", [SNAPSHOT, REVISION])
@@ -105,9 +124,11 @@ def test_cached_data_never_hides_access_deletion_or_storage_errors(storage, monk
     monkeypatch.setattr(
         storage, "get_object", lambda **_: (_ for _ in ()).throw(error(status, str(status)))
     )
-    with pytest.raises(ClientError) as raised:
+    expected = ArtifactNotFound if status == 404 else ClientError
+    with pytest.raises(expected) as raised:
         store.get_json(SNAPSHOT)
-    assert raised.value.response["ResponseMetadata"]["HTTPStatusCode"] == status
+    if status != 404:
+        assert raised.value.response["ResponseMetadata"]["HTTPStatusCode"] == status
     assert store._cached_bytes == 0
     monkeypatch.setattr(storage, "get_object", original)
     assert store.get_json(SNAPSHOT) == "one"
@@ -122,7 +143,7 @@ def test_local_write_and_delete_invalidate_before_the_next_read(storage):
     assert store.get_json(SNAPSHOT) == "two"
     assert "IfNoneMatch" not in storage.calls[-1]
     store.delete(SNAPSHOT)
-    with pytest.raises(ClientError):
+    with pytest.raises(ArtifactNotFound):
         store.get_json(SNAPSHOT)
     assert store._cached_bytes == 0
 

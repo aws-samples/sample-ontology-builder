@@ -36,6 +36,7 @@ def test_each_request_is_logged_by_its_route_not_its_ids(client, as_user, caplog
         r for r in caplog.records if getattr(r, "route", "") == "/projects/{project_id}/sources"
     ]
     assert (listed.status, listed.method, listed.project) == (200, "GET", project)
+    assert json.loads(JsonLines().format(listed))["actor"] == "alice"
 
 
 def test_a_warning_keeps_the_document_and_the_kind_of_error_it_names():
@@ -57,3 +58,49 @@ def test_a_warning_keeps_the_document_and_the_kind_of_error_it_names():
         "ValueError",
         "p",
     )
+
+
+def test_transport_diagnostics_and_correlation_survive_json_serialization(monkeypatch):
+    trace = "1-67294f00-123456789012345678901234"
+    monkeypatch.setenv("_X_AMZN_TRACE_ID", f"Root={trace};Parent=1234567890123456;Sampled=1")
+    record = logging.LogRecord("knoria", logging.WARNING, __file__, 1, "diagnostic", None, None)
+    fields = {
+        "path": "/api/projects/p/questions/q",
+        "bytes": 5_000_000,
+        "check": "enforce",
+        "configured": True,
+        "sent": False,
+        "request_id": "invocation-1",
+        "question_id": "q",
+        "actor": "user-1",
+    }
+    for key, value in fields.items():
+        setattr(record, key, value)
+    record.authorization = "private token"
+    record.question = "private question"
+    line = json.loads(JsonLines().format(record))
+    assert {key: line[key] for key in fields} == fields
+    assert line["trace_id"] == trace
+    assert "authorization" not in line and "question" not in line
+
+
+def test_asked_question_is_correlated_with_its_verified_caller(
+    client, as_user, caplog, monkeypatch
+):
+    from types import SimpleNamespace
+
+    caplog.set_level(logging.INFO, logger="knoria_api.app")
+    project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+    monkeypatch.setattr(
+        client.app.state.knowledge, "active", lambda project_id: SimpleNamespace(version=1)
+    )
+    asked = client.post(
+        f"/projects/{project}/questions",
+        json={"question": "안녕하세요"},
+        headers=as_user("alice"),
+    )
+    assert asked.status_code == 202
+    [record] = [r for r in caplog.records if getattr(r, "route", "").endswith("/questions")]
+    line = json.loads(JsonLines().format(record))
+    assert line["question_id"] == asked.json()["id"]
+    assert line["actor"] == "alice"

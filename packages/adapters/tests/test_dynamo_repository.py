@@ -109,6 +109,74 @@ def test_a_members_scope_is_kept_on_their_membership(repo):
 
 
 @pytest.mark.parametrize("storage", ["memory", "dynamo"])
+def test_scope_decisions_keep_actor_time_and_restorable_before_and_after(repo, storage):
+    from application.projects.repository import InMemoryProjectRepository
+    from core.query.firewall import EVERYTHING, DataScope
+
+    projects = InMemoryProjectRepository() if storage == "memory" else repo
+    projects.create(project(1), owner_sub="alice")
+    projects.add_member("project-001", "vera", Role.VIEWER)
+    only = DataScope(tables=frozenset({"dw.sales"}), denied_columns=frozenset({"dw.sales.amt"}))
+    first, second = datetime(2026, 11, 5, 1, tzinfo=UTC), datetime(2026, 11, 5, 2, tzinfo=UTC)
+    assert projects.set_scope("project-001", "vera", only, actor="alice", at=first)
+    assert projects.set_scope("project-001", "vera", EVERYTHING, actor="bob", at=second)
+    changes = projects.scope_changes("project-001", "vera")
+    assert [(c.actor, c.at, c.before, c.after) for c in changes] == [
+        ("alice", first, EVERYTHING, only),
+        ("bob", second, only, EVERYTHING),
+    ]
+    assert len({c.id for c in changes}) == 2
+    assert projects.scope_changes("project-001", "other") == []
+    assert not projects.set_scope("project-001", "nobody", only, actor="alice")
+    assert projects.scope_changes("project-001", "nobody") == []
+
+
+def test_a_rejected_audit_write_cannot_change_the_members_permission(repo, monkeypatch):
+    from core.query.firewall import EVERYTHING, DataScope
+
+    repo.create(project(1), owner_sub="alice")
+    repo.add_member("project-001", "vera", Role.VIEWER)
+    transact = repo._client.transact_write_items
+
+    def reject_audit(**request):
+        request["TransactItems"][1]["Put"]["ConditionExpression"] = "attribute_exists(PK)"
+        return transact(**request)
+
+    monkeypatch.setattr(repo._client, "transact_write_items", reject_audit)
+    with pytest.raises(repo._client.exceptions.TransactionCanceledException):
+        repo.set_scope("project-001", "vera", DataScope(tables=frozenset()), actor="alice")
+    assert repo.scope_of("project-001", "vera") == EVERYTHING
+    assert repo.scope_changes("project-001", "vera") == []
+
+
+def test_concurrent_scope_changes_retry_with_the_actual_previous_scope(repo, monkeypatch):
+    from core.query.firewall import EVERYTHING, DataScope
+
+    repo.create(project(1), owner_sub="alice")
+    repo.add_member("project-001", "vera", Role.VIEWER)
+    other = DynamoProjectRepository(TABLE)
+    only, none = DataScope(tables=frozenset({"dw.sales"})), DataScope(tables=frozenset())
+    transact = repo._client.transact_write_items
+    raced = False
+
+    def race(**request):
+        nonlocal raced
+        if not raced:
+            raced = True
+            assert other.set_scope("project-001", "vera", only, actor="bob")
+        return transact(**request)
+
+    monkeypatch.setattr(repo._client, "transact_write_items", race)
+    assert repo.set_scope("project-001", "vera", none, actor="alice")
+    assert repo.scope_of("project-001", "vera") == none
+    changes = repo.scope_changes("project-001", "vera")
+    assert [(c.actor, c.before, c.after) for c in changes] == [
+        ("bob", EVERYTHING, only),
+        ("alice", only, none),
+    ]
+
+
+@pytest.mark.parametrize("storage", ["memory", "dynamo"])
 def test_a_missing_membership_never_becomes_an_unrestricted_scope(repo, storage):
     from application.projects.repository import InMemoryProjectRepository
     from application.refusals import Refused
