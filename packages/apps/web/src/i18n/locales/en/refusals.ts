@@ -145,14 +145,16 @@ export default {
   'over.period':
     'The inner query and the outer question have different periods. Specify the period only in the inner query (over.period).',
   'path.ambiguous':
-    'There are multiple join paths from {{start}} to {{goal}}, and measurements cannot distinguish them: {{chains}}.{{hint}}',
+    'There are multiple connection paths from {{start}} to {{goal}}: {{chains}}. Choose which relationship the calculation should use.{{hint}}',
   'path.none': 'There is no verified join from {{start}} to {{goal}}.',
+  'path.invalid':
+    'The relationship specified for the calculation from {{start}} to {{goal}} is not valid in the current knowledge. Clarify the relationship in your question and try again.',
   'period.column_elsewhere':
-    "The period date {{column_label}} is not the date of the rows being counted. To filter by it, use between in the conditions (filters) instead of period.column. If it is the date for checking the presence of rows in another table (rows_in), put between in that rows_in's filters.",
+    'The requested date {{column_label}} is not the date of the rows being counted. In your question, distinguish the counting period from date conditions on other data.',
   'period.column_not_time':
     'Column {{column_label}}, used for the period, is not a date column. Choose one of the date columns ({{dates}}).',
   'period.column_unused':
-    '{{measure}} uses its own date {{own}} for the period, so the specified {{column_label}} is not used. Leave period.column empty to use {{own}}, or add a between condition to filter by {{column_label}}.',
+    '{{measure}} uses {{own}} to calculate the period, so the requested {{column_label}} is not used as its date. Say whether this date should be an additional condition or replace the date used for the counting period.',
   'period.from_day_named':
     'A named period ({{relative}}) is not counted from today, so it must not specify a reference day (from_day).',
   'period.from_day_range':
@@ -163,9 +165,9 @@ export default {
   'period.no_time': '{{measure}}: {{table}} has no date column, so a period cannot be applied.',
   'period.order': 'The period starts ({{start}}) after it ends ({{end}}). Correct start and end.',
   'period.quote_not_asked':
-    "The period quote '{{quote}}' is not in the question. If the question did not specify a date, rewrite it as a RelativePeriod.",
+    "The calculation stopped because it interpreted a period, '{{quote}}', that is not in your question. Ask again with the period you want to use.",
   'period.quote_without_year':
-    "The original period text '{{quote}}' contains no year. Use RelativePeriod(relative='named') for a month or day specified without a year.",
+    "'{{quote}}' has no year, so the period could not be determined. Include the year or a reference such as 'March this year'.",
   'period.relative_fields':
     'For the relative period {{relative}}, specify {{needs}} and leave {{extra}} empty.',
   'period.relative_unresolved': 'The dates for the relative period have not been resolved yet.',
@@ -187,6 +189,8 @@ export default {
     'Checking the answer against the question found a missing condition, so a different figure was calculated: {{problem}}',
   'review.figure':
     'Comparing the answer with the question revealed that a different figure was calculated from the one requested: {{problem}}',
+  'review.relationship_unconfirmed':
+    'Could not confirm that the answer preserves the relationship specified for the calculation.',
   'review.unresolved_empty':
     'Could not verify that the query answers the question, so an empty result cannot be confirmed as an absence of data: {{problem}}',
   'rows_in.dimension_fields':
@@ -235,7 +239,7 @@ export default {
   'table.unknown':
     'Unknown table: {{table}}. Only tables in the catalog (database.table) can be used.',
   'time.ambiguous':
-    '{{table_label}} has several dates. Choose which date to use for the period ({{candidates}}) and specify it in period.column.',
+    '{{table_label}} has several dates. In your question, specify which date to use for the period ({{candidates}}).',
   'time.not_time':
     '{{column_label}} is not a date, so it cannot be grouped by a time unit (time_grain). Select a date column or leave time_grain empty.',
   'time.own_grouped':

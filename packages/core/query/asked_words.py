@@ -11,6 +11,11 @@ from contextvars import ContextVar
 READER: ContextVar[str] = ContextVar("question_reader", default="ko")
 
 _SAID: dict[str, dict[str, str]] = {
+    "join": {
+        "ko": "'{word}'을(를) 어떤 관계를 기준으로 계산할까요?",
+        "en": "Which relationship should be used to calculate '{word}'?",
+        "ja": "「{word}」はどの関係を基準に計算しますか?",
+    },
     "metric": {
         "ko": "'{word}'은(는) 어느 지표로 볼까요? {options}",
         "en": "Which figure do you mean by '{word}'? {options}",

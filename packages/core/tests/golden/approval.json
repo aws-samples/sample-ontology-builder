@@ -53176,9 +53176,11 @@
       "start": "dw.orders",
       "goal": "dw.guilds",
       "chains": "dw.orders → dw.users(user_id) → dw.guilds(guild_id), dw.orders → dw.users2(buyer_id) → dw.guilds(guild_id)",
-      "hint": ""
+      "hint": "",
+      "via_options": "[[\"dw.orders->dw.users\", \"dw.users->dw.guilds\"], [\"dw.orders->dw.users2\", \"dw.users2->dw.guilds\"]]",
+      "field": "dimensions.0"
      },
-     "text": "dw.orders에서 dw.guilds(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 않습니다: dw.orders → dw.users(user_id) → dw.guilds(guild_id), dw.orders → dw.users2(buyer_id) → dw.guilds(guild_id)."
+     "text": "dw.orders에서 dw.guilds(으)로 가는 관계가 여럿이라 어떤 기준인지 자동으로 선택할 수 없습니다: dw.orders → dw.users(user_id) → dw.guilds(guild_id), dw.orders → dw.users2(buyer_id) → dw.guilds(guild_id)."
     }
    },
    "features": [

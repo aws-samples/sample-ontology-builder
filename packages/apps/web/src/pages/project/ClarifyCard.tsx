@@ -69,12 +69,17 @@ function SingleClarifyCard({
   const { sent, retry, submitted, begin } = useChoiceSubmission(question.status, busy, failed);
   if (!clarification) return null;
   // A value the question left open is this question's; only an unknown word is kept.
-  const keepable = clarification.kind !== 'choice';
+  const relationship = clarification.options.some((option) => option.join_path);
+  const keepable = !relationship && clarification.kind !== 'choice';
   const answered = question.status === 'clarified' || sent;
   const readonly = !canReply || answered;
   type Choice = number | 'text';
-  const choices: Choice[] = [...clarification.options.map((_, index) => index), 'text'];
-  const readyWith = (c: Choice | null) => (c === 'text' ? text.trim().length > 0 : c !== null);
+  const choices: Choice[] = [
+    ...clarification.options.map((_, index) => index),
+    ...(relationship ? [] : ['text' as const]),
+  ];
+  const readyWith = (c: Choice | null) =>
+    c === 'text' ? !relationship && text.trim().length > 0 : c !== null;
   const retain = (nextChoice: Choice | null, nextText: string, nextRemember: boolean) => {
     if (offer)
       retained.write(offer, {
@@ -218,32 +223,34 @@ function SingleClarifyCard({
             {choice === index && <Check size={15} aria-hidden="true" />}
           </button>
         ))}
-        <button
-          ref={(el) => {
-            options.current[clarification.options.length] = el;
-          }}
-          type="button"
-          role="radio"
-          data-choice="text"
-          aria-checked={choice === 'text'}
-          tabIndex={stop === 'text' ? 0 : -1}
-          disabled={readonly}
-          className="clarify-option"
-          onClick={() => {
-            choose('text');
-            setWrite(true);
-          }}
-        >
-          <span className="clarify-key">
-            <PenLine size={13} aria-hidden="true" />
-          </span>
-          <span className="clarify-body">
-            <strong>{t('clarify.ownWords')}</strong>
-            <small>{keepable ? t('clarify.ownWordsHint') : t('clarify.ownChoiceHint')}</small>
-          </span>
-        </button>
+        {!relationship && (
+          <button
+            ref={(el) => {
+              options.current[clarification.options.length] = el;
+            }}
+            type="button"
+            role="radio"
+            data-choice="text"
+            aria-checked={choice === 'text'}
+            tabIndex={stop === 'text' ? 0 : -1}
+            disabled={readonly}
+            className="clarify-option"
+            onClick={() => {
+              choose('text');
+              setWrite(true);
+            }}
+          >
+            <span className="clarify-key">
+              <PenLine size={13} aria-hidden="true" />
+            </span>
+            <span className="clarify-body">
+              <strong>{t('clarify.ownWords')}</strong>
+              <small>{keepable ? t('clarify.ownWordsHint') : t('clarify.ownChoiceHint')}</small>
+            </span>
+          </button>
+        )}
       </div>
-      {choice === 'text' && !answered && (
+      {!relationship && choice === 'text' && !answered && (
         <textarea
           className="clarify-text"
           rows={2}

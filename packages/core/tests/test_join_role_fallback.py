@@ -1,0 +1,119 @@
+"""A selected relationship survives failures without another engine changing its role."""
+
+import importlib
+from datetime import date
+
+import pytest
+from test_join_choices import world
+from test_query_semantics import on_duck
+
+from core.analysis.athena import QueryFailed, ScanStopped
+from core.query.answer import answer
+from core.query.engines import ModelSpecEngine, ReplayEngine
+from core.query.path import Path
+from core.query.plan import Unsupported
+from core.query.review import Review
+
+answer_module = importlib.import_module("core.query.answer")
+
+
+class ChangingModel:
+    """A second authoring call would change the relationship to the other role."""
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.calls = 0
+
+    def converse(self, **_request):
+        self.calls += 1
+        body = self.spec.model_dump(mode="json")
+        if self.calls > 1:
+            body["dimensions"][0]["via"] = ["destination"]
+        return {"output": {"message": {"content": [{"toolUse": {"input": body}}]}}}
+
+
+def selected():
+    known, spec, rows = world()
+    spec = spec.model_copy(
+        update={"dimensions": [spec.dimensions[0].model_copy(update={"via": ["origin"]})]}
+    )
+    return known, spec, rows
+
+
+def run(mode, known, spec, run_sql, *, check=False):
+    model = ChangingModel(spec)
+    engine = ReplayEngine(spec) if mode == "replay" else ModelSpecEngine(model, "scripted")
+
+    def forbidden(*_args):
+        pytest.fail("A later path cannot change an explicitly selected relationship")
+
+    found = answer(
+        "출발 주별 항공편 수",
+        known,
+        client=model,
+        model_id="scripted",
+        engine=engine,
+        run_sql=run_sql,
+        today=date(2026, 11, 5),
+        check=check,
+        later=[Path("ontop", forbidden), Path("direct", forbidden)],
+    )
+    assert model.calls == (0 if mode == "replay" else 1)
+    assert found.spec.dimensions[0].via == ["origin"]
+    return found
+
+
+@pytest.mark.parametrize("mode", ["replay", "model"])
+def test_a_successful_selected_relationship_is_still_answered(mode):
+    known, spec, rows = selected()
+    found = run(mode, known, spec, on_duck(known, rows))
+    assert found.status == "answered"
+    assert {row[0]: int(row[1]) for row in found.rows} == {"CA": 2, "NY": 1}
+    [said] = [n for n in found.notes if n.code == "join.selected"]
+    assert "출발 공항" in said.params["relationship"]
+    assert "도착 공항" not in said.params["relationship"]
+
+
+@pytest.mark.parametrize("mode", ["replay", "model"])
+@pytest.mark.parametrize("stage", ["query", "review", "unsupported", "cap"])
+def test_failed_selected_relationships_neither_rewrite_nor_fall_back(mode, stage, monkeypatch):
+    known, spec, rows = selected()
+    run_sql = on_duck(known, rows)
+    private = "PRIVATE_SOURCE_VALUE_937"
+    if stage == "query":
+
+        def run_sql(*_args):
+            raise QueryFailed(private)
+    elif stage == "cap":
+
+        def run_sql(*_args):
+            raise ScanStopped(private, 1024**3)
+    elif stage == "unsupported":
+
+        def unsupported(*_args, **_kwargs):
+            raise Unsupported("plan.unplanned", field="via")
+
+        monkeypatch.setattr(answer_module.plan_compiler, "compile_plan", unsupported)
+    else:
+        monkeypatch.setattr(
+            answer_module,
+            "review",
+            lambda *_args, **_kwargs: (
+                Review(
+                    answers=False,
+                    kind="breakdown",
+                    problem="The requested origin grouping is not confirmed.",
+                    stated="출발 주",
+                ),
+                {},
+            ),
+        )
+    found = run(mode, known, spec, run_sql, check=stage == "review")
+    assert found.status == "not_answerable"
+    assert not found.rows
+    assert private not in found.model_dump_json()
+    if stage == "review":
+        assert found.refusal.code == "review.relationship_unconfirmed"
+        assert not found.columns and found.read is None and found.total_rows is None
+    if stage == "cap":
+        assert found.fallthrough[0].kind == "cost.cap"

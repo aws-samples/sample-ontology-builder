@@ -303,8 +303,9 @@ def test_the_catalog_is_cached_and_a_wrapped_spec_is_unwrapped():
     assert "dw.sales.broken" not in system[1]["text"]  # invalid metrics are not offered
 
 
-def test_a_key_a_model_adds_to_a_reference_is_dropped_and_logged(caplog):
+def test_a_query_spec_rejects_a_key_the_model_adds_even_inside_a_reference():
     from core.knowledge.model import TermRef
+    from core.query.intent import IntentError
     from core.query.spec import Clarification
     from core.query.terms import term_from_text
 
@@ -319,13 +320,10 @@ def test_a_key_a_model_adds_to_a_reference_is_dropped_and_logged(caplog):
             "options": [{"label": "한국 (KR)", "refers": [stray]}],
         },
     }
-    with caplog.at_level("WARNING", logger="core.knowledge.model"):
-        parsed, _ = to_spec("국내 매출", SNAPSHOT, FakeModel(answer), "m", date(2026, 9, 24))
-    assert parsed.assumed_terms[0].refers == [TermRef(**ref)]
-    assert parsed.clarify.options[0].refers == [TermRef(**ref)]
-    dumped = parsed.model_dump(mode="json")
-    assert "confidence" not in json.dumps(dumped)
-    assert "confidence" in caplog.text
+    with pytest.raises(IntentError, match="confidence") as refused:
+        to_spec("국내 매출", SNAPSHOT, FakeModel(answer), "m", date(2026, 9, 24))
+    assert "confidence" in refused.value.raw
+    # Term learning is a different model contract; its existing behavior is unchanged.
     clarification = Clarification(term="주요 국가", question="어느 국가인가요?")
     draft = FakeModel({"meaning": "한국", "refers": [stray]})
     term = term_from_text(clarification, "한국", SNAPSHOT, draft, "m", source="", added_by="a")
@@ -333,6 +331,58 @@ def test_a_key_a_model_adds_to_a_reference_is_dropped_and_logged(caplog):
     # Anything else (a request) naming the key is still refused.
     with pytest.raises(ValidationError, match="confidence"):
         QuerySpec.model_validate(answer)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"answerable": True, "unexpected": "ignored before"},
+        {
+            "answerable": True,
+            "measures": [
+                {"metric": "dw.sales.revenue", "label": "매출", "filter": {"value": "KR"}}
+            ],
+        },
+        {
+            "answerable": True,
+            "measures": [
+                {
+                    "metric": "dw.sales.revenue",
+                    "label": "매출",
+                    "filters": [
+                        {
+                            "table": "dw.sales",
+                            "column": "country_cd",
+                            "op": "=",
+                            "value": "KR",
+                            "negated": True,
+                        }
+                    ],
+                }
+            ],
+        },
+    ],
+)
+def test_model_spec_contract_is_closed_but_stored_specs_remain_readable(raw):
+    from core.knowledge.model import STORED
+    from core.query.intent import IntentError
+
+    with pytest.raises(IntentError):
+        to_spec("매출", SNAPSHOT, FakeModel(raw), "m", date(2026, 9, 24))
+    stored = QuerySpec.model_validate(raw, context=STORED)
+    assert stored.answerable
+    if stored.measures:
+        assert stored.measures[0].metric == "dw.sales.revenue"
+
+
+def test_the_model_schema_closes_every_nested_object():
+    from core.query.intent import tool_spec
+
+    schema = tool_spec()["toolSpec"]["inputSchema"]["json"]
+    objects = [schema, *schema["$defs"].values()]
+    assert all(
+        model["additionalProperties"] is False for model in objects if model.get("type") == "object"
+    )
 
 
 def test_an_answer_adds_names_beside_codes():

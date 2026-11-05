@@ -102,7 +102,7 @@ EXPLICIT = Case(
         "test_defined_rows.py: an explicitly requested whole population includes NULL delays"
     ),
     snapshot=BASIC,
-    readings=(read("explicit_all", RATIO),),
+    readings=(read("explicit_all", RATIO.model_copy(update={"denominator_scope": "all_rows"})),),
     columns=("number",),
     worlds=(
         World(

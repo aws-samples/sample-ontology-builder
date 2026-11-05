@@ -10,7 +10,6 @@ a dated partition is the meaning of a period only when the table has no other da
 
 import re
 from collections.abc import Iterable, Sequence
-from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any, Literal
@@ -166,10 +165,8 @@ def _denominator(
 
 # Comparisons of a measure's value: a row holding none (NULL) is in no side of them.
 _COMPARED = frozenset({">", ">=", "<", "<=", "between"})
-# The question as the person asked it, while it is bound (resolve.resolve).
-ASKED: ContextVar[str | None] = ContextVar("plan_question", default=None)
-# A word saying every row: a denominator said so is the whole count, as said (review
-# db2943084 No 1: "전체 운행 수", rows without a delay included, read 33.3% for 25%).
+# A registered definition saying every row includes missing measured values. A
+# question's population is explicit in Measure.denominator_scope, never read here.
 _WHOLE = re.compile(
     r"전체|모든|전부|총\s*\S*수|全体|全部|すべて|\b(?:all|every|entire|whole|total)\b", re.I
 )
@@ -184,35 +181,26 @@ _OF_TIME = re.compile(
 )
 
 
-def _whole_of_rows(text: str, quote: str | None = None) -> bool:
-    """Whether `text` says every row with a whole word that qualifies what is counted
-    ("전체 운항", "all flights"), not a period or time ("전체 기간", "all time"), nor within
-    the period the spec read from the question (its quote)."""
-    taken = None
-    if quote:
-        letters = [re.escape(c) for c in quote if not c.isspace()]
-        taken = re.search(r"\s*".join(letters), text) if letters else None
+def _whole_of_rows(text: str) -> bool:
+    """Whether a registered definition says every row, rather than all time."""
     for found in _WHOLE.finditer(text):
-        if taken is not None and taken.start() <= found.start() < taken.end():
-            continue
         if _OF_TIME.match(text[found.end() :]):
             continue
         return True
     return False
 
 
-def _whole_said(denominator: MetricKnowledge, quote: str | None = None) -> bool:
-    """Whether the person's question, or the denominator's own definition (its names and
-    description), says the whole count (_whole_of_rows)."""
+def _whole_defined(denominator: MetricKnowledge) -> bool:
+    """Whether the denominator's registered definition says the whole count."""
     texts = [denominator.label, *denominator.synonyms, denominator.description]
-    return _whole_of_rows(ASKED.get() or "", quote) or any(_whole_of_rows(t or "") for t in texts)
+    return any(_whole_of_rows(t or "") for t in texts)
 
 
 def _defined_rows(
     table: TableKnowledge,
     numerator: list[Condition],
     denominator: MetricKnowledge,
-    quote: str | None = None,
+    scope: Literal["all_rows", "defined_rows"] | None = None,
     summed: str | None = None,
 ) -> list[Condition]:
     """What a count dividing a share of compared measures counts besides its own: the
@@ -221,32 +209,49 @@ def _defined_rows(
     no share of the rows it could be read on (2026-10-23 flights: 39.49% for 40.63%). Only
     a measure column (its interpreted role) compared on the counted table, and a
     denominator that counts rows, conditions nothing on it, and is no whole count said:
-    the question saying every row, or the denominator's definition saying it (_whole_said),
-    keeps it whole. A sum of a measure (`summed`) over a count of the table's rows
+    an explicit all_rows scope, or the denominator's definition saying it (_whole_defined),
+    keeps it whole. An explicit defined_rows scope counts only defined values. A sum of
+    a measure (`summed`) over a count of the table's rows
     (counts_rows: one a row, never of an entity such as payers or players) on its time
     column (the caller's) is so too: its rows are those holding a value of it, an
     average of them (2026-10-26 flights v9: "운항당 평균 출발 지연", the delays' sum over
-    every flight, cancelled ones counted as no delay). A sum over distinct users (ARPU)
-    keeps every user."""
-    if denominator.aggregation not in ("count", "count_distinct") or _whole_said(
-        denominator, quote
+    every flight, cancelled ones counted as no delay). An implicit sum over distinct
+    users (ARPU) keeps every user. Explicit defined_rows counts only rows holding the
+    summed or compared values, including equality/membership and entity denominators;
+    without such a value, that explicit population is unsupported rather than ignored."""
+    if (
+        denominator.aggregation not in ("count", "count_distinct")
+        or scope == "all_rows"
+        or (scope is None and _whole_defined(denominator))
     ):
         return []
+    explicit = scope == "defined_rows"
     roles = {c.name: c.role for c in table.columns}
     own = {f.column for f in denominator.filters}
     found: dict[str, Condition] = {}
     if (
         summed is not None
-        and roles.get(summed) == "measure"
-        and summed not in own
-        and counts_rows(table, denominator)
+        and (explicit or roles.get(summed) == "measure")
+        and (explicit or summed not in own)
+        and (explicit or counts_rows(table, denominator))
     ):
         found[summed] = Condition(table=table.id, column=summed, op="is not null")
     for c in numerator:
-        if c.table != table.id or c.op not in _COMPARED or roles.get(c.column) != "measure":
+        compared = c.op not in ("is null", "is not null") if explicit else c.op in _COMPARED
+        if explicit and compared and c.table != table.id:
+            # Another table's population needs an explicit population expression;
+            # silently skipping that comparison would change the requested meaning.
+            raise Unsupported("plan.unplanned", field="denominator_scope")
+        if (
+            c.table != table.id
+            or not compared
+            or (not explicit and roles.get(c.column) != "measure")
+        ):
             continue
-        if c.column not in own:
+        if explicit or c.column not in own:
             found.setdefault(c.column, Condition(table=table.id, column=c.column, op="is not null"))
+    if explicit and not found:
+        raise Unsupported("plan.unplanned", field="denominator_scope")
     return list(found.values())
 
 
@@ -313,7 +318,11 @@ def time_of(
     if named is not None and named.table == table.id:
         return named.column, []
     grained = sorted(
-        {d.column for d in spec.dimensions if d.time_grain and d.table == table.id and d.column}
+        {
+            d.column
+            for d in spec.dimensions
+            if d.time_grain and d.table == table.id and d.column and not d.via
+        }
         & _time_columns(table)
     )
     if len(grained) == 1:
@@ -470,7 +479,7 @@ def _measure(
             table,
             [*conditions, *metric_conditions],
             other,
-            spec.period.quote if spec.period is not None else None,
+            m.denominator_scope,
             # A sum over the rows the count counts (one time column): their average.
             column if agg == "sum" and metric_time == other.time_column else None,
         )
@@ -510,6 +519,7 @@ def _measure(
         own_date=bound_column(table, metric_time) if metric_time and time == metric_time else None,
         caveats=caveats,
         divided_by=divided,
+        read_with=(f"{source}.denominator_scope",) if m.denominator_scope is not None else (),
     )
     if time is not None:
         return TimedMeasure(time=bound_column(table, time), **common)
@@ -543,7 +553,12 @@ def _name_beside(
             continue
         name = parent.names.get(keys[d.column])
         if name:
-            return bound_column(parent, name, (*column.via, _bound_join(snapshot, join)))
+            return bound_column(
+                parent,
+                name,
+                (*column.via, _bound_join(snapshot, join)),
+                via_selected=column.via_selected,
+            )
     # A key of the table's rows: its own, or one another table joins to plainly (a join
     # within a group of the table keys a group's rows, not the column alone: no row's
     # name is its group's).
@@ -555,7 +570,7 @@ def _name_beside(
         for j in snapshot.joins
     )
     own = table.names.get(d.column) if keyed else None
-    return bound_column(table, own, column.via) if own else None
+    return bound_column(table, own, column.via, via_selected=column.via_selected) if own else None
 
 
 def _dimension(
@@ -567,6 +582,8 @@ def _dimension(
     reading: Reading | None = None,
 ) -> BoundDimension:
     if d.rows_in is not None:
+        if d.via:
+            raise Unsupported("plan.unplanned", field=f"dimensions[{i}].via")
         if d.time_grain or d.fill or d.bins:
             # (A column written beside it is the subject's, read by the rows_in's tie.)
             raise ResolveError("rows_in.dimension_fields", dimension=d.label)
@@ -583,7 +600,7 @@ def _dimension(
         )
     if not d.column:
         raise ResolveError("column.unknown", table=d.table, column="")
-    column = _reached(snapshot, counted, d.table, d.column)
+    column = _reached(snapshot, counted, d.table, d.column, via=d.via, field=f"dimensions.{i}")
     table = _table(snapshot, d.table)
     known = next(c for c in table.columns if c.name == d.column)
     source = f"dimensions[{i}]"
@@ -608,7 +625,9 @@ def _dimension(
     # (naming_domain): a row's own name is never a group's label.
     domain = known.code_domain if naming_domain(snapshot, known.code_domain) else None
     if domain is None:
-        grouped = {x.column for x in spec.dimensions if x.table == d.table and x.column}
+        grouped = {
+            x.column for x in spec.dimensions if x.table == d.table and x.column and x.via == d.via
+        }
         name = _name_beside(snapshot, d, column, grouped)
     return BoundDimension(i, d.label, column, None, False, source, name=name, code_domain=domain)
 
@@ -689,6 +708,8 @@ def _named_column(
     ref = spec.period.column if spec.period is not None else None
     if ref is None:
         return None
+    if ref.via:
+        raise Unsupported("plan.unplanned", field="period.column.via")
     # A table the knowledge does not hold is refused by its name (table.unknown) before
     # it is told to be another table's date.
     table = _table(snapshot, ref.table)
@@ -816,7 +837,7 @@ def _one(
     )
     # A condition on the periods' table chooses the periods (정의 표 during), not the rows.
     filters = tuple(
-        (f"filters[{i}]", _condition(snapshot, base, c))
+        (f"filters[{i}]", _condition(snapshot, base, c, field=f"filters.{i}"))
         for i, c in zip(paths, spec.filters, strict=True)
         if during is None or c.table != during.rows.other.id
     )
@@ -942,7 +963,9 @@ def _during(
         reading,
     )
     inside = BoundInside(
-        own=_reached(snapshot, counted, asked.column.table, asked.column.column),
+        own=_reached(
+            snapshot, counted, asked.column.table, asked.column.column, via=asked.column.via
+        ),
         start=bound_column(periods, asked.start),
         end=bound_column(periods, asked.end),
     )
@@ -971,7 +994,7 @@ def _period_dimension(
 ) -> BoundDimension:
     """A breakdown by a column of the period a row is inside (during, each): reached
     through the period join, as an N:1 parent's column is through its chain."""
-    if d.rows_in is not None or d.bins or d.fill:
+    if d.rows_in is not None or d.bins or d.fill or d.via:
         raise Unsupported("plan.unplanned", field=f"dimensions[{i}]")
     column = replace(bound_column(during.rows.other.knowledge, d.column), via=(during.join,))
     return BoundDimension(i, d.label, column, d.time_grain, False, f"dimensions[{i}]")
@@ -1212,7 +1235,7 @@ def rows_in(
         if not r.date or r.of is None:
             raise ResolveError("rows_in.of", table=other.id, table_label=other.label or other.id)
         date_column = bound_column(other, r.date)
-        of = _reached(snapshot, counted, r.of.table, r.of.column)
+        of = _reached(snapshot, counted, r.of.table, r.of.column, via=r.of.via)
         if ranged:
             if r.start_days is None or r.end_days is None or r.start_days >= r.end_days:
                 raise ResolveError("rows_in.range", start=r.start_days, end=r.end_days)
@@ -1270,6 +1293,8 @@ def _population(
     period = None
     if r.period is not None:
         asked = r.period
+        if asked.column is not None and asked.column.via:
+            raise Unsupported("plan.unplanned", field="rows_in.period.column.via")
         if asked.start > asked.end:
             raise ResolveError("period.order", start=str(asked.start), end=str(asked.end))
         own = _rows_time(other)
@@ -1324,6 +1349,7 @@ def _point(
     moment: bool,
     source: SpecPath,
     named: frozenset[str] = frozenset(),
+    via: Sequence[str] = (),
 ) -> BoundPoint:
     """A date of each counted row (정의 표 point.pick): the column it reaches N:1 when
     nothing is picked or kept, else the earliest (latest) among the other table's rows of
@@ -1331,6 +1357,10 @@ def _point(
     table_id, column = at
     table = _table(snapshot, table_id)
     bound_column(table, column)
+    if via:
+        if pick is not None or filters:
+            raise Unsupported("plan.unplanned", field=f"{source}.via")
+        return BoundPoint(_reached(snapshot, counted, table.id, column, via=via), moment)
     if pick is None and not filters and _reaches(snapshot, counted, table.id):
         return BoundPoint(_reached(snapshot, counted, table.id, column), moment)
     for c in filters:
@@ -1404,7 +1434,7 @@ def _window(
     if code:
         # Rows it cannot tell apart (windows.py): refused in phase 1's words.
         raise ResolveError(code, text=said(code, w, source))
-    if not _reaches(snapshot, counted, w.column.table):
+    if not w.column.via and not _reaches(snapshot, counted, w.column.table):
         raise ResolveError(
             "window.unreachable",
             table=counted,
@@ -1412,7 +1442,7 @@ def _window(
             column=f"{w.column.table}.{w.column.column}",
             column_label=w.column.column,
         )
-    own = _reached(snapshot, counted, w.column.table, w.column.column)
+    own = _reached(snapshot, counted, w.column.table, w.column.column, via=w.column.via)
     anchor = _point(
         snapshot,
         counted,
@@ -1424,6 +1454,7 @@ def _window(
         False,
         f"{source}.anchor",
         named,
+        w.anchor.via,
     )
     return BoundWindow(source, own, anchor, w.start_days, w.end_days)
 

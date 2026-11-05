@@ -92,9 +92,9 @@ def contradiction(sql: str) -> str | None:
 SPEC_CODE = "spec.contradiction"
 
 
-def _asked_equal(conditions) -> dict[tuple[str, str], set[str]]:
-    """(table, column) -> the values `=` (or `in` of one value) requires it to equal."""
-    found: dict[tuple[str, str], set[str]] = {}
+def _asked_equal(conditions) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
+    """(table, column, role) -> values required by equality in that logical reading."""
+    found: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
     for c in conditions:
         listed = isinstance(c.value, list)
         if c.op in ("=", "in") and (not listed or len(c.value) == 1):
@@ -102,7 +102,7 @@ def _asked_equal(conditions) -> dict[tuple[str, str], set[str]]:
                 continue
             value = c.value[0] if listed else c.value
             said = day_of(str(value))
-            found.setdefault((c.table, c.column), set()).add(
+            found.setdefault((c.table, c.column, tuple(c.via)), set()).add(
                 said.isoformat() if said else str(value)
             )
     return found
@@ -115,7 +115,7 @@ def in_spec(snapshot, spec) -> str | None:
     refused before the compiler writes SQL (the plan's I17 then holds of what it
     writes itself)."""
     asked = _asked_equal(spec.filters)
-    for (table, column), values in asked.items():
+    for (table, column, _via), values in asked.items():
         if len(values) > 1:
             return f"{table}.{column}"
     metrics = {m.id: m for m in snapshot.metrics}

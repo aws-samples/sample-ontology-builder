@@ -4910,6 +4910,12 @@ export interface components {
             table: string;
             /** Column */
             column: string;
+            /**
+             * Via
+             * @description 이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. 예: 출발 공항과 도착 공항 중 출발 관계. 비우면 유일한 경로만 자동으로 따른다
+             * @default []
+             */
+            via: string[];
         };
         /** ColumnUpdate */
         ColumnUpdate: {
@@ -5208,6 +5214,12 @@ export interface components {
             table: string;
             /** Column */
             column: string;
+            /**
+             * Via
+             * @description 이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. 예: 출발 공항과 도착 공항 중 출발 관계. 비우면 유일한 경로만 자동으로 따른다
+             * @default []
+             */
+            via: string[];
             /**
              * Op
              * @enum {string}
@@ -5896,6 +5908,12 @@ export interface components {
              * @default
              */
             column: string;
+            /**
+             * Via
+             * @description 이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. 예: 출발 공항과 도착 공항 중 출발 관계. 비우면 유일한 경로만 자동으로 따른다
+             * @default []
+             */
+            via: string[];
             /** Label */
             label: string;
             /** @description 다른 테이블에 행이 있는 대상과 없는 대상으로 나눌 때 (있음/없음 두 그룹). table은 그 테이블. 한 쪽만 셀 때는 QuerySpec.rows_in */
@@ -7979,6 +7997,22 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /**
+         * JoinPathChoice
+         * @description A server-issued choice of a relationship for one reference in the current spec.
+         */
+        JoinPathChoice: {
+            /** Start */
+            start: string;
+            /** Table */
+            table: string;
+            /** Field */
+            field: string;
+            /** Via */
+            via: string[];
+            /** Signature */
+            signature: string;
+        };
         /** JoinRemove */
         JoinRemove: {
             /**
@@ -8612,6 +8646,11 @@ export interface components {
              */
             divide_by?: string | null;
             /**
+             * Denominator Scope
+             * @description 비율의 분모 범위를 질문이 명시할 때만: all_rows(값이 없는 행도 포함한 전체 모집단), defined_rows(분자가 비교하거나 합산하는 값이 있는 행만). 예: '전체 운행 중 지연 비율'은 all_rows. '전체 기간'이나 '모든 숫자를 소수점 둘째 자리로 표시'는 분모 범위가 아니므로 null. null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다
+             */
+            denominator_scope?: ("all_rows" | "defined_rows") | null;
+            /**
              * Ranked By
              * @description top_share가 있을 때만: 이 측정값은 바깥 그룹마다 안쪽 행 중 이 안쪽 측정값(m0…)이 높은 상위 퍼센트의 행만 센다 (상위 1% 유저의 획득량: column m0, ranked_by m0). 순위는 이 측정값 자기 조건이 남긴 행 중 그 값이 0보다 큰 행 사이에서 매긴다
              */
@@ -9047,6 +9086,7 @@ export interface components {
              * @default []
              */
             refers: components["schemas"]["TermRef"][];
+            join_path?: components["schemas"]["JoinPathChoice"] | null;
         };
         /** Outline */
         Outline: {

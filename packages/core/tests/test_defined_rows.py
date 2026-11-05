@@ -5,6 +5,8 @@ delay is empty, in its denominator: 39.49% for 40.63%). Synthetic tables only.""
 import sys
 from pathlib import Path
 
+import pytest
+
 from core.analysis.interpret import Filter
 from core.knowledge.model import MetricKnowledge
 from core.query.plan import compile_plan
@@ -155,7 +157,7 @@ def test_the_answer_shows_the_reason_as_counted():
     assert "ratio.defined_rows" in [n.code for n in got.notes]
 
 
-def test_a_whole_count_said_by_the_question_or_its_definition_stays_whole():
+def test_a_whole_count_selected_in_the_spec_or_its_definition_stays_whole():
     """Review db2943084 No 2: the rows without a delay, included as the question and the
     total's definition say, were taken out of it (33.3% for 25%)."""
     from test_query_semantics import _ran as ran
@@ -169,7 +171,10 @@ def test_a_whole_count_said_by_the_question_or_its_definition_stays_whole():
     plain = snapshot([TRIPS], metrics=[TRIPS_N, LATE_N])
     compiled = compile_plan(
         plain,
-        QuerySpec(answerable=True, measures=[measure]),
+        QuerySpec(
+            answerable=True,
+            measures=[measure.model_copy(update={"denominator_scope": "all_rows"})],
+        ),
         question="전체 운행 중 지연된 운행 비율은?",
     )
     assert ran(loaded(plain, ROWS), compiled.sql) == [(0.25,)]
@@ -191,9 +196,220 @@ def test_a_whole_period_is_no_whole_count():
         )
         assert ran(loaded(known, ROWS), compiled.sql) == [(1 / 3,)], question
     compiled = compile_plan(
-        known, QuerySpec(answerable=True, measures=[measure]), question="전체 운행 중 지연 비율은?"
+        known,
+        QuerySpec(
+            answerable=True,
+            measures=[measure.model_copy(update={"denominator_scope": "all_rows"})],
+        ),
+        question="전체 운행 중 지연 비율은?",
     )
     assert ran(loaded(known, ROWS), compiled.sql) == [(0.25,)]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "지연 비율은?",
+        "지연 비율은? 답변의 모든 숫자를 소수점 둘째 자리로 표시해줘.",
+        "Show the share of delayed trips. Round all numbers to two decimals.",
+        "遅延の割合は? すべての数値を小数点以下2桁で表示してください。",
+        "전체 기간의 지연 비율은?",
+        "전체 운행 중 지연 비율은?",
+    ],
+)
+def test_question_prose_never_changes_the_population_of_the_same_spec(question):
+    known = snapshot([TRIPS], metrics=[TRIPS_N, LATE_N])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=LATE_N.id, label="지연 비율", divide_by=TRIPS_N.id)],
+    )
+    plain = compile_plan(known, spec)
+    asked = compile_plan(known, spec, question=question)
+    assert asked.sql == plain.sql
+    assert _ran(loaded(known, ROWS), asked.sql) == [(1 / 3,)]
+
+
+@pytest.mark.parametrize(
+    ("scope", "definition", "expected"),
+    [
+        ("all_rows", "", 1 / 4),
+        ("all_rows", "지연 값이 있는 운행 건수", 1 / 4),
+        ("defined_rows", "", 1 / 3),
+        ("defined_rows", "전체 운행 건수", 1 / 3),
+        (None, "", 1 / 3),
+        (None, "전체 운행 건수", 1 / 4),
+    ],
+)
+def test_explicit_denominator_population_is_checked_by_the_independent_oracle(
+    scope, definition, expected
+):
+    from oracle.engine import differ
+
+    denominator = TRIPS_N.model_copy(update={"description": definition})
+    known = snapshot([TRIPS], metrics=[denominator, LATE_N])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                metric=LATE_N.id,
+                label="지연 비율",
+                divide_by=TRIPS_N.id,
+                denominator_scope=scope,
+            )
+        ],
+    )
+    result = differ(known, spec, ROWS)
+    assert result.kind == "match", result
+    # Hand-counted: one positive delay, three known delays, four trips in total.
+    # Compiler/interpreter agreement alone could hide the same mistake in both.
+    assert result.actual == [(expected,)]
+    assert [row.values for row in result.expected.rows] == [(expected,)]
+
+
+def test_an_explicit_defined_population_overrides_a_whole_registered_definition():
+    whole = TRIPS_N.model_copy(update={"description": "전체 운행 건수"})
+    known = snapshot([TRIPS], metrics=[whole, LATE_N])
+    measure = Measure(
+        metric=LATE_N.id,
+        label="지연 비율",
+        divide_by=TRIPS_N.id,
+        denominator_scope="defined_rows",
+    )
+    value, notes = share(known, measure)
+    assert value == 1 / 3
+    assert "ratio.defined_rows" in notes
+
+
+@pytest.mark.parametrize("kind", ["sum_distinct", "equality", "membership", "attribute_equality"])
+@pytest.mark.parametrize("scope", [None, "all_rows", "defined_rows"])
+def test_explicit_population_is_not_lost_to_automatic_denominator_heuristics(kind, scope):
+    from oracle.engine import differ
+
+    trips = TRIPS.model_copy(
+        update={"columns": [*TRIPS.columns, column("rider", "string", "identifier")]}
+    )
+    rows = {"d.trips": [(*row, f"rider-{i}") for i, row in enumerate(ROWS["d.trips"])]}
+    if kind == "sum_distinct":
+        denominator = MetricKnowledge(
+            id="d.trips.riders", name="riders", label="이용자", table="d.trips",
+            aggregation="count_distinct", target_column="rider", time_column=None,
+        )  # fmt: skip
+        numerator = MetricKnowledge(
+            id="d.trips.total_delay", name="total_delay", label="지연 합", table="d.trips",
+            aggregation="sum", target_column="late", time_column=None,
+        )  # fmt: skip
+        # Delay sum is 2. Four distinct riders, three with a known delay.
+        expected = 2 / 3 if scope == "defined_rows" else 2 / 4
+    else:
+        if kind == "attribute_equality":
+            trips = trips.model_copy(
+                update={
+                    "columns": [
+                        c.model_copy(update={"role": "attribute"}) if c.name == "late" else c
+                        for c in trips.columns
+                    ]
+                }
+            )
+        denominator = TRIPS_N
+        condition = Filter(
+            column="late",
+            op="in" if kind == "membership" else "=",
+            value=["0"] if kind == "membership" else "0",
+        )
+        numerator = count("on_time", condition)
+        # Exactly one zero delay, three known delays, four trips.
+        expected = 1 / 3 if scope == "defined_rows" else 1 / 4
+    known = snapshot([trips], metrics=[denominator, numerator])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                metric=numerator.id,
+                label="비율",
+                divide_by=denominator.id,
+                denominator_scope=scope,
+            )
+        ],
+    )
+    result = differ(known, spec, rows)
+    assert result.kind == "match", result
+    assert result.actual == [(expected,)]
+    assert [row.values for row in result.expected.rows] == [(expected,)]
+    if scope == "defined_rows":
+        from datetime import date
+
+        from test_query import FakeModel
+        from test_query_semantics import on_duck
+
+        from core.query.answer import answer
+
+        answered = answer(
+            "값이 있는 행을 기준으로 비율을 알려줘",
+            known,
+            client=FakeModel(spec.model_dump(mode="json")),
+            model_id="scripted",
+            run_sql=on_duck(known, rows),
+            today=date(2026, 11, 5),
+        )
+        assert answered.status == "answered", answered.message
+        assert float(answered.rows[0][0]) == pytest.approx(expected)
+        assert answered.spec.measures[0].denominator_scope == "defined_rows"
+
+
+@pytest.mark.parametrize("null_filter", [False, True])
+def test_an_explicit_defined_population_without_a_value_to_define_is_refused(null_filter):
+    from oracle.interpreter import Undefined, interpret
+
+    from core.query.plan import PlanRefusal
+
+    numerator = (
+        count("unknown", Filter(column="late", op="is null", value="")) if null_filter else TRIPS_N
+    )
+    known = snapshot([TRIPS], metrics=[TRIPS_N, numerator] if null_filter else [TRIPS_N])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                metric=numerator.id,
+                label="비율",
+                divide_by=TRIPS_N.id,
+                denominator_scope="defined_rows",
+            )
+        ],
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, spec)
+    assert refused.value.code == "plan.unplanned"
+    assert refused.value.params["field"] == "denominator_scope"
+    with pytest.raises(Undefined, match=r"denominator_scope\.unsupported"):
+        interpret(known, spec, ROWS)
+
+
+def test_normalization_preserves_an_unsupported_explicit_population():
+    from oracle.interpreter import Undefined, interpret
+
+    from core.query.plan import PlanRefusal
+    from core.query.settle import settle
+
+    known = snapshot([TRIPS], metrics=[TRIPS_N])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table=TRIPS.id,
+                aggregation="count",
+                label="운행",
+                denominator_scope="defined_rows",
+            )
+        ],
+    )
+    settled = settle(known, spec)
+    assert settled.measures[0].denominator_scope == "defined_rows"
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, settled)
+    assert refused.value.code == "plan.unplanned"
+    with pytest.raises(Undefined, match=r"denominator_scope\.unsupported"):
+        interpret(known, settled, ROWS)
 
 
 def test_a_sum_of_a_measure_over_a_count_of_rows_is_their_average():

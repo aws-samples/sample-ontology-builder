@@ -177,7 +177,15 @@ def test_i2_a_period_off_the_measures_time_or_a_measure_without_its_period_is_a_
 def test_i6_a_table_reached_two_ways_in_one_plan_is_a_bug():
     knowledge = _two_ways(0.99, 0.6)
     bound = resolve(
-        knowledge,
+        knowledge.model_copy(
+            update={
+                "joins": [
+                    j
+                    for j in knowledge.joins
+                    if not (j.child_table == "dw.orders" and j.parent_table == "dw.users2")
+                ]
+            }
+        ),
         QuerySpec(
             answerable=True,
             measures=[amount()],
@@ -1056,6 +1064,14 @@ def plan_refusals() -> set[str]:
         measured_at=datetime.now(UTC),
     )
     return {
+        _refusal(
+            spec(
+                measures=[amount()],
+                dimensions=[
+                    Dimension(table="dw.users", column="guild_id", label="Guild", via=["missing"])
+                ],
+            )
+        ),
         _refusal(
             spec(
                 measures=[amount()],

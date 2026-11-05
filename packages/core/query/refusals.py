@@ -213,8 +213,12 @@ PLAN = {
         "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 적습니다."
     ),
     "path.ambiguous": (
-        "{start}에서 {goal}(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 않습니다: "
+        "{start}에서 {goal}(으)로 가는 관계가 여럿이라 어떤 기준인지 자동으로 선택할 수 없습니다: "
         "{chains}.{hint}"
+    ),
+    "path.invalid": (
+        "{start}에서 {goal}(으)로 계산에 지정된 관계를 현재 지식에서 확인할 수 없습니다. "
+        "질문에 관계의 기준을 더 구체적으로 적어 다시 요청해 주세요."
     ),
     "path.none": "{start}에서 {goal}(으)로 이어지는 확인된 조인이 없습니다.",
     "period.column_elsewhere": (
@@ -413,6 +417,7 @@ REVIEW = {
     "review.figure": (
         "답을 질문과 대조해 보니 질문이 묻는 것과 다른 수치를 계산했습니다: {problem}"
     ),
+    "review.relationship_unconfirmed": "계산에 지정된 관계를 유지한 답인지 확인하지 못했습니다.",
     "review.unresolved_empty": (
         "조회가 질문에 맞는지 확인하지 못해, 빈 결과를 자료 없음으로 확정할 수 없습니다: {problem}"
     ),

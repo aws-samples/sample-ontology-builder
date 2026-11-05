@@ -38,6 +38,36 @@ test('known refusal codes preserve identifiers and use only their required param
   );
 });
 
+test('date clarification messages ask for dates without exposing model fields', async () => {
+  const source = 'source_date';
+  const refusals = [
+    { code: 'period.column_elsewhere', params: { column_label: source } },
+    {
+      code: 'period.column_unused',
+      params: { measure: 'revenue', own: source, column_label: 'other_date' },
+    },
+    { code: 'period.quote_not_asked', params: { quote: source } },
+    { code: 'period.quote_without_year', params: { quote: source } },
+    { code: 'time.ambiguous', params: { table_label: 'orders', candidates: source } },
+    {
+      code: 'window.anchor_self',
+      params: {
+        text: `revenue: 창의 기준일(anchor)이 세는 행의 날짜 자신(${source})이라 행마다 늘 창 안이거나 늘 밖입니다. 특정 날짜의 앞뒤 며칠이면 창 대신 그 측정값의 조건(filters)에 날짜 범위를 between으로 적으세요(예: 3월 10일 전 3일은 between [3월 7일, 3월 9일]). 대상마다의 가장 이른·늦은 날 기준이면 anchor_pick을 적으세요.`,
+      },
+    },
+  ];
+  for (const language of ['ko', 'en', 'ja']) {
+    await i18n.changeLanguage(language);
+    for (const refusal of refusals) {
+      const text = sayRefusal(i18n.getFixedT(null, 'refusals'), refusal);
+      expect(text, refusal.code).toContain(source);
+      expect(text, refusal.code).not.toMatch(
+        /period\.column|RelativePeriod|anchor_pick|filters|rows_in|between/,
+      );
+    }
+  }
+});
+
 test('unknown, missing and non-scalar refusal parameters keep the original fallback', async () => {
   await i18n.changeLanguage('en');
   const t = i18n.getFixedT(null, 'refusals');

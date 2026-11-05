@@ -44,8 +44,12 @@ PLAIN = snapshot(
 # Intent also declares the source of record lists (2026-11-01): two synthetic
 # ledger/upload-history questions through author, compile/fallback and review;
 # the optional-history case retains a ledger record with no history.
+# Intent now names denominator_scope explicitly: tested against hand-counted NULL,
+# equality/membership and distinct-entity worlds through the compiler and answer path.
+# Its reference-level join-ID rule is checked by synthetic catalog/schema tests in
+# test_intent_join_catalog; a live-model prompt-ab comparison has not been run for it.
 BEFORE = {
-    intent: "260f6575f12a69ba16421307f03d9fb925e7253d7e644f8e9bac7bda99c65c09",
+    intent: "85058efa3bd669e3195bbe81499ea90f49c247940c7ca0713dec4ae467e714d0",
     sparql: "03c9b6bc5bf2ba64030de006fad3246e7fbc58632ab8446d9600769d2da1812d",
     direct: "f642715cd6ccc354c51ab8b04140ece50772ae5c67a9bd7d0a87963ad7cff3d2",
 }

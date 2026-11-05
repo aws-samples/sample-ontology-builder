@@ -69,9 +69,13 @@ export function clarificationReply(
       ? { scope_selection_id: scope.id, selected_parts: selected.map((part) => part.index) }
       : undefined;
   }
-  const remember = offer.snapshot.clarification?.kind !== 'choice' && draft.remember;
-  if (draft.choice === 'text')
+  const relationship = offer.snapshot.clarification?.options.some((option) => option.join_path);
+  const remember =
+    !relationship && offer.snapshot.clarification?.kind !== 'choice' && draft.remember;
+  if (draft.choice === 'text') {
+    if (relationship) return undefined;
     return draft.text.trim() ? { text: draft.text.trim(), remember } : undefined;
+  }
   return draft.choice !== null && offer.snapshot.clarification?.options[draft.choice]
     ? { option: draft.choice, remember }
     : undefined;

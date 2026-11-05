@@ -411,9 +411,27 @@ class Data:
     def parents(self, table_id: str) -> list[JoinKnowledge]:
         return [j for j in self.joins if j.child_table == table_id]
 
-    def path(self, start: str, goal: str) -> list[JoinKnowledge] | None:
+    def path(self, start: str, goal: str, via: Iterable[str] = ()) -> list[JoinKnowledge] | None:
         """The N:1 chain from start to goal: the shortest; two shortest ones are
-        ambiguous (§2.1, I6)."""
+        ambiguous (§2.1, I6). Explicit references follow the named relationship chain."""
+        selected = list(via)
+        if selected:
+            by_id = {j.id: j for j in self.joins}
+            chain = []
+            here = start
+            for name in selected:
+                join = by_id.get(name)
+                if (
+                    join is None
+                    or join.child_table != here
+                    or (join.parent_unique is False and not join.parent_repeats)
+                ):
+                    raise Undefined("path.invalid", f"{start} -> {goal}: {selected}")
+                chain.append(join)
+                here = join.parent_table
+            if here != goal:
+                raise Undefined("path.invalid", f"{start} -> {goal}: {selected}")
+            return chain
         if start == goal:
             return []
         frontier: list[list[JoinKnowledge]] = [[]]
@@ -430,22 +448,24 @@ class Data:
                         nxt.append([*chain, j])
             if found:
                 if len(found) > 1:
-                    raise uncovered("path.ambiguous", f"{start} -> {goal}")
+                    raise Undefined("path.ambiguous", f"{start} -> {goal}")
                 return found[0]
             for chain in nxt:
                 seen.add(chain[-1].parent_table)
             frontier = nxt
         return None
 
-    def value(self, table_id: str, row: dict, target: str, column: str) -> Any:
+    def value(
+        self, table_id: str, row: dict, target: str, column: str, via: Iterable[str] = ()
+    ) -> Any:
         """A column of the row's table or of a parent reached through N:1 joins; an
         orphan's parent columns are NULL."""
-        if target == table_id:
+        if target == table_id and not via:
             return row.get(column)
-        if _DURING in row and target in row[_DURING]:
+        if not via and _DURING in row and target in row[_DURING]:
             # 정의 표 during (each): the period row the counted row fell in, beside it.
             return row[_DURING][target].get(column)
-        chain = self.path(table_id, target)
+        chain = self.path(table_id, target, via)
         if chain is None:
             raise uncovered("condition.unreachable", f"{table_id} -> {target}")
         here: dict | None = row
@@ -455,9 +475,9 @@ class Data:
                 return None
         return here.get(column)
 
-    def reaches(self, table_id: str, target: str) -> bool:
+    def reaches(self, table_id: str, target: str, via: Iterable[str] = ()) -> bool:
         try:
-            return self.path(table_id, target) is not None
+            return self.path(table_id, target, via) is not None
         except Undefined:
             return False
 
@@ -753,7 +773,7 @@ def condition_holds(data: Data, table_id: str, row: dict, cond: Condition) -> bo
             raise Undefined("filter.value", f"{cond.op} takes one value")
         if cond.op in (">", ">=", "<", "<=", "like", "not like") and literal == "":
             raise Undefined("filter.value", "empty")
-    value = data.value(table_id, row, cond.table, cond.column)
+    value = data.value(table_id, row, cond.table, cond.column, cond.via)
     held = holds(cond.op, col, value, literal, data.readings)
     if not held or getattr(cond, "reading", None) != "entries":
         return held
@@ -802,7 +822,7 @@ def in_code_set(data: Data, table_id: str, row: dict, cond: Condition) -> bool:
         raise Undefined("filter.code_set_op", cond.op)
     if f"{cond.table}.{cond.column}" not in found.columns:
         raise Undefined("filter.code_set_column", f"{cond.table}.{cond.column}")
-    code = data.value(table_id, row, cond.table, cond.column)
+    code = data.value(table_id, row, cond.table, cond.column, cond.via)
     dictionary = data.table(found.table)
     counted = data.table(table_id)
     times = [c.name for c in counted.columns if c.role == "time"]
@@ -929,7 +949,11 @@ def resolve_time(
     # A time bucket of the table's own is the period's time, whatever its column's role
     # (§2.1 "같은 테이블의 시간 차원"); with none, the table's one date is of the time role.
     own = sorted(
-        {d.column for d in spec.dimensions if d.time_grain and d.table == table_id and d.column}
+        {
+            d.column
+            for d in spec.dimensions
+            if d.time_grain and d.table == table_id and d.column and not d.via
+        }
         & set(dated_columns(t))
     )
     if len(own) == 1:
@@ -1085,8 +1109,15 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         window=m.window,
         shift=m.period_shift,
     )
+    if m.denominator_scope is not None and not divide:
+        raise Undefined("denominator_scope.unsupported", "a population needs a denominator")
     if divide:
         other = _metric(data.snapshot, divide)
+        if m.denominator_scope == "defined_rows" and other.table != table:
+            raise Undefined(
+                "denominator_scope.unsupported",
+                "defined values must belong to the denominator's population",
+            )
         figure.divide_by = _figure(
             data,
             spec,
@@ -1100,18 +1131,30 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
                     conditions,
                     other,
                     column if agg == "sum" and metric_time == other.time_column else None,
+                    m.denominator_scope,
                 ),
             ),
         )
     return figure
 
 
-def _defined(data: Data, table: str, conditions: list, other, summed: str | None = None) -> list:
+def _defined(
+    data: Data,
+    table: str,
+    conditions: list,
+    other,
+    summed: str | None = None,
+    scope: str | None = None,
+) -> list:
     """D32 ratio.defined: a count dividing a share that compares (or sums) a measure column of the
     counted table counts only the rows where that column holds a value, unless it holds
-    the column to a condition itself, or its names or description say every row (the
-    oracle asks no question in words)."""
+    the column to a condition itself. An explicit population takes precedence over the
+    registered names and description. The question's prose is not a compiler input."""
     if other.aggregation not in ("count", "count_distinct"):
+        if scope is not None:
+            raise Undefined("denominator_scope.unsupported", "the denominator is not a count")
+        return []
+    if scope == "all_rows":
         return []
     whole = re.compile(
         r"전체|모든|전부|총\s*\S*수|全体|全部|すべて|\b(?:all|every|entire|whole|total)\b", re.I
@@ -1125,8 +1168,11 @@ def _defined(data: Data, table: str, conditions: list, other, summed: str | None
     def of_rows(text: str) -> bool:
         return any(not of_time.match(text[w.end() :]) for w in whole.finditer(text))
 
-    if any(of_rows(t or "") for t in [other.label, *other.synonyms, other.description]):
+    if scope is None and any(
+        of_rows(t or "") for t in [other.label, *other.synonyms, other.description]
+    ):
         return []
+    explicit = scope == "defined_rows"
     measures = {c.name for c in data.table(table).columns if c.role == "measure"}
     held = {f.column for f in other.filters}
     columns: list[str] = []
@@ -1143,19 +1189,33 @@ def _defined(data: Data, table: str, conditions: list, other, summed: str | None
         (other.target_column is None and other.aggregation == "count")
         or other.target_column in one_a_row
     )
-    if summed is not None and summed in measures and summed not in held and rows:
+    if (
+        summed is not None
+        and (explicit or summed in measures)
+        and (explicit or summed not in held)
+        and (explicit or rows)
+    ):
         # A sum of a measure over the table's rows (not an entity's, such as users):
         # those holding it.
         columns.append(summed)
     for c in conditions:
+        compares_value = (
+            c.op in ("=", "!=", ">", ">=", "<", "<=", "between", "in", "not in", "like", "not like")
+            if explicit
+            else c.op in (">", ">=", "<", "<=", "between")
+        )
+        if explicit and compares_value and c.table != table:
+            raise Undefined("denominator_scope.unsupported", "comparison on another population")
         if (
             c.table == table
-            and c.op in (">", ">=", "<", "<=", "between")
-            and c.column in measures
-            and c.column not in held
+            and compares_value
+            and (explicit or c.column in measures)
+            and (explicit or c.column not in held)
             and c.column not in columns
         ):
             columns.append(c.column)
+    if explicit and not columns:
+        raise Undefined("denominator_scope.unsupported", "no measured population was specified")
     return [Condition(table=table, column=c, op="is not null") for c in columns]
 
 
@@ -1254,14 +1314,19 @@ class Points:
         per: str | None,
         default: str,
         convert: Callable[[Any], Any],
+        via: Iterable[str] = (),
     ) -> Any:
         data = self.data
         data.column(table, column)
+        if via:
+            if pick is not None or filters:
+                raise Undefined("point.via_unsupported", "a selected path cannot also pick rows")
+            return convert(data.value(counted, row, table, column, via))
         if pick is None and not filters and data.reaches(counted, table):
             return convert(data.value(counted, row, table, column))
         pick = pick or default
         for c in filters:
-            if not data.reaches(table, c.table):
+            if not data.reaches(table, c.table, c.via):
                 raise Undefined("point.filter_table", c.table)
         subject = per or _subject_of(data, counted, table)
         if table == subject:
@@ -1307,7 +1372,7 @@ class Points:
 
     def inside(self, counted: str, row: dict, w: contract.Window) -> bool:
         """D25: the row's date within [start_days, end_days) of its anchor."""
-        own = day(self.data.value(counted, row, w.column.table, w.column.column))
+        own = day(self.data.value(counted, row, w.column.table, w.column.column, w.column.via))
         anchor = self.value(
             counted,
             row,
@@ -1318,6 +1383,7 @@ class Points:
             w.per,
             "latest",
             day,
+            w.anchor.via,
         )
         if own is None or anchor is None:
             return False
@@ -1413,7 +1479,7 @@ class During:
 
     def _inside(self, row: dict) -> list[dict]:
         column = self.during.column
-        d = day(self.data.value(self.counted, row, column.table, column.column))
+        d = day(self.data.value(self.counted, row, column.table, column.column, column.via))
         if d is None:
             return []
         out = []
@@ -1483,7 +1549,7 @@ class Presence:
                 raise Undefined("rows_in.range_fields", "a range takes no grain or after")
             data.column(other, rows_in.date)
             data.column(rows_in.of.table, rows_in.of.column)
-            if not data.reaches(counted, rows_in.of.table):
+            if not data.reaches(counted, rows_in.of.table, rows_in.of.via):
                 raise Undefined("rows_in.of_unreachable", rows_in.of.table)
             self.span = {}
             for r in kept:
@@ -1746,7 +1812,7 @@ class Presence:
         if self.span is not None:
             of = self.rows_in.of
             assert of is not None and self.rows_in.start_days is not None
-            anchor = day(self.data.value(self.counted, row, of.table, of.column))
+            anchor = day(self.data.value(self.counted, row, of.table, of.column, of.via))
             if anchor is None:
                 return None  # a subject of no date is neither (정의 표 rows_in.range)
             low = anchor + timedelta(days=self.rows_in.start_days)
@@ -1827,16 +1893,16 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     if during is not None:
         rows = During(ctx, f.table, during).rows(rows)
     for c in question:
-        if not data.reaches(f.table, c.table):
+        if not data.reaches(f.table, c.table, c.via):
             raise uncovered("condition.unreachable", f"{f.table} -> {c.table}")  # D15
     for c in f.conditions:
-        if not data.reaches(f.table, c.table):
+        if not data.reaches(f.table, c.table, c.via):
             raise Undefined("measure.filter_table", c.table)
     rows = [r for r in rows if all(condition_holds(data, f.table, r, c) for c in question)]
     if spec.windows:
         points = Points(ctx)
         for w in spec.windows:
-            if not data.reaches(f.table, w.column.table):
+            if not data.reaches(f.table, w.column.table, w.column.via):
                 raise Undefined("windows.unreachable", f"{f.table} -> {w.column.table}")
         rows = [r for r in rows if all(points.inside(f.table, r, w) for w in spec.windows)]
     for ri in spec.rows_in:
@@ -1845,7 +1911,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     own = [all(condition_holds(data, f.table, r, c) for c in f.conditions) for r in rows]
     if f.window is not None:
         points = Points(ctx)
-        if not data.reaches(f.table, f.window.column.table):
+        if not data.reaches(f.table, f.window.column.table, f.window.column.via):
             raise Undefined("window.unreachable", f"{f.table} -> {f.window.column.table}")
         own = [o and points.inside(f.table, r, f.window) for o, r in zip(own, rows, strict=True)]
     for ri in f.rows_in:
@@ -2064,11 +2130,11 @@ def _own_bucketed(data: Data, dims: list[DimRead], t_i: int, figures: list[Figur
     raw value: each figure on its own date (D12), so any figure's (oracle 4302, 6817)."""
     dr = dims[t_i]
     if dr.kind == "bucket":
-        bucketed = {(dr.dim.table, dr.dim.column)}
+        bucketed = {(dr.dim.table, dr.dim.column, tuple(dr.dim.via))}
     else:
-        bucketed = {(f.table, on) for f in figures if (on := _own_time_column(data, dr, f))}
+        bucketed = {(f.table, on, ()) for f in figures if (on := _own_time_column(data, dr, f))}
     return any(
-        i != t_i and r.kind == "plain" and (r.dim.table, r.dim.column) in bucketed
+        i != t_i and r.kind == "plain" and (r.dim.table, r.dim.column, tuple(r.dim.via)) in bucketed
         for i, r in enumerate(dims)
     )
 
@@ -2077,6 +2143,11 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
     tables = {f.table for f in figures}
     out = []
     for d in spec.dimensions:
+        if d.via:
+            if d.rows_in is not None:
+                raise Undefined("dimension.via_unsupported", "rows_in is a separate population")
+            for figure in figures:
+                data.path(figure.table, d.table, d.via)
         if d.bins is not None:
             # D21: a number's range among the edges.
             if d.time_grain or d.rows_in is not None:
@@ -2099,7 +2170,11 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
             # figure on its own (D12), or the date a figure is counted on (§2.1: the period
             # on a bucketed date of another role). Any other date is a plain bucket.
             counted_on = any(f.table == d.table and f.time == d.column for f in figures)
-            if d.table in tables and (d.column in time_columns(data.table(d.table)) or counted_on):
+            if (
+                not d.via
+                and d.table in tables
+                and (d.column in time_columns(data.table(d.table)) or counted_on)
+            ):
                 out.append(DimRead(d, "own_time", d.time_grain))
             else:
                 out.append(DimRead(d, "bucket", d.time_grain))
@@ -2120,7 +2195,7 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         on = _own_time_column(data, dr, f) or need_time(f)
         v = day(c.row.get(on))
         return None if v is None else bucket(v, dr.grain)
-    raw = data.value(f.table, c.row, d.table, d.column)
+    raw = data.value(f.table, c.row, d.table, d.column, d.via)
     found = row_identity(data.table(d.table), d.column) if d.table == f.table else None
     if dr.kind not in ("bins", "bucket") and found is not None:
         # D22: by who the rows are, shown as the identifier's value and which one it is.
@@ -2514,11 +2589,11 @@ def _states_of_its_day(
     that same day's state, met through joins aligned by day (D30); through one that is
     not, it would be the newest day's: refused (sense.state_newest)."""
     data = Data(snapshot, {})
-    asked = {c.table for c in [*spec.filters, *m.filters]}
-    asked |= {d.table for d in spec.dimensions if d.table and not d.time_grain}
-    for other in sorted(asked - {t.id}):
+    asked = {(c.table, tuple(c.via)) for c in [*spec.filters, *m.filters]}
+    asked |= {(d.table, tuple(d.via)) for d in spec.dimensions if d.table and not d.time_grain}
+    for other, via in sorted(asked - {(t.id, ())}):
         try:
-            chain = data.path(t.id, other) or []
+            chain = data.path(t.id, other, via) or []
         except Undefined:
             continue
         for j in chain:
@@ -2539,11 +2614,11 @@ def _refuse_other_days(data: Data, spec: QuerySpec | contract.InnerQuery) -> Non
         counted = m.table or metrics.get(m.metric or "")
         if counted is None or counted not in data.tables:
             continue
-        read = [c.table for c in [*spec.filters, *m.filters]]
-        read += [d.table for d in spec.dimensions if d.column and d.rows_in is None]
-        for other in sorted(set(read) - {counted}):
+        read = [(c.table, tuple(c.via)) for c in [*spec.filters, *m.filters]]
+        read += [(d.table, tuple(d.via)) for d in spec.dimensions if d.column and d.rows_in is None]
+        for other, via in sorted(set(read) - {(counted, ())}):
             try:
-                chain = data.path(counted, other) or []
+                chain = data.path(counted, other, via) or []
             except Undefined:
                 continue  # two ways there: refused or uncovered where it is read
             for j in chain:
@@ -3019,13 +3094,13 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
     two of its conditions or by one of its conditions and a figure's own: no row meets it,
     and its figures would be 0 for no reason the question gave. Refused."""
 
-    def equals(conditions: list[Condition]) -> dict[tuple[str, str], set[str]]:
-        found: dict[tuple[str, str], set[str]] = {}
+    def equals(conditions: list[Condition]) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
+        found: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
         for c in conditions:
             if c.op == "=" or (c.op == "in" and isinstance(c.value, list) and len(c.value) == 1):
                 value = c.value[0] if isinstance(c.value, list) else c.value
                 said = day(value)
-                found.setdefault((c.table, c.column), set()).add(
+                found.setdefault((c.table, c.column, tuple(c.via)), set()).add(
                     said.isoformat() if said else str(value)
                 )
         return found
@@ -3081,8 +3156,8 @@ def _refuse_windows_of_no_rows(spec: QuerySpec) -> None:
     for w in windows:
         if w.start_days >= w.end_days:
             raise Undefined("window.empty", f"{w.start_days}..{w.end_days}")
-        own = (w.column.table, w.column.column)
-        if w.anchor_pick is None and (w.anchor.table, w.anchor.column) == own:
+        own = (w.column.table, w.column.column, tuple(w.column.via))
+        if w.anchor_pick is None and (w.anchor.table, w.anchor.column, tuple(w.anchor.via)) == own:
             raise Undefined("window.anchor_self", f"{own}")
 
 
@@ -3100,6 +3175,8 @@ def _check_period_column(ctx: Context, figures: list[Figure]) -> None:
     if period is None or period.column is None:
         return
     ref = period.column
+    if ref.via:
+        raise Undefined("period.column.via_unsupported", "a period is on a figure's own date")
     col = ctx.data.column(ref.table, ref.column)
     if not (col.role == "time" or col.type in ("date", "timestamp")):
         raise Undefined("period.column_not_time", f"{ref.table}.{ref.column}")
@@ -3955,7 +4032,7 @@ def funnel_answer(ctx: Context) -> Answer:
         data.column(table, subject)
         data.column(table, time)
         for c in s.filters:
-            if not data.reaches(table, c.table):
+            if not data.reaches(table, c.table, c.via):
                 raise Undefined("funnel.step_filter", c.table)
         read.append((table, subject, time))
     # D7: a question's condition narrows the rows of its step table; elsewhere it asks

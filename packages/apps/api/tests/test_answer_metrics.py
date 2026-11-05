@@ -36,10 +36,12 @@ def test_a_run_s_end_is_one_line_in_all_and_by_model(capsys, status, crashed, fa
         "Questions": "Count",
         "Failed": "Count",
         "Crashed": "Count",
+        "RelationshipAsked": "Count",
         "AnswerMs": "Milliseconds",
     }
     assert (said["Questions"], said["Failed"], said["Crashed"]) == (1, failed, int(crashed))
     assert (said["AnswerMs"], said["Model"]) == (4_200, SONNET)
+    assert said["RelationshipAsked"] == 0
     # Nothing of a project, a person or the customer's data names a metric.
     assert set(said) == {"_aws", "Model", *units}
 
@@ -49,7 +51,9 @@ def _ended(monkeypatch) -> list[tuple[str, bool, str]]:
     monkeypatch.setattr(
         answer_metrics,
         "finished",
-        lambda status, *, crashed, ms, model_id: ended.append((status, crashed, model_id)),
+        lambda status, *, crashed, ms, model_id, relationship_asked=False: ended.append(
+            (status, crashed, model_id)
+        ),
     )
     return ended
 
@@ -93,3 +97,17 @@ def test_a_question_whose_run_raised_is_said_crashed_and_failed(
 
     [(status, crashed, model_id)] = ended
     assert (status, crashed) == ("failed", True) and model_id
+
+
+def test_a_run_that_asks_which_relationship_and_a_reply_that_picks_one_are_counted(capsys):
+    answer_metrics.finished(
+        "answered", crashed=False, ms=10, model_id=SONNET, relationship_asked=True
+    )
+    answer_metrics.relationship_chosen()
+
+    asked, chosen = (json.loads(line) for line in capsys.readouterr().out.splitlines())
+    assert asked["RelationshipAsked"] == 1
+    [directive] = chosen["_aws"]["CloudWatchMetrics"]
+    assert directive["Namespace"] == "Knoria" and directive["Dimensions"] == [[]]
+    assert [m["Name"] for m in directive["Metrics"]] == ["RelationshipChosen"]
+    assert set(chosen) == {"_aws", "RelationshipChosen"}

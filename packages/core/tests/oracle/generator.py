@@ -12,9 +12,10 @@ child rows, NULL keys, nullable codes, a second date column.
 """
 
 import random
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from itertools import product
 from typing import Any, TypeVar
 
 from core.analysis.interpret import Filter
@@ -466,6 +467,373 @@ class Example:
     world: World
     spec: QuerySpec
     features: set[str]
+
+
+# These draws are separate from the older numbered grammar, as ranged_example is:
+# adding ratio coverage must not change the meaning of a recorded survey seed.
+RATIO = "o.ratio"
+RATIO_SCOPES = (None, "all_rows", "defined_rows")
+RATIO_NUMERATORS = ("sum", "count_gt", "count_eq", "count_in")
+RATIO_DENOMINATORS = ("rows", "distinct_entity", "distinct_row")
+RATIO_CASES = tuple(
+    product(RATIO_SCOPES, RATIO_NUMERATORS, RATIO_DENOMINATORS, (False, True), (False, True))
+)
+RATIO_UNSUPPORTED = (
+    "no_measured_value",
+    "no_denominator",
+    "non_count_denominator",
+    "different_table",
+    "different_time",
+)
+
+
+def ratio_example(
+    c: Chooser,
+    *,
+    scope="random",
+    numerator=None,
+    denominator=None,
+    identity=None,
+    whole=None,
+) -> Example:
+    """A nullable measure divided by a population, with randomized rows and definitions.
+
+    Every group includes a NULL-only entity, repeated entities and values on both sides
+    of the drawn comparison. A row key and a per-row identity are different notions:
+    the former counts physical rows; the latter substitutes a second identifier for a
+    placeholder. The ratio may inherit divide_by or name it in the QuerySpec, and a
+    comparison may be registered or local to the measure.
+    """
+    scope = c.pick(RATIO_SCOPES) if scope == "random" else scope
+    numerator = numerator or c.pick(RATIO_NUMERATORS)
+    denominator = denominator or c.pick(RATIO_DENOMINATORS)
+    identity = c.chance(0.5) if identity is None else identity
+    whole = c.chance(0.5) if whole is None else whole
+    grouped, inherited, local_filter = c.chance(0.5), c.chance(0.5), c.chance(0.5)
+    threshold = c.int(1, 9)
+    marker = c.pick(["~", "-"])
+    numeric_type = c.pick(["bigint", "double"])
+    table = _table(
+        RATIO,
+        [
+            _col("row_id", "string", "identifier"),
+            _col("account_ref", "string", "identifier"),
+            _col("alt_ref", "string", "identifier"),
+            _col("amount", numeric_type, "measure"),
+            _col("segment", "string", "code"),
+        ],
+        key_columns=["row_id"],
+        key_verified=True,
+        row_identities=(
+            [RowIdentity(column="account_ref", marker=marker, instead="alt_ref")]
+            if identity
+            else []
+        ),
+    )
+    rows = []
+    for group in ("a", "b") if grouped else ("all",):
+        values = [
+            ("repeat", None, threshold),
+            ("repeat", None, threshold + 2),
+            ("other", None, threshold - 2),
+            ("null_only", None, None),
+            (None, None, None),
+        ]
+        if identity:
+            # The replacement text can equal a plain identifier without naming the
+            # same subject. A missing replacement does not become one shared entity.
+            values += [
+                (marker, "repeat", threshold + 1),
+                (marker, "alt_null_only", None),
+                (marker, None, threshold),
+            ]
+        for _ in range(c.int(0, 8)):
+            values.append(
+                (
+                    c.pick(["repeat", "other", "extra", None, *([marker] if identity else [])]),
+                    c.pick(["repeat", "extra", None]),
+                    c.pick([None, 0, -threshold, threshold, c.int(-9, 20)]),
+                )
+            )
+        for account, alternative, amount in values:
+            rows.append((f"r{len(rows)}", account, alternative, amount, group))
+    rows = c.subset(rows, len(rows), len(rows))
+    below = MetricKnowledge(
+        id=f"{RATIO}.population",
+        name="population",
+        label="all events" if whole else "population",
+        table=RATIO,
+        aggregation="count" if denominator == "rows" else "count_distinct",
+        target_column={
+            "rows": None,
+            "distinct_entity": "account_ref",
+            "distinct_row": "row_id",
+        }[denominator],
+        time_column=None,
+    )
+    filters = []
+    if numerator != "sum":
+        op = {"count_gt": ">", "count_eq": "=", "count_in": "in"}[numerator]
+        value = [str(threshold), str(threshold + 2)] if op == "in" else str(threshold)
+        filters = [Filter(column="amount", op=op, value=value)]
+    above = MetricKnowledge(
+        id=f"{RATIO}.numerator",
+        name="numerator",
+        label="measured numerator",
+        table=RATIO,
+        aggregation="sum" if numerator == "sum" else "count",
+        target_column="amount" if numerator == "sum" else None,
+        time_column=None,
+        filters=[] if local_filter else filters,
+        divide_by=below.id if inherited else None,
+    )
+    measure = Measure(
+        metric=above.id,
+        label="ratio",
+        divide_by=None if inherited else below.id,
+        denominator_scope=scope,
+        filters=(
+            [Condition(table=RATIO, column=f.column, op=f.op, value=f.value) for f in filters]
+            if local_filter
+            else []
+        ),
+    )
+    features = {
+        "measure.divide_by",
+        f"ratio.scope.{scope or 'automatic'}",
+        f"ratio.numerator.{numerator}",
+        f"ratio.denominator.{denominator}",
+        "ratio.whole" if whole else "ratio.implicit",
+        "ratio.inherited" if inherited else "ratio.spec_divide_by",
+        "ratio.local_filter" if local_filter else "ratio.registered_filter",
+        f"ratio.number.{numeric_type}",
+        "ratio.nulls",
+        "ratio.repeated_entities",
+    }
+    if identity:
+        features.add("ratio.row_identity")
+    if grouped:
+        features.add("ratio.grouped")
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 9, 27, tzinfo=UTC),
+        analysis_runs=[],
+        tables=[table],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[above, below],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[measure],
+        dimensions=[Dimension(table=RATIO, column="segment", label="segment")] if grouped else [],
+    )
+    return Example(World(snapshot, {RATIO: rows}, features), spec, features)
+
+
+def ratio_draws(n: int, seed: int = 0) -> Iterator[tuple[int, Example]]:
+    """Balanced scope, numerator, population, identity and definition coverage.
+
+    One complete pass covers every combination; each pass/seed draws fresh data,
+    comparison thresholds, grouping and the location of the ratio/filter declarations.
+    """
+    for i in range(n):
+        at = seed * 1_000_003 + i
+        scope, numerator, denominator, identity, whole = RATIO_CASES[i % len(RATIO_CASES)]
+        yield (
+            at,
+            ratio_example(
+                RandomChooser(at),
+                scope=scope,
+                numerator=numerator,
+                denominator=denominator,
+                identity=identity,
+                whole=whole,
+            ),
+        )
+
+
+def unsupported_ratio_example(c: Chooser, kind: str) -> Example:
+    """Well-formed declarations whose explicit population is not supported."""
+    if kind not in RATIO_UNSUPPORTED:
+        raise ValueError(kind)
+    ex = ratio_example(c, scope="defined_rows", numerator="sum", denominator="rows")
+    above, below = ex.world.snapshot.metrics
+    measure = ex.spec.measures[0]
+    if kind == "no_measured_value":
+        above = above.model_copy(update={"aggregation": "count", "target_column": None})
+    elif kind == "no_denominator":
+        above = above.model_copy(update={"divide_by": None})
+        measure = measure.model_copy(update={"divide_by": None})
+    elif kind == "non_count_denominator":
+        below = below.model_copy(update={"aggregation": "sum", "target_column": "amount"})
+    elif kind == "different_table":
+        table = ex.world.snapshot.tables[0].model_copy(
+            update={"id": "o.other_ratio", "name": "other_ratio"}
+        )
+        ex.world.snapshot = ex.world.snapshot.model_copy(
+            update={"tables": [*ex.world.snapshot.tables, table]}
+        )
+        ex.world.rows[table.id] = list(ex.world.rows[RATIO])
+        below = below.model_copy(update={"table": table.id})
+        # No cross-table breakdown: isolate the unsupported population.
+        ex.spec = ex.spec.model_copy(update={"dimensions": []})
+    else:
+        table = ex.world.snapshot.tables[0]
+        table = table.model_copy(
+            update={
+                "columns": [
+                    *table.columns,
+                    _col("first_on", "date", "time"),
+                    _col("second_on", "date", "time"),
+                ]
+            }
+        )
+        ex.world.snapshot = ex.world.snapshot.model_copy(update={"tables": [table]})
+        ex.world.rows[RATIO] = [(*row, c.pick(DAYS), c.pick(DAYS)) for row in ex.world.rows[RATIO]]
+        above = above.model_copy(update={"time_column": "first_on"})
+        below = below.model_copy(update={"time_column": "second_on"})
+    ex.world.snapshot = ex.world.snapshot.model_copy(update={"metrics": [above, below]})
+    ex.spec = ex.spec.model_copy(update={"measures": [measure]})
+    ex.features.add(f"ratio.unsupported.{kind}")
+    return ex
+
+
+ROLE_KINDS = ("both", "filters", "mixed", "two_hops", "window")
+ROUTES, LOCATIONS, REGIONS = "o.routes", "o.locations", "o.regions"
+ORIGIN, DESTINATION, REGION = "routes.origin", "routes.destination", "locations.region"
+
+
+def role_example(c: Chooser, kind: str | None = None) -> Example:
+    """Two roles of the same parent, sometimes continuing through another shared join."""
+    kind = kind or c.pick(ROLE_KINDS)
+    if kind not in ROLE_KINDS:
+        raise ValueError(kind)
+    routes = _table(
+        ROUTES,
+        [
+            _col("id", "string", "identifier"),
+            _col("origin", "string", "identifier"),
+            _col("destination", "string", "identifier"),
+            _col("amount", "bigint", "measure"),
+        ],
+        key_columns=["id"],
+        key_verified=True,
+    )
+    locations = _table(
+        LOCATIONS,
+        [
+            _col("id", "string", "identifier"),
+            _col("name", "string", "attribute"),
+            _col("region", "string", "identifier"),
+            _col("opens_on", "date", "time"),
+        ],
+        role="dimension",
+        key_columns=["id"],
+        key_verified=True,
+    )
+    regions = _table(
+        REGIONS,
+        [_col("id", "string", "identifier"), _col("name", "string", "attribute")],
+        role="dimension",
+        key_columns=["id"],
+        key_verified=True,
+    )
+    joins = [
+        _join(ROUTES, LOCATIONS, [(column, "id")], False).model_copy(
+            update={"id": ident, "coverage": coverage, "parent_unique": True}
+        )
+        for column, ident, coverage in (
+            ("origin", ORIGIN, 0.9993),
+            ("destination", DESTINATION, 0.9991),
+        )
+    ]
+    joins.append(
+        _join(LOCATIONS, REGIONS, [("region", "id")], True).model_copy(update={"id": REGION})
+    )
+    routes_rows = [
+        (f"r{i}", origin, destination, c.int(1, 20))
+        for i, (origin, destination) in enumerate(
+            [
+                ("a", "b"),
+                ("b", "a"),
+                ("a", "a"),
+                ("missing", "c"),
+                (None, "a"),
+                *[
+                    (c.pick(["a", "b", "c", None]), c.pick(["a", "b", "c", "missing"]))
+                    for _ in range(c.int(0, 10))
+                ],
+            ]
+        )
+    ]
+    rows = {
+        ROUTES: routes_rows,
+        LOCATIONS: [
+            ("a", "north", "r1", date(2026, 7, 1)),
+            ("b", "south", "r2", date(2026, 7, 3)),
+            ("c", "west", "r1", date(2026, 7, 5)),
+        ],
+        REGIONS: [("r1", "one"), ("r2", "two")],
+    }
+    fields: dict[str, Any] = {}
+    if kind == "two_hops":
+        target, origin_path, destination_path = REGIONS, [ORIGIN, REGION], [DESTINATION, REGION]
+    else:
+        target, origin_path, destination_path = LOCATIONS, [ORIGIN], [DESTINATION]
+    if kind in ("both", "two_hops", "mixed"):
+        fields["dimensions"] = [
+            Dimension(table=target, column="name", label="origin", via=origin_path),
+        ]
+        if kind != "mixed":
+            fields["dimensions"].append(
+                Dimension(table=target, column="name", label="destination", via=destination_path)
+            )
+    if kind in ("filters", "mixed"):
+        fields["filters"] = [
+            Condition(table=LOCATIONS, column="name", op="=", value="south", via=[DESTINATION]),
+        ]
+        if kind == "filters":
+            fields["filters"].append(
+                Condition(table=LOCATIONS, column="name", op="=", value="north", via=[ORIGIN])
+            )
+    if kind == "window":
+        fields["windows"] = [
+            Window(
+                column=ColumnRef(table=LOCATIONS, column="opens_on", via=[DESTINATION]),
+                anchor=ColumnRef(table=LOCATIONS, column="opens_on", via=[ORIGIN]),
+                start_days=0,
+                end_days=4,
+            )
+        ]
+    aggregation = c.pick(["sum", "count"])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table=ROUTES,
+                aggregation=aggregation,
+                column="amount" if aggregation == "sum" else None,
+                label="routes",
+            )
+        ],
+        **fields,
+    )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 9, 27, tzinfo=UTC),
+        analysis_runs=[],
+        tables=[routes, locations, regions],
+        joins=joins,
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    features = {f"role.{kind}", "role.unequal_coverage", "role.orphans", "role.null_keys"}
+    return Example(World(snapshot, rows, features), spec, features)
 
 
 def _cond(c: Chooser, table: str, column: str, kind: str) -> Condition:

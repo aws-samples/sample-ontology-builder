@@ -251,6 +251,8 @@ def replied(
     clarification = seen.answer.clarification if seen.answer else None
     if asked_back.status != "needs_clarification" or clarification is None:
         raise Refused(409, "되묻는 중인 질문이 아닙니다.")
+    if any(option.join_path for option in clarification.options) and body.option is None:
+        raise Refused(422, "없는 선택지입니다.")
     if body.selected_parts is not None:
         selection = seen.answer.scope_selection if seen.answer else None
         if selection is None:

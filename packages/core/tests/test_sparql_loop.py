@@ -116,14 +116,17 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # option saying the words it leaves unread, words saying who asks setting no condition
     # and written in asked_as, a defined calendar read from the data, each measured by
     # prompt-ab; explicit record-list sources additionally checked through two
-    # synthetic ledger/upload-history author-to-review cases, 2026-11-01).
+    # synthetic ledger/upload-history author-to-review cases, 2026-11-01;
+    # explicit denominator populations checked against hand-counted NULL worlds).
+    # The reference-level join-ID rule is covered by test_intent_join_catalog's
+    # synthetic prompt/schema checks; it has not yet had a live-model prompt-ab run.
     # Every rule written (SYSTEM_ALL); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
     assert COVERED in sparql.SYSTEM and COVERED not in intent.SYSTEM
     assert "Write the period the question asks" in intent.SYSTEM
     assert (
         hashlib.sha256(intent.SYSTEM_ALL.encode()).hexdigest()
-        == "cf2b80a5e06a8a417faba6b136e25159688363f11d45aad10cd23f2605cf2dee"
+        == "c9aaef2050f8907edf0b3b38902953ced6386b942530bdac1e4088a22089ae6f"
     )
 
 

@@ -38,6 +38,24 @@ test('stored host errors follow the reader language without changing unknown dia
   }
 });
 
+test('named service errors follow the reader language', async () => {
+  for (const [language, translations] of [
+    ['ko', ko],
+    ['en', en],
+    ['ja', ja],
+  ] as const) {
+    await i18n.changeLanguage(language);
+    for (const source of [
+      '평가 작업을 시작하지 못했습니다.',
+      '이 답이 읽은 데이터를 지금 권한으로는 볼 수 없습니다.',
+      '권한 범위가 변경되었습니다. 다시 시도해 주세요.',
+    ] as const) {
+      expect(errorMessage(source)).toBe(translations[source]);
+      expect(jobError(source)).toBe(translations[source]);
+    }
+  }
+});
+
 test('parameterized limits and source warnings preserve numbers and source names', async () => {
   await i18n.changeLanguage('en');
   expect(errorMessage('파일이 너무 큽니다. 최대 200MB까지 올릴 수 있습니다.')).toBe(

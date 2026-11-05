@@ -16,7 +16,7 @@ from datetime import date
 from typing import Any, Protocol
 
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.intent import fitted_catalog, to_spec
+from core.query.intent import SpecFailure, fitted_catalog, to_spec
 from core.query.requested_service import candidate_catalog
 from core.query.spec import QuerySpec
 
@@ -32,7 +32,7 @@ class SpecRequest:
     answered: list[dict[str, str]] | None = None
     # This engine's previous spec for the question (None: its answer was not a spec) and
     # why it did not hold: it did not compile or run, came back empty, or was doubted.
-    failed: tuple[QuerySpec | None, str] | None = None
+    failed: SpecFailure | None = None
     # Service/table choices the person already made, oldest first.
     chosen: tuple[str, ...] = ()
 
@@ -55,8 +55,8 @@ class SpecEngine(Protocol):
     def name(self) -> str: ...
 
     def author(self, request: SpecRequest) -> Authored:
-        """The spec for `request.question`. Raises IntentError, whose `raw` (what was
-        answered out of shape) is sent back once as `failed`."""
+        """The spec for `request.question`. Raises IntentError, whose retry keeps the
+        original input separate from its validation diagnostic."""
         ...
 
 

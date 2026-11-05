@@ -304,14 +304,17 @@ def test_each_block_is_written_sorted_by_code():
 
 
 def test_the_reviewer_s_block_holds_a_code_for_each_difference_it_refuses():
-    """Hard differences and an unresolved empty answer have distinct refusal codes."""
+    """Hard differences, relationship preservation, and empty answers have distinct codes."""
     from core.query.review import REFUSED_KINDS
 
     assert set(refusals.REVIEW) == {
         *(f"review.{kind}" for kind in REFUSED_KINDS),
+        "review.relationship_unconfirmed",
         "review.unresolved_empty",
     }
-    for words in refusals.REVIEW.values():
+    for code, words in refusals.REVIEW.items():
+        if code == "review.relationship_unconfirmed":
+            continue  # No confirmed difference is available to quote for a selected relation.
         assert "{problem}" in words
 
 

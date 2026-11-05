@@ -313,18 +313,15 @@ def _two_ways(first: float | None, second: float | None):
     )
 
 
-def test_a_join_path_is_the_one_measured_strongest_and_two_alike_are_asked_about():
+def test_different_join_paths_are_ambiguous_even_when_their_coverage_differs():
     spec = QuerySpec(
         answerable=True,
         measures=[amount()],
         dimensions=[Dimension(table="dw.guilds", column="guild_id", label="길드")],
     )
-    [d] = bound(spec, _two_ways(0.99, 0.6)).dimensions
-    assert [j.parent.id for j in d.column.via] == ["dw.users", "dw.guilds"]
-    assert d.column.via[0].evidence.coverage == 0.99
-    assert d.column.via[0].evidence.beaten  # the chain it was chosen over, for explain
-    alike = refused("path.ambiguous", spec, _two_ways(0.9, 0.9))
-    assert "dw.users(" in alike.text and "dw.users2(" in alike.text
+    for first, second in ((0.99, 0.6), (0.9, 0.9)):
+        alike = refused("path.ambiguous", spec, _two_ways(first, second))
+        assert "dw.users(" in alike.text and "dw.users2(" in alike.text
 
 
 def test_rules_are_inherited_through_every_parent_even_beside_the_table_s_own():

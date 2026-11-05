@@ -1,11 +1,10 @@
 """Which chain of joins a figure follows to another table.
 
-The shortest, and among the shortest the one whose weakest join was measured strongest:
-never the one that happens to sort first. Two chains that stand equal are not chosen
-between; the refusal names them.
+Only a unique shortest chain can be followed. Coverage and ordering cannot choose the
+meaning of a relationship; the refusal names the competing paths.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -56,12 +55,14 @@ def snapshot(*joins):
     )
 
 
-def test_of_two_joins_into_one_table_the_better_measured_is_followed_whatever_sorts_first():
-    # 'b' sorts before 'c': the measurement, not the name, decides.
-    weak = join("line", "customer", "b", 0.75)
-    strong = join("line", "customer", "c", 1.0)
+@pytest.mark.parametrize("coverage", [(0.75, 1.0), (0.9991, 0.9993), (0.0, 1.0)])
+def test_two_roles_into_one_table_are_ambiguous_regardless_of_coverage_or_order(coverage):
+    weak = join("line", "customer", "b", coverage[0])
+    strong = join("line", "customer", "c", coverage[1])
     for order in ((weak, strong), (strong, weak)):
-        assert [j.id for j in join_path(snapshot(*order), "d.line", "d.customer")] == [strong.id]
+        with pytest.raises(PlanRefusal) as refused:
+            join_path(snapshot(*order), "d.line", "d.customer")
+        assert refused.value.code == "path.ambiguous"
 
 
 def test_two_chains_measured_alike_are_not_chosen_between():
@@ -74,11 +75,12 @@ def test_two_chains_measured_alike_are_not_chosen_between():
     assert refused.value.params["goal"] == "d.customer"
 
 
-def test_a_chain_is_as_strong_as_its_weakest_join():
+def test_multistep_relationships_are_not_chosen_by_the_weakest_joins_coverage():
     via_order = [join("line", "order", "b", 1.0), join("order", "customer", "b", 0.6)]
     via_part = [join("line", "part", "c", 0.9), join("part", "customer", "c", 0.9)]
-    found = join_path(snapshot(*via_order, *via_part), "d.line", "d.customer")
-    assert [j.parent.id for j in found] == ["d.part", "d.customer"]
+    with pytest.raises(PlanRefusal) as refused:
+        join_path(snapshot(*via_order, *via_part), "d.line", "d.customer")
+    assert refused.value.code == "path.ambiguous"
 
 
 def test_a_shorter_chain_is_followed_before_a_longer_one():
@@ -98,3 +100,49 @@ def test_a_table_reached_two_ways_alike_is_said_to_be_so_not_to_be_unreached():
     with pytest.raises(PlanRefusal) as unreached:
         join_path(snapshot(*via_order), "d.customer", "d.line")
     assert unreached.value.code == "path.none"
+
+
+def test_an_ambiguous_relationship_neither_retries_the_model_nor_falls_back_to_sql():
+    from core.query.answer import answer
+    from core.query.engines import Authored
+    from core.query.path import Path
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    known = snapshot(
+        join("flights", "airports", "b", 0.9991),
+        join("flights", "airports", "c", 0.9993),
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="d.flights", aggregation="count", label="항공편")],
+        dimensions=[Dimension(table="d.airports", column="a", label="출발 주")],
+    )
+
+    class Engine:
+        name = "scripted"
+        calls = 0
+
+        def author(self, _request):
+            self.calls += 1
+            return Authored(spec, {})
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("An ambiguous relationship must not execute a query or a later path")
+
+    engine = Engine()
+    result = answer(
+        "출발 주별 항공편 수를 알려줘",
+        known,
+        client=None,
+        model_id="unused",
+        engine=engine,
+        run_sql=forbidden,
+        today=date(2026, 11, 5),
+        later=[Path("direct", forbidden)],
+    )
+    assert result.status == "needs_clarification"
+    assert result.clarification is not None
+    assert len(result.clarification.options) == 2
+    assert all(option.join_path is not None for option in result.clarification.options)
+    assert not result.sql and not result.rows
+    assert engine.calls == 1

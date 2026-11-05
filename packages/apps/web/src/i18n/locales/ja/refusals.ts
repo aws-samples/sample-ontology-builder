@@ -138,14 +138,16 @@ export default {
   'over.period':
     '内側のクエリと外側の質問で期間が異なります。期間は内側のクエリ(over.period)に一つだけ指定してください。',
   'path.ambiguous':
-    '{{start}}から{{goal}}への結合経路が複数あり、測定結果では一つに絞れません：{{chains}}。{{hint}}',
+    '{{start}}から{{goal}}への接続経路が複数あります：{{chains}}。どの関係を基準に計算するかを選んでください。{{hint}}',
   'path.none': '{{start}}から{{goal}}につながる確認済みの結合がありません。',
+  'path.invalid':
+    '計算で指定された{{start}}から{{goal}}への関係を現在の知識で確認できません。質問に関係の基準をより具体的に記載して、もう一度お試しください。',
   'period.column_elsewhere':
-    '期間を指定した日付{{column_label}}は、集計する行の日付ではありません。その日付で絞り込むには、period.column ではなく条件（filters）に between を指定してください。別のテーブルの行の有無を調べる rows_in の日付なら、その rows_in の filters に指定してください。',
+    '指定された日付{{column_label}}は、集計する行の日付とは異なります。集計期間と、他のデータに対する日付の条件を区別して質問してください。',
   'period.column_not_time':
     '期間を指定する列{{column_label}}は日付列ではありません。日付列({{dates}})から選んでください。',
   'period.column_unused':
-    '{{measure}}は自身の日付{{own}}で期間を集計するため、指定された{{column_label}}は使用されません。{{own}}で集計する場合は period.column を空にし、{{column_label}}で絞り込む場合は条件に between を指定してください。',
+    '{{measure}}は{{own}}を基準に期間を計算するため、指定された{{column_label}}は期間の基準には使われません。この日付を追加条件にするのか、集計期間の基準日を変更するのかを質問に記載してください。',
   'period.from_day_named':
     '名前で指定する期間({{relative}})は今日から数えるものではないため、基準日(from_day)を指定できません。',
   'period.from_day_range':
@@ -156,9 +158,9 @@ export default {
   'period.no_time': '{{measure}}：{{table}}には日付がないため、期間を指定できません。',
   'period.order': '期間の開始({{start}})が終了({{end}})より後です。startとendを修正してください。',
   'period.quote_not_asked':
-    '期間の原文「{{quote}}」が質問にありません。質問が日付を指定していない場合は、RelativePeriod で書き直してください。',
+    '質問にない期間「{{quote}}」と解釈されたため、計算を中止しました。使用する期間を記載して、もう一度質問してください。',
   'period.quote_without_year':
-    "期間の原文「{{quote}}」には年がありません。年を指定しない月や日はRelativePeriod(relative='named')で指定してください。",
+    '「{{quote}}」には年がないため、期間を確定できませんでした。年を記載するか、「今年の3月」のように基準を指定してください。',
   'period.relative_fields':
     '相対期間{{relative}}では{{needs}}を指定し、{{extra}}を空にしてください。',
   'period.relative_unresolved': '相対期間の日付がまだ確定していません。',
@@ -178,6 +180,8 @@ export default {
     '回答を質問と照合したところ、質問に含まれる条件が抜けており、異なる数値を計算していました: {{problem}}',
   'review.figure':
     '回答を質問と照合したところ、質問で求められたものとは異なる数値が計算されていました：{{problem}}',
+  'review.relationship_unconfirmed':
+    '計算で指定された関係を維持した回答かどうか確認できませんでした。',
   'review.unresolved_empty':
     'クエリが質問に合っているか確認できていないため、空の結果をデータがないものと確定できません: {{problem}}',
   'rows_in.dimension_fields':
@@ -225,7 +229,7 @@ export default {
   'table.unknown':
     '存在しないテーブルです：{{table}}。カタログ内のテーブル（database.table）のみを使用してください。',
   'time.ambiguous':
-    '{{table_label}}には複数の日付があります。期間に使う日付を選び({{candidates}})、period.columnに指定してください。',
+    '{{table_label}}には複数の日付があります。期間の基準にする日付を質問に記載してください（{{candidates}}）。',
   'time.not_time':
     '{{column_label}}は日付ではないため、時間単位（time_grain）で分けられません。日付列を選ぶか、time_grain を空にしてください。',
   'time.own_grouped':

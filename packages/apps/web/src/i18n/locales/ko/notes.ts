@@ -122,6 +122,7 @@ export default {
     hidden_rule: '볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.',
   },
   join: {
+    selected: '{{reference}}: {{relationship}} 관계로 계산했습니다.',
     newest_day: '{{table}}의 조건·기준은 최신일({{day}}) 기준의 상태로 읽었습니다.',
     parent_repeats:
       '{{table}}에는 같은 키의 행이 둘인 키가 {{keys}}개 있어, 그 키를 가리키는 행은 두 번 셌을 수 있습니다.',

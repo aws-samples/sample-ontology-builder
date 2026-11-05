@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from core.query.spec import Condition, QuerySpec
+from core.query.spec import ColumnRef, Condition, Dimension, QuerySpec
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,27 @@ def register(construct: PlanOnly) -> PlanOnly:
 def plan_only(spec: QuerySpec) -> str | None:
     """The key of the first plan-only construct the spec carries, or None."""
     return next((c.key for c in CONSTRUCTS.values() if c.found(spec)), None)
+
+
+def selected_join_paths(spec: QuerySpec) -> bool:
+    """Whether an executable reference names a relationship path explicitly."""
+
+    def present(value: object) -> bool:
+        if isinstance(value, Condition | Dimension | ColumnRef) and value.via:
+            return True
+        if isinstance(value, BaseModel):
+            return any(present(getattr(value, name)) for name in type(value).model_fields)
+        if isinstance(value, list | tuple):
+            return any(present(item) for item in value)
+        return False
+
+    return present(spec)
+
+
+# Direct SQL and Ontop receive the question's words, not these selected relationships.
+register(
+    PlanOnly("join.via", ("Dimension.via", "Condition.via", "ColumnRef.via"), selected_join_paths)
+)
 
 
 def _inner_calendar(spec: QuerySpec) -> bool:
