@@ -2,6 +2,10 @@ import type ko from '../ko/server';
 
 /** Fixed messages emitted by the service; keys preserve existing stored errors. */
 export default {
+  '권한 범위가 변경되었습니다. 다시 시도해 주세요.': 'The access scope changed. Please try again.',
+  '이 답이 읽은 데이터를 지금 권한으로는 볼 수 없습니다.':
+    'Your current permissions do not allow you to view the data used in this answer.',
+  '평가 작업을 시작하지 못했습니다.': 'The evaluation could not be started.',
   '선택한 후보를 현재 지식에 적용할 수 없습니다. 참조하는 지표와 테이블을 확인해 주세요.':
     'The selected candidate cannot be applied to the current knowledge. Check its referenced metrics and tables.',
   '답할 수 없는 질문입니다.': 'This question cannot be answered.',
@@ -27,7 +31,7 @@ export default {
   '{{measure}}: 창의 시작(start_days={{start}})은 끝(end_days={{end}})보다 앞이어야 합니다. 끝은 포함하지 않으니, 기준일 전 7일은 -7과 0입니다.':
     '{{measure}}: the window start (start_days={{start}}) must precede its end (end_days={{end}}). The end is excluded, so the 7 days before the reference day use -7 and 0.',
   '{{measure}}: 창의 기준일(anchor)이 세는 행의 날짜 자신({{column}})이라 행마다 늘 창 안이거나 늘 밖입니다. 특정 날짜의 앞뒤 며칠이면 창 대신 그 측정값의 조건(filters)에 날짜 범위를 between으로 적으세요(예: 3월 10일 전 3일은 between [3월 7일, 3월 9일]). 대상마다의 가장 이른·늦은 날 기준이면 anchor_pick을 적으세요.':
-    '{{measure}}: the window anchor is the counted row’s own date ({{column}}), so each row is always inside or always outside the window. For days around a specific date, use a between date range in the measure’s filters instead of a window (for example, the 3 days before March 10 are between [March 7, March 9]). To use each subject’s earliest or latest day, specify anchor_pick.',
+    '{{measure}}: using each row’s date ({{column}}) as its own reference date cannot distinguish which rows fall within the requested period. For a period around a specific date, include the start and end dates in your question. For a separate reference date per subject, say whether to use its earliest or latest day.',
   '{{column}}은(는) 날짜로 나뉜 파티션의 기준일입니다: 질문의 기간이 고른 하루와 이 기준일이 서로 맞지 않습니다. 기준일은 조건이 아니라 period(start·end, column은 그 기준일)로 적으세요.':
     '{{column}} is the reference day of a date-partitioned table: The day selected by the question’s period does not match this reference day. Specify it in period (start/end, with column set to the reference day), rather than in a condition.',
   '{{column}}은(는) 날짜로 나뉜 파티션의 기준일입니다: 한 수치에만 붙은 기준일은 다른 수치의 기준일과 섞입니다. 기준일은 조건이 아니라 period(start·end, column은 그 기준일)로 적으세요.':

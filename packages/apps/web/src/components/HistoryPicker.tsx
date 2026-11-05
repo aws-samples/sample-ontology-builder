@@ -227,6 +227,7 @@ export function HistoryPicker({
                 aria-label={labels.find}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                   if (event.key === 'Enter' && shown[0]) pick(shown[0].id);
                 }}
               />

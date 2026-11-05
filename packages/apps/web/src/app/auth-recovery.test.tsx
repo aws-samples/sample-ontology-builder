@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { AuthBoundary } from './auth';
 import { waitUntil } from '../test-wait';
+import { request } from '../lib/api';
 
 // The sign-in library, as this tab sees it: what useAuth says, and what AuthProvider is given.
 const auth = {
@@ -52,6 +53,7 @@ beforeEach(() => {
   for (const f of [auth.signinRedirect, auth.clearStaleState, auth.removeUser]) f.mockClear();
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   sessionStorage.clear();
   window.history.replaceState({}, '', '/');
 });
@@ -63,7 +65,7 @@ test('a sign-in answer opened again is begun afresh once, quietly, its answer ta
   await waitUntil(() => expect(auth.signinRedirect).toHaveBeenCalledTimes(1));
   expect(window.location.search).toBe('');
   expect(auth.signinRedirect).toHaveBeenCalledWith({
-    state: { returnTo: '/' },
+    state: { returnTo: '/projects/p1#ask' },
     extraQueryParams: { lang: 'ko' },
   });
   expect(screen.getByText('로그인 중')).toBeInTheDocument();
@@ -107,12 +109,15 @@ test('any other sign-in failure is said with the way to sign in again, not retri
 });
 
 test.each([
-  [
-    'a project address from an earlier release',
-    { state: { returnTo: '/projects/p1?open=knowledge#ask' } },
-  ],
   ['an external address', { state: { returnTo: 'https://other.example/projects/p1' } }],
   ['a protocol-relative address', { state: { returnTo: '//other.example/projects/p1' } }],
+  ['a path normalized to an authority', { state: { returnTo: '/a/..//other.example/p1' } }],
+  ['a backslash authority', { state: { returnTo: '/\\other.example/projects/p1' } }],
+  ['a control character', { state: { returnTo: '/\n/other.example/projects/p1' } }],
+  ['a script URL', { state: { returnTo: 'javascript:alert(1)' } }],
+  ['a relative address', { state: { returnTo: 'projects/p1' } }],
+  ['a non-string destination', { state: { returnTo: {} } }],
+  ['a non-object state', { state: '/projects/p1' }],
   ['missing state', {}],
   ['a missing user', undefined],
 ])('a completed sign-in opens the project list despite %s', (_name, user) => {
@@ -125,6 +130,38 @@ test.each([
   expect(window.location.pathname + window.location.search + window.location.hash).toBe('/');
   expect(screen.getByText('the app')).toBeInTheDocument();
   expect(auth.signinRedirect).not.toHaveBeenCalled();
+});
+
+test('a 401 signs in again once and restores the open project, query and fragment', async () => {
+  const address = '/projects/p1?open=knowledge#ask';
+  window.history.replaceState({}, '', address);
+  auth.isAuthenticated = true;
+  auth.user = { profile: { email: 'a@example.com' }, access_token: 'expired' };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ detail: 'Expired' }, { status: 401 })),
+  );
+  page();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await expect(request('/projects/p1')).rejects.toMatchObject({ status: 401 });
+  }
+  expect(auth.signinRedirect).toHaveBeenCalledExactlyOnceWith({
+    state: { returnTo: address },
+    extraQueryParams: { lang: 'ko' },
+  });
+  window.history.replaceState({}, '', '/?code=fresh&state=s1');
+  given.onSigninCallback?.({ state: { returnTo: address } });
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe(address);
+});
+
+test('restoring an app address removes sign-in response parameters', () => {
+  page();
+  given.onSigninCallback?.({
+    state: { returnTo: '/projects/p1?open=knowledge&code=old&state=s1&error=old#ask' },
+  });
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe(
+    '/projects/p1?open=knowledge#ask',
+  );
 });
 
 test('an already authenticated project visit or refresh keeps its current address', () => {

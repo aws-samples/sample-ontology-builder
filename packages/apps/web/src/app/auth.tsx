@@ -49,12 +49,36 @@ export async function signOutOf(
   go(logout);
 }
 
-/** Every completed sign-in starts at the project list. */
-const SIGN_IN_DESTINATION = '/';
+// The hosted sign-in's response parameters never belong in an app return address.
+const CALLBACK = ['code', 'state', 'error', 'error_description', 'session_state', 'iss'];
 
-/** The hosted sign-in keeps the app language, but never a previous project address. */
+/** Only an absolute path within this app can be restored after signing in. */
+function returnAddress(value: unknown): string {
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('\\') ||
+    Array.from(value).some((character) => character.charCodeAt(0) <= 32)
+  )
+    return '/';
+  try {
+    const url = new URL(value, window.location.origin);
+    if (url.origin !== window.location.origin || url.pathname.startsWith('//')) return '/';
+    for (const key of CALLBACK) url.searchParams.delete(key);
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return '/';
+  }
+}
+
+/** The tab's sign-in state keeps its current project and language. */
 const signinArgs = () => ({
-  state: { returnTo: SIGN_IN_DESTINATION },
+  state: {
+    returnTo: returnAddress(
+      window.location.pathname + window.location.search + window.location.hash,
+    ),
+  },
   extraQueryParams: { lang: i18n.resolvedLanguage ?? 'ko' },
 });
 
@@ -65,8 +89,6 @@ const AGAIN_KEY = 'knoria-signin-again';
 
 // A sign-in that came back stale is begun again once in the tab; the same again is said.
 const RETRIED_KEY = 'knoria-signin-retried';
-// What the hosted sign-in puts on the address it comes back to.
-const CALLBACK = ['code', 'state', 'error', 'error_description', 'session_state', 'iss'];
 
 /**
  * A sign-in that failed as it came back stale: the address still has the hosted sign-in's
@@ -99,7 +121,7 @@ type SigningIn = {
 /**
  * Signing in afresh, from a sign-in that failed: what the tab kept of it (a sign-in begun,
  * a user, the one retry) is forgotten, the answer taken off the address, and the hosted
- * sign-in begun again, returning to the project list.
+ * sign-in begun again, keeping the current app address.
  */
 export async function signInAgain(auth: SigningIn) {
   sessionStorage.removeItem(RETRIED_KEY);
@@ -127,14 +149,14 @@ function CognitoSession({
   // Registered during render, not in an effect: child queries start before parent effects run.
   setAccessTokenSource(() => auth.user?.access_token);
 
-  // Signed out, the landing says what Knoria is; its button begins the hosted sign-in,
-  // returning to the project list regardless of the address opened before signing in.
+  // Signed out, the landing says what Knoria is; its button begins the hosted sign-in
+  // and keeps the address the person opened.
   const [starting, setStarting] = useState(false);
   const signIn = () => {
     setStarting(true);
     auth.signinRedirect(signinArgs()).catch(() => setStarting(false));
   };
-  // A refused session starts a fresh sign-in, which also returns to the project list.
+  // A refused session starts a fresh sign-in and returns to the same app address.
   useEffect(() => {
     setUnauthorizedHandler(() => {
       const last = Number(sessionStorage.getItem(AGAIN_KEY) ?? 0);
@@ -227,8 +249,12 @@ export function AuthBoundary({ config, children }: { config: RuntimeConfig; chil
   return (
     <AuthProvider
       {...oidcSettings(config)}
-      // Ignore legacy returnTo state as well; the router starts at the project list.
-      onSigninCallback={() => window.history.replaceState({}, '', SIGN_IN_DESTINATION)}
+      onSigninCallback={(user) => {
+        const state = user?.state;
+        const destination =
+          state && typeof state === 'object' && 'returnTo' in state ? state.returnTo : undefined;
+        window.history.replaceState({}, '', returnAddress(destination));
+      }}
     >
       <CognitoSession config={config}>{children}</CognitoSession>
     </AuthProvider>
