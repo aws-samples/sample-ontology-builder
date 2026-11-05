@@ -11,6 +11,8 @@ must not meet one. So, in order:
    the stamp, the operator's --running REF. <ref> must not be it.
 1. <tree> must be a clean checkout of <ref> (a worktree made for it: `git worktree add
    <tree> <ref>`), or nothing happens: the deploy is of exactly that commit.
+   A target without relationship-choice readers cannot meet a waiting choice or an
+   unfinished reply to one. This is checked before any candidate is discarded.
 2. Every project's active knowledge version must be of a form of the Ontop mapping the
    release rolled back to reads (scripts/mapping_format.py): otherwise its Ontop path
    would fail on every question. Refused, nothing touched, with the promote of each
@@ -29,6 +31,7 @@ credentials (AWS_PROFILE), the settings read from the deployed API function.
 """
 
 import argparse
+import ast
 import json
 import os
 import subprocess
@@ -91,6 +94,167 @@ def source_storage_reader(tree: Path) -> bool:
         and 'FORMAT = "source-tables-v1"' in serializer.read_text()
         and "source_serialization.unpack" in reader.read_text()
     )
+
+
+def relationship_choice_reader(tree: Path) -> bool:
+    """Read the release's explicit v1 reader promise without executing target code.
+
+    An unversioned target is treated as unsupported even if old implementation names
+    happen to match. It can still pass the rollback gate once no active choice uses v1.
+    """
+    source = tree / "packages/application/reader_features.py"
+    try:
+        module = ast.parse(source.read_text(encoding="utf-8"))
+        declarations: dict[str, Any] = {}
+        value: ast.expr | None
+        for node in module.body:
+            if (
+                isinstance(node, ast.Expr)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
+                continue  # module documentation, never executable expressions
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, ast.AnnAssign):
+                targets, value = [node.target], node.value
+            else:
+                return False
+            if value is None or any(not isinstance(target, ast.Name) for target in targets):
+                return False
+            literal = ast.literal_eval(value)
+            for target in targets:
+                assert isinstance(target, ast.Name)
+                if target.id in declarations:
+                    return False
+                declarations[target.id] = literal
+        versions = declarations.get("RELATIONSHIP_CHOICE_READER_VERSIONS")
+    except OSError, UnicodeError, SyntaxError, ValueError, TypeError:
+        return False
+    return (
+        isinstance(versions, tuple)
+        and all(type(version) is int and version > 0 for version in versions)
+        and len(set(versions)) == len(versions)
+        and 1 in versions
+    )
+
+
+QuestionBody = Callable[[str], str | bytes]
+
+
+def s3_question_body(bucket: str) -> QuestionBody:
+    """Read a complete question; absence and transport errors are never empty history."""
+    s3 = boto3.client("s3")
+
+    def read(key: str) -> bytes:
+        body = s3.get_object(Bucket=bucket, Key=key)["Body"]
+        try:
+            data: bytes = body.read()
+            return data
+        finally:
+            body.close()
+
+    return read
+
+
+def _has_selected_path(value: Any) -> bool:
+    if isinstance(value, dict):
+        return bool(value.get("via")) or any(_has_selected_path(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_selected_path(v) for v in value)
+    return False
+
+
+def _has_relationship_choice(question: dict[str, Any]) -> bool:
+    answer = question.get("answer") or {}
+    if not isinstance(answer, dict):
+        raise ValueError("unreadable answer")
+    clarification = answer.get("clarification") or {}
+    if not isinstance(clarification, dict):
+        raise ValueError("unreadable clarification")
+    options = clarification.get("options") or []
+    if not isinstance(options, list) or any(not isinstance(option, dict) for option in options):
+        raise ValueError("unreadable options")
+    return (
+        any(option.get("join_path") is not None for option in options)
+        or _has_selected_path(answer.get("spec"))
+        or _has_selected_path(question.get("planned"))
+    )
+
+
+def pending_relationship_choices(
+    table_name: str, tree: Path, read_body: QuestionBody | None = None
+) -> int:
+    """Read raw records so an old model cannot silently discard new choice metadata."""
+    if relationship_choice_reader(tree):
+        return 0
+    try:
+        questions: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in _items(table_name, "QUESTION#"):
+            project = str(row["PK"]).removeprefix("PROJECT#")
+            ident = str(row["SK"]).removeprefix("QUESTION#")
+            if "body_key" in row:
+                key = row["body_key"]
+                if read_body is None or not isinstance(key, str) or not key:
+                    raise ValueError("no complete question reader")
+                encoded = read_body(key)
+            else:
+                encoded = row["question"]
+            value = json.loads(encoded)
+            if (
+                not isinstance(value, dict)
+                or value.get("id") != ident
+                or value.get("project_id") != project
+                or value.get("status")
+                not in {
+                    "running",
+                    "pending",
+                    "queued",
+                    "needs_clarification",
+                    "split",
+                    "answered",
+                    "not_answerable",
+                    "failed",
+                    "chat",
+                    "cancelled",
+                    "clarified",
+                }
+            ):
+                raise ValueError("unreadable question")
+            questions[(project, ident)] = value
+        active = {"running", "pending", "queued", "needs_clarification"}
+        role_sources = {key for key, value in questions.items() if _has_relationship_choice(value)}
+
+        def uses_role(key: tuple[str, str], seen: frozenset[tuple[str, str]]) -> bool:
+            if key not in questions or key in seen:
+                raise ValueError("reply history is missing or cyclic")
+            if key in role_sources:
+                return True
+            question = questions[key]
+            references = []
+            reply = question.get("term_answer")
+            if reply is not None:
+                if not isinstance(reply, dict) or not isinstance(reply.get("question_id"), str):
+                    raise ValueError("unreadable reply")
+                references.append(reply["question_id"])
+            parent = question.get("parent_id")
+            if parent:
+                if not isinstance(parent, str):
+                    raise ValueError("unreadable split parent")
+                references.append(parent)
+            return any(uses_role((key[0], ref), seen | {key}) for ref in references)
+
+        return sum(
+            uses_role(key, frozenset())
+            for key, question in questions.items()
+            if question["status"] in active
+        )
+    except Exception as error:
+        raise Refused(
+            "Cannot verify pending relationship choices from complete question records; "
+            "nothing changed. Restore readable history or use a "
+            "relationship-choice-compatible target."
+        ) from error
 
 
 def unreadable_storage(table_name: str, tree: Path) -> list[str]:
@@ -293,10 +457,19 @@ def rollback(
     deploy: Callable[[Path], int] = deploy_app,
     running: str = "",
     source_manifest_writes: bool = False,
+    question_body: QuestionBody | None = None,
 ) -> int:
     commit = check_tree(ref, tree)
     if running == commit:
         raise Refused(f"{ref} ({commit[:12]}) is the release deployed")
+    pending = pending_relationship_choices(table_name, tree, question_body)
+    if pending:
+        raise Refused(
+            f"{pending} pending relationship-choice question(s) or unfinished replies; "
+            "nothing changed. "
+            "Complete the choices and replies in the current app, or use a "
+            "relationship-choice-compatible rollback target. No question was cancelled or deleted."
+        )
     if source_manifest_writes and not source_storage_reader(tree):
         raise Refused(
             "Manifest source writers are enabled; use a compatible source reader rollback target"
@@ -373,6 +546,7 @@ def main() -> int:
             source_manifest_writes=settings.source_manifest_writes,
             dry_run=args.dry_run,
             format_of=s3_format(settings.artifact_bucket),
+            question_body=s3_question_body(settings.artifact_bucket),
             running=running,
         )
     except Refused as error:

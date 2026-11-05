@@ -2,13 +2,14 @@
 each is reached by, the rules those tables carry (§2.3) and the question's conditions on
 them (COMPILER-DESIGN.md §2.1, part of resolve).
 
-Joins are followed by evidence: the shortest chain whose weakest join found most of its
-parents; two alike are asked about. What the knowledge does not bind to one thing is a
-coded ResolveError, never a guess.
+Joins follow a unique shortest chain. Coverage measures missing parents, not the meaning
+of a relationship: two paths are ambiguous even when their coverage differs. What the
+knowledge does not bind to one thing is a coded ResolveError, never a guess.
 """
 
+import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 
@@ -73,7 +74,7 @@ ANSWER_FIELDS = frozenset(
 # The whole question a part of a drill-across is of, and the tables its figures count.
 Reading = tuple[QuerySpec, frozenset[str]]
 
-# Chains of joins looked at, at most, to choose one.
+# Bound the choices for a relationship while retaining enough to select explicitly.
 _MOST_CHAINS = 64
 
 _NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
@@ -125,6 +126,8 @@ def bound_column(
     name: str,
     via: tuple[BoundJoin, ...] = (),
     known: ColumnKnowledge | None = None,
+    *,
+    via_selected: bool = False,
 ) -> BoundColumn:
     column = known or next((c for c in table.columns if c.name == name), None)
     if column is None:
@@ -138,6 +141,7 @@ def bound_column(
         nullable=_nullable(table, column),
         partition_key=column.partition_key or column.name in table.temporal_partition_keys,
         via=via,
+        via_selected=via_selected,
     )
 
 
@@ -276,8 +280,8 @@ def with_scope_orphans(
     held: frozenset[str] | None = None,
 ) -> KnowledgeSnapshot:
     """The snapshot a spec of these applied defaults, held on `held` (held_on; a part's
-    own spec for a part), is planned on: its paths avoid the joins the scope it holds
-    never meets (join_path). Itself when they are the ones it has."""
+    own spec for a part), is planned on: its unique paths must reach the scope it holds
+    (join_path). Itself when they are the ones it has."""
     orphans = scope_orphans(snapshot, defaulted, held)
     if orphans == snapshot._scope_orphans:
         return snapshot
@@ -291,23 +295,24 @@ def with_scope_orphans(
 DATA_UNMET = frozenset({"data.join_unmet", "data.join_unmet_scope"})
 
 
-def join_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> tuple[BoundJoin, ...]:
-    """The chain of N:1 joins from `start` to `goal`: the shortest, and among those the
-    one whose weakest join was measured strongest. Two alike: path.ambiguous. A join
-    measured to meet none of the rows counted (dead_joins: the question's applied default
-    filter never meets it, with_scope_orphans, or no row finds its parent) is left out;
-    when every chain passes through one, the data does not link the two tables for this
-    question: refused as such (DATA_UNMET), never planned to count nothing."""
+def join_path(
+    snapshot: KnowledgeSnapshot,
+    start: str,
+    goal: str,
+    *,
+    via: Sequence[str] = (),
+    parent_conditions: Sequence[tuple[str, str]] | None = None,
+) -> tuple[BoundJoin, ...]:
+    """A selected N:1 chain, or the unique shortest one, then its measured reach.
+
+    Missing parents cannot choose a relationship's meaning either: a destination join
+    does not become the origin join when the origin has no matching data.
+    """
+    chain = _join_path(snapshot, start, goal, via=via, parent_conditions=parent_conditions)
     dead = snapshot._scope_orphans | unmet_joins(snapshot)
-    if not dead:
-        return _join_path(snapshot, start, goal, frozenset())
-    try:
-        return _join_path(snapshot, start, goal, dead)
-    except ResolveError as error:
-        if error.code != "path.none":
-            raise
-    chain = _join_path(snapshot, start, goal, frozenset())
     unmet = [j.id for j in chain if j.id in dead]
+    if not unmet:
+        return chain
     scoped = any(j in snapshot._scope_orphans for j in unmet)
     raise ResolveError(
         "data.join_unmet_scope" if scoped else "data.join_unmet",
@@ -324,14 +329,38 @@ def _label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
     return (found.label or found.id) if found is not None else table_id
 
 
-def _join_path(
-    snapshot: KnowledgeSnapshot, start: str, goal: str, skipped: frozenset[str]
-) -> tuple[BoundJoin, ...]:
+def candidate_paths(
+    snapshot: KnowledgeSnapshot,
+    start: str,
+    goal: str,
+    *,
+    parent_conditions: Sequence[tuple[str, str]] | None = None,
+) -> tuple[tuple[str, ...], ...]:
+    """The shortest candidate relationships, without choosing one by data coverage."""
+    return tuple(
+        tuple(join.id for join in path)
+        for path in _candidate_chains(snapshot, start, goal, parent_conditions)
+    )
+
+
+def _candidate_chains(
+    snapshot: KnowledgeSnapshot,
+    start: str,
+    goal: str,
+    parent_conditions: Sequence[tuple[str, str]] | None,
+) -> tuple[tuple[JoinKnowledge, ...], ...]:
     if start == goal:
-        return ()
+        return ((),) if not parent_conditions else ()
+    wanted = tuple(sorted(parent_conditions)) if parent_conditions is not None else None
     outgoing: dict[str, list[JoinKnowledge]] = {}
-    for join in snapshot.joins:
-        if _followed(join) and join.id not in skipped:
+    for join in sorted(snapshot.joins, key=lambda value: value.id):
+        if _followed(join):
+            if (
+                join.parent_table == goal
+                and wanted is not None
+                and tuple(sorted(join.parent_conditions)) != wanted
+            ):
+                continue
             outgoing.setdefault(join.child_table, []).append(join)
     distance = {start: 0}
     arriving: dict[str, list[JoinKnowledge]] = {}
@@ -348,7 +377,7 @@ def _join_path(
                     arriving.setdefault(parent, []).append(join)
         frontier = reached
     if goal not in distance:
-        raise ResolveError("path.none", start=start, goal=goal)
+        return ()
 
     def chains(table: str) -> list[list[JoinKnowledge]]:
         if table == start:
@@ -357,25 +386,50 @@ def _join_path(
         for join in arriving.get(table, []):
             for chain in chains(join.child_table):
                 found.append([*chain, join])
-                if len(found) > _MOST_CHAINS:
+                if len(found) >= _MOST_CHAINS:
                     return found
         return found
 
-    def strength(chain: list[JoinKnowledge]) -> float:
-        return min((j.coverage or 0.0) for j in chain)
+    return tuple(tuple(chain) for chain in chains(goal))
 
-    ranked = sorted(chains(goal), key=strength, reverse=True)
-    best = [c for c in ranked if strength(c) == strength(ranked[0])]
-    if len(best) > 1:
+
+def _join_path(
+    snapshot: KnowledgeSnapshot,
+    start: str,
+    goal: str,
+    *,
+    via: Sequence[str],
+    parent_conditions: Sequence[tuple[str, str]] | None,
+) -> tuple[BoundJoin, ...]:
+    if via:
+        found_by_id = {join.id: join for join in snapshot.joins}
+        selected: list[JoinKnowledge] = []
+        here = start
+        for ident in via:
+            join = found_by_id.get(ident)
+            if join is None or not _followed(join) or join.child_table != here:
+                raise ResolveError("path.invalid", start=start, goal=goal)
+            selected.append(join)
+            here = join.parent_table
+        if here != goal or (
+            parent_conditions is not None
+            and tuple(sorted(selected[-1].parent_conditions)) != tuple(sorted(parent_conditions))
+        ):
+            raise ResolveError("path.invalid", start=start, goal=goal)
+        return tuple(_bound_join(snapshot, join) for join in selected)
+    found = _candidate_chains(snapshot, start, goal, parent_conditions)
+    if not found:
+        raise ResolveError("path.none", start=start, goal=goal)
+    if len(found) > 1:
         raise ResolveError(
             "path.ambiguous",
             start=start,
             goal=goal,
-            chains=", ".join(_chain_text(start, c) for c in best[:4]),
+            chains=", ".join(sorted(_chain_text(start, list(c)) for c in found[:8])),
             hint="",
+            via_options=json.dumps([[join.id for join in path] for path in found[:8]]),
         )
-    beaten = [_chain_text(start, c) for c in ranked if c is not best[0]]
-    return tuple(_bound_join(snapshot, j, beaten if i == 0 else ()) for i, j in enumerate(best[0]))
+    return tuple(_bound_join(snapshot, j) for j in found[0])
 
 
 def _table(snapshot: KnowledgeSnapshot, table_id: str) -> TableKnowledge:
@@ -385,10 +439,24 @@ def _table(snapshot: KnowledgeSnapshot, table_id: str) -> TableKnowledge:
     return found
 
 
-def _reached(snapshot: KnowledgeSnapshot, counted: str, table_id: str, column: str) -> BoundColumn:
+def _reached(
+    snapshot: KnowledgeSnapshot,
+    counted: str,
+    table_id: str,
+    column: str,
+    *,
+    via: Sequence[str] = (),
+    field: str = "",
+) -> BoundColumn:
     """`table_id`.`column` as read from a row of `counted`."""
     table = _table(snapshot, table_id)
-    return bound_column(table, column, join_path(snapshot, counted, table_id))
+    try:
+        path = join_path(snapshot, counted, table_id, via=via)
+    except ResolveError as error:
+        if field and error.code in {"path.ambiguous", "path.invalid"}:
+            raise ResolveError(error.code, **error.params, field=field) from error
+        raise
+    return bound_column(table, column, path, via_selected=bool(via))
 
 
 def _typed_check(column: BoundColumn, value: str) -> None:
@@ -433,8 +501,10 @@ def predicate(column: BoundColumn, op: str, value: str | list[str]) -> BoundPred
     return BoundPredicate(column, op, values)
 
 
-def _condition(snapshot: KnowledgeSnapshot, counted: str, c: Condition) -> BoundPredicate:
-    column = _reached(snapshot, counted, c.table, c.column)
+def _condition(
+    snapshot: KnowledgeSnapshot, counted: str, c: Condition, *, field: str = ""
+) -> BoundPredicate:
+    column = _reached(snapshot, counted, c.table, c.column, via=c.via, field=field)
     if c.code_set is not None:
         return _in_code_set(snapshot, counted, column, c)
     return predicate(column, c.op, c.value)

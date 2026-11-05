@@ -46,7 +46,7 @@ def per_row(
     the plan counts the rows holding a value of it then (D32 ratio.defined), so it is
     their average (2026-10-26 flights v9: "운항당 평균 출발 지연" beside "평균 출발 지연",
     asked which)."""
-    from core.query.plan.resolve_fields import _whole_said
+    from core.query.plan.resolve_fields import _whole_defined
 
     over = by_id.get(metric.divide_by or "")
     table = (tables or {}).get(metric.table)
@@ -63,7 +63,7 @@ def per_row(
         and counts_rows(table, over)
         and not over.filters
         and not over.divide_by
-        and not _whole_said(over)
+        and not _whole_defined(over)
     )
 
 

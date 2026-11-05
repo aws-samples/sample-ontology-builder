@@ -65,6 +65,184 @@ def test_enabled_manifest_writers_refuse_legacy_rollback_even_before_the_first_s
         )
 
 
+def _question_record(table_name, ident, status, *, role=False, reply=None, body_key=None, **extra):
+    import json
+
+    value = {"id": ident, "project_id": "p1", "status": status, **extra}
+    if role:
+        value["answer"] = {"clarification": {"options": [{"join_path": {"via": ["origin"]}}]}}
+    if reply:
+        value["term_answer"] = {"question_id": reply, "option": 0}
+    item = {
+        "PK": "PROJECT#p1",
+        "SK": f"QUESTION#{ident}",
+        "question": json.dumps({"id": ident, "project_id": "p1", "status": status})
+        if body_key
+        else json.dumps(value),
+    }
+    if body_key:
+        item["body_key"] = body_key
+    boto3.resource("dynamodb").Table(table_name).put_item(Item=item)
+    return value
+
+
+def test_pending_role_choice_blocks_before_any_candidate_is_discarded(table, tree):
+    published(table, "p1", candidates=1)
+    _question_record(table, "q1", "needs_clarification", role=True)
+    with pytest.raises(rollback_to.Refused, match="Complete the choices"):
+        rollback_to.rollback(
+            "release",
+            tree,
+            table,
+            format_of=FIRST,
+            deploy=lambda _: pytest.fail("must not deploy"),
+        )
+    assert len(rollback_to.waiting(table)) == 1
+
+
+@pytest.mark.parametrize("cancel_requested", [False, True])
+def test_running_role_reply_blocks_even_after_the_original_was_marked_clarified(
+    table, tree, cancel_requested
+):
+    _question_record(table, "q1", "clarified", role=True)
+    _question_record(table, "q2", "running", reply="q1", cancel_requested=cancel_requested)
+    assert rollback_to.pending_relationship_choices(table, tree) == 1
+
+
+def test_pending_split_part_keeps_the_role_reply_dependency(table, tree):
+    _question_record(table, "q1", "clarified", role=True)
+    _question_record(table, "q2", "split", reply="q1")
+    _question_record(table, "q3", "running", parent_id="q2")
+    assert rollback_to.pending_relationship_choices(table, tree) == 1
+
+
+def test_complete_role_history_and_unrelated_active_questions_do_not_block(table, tree):
+    _question_record(table, "q1", "clarified", role=True)
+    _question_record(table, "q2", "answered", reply="q1")
+    _question_record(table, "q3", "running")
+    assert rollback_to.pending_relationship_choices(table, tree) == 0
+
+
+def test_external_question_body_is_read_instead_of_the_inline_summary(table, tree):
+    import json
+
+    value = _question_record(table, "q1", "needs_clarification", role=True, body_key="body-key")
+    reads = []
+
+    def read(key):
+        reads.append(key)
+        return json.dumps(value)
+
+    assert rollback_to.pending_relationship_choices(table, tree, read) == 1
+    assert reads == ["body-key"]
+
+
+@pytest.mark.parametrize(
+    "failure", ["missing", "transport", "malformed", "wrong_identity", "no_reader"]
+)
+def test_unreadable_external_question_never_passes_the_guard(table, tree, failure):
+    import json
+
+    _question_record(table, "q1", "needs_clarification", body_key="body-key")
+
+    def read(_key):
+        if failure == "missing":
+            raise KeyError("missing body")
+        if failure == "transport":
+            raise OSError("read failed")
+        if failure == "malformed":
+            return "{"
+        return json.dumps({"id": "other", "project_id": "p1", "status": "answered"})
+
+    with pytest.raises(rollback_to.Refused, match="Cannot verify"):
+        rollback_to.pending_relationship_choices(
+            table, tree, None if failure == "no_reader" else read
+        )
+
+
+def test_active_reply_with_missing_history_never_passes(table, tree):
+    _question_record(table, "q2", "running", reply="missing")
+    with pytest.raises(rollback_to.Refused, match="Cannot verify"):
+        rollback_to.pending_relationship_choices(table, tree)
+
+
+def test_unversioned_relationship_source_markers_do_not_advertise_support(tmp_path):
+    paths = {
+        "packages/core/query/spec.py": "class JoinPathChoice(BaseModel):\n    via: list[str]\n"
+        "class Option(BaseModel):\n    join_path: JoinPathChoice\n",
+        "packages/core/query/join_choice.py": "def apply(snapshot, spec, choice): pass\n",
+        "packages/application/questions/join_selection.py": (
+            "from core.query.join_choice import apply\ndef selected_spec(question): pass\n"
+        ),
+        "packages/application/questions/question_runner.py": (
+            "from application.questions.join_selection import selected_spec\n"
+            "result = selected_spec(question, turns, snapshot)\n"
+        ),
+    }
+    for name, text in paths.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    assert not rollback_to.relationship_choice_reader(tmp_path)
+
+
+@pytest.mark.parametrize("versions", ["(1,)", "(1, 2)", "(2, 1)"])
+def test_relationship_reader_uses_declared_versions_independent_of_implementation_names(
+    tmp_path, versions
+):
+    manifest = tmp_path / "packages/application/reader_features.py"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(f"RELATIONSHIP_CHOICE_READER_VERSIONS = {versions}\n")
+    (manifest.parent / "renamed_question_service.py").write_text("# implementation may move\n")
+    assert rollback_to.relationship_choice_reader(tmp_path)
+    assert rollback_to.relationship_choice_reader(Path(__file__).parents[2])
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "",
+        "# RELATIONSHIP_CHOICE_READER_VERSIONS = (1,)\n",
+        '"RELATIONSHIP_CHOICE_READER_VERSIONS = (1,)"\n',
+        "RELATIONSHIP_CHOICE_READER_VERSIONS = (2,)\n",
+        "RELATIONSHIP_CHOICE_READER_VERSIONS = (True,)\n",
+        "RELATIONSHIP_CHOICE_READER_VERSIONS = (0, 1)\n",
+        "RELATIONSHIP_CHOICE_READER_VERSIONS = (1, 1)\n",
+        "RELATIONSHIP_CHOICE_READER_VERSIONS = [1]\n",
+        "RELATIONSHIP_CHOICE_READER_VERSIONS = int('1')\n",
+        "RELATIONSHIP_CHOICE_READER_VERSIONS = (1,)\nRELATIONSHIP_CHOICE_READER_VERSIONS = ()\n",
+        "if True:\n    RELATIONSHIP_CHOICE_READER_VERSIONS = (1,)\n",
+        "RELATIONSHIP_CHOICE_READER_VERSIONS = (\n",
+    ],
+)
+def test_unrecognized_or_nonliteral_reader_declarations_are_not_compatible(tmp_path, source):
+    manifest = tmp_path / "packages/application/reader_features.py"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(source)
+    assert not rollback_to.relationship_choice_reader(tmp_path)
+
+
+def test_reader_manifest_is_never_executed(tmp_path):
+    manifest = tmp_path / "packages/application/reader_features.py"
+    manifest.parent.mkdir(parents=True)
+    marker = tmp_path / "target-code-executed"
+    manifest.write_text(
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('executed')\n"
+        "RELATIONSHIP_CHOICE_READER_VERSIONS = (1,)\n"
+    )
+    assert not rollback_to.relationship_choice_reader(tmp_path)
+    assert not marker.exists()
+
+
+def test_declared_reader_can_resume_pending_relationship_choices(table, tmp_path):
+    manifest = tmp_path / "packages/application/reader_features.py"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("RELATIONSHIP_CHOICE_READER_VERSIONS = (1,)\n")
+    _question_record(table, "q1", "needs_clarification", role=True)
+    assert rollback_to.pending_relationship_choices(table, tmp_path) == 0
+
+
 @pytest.fixture
 def table(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")

@@ -4,8 +4,8 @@ Every name becomes a knowledge object; what the knowledge does not bind to one t
 a coded ResolveError, never a guess. A measure's time dimension is its metric's own
 date, else the date the period is named on, else the time bucket of its table, else a
 snapshot's day, else the table's one date: a dated partition is the meaning of a period
-only when the table has no other date. Joins are followed by evidence: the shortest
-chain whose weakest join found most of its parents; two alike are asked about.
+only when the table has no other date. Joins follow a unique shortest chain; coverage
+does not choose between relationships with different meanings.
 
 The shapes the plan does not compute yet are refused here, before anything is bound
 (`plan.unplanned`, naming the field).
@@ -36,7 +36,6 @@ from core.query.plan.bound import (
 from core.query.plan.errors import PartUnmet, ResolveError, Unsupported
 from core.query.plan.periods import check_quote
 from core.query.plan.resolve_fields import (
-    ASKED,
     Placed,
     _compare,
     _counted,
@@ -55,14 +54,18 @@ from core.query.plan.resolve_fields import (
     time_of,
 )
 from core.query.plan.resolve_tables import (
+    _MOST_CHAINS,
     DATA_UNMET,
     _condition,
+    _followed,
     _is_time,
     _reaches,
     _table,
     bound_column,
     bound_table,
+    candidate_paths,
     held_on,
+    join_path,
     table_rules,
     with_scope_orphans,
 )
@@ -92,6 +95,7 @@ _NOT_DERIVED = (
     "window",
     "period_shift",
     "divide_by",
+    "denominator_scope",
     "ranked_by",
 )
 
@@ -112,7 +116,7 @@ def _as_counted(snapshot: KnowledgeSnapshot, base: Measure, name: str) -> object
 def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
     if spec.during and (spec.over or spec.funnel or spec.windows):
         raise Unsupported("plan.unplanned", field="during")
-    for m in spec.measures:
+    for i, m in enumerate(spec.measures):
         if m.derive is not None:
             # The base's own fields written again on its derivation are the same words
             # twice (2 pins, phase 1 = gold): read once; any other is a contradiction. Its
@@ -128,6 +132,14 @@ def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
             if extra:
                 raise ResolveError("derive.fields", measure=m.label, fields=", ".join(extra))
             continue
+        if m.denominator_scope is not None:
+            metric = next((x for x in snapshot.metrics if x.id == m.metric), None)
+            denominator = _denominator(snapshot, m, metric)
+            if denominator is None or _metric(snapshot, denominator).aggregation not in (
+                "count",
+                "count_distinct",
+            ):
+                raise Unsupported("plan.unplanned", field=f"measures[{i}].denominator_scope")
         if m.gap is not None and m.between is not None:
             raise ResolveError("gap.between", measure=m.label)
 
@@ -154,13 +166,7 @@ def resolve(
     today: date,
     question: str | None = None,
 ) -> BoundSpec:
-    # The person's words, for what a figure reads by them where it is bound (D32: a
-    # question naming the whole count keeps it whole).
-    said = ASKED.set(question)
-    try:
-        return _resolved(snapshot, spec, today=today, question=question)
-    finally:
-        ASKED.reset(said)
+    return _resolved(snapshot, spec, today=today, question=question)
 
 
 def _resolved(
@@ -172,7 +178,7 @@ def _resolved(
 ) -> BoundSpec:
     if not spec.answerable:
         raise ResolveError("answer.unanswerable", reason=spec.reason or "답할 수 없는 질문입니다.")
-    # Its applied default filters' scope: paths avoid the joins it never meets.
+    # Its applied default filters' scope: a selected path must reach that scope.
     snapshot = with_scope_orphans(snapshot, spec.defaulted, held_on(snapshot, spec))
     if spec.parts:
         # Parts are a question split, never a figure's (answer._split): both at once is two
@@ -516,7 +522,7 @@ def _axis_dimension(
     """The time bucket of a counted table's date: the axis every figure is read along,
     each on its own date (§2.3, D12)."""
     for d in spec.dimensions:
-        timed = d.time_grain and d.column and d.table in counted
+        timed = d.time_grain and d.column and d.table in counted and not d.via
         if timed and d.column in _time_columns(_table(snapshot, d.table)):
             return d
     return None
@@ -578,6 +584,10 @@ def _placed(
         if other == key:
             parts.setdefault(key, []).append(Placed(i, m))
             continue
+        if m.denominator_scope == "defined_rows":
+            # Different populations/dates do not share the numerator's measured
+            # values. Do not silently claim to narrow this denominator.
+            raise Unsupported("plan.unplanned", field=f"measures[{i}].denominator_scope")
         parts.setdefault(key, []).append(Placed(i, m, name=f"m{i}_above", divide=False))
         denominator = Measure(metric=below.id, label=f"{m.label}/")
         parts.setdefault(other, []).append(Placed(i, denominator, name=f"m{i}_below"))
@@ -585,22 +595,61 @@ def _placed(
 
 
 def _read_as(
-    snapshot: KnowledgeSnapshot, part: str, table: str, column: str
-) -> tuple[str, str, tuple[str, str, int] | None] | None:
+    snapshot: KnowledgeSnapshot,
+    part: str,
+    table: str,
+    column: str,
+    via: Sequence[str] = (),
+) -> tuple[str, str, tuple[str, str, int] | None, tuple[str, ...]] | None:
     """Where a part's table finds `table`.`column`: itself through its N:1 joins; a key
     of a parent the part reaches (a row's game is the game); or the other column of a
     shared axis the analysis measured, said so. None: nowhere."""
-    if _reaches(snapshot, part, table):
-        return table, column, None
+    if via:
+        join_path(snapshot, part, table, via=via)
+        return table, column, None, tuple(via)
+    try:
+        reached = _reaches(snapshot, part, table)
+    except ResolveError as error:
+        if error.code != "path.ambiguous":
+            raise
+        preserved = _identity_path(snapshot, part, table)
+        if preserved is None:
+            raise
+        return table, column, None, preserved
+    if reached:
+        return table, column, None, ()
+    mapped = []
     for join in snapshot.joins:
         pairs = dict(join.pairs)
         if (
             join.child_table == table
+            and _followed(join)
             and len(join.pairs) == 1
             and column in pairs
-            and _reaches(snapshot, part, join.parent_table)
         ):
-            return join.parent_table, pairs[column], None
+            # A dictionary group is part of the parent's identity. Reaching another
+            # group in the same physical table does not make these keys interchangeable.
+            routes = candidate_paths(
+                snapshot, part, join.parent_table, parent_conditions=join.parent_conditions
+            )
+            if not routes:
+                continue
+            path = join_path(
+                snapshot, part, join.parent_table, parent_conditions=join.parent_conditions
+            )
+            reading = (join.parent_table, pairs[column], None, tuple(j.id for j in path))
+            if reading not in mapped:
+                mapped.append(reading)
+    if len(mapped) == 1:
+        return mapped[0]
+    if len(mapped) > 1:
+        raise ResolveError(
+            "path.ambiguous",
+            start=part,
+            goal=table,
+            chains=", ".join(" → ".join(reading[3]) for reading in mapped),
+            hint="",
+        )
     found = [
         (axis, other)
         for axis in snapshot.shared_axes
@@ -610,7 +659,52 @@ def _read_as(
         return None
     axis, other = max(found, key=lambda f: (f[1][1] == column, f[0].overlap, f[0].shared))
     named = (_axis_named(snapshot, table, column), _axis_named(snapshot, *other))
-    return other[0], other[1], (*named, axis.shared)
+    return other[0], other[1], (*named, axis.shared), ()
+
+
+def _identity_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> tuple[str, ...] | None:
+    """A cross-fact reference can retain an explicitly bound concept identity.
+
+    Each equality must carry the source's bound identifier to the target's identity
+    columns. Going through a different entity and then one of its attributes does
+    not preserve that identifier. Two roles bound to the same concept still leave
+    two paths, so neither is selected.
+    """
+    paths = candidate_paths(snapshot, start, goal)
+    if len(paths) >= _MOST_CHAINS:
+        # A bounded candidate list cannot prove uniqueness: another identity-
+        # preserving path may exist beyond the enumeration limit.
+        return None
+    joins = {join.id: join for join in snapshot.joins}
+    preserved: set[tuple[str, ...]] = set()
+    for concept in snapshot.concepts:
+        if concept.problems:
+            continue
+        targets = [
+            binding
+            for binding in concept.bindings
+            if binding.table == goal and binding.identity and binding.aligned
+        ]
+        sources = [
+            binding for binding in concept.bindings if binding.table == start and binding.aligned
+        ]
+        for source in sources:
+            for target in targets:
+                if source.identity_scope != target.identity_scope:
+                    continue
+                for path in paths:
+                    columns = tuple(source.columns)
+                    if not columns:
+                        continue
+                    for ident in path:
+                        pairs = dict(joins[ident].pairs)
+                        if not all(column in pairs for column in columns):
+                            break
+                        columns = tuple(pairs[column] for column in columns)
+                    else:
+                        if columns == tuple(target.columns):
+                            preserved.add(path)
+    return next(iter(preserved)) if len(preserved) == 1 else None
 
 
 def _axis_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
@@ -632,7 +726,7 @@ def _holds_own_default(
     return term is not None and any(
         other is not condition
         and defaulted_by(snapshot, spec, other) == term
-        and _read_as(snapshot, table, other.table, other.column) is not None
+        and _read_as(snapshot, table, other.table, other.column, other.via) is not None
         for other in spec.filters
     )
 
@@ -683,14 +777,14 @@ def _part_spec(
         if d is axis and along is not None:
             dimensions.append(d.model_copy(update={"table": table, "column": along}))
             continue
-        timed = d.time_grain and d.column and d.table in counted
+        timed = d.time_grain and d.column and d.table in counted and not d.via
         if along is not None and timed and d.column in _time_columns(_table(snapshot, d.table)):
             # Every time bucket of a counted table's date reads each part on its own
             # date: its metric's, the bucket's when of its table, else its time (D12).
             column = d.column if d.table == table and not own_dated else along
             dimensions.append(d.model_copy(update={"table": table, "column": column}))
             continue
-        found = _read_as(snapshot, table, d.table, d.column)
+        found = _read_as(snapshot, table, d.table, d.column, d.via)
         if found is None:
             raise Unsupported(
                 "across.unreachable",
@@ -700,12 +794,14 @@ def _part_spec(
             )
         if found[2]:
             axes.append(found[2])
-        dimensions.append(d.model_copy(update={"table": found[0], "column": found[1]}))
+        dimensions.append(
+            d.model_copy(update={"table": found[0], "column": found[1], "via": list(found[3])})
+        )
     filters, paths = [], []
     for i, c in enumerate(spec.filters):
         if _share_held_apart(snapshot, spec, table, c):
             continue  # this part holds the asker's scope on its own rows
-        found = _read_as(snapshot, table, c.table, c.column)
+        found = _read_as(snapshot, table, c.table, c.column, c.via)
         if found is None and _holds_own_default(snapshot, spec, table, c):
             continue  # another table's share of the asker's scope: that table's part holds it
         if found is None:
@@ -717,7 +813,9 @@ def _part_spec(
             )
         if found[2]:
             axes.append(found[2])
-        filters.append(c.model_copy(update={"table": found[0], "column": found[1]}))
+        filters.append(
+            c.model_copy(update={"table": found[0], "column": found[1], "via": list(found[3])})
+        )
         paths.append(i)
     period: Period | RelativePeriod | None = moved or spec.period
     if period is not None and period.column is not None and period.column.table != table:

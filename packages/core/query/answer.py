@@ -59,7 +59,7 @@ from core.query.execution_policy import policy
 from core.query.execution_trace import span
 from core.query.grounding import MissingEvidence
 from core.query.grounding import check as grounding_check
-from core.query.intent import IntentError
+from core.query.intent import IntentError, SpecFailure
 from core.query.key_names import named_keys
 from core.query.literal_shapes import unlike_stored
 from core.query.metric_choice import (
@@ -86,7 +86,7 @@ from core.query.period_calendar import calendar_asked, calendar_guessed
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
-from core.query.plan_only import plan_only
+from core.query.plan_only import plan_only, selected_join_paths
 from core.query.read import Read, answer_read
 from core.query.refusals import KO, UNRESOLVED_EMPTY
 from core.query.relative_days import (
@@ -603,8 +603,48 @@ def _by_spec(
             fresh=fresh,
         )
     except Exception as error:  # the path's mistake fails it, not the question
+        if isinstance(error, plan_compiler.PlanRefusal) and error.code in {
+            "path.ambiguous",
+            "path.invalid",
+        }:
+            # Preparatory checks may resolve a relationship before _compiled does.
+            return _ambiguous_path(result, hinted, _refusal(error.code, error.params), error.text)
         log.warning("answer.spec_path_failed %s", json.dumps(failure_of(error)))
         return result.model_copy(update={"message": _PATH_FAILED}), _fell("crash", _PATH_FAILED)
+
+
+def _ambiguous_path(
+    result: Answer, snapshot: KnowledgeSnapshot, refusal: Refusal, said: str
+) -> tuple[Answer, Fallthrough | None]:
+    """A relationship's meaning cannot be chosen by retrying or writing different SQL."""
+    from core.query.join_choice import offer
+
+    result = result.model_copy(
+        update={"sql": "", "rows": [], "columns": [], "column_types": [], "read": None}
+    )
+    asking = None
+    if result.spec is not None:
+        try:
+            asking = offer(
+                snapshot,
+                result.spec,
+                refusal.params,
+                replace_invalid=refusal.code == "path.invalid",
+            )
+        except Exception as error:
+            # Losing the choice UI must not allow another SQL path to guess a role.
+            log.warning("answer.relationship_choices_failed %s", type(error).__name__)
+    if asking is not None:
+        return _asked_back(result.model_copy(update={"refusal": None}), snapshot, asking)
+    return result.model_copy(
+        update={
+            "status": "not_answerable",
+            "message": said,
+            "refusal": refusal,
+            "sql": "",
+            "rows": [],
+        }
+    ), _fell("not_answerable", said).model_copy(update={"code": refusal.code})
 
 
 # The QuerySpec path failing on its own mistake: said so, a later path tries.
@@ -863,7 +903,7 @@ def _spec_path(
     """_by_spec's path: `result` the answer it fills in, kept with its spec when the path
     fails on a mistake of its own."""
     snapshot = hinted
-    failed: tuple[QuerySpec | None, str] | None = None
+    failed: SpecFailure | None = None
     # The last spec as the model wrote it, before its period was resolved to days: what a
     # spec sent back says of its period (relative_days.as_written).
     written: QuerySpec | None = None
@@ -888,8 +928,9 @@ def _spec_path(
     # when the second was spent on another retry (matched_values, read once a question).
     readings = 2
     values_read = False
+    roles_locked = False
     for attempt in itertools.count():
-        if attempt >= readings:
+        if attempt >= readings or roles_locked:
             break
         on_step("retry" if attempt else "interpret")
         started = time.monotonic()
@@ -923,7 +964,7 @@ def _spec_path(
             # the call it made and an error result. The call's bare template too
             # ({"$PARAMETER_NAME": "answerable"}): asked afresh, the same request, it came
             # back a template again in 12 of 24; sent back so, in none of 25 (2026-10-10).
-            failed = (None, error.raw)
+            failed = (None, error.retry)
             why = "unreadable"
             continue
         finally:
@@ -931,6 +972,10 @@ def _spec_path(
                 (time.monotonic() - started) * 1000
             )
         spec = written = authored.spec
+        result.spec = spec
+        # Re-authoring could silently change a selected relationship, including a
+        # selection supplied by the model itself. Only this exact reading may run.
+        roles_locked = selected_join_paths(spec)
         from core.query.record_source import record_list
 
         if not authored.replayed and (
@@ -1174,6 +1219,10 @@ def _spec_path(
             if made.ready is None and not made.ended and spec.defaulted and not unmet:
                 plain = _compiled(snapshot, undefaulted, question, today, sense_read=reading.read)
                 refused_by_default = plain.ready is not None
+        if made.refusal is not None and made.refusal.code in {"path.ambiguous", "path.invalid"}:
+            # Neither another model reading nor hand-written SQL can choose a
+            # relationship's meaning from coverage. Keep the ambiguity visible.
+            return _ambiguous_path(result, snapshot, made.refusal, made.said)
         if unmet and not attempt and _breakdown_apart(snapshot, spec):
             # Its figure read on another table than its breakdown, the data linking them
             # none: the writer's pick of the figure's table, not the data's answer (a
@@ -1277,7 +1326,8 @@ def _spec_path(
         except QueryFailed as error:
             if isinstance(error, SelectionMismatch):
                 result.refusal = mismatched = Refusal(code=error.code)
-            failed, why = (spec, f"쿼리 실행 실패: {error}"), "run"
+            detail = _PATH_FAILED if roles_locked else str(error)
+            failed, why = (spec, f"쿼리 실행 실패: {detail}"), "run"
             semantic_run = semantic_failure(error)
             continue
         except SourceUnreachable as error:
@@ -1344,7 +1394,7 @@ def _spec_path(
             continue
         if attempt and failed:
             result.notes.append(note(f"answer.retried_{why}"))
-            _log_retried(question, why, failed[1])
+            _log_retried(question, why, str(failed[1]))
         found, rows = _found(result, spec, compiled, rows, said, snapshot, shown, sized, authored)
         found._count_rows = _spec_counter(snapshot, spec, compiled, run_sql, found)
         found._count_outside = _spec_outside(snapshot, spec, question, today, reading.read, run_sql)
@@ -1405,6 +1455,23 @@ def _spec_path(
         if verdict.answers:
             return found, None
         doubt = _doubted("queryspec", verdict, result.sql)
+        if roles_locked:
+            # A later engine cannot represent the selected role, and a doubtful
+            # answer must not expose its rows while no valid replacement exists.
+            refusal = _refusal("review.relationship_unconfirmed", {})
+            return found.model_copy(
+                update={
+                    "status": "not_answerable",
+                    "message": KO[refusal.code],
+                    "refusal": refusal,
+                    "rows": [],
+                    "columns": [],
+                    "column_types": [],
+                    "column_readings": [],
+                    "total_rows": None,
+                    "read": None,
+                }
+            ), doubt
         if attempt:
             return found, doubt
         # Doubted once: the engine reads the question again with the doubt before any other
@@ -1649,7 +1716,8 @@ def _metric_choices(
 def _asked_back(
     result: Answer, snapshot: KnowledgeSnapshot, asking: Clarification
 ) -> tuple[Answer, Fallthrough | None]:
-    options = grounded_options(asking, snapshot, SERVICE_OPTIONS if asks_service(asking) else 4)
+    limit = 8 if any(option.join_path for option in asking.options) else 4
+    options = grounded_options(asking, snapshot, SERVICE_OPTIONS if asks_service(asking) else limit)
     asked = result.model_copy(
         update={
             "status": "needs_clarification",
@@ -1882,6 +1950,9 @@ def _found(
 ) -> tuple[Answer, QueryResult]:
     """The rows run as the answer: its notes (`said`: the compiled rows'), the rows past
     the spec's limit cut, rendered with their columns; and the rows as cut."""
+    from core.query.join_choice import selected_notes
+
+    result.notes += selected_notes(snapshot, spec)
     if authored.linked:
         result.notes.append(note("answer.catalog_linked"))
     if authored.trimmed:
@@ -2393,14 +2464,14 @@ def _reviewed(
 
 def _not_answered(
     result: Answer,
-    failed: tuple[QuerySpec | None, str] | None,
+    failed: SpecFailure | None,
     why: str,
     last_refusal: Refusal | None,
     last_said: str,
 ) -> tuple[Answer, Fallthrough]:
     """No reading answered: the last one's reason, and the compiler's refusal when that
     is why (its code, and the shape an unplanned field is), for a later path to try."""
-    message = failed[1] if failed else ""
+    message = str(failed[1]) if failed else ""
     kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
     refusal = last_refusal if why == "compile" else result.refusal
     message = last_said if why == "compile" else message
@@ -2619,7 +2690,7 @@ def _held(first: Answer, fell: Fallthrough | None) -> tuple[Answer, Fallthrough 
 
 def goes_on(fell: Fallthrough) -> bool:
     """Whether a question the QuerySpec did not answer for this reason goes to a later path."""
-    return fell.kind not in _FINAL
+    return fell.kind not in _FINAL and fell.code not in {"path.ambiguous", "path.invalid"}
 
 
 _CONSTANT = (

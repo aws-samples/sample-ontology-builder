@@ -82,7 +82,7 @@ from core.query.answer import MOST_PARTS, Answer, answer, early_choice, early_mi
 from core.query.asker import asked_as_person
 from core.query.choices import decision_key
 from core.query.direct import answer_directly
-from core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
+from core.query.engines import DEFAULT_ENGINE, ReplayEngine, SpecEngine, spec_engine
 from core.query.execution_policy import policy
 from core.query.execution_trace import Trace, fingerprint, span, tracing
 from core.query.firewall import EVERYTHING, DataScope, visible
@@ -416,7 +416,15 @@ class QuestionRunner(TermLearning, NewestData):
             """The run's end, said once (answer_metrics): as it is kept, from its start."""
             ms = int((finished["finished_at"] - begun).total_seconds() * 1000)
             if self.operational:
-                answer_metrics.finished(status, crashed=crashed, ms=ms, model_id=model_id)
+                asking = said.clarification if isinstance(said, Answer) else None
+                answer_metrics.finished(
+                    status,
+                    crashed=crashed,
+                    ms=ms,
+                    model_id=model_id,
+                    relationship_asked=asking is not None
+                    and any(option.join_path for option in asking.options),
+                )
             return {"status": status}
 
         if not self.project_open(question.project_id):
@@ -680,9 +688,14 @@ class QuestionRunner(TermLearning, NewestData):
             within_scope(q, scope, names)
             for q in self.questions.in_conversation(question.project_id, question.conversation_id)
         ]
+        from application.questions.join_selection import selected_spec
+
+        selected_relationship = selected_spec(question, turns, snapshot)
+        if selected_relationship is not None and self.operational:
+            answer_metrics.relationship_chosen()
         added = applied = None
         snapshot, answered = self._inherited_terms(question, snapshot, turns)
-        if question.term_answer:
+        if question.term_answer and selected_relationship is None:
             snapshot, found, answered = self._learn(question, snapshot, answered)
             if question.term_answer.remember:
                 added = self.learn(snapshot, found)
@@ -822,6 +835,7 @@ class QuestionRunner(TermLearning, NewestData):
                 billed=billed,
                 stop=stop,
                 response_language=question.response_language,
+                engine=ReplayEngine(selected_relationship) if selected_relationship else None,
             )
         if policy().flow and question.term_answer and result.clarification is not None:
             repeated = decision_key(result.clarification)

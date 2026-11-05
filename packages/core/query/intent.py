@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -18,6 +19,7 @@ from core.knowledge.semantics import (
     dynamics_shown,
     shows_dynamics,
 )
+from core.query.catalog_blocks import compact_catalog_blocks
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
@@ -71,6 +73,15 @@ Rules:
   pair (two columns holding the same values: a breakdown by one reads as the other).
   Name the dimension by one of its columns; the pair is found for you. With no such
   way, say so instead of guessing.
+- Each catalog `joins` entry names an `id`, its `child` and `parent` tables, matching
+  column `pairs`, and any `parent_conditions`. A dimension, condition, or column
+  reference can select a relationship with `via`: an ordered list of those join IDs,
+  following child to parent. Use catalog join IDs exactly, never table names or SQL.
+  Set `via` only when the question or an already confirmed choice identifies the role,
+  such as departure airport versus arrival airport. Different references to the same
+  table can choose different relationships. When the role is not stated, leave `via`
+  empty: the host uses a unique path or asks the person to choose among ambiguous
+  relationships. Never infer the role from coverage, join order, or path length.
 - A question asking which ones, not how many (who, which items, list them) is the
   dimensions naming them and no measures, with filters and rows_in as usual. Always
   declare records_from.table as the catalog table whose records the question asks for.
@@ -203,7 +214,12 @@ Rules:
 - A column with `values` holds those values (most frequent first, from a sample). Map the
   question's words to them: a name to the value written for it.
 - A ratio of two metrics is one measure with `metric` as the numerator and `divide_by`
-  as the denominator metric.
+  as the denominator metric. Set `denominator_scope` only when the question states
+  its population: `all_rows` includes rows whose measured value is missing (for example,
+  "전체 운행 중 지연 비율"); `defined_rows` counts only rows with a value for the
+  numerator's comparison or sum. Otherwise leave it null and use the registered
+  definition. "전체 기간", "all time", and "모든 숫자를 소수점 둘째 자리로 표시" specify
+  time or presentation, never a denominator population.
 - Periods: a period said relative to now (어제, 이번 주, 지난주, 지난달, 최근 N일, 최근 N주,
   최근 N개월, 올해, a month or a day without its year) is `period_relative` with its kind
   (최근 N주 is last_n_days with n = 7N) and `period` null: never write its days, the code
@@ -419,7 +435,22 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         for m in valid
     ]
     groups = [ids for ids in named.values() if len(ids) > 1] if alike_grouped else []
-    joins = sorted({f"{j.child_table} -> {j.parent_table}" for j in snapshot.joins})
+    # Keep distinct roles between the same tables and expose the exact IDs `via`
+    # accepts. This catalog is prompt-only; direct SQL and SPARQL use their own forms.
+    joins = [
+        {
+            "id": join.id,
+            "child": join.child_table,
+            "parent": join.parent_table,
+            "pairs": [list(pair) for pair in join.pairs],
+            **(
+                {"parent_conditions": [list(condition) for condition in join.parent_conditions]}
+                if join.parent_conditions
+                else {}
+            ),
+        }
+        for join in sorted(snapshot.joins, key=lambda join: join.id)
+    ]
     codes = {d.id: d.values for d in snapshot.code_domains if d.values}
     terms = [
         {
@@ -486,6 +517,19 @@ def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
 def tool_spec(snapshot: KnowledgeSnapshot | None = None) -> dict[str, Any]:
     schema = QuerySpec.model_json_schema()
     schema.pop("title", None)
+    # API readers need the server's relationship-choice metadata; the model cannot
+    # author it and must not see it as part of the record_query tool's contract.
+    definitions = schema.get("$defs", {})
+    option = definitions.get("Option", {})
+    option.get("properties", {}).pop("join_path", None)
+    if "required" in option:
+        option["required"] = [field for field in option["required"] if field != "join_path"]
+    definitions.pop("JoinPathChoice", None)
+    # A newly authored spec is a closed contract, including nested objects. Storage
+    # readers keep their permissive defaults for specs written by another release.
+    for model in [schema, *definitions.values()]:
+        if model.get("type") == "object":
+            model["additionalProperties"] = False
     # The authoring tool always asks for the nullable declaration. Stored legacy
     # QuerySpecs still default to None; only fresh record lists require a table.
     schema["required"] = list(dict.fromkeys([*schema.get("required", []), "records_from"]))
@@ -506,13 +550,56 @@ def tool_spec(snapshot: KnowledgeSnapshot | None = None) -> dict[str, Any]:
     }
 
 
-class IntentError(ValueError):
-    """`raw`: what the model answered, when it answered out of shape, to send back."""
+MAX_DIAGNOSTIC = 1200
 
-    def __init__(self, message: str, raw: str = "", *, code: str = "intent") -> None:
+
+@dataclass(frozen=True)
+class InvalidSpec:
+    """The original model input and the value-free reason it could not be validated."""
+
+    raw: str
+    diagnostic: str
+
+    def __str__(self) -> str:
+        return self.diagnostic
+
+
+type SpecFailure = tuple[QuerySpec | None, str | InvalidSpec]
+
+
+class IntentError(ValueError):
+    """Keep the model input separate from the diagnostic sent as its tool result."""
+
+    def __init__(
+        self, message: str, raw: str = "", *, code: str = "intent", diagnostic: str = ""
+    ) -> None:
         super().__init__(message)
         self.raw = raw
         self.code = code
+        self.retry = InvalidSpec(raw, (diagnostic or message)[:MAX_DIAGNOSTIC])
+
+
+def _field_path(location: tuple[str | int, ...]) -> str:
+    # Validation paths are schema fields and list positions, not values. Do not echo
+    # arbitrary text supplied as an object key or a union discriminator.
+    return (
+        ".".join(
+            str(part)
+            if isinstance(part, int) or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", part)
+            else "<field>"
+            for part in location[:16]
+        )
+        or "(root)"
+    )
+
+
+def _validation_diagnostic(error: ValidationError) -> str:
+    issues = error.errors(include_input=False, include_context=False, include_url=False)
+    lines = [f"- {_field_path(issue['loc'])}: {issue['type']}" for issue in issues[:8]]
+    return (
+        "record_query input validation failed. Correct these fields using its schema:\n"
+        + "\n".join(lines)
+    )[:MAX_DIAGNOSTIC]
 
 
 def _missing_record_source(found: Any) -> bool:
@@ -594,7 +681,7 @@ def question_payload(
 _SENT_BACK_ID = "record_query_sent_back"
 
 
-def _sent_back(spec: QuerySpec | None, error: str) -> list[dict[str, Any]]:
+def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[str, Any]]:
     """The turns a previous answer is sent back with: its record_query call as made, and
     the call's result, an error saying why it did not answer. Told as a tool call and its
     result, never as text: echoed as a text turn, the model answered the forced call with
@@ -602,19 +689,22 @@ def _sent_back(spec: QuerySpec | None, error: str) -> list[dict[str, Any]]:
     whichever chat rule it was told; told as a call, in none of 35 (2026-10-08)."""
     if spec is None:
         # The answer did not hold a QuerySpec at all: what it wrote, a call when it is one.
+        raw = error.raw if isinstance(error, InvalidSpec) else error
         try:
-            given: Any = json.loads(error)
+            given: Any = json.loads(raw)
         except ValueError:
             given = None
         retry = (
             "이 답은 QuerySpec 형식이 아니었습니다. record_query 도구의 입력으로 "
             "QuerySpec의 필드(answerable부터)를 그대로 채워 다시 답하세요."
         )
+        if isinstance(error, InvalidSpec):
+            retry += f"\n{error.diagnostic}"
         if not isinstance(given, dict):
             # Not a call's input (cut, or not JSON): its turn as it answered; never an
             # empty block (Bedrock refuses one).
             return [
-                {"role": "assistant", "content": [{"text": error.strip() or "(빈 답)"}]},
+                {"role": "assistant", "content": [{"text": raw.strip() or "(빈 답)"}]},
                 {"role": "user", "content": [{"text": retry}]},
             ]
     else:
@@ -654,7 +744,7 @@ def to_spec(
     model_id: str,
     today: date,
     history: list[dict[str, str]] | None = None,
-    failed: tuple[QuerySpec | None, str] | None = None,
+    failed: SpecFailure | None = None,
     answered: list[dict[str, str]] | None = None,
     fitted: Fitted | None = None,
     chosen: tuple[str, ...] = (),
@@ -666,7 +756,7 @@ def to_spec(
     system = [
         {"text": system_for(snapshot)},
         BLOCK,
-        *(fitted or fitted_catalog(snapshot)).blocks(),
+        *compact_catalog_blocks((fitted or fitted_catalog(snapshot)).blocks()),
     ]
     payload = question_payload(question, snapshot, today, answered, chosen)
     messages = []
@@ -705,9 +795,10 @@ def to_spec(
             MISSING,
             raw=json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000],
             code=REQUIRED,
+            diagnostic="record_query input validation failed:\n- records_from.table: missing",
         )
     try:
-        spec = QuerySpec.model_validate(answer, context=MODEL)
+        spec = QuerySpec.model_validate(answer, context=MODEL, extra="forbid")
         if (
             snapshot.identifier_format == "scoped-v1"
             and canonical_tables(spec, snapshot.table_aliases) != spec
@@ -719,6 +810,7 @@ def to_spec(
         return spec, tokens
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
+        diagnostic = _validation_diagnostic(error)
         if (
             isinstance(answer, dict)
             and (
@@ -742,8 +834,8 @@ def to_spec(
                 if any(item["type"] == "record_source_forbidden" for item in error.errors())
                 else MISSING
             )
-            raise IntentError(message, raw=raw, code=REQUIRED) from error
+            raise IntentError(message, raw=raw, code=REQUIRED, diagnostic=diagnostic) from error
         # Which fields, never the values the model wrote in them (its raw output).
-        fields = sorted({".".join(str(p) for p in e["loc"]) or "(전체)" for e in error.errors()})
+        fields = sorted({_field_path(e["loc"]) for e in error.errors()})
         said = f"해석 결과가 형식에 맞지 않습니다(필드: {', '.join(fields[:5])})."
-        raise IntentError(said, raw=raw) from error
+        raise IntentError(said, raw=raw, diagnostic=diagnostic) from error

@@ -113,6 +113,7 @@ export default {
     hidden_rule: '閲覧権限のない基準で決まる行も、ルールどおり集計から除きました。',
   },
   join: {
+    selected: '{{reference}}: {{relationship}} の関係で計算しました。',
     newest_day: '{{table}}の条件・基準は最新日({{day}})時点の状態で読みました。',
     parent_repeats:
       '{{table}}には同じキーの行が2つあるキーが{{keys}}個あり、そのキーを指す行は2回数えられた可能性があります。',

@@ -39,6 +39,14 @@ export type ClarifyOption = {
   description: string;
   meaning: string;
   refers: TermRef[];
+  /** Server-provided relationship choice for one reference in the saved query. */
+  join_path?: {
+    start: string;
+    table: string;
+    field: string;
+    via: string[];
+    signature: string;
+  } | null;
 };
 
 /**

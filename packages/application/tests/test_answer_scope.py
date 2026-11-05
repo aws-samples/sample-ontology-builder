@@ -354,6 +354,20 @@ def test_every_note_code_is_decided_served_or_not():
     assert set(Note.model_fields) == {"code", "params"}
 
 
+def test_relationship_labels_are_removed_when_the_original_scope_is_no_longer_covered():
+    from core.query.notes import note
+
+    selected = note("join.selected", reference="old private label", relationship="old role")
+    question = answered(f"SELECT n FROM {SALES}", notes=[selected]).model_copy(
+        update={"answered_within": AnsweredScope.of(kept_to(SALES, "dw.secret"))}
+    )
+    assert within_scope(question, kept_to(SALES, "dw.secret")).answer.notes == [selected]
+    narrowed = within_scope(question, kept_to(SALES))
+    assert narrowed.answer.rows == [["4242"]]
+    assert not narrowed.answer.notes
+    assert "old private label" not in narrowed.model_dump_json()
+
+
 def test_the_queryspecs_own_answer_is_served_without_what_it_assumed_where_not_covered():
     """The QuerySpec compiled the SQL that read an allowed table, and said it read a word
     as a column of one no longer allowed: its computed fields are served, what it assumed

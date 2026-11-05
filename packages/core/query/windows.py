@@ -23,9 +23,10 @@ def degenerate(window: Window) -> str:
     """The code a window is refused by ("window.empty", "window.anchor_self"), or ""."""
     if window.start_days >= window.end_days:
         return "window.empty"
-    same = (window.anchor.table, window.anchor.column) == (
+    same = (window.anchor.table, window.anchor.column, window.anchor.via) == (
         window.column.table,
         window.column.column,
+        window.column.via,
     )
     if same and window.anchor_pick is None:
         return "window.anchor_self"

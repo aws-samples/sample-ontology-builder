@@ -214,14 +214,13 @@ def ids(chain):
     return [j.id for j in chain]
 
 
-def test_a_chain_the_applied_scope_never_meets_is_skipped_when_another_reaches():
+def test_missing_scoped_data_cannot_choose_between_different_relationships():
     known = snapshot(*VIA_TEAM, *VIA_SITE, terms=[OURS])
-    # Without the default applied: the strongest chain, through the team.
-    assert ids(join_path(known, "d.member", "d.region")) == ids(VIA_TEAM)
     scoped = with_scope_orphans(known, [OURS.term])
-    assert ids(join_path(scoped, "d.member", "d.region")) == ids(VIA_SITE)
-    # The knowledge it was made from is as it was.
-    assert ids(join_path(known, "d.member", "d.region")) == ids(VIA_TEAM)
+    for view in (known, scoped):
+        with pytest.raises(PlanRefusal) as refused:
+            join_path(view, "d.member", "d.region")
+        assert refused.value.code == "path.ambiguous"
     # Another term applied: nothing skipped.
     assert with_scope_orphans(known, ["다른 말"]) is known
 
@@ -243,7 +242,7 @@ def test_skipping_never_hides_an_ambiguity_among_the_chains_left():
     assert refused.value.code == "path.ambiguous"
 
 
-def test_a_question_counted_under_its_default_reads_by_the_chain_its_scope_meets():
+def test_a_default_scope_does_not_silently_change_the_breakdowns_relationship():
     from datetime import date
 
     from core.query.plan import compile_plan
@@ -256,12 +255,10 @@ def test_a_question_counted_under_its_default_reads_by_the_chain_its_scope_meets
         dimensions=[Dimension(table="d.region", column="region", label="권역")],
         filters=[Condition(table="d.member", column="org", op="=", value="ours")],
     )
-    plain = compile_plan(known, spec, today_is=date(2026, 10, 1)).sql
-    scoped = compile_plan(
-        known, spec.model_copy(update={"defaulted": [OURS.term]}), today_is=date(2026, 10, 1)
-    ).sql
-    assert '"team"' in plain and '"site"' not in plain
-    assert '"site"' in scoped and '"team"' not in scoped
+    for reading in (spec, spec.model_copy(update={"defaulted": [OURS.term]})):
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(known, reading, today_is=date(2026, 10, 1))
+        assert refused.value.code == "path.ambiguous"
 
 
 def test_a_join_past_the_publish_s_time_is_skipped_and_said_one_measured_before_kept():

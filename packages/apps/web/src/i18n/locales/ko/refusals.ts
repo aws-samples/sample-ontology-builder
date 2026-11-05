@@ -124,14 +124,16 @@ export default {
   'over.period':
     '안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 적습니다.',
   'path.ambiguous':
-    '{{start}}에서 {{goal}}(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 않습니다: {{chains}}.{{hint}}',
+    '{{start}}에서 {{goal}}(으)로 이어지는 연결 경로가 여럿입니다: {{chains}}. 어떤 관계를 기준으로 계산할지 선택해야 합니다.{{hint}}',
   'path.none': '{{start}}에서 {{goal}}(으)로 이어지는 확인된 조인이 없습니다.',
+  'path.invalid':
+    '{{start}}에서 {{goal}}(으)로 계산에 지정된 관계를 현재 지식에서 확인할 수 없습니다. 질문에 관계의 기준을 더 구체적으로 적어 다시 요청해 주세요.',
   'period.column_elsewhere':
-    '기간을 거는 날짜 {{column_label}}은(는) 세는 행의 날짜가 아닙니다. 그 날짜로 거르려면 period.column 대신 조건(filters)에, 다른 테이블에 행이 있는지(rows_in)의 날짜면 그 rows_in의 filters에 between으로 적으세요.',
+    '요청한 날짜 {{column_label}}은(는) 집계할 행의 날짜와 다릅니다. 집계 기간과 다른 자료의 날짜 조건을 구분해서 질문해 주세요.',
   'period.column_not_time':
     '기간을 거는 컬럼 {{column_label}}은(는) 날짜가 아닙니다. 날짜 컬럼({{dates}}) 중에서 적어 주세요.',
   'period.column_unused':
-    '{{measure}}은(는) 제 날짜 {{own}}(으)로 기간을 세어, 기간을 건 {{column_label}}은(는) 쓰이지 않습니다. {{own}}(으)로 세려면 period.column을 비우고, {{column_label}}(으)로 거르려면 조건에 between으로 적으세요.',
+    '{{measure}}은(는) {{own}}을(를) 기준으로 기간을 계산하므로, 요청한 {{column_label}}은(는) 기간 기준으로 쓰이지 않습니다. 이 날짜를 추가 조건으로 쓸지, 집계 기간의 기준을 바꿀지 질문에 적어 주세요.',
   'period.from_day_named':
     '이름으로 부른 기간({{relative}})은 오늘로부터 세지 않으므로 기준일(from_day)을 쓰지 않습니다.',
   'period.from_day_range':
@@ -142,9 +144,9 @@ export default {
   'period.no_time': '{{measure}}: {{table}}에는 날짜가 없어 기간을 걸 수 없습니다.',
   'period.order': '기간의 시작({{start}})이 끝({{end}})보다 늦습니다. start와 end를 바로 적으세요.',
   'period.quote_not_asked':
-    "기간의 원문 '{{quote}}'이(가) 질문에 없습니다. 질문이 날짜를 말하지 않았으면 RelativePeriod로 다시 쓰세요.",
+    "질문에 없는 기간 '{{quote}}'으로 해석되어 계산을 멈췄습니다. 사용할 기간을 질문에 적어 다시 물어 주세요.",
   'period.quote_without_year':
-    "기간의 원문 '{{quote}}'에는 연도가 없습니다. 연도 없이 부른 달·날은 RelativePeriod(relative='named')로 쓰세요.",
+    "'{{quote}}'에는 연도가 없어 기간을 확정하지 못했습니다. 연도를 함께 적거나 '올해 3월'처럼 기준을 알려 주세요.",
   'period.relative_fields':
     '상대 기간 {{relative}}에는 {{needs}}을(를) 적고 {{extra}}은(는) 비웁니다.',
   'period.relative_unresolved': '상대 기간의 날짜를 아직 찾지 않았습니다.',
@@ -163,6 +165,7 @@ export default {
   'review.condition_missing':
     '답을 질문과 대조해 보니 질문이 말한 조건이 빠져 다른 수치를 계산했습니다: {{problem}}',
   'review.figure': '답을 질문과 대조해 보니 질문이 묻는 것과 다른 수치를 계산했습니다: {{problem}}',
+  'review.relationship_unconfirmed': '계산에 지정된 관계를 유지한 답인지 확인하지 못했습니다.',
   'review.unresolved_empty':
     '조회가 질문에 맞는지 확인하지 못해, 빈 결과를 자료 없음으로 확정할 수 없습니다: {{problem}}',
   'rows_in.dimension_fields':
@@ -208,7 +211,7 @@ export default {
     '독립된 질문들(parts)은 answerable이 false일 때만 적습니다. 한 번에 답할 수 있으면 parts를 비우세요.',
   'table.unknown': '없는 테이블 {{table}}입니다. 카탈로그의 테이블(database.table)만 씁니다.',
   'time.ambiguous':
-    '{{table_label}}에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 정해 주세요({{candidates}}): period.column에 적습니다.',
+    '{{table_label}}에는 날짜가 여럿입니다. 기간을 계산할 기준 날짜를 질문에 적어 주세요({{candidates}}).',
   'time.not_time':
     '{{column_label}}은(는) 날짜가 아니라 시간 단위(time_grain)로 나누지 않습니다. 날짜 컬럼을 고르거나 time_grain을 비우세요.',
   'time.own_grouped':

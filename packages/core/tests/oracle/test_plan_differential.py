@@ -23,6 +23,9 @@ from oracle.generator import (
     JOIN_DAY_KINDS,
     PAY,
     PAY_COPY,
+    RATIO_CASES,
+    RATIO_UNSUPPORTED,
+    ROLE_KINDS,
     SENSE_KINDS,
     SHAPES,
     TOP_SHARE_KINDS,
@@ -37,10 +40,13 @@ from oracle.generator import (
     partitioned_example,
     population_example,
     ranged_example,
+    ratio_draws,
+    role_example,
     sense_example,
     shaped_example,
     top_share_example,
     typed_world,
+    unsupported_ratio_example,
 )
 from oracle.interpreter import Undefined, interpret
 from oracle.known import known
@@ -97,6 +103,47 @@ def test_every_single_table_spec_is_refused_or_answers_as_the_interpreter_counts
         if plan.kind in ("mismatch", "compiled_undefined", "crash") and not _known(ex, plan)
     ]
     assert not unknown, unknown[:5]
+
+
+def test_generated_ratios_answer_as_the_interpreter_counts():
+    """Explicit and automatic denominator populations must actually compile and agree."""
+    kinds: Counter = Counter()
+    features: Counter = Counter()
+    wrong = []
+    n = max(len(RATIO_CASES), N // 5)
+    for seed, ex in ratio_draws(n, SEED):
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        features.update(ex.features)
+        if out.kind != "match":
+            wrong.append((seed, out.kind, out.detail[:200]))
+    print("ratio populations:", dict(kinds))
+    print("ratio coverage:", dict(sorted(features.items())))
+    assert not wrong, wrong[:5]
+    assert kinds["match"] == n  # Unplanned/refused draws never count as coverage.
+    assert all(features[f"ratio.scope.{s}"] for s in ("automatic", "all_rows", "defined_rows"))
+
+
+def test_unsupported_generated_ratio_populations_are_not_counted_as_answers():
+    wrong = []
+    for i in range(max(len(RATIO_UNSUPPORTED) * 3, N // 100)):
+        kind = RATIO_UNSUPPORTED[i % len(RATIO_UNSUPPORTED)]
+        ex = unsupported_ratio_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        if out.kind != "unplanned" or out.undefined != "denominator_scope.unsupported":
+            wrong.append((i, kind, out.kind, out.detail[:200], out.undefined))
+    assert not wrong, wrong[:5]
+
+
+def test_explicit_relationships_answer_as_the_interpreter_follows_each_role():
+    wrong = []
+    for i in range(max(50, N // 20)):
+        kind = ROLE_KINDS[i % len(ROLE_KINDS)]
+        ex = role_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        if out.kind != "match":
+            wrong.append((i, kind, out.kind, out.detail[:200]))
+    assert not wrong, wrong[:5]
 
 
 def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():

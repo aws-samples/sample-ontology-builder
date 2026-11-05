@@ -16,10 +16,16 @@ from core.analysis.interpret import Aggregation, FilterOp
 from core.knowledge.identifiers import TABLE_ID, column_parts
 from core.knowledge.model import TermRef
 
+_VIA = (
+    "이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. "
+    "예: 출발 공항과 도착 공항 중 출발 관계. 비우면 유일한 경로만 자동으로 따른다"
+)
+
 
 class Condition(BaseModel):
     table: str
     column: str
+    via: list[str] = Field(default=[], max_length=32, description=_VIA)
     op: FilterOp
     value: str | list[str] = Field(
         default="",
@@ -46,6 +52,7 @@ class Condition(BaseModel):
 class ColumnRef(BaseModel):
     table: str = Field(description="database.table")
     column: str
+    via: list[str] = Field(default=[], max_length=32, description=_VIA)
 
     @model_validator(mode="before")
     @classmethod
@@ -357,6 +364,14 @@ class Measure(BaseModel):
         description="비율일 때 분모 지표 id. 다른 테이블의 지표도 된다 "
         "(분자 지표를 분모 지표로 나눈 값)",
     )
+    denominator_scope: Literal["all_rows", "defined_rows"] | None = Field(
+        default=None,
+        description="비율의 분모 범위를 질문이 명시할 때만: all_rows(값이 없는 행도 포함한 "
+        "전체 모집단), defined_rows(분자가 비교하거나 합산하는 값이 있는 행만). "
+        "예: '전체 운행 중 지연 비율'은 all_rows. '전체 기간'이나 "
+        "'모든 숫자를 소수점 둘째 자리로 표시'는 분모 범위가 아니므로 null. "
+        "null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다",
+    )
     ranked_by: str | None = Field(
         default=None,
         description="top_share가 있을 때만: 이 측정값은 바깥 그룹마다 안쪽 행 중 이 안쪽 "
@@ -369,6 +384,7 @@ class Measure(BaseModel):
 class Dimension(BaseModel):
     table: str
     column: str = Field(default="", description="나눌 컬럼. rows_in으로 나눌 때는 비움")
+    via: list[str] = Field(default=[], max_length=32, description=_VIA)
     label: str
     rows_in: RowsIn | None = Field(
         default=None,
@@ -443,6 +459,16 @@ class RelativePeriod(BaseModel):
     )
 
 
+class JoinPathChoice(BaseModel):
+    """A server-issued choice of a relationship for one reference in the current spec."""
+
+    start: str
+    table: str
+    field: str
+    via: list[str]
+    signature: str
+
+
 class Option(BaseModel):
     label: str = Field(
         description="짧은 선택지 이름: 사람이 읽는 이름과 데이터의 값('이름 (값)' 꼴)"
@@ -450,6 +476,13 @@ class Option(BaseModel):
     description: str = Field(default="", description="이 선택이 무엇을 뜻하는지 한 줄")
     meaning: str = Field(default="", description="이 선택일 때 용어의 뜻, 한국어 한 문장")
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
+    join_path: JoinPathChoice | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def _server_join_choice(self, info: ValidationInfo) -> Self:
+        if self.join_path is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("join_choice_server_only", "join_path is server-issued")
+        return self
 
 
 class Clarification(BaseModel):

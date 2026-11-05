@@ -52,6 +52,8 @@ def chosen_of(turns: list[Question], question: Question) -> list[str]:
         if not 0 <= reply.option < len(clarification.options):
             continue
         option = clarification.options[reply.option]
+        if option.join_path is not None:
+            continue  # Applied to its saved spec only, not to later unrelated questions.
         if (year := picked_year(option)) is not None:
             # A year of the data for a period said without one (relative_days).
             found.append(f"{YEAR_PICKED}{year}")
@@ -124,6 +126,8 @@ def defined_in_conversation(
         before = asked.get(reply.question_id)
         clarification = before.answer.clarification if before and before.answer else None
         if clarification is None or clarification.kind != "choice":
+            continue
+        if any(option.join_path for option in clarification.options):
             continue
         word = _norm(clarification.term)
         if word not in words or word in defined:

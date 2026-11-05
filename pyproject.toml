@@ -48,6 +48,7 @@ python_version = "3.14"
 strict = true
 files = [
     "packages/core/query/plan",
+    "packages/core/query/join_choice.py",
     "packages/core/analysis/link.py",
     "packages/core/analysis/link_axes.py",
     "packages/core/analysis/link_columns.py",
@@ -59,6 +60,7 @@ files = [
     "packages/apps/answerer/src/knoria_answerer",
     "packages/application/questions/question_intake.py",
     "packages/application/questions/admission.py",
+    "packages/application/questions/join_selection.py",
     "packages/adapters/execution/deployed_runner.py",
     "packages/mcp_contract",
     "packages/apps/api/src/knoria_api",

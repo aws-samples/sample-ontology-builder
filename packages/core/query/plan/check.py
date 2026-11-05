@@ -171,7 +171,9 @@ def check_i6(plan: Part) -> None:
     """Within each aggregation: parts of other tables reach a table their own way. Each
     reading on its own (the counted rows, and apart from them another table's rows a
     rows_in reads, an inner query, the rows a point is picked from): two readings may
-    each reach a table by their own table's join (a window's anchor of the same game)."""
+    each reach a table by their own table's join (a window's anchor of the same game).
+    Explicitly selected roles are separate readings; automatic readings of one logical
+    parent (physical table and parent conditions) must still agree on their path."""
     found: list[Part] = [*_aggregates(plan)]
     for grouped in found or [plan]:
         for scope in _scopes(grouped):
@@ -187,11 +189,12 @@ def _scopes(plan: Part) -> Iterable[Part]:
 
 
 def _check_i6(plan: Part) -> None:
-    chains: dict[str, set[tuple[str, ...]]] = {}
+    chains: dict[tuple[str, tuple[tuple[str, str, str], ...]], set[tuple[str, ...]]] = {}
     for c in _read_columns(plan):
-        if c.via:
-            chains.setdefault(c.table.id, set()).add(tuple(j.id for j in c.via))
-    for table, found in chains.items():
+        if c.via and not c.via_selected:
+            parent = (c.table.id, tuple(sorted(c.via[-1].parent_conditions)))
+            chains.setdefault(parent, set()).add(tuple(j.id for j in c.via))
+    for (table, _conditions), found in chains.items():
         if len(found) > 1:
             raise PlanBug(
                 "bug.path", table=table, chains=" | ".join(" → ".join(c) for c in sorted(found))

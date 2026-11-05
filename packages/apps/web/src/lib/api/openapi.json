@@ -16084,6 +16084,16 @@
      "column": {
       "type": "string",
       "title": "Column"
+     },
+     "via": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 32,
+      "title": "Via",
+      "description": "이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. 예: 출발 공항과 도착 공항 중 출발 관계. 비우면 유일한 경로만 자동으로 따른다",
+      "default": []
      }
     },
     "type": "object",
@@ -16756,6 +16766,16 @@
      "column": {
       "type": "string",
       "title": "Column"
+     },
+     "via": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 32,
+      "title": "Via",
+      "description": "이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. 예: 출발 공항과 도착 공항 중 출발 관계. 비우면 유일한 경로만 자동으로 따른다",
+      "default": []
      },
      "op": {
       "type": "string",
@@ -18227,6 +18247,16 @@
       "title": "Column",
       "description": "나눌 컬럼. rows_in으로 나눌 때는 비움",
       "default": ""
+     },
+     "via": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 32,
+      "title": "Via",
+      "description": "이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. 예: 출발 공항과 도착 공항 중 출발 관계. 비우면 유일한 경로만 자동으로 따른다",
+      "default": []
      },
      "label": {
       "type": "string",
@@ -22682,6 +22712,43 @@
     ],
     "title": "JoinKnowledge"
    },
+   "JoinPathChoice": {
+    "properties": {
+     "start": {
+      "type": "string",
+      "title": "Start"
+     },
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "field": {
+      "type": "string",
+      "title": "Field"
+     },
+     "via": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Via"
+     },
+     "signature": {
+      "type": "string",
+      "title": "Signature"
+     }
+    },
+    "type": "object",
+    "required": [
+     "start",
+     "table",
+     "field",
+     "via",
+     "signature"
+    ],
+    "title": "JoinPathChoice",
+    "description": "A server-issued choice of a relationship for one reference in the current spec."
+   },
    "JoinRemove": {
     "properties": {
      "kind": {
@@ -24037,6 +24104,22 @@
       "title": "Divide By",
       "description": "비율일 때 분모 지표 id. 다른 테이블의 지표도 된다 (분자 지표를 분모 지표로 나눈 값)"
      },
+     "denominator_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "all_rows",
+         "defined_rows"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Denominator Scope",
+      "description": "비율의 분모 범위를 질문이 명시할 때만: all_rows(값이 없는 행도 포함한 전체 모집단), defined_rows(분자가 비교하거나 합산하는 값이 있는 행만). 예: '전체 운행 중 지연 비율'은 all_rows. '전체 기간'이나 '모든 숫자를 소수점 둘째 자리로 표시'는 분모 범위가 아니므로 null. null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다"
+     },
      "ranked_by": {
       "anyOf": [
        {
@@ -25085,6 +25168,16 @@
       "title": "Refers",
       "description": "카탈로그의 테이블·컬럼·값만",
       "default": []
+     },
+     "join_path": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JoinPathChoice"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",

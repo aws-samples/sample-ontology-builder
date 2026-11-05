@@ -47,7 +47,7 @@ def definition_key(
     ):
         # Whole-row wording affects SQL's treatment of missing measure values
         # (resolve_fields._defined_rows). Keep that distinction when comparing aliases,
-        # independently of the ambient question text read by _whole_said.
+        # independently of any particular question's explicit denominator scope.
         from core.query.plan.resolve_fields import _whole_of_rows
 
         whole = any(_whole_of_rows(text) for text in [over.label, *over.synonyms, over.description])

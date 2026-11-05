@@ -456,19 +456,23 @@ export function ClarificationGroup({
                               </span>
                             </label>
                           ))}
-                          <label className="clarification-group-option">
-                            <input
-                              type="radio"
-                              name={`${id}-${offer.question.id}`}
-                              checked={draft.choice === 'text'}
-                              onChange={() => update({ choice: 'text' })}
-                            />
-                            <span>
-                              <strong>
-                                <PenLine size={13} aria-hidden="true" /> {t('clarify.ownWords')}
-                              </strong>
-                            </span>
-                          </label>
+                          {!offer.snapshot.clarification?.options.some(
+                            (option) => option.join_path,
+                          ) && (
+                            <label className="clarification-group-option">
+                              <input
+                                type="radio"
+                                name={`${id}-${offer.question.id}`}
+                                checked={draft.choice === 'text'}
+                                onChange={() => update({ choice: 'text' })}
+                              />
+                              <span>
+                                <strong>
+                                  <PenLine size={13} aria-hidden="true" /> {t('clarify.ownWords')}
+                                </strong>
+                              </span>
+                            </label>
+                          )}
                         </div>
                         {sameChoiceOffers.length > 0 && (
                           <div className="clarification-group-shared">
@@ -488,18 +492,24 @@ export function ClarificationGroup({
                             </span>
                           </div>
                         )}
-                        {draft.choice === 'text' && (
-                          <textarea
-                            className="clarify-text"
-                            rows={3}
-                            aria-label={t('clarify.meaningOf', {
-                              term: offer.snapshot.clarification?.term ?? '',
-                            })}
-                            value={draft.text}
-                            onChange={(event) => update({ text: event.target.value })}
-                          />
-                        )}
-                        {offer.snapshot.clarification?.kind !== 'choice' ? (
+                        {draft.choice === 'text' &&
+                          !offer.snapshot.clarification?.options.some(
+                            (option) => option.join_path,
+                          ) && (
+                            <textarea
+                              className="clarify-text"
+                              rows={3}
+                              aria-label={t('clarify.meaningOf', {
+                                term: offer.snapshot.clarification?.term ?? '',
+                              })}
+                              value={draft.text}
+                              onChange={(event) => update({ text: event.target.value })}
+                            />
+                          )}
+                        {offer.snapshot.clarification?.kind !== 'choice' &&
+                        !offer.snapshot.clarification?.options.some(
+                          (option) => option.join_path,
+                        ) ? (
                           <label className="clarify-remember clarification-group-remember">
                             <input
                               type="checkbox"

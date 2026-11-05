@@ -114,6 +114,7 @@ export default {
     hidden_rule: 'Rows a rule excludes by data you may not see are left out as well.',
   },
   join: {
+    selected: '{{reference}}: calculated using the {{relationship}} relationship.',
     newest_day:
       'Conditions and breakdowns on {{table}} were read as it stood on its newest day ({{day}}).',
     parent_repeats:

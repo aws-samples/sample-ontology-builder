@@ -116,6 +116,9 @@ class BoundColumn:
     partition_key: bool = False
     # The N:1 joins from the counted table to this column's table (none: its own).
     via: tuple[BoundJoin, ...] = ()
+    # A selected role is a distinct logical reading even when another column reaches
+    # the same physical table through another path.
+    via_selected: bool = False
 
     @property
     def text(self) -> bool:
