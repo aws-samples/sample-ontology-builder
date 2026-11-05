@@ -4,12 +4,13 @@ application.projects.repository."""
 import time
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import boto3
 from boto3.dynamodb.conditions import Key
 
 from application.projects.access import Role
-from application.projects.repository import STORED_LANGUAGES, Member, Project
+from application.projects.repository import STORED_LANGUAGES, Member, Project, ScopeChange
 from application.refusals import Refused
 from core.query.firewall import EVERYTHING, DataScope
 
@@ -54,6 +55,13 @@ def _to_scope(item: dict[str, Any]) -> DataScope:
         tables=frozenset(tables) if tables is not None else None,
         denied_columns=frozenset(item.get("scope_denied_columns", [])),
     )
+
+
+def _scope_value(scope: DataScope) -> dict[str, Any]:
+    return {
+        "scope_tables": sorted(scope.tables) if scope.tables is not None else None,
+        "scope_denied_columns": sorted(scope.denied_columns),
+    }
 
 
 def _to_project(item: dict[str, Any]) -> Project:
@@ -231,23 +239,110 @@ class DynamoProjectRepository:
             raise Refused(404, "프로젝트를 찾을 수 없습니다.")
         return _to_scope(item)
 
-    def set_scope(self, project_id: str, sub: str, scope: DataScope) -> bool:
-        values: dict[str, Any] = {":denied": sorted(scope.denied_columns)}
-        if scope.tables is None:
-            expression = "SET scope_denied_columns = :denied REMOVE scope_tables"
-        else:
-            expression = "SET scope_denied_columns = :denied, scope_tables = :tables"
-            values[":tables"] = sorted(scope.tables)
-        try:
-            self._table.update_item(
-                Key=_member_key(project_id, sub),
-                UpdateExpression=expression,
-                ExpressionAttributeValues=values,
-                ConditionExpression="attribute_exists(PK)",
+    def set_scope(
+        self,
+        project_id: str,
+        sub: str,
+        scope: DataScope,
+        *,
+        actor: str = "system",
+        at: datetime | None = None,
+    ) -> bool:
+        """The membership and its immutable audit entry move together.
+
+        Compare the revision read for `before`; another scope decision makes us read
+        it again. A failed audit write cannot leave an unrecorded permission change.
+        """
+        for _ in range(5):
+            item = self._table.get_item(Key=_member_key(project_id, sub), ConsistentRead=True).get(
+                "Item"
             )
-        except self._client.exceptions.ConditionalCheckFailedException:
-            return False
-        return True
+            if item is None:
+                return False
+            revision = item.get("scope_revision")
+            values: dict[str, Any] = {
+                ":denied": sorted(scope.denied_columns),
+                ":next": int(revision or 0) + 1,
+                ":role": item["role"],
+            }
+            expression = "SET scope_denied_columns = :denied, scope_revision = :next"
+            if scope.tables is None:
+                expression += " REMOVE scope_tables"
+            else:
+                expression += ", scope_tables = :tables"
+                values[":tables"] = sorted(scope.tables)
+            condition = "attribute_exists(PK) AND #role = :role AND "
+            if revision is None:
+                condition += "attribute_not_exists(scope_revision)"
+            else:
+                condition += "scope_revision = :revision"
+                values[":revision"] = revision
+            change_id = uuid4().hex
+            changed_at = (at or datetime.now(UTC)).astimezone(UTC).isoformat()
+            try:
+                self._client.transact_write_items(
+                    ClientRequestToken=change_id,
+                    TransactItems=[
+                        {
+                            "Update": {
+                                "TableName": self._table.name,
+                                "Key": _member_key(project_id, sub),
+                                "UpdateExpression": expression,
+                                "ExpressionAttributeNames": {"#role": "role"},
+                                "ExpressionAttributeValues": values,
+                                "ConditionExpression": condition,
+                            }
+                        },
+                        {
+                            "Put": {
+                                "TableName": self._table.name,
+                                "Item": {
+                                    "PK": f"PROJECT#{project_id}",
+                                    "SK": f"SCOPE_CHANGE#{sub}#{changed_at}#{change_id}",
+                                    "id": change_id,
+                                    "project_id": project_id,
+                                    "member_sub": sub,
+                                    "actor": actor,
+                                    "at": changed_at,
+                                    "before": _scope_value(_to_scope(item)),
+                                    "after": _scope_value(scope),
+                                },
+                                "ConditionExpression": "attribute_not_exists(PK)",
+                            }
+                        },
+                    ],
+                )
+                return True
+            except self._client.exceptions.TransactionCanceledException as error:
+                reasons = error.response.get("CancellationReasons") or []
+                if not reasons or reasons[0].get("Code") != "ConditionalCheckFailed":
+                    raise
+        raise Refused(409, "데이터 접근 범위가 바뀌었습니다.")
+
+    def scope_changes(self, project_id: str, sub: str) -> list[ScopeChange]:
+        changes: list[ScopeChange] = []
+        query: dict[str, Any] = {
+            "ConsistentRead": True,
+            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
+            & Key("SK").begins_with(f"SCOPE_CHANGE#{sub}#"),
+        }
+        while True:
+            page = self._table.query(**query)
+            changes.extend(
+                ScopeChange(
+                    id=item["id"],
+                    project_id=item["project_id"],
+                    member_sub=item["member_sub"],
+                    actor=item["actor"],
+                    at=datetime.fromisoformat(item["at"]),
+                    before=_to_scope(item["before"]),
+                    after=_to_scope(item["after"]),
+                )
+                for item in page["Items"]
+            )
+            if "LastEvaluatedKey" not in page:
+                return changes
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     def list_for(self, sub: str) -> list[tuple[Project, Role]]:
         roles: dict[str, Role] = {}

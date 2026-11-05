@@ -223,7 +223,7 @@ def test_a_record_whose_body_is_gone_ends_failed_with_why_it_cannot_be_read(tabl
     runs.put(run(pairs=2))
     item = table.get_item(Key={"PK": "PROJECT#p", "SK": "ANALYSIS#analysis-1"})["Item"]
     bodies.delete(item["body_key"])
-    with pytest.raises(UnreadableRun, match="KeyError"):
+    with pytest.raises(UnreadableRun, match="ArtifactNotFound"):
         runs.get("p", "analysis-1")
     # No stage error given: why it cannot be read is the cause.
     said = pipeline(runs).fail({"project_id": "p", "run_id": "analysis-1"})

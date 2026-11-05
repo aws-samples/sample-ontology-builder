@@ -12,6 +12,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import IO, Protocol
 
+from application.artifacts import ArtifactNotFound
 from application.knowledge.source_epoch import SourceEpoch
 from core.documents.model import Document, DocumentAnalysis, Segment
 from core.knowledge.model import STORED
@@ -49,7 +50,9 @@ class JsonFiles(Protocol):
     (DocumentFiles), or an artifact store (application.artifacts)."""
 
     def put_json(self, key: str, body: str) -> None: ...
-    def get_json(self, key: str) -> str: ...
+    def get_json(self, key: str) -> str:
+        """Read JSON bytes as text; absent objects raise ArtifactNotFound."""
+        ...
 
 
 def save_segment(
@@ -283,7 +286,9 @@ class DocumentFiles(Protocol):
     and links a browser can use."""
 
     def put_json(self, key: str, body: str) -> None: ...
-    def get_json(self, key: str) -> str: ...
+    def get_json(self, key: str) -> str:
+        """Read JSON bytes as text; absent objects raise ArtifactNotFound."""
+        ...
 
     def upload_url(self, key: str, media_type: str, expires_s: int, size: int | None = None) -> str:
         """A link to put the file to; with `size`, signed for exactly that many bytes
@@ -320,7 +325,10 @@ class InMemoryDocumentFiles:
         self.write(key, body.encode(), "application/json")
 
     def get_json(self, key: str) -> str:
-        return self.read(key).decode()
+        try:
+            return self.read(key).decode()
+        except KeyError:
+            raise ArtifactNotFound(key) from None
 
     def upload_url(self, key: str, media_type: str, expires_s: int, size: int | None = None) -> str:
         return f"memory://upload/{key}" + (f"?length={size}" if size is not None else "")

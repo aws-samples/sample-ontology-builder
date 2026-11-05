@@ -7,6 +7,8 @@ what failed; values the customer's data holds are not logged.
 
 import json
 import logging
+import os
+import re
 import sys
 import traceback
 from typing import Any
@@ -27,6 +29,21 @@ _FIELDS = (
     "blocked_origin",
     "directive",
     "document_path",
+    # Transport diagnostics contain sizes, flags and paths, never bodies or headers.
+    "bytes",
+    "path",
+    "check",
+    "configured",
+    "sent",
+    # Correlation uses opaque IDs, not names, email addresses or question text.
+    "request_id",
+    "trace_id",
+    "question_id",
+    "turn_id",
+    "actor",
+    "subject",
+    "peak_mb",
+    "resident_mb",
 )
 
 
@@ -38,6 +55,15 @@ class JsonLines(logging.Formatter):
             "message": record.getMessage(),
         }
         line |= {f: getattr(record, f) for f in _FIELDS if hasattr(record, f)}
+        # Lambda supplies this per invocation. Read only X-Ray's root identifier,
+        # never a caller-provided header or the rest of the environment.
+        if "trace_id" not in line:
+            trace = re.search(
+                r"(?:^|;)Root=(1-[0-9a-f]{8}-[0-9a-f]{24})(?:;|$)",
+                os.environ.get("_X_AMZN_TRACE_ID", ""),
+            )
+            if trace:
+                line["trace_id"] = trace.group(1)
         if record.exc_info:
             kind, error, _ = record.exc_info
             line["error"] = f"{kind.__name__ if kind else ''}: {error}"[:1000]

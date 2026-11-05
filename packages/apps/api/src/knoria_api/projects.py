@@ -309,7 +309,12 @@ def set_member_scope(
             400, "데이터 범위는 뷰어에게만 정합니다. 편집자와 소유자는 모든 데이터를 봅니다."
         )
     scope = _checked_scope(request, project_id, body)
-    repo.set_scope(project_id, sub, scope)
+    if not repo.set_scope(project_id, sub, scope, actor=principal.sub, at=datetime.now(UTC)):
+        raise HTTPException(404, "멤버를 찾을 수 없습니다.")
+    log.info(
+        "access.scope_changed",
+        extra={"project": project_id, "actor": principal.sub, "subject": sub},
+    )
     said = MemberOut.of(Member(sub, role, scope))
     runner = getattr(request.app.state, "question_runner", None)
     if runner is not None and scope.tables is not None:

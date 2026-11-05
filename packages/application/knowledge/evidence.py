@@ -12,11 +12,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from application.artifacts import ArtifactStore
+from application.artifacts import ArtifactNotFound, ArtifactStore
 from application.knowledge.change_store import ChangeSet
 from core.knowledge.edit import Change, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
-from core.outside_errors import error_code
 
 
 class Support(BaseModel):
@@ -87,12 +86,8 @@ def key(project: str, version: int) -> str:
 def read(artifacts: ArtifactStore, project: str, version: int) -> EvidenceLedger | None:
     try:
         ledger = EvidenceLedger.model_validate_json(artifacts.get_json(key(project, version)))
-    except KeyError:
+    except ArtifactNotFound:
         return None
-    except Exception as error:
-        if error_code(error) in ("NoSuchKey", "404"):
-            return None
-        raise
     if (ledger.project_id, ledger.version) != (project, version):
         raise ValueError("근거 기록의 프로젝트 또는 지식 버전이 맞지 않습니다.")
     return ledger

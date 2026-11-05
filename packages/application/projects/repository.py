@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
+from uuid import uuid4
 
 from application.projects.access import Role
 from application.refusals import Refused
@@ -44,6 +45,19 @@ class Member:
     role: Role
     # What of the data the member may read; owners always read everything.
     scope: DataScope = EVERYTHING
+
+
+@dataclass(frozen=True)
+class ScopeChange:
+    """An access decision with enough information to inspect or restore its scope."""
+
+    id: str
+    project_id: str
+    member_sub: str
+    actor: str
+    at: datetime
+    before: DataScope
+    after: DataScope
 
 
 class ProjectRepository(Protocol):
@@ -89,8 +103,19 @@ class ProjectRepository(Protocol):
         """The member's scope; Refused(404) when there is no membership. A membership
         without scope restrictions reads EVERYTHING."""
 
-    def set_scope(self, project_id: str, sub: str, scope: DataScope) -> bool:
-        """False when `sub` is not a member."""
+    def set_scope(
+        self,
+        project_id: str,
+        sub: str,
+        scope: DataScope,
+        *,
+        actor: str = "system",
+        at: datetime | None = None,
+    ) -> bool:
+        """Change scope and append its audit record atomically. False for a missing member."""
+
+    def scope_changes(self, project_id: str, sub: str) -> list[ScopeChange]:
+        """The member's recorded scope decisions, oldest first."""
 
 
 class InMemoryProjectRepository:
@@ -100,6 +125,7 @@ class InMemoryProjectRepository:
         self._projects: dict[str, Project] = {}
         self._roles: dict[tuple[str, str], Role] = {}
         self._scopes: dict[tuple[str, str], DataScope] = {}
+        self._scope_changes: list[ScopeChange] = []
         # When each was closed.
         self._closed: dict[str, datetime] = {}
 
@@ -155,6 +181,7 @@ class InMemoryProjectRepository:
         self.close(project_id)
         self._projects.pop(project_id, None)
         self._closed.pop(project_id, None)
+        self._scope_changes = [c for c in self._scope_changes if c.project_id != project_id]
 
     def role_of(self, project_id: str, sub: str) -> Role | None:
         return self._roles.get((project_id, sub))
@@ -182,11 +209,35 @@ class InMemoryProjectRepository:
             raise Refused(404, "프로젝트를 찾을 수 없습니다.")
         return scope
 
-    def set_scope(self, project_id: str, sub: str, scope: DataScope) -> bool:
+    def set_scope(
+        self,
+        project_id: str,
+        sub: str,
+        scope: DataScope,
+        *,
+        actor: str = "system",
+        at: datetime | None = None,
+    ) -> bool:
         if (project_id, sub) not in self._roles:
             return False
+        change = ScopeChange(
+            id=uuid4().hex,
+            project_id=project_id,
+            member_sub=sub,
+            actor=actor,
+            at=at or datetime.now(UTC),
+            before=self._scopes.get((project_id, sub), EVERYTHING),
+            after=scope,
+        )
         self._scopes[(project_id, sub)] = scope
+        self._scope_changes.append(change)
         return True
+
+    def scope_changes(self, project_id: str, sub: str) -> list[ScopeChange]:
+        return sorted(
+            (c for c in self._scope_changes if c.project_id == project_id and c.member_sub == sub),
+            key=lambda c: (c.at, c.id),
+        )
 
 
 def knowledge_languages(projects: ProjectRepository, project_id: str) -> tuple[str, ...]:

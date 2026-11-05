@@ -30,11 +30,10 @@ from typing import Any, Literal
 
 from application.analysis.analysis_store import AnalysisRun, run_prefix
 from application.analysis.deadlines import PUBLISH_ROUNDS
-from application.artifacts import ArtifactStore
+from application.artifacts import ArtifactNotFound, ArtifactStore
 from core.knowledge.definitions import PairRead
 from core.knowledge.model import DefinitionPair
 from core.knowledge.scope_coverage import ScopeCoverageRead
-from core.outside_errors import error_code
 
 Measure = Literal["scope_coverage", "definition_pairs"]
 # What each optional measurement may take of a publish, over all its rounds, measured in
@@ -96,10 +95,8 @@ class PublishMeasures:
     def _optional(self) -> dict[str, Any] | None:
         try:
             return json.loads(self._artifacts.get_json(self._key))
-        except Exception as error:
-            if isinstance(error, KeyError) or error_code(error) in {"NoSuchKey", "404", "NotFound"}:
-                return None
-            raise
+        except ArtifactNotFound:
+            return None
 
     @property
     def spent_s(self) -> float:
