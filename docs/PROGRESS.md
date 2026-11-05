@@ -1418,7 +1418,9 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
   문구도 웹과 서버 모두 사람이 선택했다는 가정을 제거했다. 서버 문구를 고친 뒤
   거절·역할 선택·MCP 검사 80개와 답 메시지 직렬화 확인을 통과했다.
 - 실배포 권한 비교는 완료했고 검토 자료를 로컬에 보관했다. 추가 권한은 운영자 로그
-  기록 범위이며 EventBridge 호출 대상을 전용 함수로 옮긴다. 사용자 승인과 배포는 하지 않았다.
+  기록 범위이며 EventBridge 호출 대상을 전용 함수로 옮긴다.
+- **보안 diff:** 배포된 `Knoria-App`과 `cdk diff Knoria-App --exclusively --security-only`로 4bfef4e0c를 비교했다(61d5503f1은 테스트만 더한다)(`docs/local/review/security-diff-4bfef4e0c.log`). 새 Lambda `OperatorWorker`는 공유 worker 역할(`text2sql-api-role`)로 실행되고, 그 역할에 새 로그 그룹 `OperatorWorkerLogs`의 `logs:CreateLogStream`·`logs:PutLogEvents`가 더해진다. `EraseRedrive` 규칙의 대상과 `events.amazonaws.com`의 `lambda:InvokeFunction`이 `AnalysisWorker`에서 `OperatorWorker`로 옮겨간다. STS·S3·DynamoDB·Athena·Glue 권한과 고객 역할 신뢰는 그대로이고, API·steward·answerer·worker 역할에 운영자 함수 호출 권한은 없다. 사용자가 2026-11-05 승인했다. 롤백 시 IAM은 CDK 커밋과 함께 되돌아가고, 비율 분모는 질문 원문 규칙의 예전 의미로 돌아간다.
+- 머지 게이트: oracle 2천 건 통과(193). mutation은 bound 100.00·check 91.08·resolve 79.16·resolve_tables 87.30%, resolve_fields는 86.76%로 기준선 86.83% 아래여서 명시 분모의 조건 판정과 다른 테이블 거절 테스트를 더해 87.11%(새 mutants). 1만 건은 `pending-10k.txt`.
 - OperatorWorker를 추가하고 일반 worker에서 운영자 작업을 차단했다. 공유 실행 역할의
   권한 범위 자체는 줄이지 않았으며, 새 함수와 예약 작업의 배포 검토가 남는다.
 - 상세 변경, 검증 결과, 배포 조건과 남은 범위는
