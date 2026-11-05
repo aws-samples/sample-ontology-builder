@@ -44,6 +44,7 @@ from application.questions import cost_metrics
 from core.analysis.athena import QueryResult
 from core.bedrock import tokens_of, usd
 from core.documents.bundle_reading import METADATA_ONLY
+from core.documents.evidence_index import graph_membership
 from core.documents.extract import (
     PROMPT_VERSION,
     Extraction,
@@ -1097,14 +1098,14 @@ class DocumentPipeline:
             )
         self._publish_compatibility_content(document)
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
-        turtle = document_graph(
-            document, analysis, approved, self._base(document.project_id)
-        ).serialize(format="turtle")
-        self.files.put_json(graph_key(document, version), turtle)
+        graph = document_graph(document, analysis, approved, self._base(document.project_id))
+        self.files.put_json(graph_key(document, version), graph.serialize(format="turtle"))
+        evidence_index = None
         if self.graph_loader:
             self.graph_loader(
                 document.project_id, document.id, graph_key(document, version), version
             )
+            evidence_index = graph_membership(graph, document.project_id, document.id, version)
         self._texts_carried(analysis, "graph")
         # Grounded source knowledge is available without becoming a project-wide
         # definition; its definitions are candidates, a decision only where one
@@ -1120,6 +1121,7 @@ class DocumentPipeline:
                     "error": "",
                     "summary": analysis.summary[:1000],
                     "concepts": dict(Counter(e.concept for e in analysis.entities)),
+                    "evidence_index": evidence_index,
                     "failed_batches": failed,
                     "quality": quality,
                     "previous_publication": None,

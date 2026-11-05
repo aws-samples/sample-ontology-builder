@@ -247,6 +247,66 @@ def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, pr
     assert any(node["kind"] == "statement" and node["label"] == "NPU" for node in graph["nodes"])
 
 
+def test_evidence_membership_is_published_only_after_graph_load_and_hidden_from_responses(
+    app, client, project_id, as_user
+):
+    from rdflib import Graph
+
+    from core.documents.evidence_index import graph_membership, membership_key
+
+    loaded = []
+    pipeline = app.state.document_starter._pipeline
+
+    def load(project, document_id, key, version):
+        current = app.state.documents.get(project, document_id)
+        assert current.evidence_index is None
+        assert current.analysis_version is None
+        graph = Graph().parse(data=app.state.document_files.get_json(key), format="turtle")
+        loaded.append(graph_membership(graph, project, document_id, version))
+
+    pipeline.graph_loader = load
+    document_id = upload(app, client, project_id, as_user)
+    base = f"/projects/{project_id}/documents"
+    completed = client.post(f"{base}/{document_id}/complete", headers=as_user("alice")).json()
+    stored = app.state.documents.get(project_id, document_id)
+    assert stored.status == "analyzed"
+    assert stored.evidence_index == loaded[0]
+    assert membership_key("term", "NPU") in stored.evidence_index.keys
+    for response in [
+        completed,
+        client.get(f"{base}/{document_id}", headers=as_user("vera")).json(),
+        client.get(base, headers=as_user("vera")).json()["documents"][0],
+    ]:
+        assert "evidence_index" not in response
+
+
+@pytest.mark.parametrize("published_before", [False, True])
+def test_failed_graph_publication_never_publishes_a_negative_membership_receipt(
+    app, client, project_id, as_user, published_before
+):
+    pipeline = app.state.document_starter._pipeline
+    document_id = upload(app, client, project_id, as_user)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    previous = None
+    if published_before:
+        pipeline.graph_loader = lambda *_: None
+        client.post(f"{base}/complete", headers=as_user("alice"))
+        previous = app.state.documents.get(project_id, document_id).evidence_index
+        assert previous is not None
+
+    def failed(*_):
+        raise TimeoutError("graph not confirmed")
+
+    pipeline.graph_loader = failed
+    client.post(
+        f"{base}/{'reanalyze' if published_before else 'complete'}", headers=as_user("alice")
+    )
+    stored = app.state.documents.get(project_id, document_id)
+    assert stored.status == "failed"
+    assert stored.analysis_version == (1 if published_before else None)
+    assert stored.evidence_index == previous
+
+
 def test_documents_build_first_knowledge_without_a_database_then_keep_it_when_a_database_arrives(
     documents_app, client, as_user
 ):

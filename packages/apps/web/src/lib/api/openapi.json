@@ -18759,6 +18759,16 @@
       "title": "Concepts",
       "default": {}
      },
+     "evidence_index": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EvidenceMembership"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "failed_batches": {
       "additionalProperties": {
        "type": "string"
@@ -20992,6 +21002,56 @@
      "end"
     ],
     "title": "Evidence"
+   },
+   "EvidenceMembership": {
+    "properties": {
+     "format": {
+      "type": "string",
+      "const": "document-evidence-1",
+      "title": "Format",
+      "default": "document-evidence-1"
+     },
+     "complete": {
+      "type": "boolean",
+      "const": true,
+      "title": "Complete",
+      "default": true
+     },
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "document_id": {
+      "type": "string",
+      "title": "Document Id"
+     },
+     "analysis_version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Analysis Version"
+     },
+     "keys": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Keys"
+     },
+     "digest": {
+      "type": "string",
+      "title": "Digest"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "project_id",
+     "document_id",
+     "analysis_version",
+     "keys",
+     "digest"
+    ],
+    "title": "EvidenceMembership"
    },
    "EvidenceReport": {
     "properties": {
@@ -23905,6 +23965,16 @@
       "type": "object",
       "title": "Concepts",
       "default": {}
+     },
+     "evidence_index": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EvidenceMembership"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "failed_batches": {
       "additionalProperties": {
