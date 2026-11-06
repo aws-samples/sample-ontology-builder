@@ -49,6 +49,8 @@ strict = true
 files = [
     "packages/core/query/plan",
     "packages/core/query/join_choice.py",
+    "packages/core/query/ontop_head.py",
+    "packages/core/query/ontop_order.py",
     "packages/core/query/linking.py",
     "packages/core/documents/evidence_index.py",
     "packages/core/analysis/link.py",

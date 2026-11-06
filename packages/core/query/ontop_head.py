@@ -99,13 +99,111 @@ def parse(head: str) -> Head:
 
 def projected(head: str, native_sql: str) -> exp.Select:
     """The SQL whose columns are the SPARQL's variables, over Ontop's native SQL (Unread
-    when the head makes a variable it does not show)."""
+    when the head makes a variable or an explicit order it cannot preserve)."""
     read = parse(head)
     columns = [exp.alias_(_variable(read, v), v, quoted=True) for v in read.variables]
     inner = sqlglot.parse_one(native_sql, dialect="trino")
-    return exp.select(*columns).from_(
+    shown = exp.select(*columns).from_(
         exp.Subquery(this=inner, alias=exp.TableAlias(this=exp.to_identifier(_SQL)))
     )
+    # Trino need not preserve an inner ORDER BY when the display cap is added to
+    # this wrapper. Repeat that order over the exposed native values; keep any
+    # native LIMIT/OFFSET, DISTINCT and grouping exactly where they were.
+    if order := _order(read, inner):
+        shown.set("order", order)
+    return shown
+
+
+# These functions can be applied to an exposed value without changing which
+# value the native query sorted. Unknown/volatile functions are not recomputed.
+_ORDER_FUNCTIONS = frozenset(
+    {
+        "ABS",
+        "CASE",
+        "CAST",
+        "CEIL",
+        "COALESCE",
+        "CONCAT",
+        "DATE_TRUNC",
+        "EXTRACT",
+        "FLOOR",
+        "IF",
+        "LOWER",
+        "NULLIF",
+        "ROUND",
+        "SUBSTRING",
+        "TIMESTAMP_TRUNC",
+        "TRIM",
+        "TRY_CAST",
+        "UPPER",
+    }
+)
+
+
+def _order(read: Head, native: exp.Expr) -> exp.Order | None:
+    query = native.unnest()
+    order = query.args.get("order")
+    if not isinstance(order, exp.Order):
+        return None
+    if not isinstance(query, exp.Query):
+        raise Unread("ORDER BY is not on one native query")
+    outputs = query.selects
+    names = {name.lower(): name for name in read.native}
+    if len(names) != len(read.native):
+        raise Unread("ORDER BY has duplicate native column names")
+
+    def exposed(name: str) -> exp.Column:
+        if name.lower() not in names:
+            raise Unread("ORDER BY reads a column the native query does not expose")
+        return _column(names[name.lower()])
+
+    def projected_name(item: exp.Expr) -> str:
+        name = item.alias_or_name
+        if not name or name == "*":
+            raise Unread("ORDER BY position has no named native column")
+        if sum(other.alias_or_name.lower() == name.lower() for other in outputs) != 1:
+            raise Unread("ORDER BY refers to an ambiguous native output")
+        return name
+
+    def lift(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Query | exp.Window):
+            raise Unread("ORDER BY contains an unexposed subquery or window")
+        if (
+            isinstance(node, exp.Func)
+            and not isinstance(node, exp.AggFunc)
+            and node.sql_name() not in _ORDER_FUNCTIONS
+        ):
+            raise Unread("ORDER BY uses a function that cannot be recomputed over native outputs")
+        # ORDER BY resolves a bare output name before a source column of that name.
+        if isinstance(node, exp.Column) and not node.table and node.name.lower() in names:
+            return exposed(node.name)
+        if isinstance(query, exp.Select) and not isinstance(node, exp.Literal):
+            for item in outputs:
+                value = item.this if isinstance(item, exp.Alias) else item
+                if node == value:
+                    return exposed(projected_name(item))
+        if isinstance(node, exp.Column | exp.AggFunc | exp.Star):
+            raise Unread("ORDER BY cannot be read from exposed native columns")
+        return node
+
+    keys = []
+    for key in order.expressions:
+        if not isinstance(key, exp.Ordered):
+            raise Unread("ORDER BY has no readable sort key")
+        value = key.this
+        if isinstance(value, exp.Literal) and value.is_int:
+            position = int(value.this)
+            if not 1 <= position <= len(outputs) or any(item.is_star for item in outputs):
+                raise Unread("ORDER BY position is outside known native outputs")
+            lifted = exposed(projected_name(outputs[position - 1]))
+        else:
+            lifted = value.transform(lift)
+        kept = key.copy()
+        kept.set("this", lifted)
+        keys.append(kept)
+    kept_order = order.copy()
+    kept_order.set("expressions", keys)
+    return kept_order
 
 
 def _variable(read: Head, variable: str) -> exp.Expression:
