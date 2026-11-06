@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "baseline_sha256": "413e300580134da8b6ecb1da92a07eded29144e527651224a653015150375e72",
+  "current_sha256": "c0c82e39ae6691c9c797949825b68ed741596482d746dda18cf53e70f8bdc9f8",
+  "snapshot_sha256": "254fc01ac430d8f72b5d82a1ddb8bf0efd4e8ad098be245d9035091253a9fbf5",
+  "repeats": 21,
+  "rows": [
+    {
+      "tables": 2,
+      "scores_and_order_identical": true,
+      "cold_prepare_and_first_rank_before_ms": 0.08179,
+      "cold_prepare_and_first_rank_after_ms": 0.08767,
+      "warm_prepare_before_ms": 0.02179,
+      "warm_prepare_after_ms": 0.00413,
+      "five_ranks_before_ms": 0.00979,
+      "five_ranks_after_ms": 0.01017
+    },
+    {
+      "tables": 100,
+      "scores_and_order_identical": true,
+      "cold_prepare_and_first_rank_before_ms": 2.9345,
+      "cold_prepare_and_first_rank_after_ms": 2.56629,
+      "warm_prepare_before_ms": 2.11733,
+      "warm_prepare_after_ms": 0.30937,
+      "five_ranks_before_ms": 0.15783,
+      "five_ranks_after_ms": 0.06496
+    },
+    {
+      "tables": 500,
+      "scores_and_order_identical": true,
+      "cold_prepare_and_first_rank_before_ms": 14.60313,
+      "cold_prepare_and_first_rank_after_ms": 12.13029,
+      "warm_prepare_before_ms": 7.19908,
+      "warm_prepare_after_ms": 1.09271,
+      "five_ranks_before_ms": 0.60137,
+      "five_ranks_after_ms": 0.40258
+    }
+  ],
+  "limitations": [
+    "Local CPU cold-cache/warm microbenchmark; not process startup or whole-question latency.",
+    "Synthetic cloned fixture, five fixed queries; concurrent load is not controlled."
+  ]
+}

@@ -36,6 +36,9 @@ import { acknowledgedChoices } from './acknowledged-choices';
 import { clarificationOffer, isPendingClarification } from './clarification-batch';
 import { createConversationProgressIndex } from './conversation-progress';
 import { requestFamilies } from './request-families';
+import { certifiedResults } from './certified-results';
+import { calculationPreviews } from './calculation-previews';
+import { usePreviewClock } from './usePreviewClock';
 import { useRequestChoiceHosts } from './useRequestChoiceHosts';
 import { ChoiceDrafts } from './ChoiceDrafts';
 import { ConversationProgress } from './ConversationProgress';
@@ -211,6 +214,17 @@ export function Conversation({
     (turn) => progress?.requestIds?.includes(turn.id) && turnActive(turn),
   );
   const activeProgressQuestion = progress?.running[0];
+  const previewNow = usePreviewClock(
+    JSON.stringify(turns.map((turn) => turn.calculation_previews)),
+    turns.some((turn) => Boolean(turn.calculation_previews?.length)),
+  );
+  const showingResults = exchanges.some(
+    ({ question, turn, results }) =>
+      progress?.requestIds?.includes(question.id) &&
+      (certifiedResults(question, turn, results, live[question.id]).length > 0 ||
+        (previewNow !== null &&
+          calculationPreviews(question, turn, results, live[question.id], previewNow).length > 0)),
+  );
   const answered = thread.filter(
     (q) => q.status === 'answered' && q.answer && !heldRequestIds.has(q.id),
   );
@@ -593,6 +607,7 @@ export function Conversation({
                     progress={progress}
                     onViewAnswer={openDesk}
                     canChoose={routeReady && !clarificationBusy}
+                    showingResults={showingResults}
                   />
                 ) : undefined
               }

@@ -1,0 +1,70 @@
+{
+  "artifact_type": "compile-impact-summary",
+  "summary_schema_version": 1,
+  "full_report": {
+    "sha256": "081b6c5770255d86c65f9751edde064d0b9aae0bf47a9e042687c7f2b21c8a4c",
+    "bytes": 4163031,
+    "schema_version": 1
+  },
+  "measured_at_utc": "2026-11-06T02:44:59.865403+00:00",
+  "base_ref": "origin/main",
+  "base_commit": "f72b7b1e220271fea41f861180f60f32a709dba2",
+  "fingerprint_scope": "code-config-v2",
+  "base_fingerprint": "f961cad480529594b302c9b5e9feb14912d0fd14498e7968bc887dc333fafa8a",
+  "current_fingerprint": "57ada49ea6c8fecd36f5bc057e9a5c4b71243d8d7a98b92f7c31ebbd21b8c15e",
+  "counts": {
+    "candidate_files": 40851,
+    "parsed_files": 15728,
+    "unrecognized_prefix_files": 25123,
+    "snapshot_occurrences": 6336,
+    "reports": 1675,
+    "case_occurrences": 53218,
+    "with_spec": 33597,
+    "without_spec": 19621,
+    "unreadable_files": 2,
+    "needed_snapshot_keys": 24,
+    "mapped_snapshot_keys": 11,
+    "conflicting_snapshot_keys": 5,
+    "missing_snapshot_keys": 8,
+    "excluded_occurrences_conflicting_snapshot": 25190,
+    "excluded_occurrences_missing_or_invalid_day": 46,
+    "duplicate_compile_inputs": 3026,
+    "excluded_occurrences_missing_snapshot": 1746,
+    "unique_compile_inputs": 3589,
+    "unique_spec_snapshot_pairs": 3582,
+    "unique_excluded_inputs": 18577
+  },
+  "status_transitions": {
+    "ambiguous->ambiguous": 5,
+    "compiled->compiled": 3539,
+    "refused->refused": 45
+  },
+  "behavior_transitions": {
+    "clarification->clarification": 5,
+    "compiled->compiled": 3539,
+    "refused->refused": 45
+  },
+  "both_compiled_sql": {
+    "identical": 3539
+  },
+  "current_ambiguity_dispositions": {
+    "clarification": 5
+  },
+  "current_ambiguity_structural_causes": {
+    "unknown": 5
+  },
+  "method": {
+    "inputs": "identical raw stored spec, snapshot, pins, recorded date and question",
+    "deduplication": "exact JSON compiler inputs; no snapshot conflict guessed",
+    "sql": "hashes only; normalized by sqlglot Trino rendering, no execution",
+    "offline": true,
+    "classification": "structural metadata only; key-path candidates do not prove semantic or row equivalence",
+    "coverage": "local JSON/JSONL with recognizable prefixes or evaluation/snapshot/knowledge/golden paths",
+    "limitations": "not a random sample; exclusions are not part of the comparison denominator"
+  },
+  "excluded_unique_inputs_by_reason": {
+    "conflicting_snapshot": 17127,
+    "missing_or_invalid_day": 17,
+    "missing_snapshot": 1433
+  }
+}

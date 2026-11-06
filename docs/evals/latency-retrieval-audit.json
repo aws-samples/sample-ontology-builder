@@ -1,0 +1,847 @@
+{
+  "schema": 1,
+  "mode": "offline observation; production selection unchanged",
+  "catalog_mode": "forced linked detail using production fitting functions",
+  "production_linking_needed": false,
+  "snapshot_hash": "fef79a481b1c3588d42d611d3b2ca40578541419cdcf423cbce467086de5d935",
+  "case_set_hash": "b49c9f227bfa49b2512b6c9db29414fc6202971538cfc7bd51b75433f477b629",
+  "most": 1,
+  "tables": 2,
+  "cases": 4,
+  "preparation_ms": 0.359,
+  "rows": [
+    {
+      "case_hash": "565e83db646c0743dd0f7e00b40f3e17e44d3fabde2550f72547261c180bd254",
+      "retriever": "bm25",
+      "seed_count": 1,
+      "required": 6,
+      "fit": true,
+      "preserved": 4,
+      "complete": false,
+      "by_kind": {
+        "column": {
+          "required": 2,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 0
+        },
+        "metric": {
+          "required": 2,
+          "preserved": 2
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "7ffc7de845e73b64fa1df5e557c1b7c675b434b1d3882ae1a71410c5e7602ee0",
+      "catalog_tokens": 518,
+      "tables_shown": 1,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 13.597
+    },
+    {
+      "case_hash": "565e83db646c0743dd0f7e00b40f3e17e44d3fabde2550f72547261c180bd254",
+      "retriever": "mentions",
+      "seed_count": 2,
+      "required": 6,
+      "fit": true,
+      "preserved": 6,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 2,
+          "preserved": 2
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 2,
+          "preserved": 2
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 9.806
+    },
+    {
+      "case_hash": "565e83db646c0743dd0f7e00b40f3e17e44d3fabde2550f72547261c180bd254",
+      "retriever": "bm25+mentions",
+      "seed_count": 2,
+      "required": 6,
+      "fit": true,
+      "preserved": 6,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 2,
+          "preserved": 2
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 2,
+          "preserved": 2
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.88
+    },
+    {
+      "case_hash": "565e83db646c0743dd0f7e00b40f3e17e44d3fabde2550f72547261c180bd254",
+      "retriever": "model",
+      "seed_count": 2,
+      "required": 6,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 6,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 2,
+          "preserved": 2
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 2,
+          "preserved": 2
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.193
+    },
+    {
+      "case_hash": "565e83db646c0743dd0f7e00b40f3e17e44d3fabde2550f72547261c180bd254",
+      "retriever": "bm25+model",
+      "seed_count": 2,
+      "required": 6,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 6,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 2,
+          "preserved": 2
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 2,
+          "preserved": 2
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.12
+    },
+    {
+      "case_hash": "565e83db646c0743dd0f7e00b40f3e17e44d3fabde2550f72547261c180bd254",
+      "retriever": "bm25+model+mentions",
+      "seed_count": 2,
+      "required": 6,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 6,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 2,
+          "preserved": 2
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 2,
+          "preserved": 2
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.092
+    },
+    {
+      "case_hash": "08093203769f297dd0708f842c25af0bbda53b4cf82ff29ca07d3274d2d0b5af",
+      "retriever": "bm25",
+      "seed_count": 1,
+      "required": 4,
+      "fit": true,
+      "preserved": 2,
+      "complete": false,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 0
+        },
+        "join": {
+          "required": 1,
+          "preserved": 0
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "7ffc7de845e73b64fa1df5e557c1b7c675b434b1d3882ae1a71410c5e7602ee0",
+      "catalog_tokens": 518,
+      "tables_shown": 1,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.103
+    },
+    {
+      "case_hash": "08093203769f297dd0708f842c25af0bbda53b4cf82ff29ca07d3274d2d0b5af",
+      "retriever": "mentions",
+      "seed_count": 2,
+      "required": 4,
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.1
+    },
+    {
+      "case_hash": "08093203769f297dd0708f842c25af0bbda53b4cf82ff29ca07d3274d2d0b5af",
+      "retriever": "bm25+mentions",
+      "seed_count": 2,
+      "required": 4,
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 9.061
+    },
+    {
+      "case_hash": "08093203769f297dd0708f842c25af0bbda53b4cf82ff29ca07d3274d2d0b5af",
+      "retriever": "model",
+      "seed_count": 2,
+      "required": 4,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.102
+    },
+    {
+      "case_hash": "08093203769f297dd0708f842c25af0bbda53b4cf82ff29ca07d3274d2d0b5af",
+      "retriever": "bm25+model",
+      "seed_count": 2,
+      "required": 4,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.498
+    },
+    {
+      "case_hash": "08093203769f297dd0708f842c25af0bbda53b4cf82ff29ca07d3274d2d0b5af",
+      "retriever": "bm25+model+mentions",
+      "seed_count": 2,
+      "required": 4,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.159
+    },
+    {
+      "case_hash": "252067cabfa920d82d13dc7ac5f8d7d6c754bb643d332a5d6e62f5fbfd02578a",
+      "retriever": "bm25",
+      "seed_count": 1,
+      "required": 4,
+      "fit": true,
+      "preserved": 2,
+      "complete": false,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 0
+        },
+        "join": {
+          "required": 1,
+          "preserved": 0
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "7ffc7de845e73b64fa1df5e557c1b7c675b434b1d3882ae1a71410c5e7602ee0",
+      "catalog_tokens": 518,
+      "tables_shown": 1,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.16
+    },
+    {
+      "case_hash": "252067cabfa920d82d13dc7ac5f8d7d6c754bb643d332a5d6e62f5fbfd02578a",
+      "retriever": "mentions",
+      "seed_count": 2,
+      "required": 4,
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.096
+    },
+    {
+      "case_hash": "252067cabfa920d82d13dc7ac5f8d7d6c754bb643d332a5d6e62f5fbfd02578a",
+      "retriever": "bm25+mentions",
+      "seed_count": 2,
+      "required": 4,
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.074
+    },
+    {
+      "case_hash": "252067cabfa920d82d13dc7ac5f8d7d6c754bb643d332a5d6e62f5fbfd02578a",
+      "retriever": "model",
+      "seed_count": 2,
+      "required": 4,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.182
+    },
+    {
+      "case_hash": "252067cabfa920d82d13dc7ac5f8d7d6c754bb643d332a5d6e62f5fbfd02578a",
+      "retriever": "bm25+model",
+      "seed_count": 2,
+      "required": 4,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.063
+    },
+    {
+      "case_hash": "252067cabfa920d82d13dc7ac5f8d7d6c754bb643d332a5d6e62f5fbfd02578a",
+      "retriever": "bm25+model+mentions",
+      "seed_count": 2,
+      "required": 4,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "join": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.731
+    },
+    {
+      "case_hash": "85c684d2c4620057c353e3dcf828547272adfd6cfcd1113c396642dad383ae53",
+      "retriever": "bm25",
+      "seed_count": 1,
+      "required": 4,
+      "fit": true,
+      "preserved": 2,
+      "complete": false,
+      "by_kind": {
+        "code": {
+          "required": 1,
+          "preserved": 1
+        },
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 0
+        },
+        "table": {
+          "required": 1,
+          "preserved": 0
+        }
+      },
+      "catalog_hash": "bb83fd2a8036ab9c9c9a171649ad9cde297512f0bcb3f809db4c3090ceebb877",
+      "catalog_tokens": 302,
+      "tables_shown": 1,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 7.972
+    },
+    {
+      "case_hash": "85c684d2c4620057c353e3dcf828547272adfd6cfcd1113c396642dad383ae53",
+      "retriever": "mentions",
+      "seed_count": 2,
+      "required": 4,
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "code": {
+          "required": 1,
+          "preserved": 1
+        },
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.208
+    },
+    {
+      "case_hash": "85c684d2c4620057c353e3dcf828547272adfd6cfcd1113c396642dad383ae53",
+      "retriever": "bm25+mentions",
+      "seed_count": 2,
+      "required": 4,
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "code": {
+          "required": 1,
+          "preserved": 1
+        },
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.151
+    },
+    {
+      "case_hash": "85c684d2c4620057c353e3dcf828547272adfd6cfcd1113c396642dad383ae53",
+      "retriever": "model",
+      "seed_count": 2,
+      "required": 4,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "code": {
+          "required": 1,
+          "preserved": 1
+        },
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.028
+    },
+    {
+      "case_hash": "85c684d2c4620057c353e3dcf828547272adfd6cfcd1113c396642dad383ae53",
+      "retriever": "bm25+model",
+      "seed_count": 2,
+      "required": 4,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "code": {
+          "required": 1,
+          "preserved": 1
+        },
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.014
+    },
+    {
+      "case_hash": "85c684d2c4620057c353e3dcf828547272adfd6cfcd1113c396642dad383ae53",
+      "retriever": "bm25+model+mentions",
+      "seed_count": 2,
+      "required": 4,
+      "model_tables_origin": "synthetic_fixture",
+      "fit": true,
+      "preserved": 4,
+      "complete": true,
+      "by_kind": {
+        "code": {
+          "required": 1,
+          "preserved": 1
+        },
+        "column": {
+          "required": 1,
+          "preserved": 1
+        },
+        "metric": {
+          "required": 1,
+          "preserved": 1
+        },
+        "table": {
+          "required": 1,
+          "preserved": 1
+        }
+      },
+      "catalog_hash": "2cf2f4eec9f5d11eac79674c5da335fd75e318fea49825c2d28f31f74bf3750b",
+      "catalog_tokens": 727,
+      "tables_shown": 2,
+      "dropped": [
+        "relevant_detail"
+      ],
+      "fit_ms": 8.49
+    }
+  ],
+  "limitations": [
+    "Explicit requirements must be independently reviewed; this does not grade answers.",
+    "Supplied picks do not measure a fresh model; each model row identifies their origin.",
+    "Catalog tokens exclude surrounding instructions and the tool schema."
+  ]
+}

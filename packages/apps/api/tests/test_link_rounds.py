@@ -27,7 +27,7 @@ from application.analysis.analysis_store import (
     save_profile,
 )
 from application.analysis.round_reads import ROUND_RESERVE_S, link_reads_key
-from application.artifacts import InMemoryArtifactStore
+from application.artifacts import ArtifactNotFound, InMemoryArtifactStore
 from application.projects.source_store import CaptureSummary, InMemorySourceRepository, Source
 from core.analysis.athena import QueryResult
 from core.sources.athena_glue import AthenaGlueConfig
@@ -165,7 +165,7 @@ def test_an_uninterrupted_link_is_one_round_and_keeps_no_reads(lake):
     assert said["relationships"]["join"] >= 8
     kinds = linked(pipeline, run)["scanned"]
     assert {"sketch", "dictionary", "fanout"} <= set(kinds)
-    with pytest.raises(KeyError):
+    with pytest.raises(ArtifactNotFound):
         pipeline.artifacts.get_json(link_reads_key(run))
 
 

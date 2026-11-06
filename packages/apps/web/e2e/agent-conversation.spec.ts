@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { agentChatOn, showcase } from './showcase';
-import type { PublishedAnswerSection } from '../src/lib/agentChat';
+import type { CurrentCalculation, PublishedAnswerSection } from '../src/lib/agentChat';
 
 type Channel = {
   agentEvent: (event: unknown) => void;
@@ -55,6 +55,13 @@ async function conversation(page: Page, question = '어제 표준 AU / 사업 AU
     revision: 0,
     draft: '',
     published_sections: [] as PublishedAnswerSection[],
+    current_plans: [] as CurrentCalculation[],
+    calculation_previews: [] as {
+      part_id: string;
+      call_id: string;
+      preview_id: string;
+      ready_at: string;
+    }[],
     narration: [] as { sequence: number; source: 'agent' | 'host'; kind: string; text: string }[],
     progress: [{ sequence: 1, phase: 'understand', call_id: '', stage: '', step: '' }],
   };
@@ -97,7 +104,15 @@ async function conversation(page: Page, question = '어제 표준 AU / 사업 AU
     route.fulfill({ json: { turns: [currentTurn] } }),
   );
   await page.route(`**/api/projects/${id}/chat/questions/*`, (route) =>
-    route.fulfill({ json: route.request().url().endsWith(child.id) ? child : questions[0] }),
+    route.fulfill({
+      json:
+        questions.find((item) =>
+          route
+            .request()
+            .url()
+            .endsWith((item as { id: string }).id),
+        ) ?? (route.request().url().endsWith(child.id) ? child : questions[0]),
+    }),
   );
   // A real browser ReadableStream: keep the connection open between events so the test
   // can observe text/progress before completion, and interrupt/reconnect the same turn.
@@ -149,7 +164,7 @@ async function conversation(page: Page, question = '어제 표준 AU / 사업 AU
       },
     };
     questions = [final, ...results];
-    await progress({ status: 'completed', draft: '' });
+    await progress({ status: 'completed', draft: '', current_plans: [] });
     await emit({ type: 'answer', question_id: root.id, question: final, answer: final.answer });
     await emit({ type: 'done', question_id: root.id });
   };
@@ -742,7 +757,7 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
   }
 });
 
-test('settled results are cached while thinking and appear below the final reply, before its process history', async ({
+test('certified results appear while thinking and precede the final process history', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -799,13 +814,14 @@ test('settled results are cached while thinking and appear below the final reply
     await ready(c.child, 1);
     await ready(standard, 0);
     await ready(c.child, 1);
-    await expect(page.locator('.agent-results, .request-results')).toHaveCount(0);
+    await expect(page.locator('.agent-results [data-certified-result]')).toHaveCount(2);
+    await expect(page.locator('.agent-results .answer-figure strong')).toHaveText(['12', '30']);
     await say(3, 'reviewing_results');
     await say(4, 'composing');
     await c.progress({ draft: '확인한 **사업 AU는 12명**입니다.' });
     await expect(page.locator('.agent-response')).toContainText('사업 AU는 12명');
     await expect(page.locator('.thinking-indicator')).toHaveAttribute('aria-label', '생각 중');
-    await expect(page.locator('.agent-results, .request-results')).toHaveCount(0);
+    await expect(page.locator('.agent-results [data-certified-result]')).toHaveCount(2);
     await page.screenshot({ path: '/tmp/knoria-thinking-logo.png', animations: 'disabled' });
     await c.finish([standard, c.child]);
     await expect(page.locator('.thinking-indicator')).toHaveCount(0);
@@ -883,7 +899,7 @@ test('leaving a running turn for the project list and coming back shows its step
     const line = thread.locator('.thinking-indicator');
     const results = thread.locator('.agent-results');
     await expect(line).toHaveAttribute('aria-label', '생각 중');
-    await expect(results).toHaveCount(0);
+    await expect(results.locator('[data-certified-result]')).toHaveCount(1);
 
     // Away to the project list and back, inside the app: no reload, no second stream.
     await page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
@@ -894,7 +910,7 @@ test('leaving a running turn for the project list and coming back shows its step
     await expect(page).toHaveURL(/conversation=agent-conversation/);
     expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
     await expect(line).toHaveAttribute('aria-label', '생각 중');
-    await expect(results).toHaveCount(0);
+    await expect(results.locator('[data-certified-result]')).toHaveCount(1);
     expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);
 
     // What the stream says next reaches the screen that came back.
@@ -904,6 +920,226 @@ test('leaving a running turn for the project list and coming back shows its step
     await expect(thread.locator('.answer-chat-text strong')).toHaveText('사업 AU는 12명');
     await expect(results.locator('.answer-slot')).toHaveCount(1);
     expect(c.posts()).toBe(1);
+  } finally {
+    await c.clean();
+  }
+});
+
+test('observed work and replaceable criteria precede a certified visible result and final answer', async ({
+  page,
+}, info) => {
+  const c = await conversation(page, '관계별 사업 AU를 확인해 주세요');
+  try {
+    const at = new Date().toISOString();
+    const step = (sequence: number, code: string) =>
+      c.emit({
+        type: 'progress',
+        turn_id: c.root.id,
+        sequence,
+        step: code,
+        text: code,
+        words: {},
+        language: 'ko',
+        started_at: at,
+        finished_at: null,
+        elapsed_ms: 0,
+        turn_elapsed_ms: 0,
+        first_result_ms: null,
+        total_ms: null,
+        finished: false,
+        history: [],
+      });
+    await step(1, 'searching_schema');
+    await expect(page.getByText('질문과 관련된 지표와 테이블을 찾고 있습니다.')).toBeVisible();
+    const plan: CurrentCalculation = {
+      question_id: c.child.id,
+      attempt: 1,
+      revision: 2,
+      stage: 'queryspec',
+      step: 'query',
+      measures: ['사업 AU'],
+      groups: ['조직'],
+      filters: ['유효한 계정'],
+      relationships: ['소유 관계'],
+      period: '',
+    };
+    await c.progress({ current_plans: [plan], question_ids: [c.child.id] }, true);
+    await step(2, 'running_query');
+    const criteria = page.getByRole('region', { name: '현재 계산 기준' });
+    await expect(criteria).toContainText('소유 관계');
+    await expect(page.locator('[data-certified-result]')).toHaveCount(0);
+    await c.progress({ current_plans: [] });
+    await step(3, 'interpreting_question');
+    await expect(criteria).toHaveCount(0);
+    await c.progress({
+      current_plans: [{ ...plan, attempt: 2, revision: 4, relationships: ['대표 조직 관계'] }],
+    });
+    await expect(criteria).toContainText('대표 조직 관계');
+    await expect(criteria).not.toContainText('소유 관계');
+    await c.progress({ current_plans: [] });
+    await c.emit({
+      type: 'result_ready',
+      turn_id: c.root.id,
+      part_id: c.child.id,
+      call_id: 'calculation',
+      index: 0,
+      of: 1,
+      ready_at: at,
+      elapsed_ms: 1000,
+      question: c.child,
+    });
+    await expect(page.locator('[data-certified-result] .answer-figure strong')).toHaveText('12');
+    await expect(page.locator('[data-certified-result] .answer-figure strong')).toHaveCSS(
+      'opacity',
+      '1',
+    );
+    await expect(page.locator('.thinking-indicator')).toBeVisible();
+    await expect(page.locator('.conversation-progress-results-note')).toContainText(
+      '계산 결과부터',
+    );
+    const samples = () =>
+      page.evaluate(() =>
+        performance
+          .getEntriesByType('measure')
+          .filter((entry) => entry.name.startsWith('knoria.response.display.'))
+          .map((entry) => (entry as PerformanceMeasure).detail),
+      );
+    await expect.poll(async () => (await samples()).at(-1)?.first_result_ms).not.toBeNull();
+    expect((await samples()).at(-1)?.total_ms).toBeNull();
+    await page.screenshot({ path: info.outputPath('verified-result-before-final.png') });
+    await c.progress({ current_plans: [plan] });
+    await c.finish();
+    await expect(criteria).toHaveCount(0);
+    await expect.poll(async () => (await samples()).at(-1)?.total_ms).not.toBeNull();
+    const measured = (await samples()).at(-1);
+    expect(measured.first_feedback_ms).toBeLessThanOrEqual(measured.first_result_ms);
+    expect(measured.first_result_ms).toBeLessThanOrEqual(measured.total_ms);
+    expect(JSON.stringify(measured)).not.toContain(c.root.id);
+    expect(JSON.stringify(measured)).not.toContain(c.root.question);
+    await info.attach('browser-display-timing', {
+      body: JSON.stringify(measured, null, 2),
+      contentType: 'application/json',
+    });
+  } finally {
+    await c.clean();
+  }
+});
+
+test('checked calculation appears while evidence waits and a reclaimed preview is withdrawn', async ({
+  page,
+}, info) => {
+  const c = await conversation(page, '사업 AU와 근거를 확인해 주세요');
+  try {
+    const at = new Date().toISOString();
+    const preview = {
+      ...c.child,
+      revision: 4,
+      status: 'running',
+      answer: null,
+      step: 'evidence',
+      calculation_preview: {
+        id: 'run-one-calculation',
+        revision: 4,
+        created_at: at,
+        observed_at: at,
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+        answer: {
+          ...c.child.answer,
+          sql: "SELECT COUNT(*) AS active_users FROM shop.sessions WHERE dt BETWEEN '2026-10-27' AND '2026-11-02' AND is_test = false",
+          read: {
+            knowledge_version: 12,
+            tables: [{ id: 'shop.sessions', label: '활성 내역' }],
+            joins: [],
+            joins_complete: true,
+            filters: [],
+            periods: [
+              {
+                table: 'shop.sessions',
+                key: 'dt',
+                start: '2026-10-27',
+                end: '2026-11-02',
+                how: '',
+              },
+            ],
+            rules: [
+              {
+                how: 'excluded',
+                table: 'shop.sessions',
+                table_label: '활성 내역',
+                column: 'is_test',
+                column_label: '테스트 계정',
+                value: 'true',
+              },
+            ],
+            ratios: [],
+          },
+        },
+      },
+    };
+    const ref = {
+      part_id: c.child.id,
+      call_id: 'calculation',
+      preview_id: preview.calculation_preview.id,
+      ready_at: at,
+    };
+    c.setQuestions([c.root, preview]);
+    await c.progress({
+      question_ids: [c.child.id],
+      calculation_previews: [ref],
+      calls: [{ id: 'calculation', name: 'ask', status: 'running', elapsed_ms: 0 }],
+      progress: [
+        {
+          sequence: 2,
+          phase: 'query',
+          call_id: 'calculation',
+          stage: 'queryspec',
+          step: 'evidence',
+        },
+      ],
+    });
+    await c.emit({
+      type: 'calculation_ready',
+      turn_id: c.root.id,
+      part_id: c.child.id,
+      call_id: ref.call_id,
+      preview_id: ref.preview_id,
+      ready_at: at,
+      elapsed_ms: 1000,
+      question: preview,
+    });
+    const card = page.locator('[data-calculation-preview]');
+    await expect(card.locator('.answer-figure strong')).toHaveText('12');
+    await expect(card).toContainText('문서 근거를 확인하고 있습니다.');
+    await expect(card.getByLabel('현재 계산 기준')).toContainText(
+      '활성 내역 · 2026-10-27 ~ 2026-11-02',
+    );
+    await expect(card.getByLabel('현재 계산 기준')).toContainText('테스트 계정 = true');
+    await expect(page.locator('[data-certified-result]')).toHaveCount(0);
+    await expect(card.locator('.answer-open-desk')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('calculation-before-evidence.png') });
+    await page.locator('.header-project').click();
+    await expect(page).toHaveURL(/\/$/);
+    await page.goBack();
+    await expect(card.locator('.answer-figure strong')).toHaveText('12');
+    expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);
+    c.setQuestions([c.root, { ...preview, revision: 5, calculation_preview: null }]);
+    await c.progress({ calculation_previews: [] });
+    await expect(card).toHaveCount(0);
+    // A reconnect replay of the old bytes cannot restore the withdrawn run.
+    await c.emit({
+      type: 'calculation_ready',
+      turn_id: c.root.id,
+      part_id: c.child.id,
+      call_id: ref.call_id,
+      preview_id: ref.preview_id,
+      ready_at: at,
+      elapsed_ms: 1000,
+      question: preview,
+    });
+    await expect(card).toHaveCount(0);
+    await c.finish();
+    await expect(page.locator('.agent-results .answer-figure strong')).toHaveText('12');
+    await expect(card).toHaveCount(0);
   } finally {
     await c.clean();
   }

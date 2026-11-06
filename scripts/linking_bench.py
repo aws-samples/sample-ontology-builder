@@ -12,7 +12,7 @@ Two answer sets, reported apart:
 
 For each size (the snapshot cloned G times, scale_clone, `distinct` and `product` with
 the tables shuffled) and k: a question is a hit when every table of its answer set is
-among the tables linking sends (linking.expanded of the top k by Bm25). For `product`,
+among the tables linking sends (the production needed_tables expansion by default). For `product`,
 a clone stands for its original (its tables are the original's under another name).
 Counts only on stdout.
 """
@@ -24,13 +24,19 @@ from pathlib import Path
 from typing import Any
 
 import sqlglot
+from pydantic import BaseModel
 from sqlglot import exp
+from sqlglot.optimizer.scope import traverse_scope
 
 sys.path.insert(0, str(Path(__file__).parent))
 from model_budget import Budgeted, BudgetSpent, warmed
+from ontology_mentions import MentionIndex, seed_tables
 from scale_clone import clone, original
 
+from core.query.alike_tables import _table_fields
+from core.query.follow_up import TEST_LABEL
 from core.query.linking import Bm25, documents, expanded
+from core.query.prompt_knowledge import needed_tables
 from core.query.spec import QuerySpec
 
 KS = (3, 5, 8, 12, 20)
@@ -38,21 +44,66 @@ KS = (3, 5, 8, 12, 20)
 
 def gold_tables(sql: str) -> set[str]:
     tree = sqlglot.parse_one(sql, dialect="trino")
-    ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
-    return {f"{t.db}.{t.name}" for t in tree.find_all(exp.Table) if t.db and t.name not in ctes}
+    return {
+        f"{source.db}.{source.name}" if source.db else source.name
+        for scope in traverse_scope(tree)
+        for source in scope.sources.values()
+        if isinstance(source, exp.Table)
+    }
 
 
-def spec_tables(spec: QuerySpec, metric_tables: dict[str, str]) -> set[str]:
+def mapped_gold_tables(sql: str, snapshot: Any) -> set[str]:
+    """Unknown or ambiguous physical refs must never silently disappear from gold."""
+    mapped = set()
+    for reference in gold_tables(sql):
+        candidates = {
+            table.id
+            for table in snapshot.tables
+            if reference in {table.id, f"{table.database}.{table.name}", table.name}
+        }
+        if len(candidates) != 1:
+            raise ValueError("Gold SQL has an unresolved or ambiguous physical table")
+        mapped.update(candidates)
+    if not mapped:
+        raise ValueError("Gold SQL contains no measurable table references")
+    return mapped
+
+
+def spec_tables(
+    spec: QuerySpec,
+    metric_tables: dict[str, str],
+    denominators: dict[str, str] | None = None,
+) -> set[str]:
     found: set[str] = set()
-    for m in spec.measures:
-        if m.metric in metric_tables:
-            found.add(metric_tables[m.metric])
-        if m.table:
-            found.add(m.table)
-        if m.divide_by in metric_tables:
-            found.add(metric_tables[m.divide_by])
-    found |= {d.table for d in spec.dimensions if d.table}
-    found |= {f.table for f in spec.filters if getattr(f, "table", None)}
+    dependencies = denominators or {}
+
+    def metric(id_: str, seen: frozenset[str] = frozenset()) -> None:
+        if id_ in seen:
+            return
+        if id_ not in metric_tables:
+            raise ValueError("Saved spec refers to an unavailable metric")
+        found.add(metric_tables[id_])
+        if id_ in dependencies:
+            metric(dependencies[id_], seen | {id_})
+
+    def visit(value: Any) -> None:
+        if isinstance(value, BaseModel):
+            tables = _table_fields(value)
+            for key in type(value).model_fields:
+                if isinstance(value, QuerySpec) and key in {"clarify", "assumed_terms", "parts"}:
+                    continue
+                item = getattr(value, key)
+                if key in tables and isinstance(item, str) and item:
+                    found.add(item)
+                elif key in {"metric", "divide_by"} and isinstance(item, str) and item:
+                    metric(item)
+                else:
+                    visit(item)
+        elif isinstance(value, list | tuple):
+            for item in value:
+                visit(item)
+
+    visit(spec)
     return found
 
 
@@ -63,6 +114,16 @@ def main() -> None:
     parser.add_argument("--specs", help="{question: spec} of answers the system gave")
     parser.add_argument("--groups", type=int, nargs="+", default=[1, 6, 12, 30])
     parser.add_argument("--joined", choices=["beside", "parents", "both"], default="beside")
+    parser.add_argument(
+        "--legacy-expansion",
+        action="store_true",
+        help="reproduce historical expanded() results; default uses production needed_tables()",
+    )
+    parser.add_argument(
+        "--mentions",
+        action="store_true",
+        help="observe ontology mentions and their union with BM25; never changes production",
+    )
     parser.add_argument(
         "--model",
         help="also R2 (the model picks from every table), R3 (it picks among R1's top 20) and "
@@ -81,18 +142,22 @@ def main() -> None:
     stored = clone(text, 1)
     known = {t.id for t in stored.tables}
     metric_tables = {m.id: m.table for m in stored.metrics}
+    denominators = {m.id: m.divide_by for m in stored.metrics if m.divide_by}
 
     sets: dict[str, list[tuple[str, set[str]]]] = {"gold": [], "specs": []}
     for line in Path(args.cases).read_text().splitlines():
         if line.strip():
             case = json.loads(line)
             if case.get("gold_sql"):
-                sets["gold"].append((case["question"], gold_tables(case["gold_sql"]) & known))
+                question = TEST_LABEL.sub(" ", case["question"]).strip() or case["question"]
+                sets["gold"].append((question, mapped_gold_tables(case["gold_sql"], stored)))
     if args.specs:
         for question, spec in json.loads(Path(args.specs).read_text()).items():
-            named = spec_tables(QuerySpec.model_validate(spec), metric_tables) & known
+            named = spec_tables(QuerySpec.model_validate(spec), metric_tables, denominators)
+            if not named <= known:
+                raise ValueError("Saved spec refers to an unavailable table")
             if named:
-                sets["specs"].append((question, named))
+                sets["specs"].append((TEST_LABEL.sub(" ", question).strip() or question, named))
     sets = {k: [(q, a) for q, a in v if a] for k, v in sets.items()}
 
     client = None
@@ -115,6 +180,7 @@ def main() -> None:
                 continue
             snapshot = clone(text, groups, shape, shuffled=groups > 1)
             index = Bm25(documents(snapshot))
+            mention_index = MentionIndex(snapshot) if args.mentions else None
             for name, answers in sets.items():
                 if not answers:
                     continue
@@ -123,7 +189,7 @@ def main() -> None:
                 for question, answer in answers:
                     ranked = [i for i, _ in index.rank(question)]
                     for k in KS:
-                        chosen = expanded(snapshot, ranked[:k], question, joined=args.joined)
+                        chosen = _expanded(snapshot, ranked[:k], question, args)
                         sent[k] += len(chosen)
                         have = {original(i) for i in chosen} if shape == "product" else chosen
                         hits[k] += answer <= have
@@ -134,6 +200,7 @@ def main() -> None:
                         print(json.dumps({"stopped": str(stop)}))
                         client = None
                 row = {
+                    "expansion": "legacy" if args.legacy_expansion else "production",
                     "tables": len(snapshot.tables),
                     "shape": shape,
                     "set": name,
@@ -144,12 +211,42 @@ def main() -> None:
                 }
                 report.append(row)
                 print(json.dumps(row))
+                if mention_index is not None:
+                    for retriever in ("mentions", "bm25+mentions"):
+                        count = sent_count = 0
+                        for question, expected in answers:
+                            seeds = seed_tables(mention_index.find(question))
+                            if retriever == "bm25+mentions":
+                                seeds.update(i for i, _ in index.rank(question)[: args.most])
+                            chosen = _expanded(snapshot, seeds, question, args)
+                            have = {original(i) for i in chosen} if shape == "product" else chosen
+                            count += expected <= have
+                            sent_count += len(chosen)
+                        observed = {
+                            "expansion": "legacy" if args.legacy_expansion else "production",
+                            "mode": "observation only",
+                            "retriever": retriever,
+                            "tables": len(snapshot.tables),
+                            "shape": shape,
+                            "set": name,
+                            "questions": len(answers),
+                            "recall": round(count / len(answers), 3),
+                            "tables_sent": round(sent_count / len(answers), 1),
+                        }
+                        report.append(observed)
+                        print(json.dumps(observed))
     if spent:
         print(json.dumps({"model_tokens": spent}))
     if args.model:
         print(json.dumps({"model_usd": round(args.budget.spent, 2)}))
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=1))
+
+
+def _expanded(snapshot: Any, seeds: Any, question: str, args: argparse.Namespace) -> set[str]:
+    if args.legacy_expansion:
+        return expanded(snapshot, seeds, question, joined=args.joined)
+    return needed_tables(snapshot, seeds, question)
 
 
 def _by_model(
@@ -180,10 +277,11 @@ def _by_model(
     for retriever in ("r2", "r3", "r1+r2"):
         hits = sent = 0
         for answer, question, sets, _ in done:
-            chosen = expanded(snapshot, sets[retriever], question, joined=args.joined)
+            chosen = _expanded(snapshot, sets[retriever], question, args)
             hits += answer <= chosen
             sent += len(chosen)
         row = {
+            "expansion": "legacy" if args.legacy_expansion else "production",
             "tables": len(snapshot.tables),
             "shape": "foreign",
             "set": name,

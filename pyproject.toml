@@ -49,6 +49,8 @@ strict = true
 files = [
     "packages/core/query/plan",
     "packages/core/query/join_choice.py",
+    "packages/core/query/linking.py",
+    "packages/core/documents/evidence_index.py",
     "packages/core/analysis/link.py",
     "packages/core/analysis/link_axes.py",
     "packages/core/analysis/link_columns.py",
@@ -61,6 +63,8 @@ files = [
     "packages/application/questions/question_intake.py",
     "packages/application/questions/admission.py",
     "packages/application/questions/join_selection.py",
+    "packages/application/questions/calculation_preview.py",
+    "packages/application/questions/response_metrics.py",
     "packages/adapters/execution/deployed_runner.py",
     "packages/mcp_contract",
     "packages/apps/api/src/knoria_api",

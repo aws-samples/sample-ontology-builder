@@ -8,6 +8,8 @@ import { toldSteps } from './AgentLiveProgress';
 import { StepList, type ChipStep } from './ProgressChips';
 import { ThinkingIndicator } from '../../components/ThinkingIndicator';
 import { HistoryRecord } from './ConversationActivity';
+import { CurrentCalculation } from './CurrentCalculation';
+import type { Step } from '../../lib/questions';
 import './agent-turn.css';
 
 const toolNames = new Set([
@@ -31,8 +33,12 @@ type ToolName = typeof toolNames extends Set<infer T> ? T : never;
 type Progress = NonNullable<AgentTurn['progress']>[number];
 type Station = Progress & { name?: ToolName; failed: boolean; count: number };
 
-const queryStep = (step: string): 'interpret' | 'retry' | 'query' | 'review' =>
-  step === 'retry' || step === 'query' || step === 'review' ? step : 'interpret';
+const queryStep = (step: string): Step =>
+  ['prepare', 'search', 'interpret', 'retry', 'data_clock', 'query', 'review', 'evidence'].includes(
+    step,
+  )
+    ? (step as Step)
+    : 'interpret';
 
 function stations(turn: AgentTurn): Station[] {
   const progress: Progress[] = turn.progress?.length
@@ -113,7 +119,7 @@ export function AgentTurnPanel({
     if (step.step === 'review') return t('query.review');
     if (step.phase === 'query') {
       const key = queryStep(step.step);
-      return t(`query.${key as 'interpret' | 'retry' | 'query' | 'review'}`);
+      return t(`query.${key}`);
     }
     return step.name && !['wait', 'compose'].includes(step.phase)
       ? t(`tools.${step.name}`)
@@ -136,6 +142,7 @@ export function AgentTurnPanel({
     });
   };
   const told = live?.progress;
+  const currentStep = told?.history.at(-1)?.step ?? told?.step;
   const steps = (told ? toldSteps(t, told, live.receivedAt, now) : observed()).map((step) =>
     !active && step.state === 'now'
       ? {
@@ -158,13 +165,23 @@ export function AgentTurnPanel({
         className="agent-turn"
         data-active={active || undefined}
         data-history={!active || undefined}
+        data-response-step={active ? (currentStep ?? turn.progress?.at(-1)?.step) : undefined}
+        data-response-sequence={active ? told?.sequence : undefined}
       >
         {active ? (
-          <ThinkingIndicator
-            activity={steps.at(-1)?.name}
-            detail={steps.at(-1)?.target}
-            elapsed={seconds >= 8 ? t('seconds', { count: seconds }) : undefined}
-          />
+          <>
+            <ThinkingIndicator
+              activity={steps.at(-1)?.name}
+              detail={steps.at(-1)?.target}
+              elapsed={seconds >= 8 ? t('seconds', { count: seconds }) : undefined}
+            />
+            {currentStep && currentStep in activityKeys && (
+              <p className="agent-work-note" aria-live="polite" aria-atomic="true">
+                {t(activityKeys[currentStep as keyof typeof activityKeys])}
+              </p>
+            )}
+            <CurrentCalculation plans={turn.current_plans ?? []} />
+          </>
         ) : (
           <details
             className="agent-turn-history"
@@ -197,3 +214,13 @@ export function AgentTurnPanel({
     </HistoryRecord>
   );
 }
+
+const activityKeys = {
+  preparing_knowledge: 'activity.preparing_knowledge',
+  searching_schema: 'activity.searching_schema',
+  interpreting_question: 'activity.interpreting_question',
+  checking_data_dates: 'activity.checking_data_dates',
+  running_query: 'activity.running_query',
+  verifying_result: 'activity.verifying_result',
+  finding_evidence: 'activity.finding_evidence',
+} as const;

@@ -95,6 +95,41 @@ def test_role_choice_changes_only_the_offered_reference_and_returns_the_right_ro
     assert said.params["reference"] == "주"
 
 
+@pytest.mark.parametrize("route", ["origin", "destination"])
+def test_the_real_pre_query_plan_names_the_role_without_changing_answer_notes(route):
+    from core.query.spec_running import hearing_plans
+
+    known, _spec, rows, result = offered()
+    option = next(o for o in result.clarification.options if o.join_path.via == [route])
+    chosen = apply(known, result.spec, option.join_path)
+    baseline = ask(known, chosen, on_duck(known, rows))
+    events = []
+    heard = []
+    execute = on_duck(known, rows)
+
+    def planned(spec, notes):
+        events.append("plan")
+        heard.append([n for n in notes if n.code == "join.selected"])
+        assert spec.dimensions[0].via == [route]
+
+    def run(*args, **kwargs):
+        # Check at the real execution boundary, not after _found has made the answer.
+        assert events == ["plan"]
+        [selected] = heard[0]
+        assert selected.params == {"reference": "주", "relationship": option.label}
+        events.append("query")
+        return execute(*args, **kwargs)
+
+    with hearing_plans(planned):
+        completed = ask(known, chosen, run)
+    assert events == ["plan", "query"]
+    assert completed.status == baseline.status == "answered"
+    assert completed.sql == baseline.sql
+    assert completed.rows == baseline.rows
+    assert completed.notes == baseline.notes
+    assert len([n for n in completed.notes if n.code == "join.selected"]) == 1
+
+
 def test_a_relationship_whose_meaning_changed_cannot_be_selected_from_an_old_offer():
     known, _spec, _rows, result = offered()
     choice = result.clarification.options[0].join_path

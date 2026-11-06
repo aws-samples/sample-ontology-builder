@@ -250,6 +250,86 @@ def test_search_continuation_is_bound_to_the_document_versions(monkeypatch):
         search.search("project", "record", cursor=first["next_cursor"])
 
 
+def test_pages_reuse_only_the_exact_query_vector_and_still_read_live_sources(monkeypatch):
+    monkeypatch.setattr(module, "QUERY_DOCUMENTS", 1)
+    monkeypatch.setattr(module, "QUERY_BATCHES", 1)
+    search = service()
+    indexed(search, "project", "a", "record a")
+    indexed(search, "project", "b", "record b")
+    calls = []
+    original = search.embed
+
+    def embed(text, purpose):
+        calls.append((text, purpose))
+        return original(text, purpose)
+
+    search.embed = embed
+    first = search.search("project", "record", limit=1)
+    second = search.search("project", "record", limit=1, cursor=first["next_cursor"])
+    assert [hit["document_id"] for hit in first["matches"] + second["matches"]] == ["a", "b"]
+    assert calls == [("record", "TEXT_RETRIEVAL")]
+    search.documents.delete("project", "b")
+    with pytest.raises(ValueError, match="sources changed"):
+        search.search("project", "record", cursor=first["next_cursor"])
+    # A cached vector grants no visibility and carries no cached result set.
+    assert [hit["document_id"] for hit in search.search("project", "record")["matches"]] == ["a"]
+
+
+def test_query_vector_cache_is_bounded_and_expires_and_separates_models_and_projects(monkeypatch):
+    monkeypatch.setattr(module, "QUERY_VECTOR_CACHE_SIZE", 2)
+    now = [10.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+    search = service()
+    calls = []
+    original = search.embed
+
+    def embed(text, purpose):
+        calls.append((text, purpose))
+        return original(text, purpose)
+
+    search.embed = embed
+    first = search._query_vector("project", "record")
+    first[0] = 99  # A consumer cannot corrupt the cached vector.
+    assert search._query_vector("project", "record") == [1.0, 0.0]
+    assert len(calls) == 1
+    search._query_vector("other-project", "record")
+    search.model = "new-model"
+    search._query_vector("project", "record")
+    assert len(calls) == 3
+    assert len(search._query_vectors) == 2
+    now[0] += module.QUERY_VECTOR_TTL_S + 1
+    search._query_vector("project", "record")
+    assert len(calls) == 4
+    search.embed = lambda *_: [0.0, 1.0]
+    assert search._query_vector("project", "record") == [0.0, 1.0]
+    assert len(search._query_vectors) == 1
+
+
+def test_final_source_validation_batches_current_documents_and_rejects_missing_versions(
+    monkeypatch,
+):
+    search = service()
+    indexed(search, "project", "a", "record a")
+    indexed(search, "project", "b", "record b")
+    calls = []
+    original = search.documents.get_many
+
+    def current(project, ids):
+        calls.append((project, ids))
+        return original(project, ids)
+
+    monkeypatch.setattr(search.documents, "get_many", current)
+    assert len(search.search("project", "record")["matches"]) == 2
+    assert len(calls) == 1 and set(calls[0][1]) == {"a", "b"}
+    monkeypatch.setattr(
+        search.documents,
+        "get_many",
+        lambda project, ids: [d for d in original(project, ids) if d.id != "a"],
+    )
+    with pytest.raises(ValueError, match="changed during search"):
+        search.search("project", "record")
+
+
 def test_many_documents_are_queried_in_groups_within_the_filter_limit():
     search = service()
     for n in range(module.QUERY_DOCUMENTS + 5):

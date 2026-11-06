@@ -245,6 +245,14 @@ class QuestionRunner(TermLearning, NewestData):
     def run(self, event: dict[str, Any], watch: Watch | None = None) -> dict[str, Any]:
         """Answer the question `event` names and keep its answer: the one answer loop, the
         worker's (an async invoke) and the answerer's (streamed, `watch` told each step)."""
+        from application.questions.calculation_preview import observing
+
+        # Final persistence happens inside _run_observed. Optional preview I/O
+        # cannot delay that write, but remains owned and drained before we return.
+        with observing(enabled=event.get("calculation_previews", True) is not False):
+            return self._run_observed(event, watch)
+
+    def _run_observed(self, event: dict[str, Any], watch: Watch | None = None) -> dict[str, Any]:
         question = self.questions.get(event["project_id"], event["question_id"])
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
@@ -321,6 +329,8 @@ class QuestionRunner(TermLearning, NewestData):
                     "tried": [],
                     "planned": None,
                     "lease": None,
+                    "pending_calculation": None,
+                    "calculation_preview": None,
                 }
             )
 
@@ -609,7 +619,9 @@ class QuestionRunner(TermLearning, NewestData):
             if current.cancel_requested and finished["status"] != "cancelled"
             else finished
         )
-        return current.model_copy(update=wrote | {"lease": None})
+        return current.model_copy(
+            update=wrote | {"lease": None, "pending_calculation": None, "calculation_preview": None}
+        )
 
     def _answer(
         self, question: Question, scope: DataScope, watch: Watch | None = None
@@ -675,6 +687,70 @@ class QuestionRunner(TermLearning, NewestData):
         billed: Billed,
     ) -> dict[str, Any]:
         check_stopped(stop.requested)  # stopped before it began (waiting in the queue)
+        # The path now trying and its step, for the person watching the question run, and
+        # the paths tried before it that did not answer.
+        live: dict[str, Any] = {"stage": "", "step": "", "tried": []}
+        # What its calculation is about to compute, kept on it with its step (planned_of).
+        plan: list[PlannedCalculation | None] = [None]
+        attempt = sum(p.step in {"interpret", "retry"} for p in question.progress)
+
+        def shown() -> None:
+            if watch is not None:
+                # A watcher gone (its stream closed) is no loss to the answer.
+                try:
+                    watch({**live, "tried": list(live["tried"])})
+                except Exception:
+                    log.exception("question.watch_failed")
+            # The path and step alone, read again once: a step seen late is no loss. Only
+            # while this run holds the question: one claimed again is the other run's.
+            lease = question.lease
+            try:
+                update(
+                    self.questions,
+                    question.project_id,
+                    question.id,
+                    lambda q: (
+                        with_progress(q, **live, planned=plan[0]).model_copy(
+                            update={"answered_within": AnsweredScope.of(scope)}
+                        )
+                        if (
+                            q.status == "running"
+                            and not q.cancel_requested
+                            and (lease is None or holds(q, lease))
+                        )
+                        else None
+                    ),
+                    tries=2,
+                )
+            except QuestionChanged:
+                log.info("question.step_unshown")
+
+        def on_path(engine: str) -> None:
+            # The QuerySpec begins every cascade: one begun again (a wider table pick) has
+            # tried nothing yet.
+            tried: list[str]
+            if engine == "queryspec":
+                tried = []
+            else:
+                tried = [*live["tried"], live["stage"]] if live["stage"] else live["tried"]
+            live.update(stage=engine, step="", tried=tried)
+            plan[0] = None
+            shown()
+
+        def on_step(step: str) -> None:
+            nonlocal attempt
+            if step in {"interpret", "retry"}:
+                attempt += 1
+            if step in {"prepare", "search", "interpret", "retry", "data_clock"}:
+                plan[0] = None
+            live["step"] = step
+            shown()
+
+        def planned(spec: QuerySpec, notes: Sequence[Note]) -> None:
+            # Written with the query step that follows it (answer._spec_path).
+            plan[0] = planned_of(spec, notes, attempt=attempt)
+
+        on_step("prepare")
         with span(
             "knowledge.prepare", scope_hash=fingerprint(AnsweredScope.of(scope).model_dump())
         ):
@@ -714,57 +790,6 @@ class QuestionRunner(TermLearning, NewestData):
         # catalog's where those are in another language than the question's (last: an
         # edit applied before builds a snapshot without them).
         snapshot = with_document_labels(snapshot, question.question)
-
-        # The path now trying and its step, for the person watching the question run, and
-        # the paths tried before it that did not answer.
-        live: dict[str, Any] = {"stage": "", "step": "", "tried": []}
-        # What its calculation is about to compute, kept on it with its step (planned_of).
-        plan: list[PlannedCalculation | None] = [None]
-
-        def shown() -> None:
-            if watch is not None:
-                # A watcher gone (its stream closed) is no loss to the answer.
-                try:
-                    watch({**live, "tried": list(live["tried"])})
-                except Exception:
-                    log.exception("question.watch_failed")
-            # The path and step alone, read again once: a step seen late is no loss. Only
-            # while this run holds the question: one claimed again is the other run's.
-            lease = question.lease
-            try:
-                update(
-                    self.questions,
-                    question.project_id,
-                    question.id,
-                    lambda q: (
-                        with_progress(q, **live, planned=plan[0])
-                        if lease is None or holds(q, lease)
-                        else None
-                    ),
-                    tries=2,
-                )
-            except QuestionChanged:
-                log.info("question.step_unshown")
-
-        def on_path(engine: str) -> None:
-            # The QuerySpec begins every cascade: one begun again (a wider table pick) has
-            # tried nothing yet.
-            tried: list[str]
-            if engine == "queryspec":
-                tried = []
-            else:
-                tried = [*live["tried"], live["stage"]] if live["stage"] else live["tried"]
-            live.update(stage=engine, step="", tried=tried)
-            plan[0] = None
-            shown()
-
-        def on_step(step: str) -> None:
-            live["step"] = step
-            shown()
-
-        def planned(spec: QuerySpec, notes: Sequence[Note]) -> None:
-            # Written with the query step that follows it (answer._spec_path).
-            plan[0] = planned_of(spec, notes)
 
         chain = self._replies(question) if question.term_answer else []
         logical_task = question.agent_turn_id or (
@@ -836,6 +861,7 @@ class QuestionRunner(TermLearning, NewestData):
                 stop=stop,
                 response_language=question.response_language,
                 engine=ReplayEngine(selected_relationship) if selected_relationship else None,
+                relationship_replay=selected_relationship is not None,
             )
         if policy().flow and question.term_answer and result.clarification is not None:
             repeated = decision_key(result.clarification)
@@ -860,7 +886,20 @@ class QuestionRunner(TermLearning, NewestData):
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
         # Documents describe every table: a member kept to part of the data is not shown them.
         if early is not None and result.status == "answered" and result.spec is not None:
-            evidence_read = early.read(result.spec)
+            from application.questions.calculation_preview import defer, publish
+
+            def waiting_for_evidence() -> None:
+                # Own every mutable collection while late evidence and final spend
+                # are attached to the worker's answer.
+                observed = result.model_copy(deep=True)
+
+                def record() -> None:
+                    if self.project_open(question.project_id):
+                        publish(self.questions, question, observed, scope)
+
+                defer(record)
+
+            evidence_read = early.read(result.spec, on_wait=waiting_for_evidence)
             result.evidence = evidence_read.found
             result.notes += partial_note(evidence_read)
         elif early is not None:
@@ -1046,6 +1085,7 @@ class QuestionRunner(TermLearning, NewestData):
         billed: Billed | None = None,
         stop: Stop | None = None,
         response_language: ResponseLanguage | None = None,
+        relationship_replay: bool = False,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
@@ -1057,13 +1097,29 @@ class QuestionRunner(TermLearning, NewestData):
         billed = billed if billed is not None else Billed()
         stopped = stop.requested if stop is not None else None
         fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
+        from core.query.plan_only import selected_join_paths
+
+        # Only the server's selected_spec path opts in, after validating the saved
+        # choice and relationship signature. Other replays keep their usual path.
+        replay_selected = (
+            relationship_replay
+            and isinstance(engine, ReplayEngine)
+            and selected_join_paths(engine.spec)
+        )
+        if relationship_replay and not replay_selected:
+            raise ValueError("A verified relationship replay requires its selected spec")
         if pins is None:
             # Plan against the cached knowledge. Only a plan that needs to execute
             # refreshes its clocks; choices and proposals start no background scans.
             kept = self._kept_newest(project_id)
             measured = self._measure_on_demand(project_id, snapshot, kept)
             if measured is not None:
-                fresh = lambda over: _with_newest(over, measured(over))  # noqa: E731
+
+                def fresh(over: KnowledgeSnapshot) -> KnowledgeSnapshot:
+                    if on_step is not None:
+                        on_step("data_clock")
+                    return _with_newest(over, measured(over))
+
             snapshot = _with_newest(snapshot, kept)
         else:
             snapshot, newest, today = pinned(snapshot, pins), pins.unmeasured(), pins.today
@@ -1136,7 +1192,8 @@ class QuestionRunner(TermLearning, NewestData):
         # A question back or a refusal the knowledge alone decides is said before any
         # model call, the tables' linking too (answer.early_choice, answer.early_missing).
         if (
-            not linking.needed(snapshot)
+            replay_selected
+            or not linking.needed(snapshot)
             or early_choice(snapshot, text, chosen) is not None
             or early_missing(snapshot, text) is not None
         ):
@@ -1147,6 +1204,8 @@ class QuestionRunner(TermLearning, NewestData):
         # then said a miss; its answer is compiled and checked on the whole view.
         # Its own name: `chosen` is what the person picked before, which every answer reads.
         check_stopped(stopped)
+        if on_step is not None:
+            on_step("search")
         link_scope = fingerprint(
             {"project": project_id, "scope": AnsweredScope.of(scope).model_dump()}
         )
@@ -1178,6 +1237,8 @@ class QuestionRunner(TermLearning, NewestData):
             log.info("linking.kept %s", json.dumps({"why": repair.kept, "status": found.status}))
         elif found.status in _LINKING_MISSES and not (flow and (choice_failure or repair.terminal)):
             check_stopped(stopped)
+            if on_step is not None:
+                on_step("search")
             with span("search.tables", attempt=2, reason="catalog_miss"):
                 from core.query.prompt_knowledge import needed_tables
 

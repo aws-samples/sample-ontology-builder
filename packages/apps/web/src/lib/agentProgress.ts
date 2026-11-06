@@ -1,4 +1,5 @@
 import type { Question } from './questions';
+import { observeCalculationPreview } from './calculation-preview-clock';
 
 // The agent stream's two additive events (docs/AGENT-PROGRESS-EVENTS.md): what the turn is
 // doing now, and a data result nothing left in the turn can change. A connection that
@@ -37,6 +38,17 @@ export type ResultReadyEvent = {
   question: Question;
 };
 
+export type CalculationReadyEvent = {
+  type: 'calculation_ready';
+  turn_id: string;
+  part_id: string;
+  call_id: string;
+  preview_id: string;
+  ready_at: string;
+  elapsed_ms: number;
+  question: Question;
+};
+
 /** A sentence kept as the turn works: the agent's own words before a tool call, or a fact a
  * data result decided (source host). Lines accumulate in `sequence` order, each once. */
 export type NarrationEvent = {
@@ -52,7 +64,7 @@ export type NarrationEvent = {
   final: boolean;
 };
 
-export type LiveEvent = ProgressEvent | ResultReadyEvent | NarrationEvent;
+export type LiveEvent = ProgressEvent | ResultReadyEvent | CalculationReadyEvent | NarrationEvent;
 
 /** A turn as its stream told it: the current step, when it came, and its settled parts. */
 export type LiveTurn = {
@@ -61,6 +73,7 @@ export type LiveTurn = {
   receivedAt: number;
   /** Settled parts in the order they are shown; a part once placed keeps its place. */
   ready: ResultReadyEvent[];
+  previews?: CalculationReadyEvent[];
   /** Narration lines so far, in order; a replayed line (same sequence) replaces its copy. */
   narration?: NarrationEvent[];
 };
@@ -84,6 +97,16 @@ export function advanceLive(held: LiveTurn | undefined, event: LiveEvent, now: n
     const kept = (live.narration ?? []).filter((line) => line.sequence !== event.sequence);
     const narration = [...kept, event].sort((a, b) => a.sequence - b.sequence);
     return { ...live, narration };
+  }
+  if (event.type === 'calculation_ready') {
+    // The transport also observes before retaining events. Replays cannot extend it.
+    observeCalculationPreview(event.question);
+    const previous = live.previews?.find((item) => item.part_id === event.part_id);
+    if (previous && (previous.question.revision ?? 0) > (event.question.revision ?? 0)) return live;
+    return {
+      ...live,
+      previews: [...(live.previews ?? []).filter((item) => item.part_id !== event.part_id), event],
+    };
   }
   if (live.ready.some((part) => part.part_id === event.part_id)) return live;
   // Keep arrival order: a later part must not push a visible result down the page.

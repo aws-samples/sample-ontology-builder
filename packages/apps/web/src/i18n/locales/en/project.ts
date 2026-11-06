@@ -455,6 +455,8 @@ export default {
     finished: '{{count}} finished',
     pendingAfterWork: '{{count}} to choose after processing',
     resultsTogether: 'Results will appear together when all items have finished processing.',
+    resultsArriving:
+      'Verified calculations are shown as they finish. The remaining work continues.',
     label: 'Progress for this request',
     working: 'Checking the selected items',
     waiting: 'Waiting for your choices',

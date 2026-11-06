@@ -117,6 +117,10 @@ def _without_rows(question: Question) -> str:
         update={
             "answer": question.answer and question.answer.model_copy(update={"rows": []}),
             "ontop": question.ontop and question.ontop.model_copy(update={"rows": []}),
+            # Old readers of the inline compatibility body cannot authorize a
+            # nonterminal preview; the complete current reader follows body_key.
+            "pending_calculation": None,
+            "calculation_preview": None,
         }
     )
     body = stored_json(kept)

@@ -53,18 +53,29 @@ def test_a_question_streams_accepted_its_real_steps_the_stored_answer_and_done(
     source_queries.sql.clear()
     events = streamed(services, {"project_id": connected, "question": "결제 건수"})
 
-    assert kinds(events) == ["accepted", "stage", "stage", "stage", "answer", "done"]
+    assert kinds(events) == [
+        "accepted",
+        "stage",
+        "stage",
+        "stage",
+        "stage",
+        "stage",
+        "answer",
+        "done",
+    ]
     accepted = events[0]
     assert accepted["question"]["status"] in {"running", "answered"}
     assert accepted["question"]["id"] == accepted["question_id"]
-    # The steps the progress card is shown, in their order: the path, then each step.
-    assert [(e["stage"], e["step"], e["tried"]) for e in events[1:4]] == [
+    # Preparation precedes the path; its data clock is checked before SQL executes.
+    assert [(e["stage"], e["step"], e["tried"]) for e in events[1:6]] == [
+        ("", "prepare", []),
         ("queryspec", "", []),
         ("queryspec", "interpret", []),
+        ("queryspec", "data_clock", []),
         ("queryspec", "query", []),
     ]
     # What the stream says is what is stored, as GET returns it.
-    said = events[4]
+    said = events[6]
     kept = stored(client, connected, accepted["question_id"])
     assert said["question"] == kept
     assert said["answer"] == kept["answer"]

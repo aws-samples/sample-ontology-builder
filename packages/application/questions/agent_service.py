@@ -569,8 +569,19 @@ class AgentService:
                 turn.project_id,
                 question_id,
                 lambda current: (
-                    current.model_copy(update={"cancel_requested": True})
-                    if current.status == "running" and not current.cancel_requested
+                    current.model_copy(
+                        update={
+                            "cancel_requested": True,
+                            "pending_calculation": None,
+                            "calculation_preview": None,
+                        }
+                    )
+                    if current.status == "running"
+                    and (
+                        not current.cancel_requested
+                        or current.pending_calculation is not None
+                        or current.calculation_preview is not None
+                    )
                     else None
                 ),
             )

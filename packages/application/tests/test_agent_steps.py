@@ -237,7 +237,9 @@ def test_a_result_the_coverage_review_may_redo_is_never_shown_early():
     assert 0 <= (first_result_ms(turn) or 0) <= (total_ms(turn) or 0)
 
 
-def test_the_turn_records_its_first_result_and_total_on_its_span():
+def test_the_turn_records_its_first_result_and_total_on_its_span(capsys):
+    import json
+
     from core.query.execution_trace import Trace
 
     traces: list[Trace] = []
@@ -259,6 +261,31 @@ def test_the_turn_records_its_first_result_and_total_on_its_span():
     assert budget["used"]["model_calls"] == turn.model_calls
     assert budget["used"]["data_calls"] == 1
     assert budget["used"]["output_tokens_total"] == turn.output_tokens
+    assert turn.response_timing_reported
+    metrics = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("{") and '"ResponseSamples"' in line
+    ]
+    assert len(metrics) == 1
+    assert metrics[0]["ResponseFirstResultMs"] == first_result_ms(turn)
+    assert metrics[0]["ResponseTotalMs"] == total_ms(turn)
+
+
+@pytest.mark.parametrize("checkpoint_lost", [False, True])
+def test_terminal_metrics_are_not_repeated_or_emitted_without_ownership(checkpoint_lost, capsys):
+    from application.questions.agent_store import TurnChanged
+
+    loop, turn = loop_for(Repairing(), AgentLimits())
+    turn.response_timing_reported = not checkpoint_lost
+
+    async def checkpoint(current):
+        if checkpoint_lost and current.finished_at is not None:
+            raise TurnChanged()
+
+    loop.checkpoint = checkpoint
+    asyncio.run(loop._run(turn))
+    assert '"ResponseSamples"' not in capsys.readouterr().out
 
 
 def test_taking_back_a_preface_keeps_every_number_already_given():
@@ -369,7 +396,7 @@ def test_the_agents_preface_is_kept_unless_it_says_an_internal_name():
     assert len(turn.narration) == 1
 
 
-def test_a_plan_is_said_before_its_rows_and_the_result_then_says_its_rows_alone():
+def test_a_plan_is_a_current_view_and_never_a_persistent_claim_about_the_answer():
     turn = a_turn()
     listed_calls(turn)
     running = {
@@ -385,13 +412,13 @@ def test_a_plan_is_said_before_its_rows_and_the_result_then_says_its_rows_alone(
     assert narrate_plan(turn, running)
     assert not narrate_plan(turn, running)  # once a part
     assert not narrate_plan(turn, {**running, "question_id": "q-2", "withheld": "access.narrowed"})
-    said = [narration_text(line, "ko") for line in turn.narration]
-    assert said == [
-        "'총 통화 수'을(를) '교대조 실적'에서 전체 기간으로 계산하겠습니다",
-        "기본 필터 '우리 회사'을(를) 적용합니다",
-    ]
-    for language in ("en", "ja"):
-        assert all("{" not in narration_text(line, language) for line in turn.narration)
+    assert not turn.narration
+    [plan] = view(turn).current_plans
+    assert plan.question_id == "q-1"
+    assert plan.measures == ["총 통화 수"]
+    assert plan.filters == ["우리 회사"]
+    assert plan.period == "기간이 없어 전체 기간으로 계산하겠습니다"
+    assert view(turn, withheld="access.narrowed").current_plans == []
     returned = {
         "question_id": "q-1",
         "status": "answered",
@@ -401,11 +428,101 @@ def test_a_plan_is_said_before_its_rows_and_the_result_then_says_its_rows_alone(
         "notes": [{"code": "period.whole", "params": {}}],
     }
     assert narrate_data(turn, returned, {"q-1": ["db.calls.call_count"]})
-    assert [line.kind for line in turn.narration] == ["plan", "plan_default_filter", "rows"]
+    assert not turn.current_plans
+    assert [line.kind for line in turn.narration] == ["metric", "period", "rows"]
     assert narration_text(turn.narration[-1], "ko") == "수치를 받았습니다"
-    # Kept with the turn once it ends: served in its language, withheld never.
-    assert [line.text for line in view(turn).narration] == [*said, "수치를 받았습니다"]
     assert view(turn, withheld="access.narrowed").narration == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"step": "retry"},
+        {"step": "search"},
+        {"step": "data_clock"},
+        {"stage": "direct"},
+        {"stage": "ontop"},
+        {"status": "needs_clarification"},
+        {"status": "failed"},
+        {"status": "answered"},
+        {"cancel_requested": True},
+        {"withheld": "access.narrowed"},
+        {"planned": None},
+    ],
+)
+def test_current_plan_is_removed_by_a_new_attempt_path_or_terminal_read(change):
+    turn = a_turn()
+    running = {
+        "question_id": "q-1",
+        "status": "running",
+        "stage": "queryspec",
+        "step": "query",
+        "planned": {
+            "revision": 5,
+            "attempt": 1,
+            "measures": [{"label": "운행 수"}],
+            "groups": ["출발 주"],
+            "relationships": ["출발 공항"],
+        },
+    }
+    assert narrate_plan(turn, running)
+    [first] = turn.current_plans
+    assert (first.revision, first.attempt, first.groups, first.relationships) == (
+        5,
+        1,
+        ["출발 주"],
+        ["출발 공항"],
+    )
+    assert narrate_plan(turn, {**running, **change})
+    assert not turn.current_plans
+    assert not turn.narration
+
+
+def test_a_new_plan_replaces_the_previous_generation_without_losing_sibling_plans():
+    turn = a_turn()
+    first = {
+        "question_id": "q-1",
+        "status": "running",
+        "step": "query",
+        "planned": {"revision": 5, "attempt": 1, "measures": [{"label": "운행 수"}]},
+    }
+    assert narrate_plan(turn, first)
+    assert narrate_plan(turn, {**first, "question_id": "q-2"})
+    changed = {
+        **first,
+        "planned": {"revision": 9, "attempt": 2, "measures": [{"label": "승객 수"}]},
+    }
+    assert narrate_plan(turn, changed)
+    assert [(p.question_id, p.revision, p.measures) for p in turn.current_plans] == [
+        ("q-1", 9, ["승객 수"]),
+        ("q-2", 5, ["운행 수"]),
+    ]
+    turn.cancel_requested = True
+    assert view(turn).current_plans == []
+    turn.cancel_requested = False
+    turn.status = "completed"
+    assert view(turn).current_plans == []
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        ("prepare", "preparing_knowledge"),
+        ("search", "searching_schema"),
+        ("interpret", "interpreting_question"),
+        ("retry", "interpreting_question"),
+        ("data_clock", "checking_data_dates"),
+        ("query", "running_query"),
+        ("review", "verifying_result"),
+        ("evidence", "finding_evidence"),
+    ],
+)
+def test_observed_question_steps_are_not_collapsed_into_reading_data(step, expected):
+    turn = a_turn()
+    turn.calls = [ToolCall(id="ask", name="ask", arguments={}, status="running")]
+    assert turn.advance("query", "ask", stage="queryspec", step=step)
+    assert turn.steps[-1].step == expected
+    assert not turn.advance("query", "ask", stage="queryspec", step=step)
 
 
 def test_an_answer_a_later_path_computed_is_never_said_as_the_failed_specs_plan():

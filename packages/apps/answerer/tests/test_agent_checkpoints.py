@@ -81,7 +81,7 @@ def test_unchanged_projection_preserves_user_cancellation_and_answered_clarifica
     assert kept == current and kept.rev == current.rev
 
 
-def test_scope_only_projection_changes_are_written_even_when_public_json_is_unchanged(
+def test_scope_only_projection_changes_are_written_even_when_public_content_is_unchanged(
     app, client, as_user
 ):
     service, turn = running(app, client, as_user)
@@ -89,9 +89,14 @@ def test_scope_only_projection_changes_are_written_even_when_public_json_is_unch
     turn.scope = AnsweredScope.of(DataScope(tables=frozenset({"visible-table"})))
     service.project(turn)
     after = service.questions.get(turn.project_id, turn.id)
-    assert after.model_dump() == before.model_dump()
+    # Public content is unchanged; the new write revision must still reach clients.
+    assert after.model_dump() == before.model_dump() | {"revision": before.rev + 1}
     assert after.answered_within != before.answered_within
     assert after.answered_within == turn.scope and after.rev == before.rev + 1
+    # Once the protected scope matches, another projection is genuinely unchanged.
+    service.project(turn)
+    repeated = service.questions.get(turn.project_id, turn.id)
+    assert repeated == after and repeated.rev == after.rev
 
 
 def test_a_checkpoint_repairs_a_missing_question_projection(app, client, as_user, monkeypatch):

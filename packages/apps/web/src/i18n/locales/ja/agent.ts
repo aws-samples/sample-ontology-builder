@@ -1,6 +1,28 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/agent';
 export default {
+  preview: {
+    title: '計算結果',
+    waiting: '計算と結果の検証は完了しました。併せて示す文書の根拠を確認しています。',
+  },
+  calculation: {
+    title: '現在の計算基準',
+    measures: '指標',
+    groups: '分類',
+    filters: '既定の条件',
+    relationships: '関係',
+    period: '期間',
+  },
+  activity: {
+    preparing_knowledge: '質問に必要なプロジェクトの知識と定義を読み込んでいます。',
+    searching_schema: '質問に関連する指標とテーブルを探しています。',
+    interpreting_question: '定義と関係に基づいて計算基準を整理しています。',
+    checking_data_dates: 'データの基準日と鮮度を確認しています。',
+    running_query: '整理した基準でデータを照会しています。',
+    verifying_result: '照会結果が質問の条件と一致するか確認しています。',
+    finding_evidence: '回答に添える文書の根拠を確認しています。',
+  },
+  readyResults: '計算が終わった結果から表示します。残りの確認と説明を準備しています。',
   basis: {
     source: '資料基準 · 未承認',
     project: 'プロジェクト基準',
@@ -14,6 +36,13 @@ export default {
   moreSteps: '前の{{count}}ステップ',
   stepNow: '{{label}}中…',
   steps: {
+    preparing_knowledge: { plain: '知識を準備' },
+    searching_schema: { plain: '関連知識を検索' },
+    interpreting_question: { plain: '計算基準を整理' },
+    checking_data_dates: { plain: 'データ基準日を確認' },
+    running_query: { plain: 'データを照会' },
+    verifying_result: { plain: '結果を検証' },
+    finding_evidence: { plain: '文書の根拠を確認' },
     understanding: { plain: '質問の理解' },
     checking_definition: { metric: '指標の確認', table: 'テーブルの確認', plain: '定義の確認' },
     choosing_service: { plain: '選択肢の準備' },
@@ -35,6 +64,10 @@ export default {
     wait: { title: '照会の順番を待つ' },
   },
   query: {
+    prepare: '知識を準備',
+    search: '関連知識を検索',
+    data_clock: 'データ基準日を確認',
+    evidence: '文書の根拠を確認',
     interpret: '照会の基準を整理',
     retry: '照会条件を再確認',
     query: 'データを照会',

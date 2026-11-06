@@ -12,6 +12,11 @@ import { questionLabels } from './question-labels';
 import { emptyResultItems } from './result-summary';
 import { EmptyResults } from './EmptyResults';
 import type { RequestResultsPlan } from './request-results';
+import { certifiedResults } from './certified-results';
+import { useResponseTiming } from './useResponseTiming';
+import { calculationPreviews } from './calculation-previews';
+import { CalculationPreview } from './CalculationPreview';
+import { usePreviewClock } from './usePreviewClock';
 
 type Shared = Pick<
   ComponentProps<typeof AnswerSlot>,
@@ -51,7 +56,19 @@ export function AgentExchange({
   questionOrder?: ReadonlyMap<string, number>;
 }) {
   const { t } = useTranslation('project');
+  const { t: agentText } = useTranslation('agent');
   const [groupedIds, setGroupedIds] = useState<string[]>([]);
+  const timingRef = useResponseTiming(
+    question.id,
+    question.status === 'running',
+    Boolean(
+      turn &&
+      ['completed', 'cancelled', 'failed'].includes(turn.status) &&
+      question.status !== 'running',
+    ),
+    question.project_id,
+    turn?.id,
+  );
   // A clarification is actionable immediately, even while sibling queries finish.
   // The completed turn can arrive just before its public Question projection.
   const needsChoice = results.some(
@@ -105,18 +122,21 @@ export function AgentExchange({
       : undefined;
   // Current stored children win over every cached result, including a new pending,
   // clarified or withheld state. Retain the prior arrival order for settled results.
-  const early =
-    turn && readable
-      ? (live?.ready ?? []).map(
-          (part) => results.find((result) => result.id === part.part_id) ?? part.question,
-        )
-      : [];
+  const early = certifiedResults(question, turn, results, live);
+  const previewKey = JSON.stringify([
+    turn?.calculation_previews,
+    results.map((item) => [item.id, item.revision, item.calculation_preview?.expires_at]),
+    live?.previews?.map((event) => [event.preview_id, event.question.revision]),
+  ]);
+  const now = usePreviewClock(previewKey, Boolean(turn?.calculation_previews?.length));
+  const previews = now === null ? [] : calculationPreviews(question, turn, results, live, now);
+  const certifiedIds = new Set(early.map((result) => result.id));
   const later = results.filter((result) => !early.some((part) => part.id === result.id));
   const batchReply = (turn?.calls.filter((call) => call.name === 'reply').length ?? 0) >= 2;
   const shown =
     !question.withheld && !turn?.withheld && (settled || ((needsChoice || batchReply) && readable))
       ? [...early, ...later]
-      : [];
+      : early;
   const pendingIds = shown
     .filter((result) => isPendingClarification(result) && clarificationOffer(result))
     .map((result) => result.id);
@@ -177,7 +197,7 @@ export function AgentExchange({
     />
   );
   return (
-    <div className="agent-exchange" data-turn={turn ? question.id : undefined}>
+    <div ref={timingRef} className="agent-exchange" data-turn={turn ? question.id : undefined}>
       <AnswerSlot
         {...shared}
         question={question}
@@ -204,6 +224,13 @@ export function AgentExchange({
         live={turn?.withheld ? undefined : live}
       />
       {requestHeader}
+      {previews.map((preview) => (
+        <CalculationPreview
+          key={`${preview.id}:${preview.calculation_preview!.id}`}
+          question={preview}
+          snapshot={shared.snapshot}
+        />
+      ))}
       {choiceHostRef && (
         <div
           className="conversation-choices"
@@ -238,6 +265,11 @@ export function AgentExchange({
       )}
       {shown.length > 0 && (
         <div className="agent-results">
+          {!settled && early.length > 0 && (
+            <p className="agent-results-status" role="status">
+              {agentText('readyResults')}
+            </p>
+          )}
           {grouped.length > 0 && shared.act.replyBatch && (
             <ClarificationGroup
               questions={grouped}
@@ -257,7 +289,9 @@ export function AgentExchange({
               (result) =>
                 !groupIds.includes(result.id) &&
                 !consolidated?.resultIds.has(result.id) &&
-                (!holdResults || ['needs_clarification', 'clarified'].includes(result.status)),
+                (!holdResults ||
+                  certifiedIds.has(result.id) ||
+                  ['needs_clarification', 'clarified'].includes(result.status)),
             )
             .map((result) => {
               if (emptyIds.has(result.id))
@@ -271,7 +305,12 @@ export function AgentExchange({
                   />
                 ) : null;
               return (
-                <div className="agent-result" key={result.id} data-result-id={result.id}>
+                <div
+                  className="agent-result"
+                  key={result.id}
+                  data-result-id={result.id}
+                  data-certified-result={certifiedIds.has(result.id) || undefined}
+                >
                   {result.status === 'running' && !result.withheld && (
                     <p className="agent-result-pending-subject">
                       {questionLabels(result.question, shared.snapshot)}

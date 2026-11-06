@@ -2,6 +2,7 @@
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -44,6 +45,7 @@ def partial_note(read: EvidenceRead) -> list[Note]:
 # How long an answer waits for its evidence once it is otherwise done: the graph reads'
 # own deadline (adapters.execution.evidence.DEADLINE, 30 s) and a margin.
 EVIDENCE_WAIT_S = 35.0
+PREVIEW_GRACE_S = 0.15
 
 
 class EarlyEvidence:
@@ -72,7 +74,7 @@ class EarlyEvidence:
         with span("evidence"):
             return self._read(self._project, self._snapshot, spec)
 
-    def read(self, spec: QuerySpec) -> EvidenceRead:
+    def read(self, spec: QuerySpec, *, on_wait: Callable[[], None] | None = None) -> EvidenceRead:
         """The evidence of the answer's `spec`: the read begun for it, waited for up to
         EVIDENCE_WAIT_S (past it, none and said partial), else read now."""
         key = fingerprint(spec.model_dump(mode="json"))
@@ -83,8 +85,19 @@ class EarlyEvidence:
             pool.shutdown(wait=False, cancel_futures=True)
         if begun is None or begun.cancelled():
             return self._traced(spec)
+        deadline = time.monotonic() + EVIDENCE_WAIT_S
         try:
-            return begun.result(timeout=EVIDENCE_WAIT_S)
+            if on_wait is not None:
+                try:
+                    return begun.result(timeout=min(PREVIEW_GRACE_S, EVIDENCE_WAIT_S))
+                except FutureTimeout:
+                    # A quick/readied result needs no preview copy or storage write.
+                    if not begun.done():
+                        try:
+                            on_wait()
+                        except Exception:
+                            log.exception("document evidence wait notification failed")
+            return begun.result(timeout=max(0.0, deadline - time.monotonic()))
         except FutureTimeout:
             log.warning("document evidence for %s outlasted %ss", self._project, EVIDENCE_WAIT_S)
             return EvidenceRead(partial=True)

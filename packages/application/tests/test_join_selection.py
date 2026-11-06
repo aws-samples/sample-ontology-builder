@@ -75,6 +75,7 @@ def test_runner_executes_saved_role_without_reinterpreting_or_learning_it(monkey
     seen = []
 
     def execute(_project, _text, snapshot, *_args, **options):
+        assert options["relationship_replay"] is True
         spec = options["engine"].spec
         seen.append(spec)
         return ask(snapshot, spec, on_duck(snapshot, rows))
@@ -88,6 +89,143 @@ def test_runner_executes_saved_role_without_reinterpreting_or_learning_it(monkey
     assert seen[0].dimensions[0].via == ["origin"]
     assert result["knowledge_added"] is None and result["applied_answer"] is None
     assert chosen_of([before, current], current) == []
+
+
+def test_plan_revision_changes_and_retry_clears_it_in_the_same_progress_write():
+    from application.questions.question_store import planned_of, with_progress
+    from core.query.notes import note
+
+    known, _rows, before, current = questions()
+    spec = selected_spec(current, [before, current], known)
+    plan = planned_of(
+        spec,
+        [note("join.selected", reference="주", relationship="출발 공항")],
+        attempt=1,
+    )
+    running = with_progress(current, stage="queryspec", step="query", tried=[], planned=plan)
+    assert running.planned.revision == running.progress[-1].sequence == 1
+    assert running.planned.groups == ["주"]
+    assert running.planned.relationships == ["주: 출발 공항"]
+    assert (
+        with_progress(running, stage="queryspec", step="query", tried=[], planned=plan) == running
+    )
+    retry = with_progress(running, stage="queryspec", step="retry", tried=[])
+    assert retry.planned is None and retry.progress[-1].sequence == 2
+    next_plan = plan.model_copy(update={"attempt": 2})
+    again = with_progress(retry, stage="queryspec", step="query", tried=[], planned=next_plan)
+    assert again.planned.revision == 3 and again.planned.attempt == 2
+    later = with_progress(again, stage="ontop", step="", tried=["queryspec"])
+    assert later.planned is None
+
+
+def test_running_plan_is_scoped_and_cleared_before_retry_or_another_path(monkeypatch):
+    from application.questions.answer_scope import within_scope
+    from application.questions.question_store import AnsweredScope
+    from core.query.firewall import DataScope
+    from core.query.spec_running import plans
+
+    known, rows, before, current = questions()
+    scope = DataScope(tables=frozenset(table.id for table in known.tables))
+    before = before.model_copy(update={"answered_within": AnsweredScope.of(scope)})
+    store = InMemoryQuestionRepository()
+    store.put(before)
+    store.put(current)
+    runner = QuestionRunner(
+        store,
+        InMemoryKnowledgeRepository(),
+        InMemoryArtifactStore(),
+        InMemorySourceRepository(),
+        "unused",
+        model_client=lambda: None,
+        query_factory=lambda *_: None,
+    )
+    monkeypatch.setattr(runner, "snapshot", lambda *_: known)
+    monkeypatch.setattr(runner, "relations", lambda *_: lambda name: name)
+
+    def execute(_project, _text, snapshot, *_args, **options):
+        spec = options["engine"].spec
+        options["on_path"]("queryspec")
+        options["on_step"]("interpret")
+        plans(spec, [])
+        options["on_step"]("query")
+        stored = store.get("p", current.id)
+        assert stored.planned.attempt == 1
+        assert within_scope(stored, scope, lambda name: name).planned == stored.planned
+        narrower = DataScope(tables=frozenset({"d.flights"}))
+        assert within_scope(stored, narrower, lambda name: name).planned is None
+        options["on_step"]("retry")
+        assert store.get("p", current.id).planned is None
+        plans(spec, [])
+        options["on_step"]("query")
+        assert store.get("p", current.id).planned.attempt == 2
+        options["on_path"]("ontop")
+        assert store.get("p", current.id).planned is None
+        return ask(snapshot, spec, on_duck(snapshot, rows))
+
+    monkeypatch.setattr(runner, "ask", execute)
+    result = runner._answered(current, scope, None, Stop("p", current.id, lambda: False), Billed())
+    assert result["status"] == "answered"
+
+
+def test_verified_role_replay_skips_linking_but_compiles_and_runs_the_same_query(monkeypatch):
+    from importlib import import_module
+
+    import application.questions.question_runner as module
+    from core.query.engines import ReplayEngine
+    from core.query.linking import Linked
+    from core.query.review import Review
+
+    known, rows, before, current = questions()
+    spec = selected_spec(current, [before, current], known)
+    assert spec is not None
+    runner = QuestionRunner(
+        InMemoryQuestionRepository(),
+        InMemoryKnowledgeRepository(),
+        InMemoryArtifactStore(),
+        InMemorySourceRepository(),
+        "unused",
+        model_client=lambda: None,
+        query_factory=lambda *_: None,
+    )
+    reviewed = []
+
+    def review(_question, _read, sql, *_args, **_kwargs):
+        reviewed.append(sql)
+        return Review(answers=True), {}
+
+    monkeypatch.setattr(import_module("core.query.answer"), "review", review)
+    monkeypatch.setattr(runner, "_kept_newest", lambda *_: {})
+    monkeypatch.setattr(runner, "_measure_on_demand", lambda *_: None)
+    monkeypatch.setattr(runner, "sql_runner", lambda *_: on_duck(known, rows))
+    searches = []
+    monkeypatch.setattr(module.linking, "needed", lambda *_: True)
+
+    def linked(*_args, **_options):
+        searches.append(True)
+        return Linked(frozenset(t.id for t in known.tables), [], 8)
+
+    monkeypatch.setattr(module.linking, "link", linked)
+    standard = runner.ask("p", current.question, known, engine=ReplayEngine(spec))
+    assert searches == [True]
+    searches.clear()
+    optimized = runner.ask(
+        "p",
+        current.question,
+        known,
+        engine=ReplayEngine(spec),
+        relationship_replay=True,
+    )
+    assert searches == []
+    assert optimized.status == standard.status == "answered"
+    assert optimized.sql == standard.sql
+    assert optimized.rows == standard.rows
+    assert optimized.notes == standard.notes
+    assert reviewed == [standard.sql, optimized.sql]
+    assert {row[0]: int(row[1]) for row in optimized.rows} == {"CA": 2, "NY": 1}
+
+    # The opt-in alone cannot turn a different engine or a role-free spec into a replay.
+    with pytest.raises(ValueError, match="selected spec"):
+        runner.ask("p", current.question, known, relationship_replay=True)
 
 
 def test_old_role_does_not_apply_to_a_later_unrelated_question():

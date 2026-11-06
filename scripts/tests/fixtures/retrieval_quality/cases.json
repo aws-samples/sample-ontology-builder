@@ -1,0 +1,122 @@
+[
+  {
+    "question": "출발 주별 전체 운항 중 지연 비율",
+    "requirements": [
+      {
+        "kind": "table",
+        "id": "demo.flights"
+      },
+      {
+        "kind": "column",
+        "table": "demo.airports",
+        "column": "state"
+      },
+      {
+        "kind": "metric",
+        "id": "demo.flights.total"
+      },
+      {
+        "kind": "metric",
+        "id": "demo.flights.delay_rate"
+      },
+      {
+        "kind": "join",
+        "id": "j_49d08f31d9b54f6eb05ab5cc18e57f01"
+      },
+      {
+        "kind": "column",
+        "table": "demo.flights",
+        "column": "delay_minutes"
+      }
+    ],
+    "model_tables": [
+      "demo.flights",
+      "demo.airports"
+    ],
+    "model_tables_origin": "synthetic_fixture"
+  },
+  {
+    "question": "出発地の州別の運航件数",
+    "requirements": [
+      {
+        "kind": "table",
+        "id": "demo.flights"
+      },
+      {
+        "kind": "column",
+        "table": "demo.airports",
+        "column": "state"
+      },
+      {
+        "kind": "metric",
+        "id": "demo.flights.total"
+      },
+      {
+        "kind": "join",
+        "id": "j_49d08f31d9b54f6eb05ab5cc18e57f01"
+      }
+    ],
+    "model_tables": [
+      "demo.flights",
+      "demo.airports"
+    ],
+    "model_tables_origin": "synthetic_fixture"
+  },
+  {
+    "question": "Flight count by destination state",
+    "requirements": [
+      {
+        "kind": "table",
+        "id": "demo.flights"
+      },
+      {
+        "kind": "column",
+        "table": "demo.airports",
+        "column": "state"
+      },
+      {
+        "kind": "metric",
+        "id": "demo.flights.total"
+      },
+      {
+        "kind": "join",
+        "id": "j_7c434611d248427299f9288441857a02"
+      }
+    ],
+    "model_tables": [
+      "demo.flights",
+      "demo.airports"
+    ],
+    "model_tables_origin": "synthetic_fixture"
+  },
+  {
+    "question": "출발 주가 캘리포니아인 운항 건수",
+    "requirements": [
+      {
+        "kind": "table",
+        "id": "demo.flights"
+      },
+      {
+        "kind": "column",
+        "table": "demo.airports",
+        "column": "state"
+      },
+      {
+        "kind": "metric",
+        "id": "demo.flights.total"
+      },
+      {
+        "kind": "code",
+        "table": "demo.airports",
+        "column": "state",
+        "domain": "state_codes",
+        "value": "CA"
+      }
+    ],
+    "model_tables": [
+      "demo.flights",
+      "demo.airports"
+    ],
+    "model_tables_origin": "synthetic_fixture"
+  }
+]
