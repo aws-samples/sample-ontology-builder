@@ -445,8 +445,15 @@ def _compiled(
         record_shape = error.code == "plan.unplanned" and params.get("field") == "records_from"
         if record_shape:
             from core.query.record_source import UNVERIFIED, public_message
+        told = f"[{error.code}] {error.text}"
+        if error.code == "metric.unknown":
+            from core.query.unknown_metric import near
+
+            # Only the model's retry reads it, never the person (refusal and said stay).
+            if hint := near(snapshot, str(params.get("metric", ""))):
+                told = f"{told}\n{hint}"
         return _Compile(
-            told=f"[{error.code}] {error.text}",
+            told=told,
             said=public_message() if record_shape else error.text,
             refusal=_refusal(UNVERIFIED, {}) if record_shape else _refusal(error.code, params),
             ended=record_shape,
