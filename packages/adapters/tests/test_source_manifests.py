@@ -6,7 +6,7 @@ import pytest
 from moto import mock_aws
 
 from adapters.persistence.source_store import DynamoSourceRepository
-from application.artifacts import InMemoryArtifactStore
+from application.artifacts import ArtifactNotFound, InMemoryArtifactStore
 from application.projects.source_serialization import pack, unpack
 from application.projects.source_store import CsvTable, FileConfig, Source, SourceChanged
 from core.sources.csv_files import CsvColumn, CsvTableSpec
@@ -154,7 +154,7 @@ def test_broken_specification_is_isolated_and_erasure_inventory_never_reads_s3(s
     assert len(listed["healthy"].config.tables) == 1
     with pytest.raises(ValueError, match="cannot overwrite"):
         reader.put(listed["source-one"])
-    with pytest.raises(KeyError):
+    with pytest.raises(ArtifactNotFound):
         reader.get("project-one", "source-one")
     monkeypatch.setattr(
         stores, "get_json", lambda _key: pytest.fail("erasure inventory must not read S3")

@@ -3,7 +3,7 @@ from threading import Barrier, Event
 
 import pytest
 
-from application.artifacts import InMemoryArtifactStore
+from application.artifacts import ArtifactNotFound, InMemoryArtifactStore
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from knoria_api.decision_reads import DecisionArtifacts, DecisionRecords
 
@@ -76,7 +76,7 @@ def test_only_immutable_content_is_cached_and_cache_is_bounded():
     reader.get_json(key("b"))
     reader.get_json(key("a"))
     assert source.reads.count(key("a")) == 2
-    with pytest.raises(KeyError):
+    with pytest.raises(ArtifactNotFound):
         reader.get_json(key("c"))
     source.put_json(key("c"), "cc")
     assert reader.get_json(key("c")) == "cc"
