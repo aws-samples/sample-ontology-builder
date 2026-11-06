@@ -6,8 +6,11 @@ from pathlib import Path
 
 import duckdb
 import pytest
+import sqlglot
+from sqlglot import exp
 
 from core.query.ontop_head import Unread, parse, projected
+from core.query.row_cap import at_most
 
 sys.path.insert(0, str(Path(__file__).parent))
 from trino_duckdb import to_duckdb
@@ -16,6 +19,121 @@ from trino_duckdb import to_duckdb
 def _rows(head: str, native: str) -> list[tuple]:
     query = projected(head, native)
     return duckdb.connect().sql(to_duckdb(query.sql(dialect="trino"))).fetchall()
+
+
+ORDERED = (
+    "ans1(k, n)\nCONSTRUCT [k, n] [k/RDF(k0,xsd:string), n/RDF(n0,xsd:integer)]\nNATIVE [k0, n0]"
+)
+
+
+def test_native_order_reaches_the_wrapper_before_the_1001_row_cap():
+    # The best rows are beyond the first 1,001 incoming rows. Sorting only the
+    # returned page, or depending on an uncapped inner ORDER BY, cannot select them.
+    values = ", ".join(f"('k{i:04}', {i})" for i in range(1505))
+    native = (
+        f"SELECT t.k AS k0, t.n AS n0 FROM (VALUES {values}) AS t(k, n) "
+        "ORDER BY n0 DESC NULLS LAST, k0 ASC NULLS LAST"
+    )
+    query = projected(ORDERED, native)
+    capped = sqlglot.parse_one(at_most(query.sql("trino"), 1001), dialect="trino")
+    assert capped.args["order"] == query.args["order"]
+    assert capped.args["order"].expressions[0].this == exp.column("n0", table="ontop", quoted=True)
+    assert int(capped.args["limit"].expression.this) == 1001
+    got = duckdb.connect().sql(to_duckdb(capped.sql("trino"))).fetchall()
+    assert got == [(f"k{i:04}", i) for i in range(1504, 503, -1)]
+
+
+@pytest.mark.parametrize("rank", ["n0", "SUM(t.v)", "2", "COALESCE(n0, 0)"])
+def test_order_by_an_aggregate_alias_expression_or_position_is_preserved(rank):
+    native = (
+        "SELECT t.k AS k0, SUM(t.v) AS n0 "
+        "FROM (VALUES ('c', 1), ('b', 2), ('a', 3), ('b', 1), (NULL, 3), ('z', NULL)) AS t(k, v) "
+        f"GROUP BY t.k ORDER BY {rank} DESC NULLS LAST, k0 ASC NULLS LAST"
+    )
+    assert _rows(ORDERED, native) == [("a", 3), ("b", 3), (None, 3), ("c", 1), ("z", None)]
+    query = projected(ORDERED, native)
+    assert [key.args["nulls_first"] for key in query.args["order"].expressions] == [False, False]
+
+
+def test_native_limit_offset_and_null_order_stay_inside_the_unchanged_native_query():
+    # The head changes output order: native ordinal 2 must not become output ordinal 2.
+    head = ORDERED.replace("ans1(k, n)", "ans1(n, k)")
+    native = (
+        "SELECT t.k AS k0, t.n AS n0 FROM "
+        "(VALUES ('b', NULL), ('a', NULL), ('z', 3), ('x', 2), ('y', 2), ('c', 1)) AS t(k, n) "
+        "ORDER BY 2 DESC NULLS FIRST, 1 ASC NULLS LAST LIMIT 3 OFFSET 1"
+    )
+    query = projected(head, native)
+    inner = query.args["from_"].this.this
+    assert inner == sqlglot.parse_one(native, dialect="trino")
+    assert query.args.get("limit") is None and query.args.get("offset") is None
+    keys = query.args["order"].expressions
+    assert [key.this.name for key in keys] == ["n0", "k0"]
+    assert [key.args["desc"] for key in keys] == [True, False]
+    assert [key.args["nulls_first"] for key in keys] == [True, False]
+    assert _rows(head, native) == [(None, "b"), (3, "z"), (2, "x")]
+
+
+def test_an_exposed_native_sort_column_need_not_be_in_the_sparql_projection():
+    head = "ans1(k)\nCONSTRUCT [k] [k/RDF(k0,xsd:string)]\nNATIVE [k0, hidden0]"
+    native = (
+        "SELECT DISTINCT t.k AS k0, t.n AS hidden0 "
+        "FROM (VALUES ('a', 1), ('b', 3), ('b', 3), ('c', 2)) AS t(k, n) "
+        "ORDER BY hidden0 DESC"
+    )
+    query = projected(head, native)
+    assert len(query.expressions) == 1
+    assert query.args["from_"].this.this == sqlglot.parse_one(native, dialect="trino")
+    assert query.args["order"].expressions[0].this.name == "hidden0"
+    assert _rows(head, native) == [("b",), ("c",), ("a",)]
+
+
+def test_lifting_order_does_not_change_a_nested_selection():
+    head = "ans1(n)\nCONSTRUCT [n] [n/RDF(n0,xsd:integer)]\nNATIVE [n0]"
+    native = (
+        "SELECT picked.n AS n0 FROM "
+        "(SELECT t.n FROM (VALUES (0), (1), (2), (3), (4), (5), (6)) AS t(n) "
+        "ORDER BY t.n ASC LIMIT 4 OFFSET 2) AS picked ORDER BY n0 DESC LIMIT 2"
+    )
+    query = projected(head, native)
+    assert query.args["from_"].this.this == sqlglot.parse_one(native, dialect="trino")
+    assert _rows(head, native) == [(5,), (4,)]
+
+
+def test_a_set_query_keeps_its_output_order_without_reading_one_branchs_source():
+    head = "ans1(n)\nCONSTRUCT [n] [n/RDF(n0,xsd:integer)]\nNATIVE [n0]"
+    native = "SELECT 1 AS n0 UNION ALL SELECT 3 AS n0 UNION ALL SELECT 2 AS n0 ORDER BY 1 DESC"
+    assert _rows(head, native) == [(3,), (2,), (1,)]
+
+
+def test_a_projected_date_truncation_can_be_repeated_in_the_explicit_order():
+    head = "ans1(month)\nCONSTRUCT [month] [month/RDF(d0,xsd:date)]\nNATIVE [d0]"
+    native = (
+        "SELECT DATE_TRUNC('month', t.day) AS d0 "
+        "FROM (VALUES (DATE '2026-01-23'), (DATE '2026-03-09')) AS t(day) "
+        "ORDER BY DATE_TRUNC('month', t.day) DESC"
+    )
+    query = projected(head, native)
+    assert query.args["order"].expressions[0].this == exp.column("d0", table="ontop", quoted=True)
+    assert [str(row[0])[:10] for row in _rows(head, native)] == ["2026-03-01", "2026-01-01"]
+
+
+def test_a_volatile_expression_is_not_recomputed_or_matched_but_its_alias_can_be_ordered():
+    head = "ans1(value)\nCONSTRUCT [value] [value/RDF(v0,xsd:double)]\nNATIVE [v0]"
+    with pytest.raises(Unread, match="ORDER BY"):
+        projected(head, "SELECT RAND() AS v0 FROM t ORDER BY RAND()")
+    query = projected(head, "SELECT RAND() AS v0 FROM t ORDER BY v0")
+    assert query.args["order"].expressions[0].this == exp.column("v0", table="ontop", quoted=True)
+
+
+@pytest.mark.parametrize(
+    "order",
+    ["t.hidden", "SUM(t.hidden)", "2", "0", "(SELECT MAX(n) FROM other)", "RAND()"],
+)
+def test_an_order_without_an_exposed_native_value_is_refused_instead_of_lost(order):
+    head = "ans1(k)\nCONSTRUCT [k] [k/RDF(k0,xsd:string)]\nNATIVE [k0]"
+    with pytest.raises(Unread, match="ORDER BY"):
+        projected(head, f"SELECT t.k AS k0 FROM t ORDER BY {order}")
 
 
 # item_type_share as Ontop wrote it (2026-10-06): three variables over six native columns,

@@ -19,6 +19,7 @@ from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.grounding import check as grounding_check
 from core.query.notes import note, plain, texts
 from core.query.ontop_head import PROJECTION_UNREAD, Unread, projected
+from core.query.ontop_order import default_order, ordinary_keys
 from core.query.path import PathAnswer, StatedPeriod, types_for
 from core.query.read import answer_read
 from core.query.shown_values import shown as shown_values
@@ -222,8 +223,19 @@ def sparql_path(
         head = translated.get("head")
         if head:
             try:
-                expanded = replace(expanded, sql=projected(head, expanded.sql).sql("trino"))
-                checked = projected(head, checked).sql("trino") if checked else None
+                projection = projected(head, expanded.sql)
+                order = (
+                    ordinary_keys(written.sparql, head, snapshot)
+                    if projection.args.get("order") is None
+                    else ()
+                )
+                expanded = replace(
+                    expanded,
+                    sql=default_order(projection, order).sql("trino"),
+                )
+                checked = (
+                    default_order(projected(head, checked), order).sql("trino") if checked else None
+                )
             except Unread as error:
                 # A variable not read from one native column: not shown by position.
                 return PathAnswer(
