@@ -37,10 +37,11 @@ an unreadable head projection, not an excuse to guess an order. In particular,
 an unexposed subquery or a volatile expression is not recomputed. An exposed
 alias of such an expression can be ordered without recomputing it.
 
-The ordinary default does not guess rules for nested SPARQL selections, set
-operations, computed or temporal group keys, unknown RDF datatypes, or scalar
-aggregates with no groups. Existing explicit ordering remains available for these
-queries. Older translators with no head keep their existing native SQL path.
+The ordinary default does not guess rules for aggregates with HAVING, nested
+SPARQL selections, set operations, computed or temporal group keys, unknown RDF
+datatypes, or scalar aggregates with no groups. Existing explicit ordering remains
+available for these queries. Older translators with no head keep their existing
+native SQL path.
 
 ## Local evaluation contract
 
