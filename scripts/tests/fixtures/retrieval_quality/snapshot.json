@@ -1,0 +1,554 @@
+{
+  "schema_version": 1,
+  "project_id": "synthetic-review",
+  "base_language": "ko",
+  "version": 1,
+  "created_at": "2026-11-05T00:00:00Z",
+  "analysis_runs": [],
+  "tables": [
+    {
+      "id": "demo.flights",
+      "source_id": "synthetic",
+      "database": "demo",
+      "name": "flights",
+      "label": "항공편",
+      "description": "",
+      "role": "event",
+      "grain": "",
+      "grain_columns": [],
+      "temporal_partition_keys": [],
+      "latest_partition": {},
+      "earliest_partition": {},
+      "rows": null,
+      "partition_bytes": null,
+      "storage_format": null,
+      "column_bytes": {},
+      "scan_floor": null,
+      "scan_floor_proposal": null,
+      "scan_floor_samples": [],
+      "file_layout": null,
+      "newest_date": null,
+      "earliest_date": null,
+      "columns": [
+        {
+          "name": "flight_id",
+          "type": "string",
+          "label": "항공편 ID",
+          "description": "",
+          "source_description": "",
+          "role": "identifier",
+          "synonyms": [],
+          "unit": null,
+          "no_value_marker": null,
+          "proposed_no_value_marker": null,
+          "proposed_no_value_share": null,
+          "proposed_no_value_marker_by": null,
+          "declined_no_value_markers": [],
+          "value_review_required": false,
+          "no_value_groups": {},
+          "partition_key": false,
+          "code_domain": null,
+          "excludes_rows_when": null,
+          "excluded_rows": null,
+          "proposed_exclusion": null,
+          "proposed_exclusion_by": null,
+          "declined_exclusions": [],
+          "exclusion_scope": null,
+          "proposed_exclusion_scope": null,
+          "proposed_exclusion_scope_reason": null,
+          "proposed_exclusion_scope_by": null,
+          "values": [],
+          "value_dynamics": {},
+          "lifecycle": null,
+          "i18n": {}
+        },
+        {
+          "name": "origin_id",
+          "type": "string",
+          "label": "출발 공항",
+          "description": "",
+          "source_description": "",
+          "role": "identifier",
+          "synonyms": [],
+          "unit": null,
+          "no_value_marker": null,
+          "proposed_no_value_marker": null,
+          "proposed_no_value_share": null,
+          "proposed_no_value_marker_by": null,
+          "declined_no_value_markers": [],
+          "value_review_required": false,
+          "no_value_groups": {},
+          "partition_key": false,
+          "code_domain": null,
+          "excludes_rows_when": null,
+          "excluded_rows": null,
+          "proposed_exclusion": null,
+          "proposed_exclusion_by": null,
+          "declined_exclusions": [],
+          "exclusion_scope": null,
+          "proposed_exclusion_scope": null,
+          "proposed_exclusion_scope_reason": null,
+          "proposed_exclusion_scope_by": null,
+          "values": [],
+          "value_dynamics": {},
+          "lifecycle": null,
+          "i18n": {
+            "en": {
+              "label": "Origin airport",
+              "description": "",
+              "synonyms": [],
+              "origin": "edited",
+              "basis": "5d42980767617da6",
+              "needs_review": false
+            },
+            "ja": {
+              "label": "出発空港",
+              "description": "",
+              "synonyms": [],
+              "origin": "edited",
+              "basis": "5d42980767617da6",
+              "needs_review": false
+            }
+          }
+        },
+        {
+          "name": "destination_id",
+          "type": "string",
+          "label": "도착 공항",
+          "description": "",
+          "source_description": "",
+          "role": "identifier",
+          "synonyms": [],
+          "unit": null,
+          "no_value_marker": null,
+          "proposed_no_value_marker": null,
+          "proposed_no_value_share": null,
+          "proposed_no_value_marker_by": null,
+          "declined_no_value_markers": [],
+          "value_review_required": false,
+          "no_value_groups": {},
+          "partition_key": false,
+          "code_domain": null,
+          "excludes_rows_when": null,
+          "excluded_rows": null,
+          "proposed_exclusion": null,
+          "proposed_exclusion_by": null,
+          "declined_exclusions": [],
+          "exclusion_scope": null,
+          "proposed_exclusion_scope": null,
+          "proposed_exclusion_scope_reason": null,
+          "proposed_exclusion_scope_by": null,
+          "values": [],
+          "value_dynamics": {},
+          "lifecycle": null,
+          "i18n": {
+            "en": {
+              "label": "Destination airport",
+              "description": "",
+              "synonyms": [],
+              "origin": "edited",
+              "basis": "5ccf2e4e78c70ac9",
+              "needs_review": false
+            },
+            "ja": {
+              "label": "到着空港",
+              "description": "",
+              "synonyms": [],
+              "origin": "edited",
+              "basis": "5ccf2e4e78c70ac9",
+              "needs_review": false
+            }
+          }
+        },
+        {
+          "name": "delay_minutes",
+          "type": "bigint",
+          "label": "지연 시간(분) / Delay minutes / 遅延時間",
+          "description": "",
+          "source_description": "",
+          "role": "measure",
+          "synonyms": [],
+          "unit": null,
+          "no_value_marker": null,
+          "proposed_no_value_marker": null,
+          "proposed_no_value_share": null,
+          "proposed_no_value_marker_by": null,
+          "declined_no_value_markers": [],
+          "value_review_required": false,
+          "no_value_groups": {},
+          "partition_key": false,
+          "code_domain": null,
+          "excludes_rows_when": null,
+          "excluded_rows": null,
+          "proposed_exclusion": null,
+          "proposed_exclusion_by": null,
+          "declined_exclusions": [],
+          "exclusion_scope": null,
+          "proposed_exclusion_scope": null,
+          "proposed_exclusion_scope_reason": null,
+          "proposed_exclusion_scope_by": null,
+          "values": [],
+          "value_dynamics": {},
+          "lifecycle": null,
+          "i18n": {}
+        }
+      ],
+      "key_columns": [
+        "flight_id"
+      ],
+      "key_verified": true,
+      "unique_sets": [],
+      "names": {},
+      "partition_lag": {},
+      "scope_values": [],
+      "row_identities": [],
+      "unverified": {},
+      "i18n": {
+        "en": {
+          "label": "Flights",
+          "description": "",
+          "synonyms": [],
+          "origin": "edited",
+          "basis": "704fec5e9f27387e",
+          "needs_review": false
+        },
+        "ja": {
+          "label": "運航",
+          "description": "",
+          "synonyms": [],
+          "origin": "edited",
+          "basis": "704fec5e9f27387e",
+          "needs_review": false
+        }
+      }
+    },
+    {
+      "id": "demo.airports",
+      "source_id": "synthetic",
+      "database": "demo",
+      "name": "airports",
+      "label": "공항",
+      "description": "",
+      "role": "dimension",
+      "grain": "",
+      "grain_columns": [],
+      "temporal_partition_keys": [],
+      "latest_partition": {},
+      "earliest_partition": {},
+      "rows": null,
+      "partition_bytes": null,
+      "storage_format": null,
+      "column_bytes": {},
+      "scan_floor": null,
+      "scan_floor_proposal": null,
+      "scan_floor_samples": [],
+      "file_layout": null,
+      "newest_date": null,
+      "earliest_date": null,
+      "columns": [
+        {
+          "name": "airport_id",
+          "type": "string",
+          "label": "공항 ID",
+          "description": "",
+          "source_description": "",
+          "role": "identifier",
+          "synonyms": [],
+          "unit": null,
+          "no_value_marker": null,
+          "proposed_no_value_marker": null,
+          "proposed_no_value_share": null,
+          "proposed_no_value_marker_by": null,
+          "declined_no_value_markers": [],
+          "value_review_required": false,
+          "no_value_groups": {},
+          "partition_key": false,
+          "code_domain": null,
+          "excludes_rows_when": null,
+          "excluded_rows": null,
+          "proposed_exclusion": null,
+          "proposed_exclusion_by": null,
+          "declined_exclusions": [],
+          "exclusion_scope": null,
+          "proposed_exclusion_scope": null,
+          "proposed_exclusion_scope_reason": null,
+          "proposed_exclusion_scope_by": null,
+          "values": [],
+          "value_dynamics": {},
+          "lifecycle": null,
+          "i18n": {}
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "label": "주",
+          "description": "",
+          "source_description": "",
+          "role": "dimension",
+          "synonyms": [],
+          "unit": null,
+          "no_value_marker": null,
+          "proposed_no_value_marker": null,
+          "proposed_no_value_share": null,
+          "proposed_no_value_marker_by": null,
+          "declined_no_value_markers": [],
+          "value_review_required": false,
+          "no_value_groups": {},
+          "partition_key": false,
+          "code_domain": "state_codes",
+          "excludes_rows_when": null,
+          "excluded_rows": null,
+          "proposed_exclusion": null,
+          "proposed_exclusion_by": null,
+          "declined_exclusions": [],
+          "exclusion_scope": null,
+          "proposed_exclusion_scope": null,
+          "proposed_exclusion_scope_reason": null,
+          "proposed_exclusion_scope_by": null,
+          "values": [],
+          "value_dynamics": {},
+          "lifecycle": null,
+          "i18n": {
+            "en": {
+              "label": "State",
+              "description": "",
+              "synonyms": [],
+              "origin": "edited",
+              "basis": "f6ffdcf20e7eb871",
+              "needs_review": false
+            },
+            "ja": {
+              "label": "州",
+              "description": "",
+              "synonyms": [],
+              "origin": "edited",
+              "basis": "f6ffdcf20e7eb871",
+              "needs_review": false
+            }
+          }
+        }
+      ],
+      "key_columns": [
+        "airport_id"
+      ],
+      "key_verified": true,
+      "unique_sets": [],
+      "names": {},
+      "partition_lag": {},
+      "scope_values": [],
+      "row_identities": [],
+      "unverified": {},
+      "i18n": {
+        "en": {
+          "label": "Airports",
+          "description": "",
+          "synonyms": [],
+          "origin": "edited",
+          "basis": "dd76b153fc49e678",
+          "needs_review": false
+        },
+        "ja": {
+          "label": "空港",
+          "description": "",
+          "synonyms": [],
+          "origin": "edited",
+          "basis": "dd76b153fc49e678",
+          "needs_review": false
+        }
+      }
+    }
+  ],
+  "joins": [
+    {
+      "id": "j_49d08f31d9b54f6eb05ab5cc18e57f01",
+      "child_table": "demo.flights",
+      "parent_table": "demo.airports",
+      "pairs": [
+        [
+          "origin_id",
+          "airport_id"
+        ]
+      ],
+      "parent_conditions": [],
+      "cardinality": "N:1",
+      "inner_safe": true,
+      "coverage": 0.9991,
+      "parent_unique": true,
+      "aligned_on": null,
+      "aligned_coverage": null
+    },
+    {
+      "id": "j_7c434611d248427299f9288441857a02",
+      "child_table": "demo.flights",
+      "parent_table": "demo.airports",
+      "pairs": [
+        [
+          "destination_id",
+          "airport_id"
+        ]
+      ],
+      "parent_conditions": [],
+      "cardinality": "N:1",
+      "inner_safe": true,
+      "coverage": 0.9993,
+      "parent_unique": true,
+      "aligned_on": null,
+      "aligned_coverage": null
+    }
+  ],
+  "shared_axes": [],
+  "shared_domains": [],
+  "unconfirmed_pairs": [],
+  "code_domains": [
+    {
+      "id": "state_codes",
+      "table": "demo.airports",
+      "code_column": "state",
+      "label_column": null,
+      "conditions": [],
+      "values": {
+        "CA": "캘리포니아",
+        "NY": "뉴욕"
+      }
+    }
+  ],
+  "code_sets": [],
+  "concepts": [],
+  "concept_relations": [],
+  "relation_types": [],
+  "metrics": [
+    {
+      "id": "demo.flights.total",
+      "name": "total",
+      "label": "운항 건수",
+      "description": "",
+      "synonyms": [],
+      "table": "demo.flights",
+      "aggregation": "count",
+      "target_column": null,
+      "filters": [],
+      "time_column": null,
+      "divide_by": null,
+      "time_semantics": null,
+      "unknowns": [],
+      "status": "valid",
+      "problems": [],
+      "unverified": null,
+      "proposed": null,
+      "proposed_by": null,
+      "declined": [],
+      "i18n": {
+        "en": {
+          "label": "Flight count",
+          "description": "",
+          "synonyms": [],
+          "origin": "edited",
+          "basis": "37432b52425a2e82",
+          "needs_review": false
+        },
+        "ja": {
+          "label": "運航件数",
+          "description": "",
+          "synonyms": [],
+          "origin": "edited",
+          "basis": "37432b52425a2e82",
+          "needs_review": false
+        }
+      }
+    },
+    {
+      "id": "demo.flights.delayed",
+      "name": "delayed",
+      "label": "지연 항공편 수",
+      "description": "",
+      "synonyms": [],
+      "table": "demo.flights",
+      "aggregation": "count",
+      "target_column": null,
+      "filters": [
+        {
+          "column": "delay_minutes",
+          "op": ">",
+          "value": "0"
+        }
+      ],
+      "time_column": null,
+      "divide_by": null,
+      "time_semantics": null,
+      "unknowns": [],
+      "status": "valid",
+      "problems": [],
+      "unverified": null,
+      "proposed": null,
+      "proposed_by": null,
+      "declined": [],
+      "i18n": {
+        "en": {
+          "label": "Delayed flights",
+          "description": "",
+          "synonyms": [],
+          "origin": "edited",
+          "basis": "832d7e6adba67cac",
+          "needs_review": false
+        },
+        "ja": {
+          "label": "遅延便",
+          "description": "",
+          "synonyms": [],
+          "origin": "edited",
+          "basis": "832d7e6adba67cac",
+          "needs_review": false
+        }
+      }
+    },
+    {
+      "id": "demo.flights.delay_rate",
+      "name": "delay_rate",
+      "label": "지연 비율",
+      "description": "",
+      "synonyms": [],
+      "table": "demo.flights",
+      "aggregation": "count",
+      "target_column": null,
+      "filters": [
+        {
+          "column": "delay_minutes",
+          "op": ">",
+          "value": "0"
+        }
+      ],
+      "time_column": null,
+      "divide_by": "demo.flights.total",
+      "time_semantics": null,
+      "unknowns": [],
+      "status": "valid",
+      "problems": [],
+      "unverified": null,
+      "proposed": null,
+      "proposed_by": null,
+      "declined": [],
+      "i18n": {
+        "en": {
+          "label": "Delay rate",
+          "description": "",
+          "synonyms": [],
+          "origin": "edited",
+          "basis": "1987168c8c8d1ceb",
+          "needs_review": false
+        },
+        "ja": {
+          "label": "遅延率",
+          "description": "",
+          "synonyms": [],
+          "origin": "edited",
+          "basis": "1987168c8c8d1ceb",
+          "needs_review": false
+        }
+      }
+    }
+  ],
+  "definition_pairs": [],
+  "terms": [],
+  "source_context": {},
+  "edits": []
+}

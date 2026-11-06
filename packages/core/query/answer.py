@@ -1291,7 +1291,13 @@ def _spec_path(
             ), None
         shown = _shown(result, spec, compiled, snapshot, period_said, reading, scoped)
         # What it is about to compute, told before the step that runs it (spec_running).
-        plans(spec, result.notes)
+        # Relationship notes normally join the answer after the query succeeds
+        # (_found). The current plan needs those same labels before SQL starts,
+        # without adding them to the answer early or duplicating its final notes.
+        from core.query.join_choice import selected_notes
+
+        relationships = selected_notes(snapshot, spec)
+        plans(spec, [*result.notes, *relationships])
         on_step("query")
         spec_runs(spec)
         sized = estimate(
@@ -1395,7 +1401,9 @@ def _spec_path(
         if attempt and failed:
             result.notes.append(note(f"answer.retried_{why}"))
             _log_retried(question, why, str(failed[1]))
-        found, rows = _found(result, spec, compiled, rows, said, snapshot, shown, sized, authored)
+        found, rows = _found(
+            result, spec, compiled, rows, said, snapshot, shown, sized, authored, relationships
+        )
         found._count_rows = _spec_counter(snapshot, spec, compiled, run_sql, found)
         found._count_outside = _spec_outside(snapshot, spec, question, today, reading.read, run_sql)
         # A name it filtered by that several rows hold (two playlists named "Music"): said.
@@ -1947,12 +1955,11 @@ def _found(
     shown: str,
     sized: Estimate,
     authored: Authored,
+    relationships: list[Note],
 ) -> tuple[Answer, QueryResult]:
     """The rows run as the answer: its notes (`said`: the compiled rows'), the rows past
     the spec's limit cut, rendered with their columns; and the rows as cut."""
-    from core.query.join_choice import selected_notes
-
-    result.notes += selected_notes(snapshot, spec)
+    result.notes += relationships
     if authored.linked:
         result.notes.append(note("answer.catalog_linked"))
     if authored.trimmed:

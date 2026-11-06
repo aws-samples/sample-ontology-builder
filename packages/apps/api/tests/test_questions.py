@@ -114,12 +114,14 @@ def test_a_running_question_says_which_path_and_step_it_is_on(
         assert ask(client, project_id, as_user("alice")).status_code == 202
     finally:
         questions.put = put
-    # Asked and begun (nothing yet), the QuerySpec path, then its steps (no review here).
+    # Asked and begun, knowledge preparation, then the path and its steps (no review here).
     assert seen == [
         ("", ""),
         ("", ""),
+        ("", "prepare"),
         ("queryspec", ""),
         ("queryspec", "interpret"),
+        ("queryspec", "data_clock"),
         ("queryspec", "query"),
     ]
 

@@ -4,7 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, vi } from 'vitest';
 import i18n from '../../i18n';
 import type { AgentTurn } from '../../lib/agentChat';
-import { advanceLive, type LiveTurn, type ResultReadyEvent } from '../../lib/agentProgress';
+import {
+  advanceLive,
+  type LiveTurn,
+  type ResultReadyEvent,
+  type CalculationReadyEvent,
+} from '../../lib/agentProgress';
 import type { Question } from '../../lib/questions';
 import { AgentExchange } from './AgentExchange';
 import { orderRequestResults } from './request-results';
@@ -343,15 +348,142 @@ const part = (id: string, rows: string, index: number, of = 2): ResultReadyEvent
 const ready = (...parts: ResultReadyEvent[]) =>
   parts.reduce<LiveTurn | undefined>((live, event) => advanceLive(live, event, 0), undefined);
 
-test('early results stay cached until the final reply, then appear below it in arrival order', async () => {
+const calculation = (): CalculationReadyEvent => ({
+  type: 'calculation_ready',
+  turn_id: turn.id,
+  part_id: result.id,
+  call_id: 'calculation',
+  preview_id: 'preview-one',
+  ready_at: new Date().toISOString(),
+  elapsed_ms: 1000,
+  question: {
+    ...result,
+    revision: 2,
+    status: 'running',
+    answer: null,
+    calculation_preview: {
+      id: 'preview-one',
+      revision: 2,
+      created_at: new Date().toISOString(),
+      observed_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      answer: result.answer!,
+    },
+  },
+});
+
+test('a checked calculation is visible while evidence waits, without final-answer actions', () => {
+  const event = calculation();
+  const active = {
+    ...turn,
+    status: 'running' as const,
+    calculation_previews: [
+      {
+        part_id: result.id,
+        call_id: event.call_id,
+        preview_id: event.preview_id,
+        ready_at: event.ready_at,
+      },
+    ],
+  };
+  const { container } = render(
+    <AgentExchange
+      exchange={{
+        question: { ...parent, status: 'running', answer: null },
+        turn: active,
+        results: [],
+      }}
+      live={advanceLive(undefined, event, 0)}
+      holdResults
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={actions}
+    />,
+  );
+  expect(container.querySelector('.calculation-preview')).toHaveTextContent('12');
+  expect(container).toHaveTextContent('문서 근거를 확인하고 있습니다.');
+  expect(container.querySelector('.calculation-preview .answer-open-desk')).toBeNull();
+  expect(container.querySelector('.calculation-preview .save-reference')).toBeNull();
+  expect(container.querySelector('[data-certified-result]')).toBeNull();
+});
+
+test('preview revocation, reclaim, expiry and final replacement override a replayed event', () => {
+  const event = calculation();
+  const reference = {
+    part_id: result.id,
+    call_id: event.call_id,
+    preview_id: event.preview_id,
+    ready_at: event.ready_at,
+  };
+  const active = { ...turn, status: 'running' as const, calculation_previews: [reference] };
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const live = advanceLive(undefined, event, 0);
+  const { container, rerender } = render(view(running, active, [], live));
+  expect(container.querySelector('[data-calculation-preview]')).not.toBeNull();
+  for (const current of [
+    { ...event.question, revision: 3, calculation_preview: null },
+    { ...event.question, revision: 3, withheld: 'access.narrowed' },
+    { ...event.question, revision: 3, cancel_requested: true },
+    { ...event.question, revision: 3, status: 'failed' as const },
+    { ...result, revision: 3 },
+    {
+      ...event.question,
+      revision: 3,
+      calculation_preview: { ...event.question.calculation_preview!, id: 'reclaimed-run' },
+    },
+    {
+      ...event.question,
+      revision: 3,
+      calculation_preview: {
+        ...event.question.calculation_preview!,
+        expires_at: new Date(Date.now() - 1).toISOString(),
+      },
+    },
+  ]) {
+    rerender(view(running, active, [current], live));
+    expect(container.querySelector('[data-calculation-preview]')).toBeNull();
+  }
+  rerender(view(running, { ...active, calculation_previews: [] }, [], live));
+  expect(container.querySelector('[data-calculation-preview]')).toBeNull();
+  rerender(view(running, { ...active, cancel_requested: true }, [], live));
+  expect(container.querySelector('[data-calculation-preview]')).toBeNull();
+  const completed = { ...parent, status: 'chat' as const };
+  const final = advanceLive(
+    live,
+    {
+      type: 'result_ready',
+      turn_id: turn.id,
+      part_id: result.id,
+      call_id: event.call_id,
+      index: 0,
+      of: 1,
+      ready_at: event.ready_at,
+      elapsed_ms: 2000,
+      question: { ...result, revision: 3 },
+    },
+    0,
+  );
+  rerender(view(running, active, [event.question], final));
+  expect(container.querySelector('[data-calculation-preview]')).toBeNull();
+  expect(container.querySelectorAll('[data-certified-result]')).toHaveLength(1);
+  rerender(view(completed, turn, [{ ...result, revision: 3 }], final));
+  expect(container.querySelector('[data-calculation-preview]')).toBeNull();
+  expect(container.querySelectorAll('.answer-figure strong')).toHaveLength(1);
+});
+
+test('certified results appear before the final reply and retain arrival order', async () => {
   const running = { ...parent, status: 'running' as const, answer: null };
   const active = { ...turn, status: 'running' as const, finished_at: null };
   const first = part('east', '7', 1);
   const second = part('west', '5', 0);
   const { container, rerender } = render(view(running, active, [], ready(first)));
-  expect(container.querySelector('.agent-results')).toBeNull();
+  expect(screen.getByText('Shops east')).toBeVisible();
+  expect(container.querySelectorAll('[data-certified-result]')).toHaveLength(1);
   rerender(view(running, active, [], ready(first, second)));
-  expect(container.querySelector('.agent-results')).toBeNull();
+  expect(screen.getByText('Shops west')).toBeVisible();
+  expect(container.querySelectorAll('[data-certified-result]')).toHaveLength(2);
   const stored = [second.question, first.question, result];
   rerender(view(parent, turn, stored, ready(first, second)));
   await waitFor(() =>
@@ -863,7 +995,7 @@ test('an unconfirmed result keeps its warning visible while reason, reviewer and
   expect(openDesk).toHaveBeenCalledExactlyOnceWith(doubtful.id);
 });
 
-test('a pending request keeps completed and cached results hidden until the whole request settles', () => {
+test('a pending request reveals certified results while keeping uncertified siblings held', () => {
   const first = part('east', '7', 0);
   const second = part('west', '5', 1);
   const draw = (holdResults: boolean) => (
@@ -883,8 +1015,8 @@ test('a pending request keeps completed and cached results hidden until the whol
     />
   );
   const { container, rerender } = render(draw(true));
-  expect(screen.queryByText('Shops east')).toBeNull();
-  expect(screen.queryByText('Shops west')).toBeNull();
+  expect(screen.getByText('Shops east')).toBeVisible();
+  expect(screen.getByText('Shops west')).toBeVisible();
   expect(screen.queryByText('There are twelve demo shops.')).toBeNull();
   expect(
     container.querySelector(`[data-result-id="${pendingSibling.id}"] .question-progress`),
@@ -893,6 +1025,45 @@ test('a pending request keeps completed and cached results hidden until the whol
   rerender(draw(false));
   expect(screen.getByText('Shops east')).toBeVisible();
   expect(screen.getByText('Shops west')).toBeVisible();
+});
+
+test('latest child state withdraws cached certification during a running request', () => {
+  const first = part('east', '7', 0);
+  const active = { ...turn, status: 'running' as const, finished_at: null };
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const draw = (child: Question) => view(running, active, [child], ready(first));
+  const { container, rerender } = render(draw(first.question));
+  expect(screen.getByText('Shops east')).toBeVisible();
+  for (const child of [
+    { ...first.question, withheld: 'source.access' },
+    { ...first.question, cancel_requested: true },
+    { ...first.question, status: 'running' as const, answer: null },
+    { ...first.question, status: 'needs_clarification' as const, answer: null },
+    ...['across.figures_unmet', 'service.assumed'].map((code) => ({
+      ...first.question,
+      answer: { ...first.question.answer!, notes: [{ code, params: {}, text: '' }] },
+    })),
+    {
+      ...first.question,
+      answer: {
+        ...first.question.answer!,
+        refusal: { code: 'review.unresolved_empty' },
+      },
+    },
+  ]) {
+    rerender(draw(child));
+    expect(container.querySelector('[data-certified-result]')).toBeNull();
+    expect(screen.queryByText('Shops east')).toBeNull();
+  }
+});
+
+test('an uncertified completed child and a ready event for another turn stay hidden', () => {
+  const active = { ...turn, status: 'running' as const, finished_at: null };
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const other = { ...part('east', '7', 0), turn_id: 'other-turn' };
+  const { container } = render(view(running, active, [result], ready(other)));
+  expect(container.querySelector('.agent-results')).toBeNull();
+  expect(screen.queryByText('Demo shops')).toBeNull();
 });
 
 test('holding a direct answer keeps the original question without exposing its result', () => {

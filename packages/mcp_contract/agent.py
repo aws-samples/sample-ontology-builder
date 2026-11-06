@@ -17,7 +17,13 @@ from application.questions.agent_choices import asked_back
 from application.questions.agent_evidence import kept_from
 from application.questions.agent_models import AgentTurn, BeginAnswerInput, ClarifyInput, ToolCall
 from application.questions.agent_service import renew_due
-from application.questions.agent_steps import narrate_agent, narrate_plan, note_ready, split_done
+from application.questions.agent_steps import (
+    narrate_agent,
+    narrate_plan,
+    note_ready,
+    observe_calculation,
+    split_done,
+)
 from application.questions.answer_grounding import GroundedAnswer, references, rendered, resolve
 from application.questions.outside_parts import settled
 from mcp_contract.client import McpCallError, ProjectClient
@@ -641,6 +647,9 @@ class ModelTools:
                 await self.check(turn)
                 result = await self.client.call("get_question", question_id=call.question_id)
                 if result.get("withheld"):
+                    preview_changed = observe_calculation(turn, call.id, result)
+                    if narrate_plan(turn, result) or preview_changed:
+                        await self.checkpoint(turn)
                     return result
                 # No child result or progress is published from a partly failed poll.
                 parts = (
@@ -656,6 +665,7 @@ class ModelTools:
                 )
                 # What it is about to compute, said once as its SQL starts.
                 advanced = narrate_plan(turn, result) or advanced
+                advanced = observe_calculation(turn, call.id, result) or advanced
                 # Keeping a worker lease is independent of how often UI progress changes.
                 if advanced or renew_due(turn, datetime.now(UTC)):
                     await self.checkpoint(turn)
@@ -667,10 +677,12 @@ class ModelTools:
                     # A part settled is shown as it settles, its siblings still running.
                     counted = split_done(turn, call.id, parts)
                     planned = [narrate_plan(turn, part) for part in parts]
+                    previews = [observe_calculation(turn, call.id, part) for part in parts]
                     if (
                         note_ready(turn, call.id, {"status": "split", "part_results": parts})
                         or counted
                         or any(planned)
+                        or any(previews)
                         or len(turn.question_ids) != known_parts
                     ):
                         await self.checkpoint(turn)

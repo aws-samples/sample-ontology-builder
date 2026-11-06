@@ -2,9 +2,10 @@
 of application.questions.evidence.
 
 The graphs to read are chosen first (core.documents.evidence.evidence_requests): those
-whose documents name the answer's instances, and every graph for its words, a chunk at a
-time. The reads run together, each with its own timeout: one that fails or outlasts the
-read's deadline leaves the others' evidence, and the read says it is partial."""
+whose documents name the answer's instances, and each original chunk for its words
+unless complete versioned membership proves the entire chunk cannot match. The reads
+run together, each with its own timeout: one that fails or outlasts the read's deadline
+leaves the others' evidence, and the read says it is partial."""
 
 import logging
 import math
@@ -53,7 +54,14 @@ def graph_evidence(
         available = documents.list(project_id)
         if claims:
             available = claims(project_id, available)
-        requests = evidence_requests(project_id, available, asked)
+        with span(
+            "evidence.plan",
+            documents=len(available),
+            indexed_documents=sum(d.evidence_index is not None for d in available),
+        ) as observed:
+            requests = evidence_requests(project_id, available, asked)
+            observed["requests"] = len(requests)
+            observed["graphs"] = sum(len(request.graphs) for request in requests)
         if not requests:
             return EvidenceRead()
 

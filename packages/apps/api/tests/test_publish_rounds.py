@@ -20,7 +20,7 @@ from application.analysis.round_reads import (
     link_reads_key,
     publish_reads_key,
 )
-from application.artifacts import InMemoryArtifactStore
+from application.artifacts import ArtifactNotFound, InMemoryArtifactStore
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 
 CONFIG = {
@@ -252,7 +252,7 @@ def test_reads_written_only_when_a_round_stops_are_not_written_before_it():
     query("SELECT 10")
     query("SELECT 11")
 
-    with pytest.raises(KeyError):
+    with pytest.raises(ArtifactNotFound):
         store.get_json(link_reads_key(RUN))
     kept.save()
     written = json.loads(store.get_json(link_reads_key(RUN)))["reads"]

@@ -1,0 +1,4 @@
+{"question": "출발 주별 전체 운항 중 지연 비율", "gold_sql": "SELECT a.state, CAST(COUNT(*) FILTER (WHERE f.delay_minutes > 0) AS DOUBLE) / COUNT(*) FROM demo.flights f JOIN demo.airports a ON f.origin_id = a.airport_id GROUP BY a.state"}
+{"question": "出発地の州別の運航件数", "gold_sql": "SELECT a.state, COUNT(*) FROM demo.flights f JOIN demo.airports a ON f.origin_id = a.airport_id GROUP BY a.state"}
+{"question": "Flight count by destination state", "gold_sql": "SELECT a.state, COUNT(*) FROM demo.flights f JOIN demo.airports a ON f.destination_id = a.airport_id GROUP BY a.state"}
+{"question": "출발 주가 캘리포니아인 운항 건수", "gold_sql": "SELECT COUNT(*) FROM demo.flights f JOIN demo.airports a ON f.origin_id = a.airport_id WHERE a.state = 'CA'"}

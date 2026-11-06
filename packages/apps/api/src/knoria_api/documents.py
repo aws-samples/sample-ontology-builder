@@ -64,6 +64,8 @@ def permitted_document(
 
 
 def source_metadata(document: Document, whole: bool) -> Document:
+    # Internal graph-search receipts are not part of a document's public metadata.
+    document = document.model_copy(update={"evidence_index": None})
     if whole:
         return document
     return document.model_copy(
@@ -314,7 +316,7 @@ def _start(
             started.model_copy(update={"status": "failed", "error": START_FAILED})
         )
         raise
-    return documents.get(document.project_id, document.id) or started
+    return source_metadata(documents.get(document.project_id, document.id) or started, True)
 
 
 @router.get("")

@@ -399,14 +399,15 @@ def test_the_scope_probe_is_an_operator_s_alone_no_api_path_asks_for_it(monkeypa
     monkeypatch.syspath_prepend(str(Path(__file__).parents[3] / "adapters/tests"))
     from code_paths import sources
 
-    named = [
-        where
-        for f, where in sources()
-        if "scope_probe" in f.read_text()
-        # Defined in the analysis worker, dispatched only by the operator entrypoint.
-        and where not in {"knoria_worker/analysis_worker.py", "knoria_worker/operator_worker.py"}
-    ]
-    assert named == []
+    from knoria_worker import analysis_worker, operator_worker
+
+    named = {where for f, where in sources() if "scope_probe" in f.read_text()}
+    assert named == {
+        "knoria_worker/analysis_worker.py",  # Shared implementation.
+        "knoria_worker/operator_worker.py",  # Operator-only entrypoint.
+    }
+    assert "scope_probe" not in analysis_worker.ACTIONS
+    assert "scope_probe" in operator_worker.ACTIONS
     # The API's one worker event for a source: a query, whatever it is asked.
     sent = {}
     monkeypatch.setattr(

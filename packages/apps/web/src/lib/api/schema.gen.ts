@@ -1466,6 +1466,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/chat/turns/{turn_id}/display-timing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Display Timing */
+        post: operations["display_timing_projects__project_id__chat_turns__turn_id__display_timing_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/changes": {
         parameters: {
             query?: never;
@@ -4002,6 +4019,46 @@ export interface components {
             /** Height */
             height: number;
         };
+        /**
+         * CalculationPreview
+         * @description A checked calculation while its worker still gathers auxiliary evidence.
+         */
+        CalculationPreview: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Observed At */
+            observed_at?: string | null;
+            answer: components["schemas"]["Answer"];
+        };
+        /**
+         * CalculationReady
+         * @description A checked calculation still owned by its running evidence-gathering worker.
+         */
+        CalculationReady: {
+            /** Part Id */
+            part_id: string;
+            /** Call Id */
+            call_id: string;
+            /** Preview Id */
+            preview_id: string;
+            /**
+             * Ready At
+             * Format: date-time
+             */
+            ready_at: string;
+        };
         /** CallView */
         CallView: {
             /** Id */
@@ -5488,6 +5545,59 @@ export interface components {
             /** Columns */
             columns: components["schemas"]["CsvColumn"][];
         };
+        /**
+         * CurrentPlan
+         * @description A running calculation's latest public plan, replaced rather than narrated.
+         */
+        CurrentPlan: {
+            /** Question Id */
+            question_id: string;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Attempt
+             * @default 0
+             */
+            attempt: number;
+            /**
+             * Stage
+             * @default
+             */
+            stage: string;
+            /**
+             * Step
+             * @default
+             */
+            step: string;
+            /**
+             * Measures
+             * @default []
+             */
+            measures: string[];
+            /**
+             * Groups
+             * @default []
+             */
+            groups: string[];
+            /**
+             * Filters
+             * @default []
+             */
+            filters: string[];
+            /**
+             * Relationships
+             * @default []
+             */
+            relationships: string[];
+            /**
+             * Period
+             * @default
+             */
+            period: string;
+        };
         /** DatabaseList */
         DatabaseList: {
             /** Databases */
@@ -5948,6 +6058,27 @@ export interface components {
              */
             reason: string;
         };
+        /**
+         * DisplayTiming
+         * @description One completed observation; names, text, IDs and arbitrary metrics are rejected.
+         */
+        DisplayTiming: {
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "submit" | "resume";
+            /** First Feedback Ms */
+            first_feedback_ms: number | null;
+            /** First Result Ms */
+            first_result_ms: number | null;
+            /** Max Silence Ms */
+            max_silence_ms: number;
+            /** Total Ms */
+            total_ms: number;
+            /** Backgrounded */
+            backgrounded: boolean;
+        };
         /** Document */
         Document: {
             /** Id */
@@ -6020,6 +6151,7 @@ export interface components {
             concepts: {
                 [key: string]: number;
             };
+            evidence_index?: components["schemas"]["EvidenceMembership"] | null;
             /**
              * Failed Batches
              * @default {}
@@ -7206,6 +7338,31 @@ export interface components {
              * @enum {string}
              */
             origin: "native" | "ocr" | "vision" | "rendered";
+        };
+        /** EvidenceMembership */
+        EvidenceMembership: {
+            /**
+             * Format
+             * @default document-evidence-1
+             * @constant
+             */
+            format: "document-evidence-1";
+            /**
+             * Complete
+             * @default true
+             * @constant
+             */
+            complete: true;
+            /** Project Id */
+            project_id: string;
+            /** Document Id */
+            document_id: string;
+            /** Analysis Version */
+            analysis_version: number;
+            /** Keys */
+            keys: string[];
+            /** Digest */
+            digest: string;
         };
         /** EvidenceReport */
         EvidenceReport: {
@@ -8466,6 +8623,7 @@ export interface components {
             concepts: {
                 [key: string]: number;
             };
+            evidence_index?: components["schemas"]["EvidenceMembership"] | null;
             /**
              * Failed Batches
              * @default {}
@@ -9326,6 +9484,31 @@ export interface components {
              */
             recent: string[];
         };
+        /**
+         * PendingCalculation
+         * @description Private storage proof. Public reads construct CalculationPreview only.
+         */
+        PendingCalculation: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Observed At */
+            observed_at?: string | null;
+            answer: components["schemas"]["Answer"];
+            /** Run Token */
+            run_token: string;
+        };
         /** Period */
         Period: {
             /**
@@ -9407,6 +9590,26 @@ export interface components {
              * @default []
              */
             default_filters: string[];
+            /**
+             * Attempt
+             * @default 0
+             */
+            attempt: number;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Groups
+             * @default []
+             */
+            groups: string[];
+            /**
+             * Relationships
+             * @default []
+             */
+            relationships: string[];
         };
         /** PlannedMeasure */
         PlannedMeasure: {
@@ -12557,6 +12760,16 @@ export interface components {
              */
             narration: components["schemas"]["NarrationView"][];
             /**
+             * Current Plans
+             * @default []
+             */
+            current_plans: components["schemas"]["CurrentPlan"][];
+            /**
+             * Calculation Previews
+             * @default []
+             */
+            calculation_previews: components["schemas"]["CalculationReady"][];
+            /**
              * Document Evidence
              * @default []
              */
@@ -13225,6 +13438,7 @@ export interface components {
             /** Finished At */
             finished_at?: string | null;
             answer?: components["schemas"]["Answer"] | null;
+            calculation_preview?: components["schemas"]["CalculationPreview"] | null;
             /**
              * Error
              * @default
@@ -13299,6 +13513,11 @@ export interface components {
              * @default
              */
             projection_scope: string;
+            /**
+             * Revision
+             * @description The repository revision fences an old preview against a newer clear.
+             */
+            readonly revision: number;
         };
         /**
          * Question
@@ -16274,6 +16493,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TurnResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    display_timing_projects__project_id__chat_turns__turn_id__display_timing_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisplayTiming"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

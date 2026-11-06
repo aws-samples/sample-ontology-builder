@@ -23,6 +23,13 @@ const FILLED: Record<string, readonly string[]> = {
   composing: [],
   checking_answer: [],
   coverage_repair: [],
+  preparing_knowledge: [],
+  searching_schema: [],
+  interpreting_question: [],
+  checking_data_dates: [],
+  running_query: [],
+  verifying_result: [],
+  finding_evidence: [],
 };
 
 /** A step's short name in the reader's language, and the word it is about (if any). */

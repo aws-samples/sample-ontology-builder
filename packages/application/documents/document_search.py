@@ -35,10 +35,13 @@ import logging
 import math
 import re
 import struct
+import threading
+import time
 import unicodedata
+from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from application.documents.document_store import (
@@ -77,6 +80,10 @@ QUERY_BATCHES = 4
 POOL = 3
 # Chunks embedded and put at once: the worker holds this many vectors, not the document's.
 WRITE_BLOCK = SHARD_SIZE * 4
+# Exact query vectors only, never source visibility or result sets. This small
+# process-local cache lets pagination reuse one embedding without persisting text.
+QUERY_VECTOR_CACHE_SIZE = 32
+QUERY_VECTOR_TTL_S = 300
 Embedding = Callable[[str, str], list[float]]
 Candidate = tuple[float, Document, dict[str, Any]]
 
@@ -156,11 +163,39 @@ class DocumentSearch:
     # A collection's searchable documents (Collections.searchable): its published ones and
     # those its running import has analyzed so far.
     collection_documents: Callable[[str, str], list[Document]] | None = None
+    _query_vectors: OrderedDict[tuple[str, str, int, str], tuple[float, tuple[float, ...]]] = field(
+        default_factory=OrderedDict, init=False, repr=False, compare=False
+    )
+    _query_vector_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
+    _query_embed: Embedding | None = field(default=None, init=False, repr=False, compare=False)
 
     def _vector(self, text: str, purpose: str) -> list[float]:
         vector = self.embed(text, purpose)
         if len(vector) != self.dimensions or not all(math.isfinite(value) for value in vector):
             raise ValueError("Invalid embedding dimensions")
+        return vector
+
+    def _query_vector(self, project: str, query: str) -> list[float]:
+        key = (project, self.model, self.dimensions, _hash(query))
+        embed = self.embed
+        now = time.monotonic()
+        with self._query_vector_lock:
+            if self._query_embed is not self.embed:
+                self._query_vectors.clear()
+                self._query_embed = self.embed
+            cached = self._query_vectors.get(key)
+            if cached is not None and now - cached[0] < QUERY_VECTOR_TTL_S:
+                self._query_vectors.move_to_end(key)
+                return list(cached[1])
+        vector = self._vector(query, "TEXT_RETRIEVAL")
+        with self._query_vector_lock:
+            if self._query_embed is embed and self.embed is embed:
+                self._query_vectors[key] = (time.monotonic(), tuple(vector))
+                self._query_vectors.move_to_end(key)
+                while len(self._query_vectors) > QUERY_VECTOR_CACHE_SIZE:
+                    self._query_vectors.popitem(last=False)
         return vector
 
     # Indexing (the worker).
@@ -173,7 +208,7 @@ class DocumentSearch:
         if "#" in document.project_id + document.id:
             raise ValueError("A project and document id name their vectors' keys")
         project, version = document.project_id, analysis.version
-        entries = []
+        entries: list[dict[str, Any]] = []
         for segment in segments:
             source_hash = _hash(segment.text)
             context = _context(
@@ -476,7 +511,7 @@ class DocumentSearch:
                 "incomplete": bool(documents),
                 "unavailable_documents": sorted(set(unavailable)),
             }
-        vector = self._vector(query, "TEXT_RETRIEVAL")
+        vector = self._query_vector(project, query)
         scanned = scopes[at : at + QUERY_BATCHES]
         top_k = min(MAX_TOP_K, limit * POOL)
         with ThreadPoolExecutor(max_workers=QUERY_BATCHES) as pool:
@@ -498,8 +533,18 @@ class DocumentSearch:
                 json.dumps({"identity": identity, "batch": following}).encode()
             ).decode()
         # A result is never returned from a version that changed during the search.
+        current_documents = (
+            {
+                document.id: document
+                for document in self.documents.get_many(
+                    project, list(dict.fromkeys(match["document_id"] for match in matches))
+                )
+            }
+            if matches
+            else {}
+        )
         for match in matches:
-            current = self.documents.get(project, match["document_id"])
+            current = current_documents.get(match["document_id"])
             if (
                 current is None
                 or current.status != "analyzed"

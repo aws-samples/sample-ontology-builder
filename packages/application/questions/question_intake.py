@@ -335,7 +335,13 @@ def cancel_question(
         project_id,
         question_id,
         lambda q: (
-            q.model_copy(update={"cancel_requested": True})
+            q.model_copy(
+                update={
+                    "cancel_requested": True,
+                    "pending_calculation": None,
+                    "calculation_preview": None,
+                }
+            )
             if q.status == "running" and not q.cancel_requested
             else None
         ),

@@ -340,7 +340,7 @@ export function useQuestionLifecycle({
         });
     },
     live: (event) => {
-      if (event.type === 'result_ready') {
+      if (event.type === 'result_ready' || event.type === 'calculation_ready') {
         const question = event.question;
         const key = keys.conversation(projectId, question.conversation_id);
         const held = queryClient.getQueryData<ConversationRead>(key);
@@ -355,6 +355,17 @@ export function useQuestionLifecycle({
             questions: held.questions.map((previous) =>
               previous.id === question.id ? question : previous,
             ),
+          });
+        } else if (event.type === 'calculation_ready' && held && !held.blockedRead) {
+          // The event is a fresh scoped GET. Its revision prevents a reconnect's
+          // old preview from restoring one a newer running snapshot removed.
+          const previous = held.questions.find((item) => item.id === question.id);
+          const current = newestQuestion(question, previous);
+          queryClient.setQueryData<ConversationRead>(key, {
+            ...held,
+            questions: previous
+              ? held.questions.map((item) => (item.id === question.id ? current : item))
+              : [...held.questions, current],
           });
         }
       }

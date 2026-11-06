@@ -219,7 +219,8 @@ PROGRESS의 요약은 그 승인 기록을 대신하지 않는다. 저장 형식
 
 ```sh
 uv run python scripts/compile_impact.py --roots docs/local packages/core/tests/golden \
-  --base HEAD --out /tmp/compile-impact.json
+  --base HEAD --full-out docs/local/compile-impact.full.json \
+  --summary-out /tmp/compile-impact-summary.json
 ```
 
 ### 실모델 비율·역할 A/B

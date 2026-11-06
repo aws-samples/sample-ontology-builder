@@ -11,6 +11,7 @@ from application.questions.agent_models import AgentTurn, TurnInput, TurnView, v
 from application.questions.agent_service import AgentService
 from application.questions.question_intake import conversation_or_404
 from application.questions.question_store import Question
+from application.questions.response_metrics import DisplayTiming, display_finished
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as Projects
 from knoria_api.questions import Questions, Runner, get_question
@@ -145,3 +146,17 @@ def cancel_turn(
 ) -> TurnResponse:
     agent.cancel(project_id, turn_id, principal.sub)
     return get_turn(project_id, turn_id, principal, agent, projects, questions, runner)
+
+
+@router.post("/turns/{turn_id}/display-timing", status_code=204)
+def display_timing(
+    project_id: str,
+    turn_id: str,
+    body: DisplayTiming,
+    principal: CurrentPrincipal,
+    agent: Service,
+) -> None:
+    # The same central membership and ownership fence as normal turn reads.
+    # No answer, scope, model text or metric name comes from the client.
+    agent.guard(project_id, turn_id, principal.sub)
+    display_finished(agent.turns, project_id, turn_id, principal.sub, body)

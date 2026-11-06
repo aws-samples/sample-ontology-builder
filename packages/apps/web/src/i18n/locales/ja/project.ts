@@ -433,6 +433,7 @@ export default {
     finished: '処理終了 {{count}}件',
     pendingAfterWork: '処理後に選択 {{count}}件',
     resultsTogether: 'すべての項目の処理が終わると、結果をまとめて表示します。',
+    resultsArriving: '確認できた計算結果から表示しています。残りの項目は引き続き処理します。',
     label: 'このリクエストの進行状況',
     working: '選択した項目を確認しています',
     waiting: '選択をお待ちしています',

@@ -1,0 +1,307 @@
+{
+  "artifact_type": "real-gold-retrieval-summary",
+  "summary_schema_version": 1,
+  "full_report": {
+    "sha256": "7953cbd7cffc8498a3158e0541936530e87aad8dcc0802528972a690f8a55e7f",
+    "bytes": 564738,
+    "schema_version": 1
+  },
+  "execution": "offline; no model, SQL execution, network or production mutations",
+  "reference_source": "gold_sql physical dependencies, not saved QuerySpec",
+  "manifest_sha256": "c2897a45a894e26bd0a460f37f2fa72af427766f1c679329b1b51a4e0d78ec12",
+  "code_sha256": "919f43823fc8d5ff8c52cde9f470d0fd46c91a1a7437a54c52ebb4bcd88f521b",
+  "most": 8,
+  "counts": {
+    "source_cases": 105,
+    "measured_cases": 100,
+    "excluded_no_gold_sql": 5
+  },
+  "gold_authorship": {
+    "reviewer": 81,
+    "derived": 19
+  },
+  "sql_extraction": {
+    "star_expressions_ungraded": 2,
+    "column_occurrences": 2050,
+    "resolved_column_occurrences": 1675,
+    "scoped_literal_occurrences": 291,
+    "literals_without_catalog_value": 207,
+    "physical_join_groups": 72,
+    "unmapped_join_groups": 19,
+    "catalog_scoped_literal_occurrences": 84,
+    "unresolved_column_occurrences": 375,
+    "resolved_join_groups": 36,
+    "ambiguous_join_groups": 17,
+    "unresolved_literal_occurrences": 1
+  },
+  "summary": {
+    "production": {
+      "methods": {
+        "bm25": {
+          "cases": 100,
+          "fits": 100,
+          "all_extracted_requirements_preserved": 100,
+          "required": 1133,
+          "preserved": 1133,
+          "by_kind": {
+            "code": {
+              "required": 11,
+              "preserved": 11
+            },
+            "column": {
+              "required": 807,
+              "preserved": 807
+            },
+            "join": {
+              "required": 32,
+              "preserved": 32
+            },
+            "literal": {
+              "required": 64,
+              "preserved": 64
+            },
+            "table": {
+              "required": 219,
+              "preserved": 219
+            }
+          },
+          "tables_shown_total": 1604
+        },
+        "bm25+mentions": {
+          "cases": 100,
+          "fits": 100,
+          "all_extracted_requirements_preserved": 100,
+          "required": 1133,
+          "preserved": 1133,
+          "by_kind": {
+            "code": {
+              "required": 11,
+              "preserved": 11
+            },
+            "column": {
+              "required": 807,
+              "preserved": 807
+            },
+            "join": {
+              "required": 32,
+              "preserved": 32
+            },
+            "literal": {
+              "required": 64,
+              "preserved": 64
+            },
+            "table": {
+              "required": 219,
+              "preserved": 219
+            }
+          },
+          "tables_shown_total": 1604
+        },
+        "mentions": {
+          "cases": 100,
+          "fits": 100,
+          "all_extracted_requirements_preserved": 100,
+          "required": 1133,
+          "preserved": 1133,
+          "by_kind": {
+            "code": {
+              "required": 11,
+              "preserved": 11
+            },
+            "column": {
+              "required": 807,
+              "preserved": 807
+            },
+            "join": {
+              "required": 32,
+              "preserved": 32
+            },
+            "literal": {
+              "required": 64,
+              "preserved": 64
+            },
+            "table": {
+              "required": 219,
+              "preserved": 219
+            }
+          },
+          "tables_shown_total": 1604
+        }
+      },
+      "bm25_to_union": {
+        "complete_to_complete": 100,
+        "net_preserved_count_increases": 0,
+        "net_preserved_count_decreases": 0
+      }
+    },
+    "forced_linked": {
+      "methods": {
+        "bm25": {
+          "cases": 100,
+          "fits": 100,
+          "all_extracted_requirements_preserved": 84,
+          "required": 1133,
+          "preserved": 1089,
+          "by_kind": {
+            "code": {
+              "required": 11,
+              "preserved": 11
+            },
+            "column": {
+              "required": 807,
+              "preserved": 789
+            },
+            "join": {
+              "required": 32,
+              "preserved": 32
+            },
+            "literal": {
+              "required": 64,
+              "preserved": 43
+            },
+            "table": {
+              "required": 219,
+              "preserved": 214
+            }
+          },
+          "tables_shown_total": 1121
+        },
+        "bm25+mentions": {
+          "cases": 100,
+          "fits": 100,
+          "all_extracted_requirements_preserved": 84,
+          "required": 1133,
+          "preserved": 1112,
+          "by_kind": {
+            "code": {
+              "required": 11,
+              "preserved": 11
+            },
+            "column": {
+              "required": 807,
+              "preserved": 807
+            },
+            "join": {
+              "required": 32,
+              "preserved": 32
+            },
+            "literal": {
+              "required": 64,
+              "preserved": 43
+            },
+            "table": {
+              "required": 219,
+              "preserved": 219
+            }
+          },
+          "tables_shown_total": 1351
+        },
+        "mentions": {
+          "cases": 100,
+          "fits": 100,
+          "all_extracted_requirements_preserved": 83,
+          "required": 1133,
+          "preserved": 1108,
+          "by_kind": {
+            "code": {
+              "required": 11,
+              "preserved": 11
+            },
+            "column": {
+              "required": 807,
+              "preserved": 805
+            },
+            "join": {
+              "required": 32,
+              "preserved": 31
+            },
+            "literal": {
+              "required": 64,
+              "preserved": 43
+            },
+            "table": {
+              "required": 219,
+              "preserved": 218
+            }
+          },
+          "tables_shown_total": 1141
+        }
+      },
+      "bm25_to_union": {
+        "complete_to_complete": 84,
+        "net_preserved_count_increases": 23,
+        "net_preserved_count_decreases": 0,
+        "incomplete_to_incomplete": 16
+      }
+    }
+  },
+  "limitations": [
+    "This is catalog dependency preservation, not answer or semantic accuracy.",
+    "Reviewer/derived SQL is not customer-authored independent gold.",
+    "Production mode follows the linking threshold but omits the model table selector.",
+    "Forced-linked mode is explicitly counterfactual on below-threshold snapshots.",
+    "Table preservation does not establish the correct metric, denominator or exclusions.",
+    "Only resolvable columns, catalog-backed literals and unambiguous joins are graded.",
+    "Absent catalog information and unresolved references are separately counted.",
+    "Intent, negation, useful clarification and code precision need reviewed labels.",
+    "No claims about large-snapshot quality follow from small-snapshot SQL gold.",
+    "Timing fields are local one-pass preparation/fit measurements, not service latency."
+  ],
+  "cohorts": [
+    {
+      "snapshot_file_sha256": "40bbf3f6578eae8cdfec8b35067018783e757b24d91cf08880f5699ff614fb74",
+      "gold_file_sha256": "9065da97782f25ab9ae999cb98d5556f1eedaa87984bc00c66dae7740c43d81c",
+      "tables": 17,
+      "counts": {
+        "source_cases": 41,
+        "measured_cases": 38,
+        "excluded_no_gold_sql": 3
+      },
+      "gold_authorship": {
+        "reviewer": 38
+      },
+      "production_linking_needed": false
+    },
+    {
+      "snapshot_file_sha256": "40bbf3f6578eae8cdfec8b35067018783e757b24d91cf08880f5699ff614fb74",
+      "gold_file_sha256": "605fc3782b5d53a6eaee889b3234be4589b1a92864172ec1d339472601e6b9f6",
+      "tables": 17,
+      "counts": {
+        "source_cases": 30,
+        "measured_cases": 30
+      },
+      "gold_authorship": {
+        "reviewer": 25,
+        "derived": 5
+      },
+      "production_linking_needed": false
+    },
+    {
+      "snapshot_file_sha256": "6ae3d143adc744431cdea6c25e39327744b55244f3b4fe1e4b5f34f4650edd41",
+      "gold_file_sha256": "05a2395214c2da6a5a5d68c73415fa1933341843e9521e69ad2cb0f67a7c3a06",
+      "tables": 14,
+      "counts": {
+        "source_cases": 34,
+        "measured_cases": 32,
+        "excluded_no_gold_sql": 2
+      },
+      "gold_authorship": {
+        "derived": 14,
+        "reviewer": 18
+      },
+      "production_linking_needed": false
+    }
+  ],
+  "fitted_catalog_tokens_total": {
+    "forced_linked": {
+      "bm25": 3458810,
+      "bm25+mentions": 4056496,
+      "mentions": 3605438
+    },
+    "production": {
+      "bm25": 7887472,
+      "bm25+mentions": 7887472,
+      "mentions": 7887472
+    }
+  }
+}

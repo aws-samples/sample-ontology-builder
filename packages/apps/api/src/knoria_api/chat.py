@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from mcp_contract.client import ProjectClient
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
 
 from application.questions.answer_wording import AnswerWording
 from application.questions.question_intake import ClarificationReply, QuestionInput
@@ -39,9 +40,9 @@ async def conversations(client: Chat) -> ConversationList:
     return ConversationList.model_validate(await client.data("conversations"))
 
 
-@router.get("/conversations/{conversation_id}/questions")
-async def history(conversation_id: str, client: Chat) -> QuestionList:
-    return QuestionList.model_validate(await client.data("conversation", conversation_id))
+@router.get("/conversations/{conversation_id}/questions", response_model=QuestionList)
+async def history(conversation_id: str, client: Chat) -> JSONResponse:
+    return JSONResponse(await client.data("conversation", conversation_id))
 
 
 @router.get("/question-options")
@@ -49,24 +50,27 @@ async def options(client: Chat) -> QuestionOptions:
     return QuestionOptions.model_validate(await client.data("question_options"))
 
 
-@router.get("/questions/{question_id}")
-async def question(question_id: str, client: Chat) -> Question:
-    return Question.model_validate(await client.data("question", question_id))
+@router.get("/questions/{question_id}", response_model=Question)
+async def question(question_id: str, client: Chat) -> JSONResponse:
+    # MCP data is the canonical API's scoped public JSON, verified by its digest.
+    # Reconstructing Question would discard computed fields such as revision;
+    # assigning that public revision to its private CAS token is not necessary.
+    return JSONResponse(await client.data("question", question_id))
 
 
-@router.post("/questions", status_code=202)
-async def ask(body: QuestionInput, client: Chat) -> Question:
-    return Question.model_validate(await client.ask(body))
+@router.post("/questions", status_code=202, response_model=Question)
+async def ask(body: QuestionInput, client: Chat) -> JSONResponse:
+    return JSONResponse(await client.ask(body), status_code=202)
 
 
-@router.post("/questions/{question_id}/reply", status_code=202)
-async def reply(question_id: str, body: ClarificationReply, client: Chat) -> Question:
-    return Question.model_validate(await client.reply(question_id, body))
+@router.post("/questions/{question_id}/reply", status_code=202, response_model=Question)
+async def reply(question_id: str, body: ClarificationReply, client: Chat) -> JSONResponse:
+    return JSONResponse(await client.reply(question_id, body), status_code=202)
 
 
-@router.post("/questions/{question_id}/cancel")
-async def cancel(question_id: str, client: Chat) -> Question:
-    return Question.model_validate(await client.cancel(question_id))
+@router.post("/questions/{question_id}/cancel", response_model=Question)
+async def cancel(question_id: str, client: Chat) -> JSONResponse:
+    return JSONResponse(await client.cancel(question_id))
 
 
 class WordingRequest(BaseModel):

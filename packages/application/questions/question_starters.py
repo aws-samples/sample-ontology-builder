@@ -31,7 +31,16 @@ class InlineQuestionStarter:
         self._runner = runner
 
     def start(self, question: Question) -> None:
-        self._runner.run({"project_id": question.project_id, "question_id": question.id})
+        # A synchronous caller cannot observe a preview before this returns.
+        # Omit optional observation work rather than putting its cleanup on the
+        # nonstreaming response's critical path.
+        self._runner.run(
+            {
+                "project_id": question.project_id,
+                "question_id": question.id,
+                "calculation_previews": False,
+            }
+        )
 
     def compare(self, question: Question) -> None:
         none = OntopRun(status="failed", message="이 환경에는 Ontop이 없습니다.")

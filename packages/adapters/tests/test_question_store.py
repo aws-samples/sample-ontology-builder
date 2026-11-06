@@ -19,6 +19,7 @@ from application.questions.question_store import (
     OntopRun,
     Question,
     QuestionChanged,
+    stored_json,
     with_progress,
 )
 from core.query.answer import Answer
@@ -124,6 +125,41 @@ def test_an_answer_over_one_item_is_stored_and_reads_back_whole(repo):
     assert item()["body_key"] in bodies()
 
 
+def test_large_running_preview_uses_body_storage_and_is_absent_from_legacy_inline_body(repo):
+    from application.questions.answer_scope import within_scope
+    from application.questions.calculation_preview import publish
+    from application.questions.question_store import RunLease
+    from core.query.firewall import EVERYTHING
+
+    question = answered(wide(1000, "synthetic cell " * 40))
+    result = question.answer.model_copy(update={"sql": "SELECT c0 FROM dw.synthetic"})
+    running = question.model_copy(
+        update={
+            "status": "running",
+            "answer": None,
+            "lease": RunLease(
+                token="private-preview-run",
+                until=datetime.now(UTC) + timedelta(minutes=5),
+            ),
+        }
+    )
+    repo.put(running)
+    assert publish(repo, running, result, EVERYTHING)
+    held = item(running.id)
+    assert "body_key" in held
+    inline = json.loads(held["question"])
+    assert "pending_calculation" not in inline
+    assert "calculation_preview" not in inline
+    read = repo.get("p", running.id)
+    assert read.status == "running" and read.answer is None
+    assert read.pending_calculation.run_token == "private-preview-run"
+    assert "synthetic cell" not in read.model_dump_json()
+    shown = within_scope(read, EVERYTHING, lambda name: name)
+    assert shown.calculation_preview.answer.rows == result.rows
+    assert shown.revision == shown.calculation_preview.revision
+    assert "private-preview-run" not in shown.model_dump_json()
+
+
 def test_progress_is_kept_with_the_question_bounded_and_not_part_of_public_json(repo):
     question = answered([["1"]])
     for number in range(300):
@@ -205,10 +241,10 @@ def test_every_large_part_of_a_question_is_counted_not_only_answer_rows(repo):
 
 def test_a_question_at_the_limit_stays_inline_and_one_past_it_moves(repo):
     base = answered([["x" * 10]])
-    room = INLINE_MOST - len(base.model_dump_json().encode())
+    room = INLINE_MOST - len(stored_json(base).encode())
     at = answered([["x" * (10 + room)]], question_id="question-1")
     past = answered([["x" * (10 + room + 1)]], question_id="question-2")
-    assert len(at.model_dump_json().encode()) == INLINE_MOST
+    assert len(stored_json(at).encode()) == INLINE_MOST
 
     repo.put(at)
     repo.put(past)

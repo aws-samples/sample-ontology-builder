@@ -75,6 +75,54 @@ const done = (sequence: number, step: string, words = {}): ProgressStep => ({
   words,
 });
 
+test('observed query substeps explain the current work, not an elapsed-time guess', () => {
+  const { container, rerender } = render(
+    <AgentTurnPanel
+      turn={turn}
+      onResume={vi.fn()}
+      live={told(2, '검색', [done(2, 'searching_schema')], { step: 'searching_schema' })}
+    />,
+  );
+  expect(container).toHaveTextContent('질문과 관련된 지표와 테이블을 찾고 있습니다.');
+  expect(container).not.toHaveTextContent('결과 검증');
+  rerender(
+    <AgentTurnPanel
+      turn={turn}
+      onResume={vi.fn()}
+      live={told(3, '검증', [done(3, 'verifying_result')], { step: 'verifying_result' })}
+    />,
+  );
+  expect(container).toHaveTextContent('조회 결과가 질문의 조건과 맞는지 확인하고 있습니다.');
+  expect(container).not.toHaveTextContent('질문과 관련된 지표와 테이블을 찾고 있습니다.');
+});
+
+test('current plans replace on retry and clear on a new empty snapshot or revoked access', () => {
+  const plan = {
+    question_id: 'calculation',
+    revision: 4,
+    attempt: 1,
+    stage: 'queryspec',
+    step: 'query',
+    measures: ['소유자 수'],
+    groups: ['지역'],
+    filters: ['완료된 거래'],
+    relationships: ['소유 관계'],
+    period: '2026-10-01 ~ 2026-10-31',
+  };
+  const draw = (patch: Partial<AgentTurn>) => (
+    <AgentTurnPanel turn={{ ...turn, ...patch }} onResume={vi.fn()} />
+  );
+  const { container, rerender } = render(draw({ current_plans: [plan] }));
+  expect(screen.getByRole('region', { name: '현재 계산 기준' })).toHaveTextContent('소유 관계');
+  rerender(draw({ current_plans: [{ ...plan, attempt: 2, revision: 6, measures: ['거래 수'] }] }));
+  expect(container).toHaveTextContent('거래 수');
+  expect(container).not.toHaveTextContent('소유자 수');
+  rerender(draw({ current_plans: [] }));
+  expect(screen.queryByRole('region', { name: '현재 계산 기준' })).toBeNull();
+  rerender(draw({ current_plans: [plan], withheld: 'access.narrowed' }));
+  expect(container).toBeEmptyDOMElement();
+});
+
 test('one fixed Knoria indicator updates its actual activity without rebuilding the mark', () => {
   const { container, rerender } = render(
     <AgentTurnPanel turn={turn} onResume={vi.fn()} live={told(2, '조회', [earlier, reading])} />,
