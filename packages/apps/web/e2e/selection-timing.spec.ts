@@ -13,8 +13,9 @@ const permutations = [
   [2, 1, 0, 3],
 ];
 type Frame = {
-  allow: boolean;
+  allowedRows: string[];
   rows: string[];
+  missingResults: string[];
   previous: number;
   receipts: number;
   scopeKept: boolean;
@@ -26,7 +27,7 @@ type Frame = {
 type Channel = {
   send: (id: string, event: unknown) => void;
   streams: Record<string, number>;
-  trace: { active: boolean; allow: boolean; seen: boolean; frames: Frame[] };
+  trace: { active: boolean; allowedRows: string[]; seen: boolean; frames: Frame[] };
 };
 
 for (const order of permutations)
@@ -217,6 +218,7 @@ for (const order of permutations)
     const errors: string[] = [];
     const unexpected: string[] = [];
     const leafReads: Record<string, number> = {};
+    const runningReads: Record<string, number> = {};
     const events: string[] = [];
     let stage = 0;
     let staleLists: Question[][] = [];
@@ -300,6 +302,7 @@ for (const order of permutations)
       const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
       const item = questions.get(id);
       if (item?.status === 'answered') leafReads[id] = (leafReads[id] ?? 0) + 1;
+      if (item?.status === 'running') runningReads[id] = (runningReads[id] ?? 0) + 1;
       return route.fulfill({ json: item });
     });
     await page.route(`**/api/projects/${project}/chat/turns`, (route) => {
@@ -384,11 +387,12 @@ for (const order of permutations)
       }
       await expect(page.locator('.request-selection-history')).toHaveJSProperty('open', false);
     };
-    const held = async () => {
-      await expect(page.getByRole('cell', { name: /^CURRENT-/ })).toHaveCount(0);
+    const visibleResults = async (rows: string[]) => {
+      await expect(page.getByRole('cell', { name: /^CURRENT-/ })).toHaveText(rows);
       await expect(page.getByRole('cell', { name: 'PREVIOUS-KEPT', exact: true })).toHaveCount(1);
       await expect(page.locator('.request-selection-summary')).toHaveCount(1);
     };
+    const held = () => visibleResults([]);
     const accepted = async (n: number) => {
       await expect.poll(() => postBodies.length).toBe(n);
       await expect
@@ -439,8 +443,14 @@ for (const order of permutations)
     await expect(page.locator('.request-selection-summary')).toHaveCount(0);
     await page.evaluate((planned) => {
       const ch = window as unknown as Channel;
-      const t = (ch.trace = { active: true, allow: false, seen: false, frames: [] as Frame[] });
+      const t = (ch.trace = {
+        active: true,
+        allowedRows: [] as string[],
+        seen: false,
+        frames: [] as Frame[],
+      });
       const seenIds = new Set<string>();
+      const seenRows = new Set<string>();
       const visible = (el: Element) =>
         el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
       const draw = () => {
@@ -452,11 +462,15 @@ for (const order of permutations)
         );
         const missingReceipts = [...seenIds].filter((id) => !ids.includes(id));
         ids.forEach((id) => seenIds.add(id));
+        const rows = [...document.querySelectorAll('td')]
+          .map((el) => el.textContent?.trim() ?? '')
+          .filter((x) => x.startsWith('CURRENT-'));
+        const missingResults = [...seenRows].filter((row) => !rows.includes(row));
+        rows.forEach((row) => seenRows.add(row));
         t.frames.push({
-          allow: t.allow,
-          rows: [...document.querySelectorAll('td')]
-            .map((el) => el.textContent?.trim() ?? '')
-            .filter((x) => x.startsWith('CURRENT-')),
+          allowedRows: [...t.allowedRows],
+          rows,
+          missingResults,
           previous: [...document.querySelectorAll('td')].filter(
             (el) => el.textContent?.trim() === 'PREVIOUS-KEPT',
           ).length,
@@ -527,6 +541,10 @@ for (const order of permutations)
       await emit(active.id, { type: 'agent_turn', turn: active });
       await expect(page.locator('.request-work')).toHaveCount(1);
       await held();
+      // Start from children the browser has read as running, then let their ordinary
+      // polling read answered receipts before granting any result_ready permission.
+      await expect.poll(() => leaves.every((leaf) => runningReads[leaf.id] > 0)).toBe(true);
+      const certified: string[] = [];
       for (const index of order) {
         const before = snapshot();
         const done = {
@@ -540,6 +558,10 @@ for (const order of permutations)
         leaves[index] = done;
         questions.set(done.id, done);
         staleLists.push(before);
+        await expect.poll(() => leafReads[done.id] ?? 0).toBeGreaterThan(0);
+        await twoFrames();
+        // An answered receipt alone cannot reveal this child or its uncertified siblings.
+        await visibleResults(certified);
         const ready = {
           type: 'result_ready',
           turn_id: active.id,
@@ -551,6 +573,11 @@ for (const order of permutations)
           elapsed_ms: 30,
           question: done,
         };
+        certified.push(expected[index + 1]);
+        await page.evaluate(
+          (rows) => ((window as unknown as Channel).trace.allowedRows = rows),
+          certified,
+        );
         await emit(active.id, ready);
         await emit(active.id, ready);
         active = { ...active, revision: ++revision };
@@ -559,10 +586,15 @@ for (const order of permutations)
         await emit(active.id, { type: 'agent_turn', turn: { ...active, revision: revision - 1 } });
         await expect.poll(() => leafReads[done.id] ?? 0).toBeGreaterThan(0);
         await twoFrames();
-        await held();
+        // Replayed ready events and old revisions cannot duplicate or withdraw a result.
+        await visibleResults(certified);
+        await expect(page.locator('.request-work')).toHaveCount(1);
       }
-      await page.screenshot({ path: info.outputPath('all-children-held.png') });
-      await page.evaluate(() => ((window as unknown as Channel).trace.allow = true));
+      await page.screenshot({ path: info.outputPath('certified-children-before-final.png') });
+      await page.evaluate(
+        (rows) => ((window as unknown as Channel).trace.allowedRows = rows),
+        expected,
+      );
       await publish(3, leaves);
       await expect(page.getByRole('cell', { name: /^CURRENT-/ })).toHaveCount(5);
       await expect(page.locator('.request-work')).toHaveCount(0);
@@ -588,7 +620,10 @@ for (const order of permutations)
         t.active = false;
         return t.frames;
       });
-      expect(frames.filter((f) => !f.allow && f.rows.length)).toEqual([]);
+      expect(frames.filter((f) => f.rows.some((row) => !f.allowedRows.includes(row)))).toEqual([]);
+      expect(
+        frames.filter((f) => new Set(f.rows).size !== f.rows.length || f.missingResults.length),
+      ).toEqual([]);
       expect(
         frames.filter((f) => f.receipts > 1 || !f.scopeKept || f.missingReceipts.length),
       ).toEqual([]);
@@ -607,7 +642,17 @@ for (const order of permutations)
       writeFileSync(
         info.outputPath('timing.json'),
         JSON.stringify(
-          { order, frames, postBodies, leafReads, listReads, events, errors, unexpected },
+          {
+            order,
+            frames,
+            postBodies,
+            leafReads,
+            runningReads,
+            listReads,
+            events,
+            errors,
+            unexpected,
+          },
           null,
           2,
         ),
