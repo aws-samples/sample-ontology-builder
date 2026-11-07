@@ -955,6 +955,9 @@ def _spec_path(
 ) -> tuple[Answer, Fallthrough | None]:
     """_by_spec's path: `result` the answer it fills in, kept with its spec when the path
     fails on a mistake of its own."""
+    from core.query.via_repair import ViaRepair
+    from core.query.via_repair import prepare as prepare_via_repair
+
     snapshot = hinted
     failed: SpecFailure | None = None
     # The last spec as the model wrote it, before its period was resolved to days: what a
@@ -982,8 +985,22 @@ def _spec_path(
     readings = 2
     values_read = False
     roles_locked = False
+    via_repair: ViaRepair | None = None
+    via_refused: tuple[Answer, Fallthrough | None] | None = None
+
+    def refused_via() -> tuple[Answer, Fallthrough | None]:
+        assert via_refused is not None
+        refused, failure = via_refused
+        return refused.model_copy(
+            update={"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}
+        ), failure
+
     for attempt in itertools.count():
-        if attempt >= readings or roles_locked:
+        if (
+            attempt >= readings
+            or (via_repair is not None and attempt > 1)
+            or (roles_locked and not (via_repair is not None and attempt == 1))
+        ):
             break
         on_step("retry" if attempt else "interpret")
         started = time.monotonic()
@@ -997,10 +1014,14 @@ def _spec_path(
                 )
             result.tokens = _added(result.tokens, authored.tokens)
         except (ContextTooLarge, ModelBusy) as error:
+            if via_repair is not None:
+                return refused_via()
             # Not asked (the knowledge it reads is past the budget), or not answered (the
             # model is busy): a later path, reading less or asked a moment later, may be.
             return result.model_copy(update={"message": str(error)}), _fell(error.code, str(error))
         except IntentError as error:
+            if via_repair is not None:
+                return refused_via()
             if attempt or not error.raw:
                 if doubted:
                     return doubted
@@ -1024,6 +1045,18 @@ def _spec_path(
             result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
                 (time.monotonic() - started) * 1000
             )
+        if via_repair is not None:
+            candidate = authored.spec
+            if (
+                not candidate.answerable
+                and candidate.clarify is not None
+                and not any(option.join_path for option in candidate.clarify.options)
+            ):
+                # Only a grounded question is adopted. The original executable spec
+                # and its plan-only relationship remain; no probe or later engine runs.
+                return _asked_back(result, snapshot, candidate.clarify)
+            if authored.replayed or not via_repair.accepts(candidate):
+                return refused_via()
         spec = written = authored.spec
         result.spec = spec
         # Re-authoring could silently change a selected relationship, including a
@@ -1091,6 +1124,8 @@ def _spec_path(
         )
         if fresh is not None and not no_data:
             snapshot = _fresh_for_plan(fresh, hinted, spec, question, today, chosen)
+        if via_repair is not None and not via_repair.still_valid(snapshot):
+            return refused_via()
         if not authored.replayed and days_not_stated(question, spec):
             # Days the question does not state (a relative phrase, a date without its
             # year, no quote of its words): code's to find, never the model's
@@ -1259,6 +1294,10 @@ def _spec_path(
         ]
         with span("spec.validate", correction=bool(failed)):
             made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
+            if via_repair is not None and made.ready is None:
+                # This episode repairs one reference only. A newly revealed refusal
+                # must not offer another role, drop a figure, or open a later engine.
+                return refused_via()
             if made.figures and (
                 rest := _rest_compiled(snapshot, spec, made, question, today, reading)
             ):
@@ -1273,9 +1312,25 @@ def _spec_path(
                 plain = _compiled(snapshot, undefaulted, question, today, sense_read=reading.read)
                 refused_by_default = plain.ready is not None
         if made.refusal is not None and made.refusal.code in {"path.ambiguous", "path.invalid"}:
-            # Neither another model reading nor hand-written SQL can choose a
-            # relationship's meaning from coverage. Keep the ambiguity visible.
-            return _ambiguous_path(result, snapshot, made.refusal, made.said)
+            refused = _ambiguous_path(result, snapshot, made.refusal, made.said)
+            # Existing relationship choices take precedence. Only one malformed
+            # model-authored reference with one structural path may be sent back;
+            # neither coverage nor a later SQL engine chooses its replacement.
+            if (
+                made.refusal.code != "path.invalid"
+                or attempt
+                or authored.replayed
+                or refused[0].status == "needs_clarification"
+                or written is None
+            ):
+                return refused
+            via_repair = prepare_via_repair(snapshot, written, made.refusal.params)
+            if via_repair is None:
+                return refused
+            via_refused = refused
+            failed, why = (via_repair.written, via_repair.diagnostic), "compile"
+            last_refusal, last_said = made.refusal, made.said
+            continue
         if unmet and not attempt and _breakdown_apart(snapshot, spec):
             # Its figure read on another table than its breakdown, the data linking them
             # none: the writer's pick of the figure's table, not the data's answer (a
