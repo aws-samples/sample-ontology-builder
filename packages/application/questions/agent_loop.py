@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
+from mcp_contract.model_data import model_data
+
 from application.knowledge.knowledge_store import same_knowledge
 from application.questions import agent_commentary
 from application.questions.agent_batch import BatchTools
@@ -21,6 +23,7 @@ from application.questions.agent_context import (
     answered_text,
     compact,
     gathered,
+    model_messages,
     model_result,
     read_anything,
     sources_read,
@@ -910,18 +913,19 @@ class AgentLoop:
                     s for s in schemas if s.get("toolSpec", {}).get("name") != "compose_answer"
                 ]
             budget = response_tokens(turn, forced)
+            messages = model_messages(turn.messages)
             if forced is not None and isinstance(model, ComposingAgentModel):
                 # Not streamed: the forced call's text is its JSON input, never shown.
                 return await model.complete(
                     turn.model_id,
-                    turn.messages,
+                    messages,
                     schemas,
                     budget,
                     forced=forced,
                 )
             if isinstance(model, StreamingAgentModel):
-                return await model.stream(turn.model_id, turn.messages, shown, budget, text)
-            return await model.complete(turn.model_id, turn.messages, shown, budget)
+                return await model.stream(turn.model_id, messages, shown, budget, text)
+            return await model.complete(turn.model_id, messages, shown, budget)
 
     async def _stream_composition(
         self, turn: AgentTurn, model: StreamingComposingAgentModel, schemas: list[dict[str, Any]]
@@ -944,7 +948,7 @@ class AgentLoop:
         # A reconnect attaches to this durable prefix. A reclaimed writer reproduces
         # it exactly before appending; a different prefix is refused, never replaced.
         prior = [part.model_dump(mode="json") for part in turn.published_sections]
-        messages = turn.messages
+        messages = model_messages(turn.messages)
         if prior:
             messages = copy.deepcopy(messages)
             kept = [
@@ -1246,7 +1250,16 @@ class AgentLoop:
                     # Reply is not advertised to the model. Give the host-executed reply's
                     # result as untrusted context, not a fake toolUse of an unavailable tool.
                     turn.messages[0]["content"].insert(
-                        0, {"text": untrusted({"user_clarification_result": call.result})}
+                        0,
+                        {
+                            "text": untrusted(
+                                {
+                                    "user_clarification_result": model_data(call.result)
+                                    if call.result is not None
+                                    else None
+                                }
+                            )
+                        },
                     )
                     turn.reply_applied = True
                     call.result = None
@@ -1466,7 +1479,9 @@ class AgentLoop:
         limit = turn.limits.context_bytes
 
         def left() -> int:
-            used = len(json.dumps([turn.messages, results], ensure_ascii=False).encode())
+            used = len(
+                json.dumps([model_messages(turn.messages), results], ensure_ascii=False).encode()
+            )
             return limit - used - 1000
 
         if left() < turn.limits.result_bytes:
@@ -1507,7 +1522,7 @@ class AgentLoop:
                     SYSTEM,
                     response_instruction(turn.response_language) if turn.response_language else "",
                     schemas,
-                    turn.messages,
+                    model_messages(turn.messages),
                 ],
                 ensure_ascii=False,
             ).encode()
@@ -1869,7 +1884,13 @@ class AgentLoop:
                     "toolResult": {
                         "toolUseId": call.id,
                         "status": "error" if call.status == "failed" else "success",
-                        "content": [{"text": untrusted(call.result)}],
+                        "content": [
+                            {
+                                "text": untrusted(
+                                    model_data(call.result) if call.result is not None else None
+                                )
+                            }
+                        ],
                     }
                 }
             )

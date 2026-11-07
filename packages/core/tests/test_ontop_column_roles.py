@@ -84,11 +84,71 @@ def test_explicit_order_and_native_slice_are_identical_with_metadata():
     assert default_order(after.query, analysis.default_order_keys) is after.query
 
 
-def test_numeric_dimension_is_not_inferred_as_a_measure():
+def test_plain_numeric_output_has_unknown_role_but_keeps_its_old_sort():
     source = "SELECT ?id WHERE { ?r <urn:id> ?id }"
     analysis = analyze_projection(source, head_for("id"), SNAPSHOT)
-    assert analysis.outputs == (("id", "dimension"),)
+    assert analysis.status == "supported"
+    assert analysis.outputs == (("id", "unknown"),)
     assert analysis.default_order_keys == (("id", False),)
+
+
+@pytest.mark.parametrize(
+    "source,names,tail,keys",
+    [
+        (
+            "SELECT ?id ?amount WHERE { ?r <urn:id> ?id; <urn:amount> ?amount }",
+            ("id", "amount"),
+            "",
+            (("id", False), ("amount", False)),
+        ),
+        (
+            "SELECT DISTINCT ?id ?amount WHERE { ?r <urn:id> ?id; <urn:amount> ?amount }",
+            ("id", "amount"),
+            "",
+            (("id", False), ("amount", False)),
+        ),
+        (
+            "SELECT ?id (?amount AS ?total) WHERE { ?r <urn:id> ?id; <urn:amount> ?amount }",
+            ("id", "total"),
+            "",
+            (("id", False), ("total", False)),
+        ),
+        (
+            "SELECT ?id ?amount WHERE { ?r <urn:id> ?id; <urn:amount> ?amount } "
+            "ORDER BY DESC(?amount) LIMIT 4 OFFSET 2",
+            ("id", "amount"),
+            " ORDER BY c1 DESC NULLS LAST LIMIT 4 OFFSET 2",
+            (),
+        ),
+    ],
+)
+def test_plain_listing_roles_do_not_change_projection_order_or_sql(source, names, tail, keys):
+    head = head_for(*names)
+    native = "SELECT id AS c0, amount AS c1 FROM dw.rows" + tail
+    analysis = analyze_projection(source, head, SNAPSHOT)
+    assert analysis.status == "supported"
+    assert not analysis.unsupported_reason and not analysis.invalid_reason
+    assert analysis.outputs == tuple((name, "unknown") for name in names)
+    assert analysis.default_order_keys == keys
+    result = projected_with_schema(head, native, analysis.outputs)
+    assert result.columns == names and result.schema == unknown_schema(2)
+    assert not result.invalid_reason
+    assert default_order(result.query, analysis.default_order_keys).sql("trino") == default_order(
+        projected(head, native), keys
+    ).sql("trino")
+
+
+@pytest.mark.parametrize(
+    "projection,name",
+    [("?id", "id"), ("(?id AS ?group_key)", "group_key")],
+)
+def test_explicit_group_keys_keep_dimension_roles_without_an_aggregate_measure(projection, name):
+    source = f"SELECT {projection} WHERE {{ ?r <urn:id> ?id }} GROUP BY ?id"
+    analysis = analyze_projection(source, head_for(name), SNAPSHOT)
+    assert analysis.status == "supported"
+    assert analysis.outputs == ((name, "dimension"),)
+    # This grouping had no default measure ordering before metadata was added.
+    assert analysis.default_order_keys == ()
 
 
 @pytest.mark.parametrize("datatype", ["xsd:date", "unknown:type"])

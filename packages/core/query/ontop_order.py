@@ -59,7 +59,7 @@ class ProjectionAnalysis:
     failure rather than silently removing the query from its eligible set.
     """
 
-    outputs: tuple[tuple[str, Literal["dimension", "measure"]], ...] = ()
+    outputs: tuple[tuple[str, Literal["dimension", "measure", "unknown"]], ...] = ()
     default_order_keys: tuple[tuple[str, bool], ...] = ()
     status: Literal["supported", "unsupported", "invalid"] = "supported"
     unsupported_reason: str = ""
@@ -207,8 +207,11 @@ def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> ProjectionAnalysis:
         reason = _body_reason(node, keys, snapshot)
         if reason not in {"", "temporal_group", "non_scalar_group"}:
             return _unsupported(reason)
-        plain_outputs: tuple[tuple[str, Literal["dimension", "measure"]], ...] = tuple(
-            (str(v), "dimension") for v in variables
+        # Projection alone does not establish a group key: a row listing can mix
+        # identifiers, names and raw amounts. Keep its historical sort separately,
+        # but do not certify every listed value as a dimension (including DISTINCT).
+        plain_outputs: tuple[tuple[str, Literal["dimension", "measure", "unknown"]], ...] = tuple(
+            (str(v), "unknown") for v in variables
         )
         return ProjectionAnalysis(
             outputs=plain_outputs,
@@ -228,7 +231,7 @@ def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> ProjectionAnalysis:
         return _unsupported(reason)
     aggregates = {aggregate["res"]: aggregate for aggregate in node["A"]}
     dimensions, measures, covered = [], [], set()
-    outputs: list[tuple[str, Literal["dimension", "measure"]]] = []
+    outputs: list[tuple[str, Literal["dimension", "measure", "unknown"]]] = []
     for variable in variables:
         aggregate = aggregates.get(source(variable))
         if aggregate is None:
