@@ -507,6 +507,7 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
                     dimension=d.index,
                     source=frozenset({d.source}),
                     who="kind",
+                    output_role="dimension_kind",
                 )
             )
         if d.name is not None:
@@ -519,6 +520,7 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
                     dimension=d.index,
                     source=frozenset({d.source}),
                     unless=column if who else None,
+                    output_role="dimension_label",
                 )
             )
     for d in spec.dimensions:
@@ -914,7 +916,15 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
             else sql_type(k.column.type)
         )
         outputs.append(
-            Output(name=k.name, label=k.label, sql_type=kind, value=k.name, source=k.source)
+            Output(
+                name=k.name,
+                label=k.label,
+                sql_type=kind,
+                value=k.name,
+                source=k.source,
+                role=k.output_role,
+                of=f"d{k.dimension}" if k.output_role != "dimension" else None,
+            )
         )
     for m in spec.measures:
         name = spec.output_of(m)
@@ -932,6 +942,7 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
                 sql_type=_measure_type(m),
                 value=value,
                 source=frozenset({m.source}),
+                role="measure",
             )
         )
     grouped = Aggregate(input=plan, grain=tuple(keys), measures=tuple(measures))

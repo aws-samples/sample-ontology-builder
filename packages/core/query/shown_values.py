@@ -13,6 +13,7 @@ from sqlglot import exp
 from core.analysis.athena import QueryResult
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.column_schema import ColumnRole, ColumnSchema, read_schema
 from core.query.notes import Note, note
 
 # What a group of no value is shown as (group.no_value says it; the screen localises).
@@ -107,28 +108,46 @@ def shown(
     """A written SQL's result as it is shown: each group column's label column beside it
     (a labelled code no other output names), its groups of no value as NO_VALUE, and the
     notes that say so."""
+    result, notes, _ = shown_with_schema(snapshot, sql, found, None)
+    return result, notes
+
+
+def shown_with_schema(
+    snapshot: KnowledgeSnapshot,
+    sql: str,
+    found: QueryResult,
+    schema: ColumnSchema | None,
+) -> tuple[QueryResult, list[Note], ColumnSchema | None]:
+    """Insert labels and their roles with the same output transformation.
+
+    Existing callers need no metadata. A name beside an unknown role stays unknown;
+    naming a key does not retroactively prove every role in an arbitrary SQL result.
+    """
+    schema = read_schema(found.columns, schema)
     groups = _groups(sql, snapshot)
     if not groups:
-        return found, []
+        return found, [], schema
     named = {c.lower() for c in found.columns}
     labelled: dict[int, dict[str, str]] = {}
     said: list[tuple[str, str, str]] = []
-    for index, column in groups.items():
-        if column is None or index >= len(found.columns):
+    for index, origin in groups.items():
+        if origin is None or index >= len(found.columns):
             continue
-        labels = column_labels(snapshot, *column)
+        labels = column_labels(snapshot, *origin)
         name = label_name(found.columns[index])
         if labels and name.lower() not in named:
             labelled[index] = labels
-            said.append((found.columns[index], *column))
+            said.append((found.columns[index], *origin))
     columns: list[str] = []
     types: list[str] = []
+    positions: dict[int, int] = {}
     typed = len(found.types) == len(found.columns)
-    for index, column in enumerate(found.columns):
-        columns.append(column)
+    for index, column_name in enumerate(found.columns):
+        positions[index] = len(columns)
+        columns.append(column_name)
         types += [found.types[index]] if typed else []
         if index in labelled:
-            columns.append(label_name(column))
+            columns.append(label_name(column_name))
             types += ["varchar"] if typed else []
     rows: list[list[str | None]] = []
     for row in found.rows:
@@ -140,4 +159,19 @@ def shown(
                 out.append(labelled[index].get(value or "") if not blank else None)
         rows.append(out)
     result = replace(found, columns=columns, rows=rows, types=tuple(types) if typed else ())
-    return result, no_value_notes(columns, rows) + document_label_notes(snapshot, said)
+    if schema is not None:
+        roles = []
+        for index, role in enumerate(schema.columns):
+            roles.append(
+                ColumnRole(role=role.role, of=positions[role.of])
+                if role.of is not None
+                else ColumnRole(role=role.role)
+            )
+            if index in labelled:
+                roles.append(
+                    ColumnRole(role="dimension_label", of=positions[index])
+                    if role.role == "dimension"
+                    else ColumnRole(role="unknown")
+                )
+        schema = ColumnSchema(columns=tuple(roles))
+    return result, no_value_notes(columns, rows) + document_label_notes(snapshot, said), schema

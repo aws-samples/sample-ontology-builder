@@ -1,14 +1,15 @@
 """What each path that answers a question gives back, and how the question went
 through them: the QuerySpec first, then Ontop, then SQL the model writes."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import Self
+from typing import Any, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.column_schema import ColumnSchema, read_schema
 from core.query.notes import Note
 from core.query.read import Read
 
@@ -22,6 +23,7 @@ class PathAnswer(BaseModel):
     # Each column's type as the engine said it (QueryResult.types); "" at a position: that
     # column's not known; empty: none known. The screen shows what is not known as text.
     column_types: list[str] = []
+    column_schema: ColumnSchema | None = Field(default=None, exclude_if=lambda value: value is None)
     rows: list[list[str | None]] = []
     notes: list[str] = []
     message: str = ""
@@ -31,10 +33,31 @@ class PathAnswer(BaseModel):
     # What it read (read.py), when it answered; None: not recorded.
     read: Read | None = None
 
+    @field_validator("column_schema", mode="before")
+    @classmethod
+    def _read_column_schema(cls, value: object, info: ValidationInfo) -> ColumnSchema | None:
+        return read_schema(info.data.get("columns", []), value)
+
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
         parallel_types(self.columns, self.column_types)
+        if self.status != "answered":
+            self.column_schema = None
         return self
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        changed = dict(update or {})
+        if "column_schema" not in changed and any(
+            key in changed for key in ("columns", "sql", "source")
+        ):
+            changed["column_schema"] = None
+        copied = super().model_copy(update=changed, deep=deep)
+        copied.column_schema = (
+            read_schema(copied.columns, copied.column_schema)
+            if copied.status == "answered"
+            else None
+        )
+        return copied
 
 
 def parallel_types(columns: list[str], column_types: list[str]) -> None:

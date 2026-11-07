@@ -1,0 +1,159 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-07",
+  "base_revision": "bd212e22c2696b82aa45190b89bbb64a5881de5d",
+  "candidate_source_sha256": "7ef1266449b024e9388c58d0e0a52c0cb20ff8838eeadf4aaae2fd613b7aca11",
+  "contract": {
+    "version": 1,
+    "public_fields": [
+      "version",
+      "columns[].role",
+      "columns[].of"
+    ],
+    "model_calls_added_for_metadata": 0,
+    "warehouse_queries_added_for_metadata": 0
+  },
+  "validation": {
+    "functional_tests": {
+      "passed": 985,
+      "initial_suite_passed": 984,
+      "loopback_permission_blocked_then_passed": 1
+    },
+    "web_tests": {
+      "passed": 1230
+    },
+    "rollback": {
+      "read": 44,
+      "total": 44,
+      "reader_revision": "66a5f1ff87784846c4c1e1d66a9b8c73dfae891b"
+    },
+    "oracle": {
+      "passed_surveys": 38,
+      "primary_survey_size": 2000
+    },
+    "mypy": {
+      "status": "passed",
+      "files": 235
+    },
+    "lint": "passed",
+    "rendered_request_diff": {
+      "changed_paths": [],
+      "scope": "intent/direct/sparql/review/interpret; agent tool results are outside this comparison"
+    },
+    "mutation": {
+      "status": "passed",
+      "total_mutants": 4145,
+      "total_score": 90.29,
+      "module_scores": {
+        "__init__": 96.5,
+        "nodes": 98.32,
+        "single": 87.93,
+        "derived": 89.7,
+        "funnel": 87.01
+      },
+      "additional_sort_check": {
+        "status": "passed",
+        "mutants_tested": 8,
+        "mutants_detected": 8,
+        "new_contract_cases": 4,
+        "scope": "Sort.__post_init__ only; not a full nodes rerun",
+        "other_mutation_verdicts_unchanged": true
+      }
+    },
+    "latest_contract_tests_passed": 71,
+    "precommit": {
+      "status": "passed",
+      "passed": 9328,
+      "skipped": 59,
+      "xfailed": 2,
+      "duration_seconds": 1536.87,
+      "module_count": 506
+    },
+    "compiler_comparison": {
+      "cases": 40,
+      "compiled": 30,
+      "refused": 10,
+      "sql_changes": 0,
+      "checked_sql_changes": 0,
+      "status_or_refusal_changes": 0,
+      "unexpected_errors": 0,
+      "scope": "fixed stored spec/snapshot compilation, no query execution or controlled timing experiment"
+    },
+    "commit_hook": {
+      "status": "passed",
+      "passed": 9328,
+      "skipped": 59,
+      "xfailed": 2,
+      "duration_seconds": 1460.33,
+      "commit": "e13761280883722cb954857c1e7da8dab42136f1"
+    }
+  },
+  "offline_ontop_coverage": {
+    "captured_cases": 1,
+    "passed": 1,
+    "unknown_columns": 0,
+    "sql_changed": false,
+    "captured_inputs": [
+      "sparql",
+      "head",
+      "native_sql"
+    ],
+    "synthetic_inputs": [
+      "empty knowledge snapshot"
+    ],
+    "scope": "production role analysis and head projection; not a replay of the whole original customer execution"
+  },
+  "live_evaluation": {
+    "status": "blocked_awaiting_explicit_user_approval",
+    "planned_questions": 58,
+    "completed_questions": 0,
+    "model_calls": 0,
+    "warehouse_queries": 0,
+    "verdicts": null,
+    "route_not_measured": null,
+    "budget": {
+      "model_micros": 12000000,
+      "scan_bytes": 21474836480,
+      "wall_seconds": 1800
+    },
+    "criteria_frozen_before_calls": true,
+    "execution_manifest_sha256": "a3b6734ca65097d5f66016cb98fe9f5d04cf4a77cef731f6592f58d20f600fdb"
+  },
+  "grader_migration": {
+    "canonical_changed": false,
+    "candidate_ready": true,
+    "requires": "same-batch paired grading and independent difference review, then producer/reader deployment verification"
+  },
+  "private_evidence_sha256": {
+    "verification.json": "d0578669b330d3a1024d9ed5445d864b9869f3df031caa3da9104b7253d43a5e",
+    "gates/oracle-2k.log": "71712682cb625c4d654b4db8289d9a6ebdf596e221cfbdc330627804019ad11e",
+    "gates/golden-and-boundaries.log": "1e09a5796dba83e3001199784ba87bcc28f4847f473aaad8ebae3278d4d1c446",
+    "gates/mcp-stdio.log": "3a0934a0d39527281353ac978dced94348902349f24910579c52056fc7cb3187",
+    "gates/rollback.log": "f28ab260483b2b9efad26df287a9e28ed6f1eed39a287562ef4fbccec95d9bcd",
+    "gates/mypy.log": "2ca750b2e4c411a0619986f3bea93e1d208d2ea1980cf8d32fc0994cfb6a2417",
+    "gates/web-tests.log": "fab0485a9c53ea597cc185e1d0e9c63f46528df065f2297c01b76a656461452c",
+    "gates/web-lint.log": "fab63bd555e8eeeb074964047707d93a557bea2cc6e634ad1aea16c2737c8ce5",
+    "request-diff.log": "29037b10cb555bd4560e8981ff484558d4d3828fe5f37cb224bd83063f28fb9e",
+    "ontop-capture-review/replay-manifest.json": "d9e5b950a38267d2ffab47da148554df31038b003c19a691ae3b512b67c32807",
+    "ontop-capture-review/replay-result.json": "9034f1a18a5b8f6b988b3bbd4de9456d8abcd355ff1be5501fbaf9766300ea62",
+    "evaluation/plan-v2.json": "303ae51ef113d928ec558aff2b166559d93543886b144a3806ce701bf882283b",
+    "evaluation/execution-v2.json": "644c50b4331e9a3c53042dba72cc1fd7fbbe18dd4b2a3cf3e139fe881cdeec65",
+    "evaluation/live-v2-blocked.json": "c9e0cd56b3022ec3a4f6ae3562af99ab3b0907f4906c216e4d7d2a3da37a9f11",
+    "gates/mutation-final-report.log": "5b67f4b02b1c399f38189045ea70f42005df733630cda3196fa2e3d68bfdc55f",
+    "gates/final-contract-tests.log": "1e275ebfe505be813f81a0f7aba48a60d343d9f7fb68433db67a1d94339e828a",
+    "gates/mypy-final.log": "2ca750b2e4c411a0619986f3bea93e1d208d2ea1980cf8d32fc0994cfb6a2417",
+    "gates/web-typecheck-final.log": "3d73e68057d047e8f9c6f452f9ffb41e457049664ab54cdbfdc9ecced836a962",
+    "gates/api-types-required-version.log": "79d08636c75322a42964a694170f6b24c1de8e2d5b7ea1fcb7480c53018eebed",
+    "evaluation/execution-v3.json": "a3b6734ca65097d5f66016cb98fe9f5d04cf4a77cef731f6592f58d20f600fdb",
+    "evaluation/migration/recovery-verification.json": "cdecc26c8f8d0c63d872719033ca7b741987592b12b00b93afd828897691575b",
+    "evaluation/migration/RECOVERY.md": "ee3280febe272350ffd848bb9aa9d05185e294761b2038856fb220e00409e78d",
+    "compile-identity-v3/manifest.json": "8d713b17e160efcf79a83f2b5e0808ed6dd0f202ade686a11e026ba5551d3b47",
+    "compile-identity-v3/results.json": "d2248ea489b645a205c6e75ecf7283702f61fd6d7751be375e80b8f39ab96ad5",
+    "compile-identity-v3/summary.json": "8731715e56e75a7b4fac9b2ada467b5e515585f191da43c2d5a44022b821fe50",
+    "gates/api-types.log": "4ccf4757f7bc41d32edcf1d0e2d1ba7e28df5a114218354cabdc19576f5b5bec",
+    "gates/precommit-product-final.log": "e0176f3f7b4c9d5d497d1c4a757c3414251a3ab2ed202c988ac9002ca27747eb",
+    "gates/sort-contract-mutation.json": "48a64bb2afedad494de3744d13d0856f5fd191342c2b2ce7cec0ac1d2c936008",
+    "gates/sort-contract-mutation.log": "f6b1ccd3220446164cf7ee657fc2655c12418423b746d3365c75ba1dc6440bab",
+    "gates/sort-contract-orchestration.log": "2e65b8e4797e92ac48ed0e37118f9b12781c2b14ac180b7f2164571930894832"
+  }
+}

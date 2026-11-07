@@ -12945,6 +12945,16 @@
       "title": "Column Types",
       "default": []
      },
+     "column_schema": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ColumnSchema"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "column_readings": {
       "items": {
        "type": "string"
@@ -16233,6 +16243,62 @@
      "column"
     ],
     "title": "ColumnRef"
+   },
+   "ColumnRole": {
+    "properties": {
+     "role": {
+      "type": "string",
+      "enum": [
+       "dimension",
+       "dimension_label",
+       "dimension_kind",
+       "measure",
+       "unknown"
+      ],
+      "title": "Role"
+     },
+     "of": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Of"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "role"
+    ],
+    "title": "ColumnRole"
+   },
+   "ColumnSchema": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "const": 1,
+      "title": "Version",
+      "default": 1
+     },
+     "columns": {
+      "items": {
+       "$ref": "#/components/schemas/ColumnRole"
+      },
+      "type": "array",
+      "title": "Columns"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "version",
+     "columns"
+    ],
+    "title": "ColumnSchema"
    },
    "ColumnUpdate": {
     "properties": {
@@ -20343,6 +20409,16 @@
       "type": "array",
       "title": "Columns",
       "default": []
+     },
+     "column_schema": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ColumnSchema"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "rows": {
       "items": {
@@ -25414,6 +25490,16 @@
       "type": "array",
       "title": "Column Types",
       "default": []
+     },
+     "column_schema": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ColumnSchema"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "rows": {
       "items": {

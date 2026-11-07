@@ -16,6 +16,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.row_identity import row_identity_of
 from core.query.alike_tables import alike_tables
 from core.query.code_values import ValueUnchecked, unchecked_values
+from core.query.column_schema import ColumnRole, ColumnSchema
 from core.query.contradiction import SPEC_CODE, in_spec
 from core.query.key_days import CODE as KEY_CONDITION
 from core.query.key_days import KeyConditionRefused, as_period
@@ -98,6 +99,7 @@ class PlanCompiled:
     reads: frozenset[str]
     base_table: str
     labels: tuple[str, ...]
+    column_schema: ColumnSchema | None = None
     code_columns: dict[str, str] = field(default_factory=dict)
     name_columns: dict[str, str] = field(default_factory=dict)
     # 정의 표 id.per_group: d{i} -> the other identifier its breakdown's rows may be by.
@@ -268,6 +270,7 @@ def compile_plan(
         reads=lowered.reads,
         base_table=_base_table(snapshot, bound),
         labels=tuple(o.label for o in shown.outputs),
+        column_schema=_column_schema(shown),
         code_columns={f"d{i}": d.code_domain for i, d in dims.items() if d.code_domain},
         name_columns={f"d{i}": _name_column(bound, d) for i, d in dims.items() if d.name},
         kind_columns={
@@ -297,6 +300,20 @@ def compile_plan(
         points=_points(plan),
         plan=plan,
         bound=bound,
+    )
+
+
+def _column_schema(project: Project) -> ColumnSchema:
+    """The final logical outputs' roles, before rendering adds display-only names."""
+    positions = {output.name: index for index, output in enumerate(project.outputs)}
+    return ColumnSchema(
+        columns=tuple(
+            ColumnRole(
+                role=output.role,
+                of=positions[output.of] if output.of is not None else None,
+            )
+            for output in project.outputs
+        )
     )
 
 

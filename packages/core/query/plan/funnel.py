@@ -89,10 +89,23 @@ def plan_funnel(spec: BoundSpec) -> Plan:
     shown = Project(
         input=funnel,
         outputs=(
-            Output(name="i", label="순서", sql_type="INTEGER", value="i"),
-            Output(name="label", label="단계", sql_type="VARCHAR", value="label"),
-            Output(name="n", label="도달한 대상", sql_type="BIGINT", value="n"),
-            Output(name="share", label="첫 단계 대비", sql_type="DOUBLE", value="share"),
+            Output(name="i", label="순서", sql_type="INTEGER", value="i", role="dimension"),
+            Output(
+                name="label",
+                label="단계",
+                sql_type="VARCHAR",
+                value="label",
+                role="dimension_label",
+                of="i",
+            ),
+            Output(name="n", label="도달한 대상", sql_type="BIGINT", value="n", role="measure"),
+            Output(
+                name="share",
+                label="첫 단계 대비",
+                sql_type="DOUBLE",
+                value="share",
+                role="measure",
+            ),
         ),
     )
     return Sort(input=shown, keys=TotalOrder((SortKey("i"),), ("i",)))

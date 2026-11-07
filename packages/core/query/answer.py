@@ -8,7 +8,7 @@ import pathlib
 import re
 import time
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field, replace
@@ -17,7 +17,7 @@ from functools import partial
 from typing import Any, Self
 
 import sqlglot
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationInfo, field_validator, model_validator
 
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.documents.evidence import DocumentEvidence
@@ -30,6 +30,7 @@ from core.query.age_reference import age_reference
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
 from core.query.code_set_choice import code_set_choice
+from core.query.column_schema import ColumnRole, ColumnSchema, read_schema, unknown_schema
 from core.query.context import ContextTooLarge, ModelBusy
 from core.query.data_dates import checked, measured_days
 from core.query.default_filter import (
@@ -234,6 +235,9 @@ class Answer(BaseModel):
     # text, varchar. "" at a position: that column's type is not known, shown as text.
     # Empty: none known (an answer stored before types were kept), all shown as text.
     column_types: list[str] = []
+    # Metadata belongs to this exact rendered result. Absence is a legacy/unknown
+    # contract, never permission to reconstruct roles from labels or an old spec.
+    column_schema: ColumnSchema | None = Field(default=None, exclude_if=lambda value: value is None)
     # How each column reads (readings.py), in the columns' order: "percent" a share of a
     # whole (its value a fraction, shown as a percentage), "number", "" not told. Empty:
     # none a share (or an answer stored before it was kept). The rows keep the values.
@@ -297,10 +301,50 @@ class Answer(BaseModel):
     # nothing or looks one entity up (_outside_asked), never on a reading set aside.
     _count_outside: Outside | None = PrivateAttr(default=None)
 
+    @field_validator("column_schema", mode="before")
+    @classmethod
+    def _read_column_schema(cls, value: object, info: ValidationInfo) -> ColumnSchema | None:
+        return read_schema(info.data.get("columns", []), value)
+
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
         parallel_types(self.columns, self.column_types)
+        if self.status != "answered":
+            self.column_schema = None
         return self
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        """Prevent Pydantic's unchecked copy from attaching old roles to a new result.
+
+        Even equal-width columns can have different roles after a projection, SQL,
+        producer or calculation change. Such replacements must supply their own
+        schema; wording-only corrections can retain the existing one. Revalidate
+        explicitly supplied metadata too, without making legacy answers unreadable.
+        """
+        result = super().model_copy(update=update, deep=deep)
+        if result.status != "answered":
+            result.column_schema = None
+            return result
+        if update is not None and "column_schema" not in update:
+            replaced = any(
+                name in update and update[name] != getattr(self, name)
+                for name in ("columns", "sql", "source", "engine")
+            )
+            if "spec" in update and update["spec"] is not self.spec:
+                other = update["spec"]
+                if isinstance(self.spec, QuerySpec) and isinstance(other, QuerySpec):
+                    # Final wording may be corrected without replacing the executed
+                    # computation. Every other spec change needs its own metadata.
+                    prose = {"reason", "assumed_terms"}
+                    replaced |= self.spec.model_dump(exclude=prose) != other.model_dump(
+                        exclude=prose
+                    )
+                else:
+                    replaced = True
+            if replaced:
+                result.column_schema = None
+        result.column_schema = read_schema(result.columns, result.column_schema)
+        return result
 
     @model_validator(mode="after")
     def _legacy_scope_selection(self) -> Self:
@@ -365,6 +409,7 @@ class _Ready:
     code_columns: dict[str, str] = field(default_factory=dict)
     # A query whose rows are not the spec's breakdown and measures (a funnel's steps).
     labels: list[str] = field(default_factory=list)
+    column_schema: ColumnSchema | None = None
     newest_kept: bool = False
     points: tuple[plan_compiler.PointCheck, ...] = ()
     # How it was computed (the plan's basis notes): said in the answer's read, not its notes.
@@ -385,6 +430,7 @@ def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
         kind_columns=compiled.kind_columns,
         code_columns=compiled.code_columns,
         labels=list(compiled.labels) if funnel else [],
+        column_schema=compiled.column_schema,
         newest_kept=compiled.newest_kept,
         points=compiled.points,
     )
@@ -1980,7 +2026,7 @@ def _found(
         rows = replace(rows, rows=kept)
         cut = "answer.truncated_newest" if compiled.newest_kept else "answer.truncated"
         result.notes.append(note(cut, limit=spec.limit))
-    columns, column_types, rendered = _render(spec, compiled, rows, snapshot)
+    columns, column_types, rendered, schema = _render(spec, compiled, rows, snapshot)
     result.notes += no_value_notes(columns, rendered) + document_label_notes(
         snapshot, [(d.label, d.table, d.column) for d in spec.dimensions]
     )
@@ -1992,6 +2038,7 @@ def _found(
             "status": "answered",
             "columns": columns,
             "column_types": column_types,
+            "column_schema": schema,
             "rows": rendered,
             "scanned_bytes": rows.scanned_bytes,
             "estimate": read_estimate(snapshot, compiled.sql, sized),
@@ -2182,12 +2229,13 @@ def _spec_read(
     own, _ = ready.rows(found.rows)
     typed = len(found.types) - ready.carried
     rows = replace(found, rows=own[: spec.limit], types=found.types[:typed] if typed > 0 else ())
-    columns, types, rendered = _render(spec, ready, rows, snapshot)
+    columns, types, rendered, schema = _render(spec, ready, rows, snapshot)
     return {
         "sql": ready.sql,
         "sql_pretty": _pretty(ready.sql),
         "columns": columns,
         "column_types": types,
+        "column_schema": schema,
         "rows": rendered,
         "spec": spec,
         "read": answer_read(snapshot, ready.sql, None, source_id=snapshot.table(table).source_id),
@@ -2276,6 +2324,7 @@ def _sql_read(
         "sql_pretty": _pretty(sql),
         "columns": found.columns,
         "column_types": types_for(found.columns, found.types),
+        "column_schema": unknown_schema(len(found.columns)),
         "rows": found.rows[:ROWS_SHOWN],
         "read": answer_read(snapshot, sql, None, source_id=snapshot.table(table).source_id),
         "notes": unapplied_notes(snapshot, "", {table}, sql),
@@ -2499,13 +2548,13 @@ def _not_answered(
 
 def _render(
     spec: QuerySpec, compiled: _Ready, rows: QueryResult, snapshot: KnowledgeSnapshot
-) -> tuple[list[str], list[str], list[list[str | None]]]:
+) -> tuple[list[str], list[str], list[list[str | None]], ColumnSchema | None]:
     """The answer's columns, their types and rows: the SQL returns each dimension, then
     its name column when one was joined, then the measures. Code names from code lists
     are added here, text (varchar). The types are none when the SQL's are not
     one for each column it returned."""
     domains = {d.id: d.values for d in snapshot.code_domains}
-    columns, layout = _layout(spec, compiled, snapshot)
+    columns, layout, schema = _layout(spec, compiled, snapshot)
     labels = _value_labels(snapshot, spec)
     rendered = []
     for row in rows.rows:
@@ -2526,7 +2575,7 @@ def _render(
         for i in keys:
             if out[i] is None or out[i] == "":
                 out[i] = NO_VALUE
-    return columns, _types_of(layout, rows.types, len(columns)), rendered
+    return columns, _types_of(layout, rows.types, len(columns)), rendered, schema
 
 
 def _value_labels(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, dict[str, str]]:
@@ -2541,27 +2590,45 @@ def _value_labels(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, dic
 
 def _layout(
     spec: QuerySpec, compiled: _Ready, snapshot: KnowledgeSnapshot | None = None
-) -> tuple[list[str], list[tuple[str, str | None]]]:
+) -> tuple[list[str], list[tuple[str, str | None]], ColumnSchema | None]:
     """The answer's columns and how each dimension's are read from a row (kind, code
     domain): its value, then which identifier it is and its joined name when the SQL
     returns them (each a value), a code's name from its list (none), or, of a column with
     value labels and no other name, its label (none); the measures after."""
     columns: list[str] = []
     layout: list[tuple[str, str | None]] = []
+    # Each final column either consumes one compiled output or is a name added here.
+    # Keep their positions while making the actual layout, rather than reading roles
+    # back from its labels or the cells.
+    source_positions: list[int | None] = []
+    added_names: dict[int, int] = {}
+    source_index = 0
+
+    def consumed() -> None:
+        nonlocal source_index
+        source_positions.append(source_index)
+        source_index += 1
+
     labelled = _value_labels(snapshot, spec) if snapshot is not None else {}
     for index, dimension in enumerate(spec.dimensions):
+        dimension_index = len(columns)
         columns.append(dimension.label)
         layout.append(("value", "key"))
+        consumed()
         if f"d{index}" in compiled.kind_columns:
             # Which identifier the value is (정의 표 id.per_group).
             columns.append(f"{dimension.label} 식별자")
             layout.append(("value", None))
+            consumed()
         if f"d{index}" in compiled.name_columns:
             columns.append(label_name(dimension.label))
             layout.append(("value", None))
+            consumed()
         if f"d{index}" in compiled.code_columns:
             columns.append(label_name(dimension.label))
             layout.append(("code", compiled.code_columns[f"d{index}"]))
+            added_names[len(source_positions)] = dimension_index
+            source_positions.append(None)
         elif (
             f"d{index}" not in compiled.name_columns
             and f"{dimension.table}.{dimension.column}" in labelled
@@ -2570,11 +2637,31 @@ def _layout(
             # joined: its label beside it, read from the knowledge after the SQL.
             columns.append(label_name(dimension.label))
             layout.append(("label", f"{dimension.table}.{dimension.column}"))
+            added_names[len(source_positions)] = dimension_index
+            source_positions.append(None)
     columns += [m.label for m in spec.measures]
+    for _ in spec.measures:
+        consumed()
     if compiled.labels:
         # A query of its own shape (a funnel's steps) names its columns itself.
         columns, layout = list(compiled.labels), []
-    return columns, layout
+        return columns, layout, read_schema(columns, compiled.column_schema)
+    raw = read_schema(range(source_index), compiled.column_schema)
+    if raw is None:
+        return columns, layout, None
+    positions = {
+        source: final for final, source in enumerate(source_positions) if source is not None
+    }
+    roles = []
+    for final, source in enumerate(source_positions):
+        if source is None:
+            roles.append(ColumnRole(role="dimension_label", of=added_names[final]))
+        else:
+            role = raw.columns[source]
+            roles.append(
+                ColumnRole(role=role.role, of=positions[role.of] if role.of is not None else None)
+            )
+    return columns, layout, ColumnSchema(columns=tuple(roles))
 
 
 def _plan_fits(spec: QuerySpec, compiled: plan_compiler.PlanCompiled) -> bool:
@@ -2583,7 +2670,7 @@ def _plan_fits(spec: QuerySpec, compiled: plan_compiler.PlanCompiled) -> bool:
     ready = _planned(compiled)
     if ready.labels:
         return True
-    _, layout = _layout(spec, ready)
+    _, layout, _ = _layout(spec, ready)
     return len(compiled.labels) == sum(k == "value" for k, _ in layout) + len(spec.measures)
 
 
@@ -3601,6 +3688,7 @@ def _cascade(
                 "source": got.source,
                 "columns": got.columns,
                 "column_types": got.column_types,
+                "column_schema": got.column_schema,
                 "rows": got.rows,
                 "notes": [*notes, *cut],
                 "reason_shown": own,
@@ -4221,6 +4309,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 "read": counted.read,
                 "columns": counted.columns,
                 "column_types": counted.column_types,
+                "column_schema": counted.column_schema,
                 "rows": counted.rows,
                 "message": (
                     f"{counted.basis.text} {counted.note.params['figure']}입니다. {empty.text}"
@@ -4344,6 +4433,7 @@ class _Recount:
     rows: list[list[str | None]]
     start: date
     end: date
+    column_schema: ColumnSchema | None = None
 
 
 def _pretty(sql: str) -> str:
@@ -4562,7 +4652,7 @@ def _sql_to_the_data(
         asked = note("text", text="같은 길이의 기간")
         start, end = r.start - back, newest
         source_id = tables[r.table].source_id
-        return _Recount(
+        counted = _Recount(
             note=note(
                 "period.data_clock",
                 newest=str(newest),
@@ -4590,10 +4680,34 @@ def _sql_to_the_data(
             read=answer_read(snapshot, sql, None, source_id=source_id),
             columns=list(given.columns),
             column_types=list(given.column_types),
+            # Only literals changed in this recount. A displayed layout that differs
+            # from the newly read raw output cannot carry its old metadata.
+            column_schema=(
+                read_schema(given.columns, given.column_schema)
+                if list(found.columns) == given.columns
+                else None
+            ),
             rows=[list(found.rows[0])],
             start=start,
             end=end,
         )
+        if given.engine == "ontop" and counted.column_schema is not None:
+            # This recount keeps the proven output layout and changes date literals
+            # alone. Connect its final SQL to the original projection decision using
+            # hashes, so a private receipt can validate that same production chain.
+            with span(
+                "answer.columns.recount",
+                producer="ontop",
+                source_sha256=hashlib.sha256(given.source.encode()).hexdigest(),
+                old_sql_sha256=hashlib.sha256(given.sql.encode()).hexdigest(),
+                new_sql_sha256=hashlib.sha256(sql.encode()).hexdigest(),
+                columns_preserved=True,
+                schema_preserved=True,
+                knowledge_version=snapshot.version,
+                reason="date_literals_shifted",
+            ):
+                pass
+        return counted
     return None
 
 
@@ -4668,7 +4782,7 @@ def _to_the_data(
         return None
     if len(own) != 1:
         return None
-    columns, column_types, rendered = _render(
+    columns, column_types, rendered, schema = _render(
         reading.spec, ready, replace(found, rows=own), snapshot
     )
     figure = ", ".join(
@@ -4718,6 +4832,7 @@ def _to_the_data(
         read=read,
         columns=columns,
         column_types=column_types,
+        column_schema=schema,
         rows=rendered,
         start=start,
         end=end,

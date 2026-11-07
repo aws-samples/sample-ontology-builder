@@ -7,13 +7,22 @@ import random
 import threading
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field, PrivateAttr, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    PrivateAttr,
+    ValidationInfo,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from core.query.answer import Answer
+from core.query.column_schema import ColumnSchema, read_schema
 from core.query.firewall import DataScope
 from core.query.notes import Note
 from core.query.path import parallel_types
@@ -138,6 +147,7 @@ class OntopRun(BaseModel):
     columns: list[str] = []
     # Each column's type as the engine said it, as an answer's (Answer.column_types).
     column_types: list[str] = []
+    column_schema: ColumnSchema | None = Field(default=None, exclude_if=lambda value: value is None)
     rows: list[list[str | None]] = []
     message: str = ""
     # When it was asked for: past its deadline unanswered, it failed (deadlines.py).
@@ -154,10 +164,29 @@ class OntopRun(BaseModel):
     # shows what it said again only while the reader's scope covers this one.
     compared_within: AnsweredScope | None = Field(default=None, exclude=True)
 
+    @field_validator("column_schema", mode="before")
+    @classmethod
+    def _read_column_schema(cls, value: object, info: ValidationInfo) -> ColumnSchema | None:
+        return read_schema(info.data.get("columns", []), value)
+
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
         parallel_types(self.columns, self.column_types)
+        if self.status != "answered":
+            self.column_schema = None
         return self
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        fields = dict(update or {})
+        if {"columns", "sql"} & fields.keys() and "column_schema" not in fields:
+            fields["column_schema"] = None
+        result = super().model_copy(update=fields, deep=deep)
+        result.column_schema = (
+            read_schema(result.columns, result.column_schema)
+            if result.status == "answered"
+            else None
+        )
+        return result
 
 
 class RunLease(BaseModel):

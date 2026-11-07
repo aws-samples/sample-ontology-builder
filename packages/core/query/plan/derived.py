@@ -726,7 +726,15 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     derived = {d.index: d for d in spec.derived}
     labels = _labels(spec)
     outputs = [
-        Output(name=k.name, label=k.label, sql_type=types[k.name], value=k.name, source=k.source)
+        Output(
+            name=k.name,
+            label=k.label,
+            sql_type=types[k.name],
+            value=k.name,
+            source=k.source,
+            role=k.output_role,
+            of=f"d{k.dimension}" if k.output_role != "dimension" else None,
+        )
         for k in keys
     ]
     for i in range(spec.outputs):
@@ -739,6 +747,7 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
                 sql_type=_type(found, types) if found else types[name],
                 value=name,
                 source=frozenset({found.source if found else _base(spec)[i].source}),
+                role="measure",
             )
         )
     if spec.compare:
