@@ -183,6 +183,11 @@ test-js:
 # the edge of the hour a job is given.
 .e2e:
   extends: .gate
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - packages/apps/web/test-results/
   script:
     # The smoke tests drive the web app over an API of their own (uvicorn).
     - mise run ci-setup-node
