@@ -600,31 +600,44 @@ test('a month with no value is drawn as no light at all, in the browser', async 
   await expect(plot).toBeVisible();
   // The thread keeps its newest lines in view, the table under the chart among them, and
   // a canvas off screen is not drawn (useAmbient): the chart is brought into view to be
-  // drawn, then given its reveal.
+  // drawn. Observe an actual frame rather than assuming a wall-clock wait painted it.
   await plot.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(1400);
   // How much light the canvas holds in a column: at a month with a value, and at the gap.
-  const light = await plot.evaluate((el) => {
-    const canvas = el.querySelector('canvas')!;
-    const ctx = canvas.getContext('2d')!;
-    const ratio = canvas.width / el.clientWidth;
-    const ticks = [...el.querySelectorAll<HTMLElement>('.trend-tick-x')].map((t) => t.offsetLeft);
-    const column = (x: number) => {
-      const data = ctx.getImageData(Math.round(x * ratio), 0, 1, canvas.height).data;
-      let most = 0;
-      // Colors come back unpremultiplied: a pixel all but transparent reads as white, so
-      // its light is weighed by how opaque it is.
-      for (let i = 0; i < data.length; i += 4) {
-        most = Math.max(most, ((data[i] + data[i + 1] + data[i + 2]) * data[i + 3]) / 255);
-      }
-      return most;
-    };
-    // Half way between January and February, and at March, which has no value.
-    return { value: column((ticks[0] + ticks[1]) / 2), gap: column(ticks[2]) };
-  });
-  expect(light.value).toBeGreaterThan(300);
-  // Only the hairline grid is there: no line, no strand, no curtain, no 0.
-  expect(light.gap).toBeLessThan(120);
+  const readLight = () =>
+    plot.evaluate((el) => {
+      const canvas = el.querySelector('canvas')!;
+      const ctx = canvas.getContext('2d')!;
+      const ratio = canvas.width / el.clientWidth;
+      const ticks = [...el.querySelectorAll<HTMLElement>('.trend-tick-x')].map((t) => t.offsetLeft);
+      const column = (x: number) => {
+        const data = ctx.getImageData(Math.round(x * ratio), 0, 1, canvas.height).data;
+        let most = 0;
+        // Colors come back unpremultiplied: a pixel all but transparent reads as white, so
+        // its light is weighed by how opaque it is.
+        for (let i = 0; i < data.length; i += 4) {
+          most = Math.max(most, ((data[i] + data[i + 1] + data[i + 2]) * data[i + 3]) / 255);
+        }
+        return most;
+      };
+      // May must also be drawn: otherwise a left-to-right reveal could hide a broken gap.
+      return {
+        value: column((ticks[0] + ticks[1]) / 2),
+        gap: column(ticks[2]),
+        lastValue: column(ticks[4]),
+      };
+    });
+  await expect
+    .poll(async () => {
+      await plot.scrollIntoViewIfNeeded();
+      const light = await readLight();
+      return {
+        valueIsDrawn: light.value > 300,
+        lastValueIsDrawn: light.lastValue > 300,
+        // Only the hairline grid is there: no line, no strand, no curtain, no 0.
+        gapIsEmpty: light.gap < 120,
+      };
+    })
+    .toEqual({ valueIsDrawn: true, lastValueIsDrawn: true, gapIsEmpty: true });
 });
 
 test('how an answer was read opens in its own window from a button, and closing it goes back to the button', async ({
