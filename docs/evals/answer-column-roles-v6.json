@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-07",
+  "measured_commit": "bc62b3bf9ea09c8d583bccca8fde0c0bbfeb43db",
+  "measured_source_sha256": "9ba47f766b2f2faefff512b30dbe45fad734d7662ec27024c764bd2e0634eff0",
+  "completed_questions": 58,
+  "approved_batches": 1,
+  "executed_batches": 1,
+  "automatic_reruns": 0,
+  "limits": {
+    "model_usd": 12,
+    "scan_bytes": 21474836480,
+    "wall_seconds": 1800
+  },
+  "usage": {
+    "model_usd": 6.795797,
+    "unknown_model_micros": 0,
+    "scan_bytes": 7705204,
+    "unknown_scan_bytes": 0,
+    "wall_seconds": 497.420156,
+    "recorded_model_spans": 123
+  },
+  "question_status_counts": {
+    "answered": 51,
+    "needs_clarification": 6,
+    "not_answerable": 1
+  },
+  "grading": {
+    "old": {
+      "PASS": 58,
+      "FAIL": 0,
+      "UNVERIFIED": 0
+    },
+    "new": {
+      "PASS": 57,
+      "FAIL": 0,
+      "UNVERIFIED": 1
+    },
+    "transitions": {
+      "PASS": {
+        "PASS": 57,
+        "FAIL": 0,
+        "UNVERIFIED": 1
+      },
+      "FAIL": {
+        "PASS": 0,
+        "FAIL": 0,
+        "UNVERIFIED": 0
+      },
+      "UNVERIFIED": {
+        "PASS": 0,
+        "FAIL": 0,
+        "UNVERIFIED": 0
+      }
+    },
+    "measurement_status": {
+      "measured": 50,
+      "not_applicable": 7,
+      "route_not_measured": 1
+    },
+    "raw_unverified_retained": 1,
+    "reason": "roles_unknown in predeclared unsupported computed_projection",
+    "same_58_full_receipts": true,
+    "each_grader_executions": 1
+  },
+  "criteria": {
+    "passed_with_predeclared_route_scope": true,
+    "raw_all_58_new_pass": false,
+    "checks": {
+      "supported_unexpected_unverified": 0,
+      "route_evidence_violations": 0,
+      "measured_missing_schema": 0,
+      "measured_unknown_columns": 0,
+      "independent_numeric_reference_failures": 0,
+      "independent_review_pending_differences": 0,
+      "unsupported_raw_pass_to_unverified_preserved": 1,
+      "metadata_extra_model_or_sql_calls": 0
+    },
+    "criteria_gold_and_route_policy_changed": false,
+    "independently_reviewed_differences": 1,
+    "new_pass_reference_kinds": {
+      "pinned_numeric": 43,
+      "allowed_status": 7,
+      "non_numeric_contract_only": 6,
+      "pinned_independent_csv": 1
+    },
+    "limits": "Checks the pinned numeric/key/order/status references, not every business interpretation or a fresh warehouse recomputation."
+  },
+  "live_coverage": {
+    "queryspec": {
+      "answers": 55,
+      "tabular_answers": 48,
+      "measured_tabular_answers": 48,
+      "measured_columns": 70,
+      "measured_unknown_columns": 0,
+      "measured_schema_issues": 0,
+      "route_not_measured": 0,
+      "live_coverage": "measured"
+    },
+    "ontop": {
+      "answers": 3,
+      "tabular_answers": 3,
+      "measured_tabular_answers": 2,
+      "measured_columns": 4,
+      "measured_unknown_columns": 0,
+      "measured_schema_issues": 0,
+      "route_not_measured": 1,
+      "live_coverage": "measured"
+    },
+    "ontop_shape_counts": {
+      "scalar_aggregate": 2,
+      "group_by": 1
+    },
+    "ontop_shapes_by_producer_status": {
+      "scalar_aggregate/unsupported": 1,
+      "group_by/supported": 1,
+      "scalar_aggregate/supported": 1
+    },
+    "supported_group_by_answers": 1,
+    "supported_group_schema": {
+      "dimensions": 2,
+      "measures": 1
+    },
+    "supported_scalar_answers": 1,
+    "unsupported_scalar_answers": 1,
+    "producer_evidence_mismatches": 0
+  },
+  "offline_minimum": {
+    "passed_captured_cases": 1,
+    "group_dimensions": 1,
+    "group_measures": 1,
+    "aggregate": "COUNT(DISTINCT)",
+    "synthetic_catalog_and_result": true,
+    "scope": "metadata generation and transport; not original customer values or permissions",
+    "live_coverage_reported_separately": true
+  },
+  "previous_failure_mapping": {
+    "index_base": 0,
+    "ranked_rental_categories_index": 3,
+    "june_2026_payment_count_index": 2,
+    "previous_failed_case_now_answered_by": "ontop",
+    "payment_count_answered_in_both_runs": true,
+    "original_question_hashes_and_verdicts_preserved": true,
+    "not_a_controlled_v5_v6_model_accuracy_ab": true
+  },
+  "prior_v5_records_unchanged": true,
+  "canonical_checker_changed": false,
+  "deployed": false,
+  "private_evidence_sha256": {
+    "evaluation/execution-v6.json": "97d50b93a8810f7df5f4963f9360a5a4bd48599244e0c3e4967575541b5f62b3",
+    "evaluation/approval-user-bc62b3bf9-v6.json": "6381e3a82d863dc15153cd3c9634a7244ee209048dc803c330aad20a474cabde",
+    "evaluation/approval-v6-one-batch.claim.json": "e2db5e72ad15a5d616996a0d724c2a6f2ad1cc81740558c4e5b12ecd0c0e38c4",
+    "evaluation/approval-v6-one-batch.result.json": "63a8c5a788df1671c8c3d3f548644bbe5d7f5c1f3ec280462a7e98eab8956070",
+    "evaluation/launch-v6-readiness.json": "a1a244e77c1b3c603b0d6e7ccdf4a1107061033d7b0af52909faa55ec2f07bbd",
+    "evaluation/independent-readiness-v6.json": "f07223f5ae8ad59e64793dffc1e5bfc5ee402663499cb235cead81b17a9aa6a3",
+    "evaluation/live-v6/batch.json": "9ccaab4508a9fec408e200dcf27e87ec130ad3e1dd28c93071d1e8cb9321d744",
+    "evaluation/live-v6/paired-report.json": "47d805d55d5091b424a6ff76b61b6119017138f80561c4584f79156b49e5f6f1",
+    "evaluation/live-v6/execution-summary.json": "9de3a7b5c934a2e3649e13c87a52d9071503b1e068b3f45b11f4200fe5f83e08",
+    "evaluation/live-v6/ontop-structure.json": "6b3736f99fbb06a554eba7b3a9b04b1b0361a03adbadc6832bf0dd39c2132dfc",
+    "evaluation/independent-difference-protocol-v6.md": "880d0515123c90c9e08928316d78528d6b8b210b3fbc27118abe9ac315c78eeb",
+    "evaluation/independent-review-v6/difference-review.json": "55442e0f94a55b20a0cd19166828d5897b3eec889b4f915ce8387b13ba947c8b",
+    "evaluation/offline-capture-kind-v6.json": "3de6a2abcf123bbf7288153e0f5ed4d62460220174ca280c9fc0ef09ce739bf0"
+  }
+}
