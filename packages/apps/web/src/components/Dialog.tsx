@@ -56,6 +56,13 @@ export function Dialog({
       className={['dialog', wide && 'dialog-wide', className].filter(Boolean).join(' ')}
       style={style}
       aria-label={title}
+      // Escape closes through React too. A native close leaves `open` true until its
+      // queued close event, so a quick new selection can otherwise be lost in that gap.
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        onClose();
+      }}
       // A dialog opened inside this one closes too; React passes that event up the tree.
       // The platform fires `close` a task after the closing, in Chromium at times a frame
       // later: one that finds the dialog open is an old closing's, the dialog opened again

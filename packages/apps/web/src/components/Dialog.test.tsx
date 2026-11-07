@@ -77,6 +77,81 @@ test('a close event that arrives after the dialog was opened again leaves it ope
   }
 });
 
+test('Escape clears the selected item before another Enter, and a late close cannot clear the new one', async () => {
+  const close = HTMLDialogElement.prototype.close;
+  // Chromium queues the close event; keep it until after the next item is opened.
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.open = false;
+  };
+  function Citations() {
+    const [selected, setSelected] = useState<number | null>(1);
+    return (
+      <>
+        {[1, 2].map((id) => (
+          <button
+            key={id}
+            type="button"
+            aria-expanded={selected === id}
+            onClick={() => setSelected(id)}
+          >
+            인용 {id}
+          </button>
+        ))}
+        <Dialog open={selected !== null} title="인용" onClose={() => setSelected(null)}>
+          <p>{selected}</p>
+        </Dialog>
+      </>
+    );
+  }
+  try {
+    render(<Citations />);
+    const dialog = screen.getByRole<HTMLDialogElement>('dialog', { name: '인용' });
+    const cancel = new Event('cancel', { cancelable: true });
+    act(() => {
+      if (dialog.dispatchEvent(cancel)) dialog.close();
+    });
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(dialog.open).toBe(false);
+    expect(screen.getByRole('button', { name: '인용 1' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    const next = screen.getByRole('button', { name: '인용 2' });
+    next.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(dialog.open).toBe(true);
+    expect(next).toHaveAttribute('aria-expanded', 'true');
+    act(() => dialog.dispatchEvent(new Event('close')));
+    expect(dialog.open).toBe(true);
+    expect(next).toHaveAttribute('aria-expanded', 'true');
+  } finally {
+    HTMLDialogElement.prototype.close = close;
+  }
+});
+
+test('an inner dialog cancel leaves its outer dialog open', () => {
+  const outerClosed = vi.fn();
+  function Nested() {
+    const [inner, setInner] = useState(true);
+    return (
+      <Dialog open title="바깥" onClose={outerClosed}>
+        <Dialog open={inner} title="안쪽" onClose={() => setInner(false)}>
+          <p>안</p>
+        </Dialog>
+      </Dialog>
+    );
+  }
+  render(<Nested />);
+  const outer = screen.getByRole<HTMLDialogElement>('dialog', { name: '바깥' });
+  const inner = screen.getByRole<HTMLDialogElement>('dialog', { name: '안쪽' });
+  const cancel = new Event('cancel', { cancelable: true, bubbles: true });
+  act(() => inner.dispatchEvent(cancel));
+  expect(cancel.defaultPrevented).toBe(true);
+  expect(inner.open).toBe(false);
+  expect(outer.open).toBe(true);
+  expect(outerClosed).not.toHaveBeenCalled();
+});
+
 test('a window drawn only while open, opening the next and closing itself, leaves that one the way back', async () => {
   // As the browser does: showModal keeps what had the focus, close gives it back. A modal
   // taken out of the page while open gives back nothing (the focus falls to <body>).
