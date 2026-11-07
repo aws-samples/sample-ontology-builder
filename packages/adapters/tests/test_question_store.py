@@ -23,6 +23,7 @@ from application.questions.question_store import (
     with_progress,
 )
 from core.query.answer import Answer
+from core.query.column_schema import ColumnRole, ColumnSchema
 
 TABLE = "knoria-test"
 BUCKET = "knoria-artifacts"
@@ -73,6 +74,19 @@ def repo(aws):
 def bodies() -> list[str]:
     listed = boto3.client("s3").list_objects_v2(Bucket=BUCKET)
     return sorted(o["Key"] for o in listed.get("Contents", []))
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_column_roles_roundtrip_through_inline_and_artifact_question_bodies(repo, large):
+    schema = ColumnSchema(columns=(ColumnRole(role="dimension"), ColumnRole(role="measure")))
+    original = answered([["x" * (200_000 if large else 1), "12"]] * 2)
+    original.answer.column_schema = schema
+    repo.put(original)
+    restored = repo.get("p", original.id)
+    assert restored.answer.column_schema == schema
+    assert restored.answer.columns == original.answer.columns
+    assert restored.answer.rows == original.answer.rows
+    assert bool(bodies()) == large
 
 
 def item(question_id: str = "question-1") -> dict:

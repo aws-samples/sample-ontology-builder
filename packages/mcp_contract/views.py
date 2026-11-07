@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+from core.query.column_schema import project_schema, read_schema
 from core.query.readings import percent_text
 from core.query.refusals import UNRESOLVED_EMPTY
 from mcp_contract.api import MAX_TOOL_BYTES, bounded, segment
@@ -185,6 +186,10 @@ def answer_view(
     ) or bool(answer.get("truncated"))
     original = answer.get("rows") or []
     columns = answer.get("columns") or []
+    schema = project_schema(
+        read_schema(columns, answer.get("column_schema")), list(range(min(len(columns), 40)))
+    )
+    schema_view = schema.model_dump(mode="json") if schema is not None else None
     # Rows cut at those shown: how many there are, counted (core Answer.total_rows), else
     # unknown and more than shown. Said in so many words beside them: their number shown
     # is never the count (2026-10-28: "1,000건입니다" of 14,181).
@@ -197,7 +202,9 @@ def answer_view(
     shares = {i for i, r in enumerate(readings) if r == "percent"}
     rows: list[list[str | None]] = []
     clipped = len(columns) > 40
-    budget = 32_000
+    budget = 32_000 - (
+        len(json.dumps(schema_view, ensure_ascii=False).encode()) if schema_view is not None else 0
+    )
     for row in original[offset : offset + limit]:
         cells = [
             None
@@ -262,6 +269,8 @@ def answer_view(
             if isinstance(n, dict) and n.get("code") in {"period.no_data", "period.covered_until"}
         ],
     )
+    if schema_view is not None:
+        found["column_schema"] = schema_view
     if answer.get("clarification"):
         clarification = answer["clarification"]
         found["clarification"] = {

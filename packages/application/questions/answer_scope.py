@@ -36,6 +36,7 @@ from application.questions.question_store import AnsweredScope, OntopRun, Questi
 from core.knowledge.identifiers import column_parts, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
+from core.query.column_schema import read_schema
 from core.query.execution_trace import fingerprint
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
@@ -190,6 +191,7 @@ COMPUTED_ANSWER = frozenset(
         "sql_pretty",
         "columns",
         "column_types",
+        "column_schema",  # output roles only; no names, knowledge IDs, or values
         "column_readings",  # how each column is shown, of its measures or its SQL
         "rows",
         "total_rows",  # how many rows its SQL returns, counted over that SQL
@@ -325,6 +327,7 @@ COMPUTED_ONTOP = frozenset(
         "sql",
         "columns",
         "column_types",
+        "column_schema",
         "rows",
         "started_at",
         "truncated",
@@ -619,6 +622,7 @@ def _unsaid(answer: Answer) -> Answer:
             **_cleared(answer, SAID_ANSWER),
             "notes": [n for n in answer.notes if _computed_note(n)],
             "spec": spec,
+            "column_schema": read_schema(answer.columns, answer.column_schema),
             "estimate": answer.estimate if own else None,
         }
     )
@@ -652,6 +656,20 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
     data. Withheld whole (NARROWED) when neither holds. `names`: how the project's
     knowledge names the tables its SQL reads (relations; lazily). A copy served with any of it left
     out is never stored (question_store.as_served: stored_json refuses it)."""
+    # model_copy/model_construct can bypass field validators. Isolate a damaged
+    # metadata envelope at the public boundary without changing the numeric answer.
+    for field in ("answer", "ontop"):
+        result = getattr(question, field)
+        if result is not None:
+            checked = (
+                read_schema(result.columns, result.column_schema)
+                if result.status == "answered"
+                else None
+            )
+            if checked != result.column_schema:
+                question = as_served(
+                    question, {field: result.model_copy(update={"column_schema": checked})}
+                )
     if question.pending_calculation is not None or question.calculation_preview is not None:
         from application.questions.calculation_preview import active
         from application.questions.question_store import CalculationPreview

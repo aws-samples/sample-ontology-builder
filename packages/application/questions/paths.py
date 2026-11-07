@@ -7,6 +7,7 @@ Each runs its SQL through `run_sql`, the runner's firewall over the person's sco
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
+from hashlib import sha256
 from typing import Any
 
 from core.analysis.athena import QueryFailed, QueryResult
@@ -14,15 +15,23 @@ from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import ExpandError, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
+from core.query.column_schema import unknown_schema
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
 from core.query.notes import note, plain, texts
-from core.query.ontop_head import PROJECTION_UNREAD, Unread, projected
-from core.query.ontop_order import default_order, ordinary_keys
+from core.query.ontop_head import (
+    PROJECTION_UNREAD,
+    ProjectedResult,
+    Unread,
+    projected,
+    projected_with_schema,
+)
+from core.query.ontop_order import ProjectionAnalysis, analyze_projection, default_order
 from core.query.path import PathAnswer, StatedPeriod, types_for
 from core.query.read import answer_read
-from core.query.shown_values import shown as shown_values
+from core.query.shown_values import shown_with_schema
 from core.query.sparql import (
     PROJECTION_DROPPED,
     UNGROUPED,
@@ -221,14 +230,18 @@ def sparql_path(
         # The SPARQL's own columns, in its order and names, as Ontop's head makes each
         # from the native SQL's. A translator that sends no head: the native columns.
         head = translated.get("head")
+        analysis = ProjectionAnalysis(status="invalid", invalid_reason="missing_head")
+        projection_result: ProjectedResult | None = None
         if head:
             try:
-                projection = projected(head, expanded.sql)
-                order = (
-                    ordinary_keys(written.sparql, head, snapshot)
-                    if projection.args.get("order") is None
-                    else ()
+                analysis = analyze_projection(written.sparql, head, snapshot)
+                projection_result = projected_with_schema(
+                    head,
+                    expanded.sql,
+                    analysis.outputs if analysis.status == "supported" else None,
                 )
+                projection = projection_result.query
+                order = analysis.default_order_keys if projection.args.get("order") is None else ()
                 expanded = replace(
                     expanded,
                     sql=default_order(projection, order).sql("trino"),
@@ -276,8 +289,28 @@ def sparql_path(
                     tokens=tokens,
                 )
             found = run_sql(snapshot)(where, expanded.sql, *([checked] if checked else []))
+            status = analysis.status
+            reason = analysis.invalid_reason or analysis.unsupported_reason
+            schema = unknown_schema(len(found.columns))
+            if projection_result is not None:
+                if tuple(found.columns) != projection_result.columns:
+                    status, reason = "invalid", "result_columns_mismatch"
+                elif projection_result.invalid_reason:
+                    status, reason = "invalid", projection_result.invalid_reason
+                else:
+                    schema = projection_result.schema
+            with span(
+                "answer.columns",
+                producer="ontop",
+                analysis_status=status,
+                reason=reason,
+                source_sha256=sha256(written.sparql.encode()).hexdigest(),
+                sql_sha256=sha256(shown.encode()).hexdigest(),
+                knowledge_version=snapshot.version,
+            ):
+                pass
             # Its groups of no value and the code labels shown beside codes.
-            found, values = shown_values(snapshot, expanded.sql, found)
+            found, values, shown_schema = shown_with_schema(snapshot, expanded.sql, found, schema)
         except (NotReadOnly, QueryFailed, LookupError) as error:
             from core.query.retry_policy import SelectionMismatch
 
@@ -289,7 +322,7 @@ def sparql_path(
                 tokens=tokens,
                 failure_code=error.code if isinstance(error, SelectionMismatch) else "",
             )
-        periods = [note(code, **dict(params)) for code, params in expanded.notes]
+        period_notes = [note(code, **dict(params)) for code, params in expanded.notes]
         source_id = next((table.source_id for table in snapshot.tables if table.id == where), None)
         return PathAnswer(
             status="answered",
@@ -298,17 +331,18 @@ def sparql_path(
             read=answer_read(
                 snapshot,
                 shown,
-                [*rules_said(snapshot, expanded.tables), *periods],
+                [*rules_said(snapshot, expanded.tables), *period_notes],
                 source_id=source_id,
             ),
             columns=found.columns,
             column_types=types_for(found.columns, found.types),
+            column_schema=shown_schema,
             rows=found.rows,
             notes=[
                 *([plain(written.reason)] if plain(written.reason) else []),
                 *rule_notes(snapshot, expanded.tables),
                 # How its periods were read, as the compiler says it (period.latest, …).
-                *texts(periods),
+                *texts(period_notes),
                 *texts(values),
                 *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                 *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),

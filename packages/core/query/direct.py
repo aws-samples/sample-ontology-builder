@@ -49,6 +49,7 @@ from core.knowledge.sql import (
     typed,
     with_row_rules,
 )
+from core.query.column_schema import unknown_schema
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
@@ -643,6 +644,7 @@ def answer_directly(
                 sql=pretty,
                 columns=found.columns,
                 column_types=types_for(found.columns, found.types),
+                column_schema=unknown_schema(len(found.columns)),
                 rows=found.rows,
                 notes=[
                     *([plain(written.reason)] if plain(written.reason) else []),
