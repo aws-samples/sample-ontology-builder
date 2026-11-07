@@ -1,26 +1,119 @@
 """A linked catalog retry cannot discard a relationship already written in the spec."""
 
-import sys
-from pathlib import Path
+from datetime import UTC, date, datetime
 
 import pytest
 
 import application.questions.question_runner as runner_module
 from application.questions.question_runner import QuestionRunner
 from core.analysis.athena import QueryFailed
+from core.knowledge.model import (
+    ColumnKnowledge,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    TableKnowledge,
+)
 from core.query.answer import Answer, Refusal
 from core.query.execution_policy import ExecutionPolicy, using_policy
 from core.query.linking import Linked
 from core.query.path import Path as AnswerPath
+from core.query.spec import Dimension, Measure, QuerySpec
 
-sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
-from test_invalid_via_repair import TODAY, Model, unique
-from test_query_semantics import column, table
+TODAY = date(2026, 11, 5)
+
+
+class Model:
+    def __init__(self, *responses: QuerySpec):
+        self.responses = iter(responses)
+        self.calls = []
+
+    def converse(self, **request):
+        self.calls.append(request)
+        return {
+            "output": {
+                "message": {
+                    "content": [
+                        {"toolUse": {"input": next(self.responses).model_dump(mode="json")}}
+                    ]
+                }
+            },
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+        }
+
+
+def column(name, type_, role, **extra):
+    return ColumnKnowledge(name=name, type=type_, role=role, **extra)
+
+
+def table(identifier, columns, role="event", **extra):
+    database, name = identifier.split(".")
+    return TableKnowledge(
+        id=identifier,
+        source_id="s",
+        database=database,
+        name=name,
+        columns=columns,
+        role=role,
+        **extra,
+    )
+
+
+def unique():
+    flights = table(
+        "d.flights",
+        [
+            column("id", "string", "identifier"),
+            column("origin", "string", "identifier", label="출발 공항"),
+            column("destination", "string", "identifier", label="도착 공항"),
+        ],
+        role="event",
+        key_columns=["id"],
+        key_verified=True,
+    )
+    airports = table(
+        "d.airports",
+        [column("id", "string", "identifier"), column("state", "string", "attribute")],
+        role="dimension",
+        key_columns=["id"],
+        key_verified=True,
+    )
+    known = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 11, 5, tzinfo=UTC),
+        analysis_runs=[],
+        tables=[flights, airports],
+        joins=[
+            JoinKnowledge(
+                id="origin",
+                child_table=flights.id,
+                parent_table=airports.id,
+                pairs=[("origin", "id")],
+                cardinality="N:1",
+                inner_safe=True,
+                coverage=0.9991,
+            )
+        ],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    invalid = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=flights.id, aggregation="count", label="항공편")],
+        dimensions=[
+            Dimension(table=airports.id, column="state", label="주", via=["invalid-origin"])
+        ],
+    )
+    fixed = invalid.model_copy(
+        update={"dimensions": [invalid.dimensions[0].model_copy(update={"via": ["origin"]})]}
+    )
+    return known, invalid, fixed
 
 
 @pytest.fixture
 def large_world():
-    known, invalid, fixed, _rows = unique()
+    known, invalid, fixed = unique()
     fillers = [
         table(
             f"unrelated.table_{i}",
