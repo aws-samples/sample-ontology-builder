@@ -283,7 +283,7 @@
 /* A portalled record leaves no empty row or nested grid gap in the conversation.
    Content checks include every rendered answer and non-answer notice in .qa. */
 .question-thread[data-compact-history] {
-  gap: 24px;
+  --thread-gap: 24px;
 }
 .question-thread[data-compact-history] .agent-exchange {
   gap: 12px;

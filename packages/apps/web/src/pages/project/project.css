@@ -1594,10 +1594,11 @@
 
 .question-thread {
   --thread-fade: 40px;
+  --thread-gap: 36px;
   display: grid;
   flex: 1;
   align-content: start;
-  gap: 36px;
+  gap: var(--thread-gap);
   min-height: 0;
   margin: 8px 0 0;
   padding: calc(var(--thread-fade) + 16px) 10px calc(var(--thread-fade) + 16px) 4px;
@@ -1621,6 +1622,12 @@
     #000 calc(100% - var(--thread-fade)),
     transparent 100%
   );
+}
+
+.question-thread:has(> .to-end) {
+  /* The sticky button's negative margin leaves a zero-height grid row, but its
+     gap remains. Exchange that gap for padding so hiding it cannot move a click. */
+  padding-bottom: calc(var(--thread-fade) + 16px - var(--thread-gap));
 }
 
 .question-thread > .to-end {
