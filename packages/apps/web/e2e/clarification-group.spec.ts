@@ -344,6 +344,14 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
   await expect(activity).toHaveJSProperty('open', false);
   await expect(originalReceipt).not.toBeVisible();
   await expect(activity.locator('summary:visible')).toHaveCount(1);
+  // Stable pointer layout must leave native keyboard disclosure intact.
+  await activitySummary.focus();
+  await activitySummary.press('Enter');
+  await expect(activity).toHaveJSProperty('open', true);
+  await expect(originalReceipt).toBeVisible();
+  await activitySummary.press('Space');
+  await expect(activity).toHaveJSProperty('open', false);
+  await expect(originalReceipt).not.toBeVisible();
   expect(
     await activity.evaluate((node) =>
       Boolean(
@@ -470,7 +478,8 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
   await expect(submittedGroup).toHaveCount(1);
   await expect(submittedGroup).not.toBeVisible();
   await expect(currentChoices.locator('.clarification-group')).toHaveCount(0);
-  await activitySummary.click();
+  // Keep the press across a frame: the disappearing to-end button must not move it.
+  await activitySummary.click({ delay: 150 });
   await expect(
     submittedGroup.getByText('선택한 답변을 반영했습니다.', { exact: true }),
   ).toBeVisible();
