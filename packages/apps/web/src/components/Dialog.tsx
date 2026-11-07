@@ -59,7 +59,7 @@ export function Dialog({
       // Escape closes through React too. A native close leaves `open` true until its
       // queued close event, so a quick new selection can otherwise be lost in that gap.
       onCancel={(event) => {
-        if (event.target !== event.currentTarget) return;
+        if (event.target !== event.currentTarget || event.defaultPrevented) return;
         event.preventDefault();
         onClose();
       }}

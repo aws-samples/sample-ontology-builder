@@ -222,10 +222,11 @@ export default function KnowledgeDiorama({
       event.stopPropagation();
       focusLayer(null);
     };
-    if (dialog) dialog.addEventListener('cancel', cancel);
+    // Consume a layer's Escape before the dialog's ordinary closing handler.
+    if (dialog) dialog.addEventListener('cancel', cancel, true);
     else root?.addEventListener('keydown', keydown);
     return () => {
-      dialog?.removeEventListener('cancel', cancel);
+      dialog?.removeEventListener('cancel', cancel, true);
       root?.removeEventListener('keydown', keydown);
     };
   }, [mode, layerKey, focusLayer]);
