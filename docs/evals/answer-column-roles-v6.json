@@ -160,5 +160,14 @@
     "evaluation/independent-difference-protocol-v6.md": "880d0515123c90c9e08928316d78528d6b8b210b3fbc27118abe9ac315c78eeb",
     "evaluation/independent-review-v6/difference-review.json": "55442e0f94a55b20a0cd19166828d5897b3eec889b4f915ce8387b13ba947c8b",
     "evaluation/offline-capture-kind-v6.json": "3de6a2abcf123bbf7288153e0f5ed4d62460220174ca280c9fc0ef09ce739bf0"
+  },
+  "grading_scope_change": {
+    "corpus_questions": 58,
+    "previous_automatically_verified": 58,
+    "v1_automatically_verified": 57,
+    "reduction": 1,
+    "reason": "Predeclared computed_projection cannot be verified by the v1 role/of contract. The prior grader used header inference.",
+    "raw_unverified_and_route_not_measured_retained": true,
+    "gold_or_route_policy_changed": false
   }
 }
