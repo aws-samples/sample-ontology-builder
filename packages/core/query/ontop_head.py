@@ -119,7 +119,7 @@ def projected(head: str, native_sql: str) -> exp.Select:
 def projected_with_schema(
     head: str,
     native_sql: str,
-    outputs: Sequence[tuple[str, Literal["dimension", "measure"]]] | None,
+    outputs: Sequence[tuple[str, Literal["dimension", "measure", "unknown"]]] | None,
 ) -> ProjectedResult:
     """Bind the shared SPARQL roles while constructing the actual head projection.
 

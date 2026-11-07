@@ -326,6 +326,73 @@ def summarize(results: list[Verdict]) -> dict[str, Any]:
     }
 
 
+def read_logged_receipts(path: Path) -> list[dict[str, Any]]:
+    """Extract complete raw receipt objects from the old CLI's mixed stdout transport.
+
+    This changes neither result cells nor column selection. A later serialized
+    receipt with the same ID replaces its progress record, as the old CLI did.
+    Compact-view markers are still rejected by check().
+    """
+    text = path.read_text()
+    decoder, cursor = json.JSONDecoder(), 0
+    found: dict[str, dict[str, Any]] = {}
+    while (start := text.find("{", cursor)) >= 0:
+        try:
+            item, cursor = decoder.raw_decode(text, start)
+        except ValueError:
+            cursor = start + 1
+            continue
+        if (
+            isinstance(item, dict)
+            and isinstance(item.get("question"), str)
+            and isinstance(item.get("status"), str)
+        ):
+            found[str(item.get("id") or f"receipt-{len(found)}")] = item
+    return list(found.values())
+
+
+def compat_main(argv: list[str] | None = None) -> int:
+    """Old invocation/verdict-list format over this module's sole role-only checker."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("expected", type=Path, nargs="?")
+    parser.add_argument("--reference-base", type=Path)
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args(argv)
+    records = read_logged_receipts(args.log)
+    if args.expected is None:
+        if args.out:
+            parser.error("--out requires an expected-case file")
+        print(json.dumps({"receipts": len(records)}))
+        return 0
+    expectations = json.loads(args.expected.read_text())
+    if not isinstance(expectations, list) or len(records) != len(expectations):
+        raise ValueError("receipt_count_mismatch")
+    results = [
+        check(records, expected, args.reference_base or args.expected.parent)
+        for expected in expectations
+    ]
+    for index, result in enumerate(results, 1):
+        print(f"  {result.outcome}  case {index} | {result.reason}")
+    summary = summarize(results)
+    summary["outcomes"] = {key.lower(): value for key, value in summary["outcomes"].items()}
+    print("summary: " + json.dumps(summary, ensure_ascii=False))
+    print(f"{sum(result.outcome == 'PASS' for result in results)}/{len(results)} passed")
+    if args.out:
+        args.out.write_text(
+            json.dumps(
+                [
+                    {"question": expected["q"], **asdict(result)}
+                    for expected, result in zip(expectations, results, strict=True)
+                ],
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+    return int(any(result.outcome != "PASS" for result in results))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receipts", type=Path)

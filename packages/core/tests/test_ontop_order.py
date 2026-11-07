@@ -122,7 +122,7 @@ def test_nested_sql_slice_is_not_removed_or_moved():
     assert query.sql("trino").count("LIMIT") == 2
 
 
-def test_plain_numeric_dimension_is_ascending_not_a_measure():
+def test_plain_numeric_list_output_keeps_its_ascending_order():
     sparql = "SELECT ?g WHERE { ?r <urn:g> ?g }"
     head = "ans1(g)\nCONSTRUCT [g] [g/RDF(k,xsd:integer)]\nNATIVE [k]"
     native = "SELECT * FROM (VALUES (3),(1),(2)) AS t(k)"

@@ -252,3 +252,21 @@ def test_misaligned_head_preserves_sql_behavior_but_has_invalid_unknown_metadata
     receipt = next(record for record in trace.spans if record["kind"] == "answer.columns")
     assert receipt["analysis_status"] == "invalid"
     assert receipt["reason"] == "projection_mismatch"
+
+
+def test_plain_listing_is_unknown_without_becoming_a_measurement_exclusion(database):
+    sparql = SPARQL.replace("(SUM(?amount) AS ?total)", "(?amount AS ?total)").replace(
+        " GROUP BY ?bucket", ""
+    )
+    native = NATIVE.replace('SUM(r."amount")', 'r."amount"').replace(' GROUP BY r."bucket"', "")
+    trace = Trace(identity={})
+    with tracing(trace):
+        answer, _, [sql], _ = run_path(database, native=native, sparql=sparql)
+    assert answer.status == "answered"
+    assert answer.column_schema == unknown_schema(2)
+    assert answer.rows == [[str(i), str(i)] for i in range(1001)]
+    tree = sqlglot.parse_one(sql, dialect="trino")
+    assert [key.this.name for key in tree.args["order"].expressions] == ["bucket", "total"]
+    assert [key.args["desc"] for key in tree.args["order"].expressions] == [False, False]
+    receipt = next(record for record in trace.spans if record["kind"] == "answer.columns")
+    assert receipt["analysis_status"] == "supported" and receipt["reason"] == ""

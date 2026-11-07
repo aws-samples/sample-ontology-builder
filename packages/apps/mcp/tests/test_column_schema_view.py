@@ -1,5 +1,6 @@
-"""MCP roles describe the returned prefix, never a hidden column or preview result."""
+"""MCP model views omit roles and preserve the existing row budget."""
 
+import copy
 import json
 
 import pytest
@@ -22,7 +23,7 @@ def question(columns, schema, rows=None):
     }
 
 
-def test_roles_are_kept_whole_when_the_columns_are_kept_whole():
+def test_roles_are_omitted_without_changing_the_answer():
     schema = {
         "version": 1,
         "columns": [
@@ -31,13 +32,16 @@ def test_roles_are_kept_whole_when_the_columns_are_kept_whole():
             {"role": "measure"},
         ],
     }
-    result = answer_view("p", question(["k", "name", "n"], schema))
-    assert result["column_schema"] == schema
+    value = question(["k", "name", "n"], schema)
+    before = copy.deepcopy(value)
+    result = answer_view("p", value)
+    assert "column_schema" not in result
     assert result["columns"] == ["k", "name", "n"]
     assert result["rows"] == [["0", "1", "2"]]
+    assert value == before
 
 
-def test_a_companions_parent_outside_the_40_column_prefix_is_not_exposed_or_repointed():
+def test_the_40_column_prefix_has_no_role_metadata():
     roles = [{"role": "unknown"} for _ in range(42)]
     roles[0] = {"role": "dimension_label", "of": 41}
     roles[1] = {"role": "dimension"}
@@ -46,9 +50,8 @@ def test_a_companions_parent_outside_the_40_column_prefix_is_not_exposed_or_repo
     result = answer_view(
         "p", question([f"c{i}" for i in range(42)], {"version": 1, "columns": roles})
     )
-    assert len(result["columns"]) == len(result["column_schema"]["columns"]) == 40
-    assert result["column_schema"]["columns"][0] == {"role": "unknown"}
-    assert result["column_schema"]["columns"][2] == {"role": "dimension_kind", "of": 1}
+    assert len(result["columns"]) == 40
+    assert "column_schema" not in result
     assert result["preview_clipped"] and result["truncated"]
 
 
@@ -67,16 +70,18 @@ def test_missing_or_invalid_metadata_is_omitted_without_guessing_from_spec(schem
     assert "column_schema" not in answer_view("p", value)
 
 
-def test_wide_role_metadata_reserves_space_in_the_existing_row_budget():
+def test_role_metadata_does_not_take_any_of_the_32000_byte_row_budget():
     value = question(
-        ["name"] * 40,
-        {"version": 1, "columns": [{"role": "unknown"}] * 40},
-        rows=[["x" * 500] * 40] * 5,
+        ["name"] * 8,
+        {"version": 1, "columns": [{"role": "unknown"}] * 8},
+        rows=[["x" * 1994] * 8] * 3,
     )
     result = answer_view("p", value)
-    assert result["next_offset"] is not None
-    assert len(json.dumps(result).encode()) < 64_000
-    assert len(result["column_schema"]["columns"]) == len(result["columns"]) == 40
+    assert len(result["rows"]) == 2 and result["next_offset"] == 2
+    assert sum(len(json.dumps(row).encode()) for row in result["rows"]) <= 32_000
+    without = copy.deepcopy(value)
+    del without["answer"]["column_schema"]
+    assert result == answer_view("p", without)
 
 
 def test_calculation_ready_does_not_publish_rows_or_roles_to_the_agent_early():

@@ -94,6 +94,60 @@ def test_full_question_survives_the_sdk_with_every_ui_field_and_large_cell():
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("kind", ["question", "conversation"])
+@pytest.mark.parametrize("large", [False, True])
+def test_full_resources_preserve_answer_roles_cells_and_the_exact_api_json(kind, large):
+    cell = {"column_schema": {"role": "customer-data"}, "answer": {"column_schema": "keep"}}
+    answer = {
+        "status": "answered",
+        "columns": ["value", "text"],
+        "rows": [[cell, json.dumps(cell)]],
+        "column_schema": {"version": 1, "columns": [{"role": "unknown"}] * 2},
+        "message": "long " * (300_000 if large else 1),
+    }
+    q = {
+        "id": "q",
+        "status": "answered",
+        "answer": answer,
+        "ontop": copy.deepcopy(answer),
+        "calculation_preview": {"id": "preview", "answer": copy.deepcopy(answer)},
+    }
+    source = q if kind == "question" else {"questions": [q]}
+    before = copy.deepcopy(source)
+    expected = copy.deepcopy(source)
+    expected_page = page(kind, encoded(expected), 0, "")
+
+    async def scenario():
+        api = DataApi(source)
+        async with Client(build_server(api), cache=None) as sdk:
+            client = ProjectClient(sdk, "p")
+            # The UI and chat REST adapter consume this lossless resource contract.
+            first = await client.page(data_uri("p", kind, "q"))
+            assert first == expected_page
+            assert await client.data(kind, "q") == expected
+        # REST responses, shared HTTP JSON/page helpers, and saved objects stay complete.
+        assert await api.get("/unchanged-rest-response") == before
+        assert api.value == before
+        assert json.loads(encoded(source)) == before
+        assert page(kind, encoded(source), 0, "", chunk_bytes=100_000_000)["data"] == before
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("kind", ["knowledge", "document_analysis"])
+def test_non_answer_resources_preserve_business_fields_named_column_schema(kind):
+    value = {
+        "column_schema": {"version": "business-data"},
+        "answer": {"column_schema": "ordinary source content"},
+    }
+
+    async def scenario():
+        api = DataApi(value)
+        assert (await read(api, "p", kind, "source"))["data"] == value
+
+    asyncio.run(scenario())
+
+
 def test_each_large_page_is_bounded_and_an_offset_requires_its_revision():
     async def scenario():
         api = DataApi(rich_question())

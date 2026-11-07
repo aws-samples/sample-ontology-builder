@@ -314,7 +314,13 @@ class Answer(BaseModel):
         return self
 
     def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
-        """Keep schema only with the result which produced it, including unchecked copies."""
+        """Prevent Pydantic's unchecked copy from attaching old roles to a new result.
+
+        Even equal-width columns can have different roles after a projection, SQL,
+        producer or calculation change. Such replacements must supply their own
+        schema; wording-only corrections can retain the existing one. Revalidate
+        explicitly supplied metadata too, without making legacy answers unreadable.
+        """
         result = super().model_copy(update=update, deep=deep)
         if result.status != "answered":
             result.column_schema = None

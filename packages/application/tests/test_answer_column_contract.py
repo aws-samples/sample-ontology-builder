@@ -162,16 +162,17 @@ def test_ontop_copy_cannot_carry_roles_to_a_different_result(update):
     assert original.model_copy(update={"sparql": ""}).column_schema == SCHEMA
 
 
-def test_compacted_agent_rows_keep_their_roles_until_the_rows_are_dropped():
+def test_compacted_agent_rows_omit_roles_without_changing_the_stored_answer():
     result = answer().model_dump(mode="json")
     compact = compacted(result, keep_rows=True)
-    assert compact["column_schema"] == SCHEMA.model_dump(mode="json")
+    assert "column_schema" not in compact
     assert compact["columns"] == result["columns"] and compact["rows"] == result["rows"]
+    assert result["column_schema"] == SCHEMA.model_dump(mode="json")
     dropped = compacted(compact)
     assert "columns" not in dropped and "rows" not in dropped and "column_schema" not in dropped
 
 
-def test_agent_column_cut_remaps_roles_and_drops_references_outside_the_prefix():
+def test_agent_column_cut_omits_roles_without_changing_the_stored_answer():
     columns = ["col" + str(i) + "x" * 190 for i in range(30)]
     roles = [{"role": "dimension"}] * 30
     roles[0] = {"role": "dimension_label", "of": 29}
@@ -183,6 +184,5 @@ def test_agent_column_cut_remaps_roles_and_drops_references_outside_the_prefix()
     }
     cut = model_result(full, 4_000)
     assert 0 < len(cut["columns"]) < len(columns)
-    assert len(cut["column_schema"]["columns"]) == len(cut["columns"])
-    assert cut["column_schema"]["columns"][0] == {"role": "unknown"}
+    assert "column_schema" not in cut
     assert full["column_schema"]["columns"][0]["of"] == 29

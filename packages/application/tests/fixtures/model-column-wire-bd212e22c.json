@@ -1,0 +1,24 @@
+{
+  "base_commit": "bd212e22c2696b82aa45190b89bbb64a5881de5d",
+  "baseline_source_sha256": {
+    "packages/application/questions/agent_context.py": "3b95c258d62eec489860e948f96e7dd34d5d6098b01de70a8029e27fc0532b41",
+    "packages/mcp_contract/views.py": "b3d7f337eb586b643c23feaaf60865d4b0e398cbee1ce9752fa74c04fccc795a",
+    "packages/application/questions/agent_loop.py": "aa69ac35481f3c9c3bbbdf7b4e85476b89291909e957c6c08f913e78b7af065d"
+  },
+  "serialization": "json.dumps(value, ensure_ascii=False).encode()",
+  "cases": {
+    "agent_result": "0a72bc88fa5aed225fba32bf7cc8baff9045c96d8b7cca1e975cb67c00d75b0a",
+    "agent_result_cut": "a96313b9bcd3e08751e5280d316da6a1ae276ec89639745baa86bd0adeaba3a7",
+    "agent_small_rows": "26f85dc4bab843742b7bb0ec961164a2eaf07ad7d123d86d0e648e2ff49e3ecf",
+    "agent_compacted": "e78157e2f8b2bbca0cad6a618f246ae60de75a21d37161ead9bef5ec23466e07",
+    "agent_compacted_parts": "49e5ab7478bc685104ecfff4ec3b04df9eff66004de417816d838c88eacdabdb",
+    "mcp_small": "0f346cf466d1fd86338d428909e34b7ac5752766bcbdda7dd355440074586973",
+    "mcp_budget": "bde93af5e98b1bd1a97385264054edd578ab817221989d116c309152be779576",
+    "mcp_budget_offset": "355905bb74b5147a6e4716f628a845bb895f74f981766a3b36e198382b01de14",
+    "mcp_wide": "f08b79b330eda4e9ce493df1266da3bb43a16bae90901e218a53b0286992aa81"
+  },
+  "model_messages": "417bcb0802bbe128c0e3372447b06f340e02773011e80043eaa036648b934191",
+  "human_reply_messages": "8ebe378bbfe7e097e51768a7ac3811425f62d618ebebd35aaaff131f57622f8e",
+  "cached_batch": "ddda51d6525ea048a2691e827443b18c3e02ea24b39955218fb3d5ddcdd50e9f",
+  "compacted_messages": "3c85501969ea139e2f9d317d138e413b8a9290ebd6e978a6f7f6e84e080cfd66"
+}

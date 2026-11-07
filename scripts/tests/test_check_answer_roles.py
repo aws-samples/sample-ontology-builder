@@ -339,3 +339,39 @@ def test_missing_or_duplicate_receipts_fail_before_cli_can_claim_success(tmp_pat
     log.write_text(json.dumps([receipt(), copy.deepcopy(receipt())]))
     with pytest.raises(ValueError, match="duplicate"):
         checker.read_receipts(log)
+
+
+def test_compat_cli_preserves_verdict_list_and_pass_lines_using_the_same_checker(tmp_path, capsys):
+    log, gold, out = [tmp_path / name for name in ("run.log", "gold.json", "out.json")]
+    earlier = receipt()
+    earlier["status"] = "running"
+    log.write_text(
+        'INFO {"metadata": true}\n' + json.dumps(earlier) + "\n" + json.dumps(receipt()) + "\n"
+    )
+    gold.write_text(json.dumps([expected()]))
+    assert checker.compat_main([str(log), str(gold), "--out", str(out)]) == 0
+    values = json.loads(out.read_text())
+    assert isinstance(values, list) and len(values) == 1
+    assert values[0]["question"] == expected()["q"] and values[0]["outcome"] == "PASS"
+    lines = capsys.readouterr().out.splitlines()
+    assert sum("PASS" in line for line in lines) == 1
+    summary = json.loads(next(line[9:] for line in lines if line.startswith("summary: ")))
+    assert summary["outcomes"] == {"pass": 1, "fail": 0, "unverified": 0}
+    assert checker.compat_main([str(log), str(gold)]) == 0
+
+
+@pytest.mark.parametrize("problem", ["wrong", "missing_schema", "compact"])
+def test_compat_cli_never_restores_legacy_header_or_value_inference(tmp_path, problem):
+    item = receipt()
+    if problem == "wrong":
+        item["answer"]["rows"] = [["999"]]
+    elif problem == "missing_schema":
+        del item["answer"]["column_schema"]
+    else:
+        item["answer"]["preview_clipped"] = False
+    log, gold, out = [tmp_path / name for name in ("run.log", "gold.json", "out.json")]
+    log.write_text("log metadata\n" + json.dumps(item))
+    gold.write_text(json.dumps([expected()]))
+    assert checker.compat_main([str(log), str(gold), "--out", str(out)]) == 1
+    result = json.loads(out.read_text())[0]
+    assert result["outcome"] == ("FAIL" if problem == "wrong" else "UNVERIFIED")
