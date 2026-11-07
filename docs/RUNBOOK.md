@@ -283,6 +283,9 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
   - 밤에만 도는 job(`oracle-10k`, `mutation`)은 예약 파이프라인에만 있다. 아래 "밤마다 도는 CI"를 본다.
   - main의 파이프라인은 뒤이은 push로 취소되지 않는다(`workflow:rules`의 `auto_cancel: on_new_commit: none`). 배포가 기다리는 것은 배포할 커밋 자신의 판정이기 때문이다. 머지 리퀘스트의 파이프라인은 새 push가 오면 취소된다.
   - 캐시: uv 캐시, pnpm store, Playwright 브라우저를 `.ci-cache/` 아래에 두고 lockfile과 `mise.toml`로 키를 잡는다. 셋을 모두 설치하는 `e2e-a`만 쓰고(`pull-push`) 나머지 job은 읽기만 한다(`pull`). mise 데이터는 이미지의 것을 그대로 쓴다. 이미지가 digest로 고정한 CPython과 Node가 거기 있기 때문이다.
+  - 브라우저 준비: `mise run e2e` 또는 `pnpm --filter @knoria/web e2e`는 Playwright 전에 `e2e:build`를 한 번 실행한다. React 개발 검사와 StrictMode를 유지한 묶음을 `.e2e-dist/`에 만들고 preview로 제공한다. 첫 페이지에서 수백 개 모듈을 변환·요청하는 시간이 입력창 대기 제한에 섞이지 않게 한다. 빌드 오류는 테스트 시작 전에 실패하며, 테스트·서버 제한 시간과 재시도 횟수는 그대로다.
+  - 직접 `pnpm --filter @knoria/web exec playwright test`로 디버깅하려면 먼저 `pnpm --filter @knoria/web e2e:build`를 실행한다. 화면 코드를 바꾼 뒤에도 다시 빌드한다. `--list`는 서버를 시작하지 않아 빌드가 필요 없다. 일반 개발 서버는 `mise run frontend`로 계속 사용한다.
+  - 실패한 브라우저 trace는 `packages/apps/web/test-results/`에 남고 CI artifact로 7일 보관한다. 재시도가 성공한 job도 첫 실패 자료를 보관한다.
 - **판정 읽기:** `scripts/ci_status.py`(`last`: main의 마지막 끝난 파이프라인, `green SHA`: 그 커밋의 파이프라인이 성공했는지). 토큰(`read_api`)은 기기의 것이다: `~/.config/knoria/gitlab.env`의 `GITLAB_TOKEN`. 출력하지 않는다. 회사 GitLab API는 사내 로그인 뒤에 있어 Midway 쿠키(`~/.midway/cookie`)가 함께 간다. 읽기가 "no JSON"으로 실패하면 `mwinit` 뒤 다시 한다.
 - **AWS 자격 증명은 두지 않는다.** 테스트는 네트워크 가드(루트 `conftest.py`) 아래에서 돈다.
   - 배포, model-smoke, 배포된 릴리스를 상대로 한 rollback-check는 AWS가 필요하다. 이 셋은 OIDC(이 저장소를 신뢰하는 역할)를 만든 뒤에 붙인다.

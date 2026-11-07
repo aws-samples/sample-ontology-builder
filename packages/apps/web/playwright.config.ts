@@ -2,6 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 // A browser over the web app and an API of its own: in memory, dev sign-in, nothing
 // deployed read or written. Ports of their own so a running `mise run dev` is left alone.
+// `pnpm e2e` builds first, outside the test/server deadlines. Keep React's development
+// checks and StrictMode, without Vite compiling hundreds of modules during the first page.
 const API = Number(process.env.KNORIA_E2E_API_PORT ?? 8411);
 const WEB = Number(process.env.KNORIA_E2E_WEB_PORT ?? 4411);
 
@@ -34,7 +36,7 @@ export default defineConfig({
       timeout: 60_000,
     },
     {
-      command: `pnpm exec vite --port ${WEB} --strictPort`,
+      command: `pnpm exec vite preview --mode development --outDir .e2e-dist --port ${WEB} --strictPort`,
       env: { KNORIA_API_URL: `http://localhost:${API}` },
       url: `http://localhost:${WEB}`,
       reuseExistingServer: false,
