@@ -142,6 +142,10 @@ v5 원본과 판정은 그대로 보존했다.
 기록은 [`answer-column-roles-v6.json`](evals/answer-column-roles-v6.json)에 있다.
 구 검사기는 58 PASS, 새 검사기는 57 PASS·1 UNVERIFIED이며,
 남은 한 건은 미리 정한 `computed_projection` 지원 밖 경로다.
+이 58문항 묶음에서는 기존 검사기가 헤더 추론으로 검증하던 한 건을 v1이
+판정하지 않으므로 자동 검증 범위가 58건에서 57건으로 줄었다.
+그 한 건의 숫자는 기존 정답과 맞지만, 전환 뒤에도 UNVERIFIED와
+`route_not_measured`로 남긴다. 정답이나 지원 예외를 바꿔 PASS로 처리하지 않는다.
 실제 Ontop GROUP BY 한 건에서 차원 2열·지표 1열의 역할과 최종 SQL 해시를 확인했다.
 지원 범위의 역할 누락·unknown·검증 기록 불일치와 미검토 판정 차이는 0건으로,
 사전에 정한 지원·측정 범위의 계약 기준을 충족했다.
