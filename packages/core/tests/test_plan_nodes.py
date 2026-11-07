@@ -349,3 +349,30 @@ def test_a_population_s_figure_is_of_its_rows_not_of_each_row_s_days():
 def test_a_row_inside_periods_is_tied_by_as_many_columns_on_each_side():
     periods = _drawn_by("JoinPeriods", "during_example")
     _named(lambda: replace(periods, mine=(), theirs=()), "JoinPeriods", "as many columns")
+
+
+def test_the_extra_row_can_be_put_first_after_a_plain_limit_without_offset():
+    order = TotalOrder((SortKey("m0", desc=True),), ())
+    limited = Limit(input=Sort(input=_shown(), keys=order), n=5)
+    assert Sort(input=limited, keys=order, beyond_first=True).input is limited
+
+
+@pytest.mark.parametrize(
+    ("offset", "inner_values", "outer_values"),
+    [
+        (1, (), ()),
+        (0, ("1", "2"), ()),
+        (0, (), ("1", "2")),
+    ],
+)
+def test_putting_the_extra_row_first_refuses_offsets_and_custom_value_orders(
+    offset, inner_values, outer_values
+):
+    """A spill row can only be identified past a plain, unoffset limit."""
+    inner = TotalOrder((SortKey("m0", among=inner_values),), ())
+    outer = TotalOrder((SortKey("m0", among=outer_values),), ())
+    limited = Limit(input=Sort(input=_shown(), keys=inner), n=5, offset=offset)
+    refuses(
+        lambda: Sort(input=limited, keys=outer, beyond_first=True),
+        "plain limit only",
+    )

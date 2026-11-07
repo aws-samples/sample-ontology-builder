@@ -20,6 +20,7 @@ from typing import Any
 
 from application.questions.agent_choices import grounds_of
 from application.questions.agent_words import RESULT, tool_results, untrusted
+from core.query.column_schema import project_schema, read_schema
 
 # Compaction starts above this share of the bound and goes down to the lower share.
 COMPACT_AT = 0.8
@@ -64,6 +65,8 @@ def _largest(value: Any, path: str) -> tuple[Any, Any, str] | None:
             best = (found, container, key, at)
         if isinstance(item, dict):
             for inner, child in item.items():
+                if inner == "column_schema":
+                    continue  # Roles move only with their output columns, never independently.
                 visit(item, inner, child, f"{at}.{inner}" if at else str(inner))
         elif isinstance(item, list):
             for index, child in enumerate(item):
@@ -71,7 +74,7 @@ def _largest(value: Any, path: str) -> tuple[Any, Any, str] | None:
 
     if isinstance(value, dict):
         for key, item in value.items():
-            if key in KEPT_WHOLE:
+            if key in KEPT_WHOLE or key == "column_schema":
                 continue
             visit(value, key, item, f"{path}{key}")
     return None if best is None else best[1:]
@@ -104,6 +107,14 @@ def model_result(value: dict[str, Any], maximum: int) -> dict[str, Any]:
                 kept.append(entry)
             # At least one entry is dropped, so every round shrinks the result.
             container[key] = kept
+            if key == "columns" and isinstance(container, dict) and "column_schema" in container:
+                schema = project_schema(
+                    read_schema(item, container["column_schema"]), list(range(len(kept)))
+                )
+                if schema is None:
+                    container.pop("column_schema")
+                else:
+                    container["column_schema"] = schema.model_dump(mode="json")
             cut = next((c for c in cuts if c["at"] == at and "of" in c), None)
             if cut is None:
                 cuts.append({"at": at, "kept": len(kept), "of": len(item)})
@@ -165,12 +176,15 @@ def small_rows(result: dict[str, Any]) -> dict[str, Any] | None:
     if result.get("next_offset") is not None:
         return None
     shown = {"columns": result.get("columns") or [], "rows": rows}
+    schema = read_schema(shown["columns"], result.get("column_schema"))
+    if schema is not None:
+        shown["column_schema"] = schema.model_dump(mode="json")
     return shown if size(shown) <= KEPT_ROWS_BYTES else None
 
 
 def _rows_dropped(result: dict[str, Any]) -> dict[str, Any]:
     """A compacted result without the rows it kept (in its parts too)."""
-    kept = {k: v for k, v in result.items() if k not in ("columns", "rows")}
+    kept = {k: v for k, v in result.items() if k not in ("columns", "rows", "column_schema")}
     if isinstance(result.get("part_results"), list):
         kept["part_results"] = [
             _rows_dropped(part) if isinstance(part, dict) else part

@@ -63,6 +63,7 @@ from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.identifiers import on_source, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
+from core.query.column_schema import project_schema, read_schema
 from core.query.evaluate import read_only_tables
 from core.query.execution_trace import annotate, span
 from core.query.firewall import EVERYTHING, DataScope
@@ -481,6 +482,7 @@ def _graded(
 ) -> EvaluationAnswer:
     record_actual(answer)
     actual = result_of(answer)
+    actual_schema = read_schema(answer.columns, answer.column_schema)
     # SQL checks can read beyond the 1,000-row display bound. If an actual full result
     # cannot be obtained, checks keep the truncation and report missing evidence.
     if (
@@ -499,6 +501,9 @@ def _graded(
                 actual = runner.sql_runner(run.project_id, snapshot, EVERYTHING, stop=control.stop)(
                     base, sql
                 )
+                # This is a raw SQL projection. The displayed result may have names
+                # inserted after execution; its roles cannot describe the new rows.
+                actual_schema = None
             except Exception:
                 control.check()
 
@@ -548,6 +553,7 @@ def _graded(
         message=(answer.message or answer.reason_shown)[:4000],
         sql=answer.sql[:32_000],
         columns=columns,
+        column_schema=project_schema(actual_schema, range(len(columns))),
         rows=rows,
         total_rows=answer.total_rows if actual.truncated else len(actual.rows),
         row_lower_bound=len(actual.rows),

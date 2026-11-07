@@ -2,6 +2,7 @@
 
 import sys
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
 
 import duckdb
@@ -17,6 +18,8 @@ from core.analysis.athena import QueryResult
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.ontop_rows import expand, relation_name, relation_schema
 from core.knowledge.rdf import column_property, table_class
+from core.query.column_schema import unknown_schema
+from core.query.execution_trace import Trace, tracing
 from core.query.firewall import EVERYTHING, DataScope, Refused, guard_sql, source_columns, visible
 from core.query.row_cap import at_most
 
@@ -148,6 +151,7 @@ def test_projected_order_selects_the_largest_groups_before_the_actual_runner_cap
     answer, [(shown, checked)], [sql], guarded = run_path(database, snapshot=snapshot, scope=scope)
     assert answer.status == "answered", answer.message
     assert answer.columns == ["bucket", "total"]
+    assert [column.role for column in answer.column_schema.columns] == ["dimension", "measure"]
     assert answer.rows == [[str(i), str(i)] for i in range(1504, 503, -1)]
     assert answer.scanned_bytes == 73
     tree = sqlglot.parse_one(sql, dialect="trino")
@@ -196,6 +200,7 @@ def test_a_legacy_translation_without_head_is_left_as_it_was(database):
     assert answer.status == "answered", answer.message
     assert shown == answer.sql == expand(NATIVE, WHOLE).sql
     assert checked is None and answer.columns == ["k", "s"]
+    assert answer.column_schema == unknown_schema(2)
     assert sqlglot.parse_one(sql, dialect="trino").args.get("order") is None
 
 
@@ -205,3 +210,45 @@ def test_ordered_aliases_do_not_bypass_the_callers_column_firewall(database):
     assert answer.status == "failed"
     assert len(received) == 1 and executed == guarded == []
     assert "amount" in answer.message
+
+
+def test_roles_and_order_use_one_shared_analysis_and_private_receipt(database, monkeypatch):
+    from application.questions import paths
+
+    calls = []
+    original = paths.analyze_projection
+
+    def analyze(*args):
+        calls.append(args)
+        return original(*args)
+
+    monkeypatch.setattr(paths, "analyze_projection", analyze)
+    trace = Trace(identity={})
+    with tracing(trace):
+        answer, _, _, _ = run_path(database)
+    assert answer.status == "answered"
+    assert len(calls) == 1
+    records = [record for record in trace.spans if record["kind"] == "answer.columns"]
+    assert len(records) == 1
+    receipt = records[0]
+    assert receipt["analysis_status"] == "supported"
+    assert receipt["reason"] == ""
+    assert receipt["knowledge_version"] == WHOLE.version
+    assert receipt["source_sha256"] == sha256(answer.source.encode()).hexdigest()
+    assert receipt["sql_sha256"] == sha256(answer.sql.encode()).hexdigest()
+    assert answer.source not in str(receipt) and answer.sql not in str(receipt)
+
+
+def test_misaligned_head_preserves_sql_behavior_but_has_invalid_unknown_metadata(database):
+    # The translator's real projection is preserved. Metadata cannot pretend the
+    # source's ordered variables align with a reversed answer head.
+    head = HEAD.replace("ans1(bucket, total)", "ans1(total, bucket)")
+    trace = Trace(identity={})
+    with tracing(trace):
+        answer, _, _, _ = run_path(database, head=head)
+    assert answer.status == "answered"
+    assert answer.columns == ["total", "bucket"]
+    assert answer.column_schema == unknown_schema(2)
+    receipt = next(record for record in trace.spans if record["kind"] == "answer.columns")
+    assert receipt["analysis_status"] == "invalid"
+    assert receipt["reason"] == "projection_mismatch"

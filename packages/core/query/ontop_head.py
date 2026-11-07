@@ -33,11 +33,14 @@ runs a constant came in 3, none of them matching its gold; several columns came 
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 import sqlglot
 from sqlglot import exp
+
+from core.query.column_schema import ColumnRole, ColumnSchema, unknown_schema
 
 # The code a path refusal is counted by: the head makes a variable this module does not
 # show (a constant, several columns, a form not read).
@@ -72,6 +75,16 @@ class Head:
     native: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class ProjectedResult:
+    """The very projection that generated SQL, with its parallel output roles."""
+
+    query: exp.Select
+    columns: tuple[str, ...]
+    schema: ColumnSchema
+    invalid_reason: str = ""
+
+
 def parse(head: str) -> Head:
     """The head's answer variables, their terms and the native columns (Unread if its
     form is not one this module reads)."""
@@ -100,7 +113,39 @@ def parse(head: str) -> Head:
 def projected(head: str, native_sql: str) -> exp.Select:
     """The SQL whose columns are the SPARQL's variables, over Ontop's native SQL (Unread
     when the head makes a variable or an explicit order it cannot preserve)."""
+    return _project(parse(head), native_sql)
+
+
+def projected_with_schema(
+    head: str,
+    native_sql: str,
+    outputs: Sequence[tuple[str, Literal["dimension", "measure"]]] | None,
+) -> ProjectedResult:
+    """Bind the shared SPARQL roles while constructing the actual head projection.
+
+    A failed role contract never changes the SQL. It yields unknown metadata and
+    an invalid reason, not an excuse to exclude a supported query from coverage.
+    """
     read = parse(head)
+    query = _project(read, native_sql)
+    if outputs is None:
+        return ProjectedResult(query, read.variables, unknown_schema(len(read.variables)))
+    if (
+        tuple(name for name, _ in outputs) != read.variables
+        or len(set(read.variables)) != len(read.variables)
+        or tuple(item.alias_or_name for item in query.expressions) != read.variables
+    ):
+        return ProjectedResult(
+            query,
+            read.variables,
+            unknown_schema(len(read.variables)),
+            "projection_roles_mismatch",
+        )
+    schema = ColumnSchema(columns=tuple(ColumnRole(role=role) for _, role in outputs))
+    return ProjectedResult(query, read.variables, schema)
+
+
+def _project(read: Head, native_sql: str) -> exp.Select:
     columns = [exp.alias_(_variable(read, v), v, quoted=True) for v in read.variables]
     inner = sqlglot.parse_one(native_sql, dialect="trino")
     shown = exp.select(*columns).from_(

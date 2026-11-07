@@ -8,12 +8,19 @@ import hashlib
 import json
 import logging
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Self
 
-from pydantic import BaseModel, computed_field
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationInfo,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from application.questions.local_time import today_here
 from application.questions.pins import Pins
@@ -23,6 +30,7 @@ from application.questions.scoped_sql import Billed
 from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer, Refusal, failure_of, goes_on
+from core.query.column_schema import ColumnSchema, read_schema
 from core.query.evaluate import (
     NotReadOnly,
     Verdict,
@@ -110,7 +118,40 @@ class EvalCase(BaseModel):
 log = logging.getLogger(__name__)
 
 
-class EngineResult(BaseModel):
+class ReportedColumns(BaseModel):
+    """The complete output projection behind a report's row sample.
+
+    Old reports keep no roles. This metadata is separate from the numerical score
+    and digest, and is never reconstructed from their samples.
+    """
+
+    answer_columns: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    column_schema: ColumnSchema | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @field_validator("column_schema", mode="before")
+    @classmethod
+    def _read_column_schema(cls, value: object, info: ValidationInfo) -> ColumnSchema | None:
+        return read_schema(info.data.get("answer_columns", []), value)
+
+    @model_validator(mode="after")
+    def _result_schema(self) -> Self:
+        # A split part can keep the answer after an explicit choice while `status`
+        # still records its initial ask-back. Other non-answers have no output roles.
+        status = getattr(self, "after_pick_status", "") or getattr(self, "status", "")
+        if status != "answered":
+            self.column_schema = None
+        return self
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        changed = dict(update or {})
+        if "column_schema" not in changed and any(k in changed for k in ("answer_columns", "sql")):
+            changed["column_schema"] = None
+        copied = super().model_copy(update=changed, deep=deep)
+        copied.column_schema = read_schema(copied.answer_columns, copied.column_schema)
+        return copied._result_schema()
+
+
+class EngineResult(ReportedColumns):
     """How a path after the QuerySpec (Ontop, SQL the model writes) did on the same case,
     taken on its own."""
 
@@ -198,7 +239,7 @@ def billing_summary(cases: Sequence[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-class PartResult(BaseModel):
+class PartResult(ReportedColumns):
     """One part a question was split in, as it was answered: what a part that missed
     is read from."""
 
@@ -224,7 +265,7 @@ class PartResult(BaseModel):
     after_pick_refusal: Refusal | None = None
 
 
-class CaseResult(BaseModel):
+class CaseResult(ReportedColumns):
     id: str
     question: str
     tags: list[str]
@@ -727,6 +768,12 @@ def _case(
             ),
             "gold_rows": len(gold.rows),
             "answer_rows": len(rows),
+            "answer_columns": answer.columns if answer.status == "answered" else [],
+            "column_schema": (
+                read_schema(answer.columns, answer.column_schema)
+                if answer.status == "answered"
+                else None
+            ),
             "gold_sample": gold.rows[:SAMPLE_ROWS],
             "answer_sample": rows[:SAMPLE_ROWS],
             "answer_scanned_bytes": answer.scanned_bytes,
@@ -992,6 +1039,8 @@ def _compound(
             message=a.message,
             refusal=a.refusal,
             answer_rows=len(scored.rows) if ok else 0,
+            answer_columns=scored.columns if ok else [],
+            column_schema=read_schema(scored.columns, scored.column_schema) if ok else None,
             answer_digest=result_digest(scored.rows) if ok else "",
             answer_sample=scored.rows[:SAMPLE_ROWS] if ok else [],
             matched_part=which_after.get(i),
@@ -1149,6 +1198,8 @@ def _engine_case(
         sql=got.sql,
         message=got.message[:500],
         answer_rows=len(got.rows),
+        answer_columns=got.columns if answered else [],
+        column_schema=read_schema(got.columns, got.column_schema) if answered else None,
         answer_sample=got.rows[:SAMPLE_ROWS],
         scanned_bytes=got.scanned_bytes,
         billed_bytes=billed,

@@ -7,7 +7,8 @@ semantics rather than borrowing the ordinary aggregate default.
 """
 
 from collections.abc import Iterator
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from rdflib import Variable
 from rdflib.plugins.sparql.parserutils import CompValue
@@ -48,6 +49,29 @@ _SCALARS = {
     "unsignedShort",
     "unsignedByte",
 }
+
+
+@dataclass(frozen=True)
+class ProjectionAnalysis:
+    """One SPARQL reading shared by projection roles and the existing sort policy.
+
+    Invalid metadata is not an unsupported query shape: coverage must count that
+    failure rather than silently removing the query from its eligible set.
+    """
+
+    outputs: tuple[tuple[str, Literal["dimension", "measure"]], ...] = ()
+    default_order_keys: tuple[tuple[str, bool], ...] = ()
+    status: Literal["supported", "unsupported", "invalid"] = "supported"
+    unsupported_reason: str = ""
+    invalid_reason: str = ""
+
+
+def _unsupported(reason: str) -> ProjectionAnalysis:
+    return ProjectionAnalysis(status="unsupported", unsupported_reason=reason)
+
+
+def _invalid(reason: str) -> ProjectionAnalysis:
+    return ProjectionAnalysis(status="invalid", invalid_reason=reason)
 
 
 def _nodes(value: Any) -> Iterator[CompValue]:
@@ -104,51 +128,60 @@ def _orderable(head: Head, variables: list[str]) -> bool:
     return True
 
 
-def _ordinary(body: Any, keys: set[Variable], snapshot: KnowledgeSnapshot) -> bool:
+def _body_reason(body: Any, keys: set[Variable], snapshot: KnowledgeSnapshot) -> str:
+    ordering_only = ""
     columns = {
         str(column_property(snapshot, table.id, column.name)): column
         for table in snapshot.tables
         for column in table.columns
     }
     for node in _nodes(body):
-        if node.name in {"ToMultiSet", "AggregateJoin", "Group", "Slice", "OrderBy", "Union"}:
-            return False
+        if node.name == "Union":
+            return "union"
+        if node.name in {"ToMultiSet", "AggregateJoin", "Group", "Slice", "OrderBy"}:
+            return "nested_select"
         if node.name == "Extend" and node["var"] in keys:
             # Dates, bins and other computed keys have their own display rules.
-            return False
+            return "computed_group"
         if node.name == "BGP":
             for _, predicate, value in node["triples"]:
                 if value not in keys:
                     continue
                 column = columns.get(str(predicate))
-                if column is not None and (
-                    is_time(column)
-                    or column.type.lower().startswith(("array", "map", "row", "json"))
+                if column is not None and is_time(column):
+                    ordering_only = "temporal_group"
+                if column is not None and column.type.lower().startswith(
+                    ("array", "map", "row", "json")
                 ):
-                    return False
-    return True
+                    ordering_only = "non_scalar_group"
+    return ordering_only
 
 
-def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> tuple[list[str], str | None]:
+def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> ProjectionAnalysis:
     try:
         algebra = parse(sparql).algebra
     except Exception:
         # The path checks syntax separately. Never invent order on an unread form.
-        return [], None
+        return _invalid("parse_failed")
     if algebra.name != "SelectQuery":
-        return [], None
+        return _invalid("non_select")
     node = algebra["p"]
     variables: list[Variable] = []
     aliases: dict[Variable, Variable] = {}
+    explicit_order = False
     while isinstance(node, CompValue):
         if node.name == "Project":
             if variables:
-                return [], None
+                return _unsupported("nested_select")
             variables = list(node["PV"])
         elif node.name == "Extend":
             if not isinstance(node["expr"], Variable):
-                return [], None
+                return _unsupported("computed_projection")
             aliases[node["var"]] = node["expr"]
+        elif node.name == "OrderBy":
+            # An explicit order does not hide the roles. It still prevents the
+            # default order, exactly as before this shared analysis existed.
+            explicit_order = True
         elif node.name not in {"Slice", "Distinct", "Reduced"}:
             break
         node = node["p"]
@@ -158,7 +191,7 @@ def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> tuple[list[str], str | No
         or len(set(variables)) != len(variables)
         or not isinstance(node, CompValue)
     ):
-        return [], None
+        return _invalid("invalid_projection")
 
     def source(variable: Variable) -> Variable:
         seen = set()
@@ -168,50 +201,88 @@ def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> tuple[list[str], str | No
         return variable
 
     if node.name != "AggregateJoin":
+        if node.name == "Filter" and any(n.name == "AggregateJoin" for n in _nodes(node)):
+            return _unsupported("having")
         keys = {source(v) for v in variables}
-        return (
-            ([str(v) for v in variables], None) if _ordinary(node, keys, snapshot) else ([], None)
+        reason = _body_reason(node, keys, snapshot)
+        if reason not in {"", "temporal_group", "non_scalar_group"}:
+            return _unsupported(reason)
+        plain_outputs: tuple[tuple[str, Literal["dimension", "measure"]], ...] = tuple(
+            (str(v), "dimension") for v in variables
+        )
+        return ProjectionAnalysis(
+            outputs=plain_outputs,
+            default_order_keys=tuple((str(v), False) for v in variables)
+            if not explicit_order and not reason
+            else (),
         )
     group = node["p"]
     if not isinstance(group, CompValue) or group.name != "Group":
-        return [], None
+        return _invalid("invalid_group")
     raw_keys = group["expr"] or []
-    if not raw_keys or not all(isinstance(key, Variable) for key in raw_keys):
-        return [], None
+    if not all(isinstance(key, Variable) for key in raw_keys):
+        return _unsupported("computed_group")
     keys = set(raw_keys)
-    if not _ordinary(group["p"], keys, snapshot):
-        return [], None
+    reason = _body_reason(group["p"], keys, snapshot)
+    if reason not in {"", "temporal_group", "non_scalar_group"}:
+        return _unsupported(reason)
     aggregates = {aggregate["res"]: aggregate for aggregate in node["A"]}
     dimensions, measures, covered = [], [], set()
+    outputs: list[tuple[str, Literal["dimension", "measure"]]] = []
     for variable in variables:
         aggregate = aggregates.get(source(variable))
         if aggregate is None:
-            return [], None
+            return _invalid("unbound_projection")
         if aggregate.name == "Aggregate_Sample" and aggregate["vars"] in keys:
             dimensions.append(str(variable))
             covered.add(aggregate["vars"])
+            outputs.append((str(variable), "dimension"))
         elif aggregate.name in _AGGREGATES:
             measures.append(str(variable))
+            outputs.append((str(variable), "measure"))
         else:
-            return [], None
-    if covered != keys or not measures:
-        return [], None
-    return dimensions, measures[0]
+            return _unsupported("unsupported_aggregate")
+    # Keep the historical default policy: scalar aggregates, an unshown key and
+    # an explicit order get no new sort. Every visible measure still has its role.
+    default: tuple[tuple[str, bool], ...] = (
+        ((measures[0], True), *((name, False) for name in dimensions))
+        if keys and covered == keys and measures and not explicit_order and not reason
+        else ()
+    )
+    return ProjectionAnalysis(outputs=tuple(outputs), default_order_keys=default)
+
+
+def analyze_projection(sparql: str, head: str, snapshot: KnowledgeSnapshot) -> ProjectionAnalysis:
+    """Bind all output roles to the head, independently of default sort eligibility."""
+    analysis = _keys(sparql, snapshot)
+    if not head:
+        return _invalid("missing_head")
+    try:
+        read = parse_head(head)
+    except ValueError:
+        return _invalid("invalid_head")
+    keys = analysis.default_order_keys
+    names = [name for name, _ in keys]
+    # The sort uses exactly its former subset/type tests. A role contract may be
+    # stricter without changing any previously generated ORDER BY or LIMIT.
+    if not names or not set(names) <= set(read.variables) or not _orderable(read, names):
+        keys = ()
+    if analysis.status != "supported":
+        return analysis
+    if tuple(name for name, _ in analysis.outputs) != read.variables or len(
+        set(read.variables)
+    ) != len(read.variables):
+        return ProjectionAnalysis(
+            status="invalid", invalid_reason="projection_mismatch", default_order_keys=keys
+        )
+    return ProjectionAnalysis(outputs=analysis.outputs, default_order_keys=keys)
 
 
 def ordinary_keys(
     sparql: str, head: str, snapshot: KnowledgeSnapshot
 ) -> tuple[tuple[str, bool], ...]:
     """Read once for the executed SQL and its visible-rule counterpart."""
-    try:
-        dimensions, measure = _keys(sparql, snapshot)
-        names = ([measure] if measure is not None else []) + dimensions
-        read = parse_head(head)
-        if not names or not set(names) <= set(read.variables) or not _orderable(read, names):
-            return ()
-    except ValueError:
-        return ()
-    return tuple((name, name == measure) for name in names)
+    return analyze_projection(sparql, head, snapshot).default_order_keys
 
 
 def default_order(query: exp.Select, keys: tuple[tuple[str, bool], ...]) -> exp.Select:

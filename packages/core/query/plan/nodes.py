@@ -472,6 +472,8 @@ class GrainKey(Part):
     # whose marker leaves this key (a name of that identifier's) empty on the other's rows.
     who: Literal["value", "kind"] | None = None
     unless: BoundColumn | None = None
+    # Set where the key is created, before any display label is chosen or changed.
+    output_role: Literal["dimension", "dimension_label", "dimension_kind"] = "dimension"
 
 
 @dataclass(frozen=True)
@@ -570,6 +572,12 @@ class Output(Part):
     # A grain key or a measure of the Aggregate, by name; over a relation (M2), a column
     # of it by name.
     value: str | Ratio
+    # Logical output semantics, independent of labels and SQL value types. `of`
+    # refers to another Output.name; the public schema resolves it to an index.
+    role: Literal["dimension", "dimension_label", "dimension_kind", "measure", "unknown"] = (
+        "unknown"
+    )
+    of: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

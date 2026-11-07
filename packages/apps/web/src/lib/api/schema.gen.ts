@@ -3646,6 +3646,7 @@ export interface components {
              * @default []
              */
             column_types: string[];
+            column_schema?: components["schemas"]["ColumnSchema"] | null;
             /**
              * Column Readings
              * @default []
@@ -4973,6 +4974,27 @@ export interface components {
              * @default []
              */
             via: string[];
+        };
+        /** ColumnRole */
+        ColumnRole: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "dimension" | "dimension_label" | "dimension_kind" | "measure" | "unknown";
+            /** Of */
+            of?: number | null;
+        };
+        /** ColumnSchema */
+        ColumnSchema: {
+            /**
+             * Version
+             * @default 1
+             * @constant
+             */
+            version: 1;
+            /** Columns */
+            columns: components["schemas"]["ColumnRole"][];
         };
         /** ColumnUpdate */
         ColumnUpdate: {
@@ -7030,6 +7052,7 @@ export interface components {
              * @default []
              */
             columns: string[];
+            column_schema?: components["schemas"]["ColumnSchema"] | null;
             /**
              * Rows
              * @default []
@@ -9194,6 +9217,7 @@ export interface components {
              * @default []
              */
             column_types: string[];
+            column_schema?: components["schemas"]["ColumnSchema"] | null;
             /**
              * Rows
              * @default []

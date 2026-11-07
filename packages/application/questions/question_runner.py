@@ -879,6 +879,7 @@ class QuestionRunner(TermLearning, NewestData):
                             "rows": [],
                             "columns": [],
                             "column_types": [],
+                            "column_schema": None,
                         }
                     )
                     break

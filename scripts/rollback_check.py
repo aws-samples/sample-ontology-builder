@@ -491,6 +491,7 @@ def _partitioned() -> Any:
 def _answer(notes: list[Any]) -> Any:
     from core.knowledge.model import TermRef
     from core.query.answer import Answer, Refusal
+    from core.query.column_schema import ColumnRole, ColumnSchema
     from core.query.path import Fallthrough
     from core.query.read import (
         Read,
@@ -551,6 +552,9 @@ def _answer(notes: list[Any]) -> Any:
         sql_pretty="SELECT\n  1",
         columns=["국가", "매출"],
         column_types=["varchar", "decimal(38,2)"],
+        column_schema=ColumnSchema(
+            columns=(ColumnRole(role="dimension"), ColumnRole(role="measure"))
+        ),
         rows=[["KR", "1000"], ["JP", None]],
         notes=notes,
         knowledge_version=2,
@@ -728,6 +732,7 @@ def _write() -> dict[str, Any]:
     from core.knowledge.model import TermKnowledge
     from core.knowledge.steward import Check, Choice
     from core.knowledge.steward import Question as StewardQuestion
+    from core.query.column_schema import ColumnRole, ColumnSchema, unknown_schema
     from core.query.notes import KO
     from core.sources.athena_glue import AthenaGlueConfig
     from core.sources.catalog import Catalog, Column, Table
@@ -892,6 +897,9 @@ def _write() -> dict[str, Any]:
                 sql="SELECT 1",
                 columns=["국가", "매출"],
                 column_types=["varchar", "decimal(38,2)"],
+                column_schema=ColumnSchema(
+                    columns=(ColumnRole(role="dimension"), ColumnRole(role="measure"))
+                ),
                 rows=[["KR", "1000"]],
                 # Stored beside it, never served (answer_scope).
                 compared_within=AnsweredScope(tables=["game.payments"]),
@@ -913,6 +921,7 @@ def _write() -> dict[str, Any]:
                     "engine": "direct",
                     "columns": ["유저", "일", "매출", "게임", "채널"],
                     "column_types": ["varchar", "date", "bigint", "varchar", ""],
+                    "column_schema": unknown_schema(5),
                     "rows": [
                         [f"user-{i:08d}", "2026-09-01", str(i * 1234567), "게임", None]
                         for i in range(LARGE_ROWS)
