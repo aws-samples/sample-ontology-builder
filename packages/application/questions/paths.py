@@ -10,6 +10,7 @@ from datetime import date
 from hashlib import sha256
 from typing import Any
 
+from application.questions.scoped_sql import later_sql
 from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
@@ -305,7 +306,7 @@ def sparql_path(
                 analysis_status=status,
                 reason=reason,
                 source_sha256=sha256(written.sparql.encode()).hexdigest(),
-                sql_sha256=sha256(shown.encode()).hexdigest(),
+                sql_sha256=sha256(later_sql(shown).encode()).hexdigest(),
                 knowledge_version=snapshot.version,
             ):
                 pass

@@ -1345,7 +1345,14 @@ class QuestionRunner(TermLearning, NewestData):
                 text: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
             ) -> PathAnswer:
                 got = run(text, snapshot, periods)
-                return got.model_copy(update={"sql": later_sql(got.sql)}) if got.sql else got
+                # The runner applied this same row cap; it changes no output columns.
+                return (
+                    got.model_copy(
+                        update={"sql": later_sql(got.sql), "column_schema": got.column_schema}
+                    )
+                    if got.sql
+                    else got
+                )
 
             return answered
 

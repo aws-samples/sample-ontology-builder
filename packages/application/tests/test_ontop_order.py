@@ -4,6 +4,7 @@ import sys
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 
 import duckdb
 import pytest
@@ -13,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).parents[2] / "core/tests"))
 from trino_duckdb import to_duckdb
 
 from application.questions.paths import sparql_path
-from application.questions.scoped_sql import _with_rules
+from application.questions.question_runner import QuestionRunner
+from application.questions.scoped_sql import _with_rules, later_sql
 from core.analysis.athena import QueryResult
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.ontop_rows import expand, relation_name, relation_schema
@@ -235,8 +237,147 @@ def test_roles_and_order_use_one_shared_analysis_and_private_receipt(database, m
     assert receipt["reason"] == ""
     assert receipt["knowledge_version"] == WHOLE.version
     assert receipt["source_sha256"] == sha256(answer.source.encode()).hexdigest()
-    assert receipt["sql_sha256"] == sha256(answer.sql.encode()).hexdigest()
+    # The producer receipt names the capped SQL the assembled runner will publish.
+    assert receipt["sql_sha256"] == sha256(later_sql(answer.sql).encode()).hexdigest()
     assert answer.source not in str(receipt) and answer.sql not in str(receipt)
+
+
+def run_assembled_path(
+    database, *, snapshot=WHOLE, scope=EVERYTHING, native=NATIVE, sparql=SPARQL, head=HEAD
+):
+    """Keep the real later/SQL/cap wrappers; replace only the model and warehouse ports."""
+    executed = []
+    model = Model(sparql)
+
+    def query_factory(source, *_args, **_options):
+        assert source.id == TABLE.source_id
+
+        def execute(sql):
+            executed.append(sql)
+            result = database.execute(to_duckdb(sql))
+            return QueryResult(
+                columns=[item[0] for item in result.description],
+                rows=[
+                    [None if value is None else str(value) for value in row]
+                    for row in result.fetchall()
+                ],
+                scanned_bytes=73,
+            )
+
+        return execute
+
+    runner = QuestionRunner(
+        questions=None,
+        knowledge=None,
+        artifacts=None,
+        sources=SimpleNamespace(get=lambda *_: SimpleNamespace(id=TABLE.source_id)),
+        model_id="synthetic",
+        model_client=lambda: model,
+        query_factory=query_factory,
+        translate=lambda *_: {"sql": native, **({"head": head} if head else {})},
+        direct=False,
+        review=False,
+        ontop_skip_after_error=False,
+        operational=False,
+    )
+    [path] = runner.later(WHOLE.project_id, scope, today=date(2026, 11, 6))
+    trace = Trace(identity={})
+    with tracing(trace):
+        answer = path.run("그룹별 합계", snapshot, ())
+    assert path.engine == "ontop" and model.calls == 1
+    return answer, executed, trace
+
+
+def checked_route(answer, trace):
+    """Feed only this synthetic runtime result to the unchanged independent grader."""
+    sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
+    from compare_answer_role_graders import coverage, route_status
+    from run_answer_role_batch import route_evidence
+
+    public = {
+        **answer.model_dump(mode="json"),
+        "engine": "ontop",
+        "knowledge_version": WHOLE.version,
+    }
+    candidate = sha256(b"synthetic runtime candidate").hexdigest()
+    evidence = route_evidence(public, [{"spans": trace.spans}], candidate)
+    return (
+        route_status(public, evidence, {"computed_projection"}, candidate),
+        coverage(public),
+    )
+
+
+@pytest.mark.parametrize("hidden_rule", [False, True])
+@pytest.mark.parametrize("limit", [None, 3, 2000])
+def test_assembled_later_path_keeps_roles_and_receipt_through_the_actual_cap(
+    database, hidden_rule, limit
+):
+    scope = (
+        DataScope(denied_columns=frozenset({"dw.events.is_test"})) if hidden_rule else EVERYTHING
+    )
+    snapshot = visible(WHOLE, scope)
+    suffix = "" if limit is None else f" LIMIT {limit}"
+    # This existing direct path helper is the pre-wrapper SQL/row behavior.
+    original, _, original_sql, _ = run_path(
+        database, snapshot=snapshot, scope=scope, native=NATIVE + suffix, sparql=SPARQL + suffix
+    )
+    answer, executed, trace = run_assembled_path(
+        database, snapshot=snapshot, scope=scope, native=NATIVE + suffix, sparql=SPARQL + suffix
+    )
+    assert answer.status == "answered", answer.message
+    assert answer.column_schema == original.column_schema
+    assert [column.role for column in answer.column_schema.columns] == ["dimension", "measure"]
+    assert answer.sql == later_sql(original.sql)
+    assert answer.columns == original.columns == ["bucket", "total"]
+    assert answer.rows == original.rows
+    assert len(answer.rows) == (3 if limit == 3 else 1001)
+    assert answer.scanned_bytes == original.scanned_bytes == 73
+    assert executed == original_sql
+    shown = sqlglot.parse_one(answer.sql, dialect="trino")
+    actual = sqlglot.parse_one(executed[0], dialect="trino")
+    assert shown.args["limit"] == actual.args["limit"]
+    assert shown.args["order"] == actual.args["order"]
+    assert shown.expressions == actual.expressions
+    assert ("is_test" not in answer.sql) is hidden_rule
+    receipts = [record for record in trace.spans if record["kind"] == "answer.columns"]
+    assert len(receipts) == 1
+    assert receipts[0]["sql_sha256"] == sha256(answer.sql.encode()).hexdigest()
+    assert receipts[0]["source_sha256"] == sha256(answer.source.encode()).hexdigest()
+    assert receipts[0]["knowledge_version"] == snapshot.version
+    measured, coverage = checked_route(answer, trace)
+    assert measured == ("measured", "")
+    assert coverage == {"columns": 2, "unknown": 0, "schema_issue": ""}
+    # Only this proven column-preserving cap opts in; arbitrary SQL replacement still clears.
+    assert answer.model_copy(update={"sql": "SELECT 1"}).column_schema is None
+
+
+def test_assembled_later_path_preserves_explicit_unknown_roles(database):
+    answer, _, trace = run_assembled_path(database, head=None)
+    assert answer.status == "answered", answer.message
+    assert answer.column_schema == unknown_schema(2)
+    receipt = next(record for record in trace.spans if record["kind"] == "answer.columns")
+    assert receipt["sql_sha256"] == sha256(answer.sql.encode()).hexdigest()
+
+
+def test_assembled_computed_projection_keeps_unknown_schema_and_unsupported_receipt(database):
+    sparql = SPARQL.replace("SUM(?amount)", "SUM(?amount) / COUNT(?amount)")
+    native = NATIVE.replace('SUM(r."amount")', 'SUM(r."amount") / COUNT(r."amount")')
+    original, _, original_sql, _ = run_path(database, native=native, sparql=sparql)
+    answer, executed, trace = run_assembled_path(database, native=native, sparql=sparql)
+    assert answer.status == "answered", answer.message
+    assert answer.column_schema == original.column_schema == unknown_schema(2)
+    assert answer.rows == original.rows
+    assert answer.sql == later_sql(original.sql)
+    assert executed == original_sql
+    receipt = next(record for record in trace.spans if record["kind"] == "answer.columns")
+    assert receipt["analysis_status"] == "unsupported"
+    assert receipt["reason"] == "computed_projection"
+    assert receipt["sql_sha256"] == sha256(answer.sql.encode()).hexdigest()
+    assert receipt["source_sha256"] == sha256(answer.source.encode()).hexdigest()
+    assert receipt["knowledge_version"] == WHOLE.version
+    measured, coverage = checked_route(answer, trace)
+    assert measured == ("route_not_measured", "computed_projection")
+    assert coverage == {"columns": 2, "unknown": 2, "schema_issue": ""}
 
 
 def test_misaligned_head_preserves_sql_behavior_but_has_invalid_unknown_metadata(database):
