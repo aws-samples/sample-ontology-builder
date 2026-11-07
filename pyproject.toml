@@ -50,6 +50,7 @@ files = [
     "packages/core/query/plan",
     "packages/core/query/column_schema.py",
     "packages/core/query/join_choice.py",
+    "packages/core/query/via_repair.py",
     "packages/core/query/ontop_head.py",
     "packages/core/query/ontop_order.py",
     "packages/core/query/linking.py",
