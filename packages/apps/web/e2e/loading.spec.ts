@@ -1,34 +1,50 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import type { E2eBundleOwnership } from '../e2e-build';
 
 // What the browser fetches for a screen: a page's code when the page is first visited,
 // and the SQL formatter, highlighter and markdown parser only where they are shown.
-// As the dev server names them too (highlight.js is "highlight__js_…" there). And what a
-// page waits with, in the middle of the space the page will fill.
-const HEAVY = ['sql-formatter', 'highlight', 'react-markdown'];
-
+// The build records actual module ownership, including code folded into the entry.
 test('the list of projects fetches neither the project page nor the SQL and markdown code', async ({
   page,
   request,
 }) => {
+  const ownership = JSON.parse(
+    readFileSync(new URL('../.e2e-dist/e2e-bundle-ownership.json', import.meta.url), 'utf8'),
+  ) as E2eBundleOwnership;
+  const projectChunks = new Set(ownership.chunks.projectPage);
+  const projectAreaChunks = new Set(ownership.chunks.projectArea);
+  const heavyChunks = new Set([
+    ...ownership.chunks.sqlFormatter,
+    ...ownership.chunks.highlighter,
+    ...ownership.chunks.markdown,
+  ]);
   const fetched: string[] = [];
-  page.on('request', (r) => fetched.push(r.url()));
-  await page.goto('/');
-  await expect(page.getByRole('button', { name: '첫 프로젝트 만들기' })).toBeVisible();
-  const heavy = (urls: string[]) => urls.filter((u) => HEAVY.some((h) => u.includes(h)));
-  expect(fetched.filter((u) => u.includes('pages/project/'))).toEqual([]);
-  expect(heavy(fetched)).toEqual([]);
+  let projectId: string | undefined;
+  page.on('request', (r) => fetched.push(new URL(r.url()).pathname.slice(1)));
+  try {
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: '첫 프로젝트 만들기' })).toBeVisible();
+    expect(fetched.filter((file) => projectAreaChunks.has(file))).toEqual([]);
+    expect(fetched.filter((file) => heavyChunks.has(file))).toEqual([]);
 
-  // A project opened: its page comes, still without SQL or markdown until one is shown.
-  const made = await request.post('/api/projects', {
-    data: { name: 'e2e loading', description: '' },
-  });
-  const { id } = await made.json();
-  await page.goto(`/projects/${id}`);
-  await expect(page.getByLabel('질문', { exact: true })).toBeVisible();
-  expect(fetched.some((u) => u.includes('pages/project/ProjectPage'))).toBe(true);
-  expect(heavy(fetched)).toEqual([]);
-  const gone = await request.delete(`/api/projects/${id}`, { data: { confirm: 'e2e loading' } });
-  expect(gone.ok()).toBe(true);
+    // A project opened: its page comes, still without SQL or markdown until one is shown.
+    const made = await request.post('/api/projects', {
+      data: { name: 'e2e loading', description: '' },
+    });
+    projectId = (await made.json()).id;
+    await page.goto(`/projects/${projectId}`);
+    await expect(page.getByLabel('질문', { exact: true })).toBeVisible();
+    expect(fetched.some((file) => projectChunks.has(file))).toBe(true);
+    expect(fetched.filter((file) => heavyChunks.has(file))).toEqual([]);
+  } finally {
+    if (projectId) {
+      const gone = await request.delete(`/api/projects/${projectId}`, {
+        data: { confirm: 'e2e loading' },
+      });
+      expect(gone.ok()).toBe(true);
+    }
+  }
 });
 
 test('before the list of projects comes, its indicator is in the middle of the page below the header', async ({
