@@ -8,8 +8,11 @@ semantics rather than borrowing the ordinary aggregate default.
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from decimal import Decimal
+from math import isfinite
 from typing import Any, Literal
 
+from rdflib import Literal as RdfLiteral
 from rdflib import Variable
 from rdflib.plugins.sparql.parserutils import CompValue
 from sqlglot import exp
@@ -157,6 +160,36 @@ def _body_reason(body: Any, keys: set[Variable], snapshot: KnowledgeSnapshot) ->
     return ordering_only
 
 
+def _scaled_source(expression: Any) -> Variable | None:
+    """A variable multiplied/divided by finite numeric literals, never another value.
+
+    This reads only the expression shape. The caller must prove that the variable
+    is a supported aggregate result; a scaled raw value is not a measure.
+    """
+    if not isinstance(expression, CompValue) or expression.name != "MultiplicativeExpression":
+        return None
+    base = expression["expr"]
+    source = base if isinstance(base, Variable) else _scaled_source(base)
+    operators, factors = expression["op"], expression["other"]
+    if source is None or not operators or len(operators) != len(factors):
+        return None
+    for operator, factor in zip(operators, factors, strict=True):
+        while isinstance(factor, CompValue) and factor.name in {"UnaryPlus", "UnaryMinus"}:
+            factor = factor["expr"]
+        if operator not in {"*", "/"} or not isinstance(factor, RdfLiteral):
+            return None
+        number = factor.toPython()
+        if type(number) not in {int, float, Decimal}:
+            return None
+        if isinstance(number, float) and not isfinite(number):
+            return None
+        if isinstance(number, Decimal) and not number.is_finite():
+            return None
+        if operator == "/" and number == 0:
+            return None
+    return source
+
+
 def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> ProjectionAnalysis:
     try:
         algebra = parse(sparql).algebra
@@ -168,6 +201,7 @@ def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> ProjectionAnalysis:
     node = algebra["p"]
     variables: list[Variable] = []
     aliases: dict[Variable, Variable] = {}
+    scaled: dict[Variable, Variable] = {}
     explicit_order = False
     while isinstance(node, CompValue):
         if node.name == "Project":
@@ -175,9 +209,12 @@ def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> ProjectionAnalysis:
                 return _unsupported("nested_select")
             variables = list(node["PV"])
         elif node.name == "Extend":
-            if not isinstance(node["expr"], Variable):
+            if isinstance(node["expr"], Variable):
+                aliases[node["var"]] = node["expr"]
+            elif (base := _scaled_source(node["expr"])) is not None:
+                scaled[node["var"]] = base
+            else:
                 return _unsupported("computed_projection")
-            aliases[node["var"]] = node["expr"]
         elif node.name == "OrderBy":
             # An explicit order does not hide the roles. It still prevents the
             # default order, exactly as before this shared analysis existed.
@@ -201,6 +238,8 @@ def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> ProjectionAnalysis:
         return variable
 
     if node.name != "AggregateJoin":
+        if scaled:
+            return _unsupported("computed_projection")
         if node.name == "Filter" and any(n.name == "AggregateJoin" for n in _nodes(node)):
             return _unsupported("having")
         keys = {source(v) for v in variables}
@@ -230,10 +269,20 @@ def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> ProjectionAnalysis:
     if reason not in {"", "temporal_group", "non_scalar_group"}:
         return _unsupported(reason)
     aggregates = {aggregate["res"]: aggregate for aggregate in node["A"]}
+    if any(
+        (aggregate := aggregates.get(source(base))) is None or aggregate.name not in _AGGREGATES
+        for base in scaled.values()
+    ):
+        return _unsupported("computed_projection")
     dimensions, measures, covered = [], [], set()
     outputs: list[tuple[str, Literal["dimension", "measure", "unknown"]]] = []
     for variable in variables:
-        aggregate = aggregates.get(source(variable))
+        origin = source(variable)
+        if origin in scaled:
+            measures.append(str(variable))
+            outputs.append((str(variable), "measure"))
+            continue
+        aggregate = aggregates.get(origin)
         if aggregate is None:
             return _invalid("unbound_projection")
         if aggregate.name == "Aggregate_Sample" and aggregate["vars"] in keys:
@@ -246,10 +295,16 @@ def _keys(sparql: str, snapshot: KnowledgeSnapshot) -> ProjectionAnalysis:
         else:
             return _unsupported("unsupported_aggregate")
     # Keep the historical default policy: scalar aggregates, an unshown key and
-    # an explicit order get no new sort. Every visible measure still has its role.
+    # an explicit order get no new sort. Newly recognized scaled aggregates never
+    # add a default either: those projections previously ran without one.
     default: tuple[tuple[str, bool], ...] = (
         ((measures[0], True), *((name, False) for name in dimensions))
-        if keys and covered == keys and measures and not explicit_order and not reason
+        if keys
+        and covered == keys
+        and measures
+        and not explicit_order
+        and not reason
+        and not scaled
         else ()
     )
     return ProjectionAnalysis(outputs=tuple(outputs), default_order_keys=default)
