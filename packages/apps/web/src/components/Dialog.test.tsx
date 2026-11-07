@@ -152,6 +152,50 @@ test('an inner dialog cancel leaves its outer dialog open', () => {
   expect(outerClosed).not.toHaveBeenCalled();
 });
 
+test('a native view can consume Escape before the dialog, then release the next Escape', () => {
+  const closed = vi.fn();
+  function Window() {
+    const [open, setOpen] = useState(true);
+    return (
+      <Dialog
+        open={open}
+        title="탐색"
+        onClose={() => {
+          closed();
+          setOpen(false);
+        }}
+      >
+        <p>선택한 층</p>
+      </Dialog>
+    );
+  }
+  render(<Window />);
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog', { name: '탐색' });
+  const consume = vi.fn((event: Event) => event.preventDefault());
+  const close = HTMLDialogElement.prototype.close;
+  // The browser queues its close notification; this check observes the cancel
+  // dispatch itself. The delayed notification is covered by the reopening test.
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.open = false;
+  };
+  // A nested view mounts after the dialog. Capture gives its cancellation priority;
+  // not stopping propagation also verifies the dialog respects defaultPrevented.
+  dialog.addEventListener('cancel', consume, true);
+  try {
+    act(() => dialog.dispatchEvent(new Event('cancel', { cancelable: true })));
+    expect(consume).toHaveBeenCalledOnce();
+    expect(closed).not.toHaveBeenCalled();
+    expect(dialog.open).toBe(true);
+    dialog.removeEventListener('cancel', consume, true);
+    act(() => dialog.dispatchEvent(new Event('cancel', { cancelable: true })));
+    expect(closed).toHaveBeenCalledOnce();
+    expect(dialog.open).toBe(false);
+  } finally {
+    dialog.removeEventListener('cancel', consume, true);
+    HTMLDialogElement.prototype.close = close;
+  }
+});
+
 test('a window drawn only while open, opening the next and closing itself, leaves that one the way back', async () => {
   // As the browser does: showModal keeps what had the focus, close gives it back. A modal
   // taken out of the page while open gives back nothing (the focus falls to <body>).
