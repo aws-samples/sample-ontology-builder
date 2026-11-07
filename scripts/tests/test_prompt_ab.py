@@ -231,6 +231,196 @@ def test_a_direct_answer_is_read_for_newest_only_refusals_and_firewall_refusals(
     )
 
 
+@pytest.mark.parametrize("axis", ["day", "total", "missing", None])
+def test_direct_axis_metric_uses_production_cross_field_validation(axis):
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    written = {
+        "answerable": True,
+        "sql": "SELECT CAST(load_dt AS DATE) AS day, SUM(amount) AS total "
+        "FROM shop.orders GROUP BY 1",
+        "time_axis": axis,
+    }
+    read = prompt_ab.read_answer("direct", inputs.questions[0], _tool(written), inputs, "m")
+    invalid = axis not in (None, "day")
+    assert read["axis_invalid"] == int(invalid)
+    assert read["answered"] == int(not invalid)
+    assert read["detail"]["choice_tables"] == ["shop.orders"]
+
+
+def test_window_projection_requires_null_axis_in_the_model_gate():
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    written = {
+        "answerable": True,
+        "sql": "SELECT CAST(load_dt AS DATE) AS day, SUM(amount) AS total, "
+        "SUM(SUM(amount)) OVER (ORDER BY CAST(load_dt AS DATE)) AS running "
+        "FROM shop.orders GROUP BY 1 ORDER BY day",
+        "time_axis": "day",
+    }
+    read = prompt_ab.read_answer("direct", inputs.questions[0], _tool(written), inputs, "m")
+    assert read["axis_invalid"] == 1 and read["answered"] == 0
+    read = prompt_ab.read_answer(
+        "direct", inputs.questions[0], _tool(written | {"time_axis": None}), inputs, "m"
+    )
+    assert read["axis_invalid"] == 0 and read["answered"] == 1
+
+
+def _native_date_inputs():
+    from dataclasses import replace
+
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    table = inputs.snapshot.tables[0]
+    changed = table.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"type": "date"}) if c.name == "load_dt" else c
+                for c in table.columns
+            ],
+        }
+    )
+    return replace(
+        inputs,
+        snapshot=inputs.snapshot.model_copy(
+            update={"tables": [changed, *inputs.snapshot.tables[1:]]}
+        ),
+    )
+
+
+@pytest.mark.parametrize("axis", ["day", "total", "missing", None])
+def test_sparql_axis_metric_checks_real_group_structure_before_translation(axis):
+    from core.knowledge.rdf import column_property
+
+    inputs = _native_date_inputs()
+    day = column_property(inputs.snapshot, "shop.orders", "load_dt")
+    amount = column_property(inputs.snapshot, "shop.orders", "amount")
+    written = {
+        "answerable": True,
+        "sparql": f"SELECT ?day (SUM(?a) AS ?total) WHERE {{ ?r <{day}> ?day; "
+        f"<{amount}> ?a }} GROUP BY ?day",
+        "time_axis": axis,
+    }
+    read = prompt_ab.read_answer("sparql", inputs.questions[0], _tool(written), inputs, "m")
+    invalid = axis not in (None, "day")
+    assert read["axis_invalid"] == int(invalid)
+    assert read["answered"] == int(not invalid)
+    if axis is not None:
+        assert "before Ontop" in read["detail"]["axis_validation_scope"]
+
+
+def test_computed_sparql_group_is_invalid_only_when_it_claims_a_host_axis():
+    from core.knowledge.rdf import column_property
+
+    inputs = _native_date_inputs()
+    day = column_property(inputs.snapshot, "shop.orders", "load_dt")
+    query = (
+        f"SELECT ?d (COUNT(?r) AS ?n) WHERE {{ ?r <{day}> ?raw . "
+        "BIND(STR(?raw) AS ?d) } GROUP BY ?d"
+    )
+    written = {"answerable": True, "sparql": query, "time_axis": "d"}
+    read = prompt_ab.read_answer("sparql", inputs.questions[0], _tool(written), inputs, "m")
+    assert read["axis_invalid"] == 1 and read["answered"] == 0
+    assert read["detail"]["axis_failure"] == "computed_group"
+    read = prompt_ab.read_answer(
+        "sparql", inputs.questions[0], _tool(written | {"time_axis": None}), inputs, "m"
+    )
+    assert read["axis_invalid"] == 0 and read["answered"] == 1
+
+
+def test_parallel_sparql_axis_reads_share_the_production_parser_safely():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from core.knowledge.rdf import column_property
+
+    inputs = _native_date_inputs()
+    day = column_property(inputs.snapshot, "shop.orders", "load_dt")
+    written = {
+        "answerable": True,
+        "time_axis": "d",
+        "sparql": f"SELECT ?d (COUNT(?r) AS ?n) WHERE {{ ?r <{day}> ?d }} GROUP BY ?d",
+    }
+
+    def read(_):
+        return prompt_ab.read_answer("sparql", inputs.questions[0], _tool(written), inputs, "m")
+
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(read, range(12)))
+    assert all(r["answered"] == 1 and r["axis_invalid"] == r["unparsed"] == 0 for r in found)
+
+
+def test_absent_or_null_axis_never_imports_new_validators_for_an_old_base(monkeypatch):
+    import builtins
+    from types import SimpleNamespace
+
+    original = builtins.__import__
+
+    def guarded(name, *args, **kwargs):
+        if name in {"core.query.direct_order", "core.query.ontop_order"}:
+            raise AssertionError("old base must not import a new axis validator")
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded)
+    for written in (SimpleNamespace(), SimpleNamespace(time_axis=None)):
+        for path in ("direct", "sparql"):
+            assert prompt_ab.axis_failure(path, written, None) == ""
+    assert not prompt_ab.invalid_axis_type(SimpleNamespace(model_fields={}), {"time_axis": ["d"]})
+
+
+@pytest.mark.parametrize("axis", [["day"], 7, {"name": "day"}, True])
+@pytest.mark.parametrize("path", ["direct", "sparql"])
+def test_malformed_axis_type_cannot_escape_zero_tolerance_through_schema_invalid(path, axis):
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    written = {
+        "answerable": True,
+        "time_axis": axis,
+        "sql": "SELECT SUM(amount) AS n FROM shop.orders",
+        "sparql": "SELECT (COUNT(?r) AS ?n) WHERE { ?r ?p ?o }",
+    }
+    read = prompt_ab.read_answer(path, inputs.questions[0], _tool(written), inputs, "m")
+    assert read["invalid"] == read["axis_invalid"] == 1
+    assert read["answered"] == 0
+
+
+def test_direct_axis_type_check_uses_the_same_decoding_as_the_writer():
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    written = {
+        "answerable": True,
+        "time_axis": '["day"]',
+        "sql": "SELECT SUM(amount) AS n FROM shop.orders",
+    }
+    read = prompt_ab.read_answer("direct", inputs.questions[0], _tool(written), inputs, "m")
+    assert read["invalid"] == read["axis_invalid"] == 1
+
+
+def test_axis_invalid_is_a_bad_metric_for_both_writer_paths():
+    for path in ("direct", "sparql"):
+        assert "axis_invalid" in prompt_ab.BAD[path]
+        bad, reasons = prompt_ab.verdict(
+            {path: {"runs": 3, "base": {"axis_invalid": 0}, "candidate": {"axis_invalid": 2}}}
+        )
+        assert bad and any("axis_invalid" in reason for reason in reasons)
+        bad, reasons = prompt_ab.verdict(
+            {path: {"runs": 66, "base": {"axis_invalid": 1}, "candidate": {"axis_invalid": 1}}}
+        )
+        assert bad and any("required 0" in reason for reason in reasons)
+
+
+def test_display_agrees_with_zero_tolerance_axis_verdict(capsys):
+    measured = {
+        "direct": {
+            "runs": 66,
+            "base": {"axis_invalid": 1},
+            "candidate": {"axis_invalid": 1},
+            "by_case": {"synthetic": {"axis_invalid": [1, 1]}},
+        }
+    }
+    assert prompt_ab.verdict(measured)[0]
+    prompt_ab.show(measured, prompt_ab.SHARE)
+    output = capsys.readouterr().out
+    assert any(
+        "axis_invalid" in line and "WORSE (required 0)" in line for line in output.splitlines()
+    )
+    assert "synthetic: 1 -> 1" in output
+
+
 def test_an_intent_answer_is_read_for_its_compile_errors_and_its_choice_of_measure():
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     case = inputs.questions[0]
@@ -763,6 +953,38 @@ def test_a_refused_direct_sql_is_written_again_once_and_the_gate_reads_the_secon
     assert read["firewall_refused_final"] == 1
     assert "firewall_refused_final" in prompt_ab.BAD["direct"]
     assert "firewall_refused" in prompt_ab.INFO["direct"]
+
+
+def test_sql_rewrite_cannot_hide_an_invalid_axis_in_the_second_response():
+    import hashlib
+
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    first = prompt_ab.read_answer(
+        "direct",
+        case,
+        _tool({"answerable": True, "sql": "SELECT SUM(price) FROM shop.orders"}),
+        inputs,
+        "m",
+    )
+    bad_axis = {
+        "answerable": True,
+        "time_axis": "total",
+        "sql": "SELECT CAST(load_dt AS DATE) AS d, SUM(amount) AS total "
+        "FROM shop.orders GROUP BY 1",
+    }
+    found = prompt_ab.rewritten(case, first, _Answers(bad_axis), "m", inputs)
+    assert found["axis_invalid"] == found["firewall_refused_final"] == 1
+    assert found["answered"] == 0
+    assert found["detail"]["rewrite_axis_invalid"] == 1
+    saved = found["rewrite_model_response"]
+    assert prompt_ab._tool_input(saved) == bad_axis
+    assert (
+        found["rewrite_model_response_sha256"]
+        == hashlib.sha256(
+            json.dumps(saved, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+    )
 
 
 def test_the_rewrite_request_is_the_one_the_product_sends():

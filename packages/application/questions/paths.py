@@ -10,6 +10,7 @@ from datetime import date
 from hashlib import sha256
 from typing import Any
 
+from application.questions.answer_metrics import ontop_projection_unread
 from application.questions.scoped_sql import later_sql
 from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.identifiers import physical_ids
@@ -29,9 +30,28 @@ from core.query.ontop_head import (
     projected,
     projected_with_schema,
 )
-from core.query.ontop_order import ProjectionAnalysis, analyze_projection, default_order
+from core.query.ontop_order import (
+    ProjectionAnalysis,
+    analyze_projection,
+    calendar_window,
+    checked_ordinary_keys,
+    default_order,
+)
 from core.query.path import PathAnswer, StatedPeriod, types_for
 from core.query.read import answer_read
+from core.query.result_window import (
+    ORDER_UNPROVED,
+    ORDER_UNPROVED_MESSAGE,
+    TIME_AXIS_REPAIR,
+    TIME_AXIS_UNPROVED,
+    ResultWindow,
+    TimeAxisUnproved,
+    WindowUnsupported,
+    authored_slice,
+    authored_window,
+    ordered_window,
+    unproved_cut,
+)
 from core.query.shown_values import shown_with_schema
 from core.query.sparql import (
     PROJECTION_DROPPED,
@@ -44,6 +64,7 @@ from core.query.sparql import (
     named_keys,
     rule_notes,
     rules_said,
+    same_query_structure,
     to_sparql,
     ungrouped,
     unmapped_namesakes,
@@ -95,12 +116,13 @@ def sparql_path(
             )
         fitted = fitted_vocabulary(snapshot)
         first = written_and_run(question, snapshot, periods, fitted, None)
-        if first.failure_code != DEFAULT_UNAPPLIED or not first.source:
+        if first.failure_code not in {DEFAULT_UNAPPLIED, TIME_AXIS_UNPROVED} or not first.source:
             return first
         # Its SQL missing the person's default filter: the SPARQL written again once,
         # told the condition required (as the model's SQL is: direct.py); missed again,
         # passed on, never run.
-        again = written_and_run(question, snapshot, periods, fitted, (first.source, first.message))
+        diagnosis = TIME_AXIS_REPAIR if first.failure_code == TIME_AXIS_UNPROVED else first.message
+        again = written_and_run(question, snapshot, periods, fitted, (first.source, diagnosis))
         spent = {
             k: first.tokens.get(k, 0) + again.tokens.get(k, 0)
             for k in {*first.tokens, *again.tokens}
@@ -128,6 +150,18 @@ def sparql_path(
             return PathAnswer(status="not_answerable", message=plain(written.reason), tokens=tokens)
         # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks.
         written = written.model_copy(update={"sparql": named_keys(written.sparql)})
+        if (
+            repair is not None
+            and repair[1] == TIME_AXIS_REPAIR
+            and not same_query_structure(written.sparql, repair[0])
+        ):
+            return PathAnswer(
+                status="not_answerable",
+                source=repair[0],
+                message=ORDER_UNPROVED_MESSAGE,
+                failure_code=TIME_AXIS_UNPROVED,
+                tokens=tokens,
+            )
         try:
             namesakes = unmapped_namesakes(snapshot, written.sparql)
             through = aggregates_through_unmapped(snapshot, written.sparql)
@@ -233,25 +267,73 @@ def sparql_path(
         head = translated.get("head")
         analysis = ProjectionAnalysis(status="invalid", invalid_reason="missing_head")
         projection_result: ProjectedResult | None = None
+        result_window: ResultWindow | None = None
+        if written.time_axis is not None and not head:
+            return PathAnswer(
+                status="not_answerable",
+                source=written.sparql,
+                message=ORDER_UNPROVED_MESSAGE,
+                failure_code=TIME_AXIS_UNPROVED,
+                tokens=tokens,
+            )
         if head:
             try:
-                analysis = analyze_projection(written.sparql, head, snapshot)
+                analysis = analyze_projection(
+                    written.sparql, head, snapshot, time_axis=written.time_axis
+                )
                 projection_result = projected_with_schema(
                     head,
                     expanded.sql,
                     analysis.outputs if analysis.status == "supported" else None,
                 )
                 projection = projection_result.query
-                order = analysis.default_order_keys if projection.args.get("order") is None else ()
-                expanded = replace(
-                    expanded,
-                    sql=default_order(projection, order).sql("trino"),
+                latest = calendar_window(projection, analysis, snapshot)
+                if latest is not None:
+                    public = (
+                        calendar_window(projected(head, checked), analysis, snapshot)
+                        if checked
+                        else None
+                    )
+                    if checked is not None and public is None:
+                        raise WindowUnsupported("calendar window differs across rule projections")
+                    expanded = replace(expanded, sql=latest.sql)
+                    checked = public.sql if public is not None else None
+                    result_window = public.window if public is not None else latest.window
+                else:
+                    order = (
+                        checked_ordinary_keys(projection, analysis, snapshot)
+                        if projection.args.get("order") is None
+                        else ()
+                    )
+                    public_projection = projected(head, checked) if checked is not None else None
+                    if public_projection is not None:
+                        public_order = (
+                            checked_ordinary_keys(public_projection, analysis, snapshot)
+                            if public_projection.args.get("order") is None
+                            else ()
+                        )
+                        if order != public_order:
+                            raise WindowUnsupported("ordering differs across rule projections")
+                    expanded = replace(
+                        expanded,
+                        sql=default_order(projection, order).sql("trino"),
+                    )
+                    checked = (
+                        default_order(public_projection, order).sql("trino")
+                        if public_projection is not None
+                        else None
+                    )
+            except TimeAxisUnproved:
+                return PathAnswer(
+                    status="not_answerable",
+                    source=written.sparql,
+                    message=ORDER_UNPROVED_MESSAGE,
+                    failure_code=TIME_AXIS_UNPROVED,
+                    tokens=tokens,
                 )
-                checked = (
-                    default_order(projected(head, checked), order).sql("trino") if checked else None
-                )
-            except Unread as error:
+            except (Unread, WindowUnsupported) as error:
                 # A variable not read from one native column: not shown by position.
+                ontop_projection_unread()
                 return PathAnswer(
                     status="not_answerable",
                     source=written.sparql,
@@ -260,7 +342,39 @@ def sparql_path(
                         f"[{PROJECTION_UNREAD}] Ontop이 SPARQL의 값을 SQL의 컬럼 하나로 "
                         f"만들지 않습니다: {error}"
                     )[:500],
+                    failure_code=PROJECTION_UNREAD,
                     tokens=tokens,
+                )
+        if result_window is None and authored_slice(sql):
+            # A model-authored top/offset is a population selection. Preserve it
+            # and do not later mistake LIMIT 1000 for the host's display cap.
+            preserved = authored_window(expanded.sql)
+            public_preserved = authored_window(checked) if checked is not None else None
+            expanded = replace(expanded, sql=preserved.sql)
+            checked = public_preserved.sql if public_preserved is not None else None
+            result_window = (
+                public_preserved.window if public_preserved is not None else preserved.window
+            )
+        elif result_window is None:
+            try:
+                ordered = ordered_window(expanded.sql)
+            except WindowUnsupported:
+                ordered = None
+            if ordered is not None:
+                try:
+                    public_ordered = ordered_window(checked) if checked is not None else None
+                except WindowUnsupported:
+                    return PathAnswer(
+                        status="not_answerable",
+                        source=written.sparql,
+                        message=ORDER_UNPROVED_MESSAGE,
+                        failure_code=ORDER_UNPROVED,
+                        tokens=tokens,
+                    )
+                expanded = replace(expanded, sql=ordered.sql)
+                checked = public_ordered.sql if public_ordered is not None else None
+                result_window = (
+                    public_ordered.window if public_ordered is not None else ordered.window
                 )
         # What the person asked for: a rule they may not see is applied, not shown.
         shown = checked or expanded.sql
@@ -290,6 +404,21 @@ def sparql_path(
                     tokens=tokens,
                 )
             found = run_sql(snapshot)(where, expanded.sql, *([checked] if checked else []))
+            if (result_window is None or result_window.kind == "authored") and unproved_cut(
+                expanded.sql, len(found.rows), authored_sql=sql
+            ):
+                # An unread shape may still return a complete small result. Once
+                # its cap can have discarded groups, never publish an arbitrary
+                # subset or infer the intended measure from values/column order.
+                return PathAnswer(
+                    status="not_answerable",
+                    source=written.sparql,
+                    sql=shown,
+                    message=ORDER_UNPROVED_MESSAGE,
+                    failure_code=ORDER_UNPROVED,
+                    tokens=tokens,
+                    scanned_bytes=found.scanned_bytes,
+                )
             status = analysis.status
             reason = analysis.invalid_reason or analysis.unsupported_reason
             schema = unknown_schema(len(found.columns))
@@ -338,6 +467,7 @@ def sparql_path(
             columns=found.columns,
             column_types=types_for(found.columns, found.types),
             column_schema=shown_schema,
+            result_window=result_window,
             rows=found.rows,
             notes=[
                 *([plain(written.reason)] if plain(written.reason) else []),

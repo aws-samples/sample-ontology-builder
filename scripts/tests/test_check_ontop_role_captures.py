@@ -104,7 +104,11 @@ def test_original_cap_copy_schema_loss_is_detected(inputs, monkeypatch):
 def test_precap_receipt_hash_is_detected(inputs, monkeypatch):
     from application.questions import paths
 
-    monkeypatch.setattr(paths, "later_sql", lambda sql: sql)
+    # The producer can already carry its cap before this receipt helper. Inject
+    # genuinely uncapped receipt text; identity is no longer a missing-cap fault.
+    uncapped = EXPECTED_SQL.removesuffix("\nLIMIT 1001")
+    assert uncapped != EXPECTED_SQL
+    monkeypatch.setattr(paths, "later_sql", lambda sql: uncapped)
     report = gate.run_capture(*inputs, "synthetic-code")
     assert not report["passed"]
     assert report["checks"]["expected_roles"]

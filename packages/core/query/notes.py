@@ -558,6 +558,9 @@ KO = {
     "answer.rows_uncounted": (
         "전체 행 수는 세지 못했습니다. {limit}행보다 많으며, {limit}행이 전체 수는 아닙니다."
     ),
+    "answer.selection_uncounted": (
+        "행 선택 범위가 지정된 결과이며, 전체 건수는 별도로 확인하지 않았습니다."
+    ),
 }
 
 CODES = frozenset(KO)

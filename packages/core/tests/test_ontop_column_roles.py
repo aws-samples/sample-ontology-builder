@@ -9,7 +9,7 @@ from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowle
 from core.knowledge.rdf import column_property
 from core.query.column_schema import ColumnRole, ColumnSchema, unknown_schema
 from core.query.ontop_head import projected, projected_with_schema
-from core.query.ontop_order import analyze_projection, default_order
+from core.query.ontop_order import analyze_projection, checked_ordinary_keys, default_order
 from core.query.shown_values import shown, shown_with_schema
 
 SNAPSHOT = KnowledgeSnapshot(
@@ -157,11 +157,12 @@ def test_head_type_restrictions_only_prevent_ordering_not_known_roles(datatype):
     analysis = analyze_projection(GROUPED, head, SNAPSHOT)
     assert analysis.status == "supported"
     assert roles(analysis) == ["dimension", "measure"]
-    assert analysis.default_order_keys == ()
+    # A head's date assertion alone is not native date lineage.
+    assert checked_ordinary_keys(projected(head, "SELECT 1 AS k, 2 AS s"), analysis, SNAPSHOT) == ()
 
 
 @pytest.mark.parametrize("column_type", ["timestamp", "array(varchar)", "json"])
-def test_plain_temporal_or_non_scalar_group_has_roles_without_new_sort(column_type):
+def test_plain_date_is_a_ranked_category_and_non_scalar_groups_remain_unordered(column_type):
     table = TableKnowledge(
         id="dw.events",
         source_id="source",
@@ -177,7 +178,10 @@ def test_plain_temporal_or_non_scalar_group_has_roles_without_new_sort(column_ty
     analysis = analyze_projection(source, HEAD, snapshot)
     assert analysis.status == "supported"
     assert roles(analysis) == ["dimension", "measure"]
-    assert analysis.default_order_keys == ()
+    assert analysis.time_axis is None and analysis.time_order is None
+    assert analysis.default_order_keys == (
+        (("total", True), ("g", False)) if column_type == "timestamp" else ()
+    )
 
 
 @pytest.mark.parametrize(

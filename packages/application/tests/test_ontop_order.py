@@ -1,7 +1,8 @@
 """The real Ontop path orders projected results before the runner's 1,001-row cap."""
 
+import json
 import sys
-from datetime import date
+from datetime import date, timedelta
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,14 @@ from core.knowledge.rdf import column_property, table_class
 from core.query.column_schema import unknown_schema
 from core.query.execution_trace import Trace, tracing
 from core.query.firewall import EVERYTHING, DataScope, Refused, guard_sql, source_columns, visible
+from core.query.ontop_head import PROJECTION_UNREAD
+from core.query.result_window import (
+    ORDER_UNPROVED,
+    ORDER_UNPROVED_MESSAGE,
+    TIME_AXIS_REPAIR,
+    TIME_AXIS_UNPROVED,
+    trim_window,
+)
 from core.query.row_cap import at_most
 
 TABLE = TableKnowledge(
@@ -70,15 +79,25 @@ NATIVE = (
 
 
 class Model:
-    def __init__(self, sparql):
-        self.sparql, self.calls = sparql, 0
+    def __init__(self, sparql, time_axis=None):
+        self.sparql, self.time_axis, self.calls = sparql, time_axis, 0
 
     def converse(self, **_):
         self.calls += 1
         return {
             "output": {
                 "message": {
-                    "content": [{"toolUse": {"input": {"answerable": True, "sparql": self.sparql}}}]
+                    "content": [
+                        {
+                            "toolUse": {
+                                "input": {
+                                    "answerable": True,
+                                    "sparql": self.sparql,
+                                    "time_axis": self.time_axis,
+                                }
+                            }
+                        }
+                    ]
                 }
             },
             "usage": {"inputTokens": 1, "outputTokens": 1},
@@ -100,9 +119,20 @@ def database():
         yield db
 
 
-def run_path(db, *, snapshot=WHOLE, scope=EVERYTHING, native=NATIVE, sparql=SPARQL, head=HEAD):
+def run_path(
+    db,
+    *,
+    snapshot=WHOLE,
+    scope=EVERYTHING,
+    native=NATIVE,
+    sparql=SPARQL,
+    head=HEAD,
+    time_axis=None,
+    model=None,
+    expected_calls=1,
+):
     received, executed, guarded = [], [], []
-    model = Model(sparql)
+    model = model or Model(sparql, time_axis)
 
     def run_sql(seen):
         assert seen is snapshot
@@ -138,7 +168,7 @@ def run_path(db, *, snapshot=WHOLE, scope=EVERYTHING, native=NATIVE, sparql=SPAR
         translate=lambda *_: {"sql": native, **({"head": head} if head else {})},
         run_sql=run_sql,
     )("그룹별 합계", snapshot)
-    assert model.calls == 1
+    assert model.calls == expected_calls
     return answer, received, executed, guarded
 
 
@@ -197,7 +227,8 @@ def test_native_top_and_offset_are_applied_after_the_correct_order(database, exp
         assert query.args["offset"].expression.this == "1"
 
 
-def test_a_legacy_translation_without_head_is_left_as_it_was(database):
+def test_a_complete_small_legacy_translation_without_head_keeps_unknown_roles(database):
+    database.execute("DELETE FROM dw.events WHERE id >= 5")
     answer, [(shown, checked)], [sql], _ = run_path(database, head=None)
     assert answer.status == "answered", answer.message
     assert shown == answer.sql == expand(NATIVE, WHOLE).sql
@@ -214,15 +245,30 @@ def test_ordered_aliases_do_not_bypass_the_callers_column_firewall(database):
     assert "amount" in answer.message
 
 
+def test_unread_projection_counts_the_refused_attempt_before_any_sql_execution(database, capsys):
+    answer, received, executed, _ = run_path(database, head="unread head")
+    assert answer.status == "not_answerable"
+    assert answer.failure_code == PROJECTION_UNREAD
+    assert received == executed == []
+    metrics = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if '"OntopProjectionUnread"' in line
+    ]
+    assert len(metrics) == 1
+    assert metrics[0]["OntopProjectionUnread"] == 1
+    assert set(metrics[0]) == {"_aws", "OntopProjectionUnread"}
+
+
 def test_roles_and_order_use_one_shared_analysis_and_private_receipt(database, monkeypatch):
     from application.questions import paths
 
     calls = []
     original = paths.analyze_projection
 
-    def analyze(*args):
+    def analyze(*args, **kwargs):
         calls.append(args)
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(paths, "analyze_projection", analyze)
     trace = Trace(identity={})
@@ -243,11 +289,18 @@ def test_roles_and_order_use_one_shared_analysis_and_private_receipt(database, m
 
 
 def run_assembled_path(
-    database, *, snapshot=WHOLE, scope=EVERYTHING, native=NATIVE, sparql=SPARQL, head=HEAD
+    database,
+    *,
+    snapshot=WHOLE,
+    scope=EVERYTHING,
+    native=NATIVE,
+    sparql=SPARQL,
+    head=HEAD,
+    time_axis=None,
 ):
     """Keep the real later/SQL/cap wrappers; replace only the model and warehouse ports."""
     executed = []
-    model = Model(sparql)
+    model = Model(sparql, time_axis)
 
     def query_factory(source, *_args, **_options):
         assert source.id == TABLE.source_id
@@ -308,7 +361,7 @@ def checked_route(answer, trace):
 
 
 @pytest.mark.parametrize("hidden_rule", [False, True])
-@pytest.mark.parametrize("limit", [None, 3, 2000])
+@pytest.mark.parametrize("limit", [None, 3, 1000, 2000])
 def test_assembled_later_path_keeps_roles_and_receipt_through_the_actual_cap(
     database, hidden_rule, limit
 ):
@@ -330,7 +383,7 @@ def test_assembled_later_path_keeps_roles_and_receipt_through_the_actual_cap(
     assert answer.sql == later_sql(original.sql)
     assert answer.columns == original.columns == ["bucket", "total"]
     assert answer.rows == original.rows
-    assert len(answer.rows) == (3 if limit == 3 else 1001)
+    assert len(answer.rows) == min(limit or 1001, 1001)
     assert answer.scanned_bytes == original.scanned_bytes == 73
     assert executed == original_sql
     shown = sqlglot.parse_one(answer.sql, dialect="trino")
@@ -338,6 +391,15 @@ def test_assembled_later_path_keeps_roles_and_receipt_through_the_actual_cap(
     assert shown.args["limit"] == actual.args["limit"]
     assert shown.args["order"] == actual.args["order"]
     assert shown.expressions == actual.expressions
+    # The native unordered slice was moved above the pointwise head projection.
+    # The default order selects the largest groups before that slice, even when
+    # the author happened to write exactly the display cap.
+    assert actual.args["from_"].this.this.args.get("limit") is None
+    assert answer.rows == [[str(i), str(i)] for i in range(1504, 1504 - len(answer.rows), -1)]
+    if limit is not None:
+        assert answer.result_window is not None
+        assert answer.result_window.kind == "authored"
+        assert not answer.result_window.countable_from_sql
     assert ("is_test" not in answer.sql) is hidden_rule
     receipts = [record for record in trace.spans if record["kind"] == "answer.columns"]
     assert len(receipts) == 1
@@ -352,6 +414,7 @@ def test_assembled_later_path_keeps_roles_and_receipt_through_the_actual_cap(
 
 
 def test_assembled_later_path_preserves_explicit_unknown_roles(database):
+    database.execute("DELETE FROM dw.events WHERE id >= 5")
     answer, _, trace = run_assembled_path(database, head=None)
     assert answer.status == "answered", answer.message
     assert answer.column_schema == unknown_schema(2)
@@ -360,6 +423,7 @@ def test_assembled_later_path_preserves_explicit_unknown_roles(database):
 
 
 def test_assembled_computed_projection_keeps_unknown_schema_and_unsupported_receipt(database):
+    database.execute("DELETE FROM dw.events WHERE id >= 5")
     sparql = SPARQL.replace("SUM(?amount)", "SUM(?amount) / COUNT(?amount)")
     native = NATIVE.replace('SUM(r."amount")', 'SUM(r."amount") / COUNT(r."amount")')
     original, _, original_sql, _ = run_path(database, native=native, sparql=sparql)
@@ -411,3 +475,180 @@ def test_plain_listing_is_unknown_without_becoming_a_measurement_exclusion(datab
     assert [key.args["desc"] for key in tree.args["order"].expressions] == [False, False]
     receipt = next(record for record in trace.spans if record["kind"] == "answer.columns")
     assert receipt["analysis_status"] == "supported" and receipt["reason"] == ""
+
+
+@pytest.mark.parametrize("missing_head", [False, True])
+@pytest.mark.parametrize("authored_limit", [None, 1000])
+def test_unproved_order_never_publishes_an_arbitrary_capped_subset(
+    database, missing_head, authored_limit
+):
+    sparql = SPARQL.replace("SUM(?amount)", "SUM(?amount) / COUNT(?amount)")
+    native = NATIVE.replace('SUM(r."amount")', 'SUM(r."amount") / COUNT(r."amount")')
+    suffix = f" LIMIT {authored_limit}" if authored_limit else ""
+    answer, executed, _ = run_assembled_path(
+        database,
+        native=native + suffix,
+        sparql=sparql + suffix,
+        head=None if missing_head else HEAD,
+    )
+    assert answer.status == "not_answerable"
+    assert answer.failure_code == ORDER_UNPROVED
+    assert answer.message == ORDER_UNPROVED_MESSAGE
+    assert answer.rows == []
+    assert answer.scanned_bytes == 73
+    assert len(executed) == 1
+
+
+@pytest.mark.parametrize("size", [999, 1000, 1001, 1100])
+@pytest.mark.parametrize("hidden_rule", [False, True])
+@pytest.mark.parametrize("time_axis", [None, "bucket"])
+def test_calendar_window_survives_actual_projection_firewall_cap_and_path_assembly(
+    size, hidden_rule, time_axis
+):
+    calendar_table = TABLE.model_copy(
+        update={
+            "columns": [
+                column.model_copy(update={"type": "date", "role": "time"})
+                if column.name == "bucket"
+                else column
+                for column in TABLE.columns
+            ]
+        }
+    )
+    whole = WHOLE.model_copy(update={"tables": [calendar_table]})
+    scope = (
+        DataScope(denied_columns=frozenset({"dw.events.is_test"})) if hidden_rule else EVERYTHING
+    )
+    snapshot = visible(whole, scope)
+    head = HEAD.replace("bucket/RDF(k,xsd:integer)", "bucket/RDF(DATEToVARCHAR(k),xsd:date)")
+    start = date(2020, 1, 1)
+    with duckdb.connect() as db:
+        db.execute("CREATE SCHEMA dw")
+        db.execute("CREATE TABLE dw.events(id BIGINT, bucket DATE, amount BIGINT, is_test VARCHAR)")
+        db.executemany(
+            "INSERT INTO dw.events VALUES (?, ?, ?, ?)",
+            [(i, start + timedelta(days=i), size - i, "N") for i in range(size)],
+        )
+        db.execute("INSERT INTO dw.events VALUES (2000, DATE '2099-01-01', 999999, 'Y')")
+        answer, executed, trace = run_assembled_path(
+            db, snapshot=snapshot, scope=scope, head=head, time_axis=time_axis
+        )
+    assert answer.status == "answered", answer.message
+    assert answer.result_window is not None
+    assert answer.result_window.matches(answer.sql)
+    assert answer.result_window.newest_kept is (time_axis is not None)
+    assert answer.result_window.countable_from_sql is (time_axis is None)
+    rows, cut = trim_window(answer.sql, answer.rows, answer.result_window)
+    kept_indices = range(max(0, size - 1000), size) if time_axis else range(min(size, 1000))
+    expected = [[str(start + timedelta(days=i)), str(size - i)] for i in kept_indices]
+    assert rows == expected
+    assert cut is (size > 1000)
+    assert len(answer.rows) == min(size, 1001)
+    assert answer.scanned_bytes == 73
+    assert [column.role for column in answer.column_schema.columns] == ["dimension", "measure"]
+    assert ("is_test" not in answer.sql) is hidden_rule
+    assert len(executed) == 1 and "is_test" in executed[0]
+    assert "result_window" not in answer.model_dump(mode="json")
+    receipt = next(record for record in trace.spans if record["kind"] == "answer.columns")
+    assert receipt["sql_sha256"] == sha256(answer.sql.encode()).hexdigest()
+
+
+@pytest.mark.parametrize("limit", [3, 1000, 2000])
+def test_authored_selection_is_not_mistaken_for_a_display_cap_or_full_count(database, limit):
+    answer, [executed], _ = run_assembled_path(
+        database,
+        native=NATIVE + f" ORDER BY s ASC LIMIT {limit} OFFSET 2",
+        sparql=SPARQL + f" ORDER BY ASC(?total) LIMIT {limit} OFFSET 2",
+    )
+    assert answer.status == "answered", answer.message
+    assert answer.result_window is not None
+    assert answer.result_window.kind == "authored"
+    assert answer.result_window.matches(answer.sql)
+    assert not answer.result_window.countable_from_sql
+    rows, cut = trim_window(answer.sql, answer.rows, answer.result_window)
+    assert rows == [[str(i), str(i)] for i in range(2, min(limit, 1000) + 2)]
+    assert cut is (limit > 1000)
+    assert answer.scanned_bytes == 73
+    assert "OFFSET 2" in executed
+
+
+@pytest.mark.parametrize(
+    "replacement,axis,answered",
+    [
+        (SPARQL, None, True),
+        (SPARQL.replace(" WHERE ", "\nWHERE\n"), None, True),
+        (SPARQL, "missing", False),
+        (SPARQL, "bucket", False),  # A numeric group is not a declared temporal axis.
+        (SPARQL.replace("SUM(?amount)", "COUNT(?amount)"), None, False),
+        (SPARQL + " ORDER BY DESC(?total)", None, False),
+    ],
+)
+def test_axis_repair_changes_only_metadata_and_never_executes_an_invalid_axis(
+    database, replacement, axis, answered
+):
+    class RetryModel(Model):
+        def __init__(self):
+            super().__init__(SPARQL, "missing")
+            self.requests = []
+
+        def converse(self, **request):
+            self.requests.append(request)
+            if self.calls:
+                self.sparql, self.time_axis = replacement, axis
+            return super().converse(**request)
+
+    model = RetryModel()
+    answer, received, executed, _ = run_path(database, model=model, expected_calls=2)
+    assert model.calls == 2
+    assert answer.tokens["input"] == 2 and answer.tokens["output"] == 2
+    assert TIME_AXIS_REPAIR in json.dumps(model.requests[1], ensure_ascii=False)
+    if answered:
+        assert answer.status == "answered", answer.message
+        assert len(received) == len(executed) == 1
+        assert answer.scanned_bytes == 73
+    else:
+        assert answer.status == "not_answerable"
+        assert answer.failure_code == TIME_AXIS_UNPROVED
+        assert answer.message == ORDER_UNPROVED_MESSAGE
+        assert received == executed == []
+        assert answer.rows == [] and answer.scanned_bytes == 0
+
+
+@pytest.mark.parametrize("sparql_slice", [False, True])
+def test_declared_axis_never_moves_an_authored_native_slice_to_ordinary_ranking(sparql_slice):
+    table = TABLE.model_copy(
+        update={
+            "columns": [
+                column.model_copy(update={"type": "date", "role": "time"})
+                if column.name == "bucket"
+                else column
+                for column in TABLE.columns
+            ]
+        }
+    )
+    snapshot = WHOLE.model_copy(update={"tables": [table]})
+    head = HEAD.replace("bucket/RDF(k,xsd:integer)", "bucket/RDF(DATEToVARCHAR(k),xsd:date)")
+    suffix = " LIMIT 3 OFFSET 1"
+    with duckdb.connect() as db:
+        db.execute("CREATE SCHEMA dw")
+        db.execute("CREATE TABLE dw.events(id BIGINT, bucket DATE, amount BIGINT, is_test VARCHAR)")
+        db.executemany(
+            "INSERT INTO dw.events VALUES (?, ?, ?, ?)",
+            [(i, date(2026, 1, i + 1), 10 - i, "N") for i in range(5)],
+        )
+        answer, [executed], _ = run_assembled_path(
+            db,
+            snapshot=snapshot,
+            head=head,
+            native=NATIVE + suffix,
+            sparql=SPARQL + (suffix if sparql_slice else ""),
+            time_axis="bucket",
+        )
+    assert answer.status == "answered", answer.message
+    assert answer.result_window.kind == "authored"
+    query = sqlglot.parse_one(executed, dialect="trino")
+    assert query.args.get("order") is None
+    native = query.args["from_"].this.this
+    assert native.args["limit"].expression.this == "3"
+    assert native.args["offset"].expression.this == "1"
+    assert len(answer.rows) == 3

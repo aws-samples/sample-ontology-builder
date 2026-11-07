@@ -12,7 +12,7 @@ from trino_duckdb import to_duckdb
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.ontop_head import projected
-from core.query.ontop_order import default_order, ordinary_keys
+from core.query.ontop_order import analyze_projection, checked_ordinary_keys, default_order
 from core.query.row_cap import at_most
 
 SNAPSHOT = KnowledgeSnapshot(
@@ -35,7 +35,12 @@ HEAD = (
 
 
 def ordered(native, *, sparql=SPARQL, head=HEAD):
-    return default_order(projected(head, native), ordinary_keys(sparql, head, SNAPSHOT))
+    query = projected(head, native)
+    return default_order(query, keys_for(sparql, head, query))
+
+
+def keys_for(sparql, head, query):
+    return checked_ordinary_keys(query, analyze_projection(sparql, head, SNAPSHOT), SNAPSHOT)
 
 
 def rows(query, cap=1001):
@@ -105,7 +110,7 @@ def test_explicit_order_and_its_native_limit_remain_the_translators():
         "ORDER BY s ASC NULLS FIRST LIMIT 3 OFFSET 1"
     )
     before = projected(HEAD, native)
-    after = default_order(before, ordinary_keys(SPARQL, HEAD, SNAPSHOT))
+    after = default_order(before, keys_for(SPARQL, HEAD, before))
     assert after is before
     assert rows(after) == [(1, 1), (2, 2), (3, 3)]
     assert after.args["from_"].this.this.args["limit"] is not None
@@ -157,10 +162,10 @@ def test_plain_numeric_list_output_keeps_its_ascending_order():
 )
 def test_unknown_or_special_ordering_is_not_guessed(sparql, head):
     before = projected(head, "SELECT 1 AS k, 2 AS s")
-    assert default_order(before, ordinary_keys(sparql, head, SNAPSHOT)) is before
+    assert default_order(before, keys_for(sparql, head, before)) is before
 
 
 def test_set_operation_native_sql_is_not_guessed():
     native = "SELECT 1 AS k, 2 AS s UNION ALL SELECT 2 AS k, 3 AS s"
     before = projected(HEAD, native)
-    assert default_order(before, ordinary_keys(SPARQL, HEAD, SNAPSHOT)) is before
+    assert default_order(before, keys_for(SPARQL, HEAD, before)) is before

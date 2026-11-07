@@ -98,6 +98,15 @@ from core.query.relative_days import (
     resolved,
 )
 from core.query.requested_service import requested_service
+from core.query.result_types import same_copy_column_types
+from core.query.result_window import (
+    ORDER_UNPROVED_MESSAGE,
+    WINDOW_MISMATCH,
+    ResultWindow,
+    WindowMismatch,
+    canonical_sql_hash,
+    trim_window,
+)
 from core.query.retry_policy import SelectionMismatch, semantic_failure
 from core.query.review import (
     REFUSED_KINDS,
@@ -2266,6 +2275,9 @@ def _later_outside(
     )
     from core.query.row_policy import protect_row_policies
 
+    window = got.result_window
+    if window is not None and (not isinstance(window, ResultWindow) or not window.matches(got.sql)):
+        return None
     tables = _tables_of(got.read) if got.read is not None else _logical_reads(snapshot, got.sql)
     held = held_defaults(snapshot, question, tables, got.sql, used)
     scoped = scope_defaults(snapshot, held)
@@ -2275,6 +2287,10 @@ def _later_outside(
     where = sorted(tables)[0]
 
     def count() -> int | str | None:
+        if window is not None and not window.countable_from_sql:
+            # The latest N+1 window or a reduced authored slice is not the full
+            # population outside the default either. Leave that count unknown.
+            return None
         lifted = sql_without_defaults(got.sql, [(t, r) for t, r in held if t.term == term.term])
         if lifted is None:
             return None
@@ -2282,7 +2298,7 @@ def _later_outside(
         if one_figure(lifted):
             found = run_sql(where, at_most(lifted, 2))
             return (found.rows[0][-1] or "") if found.rows and found.rows[0] else ""
-        counted = count_of(lifted)
+        counted = counting(lifted, window.limit + 1) if window is not None else count_of(lifted)
         return _row_total(run_sql, where, counted) if counted is not None else None
 
     value = sql_lookup(snapshot, got.sql, tables, question)
@@ -2295,19 +2311,39 @@ def _later_outside(
         found = []
         for base in sorted(tables) if value else []:
             for member in copies_of(snapshot, base, term):
+                if window is not None and not same_copy_column_types(
+                    got.sql, snapshot, base, member
+                ):
+                    continue
                 moved = moved_sql(got.sql, physical.get(base, ""), physical.get(member, ""))
                 if moved is None or not held_defaults(snapshot, question, {member}, moved, used):
                     continue
                 moved = protect_row_policies(snapshot, moved)
+                # Only the existing validated copy substitution and mandatory
+                # row policies may rebind this producer's window to another SQL.
+                moved_window = (
+                    replace(
+                        window,
+                        sql_sha256=canonical_sql_hash(at_most(moved, window.limit + 1)),
+                    )
+                    if window is not None
+                    else None
+                )
                 if one_figure(moved):
                     figure = run_sql(member, at_most(moved, 2)).rows
                     rows = int(bool(figure and figure[0]) and not _zero(figure[0][-1]))
                 else:
+                    # This bounded count is only presence evidence for Copy.found;
+                    # it is never published as the copy's total number of rows.
                     counted = count_of(moved)
                     rows = (_row_total(run_sql, member, counted) or 0) if counted else 0
                 if rows:
                     found.append(
-                        Copy(member, rows, partial(_sql_read, snapshot, member, moved, run_sql))
+                        Copy(
+                            member,
+                            rows,
+                            partial(_sql_read, snapshot, member, moved, run_sql, moved_window),
+                        )
                     )
         return found
 
@@ -2315,19 +2351,36 @@ def _later_outside(
 
 
 def _sql_read(
-    snapshot: KnowledgeSnapshot, table: str, sql: str, run_sql: Callable[..., QueryResult]
+    snapshot: KnowledgeSnapshot,
+    table: str,
+    sql: str,
+    run_sql: Callable[..., QueryResult],
+    window: ResultWindow | None = None,
 ) -> dict[str, Any] | None:
     """SQL a path wrote, read again in another copy of its table: its rows as shown."""
-    found = run_sql(table, at_most(sql, ROWS_SHOWN + 1))
+    executed = at_most(sql, ROWS_SHOWN + 1)
+    if window is not None and not window.matches(executed):
+        return None
+    found = run_sql(table, executed)
+    notes = unapplied_notes(snapshot, "", {table}, sql)
+    rows = found.rows[:ROWS_SHOWN]
+    if window is not None:
+        rendered, window_notes = _later_window(
+            PathAnswer(status="answered", sql=executed, rows=found.rows, result_window=window)
+        )
+        if rendered.status != "answered":
+            return None
+        rows = rendered.rows
+        notes = [*notes, *window_notes]
     return {
         "sql": sql,
         "sql_pretty": _pretty(sql),
         "columns": found.columns,
         "column_types": types_for(found.columns, found.types),
         "column_schema": unknown_schema(len(found.columns)),
-        "rows": found.rows[:ROWS_SHOWN],
+        "rows": rows,
         "read": answer_read(snapshot, sql, None, source_id=snapshot.table(table).source_id),
-        "notes": unapplied_notes(snapshot, "", {table}, sql),
+        "notes": notes,
     }
 
 
@@ -3724,9 +3777,9 @@ def _cascade(
             if on_path:
                 on_path(path.engine)
             got, refused, elapsed[path.engine] = begun.read(i)
-            # Its SQL reads one row beyond those shown (row_cap): cut only when there were more.
-            cut = [note("answer.truncated", limit=ROWS_SHOWN)] if _cut(got) else []
-            got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
+            # The producer's proved window determines where its extra row is.
+            # Legacy paths still keep their first rows under the existing cap.
+            got, cut = _later_window(got)
             tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
             # A fallback cannot silently replace an explicit record population.
             if got.status == "answered" and population is not None:
@@ -3919,6 +3972,33 @@ def _cascade(
 PERIOD_COLUMN = "period.column_differs"
 
 
+def _later_window(got: PathAnswer) -> tuple[PathAnswer, list[Note]]:
+    window = got.result_window
+    if window is not None and got.status == "answered":
+        try:
+            rows, truncated = trim_window(got.sql, got.rows, window)
+        except WindowMismatch:
+            return got.model_copy(
+                update={
+                    "status": "not_answerable",
+                    "message": ORDER_UNPROVED_MESSAGE,
+                    "failure_code": WINDOW_MISMATCH,
+                    "rows": [],
+                    "result_window": None,
+                }
+            ), []
+        if not truncated:
+            return got, (
+                [note("answer.selection_uncounted")]
+                if window.kind == "authored" and len(rows) == window.limit
+                else []
+            )
+        code = "answer.truncated_newest" if window.newest_kept else "answer.truncated"
+        return got.model_copy(update={"rows": rows}), [note(code, limit=window.limit)]
+    cut = [note("answer.truncated", limit=ROWS_SHOWN)] if _cut(got) else []
+    return (got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got), cut
+
+
 def _cut(got: PathAnswer) -> bool:
     """Whether a later path's rows are cut at those shown: more than shown came back (the
     runner reads one beyond), or as many as shown under a limit of its own of just that
@@ -3936,7 +4016,17 @@ def _later_counter(
     through the same firewall; a limit of its own at the rows shown (_cut) taken off too.
     None: no table read known, or no count of it to write."""
     tables = sorted(_tables_of(got.read)) if got.read is not None else []
-    cap = ROWS_SHOWN if limit_of(got.sql) == ROWS_SHOWN else ROWS_SHOWN + 1
+    window = got.result_window
+    if window is not None:
+        if (
+            not isinstance(window, ResultWindow)
+            or not window.matches(got.sql)
+            or not window.countable_from_sql
+        ):
+            return None
+        cap = window.limit + 1
+    else:
+        cap = ROWS_SHOWN if limit_of(got.sql) == ROWS_SHOWN else ROWS_SHOWN + 1
     sql = counting(got.sql, cap) if tables else None
     return partial(_row_total, run_sql, tables[0], sql) if sql is not None else None
 

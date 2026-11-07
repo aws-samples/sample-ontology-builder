@@ -1,0 +1,184 @@
+{
+  "version": 2,
+  "base": "9a8bd1ea20eed495dc10df922616b7b3c25c1077",
+  "scope": "Synthetic model requests and local execution; unchanged effort, retrieval, QuerySpec planner and security boundaries",
+  "final_validation": {
+    "wide": {
+      "direct": {
+        "questions": 22,
+        "runs_per_side": 3,
+        "calls": 132,
+        "request_sha256": "48f15b2193133ad6400b61e364a6951a67f5e9d82bc5e8a8d744dbfaa649b01f",
+        "counts": {
+          "base": {
+            "invalid": 0,
+            "refused": 3,
+            "unparsed": 0,
+            "firewall_refused_final": 0,
+            "newest_only": 3,
+            "cumulative_dropped": 0,
+            "stated_missed": 0,
+            "axis_invalid": 0,
+            "answered": 63,
+            "firewall_refused": 0
+          },
+          "candidate": {
+            "invalid": 0,
+            "refused": 3,
+            "unparsed": 0,
+            "firewall_refused_final": 0,
+            "newest_only": 3,
+            "cumulative_dropped": 0,
+            "stated_missed": 0,
+            "axis_invalid": 0,
+            "answered": 63,
+            "firewall_refused": 0
+          }
+        },
+        "adverse_case_deltas": 0,
+        "table_choice_moves": 0,
+        "source_report_sha256": "81df2757ffa30fb8f3bddeade87fe07e32f58bd1c0885dc78d6643b5d956eb8d"
+      },
+      "sparql": {
+        "questions": 22,
+        "runs_per_side": 3,
+        "calls": 132,
+        "request_sha256": "bf38061faacf644f46c4cc4f240e5db7e0bd501e50178080e3de9dc65cc8449a",
+        "counts": {
+          "base": {
+            "invalid": 0,
+            "refused": 0,
+            "unparsed": 0,
+            "empty": 0,
+            "mismatched": 0,
+            "contradictory": 0,
+            "cumulative_dropped": 0,
+            "stated_missed": 0,
+            "axis_invalid": 0,
+            "answered": 66
+          },
+          "candidate": {
+            "invalid": 0,
+            "refused": 0,
+            "unparsed": 0,
+            "empty": 0,
+            "mismatched": 0,
+            "contradictory": 0,
+            "cumulative_dropped": 0,
+            "stated_missed": 0,
+            "axis_invalid": 0,
+            "answered": 66
+          }
+        },
+        "adverse_case_deltas": 0,
+        "table_choice_moves": 0,
+        "source_report_sha256": "ec9277ff2ed8c0a83d8a8ed1e9a20e5b70ce2b015a03d3159fa4282988b2d4ee"
+      }
+    },
+    "semantic": {
+      "fixture_rows": 4700,
+      "questions": 7,
+      "languages": ["ko", "en", "ja"],
+      "direct": {
+        "passed": 21,
+        "calls": 21,
+        "reused_unchanged_execution_and_requests": true,
+        "source_report_sha256": "3ef413c49063588b2f081b826cb629906627917a4e6c3e73d47b734b221f2fb1"
+      },
+      "sparql": {
+        "passed": 21,
+        "calls": 21,
+        "source_report_sha256": "49604692b9641dfee4f9f0f236ca10e10ac1520a2e4e2423a7ea8496c5e23658"
+      },
+      "not_one_combined_run": true,
+      "checks": [
+        "one first response, no corrective model call",
+        "complete original group population",
+        "complete published date/count rows",
+        "exact group lineage and semantic axis",
+        "real Ontop head/native translation through the production path and local DuckDB"
+      ],
+      "date_equivalence": "Fixed DATE/day fixtures only: ISO date or exactly midnight naive ISO timestamp; raw values preserved"
+    },
+    "order_only_retry": {
+      "calls": 3,
+      "passed": 3,
+      "cost_usd": 0.0179212,
+      "initial_sql": "scripted missing order; real model generates only the repair",
+      "same_fixed_cases_as_earlier_run": true,
+      "full_report_sha256": "5b8304f82b0ec8deb3013c6135563e8fa2a6f76e0329060fa6e494fe6f394a7d"
+    }
+  },
+  "history": [
+    {
+      "measurement": "earlier_direct_wide",
+      "calls": 132,
+      "cost_usd": 1.0053472,
+      "result": "Historical before explicit-axis contract",
+      "full_report_sha256": "e5b5594f024ca15b7e14efd9225a37f86020d0ea11d8b937003641ea5d6d6c99"
+    },
+    {
+      "measurement": "earlier_order_retry",
+      "calls": 3,
+      "cost_usd": 0.01534555,
+      "result": "Historical before final writer requests",
+      "summary_sha256": "eabfb6b365908defb09e2195f2662f210c58b39fc6d9ff9e99f3411dade7361b"
+    },
+    {
+      "measurement": "axis_wide_missing_validation",
+      "calls": 264,
+      "cost_usd": 2.1235423,
+      "result": "Insufficient gate: later found 36 invalid axis declarations",
+      "full_report_sha256": "f2b768517088f921a6cb25696ff7d4fc4d79bac5a32cf5cb392c34322a361b59"
+    },
+    {
+      "measurement": "corrected_axis_wide",
+      "calls": 264,
+      "cost_usd": 2.1818709,
+      "result": "Passed structural gate; later semantic category failure remained",
+      "full_report_sha256": "81df2757ffa30fb8f3bddeade87fe07e32f58bd1c0885dc78d6643b5d956eb8d"
+    },
+    {
+      "measurement": "semantic_before_category_instruction",
+      "calls": 42,
+      "cost_usd": 0.15278285,
+      "result": "Direct21 and SPARQL trends9 passed; SPARQL categories12 failed",
+      "full_report_sha256": "3ef413c49063588b2f081b826cb629906627917a4e6c3e73d47b734b221f2fb1"
+    },
+    {
+      "measurement": "final_sparql_wide",
+      "calls": 132,
+      "cost_usd": 1.1149831,
+      "result": "Passed",
+      "full_report_sha256": "ec9277ff2ed8c0a83d8a8ed1e9a20e5b70ce2b015a03d3159fa4282988b2d4ee"
+    },
+    {
+      "measurement": "final_sparql_semantic",
+      "calls": 21,
+      "cost_usd": 0.08245105,
+      "result": "Passed21/21",
+      "full_report_sha256": "49604692b9641dfee4f9f0f236ca10e10ac1520a2e4e2423a7ea8496c5e23658"
+    },
+    {
+      "measurement": "final_order_only_retry",
+      "calls": 3,
+      "cost_usd": 0.0179212,
+      "result": "Passed3/3 with final writer requests and execution",
+      "full_report_sha256": "5b8304f82b0ec8deb3013c6135563e8fa2a6f76e0329060fa6e494fe6f394a7d"
+    }
+  ],
+  "limits": [
+    "Bounded synthetic validation, not a production accuracy or latency estimate.",
+    "Existing Direct refusal/newest_only findings remain recorded, not counted as new passes.",
+    "Complex query shapes retain their authored calculation/order; host defaults require a structural proof."
+  ],
+  "pre_call_measurement_stop": {
+    "calls": 0,
+    "cost_usd": 0,
+    "reason": "Schema property order changed during request-file serialization; fixed before a new launch",
+    "retained_reserved_usd": 0.112662,
+    "record_sha256": "5805b239d9d638e3545f3469b7a84ae924584b2bbeed9601ba7b4fc70a8f9733"
+  },
+  "model_calls_total": 861,
+  "model_cost_total_usd": 6.69424415
+}
