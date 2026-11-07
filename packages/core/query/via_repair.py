@@ -90,14 +90,16 @@ def prepare(
     diagnostic = (
         f"[path.invalid] {field}.via is not a valid directed relationship path "
         f"from catalog table {start} to {goal}. "
-        "Rewrite only this via as nonempty catalog join IDs in child-to-parent order. "
-        "The catalog has one eligible structural path; use it only if it expresses "
-        "the relationship the question asks for. Do not choose a role from coverage "
-        "or invent a relationship. Keep every other executable field and every other "
-        "via unchanged; only the prose reason may also change. Do not remove via or "
-        "change the counted population, measures, filters or period to make it compile. "
-        "If the question's role is unclear, return a clarification; if this relationship "
-        "cannot express the question, refuse it. No other SQL engine will replace it."
+        "Repair this via only if the user's original question independently and explicitly "
+        "states the intended relationship role. Do not infer that role from the previous "
+        "malformed spec, available paths or coverage. If the question does not specify "
+        "the role, return a clarification. If directed catalog relations cannot express "
+        "the stated role, including one requiring a registered edge in reverse, refuse it. "
+        "Use nonempty catalog join IDs in child-to-parent order. Change only this via and, "
+        "optionally, the prose reason. Every other JSON field must remain exactly unchanged: "
+        "labels, names, filters, defaults, measures, population, period and every other via. "
+        "Do not reword a label, remove via, or change another field to make it compile. "
+        "No other SQL engine will replace it."
     )
     if len(diagnostic) > MAX_DIAGNOSTIC:
         return None
