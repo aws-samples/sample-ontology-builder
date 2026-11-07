@@ -14,19 +14,20 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, date, datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from application.questions.evaluation import GoldFailed, _judge, run_gold
+from application.questions.evaluation import GoldFailed, ReportedColumns, _judge, run_gold
 from application.questions.pins import Pins, tables_read
 from application.questions.question_runner import QuestionRunner
 from core.analysis.athena import QueryResult
 from core.knowledge.model import STORED, KnowledgeSnapshot
+from core.query.column_schema import read_schema
 from core.query.engines import ReplayEngine
 from core.query.evaluate import normalize, result_digest
 from core.query.spec import QuerySpec, spec_hash
 
 
-class ReplayCase(BaseModel):
+class ReplayCase(ReportedColumns):
     """A case as a report kept it (an evaluation's case, or a probe's shape)."""
 
     id: str
@@ -36,14 +37,14 @@ class ReplayCase(BaseModel):
     sql: str = ""
     status: str = ""
     answer_rows: int = 0
-    answer_sample: list[list[str | None]] = []
+    answer_sample: list[list[str | None]] = Field(default_factory=list)
     answer_digest: str = ""
     gold_sql: str = ""
     as_of: date | None = None
     pins: Pins | None = None
 
 
-class ReplayResult(BaseModel):
+class ReplayResult(ReportedColumns):
     id: str
     question: str
     spec_hash: str = ""
@@ -54,13 +55,15 @@ class ReplayResult(BaseModel):
     pinned: bool = False
     # Tables the SQL now reads that the report's pins do not hold (read as the knowledge
     # holds them): a compiler reading another table than it did.
-    unpinned: list[str] = []
+    unpinned: list[str] = Field(default_factory=list)
     sql: str = ""
     same_sql: bool | None = None
     # The result now against the one recorded: by digest, or by its rows' count and
     # sample for a report that kept no digest ("sample"). None: nothing to compare.
     same_result: bool | None = None
     compared_by: str = ""
+    # Compared separately from values and SQL. None: one side did not record roles.
+    same_column_schema: bool | None = None
     # The result now against the gold query run now. None: no gold.
     match: bool | None = None
     answer_digest: str = ""
@@ -136,6 +139,8 @@ def _one(
             update={"status": "failed", "message": f"{type(error).__name__}: {error}"[:500]}
         )
     rows = found.rows if found.status == "answered" else []
+    schema = read_schema(found.columns, found.column_schema) if found.status == "answered" else None
+    before_schema = read_schema(case.answer_columns, case.column_schema)
     same, compared_by = _same_as_recorded(case, rows)
     result = result.model_copy(
         update={
@@ -146,6 +151,13 @@ def _one(
             "compared_by": compared_by,
             "answer_digest": result_digest(rows) if found.status == "answered" else "",
             "answer_rows": len(rows),
+            "answer_columns": found.columns if found.status == "answered" else [],
+            "column_schema": schema,
+            "same_column_schema": (
+                schema == before_schema
+                if schema is not None and before_schema is not None
+                else None
+            ),
             "answer_scanned_bytes": found.scanned_bytes,
             "pinned": case.pins is not None,
             "unpinned": sorted(

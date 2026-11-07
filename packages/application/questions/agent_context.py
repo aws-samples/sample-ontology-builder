@@ -18,6 +18,8 @@ from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any
 
+from mcp_contract.model_data import model_data
+
 from application.questions.agent_choices import grounds_of
 from application.questions.agent_words import RESULT, tool_results, untrusted
 
@@ -50,6 +52,52 @@ def size(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False).encode())
 
 
+def model_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Project saved tool-result bodies for a model without rewriting the transcript."""
+    shown = messages
+    for index, message in enumerate(messages):
+        if message.get("role") != "user":
+            continue
+        content = message.get("content", [])
+        updated = content
+        for block_index, block in enumerate(content):
+            result = block.get("toolResult")
+            if not isinstance(result, dict):
+                continue
+            parts = result.get("content", [])
+            replaced = parts
+            for part_index, part in enumerate(parts):
+                matched = RESULT.match(str(part.get("text", "")))
+                if matched:
+                    try:
+                        original = json.loads(matched.group(1))
+                    except ValueError:
+                        continue
+                else:
+                    original = part.get("json")
+                if not isinstance(original, dict):
+                    continue
+                projected = model_data(original)
+                if projected is original:
+                    continue
+                if replaced is parts:
+                    replaced = list(parts)
+                replaced[part_index] = {
+                    **part,
+                    **({"text": untrusted(projected)} if matched else {"json": projected}),
+                }
+            if replaced is parts:
+                continue
+            if updated is content:
+                updated = list(content)
+            updated[block_index] = {**block, "toolResult": {**result, "content": replaced}}
+        if updated is not content:
+            if shown is messages:
+                shown = list(messages)
+            shown[index] = {**message, "content": updated}
+    return shown
+
+
 def _largest(value: Any, path: str) -> tuple[Any, Any, str] | None:
     """The biggest list or text in `value` that can be cut, as (container, key, path)."""
     best: tuple[int, Any, Any, str] | None = None
@@ -80,6 +128,7 @@ def _largest(value: Any, path: str) -> tuple[Any, Any, str] | None:
 def model_result(value: dict[str, Any], maximum: int) -> dict[str, Any]:
     """A tool result within `maximum` bytes: lists keep their head and texts their start,
     each cut listed in `host_truncated` with its place and how much was kept."""
+    value = model_data(value)
     if size(value) <= maximum:
         return value
     shown = deepcopy(value)
@@ -170,7 +219,7 @@ def small_rows(result: dict[str, Any]) -> dict[str, Any] | None:
 
 def _rows_dropped(result: dict[str, Any]) -> dict[str, Any]:
     """A compacted result without the rows it kept (in its parts too)."""
-    kept = {k: v for k, v in result.items() if k not in ("columns", "rows")}
+    kept = {k: v for k, v in result.items() if k not in ("columns", "rows", "column_schema")}
     if isinstance(result.get("part_results"), list):
         kept["part_results"] = [
             _rows_dropped(part) if isinstance(part, dict) else part
@@ -191,6 +240,7 @@ def compacted(result: Any, *, keep_rows: bool = False) -> dict[str, Any]:
     references an option of `clarify` may stand for."""
     if not isinstance(result, dict):
         return {"compacted_by_host": COMPACTED}
+    result = model_data(result)
     if result.get("compacted_by_host"):
         return result if keep_rows else _rows_dropped(result)
     kept: dict[str, Any] = {"compacted_by_host": COMPACTED}
@@ -273,7 +323,10 @@ def _compact_block(result: dict[str, Any], *, keep_rows: bool) -> int:
             and (keep_rows or not _keeps_rows(decoded))
         ):
             continue
-        before = len(part["text"].encode())
+        projected = model_data(decoded) if isinstance(decoded, dict) else decoded
+        # Context limits count the model projection. Removing old metadata must not
+        # masquerade as savings and stop compaction before enough visible data fits.
+        before = len((untrusted(projected) if projected is not decoded else part["text"]).encode())
         part["text"] = untrusted(compacted(decoded, keep_rows=keep_rows))
         saved += before - len(part["text"].encode())
     return saved

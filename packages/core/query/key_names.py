@@ -22,6 +22,7 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import build_scope
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.column_schema import ColumnRole, ColumnSchema, read_schema
 from core.query.notes import note
 from core.query.sql_reads import _origin
 
@@ -99,6 +100,7 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
         return answer
     shown = {o for o in origins if o is not None}
     columns, types = list(answer.columns), list(answer.column_types)
+    schema = read_schema(answer.columns, answer.column_schema)
     rows = [list(r) for r in answer.rows]
     said = []
     # From the last column back, so each name goes beside its own key.
@@ -116,6 +118,21 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
         table = snapshot.table(named[0])
         column = next(c for c in table.columns if c.name == named[2])
         columns.insert(index + 1, column.label or column.name)
+        if schema is not None:
+            shifted = [
+                ColumnRole(
+                    role=role.role,
+                    of=role.of + 1 if role.of is not None and role.of > index else role.of,
+                )
+                for role in schema.columns
+            ]
+            shifted.insert(
+                index + 1,
+                ColumnRole(role="dimension_label", of=index)
+                if schema.columns[index].role == "dimension"
+                else ColumnRole(role="unknown"),
+            )
+            schema = ColumnSchema(columns=tuple(shifted))
         if types:
             types.insert(index + 1, "varchar")
         for r in rows:
@@ -134,6 +151,7 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
         update={
             "columns": columns,
             "column_types": types,
+            "column_schema": schema,
             "rows": rows,
             "notes": [*answer.notes, *reversed(said)],
         }

@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-07",
+  "measured_commit": "9b96e30004ccd8f77eeccef8e44260380886f15f",
+  "measured_source_sha256": "3c068acf273699f64da5e6028dc9f2febb901b3d8983820dc0b6849728ac68cd",
+  "post_batch_fix_commit": "51d00dfaebdd546ca4f4e5cf9e5e71a029b5e39e",
+  "post_batch_fix_source_sha256": "d805beeeaae5fdbc6bd1b3a029513d73ffbbb27415b4a2b6c4e4352f33acc762",
+  "model_boundary": {
+    "model_wire_comparison_cases": 18,
+    "model_wire_changes": 0,
+    "full_json_preservation_cases": 4,
+    "original_chat_rest_equality": "passed unchanged",
+    "scope": "agent transports and model-facing MCP tools omit column roles; program/UI full JSON and REST retain them",
+    "focused_tests_passed": 303,
+    "precommit_tests_passed": 3442,
+    "precommit_expected_failures": 2,
+    "configured_mypy_files": 236,
+    "mypy": "passed",
+    "measured_prompt_requests_changed": [],
+    "agent_quality_ab_performed": false
+  },
+  "other_review_fixes": {
+    "nonaggregate_ontop_listing_roles": "unknown; SQL/order/limits unchanged",
+    "checker_source_of_truth": "scripts/check_answer_roles.py",
+    "local_checker_candidate": "hash-pinned thin launcher; not applied",
+    "copy_guard_purpose_documented": true,
+    "instant_span_style": "unchanged"
+  },
+  "live_evaluation": {
+    "completed_questions": 58,
+    "batches": 1,
+    "reruns": 0,
+    "execution_errors": 0,
+    "model_spent_usd": 6.370072,
+    "scanned_bytes": 7873842,
+    "wall_seconds": 490.444,
+    "status_counts": {
+      "answered": 51,
+      "needs_clarification": 5,
+      "not_answerable": 2
+    },
+    "old": {
+      "PASS": 57,
+      "FAIL": 1,
+      "UNVERIFIED": 0
+    },
+    "new": {
+      "PASS": 55,
+      "FAIL": 1,
+      "UNVERIFIED": 2
+    },
+    "measurement_status": {
+      "measured": 49,
+      "not_applicable": 7,
+      "invalid": 2
+    },
+    "route_not_measured": 0,
+    "supported_unexpected_unverified": 2,
+    "route_evidence_violations": 2,
+    "queryspec_measured_answers": 49,
+    "queryspec_measured_columns": 71,
+    "queryspec_unknown_columns": 0,
+    "queryspec_schema_issues": 0,
+    "acceptance_met": false
+  },
+  "independent_review": {
+    "differences_reviewed": 2,
+    "pending_differences": 0,
+    "unverified_values_match_pinned_gold": 2,
+    "new_pass_reference_kinds": {
+      "pinned_numeric": 42,
+      "allowed_status": 6,
+      "non_numeric_contract_only": 6,
+      "pinned_independent_csv": 1
+    },
+    "reference_failures": 0,
+    "common_failure": {
+      "count": 1,
+      "status": "not_answerable",
+      "code": "path.invalid",
+      "field": "dimensions.0",
+      "cause": "first selected join does not start at the counted table"
+    },
+    "original_verdicts_gold_and_route_classifications_changed": false,
+    "limitations": "Checks the pinned numeric/key/order/status references; not every business interpretation or a new warehouse recomputation."
+  },
+  "post_batch_fix": {
+    "cause": "row-cap SQL copy discarded the producing schema; the producer hash described uncapped SQL",
+    "fix": "explicitly carry schema through the column-preserving cap and hash the exact capped display SQL",
+    "synthetic_assembled_runner_cases": 8,
+    "focused_tests_passed": 136,
+    "precommit_tests_passed": 525,
+    "known_and_unknown_schema_preserved": true,
+    "schema_missing": 0,
+    "route_hash_mismatches": 0,
+    "arbitrary_sql_copy_guard_retained": true,
+    "sql_rows_order_limits_changed": false,
+    "unsupported_computed_projection_remains_outside_v1": true,
+    "live_batch_after_fix": false,
+    "stored_v5_receipts_regraded_or_rewritten": false
+  },
+  "canonical_checker_changed": false,
+  "deployed": false,
+  "private_evidence_sha256": {
+    "gates/model-boundary-comparison.json": "62ce9a7cfe08ecafc67be3be58560afedadad12181063b7609baa8b9ea070abe",
+    "gates/review-fix-commit-final.log": "713940d6c9bd691d4747df3104c8d8004bb512d5346a671f7e634fc754ce3c0f",
+    "gates/review-fix-mypy-final.log": "218f4156de81500522c8ccebf55afeda55748ceebe889487c8fd0d7935f36b83",
+    "ontop-listing-review/verification.json": "f127cc06f963573685e5344ea0e40e62f7593e7b08ec21c4420714ab0821ee2b",
+    "gates/later-schema-cap-summary.json": "6c5a4da4a95000c946f6a06c061e47e0d37c61e3ac9922ba1a02c1500c988fcb",
+    "gates/later-schema-cap-commit.log": "b5ec5c0ee2e35cc4fc1af607054eb2aa7cbf92aa2272515ddaa9cfda9b7a09a7",
+    "evaluation/execution-v5.json": "d418932d9d28f335c78d689911318252bfecde2ef2fac744b4ed39873c00e352",
+    "evaluation/launch-v5-once.py": "18181011f4ae382279fc61cd82c8dcb5437e1c2b6f2de94ab0753d7c7073d091",
+    "evaluation/live-v5/batch.json": "dac2fda0283e123cdd0d3c88be29760fd2ee2e97f1b8f5669f7f18184ac71ea3",
+    "evaluation/live-v5/paired-report.json": "1d1e4db2b932d21d637adda1fb4838dbb3d6abbce6114db791f62d8f9c1905ef",
+    "evaluation/live-v5/execution-summary.json": "1eb9d36def59b643a0f5cdd54971bfb65c5942aeb0a57b81c62fc6b32e2a6379",
+    "evaluation/live-v5/diagnosis-later-cap.json": "ddb83e2bd19a028f69a61cb21f5e944fec5adf01cd0ee577a3a06f09306f45cf",
+    "evaluation/independent-difference-protocol-v5.md": "5758b5f782ba22fbfbdb9a74824c0cbc84727d13d80cca898b687d0555e19bbb",
+    "evaluation/independent-review-v5/difference-review.json": "904ebb7fd9a1f99938e91dbafc5e177982fdb4e4d8739a42fdb3777ccb8e29f6"
+  }
+}

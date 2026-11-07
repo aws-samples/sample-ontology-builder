@@ -8,6 +8,7 @@ from sqlglot import parse_one
 from application.knowledge.evaluation_models import ReferenceResult
 from core.analysis.athena import QueryResult
 from core.query.answer import Answer
+from core.query.column_schema import project_schema, read_schema
 from core.query.evaluate import result_digest
 from core.query.spec import ROWS_SHOWN
 from core.sqltree import DIALECT, render
@@ -64,7 +65,13 @@ def bounded_result(result: ReferenceResult) -> ReferenceResult:
     safe.reviewed_by = safe.reviewed_by[:240]
     answers = [safe.before, *([safe.after] if safe.after else [])]
     for answer in answers:
+        schema = read_schema(answer.columns, answer.column_schema)
         answer.columns, answer.rows = preview(QueryResult(answer.columns, answer.rows, 0))
+        answer.column_schema = (
+            project_schema(schema, range(len(answer.columns)))
+            if answer.status == "answered"
+            else None
+        )
         answer.sql, answer.message = answer.sql[:8000], answer.message[:2000]
         answer.error = answer.error[:500]
         for check in answer.checks:

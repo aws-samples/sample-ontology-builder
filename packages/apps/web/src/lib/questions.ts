@@ -125,6 +125,8 @@ export type Answer = {
   columns: string[];
   /** Each column's type as the engine said it, beside `columns`; '' where not known. */
   column_types?: string[];
+  /** Producer roles for these exact output columns; absent on older answers. */
+  column_schema?: import('./api/schema.gen').components['schemas']['ColumnSchema'] | null;
   /**
    * How each column reads, the server's (core/query/readings.py): 'percent' a share of a
    * whole, 'number', '' not told; empty when none is a share.
@@ -270,6 +272,7 @@ export type OntopRun = {
   columns: string[];
   /** Each column's type as the engine said it, beside `columns`; '' where not known. */
   column_types?: string[];
+  column_schema?: import('./api/schema.gen').components['schemas']['ColumnSchema'] | null;
   rows: (string | null)[][];
   message: string;
   /** Null when the two were not compared: either result was cut at the rows shown. */

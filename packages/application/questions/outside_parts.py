@@ -74,7 +74,11 @@ def settled_against(result: dict[str, Any], found: set[str]) -> dict[str, Any]:
         word=word,
         language=_language(str(clarification.get("question", ""))),
     )
-    kept = {k: v for k, v in result.items() if k not in {"clarification", "next_action"}}
+    kept = {
+        k: v
+        for k, v in result.items()
+        if k not in {"clarification", "next_action", "column_schema"}
+    }
     return kept | {"status": "answered", "message": said, "rows": [], "columns": []}
 
 

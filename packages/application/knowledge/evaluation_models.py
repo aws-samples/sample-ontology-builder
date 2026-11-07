@@ -4,13 +4,23 @@ These are business expectations, separate from examples supplied to the answerin
 The selected case revisions, knowledge version and draft are captured when a run starts.
 """
 
+from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from application.questions.pins import Pins
 from core.knowledge.edit import Change
+from core.query.column_schema import ColumnSchema, read_schema
 
 DEFAULT_SCAN_BUDGET = 10 * 1024**3
 MAX_SCAN_BUDGET = 100 * 1024**3
@@ -171,6 +181,7 @@ class EvaluationAnswer(BaseModel):
     message: str = ""
     sql: str = ""
     columns: list[str] = []
+    column_schema: ColumnSchema | None = Field(default=None, exclude_if=lambda v: v is None)
     # A preview; checks compare full results before this limit is applied.
     rows: list[list[str | None]] = []
     # None means the result was cut: it is never presented as an exact total.
@@ -205,6 +216,29 @@ class EvaluationAnswer(BaseModel):
     answer_path: Literal["engine", "agent"] = "engine"
     # The documents the agent's answer read evidence from (their IDs in this project).
     documents: list[str] = []
+
+    @field_validator("column_schema", mode="before")
+    @classmethod
+    def _read_column_schema(cls, value: object, info: ValidationInfo) -> ColumnSchema | None:
+        return read_schema(info.data.get("columns", []), value)
+
+    @model_validator(mode="after")
+    def _answered_schema(self) -> Self:
+        if self.status != "answered":
+            self.column_schema = None
+        return self
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        changed = dict(update or {})
+        if "column_schema" not in changed and any(k in changed for k in ("columns", "sql")):
+            changed["column_schema"] = None
+        copied = super().model_copy(update=changed, deep=deep)
+        copied.column_schema = (
+            read_schema(copied.columns, copied.column_schema)
+            if copied.status == "answered"
+            else None
+        )
+        return copied
 
 
 class ReferenceResult(BaseModel):
