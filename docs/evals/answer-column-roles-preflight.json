@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-07",
+  "baseline_commit": "843629bacf403391677de1b2bf6273829768237a",
+  "candidate_source_sha256": "9ba47f766b2f2faefff512b30dbe45fad734d7662ec27024c764bd2e0634eff0",
+  "product_runtime_changed": false,
+  "copy_audit": {
+    "direct_attribute_calls_enumerated": 3422,
+    "non_test_direct_calls_enumerated": 1122,
+    "ast_candidates_manually_triaged": 170,
+    "target_result_copy_sites_manually_reviewed": 103,
+    "extra_target_sites_from_context": 6,
+    "dictionary_expressions_manually_resolved": 42,
+    "non_test_indirect_method_references": 0,
+    "direct_sensitive_attribute_assignments_screened": 51,
+    "new_reachable_defects": 0,
+    "remaining_unresolved_target_mutations": 0,
+    "scope_limit": "AST direct calls and manual call-flow review, not a formal proof of all dynamic Python behavior"
+  },
+  "end_to_end_paths": {
+    "passed": 4,
+    "paths": {
+      "queryspec": {
+        "sql_calls": 1,
+        "final_roles": [
+          {
+            "role": "dimension"
+          },
+          {
+            "role": "dimension_label",
+            "of": 0
+          },
+          {
+            "role": "measure"
+          }
+        ],
+        "expected_rows": 2,
+        "status": "passed"
+      },
+      "direct": {
+        "sql_calls": 1,
+        "final_roles": [
+          {
+            "role": "unknown"
+          },
+          {
+            "role": "unknown"
+          },
+          {
+            "role": "unknown"
+          }
+        ],
+        "expected_rows": 2,
+        "status": "passed"
+      },
+      "ontop": {
+        "sql_calls": 1,
+        "final_roles": [
+          {
+            "role": "measure"
+          }
+        ],
+        "expected_rows": 1,
+        "status": "passed"
+      },
+      "recount": {
+        "sql_calls": 2,
+        "final_roles": [
+          {
+            "role": "measure"
+          }
+        ],
+        "expected_rows": 1,
+        "period_data_clock_fallthrough": true,
+        "period_counted_to_data_note": true,
+        "status": "passed"
+      }
+    },
+    "boundary": "actual QuestionRunner execution, final store, stored_json read, public API response",
+    "provider_model_calls": 0,
+    "external_warehouse_calls": 0
+  },
+  "offline_ontop": {
+    "minimum_method": "pre-registered captured SPARQL/head/native SQL through production role generation, row cap, serialization and receipt",
+    "required_supported_captures": 1,
+    "passed_captures": 1,
+    "checks_passed": 16,
+    "regression_tests_passed": 14,
+    "missing_schema": 0,
+    "unknown_roles": 0,
+    "final_sql_hash_mismatches": 0,
+    "captured_strings_modified": false,
+    "matching_original_snapshot_available": false,
+    "synthetic_inputs": [
+      "minimal catalog",
+      "SQL result port response"
+    ],
+    "not_measured": [
+      "original customer values and permissions",
+      "complete original customer execution",
+      "live model and translator"
+    ],
+    "old_description_correction": "The frozen source uses COUNT(DISTINCT); its historical SUM description was inaccurate. Original capture and role expectations were preserved."
+  },
+  "evaluation_policy": {
+    "offline_ontop_minimum_met": true,
+    "live_ontop_absence": "report not_measured; do not repeat a batch solely to force this route",
+    "existing_v5_verdicts_or_acceptance_changed": false,
+    "gold_and_route_exceptions_changed": false
+  },
+  "next_live_batch": {
+    "questions": 58,
+    "max_model_usd": 12,
+    "max_scan_bytes": 21474836480,
+    "wall_limit_seconds": 1800,
+    "batches": 1,
+    "fresh_user_approval_required": true,
+    "started": false,
+    "new_approval_or_claim_created": false
+  },
+  "backlog": "docs/invalid-via-recovery-backlog.md",
+  "private_evidence_sha256": {
+    "copy-audit/manifest.json": "fe2f087ec7f367346b8b0c94f26b253319dbbd6f013122329615c9e67d5d85ff",
+    "copy-audit/manual-review.json": "fa0f46f465ef98d91f35dddd0b906e04ccb855cad2394278dbc15a57c8f22cb0",
+    "copy-audit/README.md": "f16493b5be928c1aedb0316904ce2a87f148fc15a46988c164153ddece61467e",
+    "gates/column-schema-paths.json": "f31d5414a4db63366bddfacd644f9560dcd4ac58d54984535a87055b1a575c48",
+    "gates/column-schema-paths.xml": "bc2f0f39ff61178ce5bfc5343c0d75ad2ed6408f9c7ec91878fd133ce2156356",
+    "evaluation/offline-ontop-gate-51d/manifest-v1.json": "4cb5affd4752ce7984b59ca7c40f0e049300875a32b347a11bce66f3d8ba839d",
+    "evaluation/offline-ontop-gate-51d/verification-v1.json": "497dec858b036d6ff8bc0693d0927871b46ce7455d170f411ebda9dc6a124281",
+    "evaluation/offline-ontop-gate-51d/result-v1/summary.json": "447344f77ecd426ddd0ba519038c18f48a84733e48ab1c68df7f6f06d3a0aeb3",
+    "evaluation/offline-ontop-gate-51d/README.md": "e4048b509b5777ee0aa2e1f329b7c819e30a247c429535fb23b5fb35a70c49bc",
+    "evaluation/offline-ontop-gate-51d/provenance-correction.json": "6f658a9d5050e967a6e907bad302c6e82724f9a6be64a647fd08d308e8d56e94"
+  }
+}
