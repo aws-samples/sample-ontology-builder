@@ -4,9 +4,10 @@ An unordered Ontop answer could return a different first category from QuerySpec
 Sorting rows after retrieval would not fix the first 1,001 rows of a larger result:
 the SQL must order the complete result before the display cap selects rows.
 
-The change is at the SQL projection boundary, after mapping expansion and before
-the existing scoped runner applies its cap and firewall. Model prompts, effort,
-candidate selection, permissions, and the scan budget are unchanged.
+The initial change was at the SQL projection boundary, after mapping expansion
+and before the existing scoped runner applies its cap and firewall. The later
+calendar-window extension also adds the private writer field described below.
+Model effort, candidate selection, permissions, and the scan budget are unchanged.
 
 ## Ordering rules
 
@@ -19,10 +20,21 @@ candidate selection, permissions, and the scan budget are unchanged.
   NULLs are last. A numeric dimension is still a group key, not a measure, and a
   second measure is not used to break ties.
 - Ordinary scalar listings use their projected keys ascending.
+- A grouped result with a writer-declared `time_axis`, a matching proven native
+  DATE/TIMESTAMP key, every group key projected, and no authored order or slice uses the latest-window contract in
+  `common-result-ordering.md`. It selects the newest 1,001 rows before displaying
+  them chronologically; the first overflow row is removed before publication.
+  The SPARQL binding, head datatype, and native SQL lineage must all agree.
+  The field requests a host window for this supported shape; complex time series
+  leave it null and retain their authored computation and order. Simple date
+  categories without a declaration use the ordinary default. A date datatype
+  or catalog role never implies that the question asks for a time series.
 - A default is applied to the actual head-projected values, including their
   conditional NULLs and numeric values whose RDF serialization had cast to text.
-  The native top-level slice moves above this pointwise projection, after the
-  default order. Nested slices do not move.
+  For the ordinary default, the native top-level slice moves above this pointwise
+  projection, after the default order. Nested slices do not move. A declared
+  calendar axis with an authored slice receives neither a calendar window nor
+  a replacement ordinary default.
 - The original runner then adds or tightens the outer SQL cap. Nothing sorts a
   fetched, truncated Python result.
 
@@ -38,10 +50,24 @@ an unexposed subquery or a volatile expression is not recomputed. An exposed
 alias of such an expression can be ordered without recomputing it.
 
 The ordinary default does not guess rules for aggregates with HAVING, nested
-SPARQL selections, set operations, computed or temporal group keys, unknown RDF
-datatypes, or scalar aggregates with no groups. Existing explicit ordering remains
-available for these queries. Older translators with no head keep their existing
-native SQL path.
+SPARQL selections, set operations, computed group keys, unknown RDF datatypes,
+or scalar aggregates with no groups. The calendar default also excludes textual
+date labels and authored LIMIT/OFFSET. Several date groups require an explicit
+choice of one axis; none is selected by position. Existing explicit
+ordering remains available for these queries.
+
+Unsupported shapes and older translators without a head may still return a
+complete small result through their existing native SQL path. If an unproved,
+unordered result reaches the display cap, the path returns `result.order_unproved`
+instead of publishing an arbitrary subset. Its scan usage is retained. It may
+then fall through to the existing Direct path.
+
+`OntopProjectionUnread` counts each attempt that cannot preserve the projection
+or explicit ordering, including attempts whose later fallback succeeds. This is
+a dimension-free Count metric in the installation's existing namespace; it
+contains no SQL, question, project or caller identity. Observe its Sum after
+deployment, alongside existing question and failure metrics. A missing metric
+before the new producer is deployed is not evidence of zero refusals.
 
 ## Local evaluation contract
 
@@ -57,7 +83,7 @@ inferred from model answers. Canonical files were backed up with hashes before
 the edits. The local patch, regressions, and receipt regrade are recorded under
 `docs/local/ontop-order-2026-11-06`.
 
-## Verification
+## Initial verification
 
 Core and application tests cover more than 1,001 groups, numeric group keys,
 multiple group keys, ties, NULL measures, conditional head values, explicit
@@ -69,6 +95,11 @@ The Ontop/SPARQL regression selection passed 182 tests. The regular lint gate
 passed, including strict mypy on 231 files, API types, TypeScript and formatting.
 Offline request comparison reports no change in the five measured model paths.
 No plan compiler module changed.
+
+Those measurements predate the explicit calendar-window writer contract.
+The later Direct/SPARQL request changes and their validation are documented in
+`common-result-ordering.md`; the original no-request-change result does not
+apply to that extension.
 
 The saved category example's actual SPARQL identifies one measure and one group
 key, both matching its existing SQL output aliases. Its old SQL had a 1,001-row

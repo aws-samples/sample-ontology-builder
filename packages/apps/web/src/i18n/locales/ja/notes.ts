@@ -387,5 +387,6 @@ export default {
     rows_counted: '条件に合う行は全部で{{total}}行で、そのうち{{limit}}行だけを表示しました。',
     rows_uncounted:
       '全体の行数は数えられませんでした。{{limit}}行より多く、{{limit}}行は全体の数ではありません。',
+    selection_uncounted: '行の選択範囲が指定された結果です。全体の行数は別途確認していません。',
   },
 } satisfies Messages<typeof ko>;

@@ -49,6 +49,9 @@ strict = true
 files = [
     "packages/core/query/plan",
     "packages/core/query/column_schema.py",
+    "packages/core/query/result_window.py",
+    "packages/core/query/result_types.py",
+    "packages/core/query/direct_order.py",
     "packages/core/query/join_choice.py",
     "packages/core/query/ontop_head.py",
     "packages/core/query/ontop_order.py",

@@ -48,10 +48,13 @@ PLAIN = snapshot(
 # equality/membership and distinct-entity worlds through the compiler and answer path.
 # Its reference-level join-ID rule is checked by synthetic catalog/schema tests in
 # test_intent_join_catalog; a live-model prompt-ab comparison has not been run for it.
+# Direct and SPARQL's default result windows and explicit temporal axes were measured
+# with wide synthetic A/B and actual generated queries over fixed data (2026-11-07).
+# Per-path receipts and preserved failures: docs/evals/common-ordering-model-summary.json.
 BEFORE = {
     intent: "85058efa3bd669e3195bbe81499ea90f49c247940c7ca0713dec4ae467e714d0",
-    sparql: "03c9b6bc5bf2ba64030de006fad3246e7fbc58632ab8446d9600769d2da1812d",
-    direct: "f642715cd6ccc354c51ab8b04140ece50772ae5c67a9bd7d0a87963ad7cff3d2",
+    sparql: "b277a47d04d6ccdf36907b2a2212505efaff76c0f10d1ead2b6167ca37695fd7",
+    direct: "2b0eb8a03917df7bc35ccbd48babd09857e84a7aa2ab1a381ac95ddbfce811ab",
 }
 PATHS = [intent, sparql, direct]
 

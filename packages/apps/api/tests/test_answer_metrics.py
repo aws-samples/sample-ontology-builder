@@ -111,3 +111,15 @@ def test_a_run_that_asks_which_relationship_and_a_reply_that_picks_one_are_count
     assert directive["Namespace"] == "Knoria" and directive["Dimensions"] == [[]]
     assert [m["Name"] for m in directive["Metrics"]] == ["RelationshipChosen"]
     assert set(chosen) == {"_aws", "RelationshipChosen"}
+
+
+def test_ontop_projection_refusal_is_one_fixed_counter_without_customer_dimensions(capsys):
+    answer_metrics.ontop_projection_unread()
+
+    [line] = capsys.readouterr().out.splitlines()
+    said = json.loads(line)
+    [directive] = said["_aws"]["CloudWatchMetrics"]
+    assert directive["Dimensions"] == [[]]
+    assert directive["Metrics"] == [{"Name": "OntopProjectionUnread", "Unit": "Count"}]
+    assert said["OntopProjectionUnread"] == 1
+    assert set(said) == {"_aws", "OntopProjectionUnread"}

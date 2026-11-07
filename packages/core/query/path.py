@@ -7,11 +7,13 @@ from datetime import date
 from typing import Any, Self
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.column_schema import ColumnSchema, read_schema
 from core.query.notes import Note
 from core.query.read import Read
+from core.query.result_window import ResultWindow
 
 
 class PathAnswer(BaseModel):
@@ -32,11 +34,22 @@ class PathAnswer(BaseModel):
     scanned_bytes: int = 0
     # What it read (read.py), when it answered; None: not recorded.
     read: Read | None = None
+    # In-process producer proof only. A stored/API/model-visible answer never carries it.
+    result_window: SkipJsonSchema[ResultWindow | None] = Field(
+        default=None, exclude=True, repr=False
+    )
 
     @field_validator("column_schema", mode="before")
     @classmethod
     def _read_column_schema(cls, value: object, info: ValidationInfo) -> ColumnSchema | None:
         return read_schema(info.data.get("columns", []), value)
+
+    @field_validator("result_window", mode="before")
+    @classmethod
+    def _runtime_window(cls, value: object) -> ResultWindow | None:
+        if value is None or isinstance(value, ResultWindow):
+            return value
+        raise ValueError("result_window is in-process producer evidence")
 
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:

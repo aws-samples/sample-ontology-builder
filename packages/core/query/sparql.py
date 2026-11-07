@@ -28,6 +28,7 @@ from rdflib import RDF, Literal, URIRef, Variable
 from rdflib.namespace import XSD
 from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.parserutils import CompValue
+from rdflib.term import Identifier
 
 from core.bedrock import READING_ANSWER_TOKENS, tokens_of
 from core.knowledge.counted import counted_entity
@@ -127,6 +128,26 @@ Rules:
   the question does not narrow), answer from it and state the assumption in `reason`.
 - Group, order and limit as the question asks. Return codes, not names, unless the
   question asks for names: then read them through the join's `reads`.
+- For a simple GROUP BY selecting all directly bound scalar group variables and plain
+  aggregates (including COUNT(DISTINCT ?id)), omit ORDER BY and display-only LIMIT
+  unless the question explicitly requests order, top/bottom N or an offset.
+  With time_axis=null, the host orders the first selected aggregate descending,
+  then every group key ascending, including dates used as categories. With
+  time_axis, the host uses the chronological window described below.
+  Keep computed groups, arithmetic over aggregates, HAVING, subselects and their own
+  ordering; never simplify a calculation to obtain this default.
+- `time_axis` requests the host's default time window, only for a simple GROUP BY
+  exposing every group key, directly bound to a native DATE/TIMESTAMP property.
+  Set it when the question asks for a sequence over time (daily, monthly, a trend;
+  일별, 추이; 日別, 推移), naming the exact projected group variable without `?`.
+  Use null when no host window is requested: date categories such as date of birth,
+  computed/string date groups (STR, SUBSTR, CONCAT, YEAR/MONTH labels), subselects,
+  HAVING or complex time series. Preserve those computations and write their ORDER BY
+  in SPARQL itself; do not remove features to fit time_axis.
+  A date type or a period filter alone does not request a temporal axis.
+  For a supported native-date simple time series with no explicit order/top/bottom/
+  offset request, set time_axis and omit ORDER BY/display LIMIT. The host keeps the
+  newest rows and displays them chronologically; never substitute an ascending slice.
 - `unmapped` tables have no rows in the graph. A question counting their rows or
   computing one of their metrics is not answerable here: set answerable=false and name
   the table. Never answer it from another table instead. But a join `to_unmapped`
@@ -170,6 +191,15 @@ class SparqlAnswer(BaseModel):
         )
     )
     sparql: str = Field(default="", description="SPARQL 1.1 SELECT 하나")
+    time_axis: str | None = Field(
+        default=None,
+        description=(
+            "host 기본 최신 시간 window 요청에만 사용: native DATE/TIMESTAMP 속성에 "
+            "직접 연결되고 모든 그룹키를 출력하는 단순 GROUP BY의 정확한 출력 변수(? 제외). "
+            "계산/문자열 그룹, subselect, HAVING, 복잡한 시계열은 null이고 SPARQL에서 정렬. "
+            "날짜 범주나 기간 필터만 있는 경우도 null"
+        ),
+    )
 
 
 def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
@@ -338,6 +368,35 @@ def parse(sparql: str) -> Any:
     """The SPARQL parsed, or the parser's error; one parse at a time."""
     with _PARSING:
         return prepareQuery(sparql)
+
+
+def same_query_structure(left: str, right: str) -> bool:
+    """Compare the existing parser's complete structure for metadata-only repair.
+
+    CompValue's dictionary equality omits its node name: SUM and COUNT can have
+    equal dictionaries. Include that name and RDF term types, not just their keys.
+    Unknown parser values fail closed rather than being reduced to display text.
+    """
+
+    def frozen(value: Any) -> Any:
+        if isinstance(value, CompValue):
+            return ("node", value.name, tuple((key, frozen(item)) for key, item in value.items()))
+        if isinstance(value, Identifier):
+            return ("rdf", type(value).__name__, value.n3())
+        if isinstance(value, dict):
+            return ("dict", tuple((key, frozen(item)) for key, item in value.items()))
+        if isinstance(value, list | tuple):
+            return ("sequence", tuple(frozen(item) for item in value))
+        if isinstance(value, set | frozenset):
+            return ("set", tuple(sorted((frozen(item) for item in value), key=repr)))
+        if value is None or type(value) in {str, bool, int, float}:
+            return ("atom", type(value).__name__, value)
+        raise ValueError("unknown SPARQL structure")
+
+    try:
+        return bool(frozen(parse(left).algebra) == frozen(parse(right).algebra))
+    except Exception:
+        return False
 
 
 def tool_spec() -> dict[str, Any]:

@@ -368,6 +368,19 @@ def test_relationship_labels_are_removed_when_the_original_scope_is_no_longer_co
     assert "old private label" not in narrowed.model_dump_json()
 
 
+def test_selection_limit_notice_is_kept_with_the_allowed_sql_without_private_references():
+    from core.query.notes import note
+
+    notice = note("answer.selection_uncounted")
+    question = answered(f"SELECT n FROM {SALES}", notes=[notice]).model_copy(
+        update={"answered_within": AnsweredScope.of(kept_to(SALES, "dw.secret"))}
+    )
+    narrowed = within_scope(question, kept_to(SALES))
+    assert narrowed.answer.rows == [["4242"]]
+    assert narrowed.answer.notes == [notice]
+    assert notice.params == {}
+
+
 def test_the_queryspecs_own_answer_is_served_without_what_it_assumed_where_not_covered():
     """The QuerySpec compiled the SQL that read an allowed table, and said it read a word
     as a column of one no longer allowed: its computed fields are served, what it assumed
