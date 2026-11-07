@@ -1222,6 +1222,9 @@ class QuestionRunner(TermLearning, NewestData):
         found = asked(linking.linked(snapshot, tables))
         # What the question cost is every call it made: the tables picked, each answer.
         spent = [tables.tokens, found.tokens]
+        # A new authoring episode would forget this relationship, even if the first
+        # episode refused its repair. Keep that boundary with flow experiments off too.
+        relationship_failed = found.spec is not None and selected_join_paths(found.spec)
         choice_failure = (
             found.status == "needs_clarification"
             or (found.refusal is not None and found.refusal.code == "scope.selection_mismatch")
@@ -1236,7 +1239,11 @@ class QuestionRunner(TermLearning, NewestData):
             # came back empty, or no path said anything of the tables. Wider tables would
             # only make the prompt larger; the first answer stands with its reasons.
             log.info("linking.kept %s", json.dumps({"why": repair.kept, "status": found.status}))
-        elif found.status in _LINKING_MISSES and not (flow and (choice_failure or repair.terminal)):
+        elif (
+            found.status in _LINKING_MISSES
+            and not relationship_failed
+            and not (flow and (choice_failure or repair.terminal))
+        ):
             check_stopped(stopped)
             if on_step is not None:
                 on_step("search")
