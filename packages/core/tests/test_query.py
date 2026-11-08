@@ -3890,13 +3890,14 @@ def test_a_crash_in_core_is_logged_by_its_files_never_its_message(caplog):
     application, adapters) every crash was logged with no frame. The message, which may
     hold the data, never."""
     from core.query import answer as answering
+    from core.query import spec_attempt
     from core.query.answer import failure_of
 
     def raising(*_args, **_kwargs):
         raise IndexError("고객 값")
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(answering, "by_sense", raising)
+        patch.setattr(spec_attempt, "by_sense", raising)
         with caplog.at_level("WARNING", logger="core.query.answer"):
             result = ask(FakeModel(by_country().model_dump(mode="json")), lambda *_: result_rows())
     assert result.status == "failed"
@@ -3904,6 +3905,9 @@ def test_a_crash_in_core_is_logged_by_its_files_never_its_message(caplog):
     said = json.loads(logged.split(" ", 1)[1])
     assert said["error"] == "IndexError" and "고객 값" not in logged
     assert said["frames"][0].startswith("core/query/answer.py:_by_spec:")
+    assert any(
+        frame.startswith("core/query/spec_attempt.py:read_meaning:") for frame in said["frames"]
+    )
     assert said["frames"][-1].startswith("core/tests/test_query.py:raising:")
     # A library's frame and Python's own are left out; an app's package is kept.
     try:

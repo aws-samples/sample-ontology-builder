@@ -48,7 +48,6 @@ from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermRef
 from core.knowledge.partitions import confirmed
 from core.knowledge.time_partitions import time_partitioned
 from core.query.asked_words import asked
-from core.query.execution_policy import policy
 from core.query.notes import Note, note
 from core.query.spec import (
     AssumedTerm,
@@ -77,7 +76,7 @@ def selected_scope(question: str, chosen: Sequence[str]) -> Iterator[None]:
 
 
 def execution_selection() -> tuple[str, tuple[str, ...]] | None:
-    return _selection.get() if policy().flow else None
+    return _selection.get()
 
 
 def selection_payload(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
@@ -199,8 +198,7 @@ def _marks(table_id: str, others: list[str], snapshot: KnowledgeSnapshot) -> lis
     table = snapshot.table(table_id)
     theirs = {w for o in others for w in name_words(snapshot.table(o).name)}
     written = [re.sub(r"\s+", "", snapshot.table(o).label.lower()) for o in others]
-    minimum = 1 if policy().flow else 2
-    own = [w for w in name_words(table.name) if w not in theirs and len(w) > minimum]
+    own = [w for w in name_words(table.name) if w not in theirs and len(w) > 1]
     own += [
         w
         for w in name_words(table.label)
@@ -604,12 +602,12 @@ def family_choice(
     partitioned = confirmed(snapshot)
     timed = time_partitioned(snapshot)
     shown = note_names(snapshot)
-    for table_id in _read(snapshot, spec, scope_refs=policy().flow):
+    for table_id in _read(snapshot, spec, scope_refs=True):
         family = families.get(table_id)
         if family is None:
             continue
         ids = [t.id for t in family]
-        read = _read(snapshot, spec, scope_refs=policy().flow)
+        read = _read(snapshot, spec, scope_refs=True)
         if table_id not in read:
             continue  # An earlier correction already moved this reference.
         selected = _chosen_of(ids, chosen)
@@ -617,12 +615,7 @@ def family_choice(
             # A model mixing a selected metric with another member's filter is not
             # a multi-region user request. Explicitly named multiple members and
             # the "each" choice continue to work.
-            if (
-                not policy().flow
-                or selected is None
-                or selected.startswith(EACH)
-                or all_scopes(words)
-            ):
+            if selected is None or selected.startswith(EACH) or all_scopes(words):
                 continue
             explicit = [
                 i
@@ -643,7 +636,7 @@ def family_choice(
                 spec = changed
             continue
         picked = _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs), question or "")
-        if policy().flow and selected is not None:
+        if selected is not None:
             # A model's used_terms/filters cannot overwrite the person's selection.
             user_terms = {
                 ref.table
@@ -696,8 +689,7 @@ def family_choice(
         if picked == [table_id]:
             continue
         if (
-            policy().flow
-            and selected is None
+            selected is None
             and not picked
             and table_id not in _read(snapshot, spec)
             and _joins_decide(
@@ -721,7 +713,7 @@ def family_choice(
         ):
             continue
         target = picked[0] if len(picked) == 1 else None
-        if policy().flow and all_scopes(words):
+        if all_scopes(words):
             target = EACH + ",".join(ids)
         if target is None and not picked:
             target = _chosen_of(ids, chosen)
@@ -902,8 +894,7 @@ def family_gate(
                 or _mentioned(snapshot.table(i).name.lower(), words, question)
             ]
             if (
-                policy().flow
-                and selected is not None
+                selected is not None
                 and not selected.startswith(EACH)
                 and len(explicit) < 2
                 and not all_scopes(words)
@@ -911,7 +902,7 @@ def family_gate(
                 return _ask(shown[table_id], ids, shown), None
             continue
         picked = _picked(snapshot, ids, words, termed, _scoped(snapshot, ids, refs), question)
-        if policy().flow and _chosen_of(ids, chosen) is not None:
+        if _chosen_of(ids, chosen) is not None:
             user_terms = {
                 ref.table
                 for term in snapshot.terms

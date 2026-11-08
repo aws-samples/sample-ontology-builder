@@ -14,7 +14,6 @@ from core.knowledge.model import (
     TableKnowledge,
 )
 from core.query.answer import Answer, Refusal
-from core.query.execution_policy import ExecutionPolicy, using_policy
 from core.query.linking import Linked
 from core.query.path import Path as AnswerPath
 from core.query.spec import Dimension, Measure, QuerySpec
@@ -165,10 +164,9 @@ def prepared(monkeypatch, model, execute):
     return runner, searches
 
 
-@pytest.mark.parametrize("flow", [False, True])
 @pytest.mark.parametrize("failure", ["empty_via", "changed_measure", "query_error"])
 def test_failed_selected_via_cannot_start_another_linked_authoring_episode(
-    monkeypatch, large_world, flow, failure
+    monkeypatch, large_world, failure
 ):
     known, invalid, fixed = large_world
     candidate = fixed
@@ -194,14 +192,13 @@ def test_failed_selected_via_cannot_start_another_linked_authoring_episode(
         pytest.fail("a selected via must not reach another SQL engine")
 
     runner, searches = prepared(monkeypatch, model, execute)
-    with using_policy(ExecutionPolicy(flow=flow)):
-        found = runner.ask(
-            "p",
-            "출발 주별 항공편 수",
-            known,
-            today=TODAY,
-            later=[AnswerPath("ontop", alternate), AnswerPath("direct", alternate)],
-        )
+    found = runner.ask(
+        "p",
+        "출발 주별 항공편 수",
+        known,
+        today=TODAY,
+        later=[AnswerPath("ontop", alternate), AnswerPath("direct", alternate)],
+    )
     assert len(searches) == 1
     assert len(model.calls) == 2
     assert later == []
@@ -245,8 +242,7 @@ def test_role_free_scope_failure_keeps_its_existing_linked_retry(monkeypatch, la
 
     monkeypatch.setattr(runner_module, "answer", answered)
     runner, searches = prepared(monkeypatch, None, None)
-    with using_policy(ExecutionPolicy(flow=True)):
-        found = runner.ask("p", "출발 주별 항공편 수", known, today=TODAY)
+    found = runner.ask("p", "출발 주별 항공편 수", known, today=TODAY)
     assert found.status == "answered"
     assert len(attempts) == 2
     assert len(searches) == 1  # structural widening reuses the original table ranking

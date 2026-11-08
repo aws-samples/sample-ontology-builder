@@ -1221,32 +1221,29 @@ class AgentLoop:
                             else "completed"
                         )
                         await self.checkpoint(turn)
-                    from core.query.execution_policy import policy
-
-                    if policy().flow:
-                        await self.check(turn)
-                        asked = person_asked(call.result or {})
-                        if asked is not None:
-                            # A reply has the same terminal choice contract as ask.
-                            # Keep its question resource; never feed the card to a model
-                            # which could issue the original ask again.
-                            turn.reply_applied, turn.completion_ready = True, True
-                            turn.text = str(asked.get("question", ""))
-                            await self.checkpoint(turn)
-                            break
-                        if (call.result or {}).get("status") == "cancelled":
-                            raise StopTurn()
-                        if (call.result or {}).get("status") in {"failed", "not_answerable"}:
-                            turn.reply_applied, turn.completion_ready = True, True
-                            turn.text = str(
-                                (call.result or {}).get("message")
-                                or (call.result or {}).get("error")
-                                or REPLY_FAILED[turn.response_language or "ko"]
-                            )
-                            await self.checkpoint(turn)
-                            break
-                        if await self._finish_child_reply(turn, call):
-                            break
+                    await self.check(turn)
+                    asked = person_asked(call.result or {})
+                    if asked is not None:
+                        # A reply has the same terminal choice contract as ask.
+                        # Keep its question resource; never feed the card to a model
+                        # which could issue the original ask again.
+                        turn.reply_applied, turn.completion_ready = True, True
+                        turn.text = str(asked.get("question", ""))
+                        await self.checkpoint(turn)
+                        break
+                    if (call.result or {}).get("status") == "cancelled":
+                        raise StopTurn()
+                    if (call.result or {}).get("status") in {"failed", "not_answerable"}:
+                        turn.reply_applied, turn.completion_ready = True, True
+                        turn.text = str(
+                            (call.result or {}).get("message")
+                            or (call.result or {}).get("error")
+                            or REPLY_FAILED[turn.response_language or "ko"]
+                        )
+                        await self.checkpoint(turn)
+                        break
+                    if await self._finish_child_reply(turn, call):
+                        break
                     # Reply is not advertised to the model. Give the host-executed reply's
                     # result as untrusted context, not a fake toolUse of an unavailable tool.
                     turn.messages[0]["content"].insert(

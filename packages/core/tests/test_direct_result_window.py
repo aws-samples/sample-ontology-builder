@@ -7,7 +7,6 @@ import pytest
 from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.direct import DirectError, WrittenSql, answer_directly
-from core.query.execution_policy import ExecutionPolicy, using_policy
 from core.query.result_window import ORDER_UNPROVED, ORDER_UNPROVED_MESSAGE, TIME_AXIS_UNPROVED
 
 RAW = "SELECT category, amount FROM dw.sales"
@@ -104,12 +103,10 @@ def test_order_repair_cannot_change_the_original_calculation(monkeypatch, replac
     assert written[1][0] == RAW  # The only retry is always against the original body.
 
 
-@pytest.mark.parametrize("flow", [True, False])
-def test_second_unordered_result_is_never_returned_as_an_arbitrary_answer(monkeypatch, flow):
-    with using_policy(ExecutionPolicy(flow=flow)):
-        got, written, executed = ask(monkeypatch, [RAW, RAW], [1001, 1001])
+def test_second_unordered_result_is_never_returned_as_an_arbitrary_answer(monkeypatch):
+    got, written, executed = ask(monkeypatch, [RAW, RAW], [1001, 1001])
     assert got.status == "not_answerable" and got.failure_code == ORDER_UNPROVED
-    assert got.rows == [] and len(written) == 2 and len(executed) == (1 if flow else 2)
+    assert got.rows == [] and len(written) == 2 and len(executed) == 1
 
 
 def test_exact_1000_authored_unordered_rows_also_need_a_proved_order(monkeypatch):

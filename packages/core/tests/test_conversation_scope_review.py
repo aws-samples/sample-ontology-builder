@@ -155,8 +155,8 @@ def test_joined_filter_keeps_the_existing_answer_and_exact_sql():
         update={"filters": [Condition(table=PEU, column="p1", op="=", value="ACTIVE")]}
     )
     answers = []
-    for flow in (False, True):
-        with using_policy(ExecutionPolicy(flow=flow)):
+    for cache in ("baseline", "detail", "stable"):
+        with using_policy(ExecutionPolicy(cache=cache)):
             answers.append(
                 answer(
                     "ACTIVE 프로파일의 단말 수",
@@ -169,7 +169,7 @@ def test_joined_filter_keeps_the_existing_answer_and_exact_sql():
                 )
             )
     assert all(a.status == "answered" and a.rows == [["7"]] for a in answers)
-    assert answers[0].sql == answers[1].sql
+    assert len({a.sql for a in answers}) == 1
     assert '"profiles_eu"' in answers[1].sql and "'ACTIVE'" in answers[1].sql
     assert family_gate(known, "ACTIVE 프로파일의 단말 수", {EU, PEU}, chosen=[EU])[0] is None
 

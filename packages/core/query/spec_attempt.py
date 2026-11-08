@@ -1,0 +1,258 @@
+"""Explicit control state and typed preparation stages for one spec reading.
+
+The frozen state is replaced at retry boundaries. It owns no client, mutable result,
+or hidden policy: the response accumulator and effects remain in the orchestrator.
+Existing spec/knowledge objects are passed through, not copied into a second model.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from datetime import date
+from typing import TYPE_CHECKING, Any
+
+from core.analysis.athena import QueryResult
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.age_reference import age_reference
+from core.query.default_filter import (
+    lifted_notes,
+    uncovered_notes,
+    with_default_filters,
+)
+from core.query.engines import Authored, SpecEngine, SpecRequest
+from core.query.execution_trace import span
+from core.query.intent import SpecFailure
+from core.query.matched_values import (
+    RunSpec,
+    chosen_values,
+    fragment_values,
+    match_check,
+    sent_back,
+)
+from core.query.notes import Note
+from core.query.path import Fallthrough
+from core.query.relative_days import as_written, resolved
+from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
+from core.query.service_choice import person_words
+from core.query.settle import SenseReading, by_sense, settle
+from core.query.spec import Clarification, QuerySpec
+from core.query.via_repair import ViaRepair
+
+if TYPE_CHECKING:
+    from core.query.answer import Answer, Refusal
+
+type Outcome = tuple[Answer, Fallthrough | None]
+
+
+@dataclass(frozen=True)
+class AttemptState:
+    snapshot: KnowledgeSnapshot
+    failed: SpecFailure | None = None
+    # Keep the model's reading before dates/defaults are resolved, for its correction.
+    written: QuerySpec | None = None
+    last_refusal: Refusal | None = None
+    last_said: str = ""
+    why: str = ""
+    doubted: Outcome | None = None
+    previous_sql: str = ""
+    semantic_run: bool = False
+    mismatched: Refusal | None = None
+    readings: int = 2
+    values_read: bool = False
+    roles_locked: bool = False
+    via_repair: ViaRepair | None = None
+    via_refused: Outcome | None = None
+
+    def can_read(self, attempt: int) -> bool:
+        return not (
+            attempt >= self.readings
+            or (self.via_repair is not None and attempt > 1)
+            or (self.roles_locked and not (self.via_repair is not None and attempt == 1))
+        )
+
+    def correction(self) -> SpecFailure | None:
+        if self.failed is not None and self.failed[0] is not None and self.written is not None:
+            return as_written(self.failed[0], self.written), self.failed[1]
+        return self.failed
+
+    def retry_values(self, attempt: int, spec: QuerySpec, diagnostic: str) -> AttemptState:
+        """One matched-value reading may extend a retry spent on another correction."""
+        return replace(
+            self,
+            failed=(spec, diagnostic),
+            why="matched_values",
+            values_read=True,
+            readings=max(self.readings, attempt + 2),
+        )
+
+
+@dataclass(frozen=True)
+class RetryReading:
+    state: AttemptState
+
+
+@dataclass(frozen=True)
+class FinishedReading:
+    outcome: Outcome
+
+
+@dataclass(frozen=True)
+class StoppedReading:
+    state: AttemptState
+
+
+type Control = RetryReading | FinishedReading | StoppedReading | None
+
+
+def author_reading(
+    engine: SpecEngine,
+    state: AttemptState,
+    question: str,
+    hinted: KnowledgeSnapshot,
+    today: date,
+    history: list[dict[str, str]] | None,
+    answered: list[dict[str, str]] | None,
+    chosen: Sequence[str],
+) -> Authored:
+    sent = state.correction()
+    with span("intent", correction=bool(sent)):
+        return engine.author(
+            SpecRequest(question, hinted, today, history, answered, sent, tuple(chosen))
+        )
+
+
+@dataclass(frozen=True)
+class PeriodReading:
+    spec: QuerySpec
+    notes: tuple[Note, ...]
+
+
+def read_period(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    today: date,
+    question: str,
+    chosen: Sequence[str],
+) -> PeriodReading:
+    spec, notes = resolved(snapshot, spec, today, question, chosen)
+    return PeriodReading(spec, tuple(notes))
+
+
+@dataclass(frozen=True)
+class MeaningReading:
+    reading: SenseReading
+    notes: tuple[Note, ...]
+
+
+def read_meaning(
+    snapshot: KnowledgeSnapshot,
+    period: PeriodReading,
+    today: date,
+    question: str,
+) -> MeaningReading:
+    spec = period.spec
+    spec, aged = age_reference(snapshot, spec, question, today)
+    spec = settle(snapshot, spec)
+    reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
+    return MeaningReading(reading, (*period.notes, *aged))
+
+
+@dataclass(frozen=True)
+class ValueReading:
+    spec: QuerySpec
+    notes: tuple[Note, ...]
+    correction: str | None = None
+
+
+def read_values(
+    spec: QuerySpec,
+    chosen: Sequence[str],
+    rows: RunSpec,
+    *,
+    values_read: bool,
+) -> ValueReading:
+    spec, picked_notes = chosen_values(spec, chosen)
+    several: list[tuple[str, list[str]]] = []
+    spec, fragment_notes = fragment_values(spec, rows, several if not values_read else None)
+    if several:
+        return ValueReading(spec, (), sent_back(several) or "")
+    return ValueReading(spec, (*picked_notes, *fragment_notes))
+
+
+@dataclass(frozen=True)
+class ScopeReading:
+    original: QuerySpec
+    spec: QuerySpec
+    notes: tuple[Note, ...] = ()
+    asking: Clarification | None = None
+
+
+def read_scope(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    rows: RunSpec,
+    service_notes: Sequence[Note],
+    on_spec: Callable[[QuerySpec], None],
+) -> ScopeReading:
+    original = spec
+    spec = with_default_filters(snapshot, spec, question)
+    on_spec(spec)
+    every: list[Note] = []
+    if picked(snapshot, spec) == "all":
+        every = picked_all_notes(snapshot, spec)
+        spec = every_reading(snapshot, spec, original, question)
+        on_spec(spec)
+    elif (
+        asking := scope_choice(
+            snapshot, spec, original, [question, person_words() or ""], rows, question
+        )
+    ) is not None:
+        return ScopeReading(original, spec, asking=asking)
+    notes = (
+        *service_notes,
+        *lifted_notes(snapshot, original, question),
+        *every,
+        *([] if every else uncovered_notes(snapshot, spec, question)),
+    )
+    return ScopeReading(original, spec, notes)
+
+
+def execute_query(
+    snapshot: KnowledgeSnapshot,
+    table: str,
+    sql: str,
+    checked_sql: str,
+    run_sql: Callable[..., QueryResult],
+) -> QueryResult:
+    from core.query.data_availability import ensure_sql_available
+    from core.query.row_policy import certified_sql
+
+    ensure_sql_available(snapshot, sql, snapshot.table(table).source_id)
+    checked = [checked_sql] if checked_sql else []
+    return run_sql(table, certified_sql(snapshot, sql, table), *checked)
+
+
+def own_rows(
+    rows: QueryResult,
+    transform: Callable[[list[list[Any]]], tuple[list[list[Any]], list[Note]]],
+    carried: int,
+) -> tuple[QueryResult, list[Note]]:
+    own, notes = transform(rows.rows)
+    typed = len(rows.types) - carried
+    return replace(rows, rows=own, types=rows.types[:typed] if typed > 0 else ()), notes
+
+
+@dataclass(frozen=True)
+class MatchedReading:
+    notes: tuple[Note, ...]
+    asking: Clarification | None = None
+    correction: str | None = None
+
+
+def read_matches(spec: QuerySpec, rows: RunSpec, *, values_read: bool) -> MatchedReading:
+    seen: list[tuple[str, list[str]]] = []
+    notes, asking = match_check(spec, rows, seen, ask=values_read)
+    correction = sent_back(seen) if asking is None and not values_read else None
+    return MatchedReading(tuple(notes), asking, correction if correction else None)

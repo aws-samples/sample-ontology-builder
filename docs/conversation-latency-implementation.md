@@ -33,12 +33,19 @@
 
 ## 실험 옵션
 
-`ExecutionPolicy`는 기준/캐시/흐름/결합 비교를 분리한다. `stable`은 카탈로그의
+현재 `ExecutionPolicy`는 캐시 구성과 TTL만 선택한다. 흐름의 기본 동작은 제품 계약으로
+고정했고 과거 비교용 `flow=False` 분기는 제거했다. `stable`은 카탈로그의
 최신 날짜·파티션 값을 뒤쪽 블록으로 옮긴다. 원래 값은 전부 전달하며 복원 동등성을
 검사한다. 1시간 TTL은 확인한 모델에만 적용할 수 있고, 긴 TTL보다 앞에 짧은 TTL이
 남지 않게 한다. 두 옵션 모두 기본값이 아니다.
 
-합성 모델 검사는 각 군을 다른 prefix로 분리하고, 첫 요청과 즉시 반복을 실제 usage로
+아래 A/B/C/D 표와 24회 결과는 당시 실험 기록이며 다시 쓰지 않았다. 현재 도구는
+`baseline`/`detail` 두 군만 비교하고, `--stable`이면 `baseline`/`stable`을 비교한다.
+첫 프롬프트만 캡처하는 이 도구의 합성 문항에서 과거 A/C와 B/D 요청은 각각 동일했다.
+따라서 이 도구를 위해 제품에 과거 흐름 분기를 유지할 필요가 없다. 과거 흐름 비교를
+재현하려면 해당 기준 커밋을 별도 프로세스로 실행한다.
+
+당시 합성 모델 검사는 각 군을 다른 prefix로 분리하고, 첫 요청과 즉시 반복을 실제 usage로
 구분했다. QuerySpec·Direct·SPARQL 각각 2회, 군별 6회다. C/D의 이 사례에는 범위
 선택이 없으므로 이 모델 실험에서 **흐름 개선의 속도 효과를 추론하지 않는다**.
 흐름은 별도의 상태 전이·범위·취소·재시도 반례로 검사한다.
@@ -71,12 +78,17 @@ TTL 검사는 각 정책에서 첫 요청·즉시 반복·310초 이상 사용�
 
 ## 재현
 
+현재 캐시 비교는 QuerySpec·Direct·SPARQL 각각 첫 호출과 즉시 반복으로 군별 6회,
+총 12회다. `--live`가 없는 dry run은 요청 지문과 예정 호출 수만 기록한다.
+실제 호출·usage·지연 표본은 없으며 p50/p95도 기록하지 않는다.
+TTL 도구는 같은 `detail` 체크포인트에서 TTL만 비교하며 실행하면 실모델을 호출한다.
+
 ```sh
 mise exec -- uv run python scripts/conversation_latency.py --out /tmp/conversation-dry.json
 mise exec -- uv run python scripts/conversation_latency.py --live \
-  --max-calls 24 --max-usd 5 --max-seconds 900 --out /tmp/conversation-live.json
+  --max-calls 12 --max-usd 5 --max-seconds 900 --out /tmp/conversation-live.json
 mise exec -- uv run python scripts/conversation_latency.py --stable --live \
-  --max-calls 24 --max-usd 2 --max-seconds 600 --out /tmp/conversation-stable.json
+  --max-calls 12 --max-usd 2 --max-seconds 600 --out /tmp/conversation-stable.json
 mise exec -- uv run python scripts/prompt_cache_ttl.py \
   --max-usd 1 --out /tmp/conversation-ttl.json
 ```

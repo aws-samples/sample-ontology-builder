@@ -590,6 +590,325 @@
    "trino": {
     "error": true
    }
+  },
+  {
+   "name": "decimal.avg.scale0.native",
+   "sql": "SELECT AVG(x) FROM (VALUES (CAST('0' AS decimal(5,0))), (CAST('1' AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "1"
+     ]
+    ],
+    "output_type": "decimal(5,0)"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.scale0.outer_double",
+   "sql": "SELECT CAST(AVG(x) AS DOUBLE) FROM (VALUES (CAST('0' AS decimal(5,0))), (CAST('1' AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "1.0"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.scale0.input_double",
+   "sql": "SELECT AVG(CAST(x AS DOUBLE)) FROM (VALUES (CAST('0' AS decimal(5,0))), (CAST('1' AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "0.5"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08"
+  },
+  {
+   "name": "decimal.avg.scale2.native",
+   "sql": "SELECT AVG(x) FROM (VALUES (CAST('0.00' AS decimal(5,2))), (CAST('0.01' AS decimal(5,2)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "0.01"
+     ]
+    ],
+    "output_type": "decimal(5,2)"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.scale2.outer_double",
+   "sql": "SELECT CAST(AVG(x) AS DOUBLE) FROM (VALUES (CAST('0.00' AS decimal(5,2))), (CAST('0.01' AS decimal(5,2)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "0.01"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.scale2.input_double",
+   "sql": "SELECT AVG(CAST(x AS DOUBLE)) FROM (VALUES (CAST('0.00' AS decimal(5,2))), (CAST('0.01' AS decimal(5,2)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "0.005"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08"
+  },
+  {
+   "name": "decimal.avg.negative.native",
+   "sql": "SELECT AVG(x) FROM (VALUES (CAST('-1' AS decimal(5,0))), (CAST('0' AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "-1"
+     ]
+    ],
+    "output_type": "decimal(5,0)"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.negative.outer_double",
+   "sql": "SELECT CAST(AVG(x) AS DOUBLE) FROM (VALUES (CAST('-1' AS decimal(5,0))), (CAST('0' AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "-1.0"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.negative.input_double",
+   "sql": "SELECT AVG(CAST(x AS DOUBLE)) FROM (VALUES (CAST('-1' AS decimal(5,0))), (CAST('0' AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "-0.5"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08"
+  },
+  {
+   "name": "decimal.avg.null.native",
+   "sql": "SELECT AVG(x) FROM (VALUES (CAST('0' AS decimal(5,0))), (CAST('1' AS decimal(5,0))), (CAST(NULL AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "1"
+     ]
+    ],
+    "output_type": "decimal(5,0)"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.null.outer_double",
+   "sql": "SELECT CAST(AVG(x) AS DOUBLE) FROM (VALUES (CAST('0' AS decimal(5,0))), (CAST('1' AS decimal(5,0))), (CAST(NULL AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "1.0"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.null.input_double",
+   "sql": "SELECT AVG(CAST(x AS DOUBLE)) FROM (VALUES (CAST('0' AS decimal(5,0))), (CAST('1' AS decimal(5,0))), (CAST(NULL AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "0.5"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08"
+  },
+  {
+   "name": "decimal.avg.all_null.native",
+   "sql": "SELECT AVG(x) FROM (VALUES (CAST(NULL AS decimal(5,2))), (CAST(NULL AS decimal(5,2)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ],
+    "output_type": "decimal(5,2)"
+   },
+   "recording": "decimal-average-2026-11-08"
+  },
+  {
+   "name": "decimal.avg.all_null.outer_double",
+   "sql": "SELECT CAST(AVG(x) AS DOUBLE) FROM (VALUES (CAST(NULL AS decimal(5,2))), (CAST(NULL AS decimal(5,2)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08"
+  },
+  {
+   "name": "decimal.avg.all_null.input_double",
+   "sql": "SELECT AVG(CAST(x AS DOUBLE)) FROM (VALUES (CAST(NULL AS decimal(5,2))), (CAST(NULL AS decimal(5,2)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08"
+  },
+  {
+   "name": "decimal.avg.cancellation.native",
+   "sql": "SELECT AVG(x) FROM (VALUES (CAST('10000000000000000000000000000000000001' AS decimal(38,0))), (CAST('-10000000000000000000000000000000000000' AS decimal(38,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "1"
+     ]
+    ],
+    "output_type": "decimal(38,0)"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.cancellation.outer_double",
+   "sql": "SELECT CAST(AVG(x) AS DOUBLE) FROM (VALUES (CAST('10000000000000000000000000000000000001' AS decimal(38,0))), (CAST('-10000000000000000000000000000000000000' AS decimal(38,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "1.0"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.cancellation.input_double",
+   "sql": "SELECT AVG(CAST(x AS DOUBLE)) FROM (VALUES (CAST('10000000000000000000000000000000000001' AS decimal(38,0))), (CAST('-10000000000000000000000000000000000000' AS decimal(38,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "0.0"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08"
+  },
+  {
+   "name": "decimal.avg.thirds.native",
+   "sql": "SELECT AVG(x) FROM (VALUES (CAST('1' AS decimal(5,0))), (CAST('0' AS decimal(5,0))), (CAST('0' AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "0"
+     ]
+    ],
+    "output_type": "decimal(5,0)"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.thirds.outer_double",
+   "sql": "SELECT CAST(AVG(x) AS DOUBLE) FROM (VALUES (CAST('1' AS decimal(5,0))), (CAST('0' AS decimal(5,0))), (CAST('0' AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "0.0"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08",
+   "not_reached": "The plan compiler converts DECIMAL input to DOUBLE before AVG, including conditional, HAVING and moving averages; test_plan_decimal_average.py guards these paths."
+  },
+  {
+   "name": "decimal.avg.thirds.input_double",
+   "sql": "SELECT AVG(CAST(x AS DOUBLE)) FROM (VALUES (CAST('1' AS decimal(5,0))), (CAST('0' AS decimal(5,0))), (CAST('0' AS decimal(5,0)))) AS t(x)",
+   "trino": {
+    "rows": [
+     [
+      "0.3333333333333333"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "decimal-average-2026-11-08"
+  }
+ ],
+ "additional_recordings": [
+  {
+   "id": "decimal-average-2026-11-08",
+   "recorded_at_utc": "2026-11-08T14:30:05.877653+00:00",
+   "engine": "Athena engine version 3",
+   "query_executions": 1,
+   "data_scanned_bytes": 0,
+   "literal_values_only": true,
+   "sql_sha256": "2dfd61fb437a6e3874d4a4170a880687382984af0b012c6be5ed5d97a3ead746",
+   "probes": [
+    "decimal.avg.scale0.native",
+    "decimal.avg.scale0.outer_double",
+    "decimal.avg.scale0.input_double",
+    "decimal.avg.scale2.native",
+    "decimal.avg.scale2.outer_double",
+    "decimal.avg.scale2.input_double",
+    "decimal.avg.negative.native",
+    "decimal.avg.negative.outer_double",
+    "decimal.avg.negative.input_double",
+    "decimal.avg.null.native",
+    "decimal.avg.null.outer_double",
+    "decimal.avg.null.input_double",
+    "decimal.avg.all_null.native",
+    "decimal.avg.all_null.outer_double",
+    "decimal.avg.all_null.input_double",
+    "decimal.avg.cancellation.native",
+    "decimal.avg.cancellation.outer_double",
+    "decimal.avg.cancellation.input_double",
+    "decimal.avg.thirds.native",
+    "decimal.avg.thirds.outer_double",
+    "decimal.avg.thirds.input_double"
+   ]
   }
  ]
 }

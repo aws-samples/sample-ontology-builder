@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 from application.documents.document_store import save_analysis, save_segment
 from application.projects.access import Role
+from application.projects.document_access import ACCESS_EPOCH, CHANGE_PREFIX, PREFIX
 from core.documents.model import ClassProposal, Document, DocumentAnalysis, Evidence, Segment
 from core.query.firewall import DataScope
 
@@ -143,6 +144,43 @@ def test_pinned_source_content_is_stable_but_deletion_and_grant_revocation_apply
         ]
         == {}
     )
+
+
+def test_failed_document_access_requests_keep_their_status_and_leave_no_audit(app, client, as_user):
+    project = client.post("/projects", json={"name": "Access"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    app.state.projects.add_member(project, "reader", Role.VIEWER)
+    seed(app, project)
+    url = f"/projects/{project}/knowledge/project-graph/document-access"
+    body = {
+        "target_kind": "document",
+        "target_id": "guide",
+        "readers": ["reader"],
+        "reason": "Approved",
+    }
+    records = app.state.expansion_records
+    for actor, request, status in [
+        ("outsider", body, 404),
+        ("reader", body, 403),
+        ("alice", {**body, "readers": ["outsider"]}, 422),
+        ("alice", {**body, "target_id": "absent"}, 404),
+        ("alice", {**body, "target_kind": "collection", "target_id": "absent"}, 404),
+    ]:
+        response = client.put(url, json=request, headers=as_user(actor))
+        assert response.status_code == status, response.text
+        assert records.page(project, CHANGE_PREFIX)[0] == []
+        assert records.get(project, ACCESS_EPOCH) is None
+        assert records.get(project, PREFIX + "document:guide") is None
+
+    client.put(url, json=body, headers=as_user("alice")).raise_for_status()
+    before = records.page(project, "")[0]
+    for revision in (None, 2):
+        response = client.put(
+            url, json={**body, "readers": [], "revision": revision}, headers=as_user("alice")
+        )
+        assert response.status_code == 409, response.text
+        assert records.page(project, "")[0] == before
 
 
 def test_applied_mapping_reuses_unchanged_meaning_but_not_a_changed_definition(
