@@ -195,14 +195,12 @@ def run_to_public(values):
 def test_scaling_only_adds_public_roles_through_the_complete_path(monkeypatch, values, expected):
     # The pinned old contract for this synthetic shape was unsupported. Its SQL
     # builder, runner, persistence and public read still run normally here.
+    def prior_projection(sparql, head, snapshot, *, time_axis):
+        assert time_axis is None  # A scalar aggregate does not request a time window.
+        return ProjectionAnalysis(status="unsupported", unsupported_reason="computed_projection")
+
     with monkeypatch.context() as prior:
-        prior.setattr(
-            paths,
-            "analyze_projection",
-            lambda *_: ProjectionAnalysis(
-                status="unsupported", unsupported_reason="computed_projection"
-            ),
-        )
+        prior.setattr(paths, "analyze_projection", prior_projection)
         before, before_sql, before_requests = run_to_public(values)
     after, after_sql, after_requests = run_to_public(values)
     old, new = before["answer"], after["answer"]

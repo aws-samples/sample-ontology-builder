@@ -2,6 +2,8 @@ import type ko from '../ko/server';
 
 /** Fixed messages emitted by the service; keys preserve existing stored errors. */
 export default {
+  '조회 결과의 순서를 확인하지 못해 답을 확정하지 못했습니다.':
+    '結果の順序を確認できなかったため、回答を確定できませんでした。',
   '권한 범위가 변경되었습니다. 다시 시도해 주세요.':
     'アクセス範囲が変更されました。もう一度お試しください。',
   '이 답이 읽은 데이터를 지금 권한으로는 볼 수 없습니다.':

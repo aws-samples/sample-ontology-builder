@@ -528,6 +528,7 @@ COMPUTED_NOTES = frozenset(
         "answer.catalog_trimmed",
         "answer.truncated",
         "answer.truncated_newest",
+        "answer.selection_uncounted",
         "answer.rows_counted",
         "answer.rows_uncounted",
         "documents.evidence_partial",

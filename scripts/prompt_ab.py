@@ -18,12 +18,14 @@ counted per answer:
 - intent: invalid, refused, asked back, split in parts (on single questions a false
   split), specs the plan compiler refuses; which measures it chose (a published metric, a
   raw aggregate, a derived figure);
+- direct/sparql: an explicit time_axis the production structural validator rejects;
 - sparql: invalid, refused, SPARQL that does not parse;
 - review: a right answer doubted, a wrong one passed;
 - interpret: invalid, a name left empty or its description again; role changes.
 
-WORSE when a bad count rises by more than max(1, 10% of a path's runs); the exit is then
-1. A JSON report goes to <git common dir>/knoria/prompt-ab/<UTC>-<HEAD>.json (shared by every
+WORSE when a bad count rises by more than max(1, 10% of a path's runs), or any candidate
+time_axis violates the production contract; the exit is then 1. A JSON report goes to
+<git common dir>/knoria/prompt-ab/<UTC>-<HEAD>.json (shared by every
 worktree, never in git), with a digest of each path's requests on the fixture: the commit
 hook runs the same comparison with no model call (HEAD against the staged tree) and is
 silent on a request a report measured, whichever commit or worktree it was run on.
@@ -170,6 +172,7 @@ BAD = {
         "newest_only",
         "cumulative_dropped",
         "stated_missed",
+        "axis_invalid",
     ),
     # empty: said answerable with no SPARQL; mismatched: values not written as their
     # columns hold them (or a class written as a property), each sent back for repair.
@@ -183,6 +186,7 @@ BAD = {
         "contradictory",
         "cumulative_dropped",
         "stated_missed",
+        "axis_invalid",
     ),
     # false_refusal: a right answer doubted of a kind the answer path refuses on
     # (REFUSED_KINDS): what that gate would wrongly turn away.
@@ -208,7 +212,7 @@ INFO = {
     "interpret": ("role_changes", "issues"),
 }
 SHARE = 0.1
-_SPARQL_PARSE = threading.Lock()
+_SPARQL_PARSE = threading.RLock()
 
 
 # What the SQL an answer wrote does, read structurally.
@@ -705,7 +709,9 @@ def verdict(measured: dict[str, dict[str, Any]], share: float = SHARE) -> tuple[
         for metric in BAD[path]:
             before = found["base"].get(metric, 0)
             after = found["candidate"].get(metric, 0)
-            if worse(before, after, runs, share):
+            if metric == "axis_invalid" and after:
+                reasons.append(f"{path} axis_invalid {after} (required 0)")
+            elif worse(before, after, runs, share):
                 reasons.append(
                     f"{path} {metric} {before} -> {after} (limit {limit(runs, share):g})"
                 )
@@ -1175,6 +1181,55 @@ def days_unstated(question: str, spec: QuerySpec) -> bool:
     return not quote or "".join(quote.split()) not in unspaced or not states_year(quote)
 
 
+def axis_failure(path: str, written: Any, snapshot: Any) -> str:
+    """Validate an explicit host-window claim with this side's production code.
+
+    A base release without this field needs neither the new module nor its imports.
+    SPARQL is checked before translation here; actual head/native validation belongs
+    to the separate translator/warehouse gate.
+    """
+    axis = getattr(written, "time_axis", None)
+    if axis is None:
+        return ""
+    try:
+        if path == "direct":
+            from core.query.direct_order import UnprovedOrder, prove_order
+
+            try:
+                prove_order(written.sql, snapshot, time_axis=axis)
+            except UnprovedOrder as error:
+                # A valid axis with its own unordered slice is the separate cap
+                # guard's concern. It is not an invalid axis declaration.
+                if str(error) != "authored_slice_without_order":
+                    raise
+        elif path == "sparql":
+            from core.query.ontop_order import _keys
+
+            analysis = _keys(written.sparql, snapshot, axis)
+            if analysis.status != "supported":
+                return analysis.invalid_reason or analysis.unsupported_reason or analysis.status
+        else:
+            raise ValueError("unknown_axis_path")
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"[:200]
+    return ""
+
+
+def invalid_axis_type(schema: Any, value: Any, *, decode: bool = False) -> bool:
+    """A malformed new field must not escape the axis contract via schema failure."""
+    if "time_axis" not in getattr(schema, "model_fields", {}):
+        return False
+    if decode:
+        from core.query.tooluse import decoded
+
+        value = decoded(value)
+    return (
+        isinstance(value, dict)
+        and value.get("time_axis") is not None
+        and not isinstance(value["time_axis"], str)
+    )
+
+
 def _read_direct(
     case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
 ) -> None:
@@ -1191,6 +1246,9 @@ def _read_direct(
     except direct.DirectError as error:
         out["invalid"] = 1
         out["detail"]["error"] = str(error)[:400]
+        if invalid_axis_type(direct.WrittenSql, _tool_input(response), decode=True):
+            out["axis_invalid"] = 1
+            out["detail"]["axis_failure"] = "invalid_time_axis_type"
         return
     out["detail"]["reason"] = written.reason
     if not written.answerable:
@@ -1211,9 +1269,26 @@ def _read_direct(
     out["newest_only"] = int(bool(pinned))
     out["firewall_refused"] = out["firewall_refused_final"] = int(bool(refusal))
     out["detail"] |= {"newest_only": pinned, "firewall_refusal": refusal}
+    axis = getattr(written, "time_axis", None)
+    if axis is not None:
+        problem = axis_failure("direct", written, inputs.snapshot)
+        out["axis_invalid"] = int(bool(problem))
+        out["detail"] |= {"time_axis": axis, "axis_failure": problem}
+        if problem:
+            out["answered"] = 0
 
 
 def _read_sparql(
+    case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
+) -> None:
+    # All parser-based checks of this response share one reentrant outer lock.
+    # Production validators use their own parser lock; their calls must not race
+    # the legacy expanding_sparql parser in another worker.
+    with _SPARQL_PARSE:
+        _read_sparql_locked(case, response, inputs, model, out)
+
+
+def _read_sparql_locked(
     case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
 ) -> None:
     from rdflib.plugins.sparql import prepareQuery
@@ -1226,6 +1301,9 @@ def _read_sparql(
     except Exception as error:
         out["invalid"] = 1
         out["detail"]["error"] = str(error)[:400]
+        if invalid_axis_type(sparql.SparqlAnswer, found):
+            out["axis_invalid"] = 1
+            out["detail"]["axis_failure"] = "invalid_time_axis_type"
         return
     out["detail"] |= {"reason": answer.reason, "sparql": answer.sparql}
     if not answer.answerable:
@@ -1240,8 +1318,11 @@ def _read_sparql(
     try:
         # rdflib's SPARQL parser is not thread-safe: parsed from several workers at once,
         # every query fails ("postParse2() missing … tokenList").
-        with _SPARQL_PARSE:
-            prepareQuery(answer.sparql)
+        if parser := getattr(sparql, "parse", None):
+            parser(answer.sparql)
+        else:
+            with _SPARQL_PARSE:
+                prepareQuery(answer.sparql)
     except Exception as error:  # the parser raises several kinds
         out["unparsed"] = 1
         out["detail"]["error"] = str(error)[:400]
@@ -1257,6 +1338,17 @@ def _read_sparql(
     if wrong:
         out["mismatched"] = 1
         out["detail"]["mismatched"] = wrong[:3]
+    axis = getattr(answer, "time_axis", None)
+    if axis is not None:
+        problem = axis_failure("sparql", answer, inputs.snapshot)
+        out["axis_invalid"] = int(bool(problem))
+        out["detail"] |= {
+            "time_axis": axis,
+            "axis_failure": problem,
+            "axis_validation_scope": "SPARQL structure before Ontop head/native translation",
+        }
+        if problem:
+            out["answered"] = 0
 
 
 def _read_review(
@@ -1344,6 +1436,24 @@ def read_answer(
     return out
 
 
+def captured_response(response: dict[str, Any]) -> dict[str, Any]:
+    """The response body needed to reproduce grading, including a rewrite's fields."""
+    return {
+        "output": {
+            "message": {
+                "role": "assistant",
+                "content": [
+                    copy.deepcopy(block)
+                    for block in response.get("output", {}).get("message", {}).get("content", [])
+                    if "toolUse" in block or "text" in block
+                ],
+            }
+        },
+        "usage": response.get("usage"),
+        "stopReason": response.get("stopReason"),
+    }
+
+
 def _client(workers: int) -> Any:
     from botocore.config import Config
     from model_account import as_profile
@@ -1404,22 +1514,7 @@ def measure(
             out = dict.fromkeys(BAD[path] + INFO[path], 0) | {"invalid": 1}
             return head | out | {"detail": {"error": str(error)[:400]}}
         read = read_answer(path, case, response, inputs, model)
-        read["model_response"] = {
-            "output": {
-                "message": {
-                    "role": "assistant",
-                    "content": [
-                        block
-                        for block in response.get("output", {})
-                        .get("message", {})
-                        .get("content", [])
-                        if "toolUse" in block or "text" in block
-                    ],
-                }
-            },
-            "usage": response.get("usage"),
-            "stopReason": response.get("stopReason"),
-        }
+        read["model_response"] = captured_response(response)
         if path == "direct" and read["firewall_refused"]:
             read = rewritten(case, read, client, model, inputs)
         return head | read
@@ -1456,10 +1551,27 @@ def rewritten(
         return first | {"detail": detail | {"rewrite": f"failed: {str(error)[:200]}"}}
     again = read_answer("direct", case, response, inputs, model)
     final = int(not again["answered"] or bool(again["firewall_refused"]))
-    said = again["detail"].get("firewall_refusal") or again["detail"].get("reason", "")
+    axis_bad = max(first.get("axis_invalid", 0), again.get("axis_invalid", 0))
+    said = (
+        again["detail"].get("axis_failure")
+        or again["detail"].get("firewall_refusal")
+        or again["detail"].get("reason", "")
+    )
+    saved = captured_response(response)
     return first | {
         "firewall_refused_final": final,
-        "detail": detail | {"rewrite_sql": again["detail"].get("sql", ""), "rewrite": said},
+        "axis_invalid": axis_bad,
+        "answered": 0 if axis_bad else first["answered"],
+        "rewrite_model_response": saved,
+        "rewrite_model_response_sha256": hashlib.sha256(
+            json.dumps(saved, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest(),
+        "detail": detail
+        | {
+            "rewrite_sql": again["detail"].get("sql", ""),
+            "rewrite": said,
+            "rewrite_axis_invalid": again.get("axis_invalid", 0),
+        },
     }
 
 
@@ -1640,7 +1752,12 @@ def show(measured: dict[str, dict[str, Any]], share: float) -> None:
         for metric in BAD[path] + INFO[path]:
             before, after = found["base"].get(metric, 0), found["candidate"].get(metric, 0)
             bad = metric in BAD[path]
-            mark = "  WORSE" if bad and worse(before, after, runs, share) else ""
+            violated = after > 0 if metric == "axis_invalid" else worse(before, after, runs, share)
+            mark = (
+                ("  WORSE (required 0)" if metric == "axis_invalid" else "  WORSE")
+                if bad and violated
+                else ""
+            )
             print(f"  {metric + ('' if bad else ' (info)'):24} {before:>5} {after:>5}{mark}")
             if mark:
                 for case, counts in found["by_case"].items():
