@@ -147,6 +147,7 @@ owner가 멤버의 스코프(테이블, 컬럼)를 정한다. 두 벽이 지킨�
   - lockfile의 integrity 해시는 이름으로 읽지 않는다.
   - 이름은 이력에는 아직 남아 있다. 이력을 다시 쓸지는 push할 때 사용자가 정한다.
 - **AWS 프로필:** 프로필 이름은 저장소에 없다(`~/.config/knoria/aws.env`).
+- **로컬 출력 마스킹:** `local.env`의 값은 mise 작업 출력에서 가린다. 비밀이 아닌 `KNORIA_ANSWER_STREAM`·`KNORIA_STOP_QUESTIONS`는 `mise.local.toml`에 둔다(`mise.local.toml.example`). 기존 값을 옮길 때는 `local.env`의 해당 줄도 지운다. 중복해서 덮어쓰기만 하면 이전 값의 마스킹이 남는다. 중첩된 worktree는 상위 mise 설정도 읽으므로 상위 `local.env`에 같은 플래그가 있는지도 확인한다.
 - **공급망:** 빌드는 검토된 것만 받는다. 이미지는 digest로, 내려받는 파일은 SHA-256으로, Python 패키지는 해시로(`--require-hashes`) 고정한다(`test_supply_chain.py`, 갱신 절차는 RUNBOOK).
 - **테스트:**
   - 테스트는 네트워크에 닿지 못한다. 가짜 AWS 자격 증명을 쓰고, 이 머신 밖으로의 연결은 막힌다(루트 `conftest.py`).

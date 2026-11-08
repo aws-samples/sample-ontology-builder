@@ -645,11 +645,8 @@ def answer_directly(
                 scanned_bytes=scanned_bytes,
             )
         sql = written.sql.strip().rstrip(";")
-        from core.query.execution_policy import policy
-
         if (
-            policy().flow
-            and failed is not None
+            failed is not None
             and sql == failed[0]
             and written.time_axis == failed_axis
             and semantic

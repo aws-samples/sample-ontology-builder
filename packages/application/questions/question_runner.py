@@ -83,7 +83,6 @@ from core.query.asker import asked_as_person
 from core.query.choices import decision_key
 from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, ReplayEngine, SpecEngine, spec_engine
-from core.query.execution_policy import policy
 from core.query.execution_trace import Trace, fingerprint, span, tracing
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.notes import Note
@@ -819,7 +818,7 @@ class QuestionRunner(TermLearning, NewestData):
                     )
                 ),
             )
-            if policy().flow and isinstance(snapshot, KnowledgeSnapshot)
+            if isinstance(snapshot, KnowledgeSnapshot)
             else None
         )
         # The documents' evidence is for an answer read on the whole knowledge: begun as
@@ -863,7 +862,7 @@ class QuestionRunner(TermLearning, NewestData):
                 engine=ReplayEngine(selected_relationship) if selected_relationship else None,
                 relationship_replay=selected_relationship is not None,
             )
-        if policy().flow and question.term_answer and result.clarification is not None:
+        if question.term_answer and result.clarification is not None:
             repeated = decision_key(result.clarification)
             for _reply, original in self._replies(question):
                 previous = original.answer.clarification if original.answer else None
@@ -1223,7 +1222,7 @@ class QuestionRunner(TermLearning, NewestData):
         # What the question cost is every call it made: the tables picked, each answer.
         spent = [tables.tokens, found.tokens]
         # A new authoring episode would forget this relationship, even if the first
-        # episode refused its repair. Keep that boundary with flow experiments off too.
+        # episode refused its repair. Keep that relationship boundary across retries.
         relationship_failed = found.spec is not None and selected_join_paths(found.spec)
         choice_failure = (
             found.status == "needs_clarification"
@@ -1233,8 +1232,7 @@ class QuestionRunner(TermLearning, NewestData):
         from core.query.replanning import repair_for, within_budget
 
         repair = repair_for(snapshot, found)
-        flow = policy().flow
-        if found.status in _LINKING_MISSES and flow and repair.kept and not choice_failure:
+        if found.status in _LINKING_MISSES and repair.kept and not choice_failure:
             # Not a gap in the knowledge (replanning.py): its SQL ran and was doubted or
             # came back empty, or no path said anything of the tables. Wider tables would
             # only make the prompt larger; the first answer stands with its reasons.
@@ -1242,7 +1240,7 @@ class QuestionRunner(TermLearning, NewestData):
         elif (
             found.status in _LINKING_MISSES
             and not relationship_failed
-            and not (flow and (choice_failure or repair.terminal))
+            and not (choice_failure or repair.terminal)
         ):
             check_stopped(stopped)
             if on_step is not None:
@@ -1250,7 +1248,7 @@ class QuestionRunner(TermLearning, NewestData):
             with span("search.tables", attempt=2, reason="catalog_miss"):
                 from core.query.prompt_knowledge import needed_tables
 
-                if flow and repair.codes and not repair.missing:
+                if repair.codes and not repair.missing:
                     wider = replace(
                         tables,
                         tables=frozenset(
@@ -1270,7 +1268,7 @@ class QuestionRunner(TermLearning, NewestData):
                         cache=self.table_pick_cache,
                         scope_key=link_scope,
                     )
-                    if flow and (repair.codes or repair.tables):
+                    if repair.codes or repair.tables:
                         # A name the tables shown lack (MISSING) lives on a table not
                         # linked: linked wider, with the tables the repair names first.
                         named = sorted(repair.tables - tables.tables)
@@ -1285,9 +1283,7 @@ class QuestionRunner(TermLearning, NewestData):
             spent.append(wider.tokens)
             first, picked = found, len(wider.tables)
             budget = _retry_budget()
-            bounded = (
-                within_budget(snapshot, tables, wider, self._fits(), budget) if flow else (wider, 0)
-            )
+            bounded = within_budget(snapshot, tables, wider, self._fits(), budget)
             if bounded is None:
                 # Not even the tables asked before fit with room to spare: asked again,
                 # the prompt would be refused before the model, so it is not asked.
@@ -1305,7 +1301,7 @@ class QuestionRunner(TermLearning, NewestData):
                 wider, left_out = bounded
                 # A repeated selection gives the same model the same input and no new
                 # evidence. Keep the first result and all its timings instead.
-                if not flow or wider.tables != tables.tables or wider.repair:
+                if wider.tables != tables.tables or wider.repair:
                     found = asked(linking.linked(snapshot, wider))
                     spent.append(found.tokens)
                 if found.status in _LINKING_MISSES:

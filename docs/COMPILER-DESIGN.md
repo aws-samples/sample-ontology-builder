@@ -545,6 +545,33 @@ check가 하는 것(노드를 가로지른다):
   이 코드를 바꿔야 한다.
 - 계획 해석기는 만들지 않는다. lower 디버깅이 필요해지면 그때 추가한다.
 
+수치 비교에서 정수와 Decimal은 정확히 비교하고, 실제 float 결과에만 허용 오차를 둔다.
+합성 행은 선언된 DOUBLE의 binary64, REAL/FLOAT의 binary32 저장 정밀도로 먼저 읽는다.
+정수와 Decimal의 합계·비교는 그 정밀도를 유지한다. 정수 AVG의 기존 로컬 계산은 정확한 합·나눗셈
+후 float 변환이며, 아래 DECIMAL 캡처가 다른 숫자형의 native 검증까지 넓힌 것은 아니다.
+
+DECIMAL AVG는 입력을 각각 DOUBLE로 변환한 뒤 평균을 낸다. 컴파일러는
+`avg(CAST(x AS DOUBLE))`를 쓰고 오라클도 같은 입력 변환 순서를 따른다. 일반·그룹·조건부 평균,
+`rows_in.having`, 이동평균, 내부 집계 위의 평균에 같은 규칙을 적용한다. 내부 집계는 일반화된
+바깥 BoundColumn 타입 대신 내부 Project가 선언한 실제 출력 타입을 읽는다.
+
+2026-11-08 Athena engine version 3의 한 VALUES 질의(스캔0바이트)로 21개 조합을 확인했다.
+`decimal(5,0)`의 `[0,1]`은 기존 `CAST(avg(x) AS DOUBLE)`이 1.0, 입력을 먼저 변환하면 0.5다.
+`decimal(5,2)`의 `[0.00,0.01]`은 0.01에서 0.005로 바뀐다. NULL·음수·3분의1과 타입도
+`tests/conformance/trino.json`의 개별 원본 응답으로 고정한다. 원래 probe 기대값은 바꾸지 않았다.
+
+이는 임의 정밀도 평균이 아니다. 개별 값을 binary64로 읽으므로 큰 값의 하위 자릿수가 사라질 수
+있다. DECIMAL `[10^37+1,-10^37]`의 수학적 평균은 0.5지만 DOUBLE 입력 평균은 0.0이며 실제
+Athena에서도 확인됐다. 이 경계를 테스트에서 0.5로 숨기지 않는다. SUM을 DOUBLE로 바꾸지는
+않는다. 상세 범위와 기록은 [DECIMAL 평균 후속 보완](decimal-average-followup.md)을 본다.
+
+REAL/FLOAT 조건값을 비교할 때에는 유한한 binary64 값이 binary32 왕복 뒤에도 정확히 같은
+부분집합(`0.5`, `5e-1`, `-5E-1` 등)을 지원한다. `0.1`, `1e-1`처럼 SQL literal의 타입 승격에
+따라 비교 결과가 달라질 수 있는 값은 `uncovered("filter.real_literal_coercion")`로 기록하며
+정답 일치나 거절 일치 건수에 넣지 않는다. 이 검증 한계를 `known.py` 예외로 통과시키지 않는다.
+부호·일반 소수·지수 표기에 따른 현행 SQL 결과는 `test_plan_float_literals.py`에서 손계산 값과
+기존 DuckDB 실행 하네스로 별도 검사한다. 이 회귀는 Athena 실측 기록을 대신하지 않는다.
+
 ### 5.2 검증 층
 
 1. **엔진 실행**: 모든 의미 테스트는 SQL을 DuckDB에서 실행해 값을 본다(지금과 같다).

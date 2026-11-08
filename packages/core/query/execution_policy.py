@@ -1,4 +1,4 @@
-"""Independent experiment switches; no global result cache or permission bypass."""
+"""Prompt cache experiments; no global result cache or permission bypass."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -9,7 +9,6 @@ from typing import Literal
 
 @dataclass(frozen=True)
 class ExecutionPolicy:
-    flow: bool = True
     cache: Literal["baseline", "detail", "stable"] = "detail"
     ttl: Literal["5m", "1h"] = "5m"
 

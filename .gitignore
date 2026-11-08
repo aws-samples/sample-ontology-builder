@@ -12,6 +12,7 @@ cdk.out/
 cdk-outputs*.json
 # Never uploaded: local credentials and customer-specific notes (e.g. docs/local/CUSTOMER.md).
 local.env
+mise.local.toml
 docs/local/
 # Working files kept beside the code, never uploaded (analysis artifacts copied from S3).
 docs/working-doc/

@@ -11,12 +11,15 @@ from sqlglot import exp
 
 from core.knowledge.row_identity import is_text, marker_literal, row_identity_of
 from core.query.plan.bound import BoundColumn
+from core.query.plan.errors import PlanBug
 from core.query.plan.lower_relations import _named, covered_name
 from core.query.plan.lower_rows import _Query
 from core.query.plan.nodes import (
     AggMeasure,
+    Combine,
     Compared,
     DerivedFigure,
+    Meet,
     Ratio,
     TimeSpine,
     WindowFigure,
@@ -77,7 +80,13 @@ def _bins(ref: exp.Expr, edges: tuple[float, ...]) -> exp.Expr:
 _PERCENTILES = {"median": 0.5, "p90": 0.9, "p95": 0.95, "p99": 0.99}
 
 
-def _aggregate(kind: str, target: exp.Expr | None, by: exp.Expr | None = None) -> exp.Expr:
+def _aggregate(
+    kind: str,
+    target: exp.Expr | None,
+    by: exp.Expr | None = None,
+    *,
+    input_type: str = "",
+) -> exp.Expr:
     if kind in ("first", "last"):
         # The value on the row of the smallest (largest) `by` (정의 표 agg.first_last).
         # Wrapped in an array so that a NULL value on that row is the answer rather
@@ -94,6 +103,10 @@ def _aggregate(kind: str, target: exp.Expr | None, by: exp.Expr | None = None) -
         return fragment(
             "approx_percentile(:x, 1, :p, 0.0001)", x=target, p=number(_PERCENTILES[kind])
         )
+    if kind == "avg" and input_type.lower().split("(")[0].strip() == "decimal":
+        # Native decimal AVG rounds at its input scale. Conversion must happen
+        # before averaging; casting its rounded result cannot recover the fraction.
+        return fragment("avg(CAST(:x AS DOUBLE))", x=target)
     return fragment(f"{kind}(:x)", x=target)
 
 
@@ -159,6 +172,26 @@ def _rows_up_to(start: exp.Expr | str) -> exp.WindowSpec:
     return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")
 
 
+def _spine_type(spine: TimeSpine, name: str) -> str:
+    """A window reads a base figure's declared output, including a met ratio."""
+    source = spine.input
+    if isinstance(source, Meet):
+        if any(r.name == name for r in source.ratios):
+            return "DOUBLE"
+        parts = source.parts
+    else:
+        parts = (source,)
+    types = {
+        output.sql_type
+        for part in parts
+        for output in (part.question if isinstance(part, Combine) else part).outputs
+        if output.name == name
+    }
+    if len(types) != 1:
+        raise PlanBug("bug.node", node="Window", detail="window input has no single declared type")
+    return next(iter(types))
+
+
 def _along(f: WindowFigure, spine: TimeSpine) -> exp.Expr:
     """The figure within each group of the calendar, in time order."""
 
@@ -185,7 +218,10 @@ def _along(f: WindowFigure, spine: TimeSpine) -> exp.Expr:
         fragment("sum(:a)", a=col(None, covered_name(f.of))), _rows_up_to(number(f.periods - 1))
     )
     valued = over(fragment("count(:a)", a=of.copy()), _rows_up_to(number(f.periods - 1)))
-    average = over(fragment("avg(:a)", a=of), _rows_up_to(number(f.periods - 1)))
+    average = over(
+        _aggregate("avg", of, input_type=_spine_type(spine, f.of)),
+        _rows_up_to(number(f.periods - 1)),
+    )
     whole = exp.and_(
         exp.EQ(this=held, expression=number(f.periods)),
         exp.EQ(this=valued, expression=number(f.periods)),
