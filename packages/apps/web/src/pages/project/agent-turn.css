@@ -188,6 +188,13 @@
   margin-top: 6px;
 }
 
+.agent-update-history {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-xs);
+}
+
 .agent-connection {
   display: flex;
   align-items: center;

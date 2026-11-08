@@ -545,8 +545,21 @@ test('a visible result keeps earlier narration above and new narration and prose
     const prose = await screen.findByText(paragraph(words));
     expect(prose.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   }
+  const completed = { ...later, status: 'completed' as const, draft: '' };
+  rerender(view(parent, completed, [event.question], ready(event)));
+  await waitFor(() =>
+    expect(container.querySelector('.agent-update-history')).toHaveTextContent(next.text),
+  );
+  expect(container.querySelector('.agent-answer-tail')).not.toHaveTextContent(next.text);
+  expect(container.querySelector('.agent-turn-history')).not.toHaveAttribute('open');
+  expect(container.querySelector('[data-result-id="east"]')).toBe(card);
+  expect(completed.narration).toEqual([first, next]);
+  await flush(() => i18n.changeLanguage('ja'));
+  expect(container.querySelector('.agent-update-history')).toBeNull();
+  await flush(() => i18n.changeLanguage('en'));
   rerender(view(running, { ...later, withheld: 'access.narrowed' }, [], ready(event)));
   expect(container.querySelector('.agent-prose')).toBeNull();
+  expect(container.querySelector('.agent-update-history')).toBeNull();
   expect(container.querySelector('[data-result-id]')).toBeNull();
 });
 
@@ -594,6 +607,49 @@ test('a reply after consolidated cards is cleared from its host when access narr
     host.remove();
   }
 });
+
+test.each([false, true])(
+  'a restored completed data reply archives its prefaces after the request barrier (%s)',
+  async (initiallyHeld) => {
+    await i18n.changeLanguage('en');
+    const first = {
+      sequence: 1,
+      source: 'agent' as const,
+      kind: 'preface',
+      text: 'I will count the demo shops.',
+    };
+    const later = { ...first, sequence: 2, text: 'I am checking the result.' };
+    const restored = { ...turn, narration: [first, later] };
+    const draw = (holdResults: boolean) => (
+      <AgentExchange
+        exchange={{ question: parent, turn: restored, results: [result] }}
+        holdResults={holdResults}
+        replying={false}
+        canEdit={false}
+        suggestions={[]}
+        snapshot={undefined}
+        act={actions}
+      />
+    );
+    const { container, rerender } = render(draw(initiallyHeld));
+    if (initiallyHeld) {
+      await waitFor(() =>
+        expect(container.querySelector('.agent-prose')).toHaveTextContent(later.text),
+      );
+      expect(container.querySelector('.agent-update-history')).toBeNull();
+      rerender(draw(false));
+    }
+    await waitFor(() =>
+      expect(container.querySelector('.agent-update-history')).toHaveTextContent(later.text),
+    );
+    for (const node of container.querySelectorAll('.agent-prose')) {
+      expect(node).not.toHaveTextContent(first.text);
+      expect(node).not.toHaveTextContent(later.text);
+    }
+    expect(container.querySelector('.agent-answer-tail')).toHaveTextContent(parent.answer!.message);
+    expect(container.querySelector('.agent-turn-history')).not.toHaveAttribute('open');
+  },
+);
 
 test('completion keeps the current public draft below results until the final question arrives', async () => {
   await i18n.changeLanguage('en');

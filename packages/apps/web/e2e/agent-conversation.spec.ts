@@ -877,6 +877,9 @@ for (const width of [1440, 390]) {
       };
       await c.progress({ narration: [introduction] });
       await expect(page.locator('.agent-prose')).toHaveText(introduction.text);
+      // Synthetic display metadata, not a reconstruction of the reported 714-value answer.
+      const requestedPeriod = '2026-10-01~2026-10-31';
+      const recordedPeriod = '2023-06-01~2023-06-30';
       const result = {
         ...c.child,
         question: c.root.question,
@@ -884,6 +887,26 @@ for (const width of [1440, 390]) {
           ...c.child.answer,
           question: c.root.question,
           columns: ['결제 건수'],
+          rows: [['12']],
+          sql: 'SELECT COUNT(*) AS payments FROM fixture',
+          notes: [
+            {
+              code: 'period.no_data',
+              params: { start: '2026-10-01', end: '2026-10-31', newest: '2023-06-30' },
+              text: '요청 기간에는 데이터가 없습니다.',
+            },
+            {
+              code: 'period.counted_to_data',
+              params: {
+                column: '결제일',
+                newest: '2023-06-30',
+                asked: { code: 'relative.last_month', params: {}, text: '지난달' },
+                start: '2023-06-01',
+                end: '2023-06-30',
+              },
+              text: '기록된 재집계 기간입니다.',
+            },
+          ],
         },
       };
       c.setQuestions([c.root, result]);
@@ -900,7 +923,16 @@ for (const width of [1440, 390]) {
         question: result,
       });
       const card = page.locator(`.agent-result[data-result-id="${result.id}"]`);
-      await expect(card.locator('.answer-figure strong')).toHaveText('12');
+      const expectRecordedPeriod = async () => {
+        const notice = card.locator('.answer-availability');
+        await expect(notice).toBeVisible();
+        await expect(notice).toContainText(requestedPeriod);
+        await expect(notice).toContainText('에는 데이터가 없습니다.');
+        await expect(notice).toContainText(recordedPeriod);
+        await expect(notice).toContainText('데이터의 최신 결제일');
+        await expect(card.locator('.answer-figure strong')).toHaveText('12');
+      };
+      await expectRecordedPeriod();
       await page.evaluate(() => document.fonts.ready);
       await card.evaluate((node) => node.setAttribute('data-retained-result', 'yes'));
       const position = () =>
@@ -911,37 +943,88 @@ for (const width of [1440, 390]) {
           );
         });
       const before = await position();
+      await card.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('result-ready.png'), animations: 'disabled' });
       const explanation =
-        '지난달 결제 건수는 **12건**입니다.\n\n결제 내역을 합쳐 계산한 결과입니다. ' +
-        '계산 기준과 결과를 함께 확인할 수 있으며, 다른 기간을 지정해 이어서 비교할 수 있습니다.';
+        `요청 기간인 **${requestedPeriod}에는 데이터가 없습니다**.\n\n` +
+        `기록된 참고 기간 **${recordedPeriod}**의 결제 건수는 **12건**입니다. ` +
+        '이는 요청 기간의 결제 건수나 0건을 뜻하지 않습니다.';
+      const lateProgress = '계산 결과의 기준을 확인하고 있습니다.';
       await c.progress({
         model_calls: 2,
-        narration: [
-          introduction,
-          { ...introduction, sequence: 2, text: '계산 결과의 기준을 확인하고 있습니다.' },
-        ],
+        narration: [introduction, { ...introduction, sequence: 2, text: lateProgress }],
         draft: explanation,
       });
       const response = page.locator('.agent-answer-tail');
-      await expect(response).toContainText('지난달 결제 건수는 12건입니다.');
+      await expect(response).toContainText(`요청 기간인 ${requestedPeriod}에는 데이터가 없습니다`);
+      await expect(response).toContainText(`기록된 참고 기간 ${recordedPeriod}의 결제 건수는 12건`);
+      await expectRecordedPeriod();
       expect(await position()).toBeCloseTo(before, 0);
       await expect(card).toHaveAttribute('data-retained-result', 'yes');
       const resultBox = (await card.boundingBox())!;
       expect((await response.boundingBox())!.y).toBeGreaterThanOrEqual(
         resultBox.y + resultBox.height,
       );
+      await card.scrollIntoViewIfNeeded();
       await page.screenshot({
         path: info.outputPath('explanation-streaming.png'),
         animations: 'disabled',
       });
       await c.finish([result], explanation);
       await expect(page.locator('.thinking-indicator')).toHaveCount(0);
-      await expect(response).toContainText('지난달 결제 건수는 12건입니다.');
+      await expect(response).toContainText(`기록된 참고 기간 ${recordedPeriod}의 결제 건수는 12건`);
+      await expect(response).not.toContainText(lateProgress);
+      const initialProse = page.locator(
+        '.agent-exchange > .answer-slot:not(.agent-answer-tail) .agent-prose',
+      );
+      await expect(initialProse).toHaveText(introduction.text);
+      await expect(initialProse).not.toContainText(lateProgress);
+      await expectRecordedPeriod();
       expect(await position()).toBeCloseTo(before, 0);
       await expect(card).toHaveAttribute('data-retained-result', 'yes');
+      await card.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('complete.png'), animations: 'disabled' });
+      await card.screenshot({ path: info.outputPath('period-card.png'), animations: 'disabled' });
+      await openConversationActivity(page);
+      const history = page.locator('.agent-turn-history');
+      await expect(history).not.toHaveAttribute('open');
+      await expect(history).toContainText(lateProgress);
+      await expect(history.getByText(lateProgress, { exact: true })).toBeHidden();
+      await history.locator(':scope > summary').click();
+      await expect(history.getByText(lateProgress, { exact: true })).toBeVisible();
+      await expectRecordedPeriod();
+      expect(await position()).toBeCloseTo(before, 0);
+      await expect(card).toHaveAttribute('data-retained-result', 'yes');
+      await page.screenshot({
+        path: info.outputPath('complete-history.png'),
+        animations: 'disabled',
+      });
       if (width === 1440) {
+        // Restored completed turns have no observed boundary before the result.
+        await page.reload();
+        await expect(response).toBeVisible();
+        await expect(response).toContainText(
+          `기록된 참고 기간 ${recordedPeriod}의 결제 건수는 12건`,
+        );
+        await expectRecordedPeriod();
+        for (const text of [introduction.text, lateProgress]) {
+          await expect(page.locator('.agent-prose').filter({ hasText: text })).toHaveCount(0);
+        }
+        await openConversationActivity(page);
+        await expect(history).not.toHaveAttribute('open');
+        for (const text of [introduction.text, lateProgress]) {
+          await expect(history).toContainText(text);
+          await expect(history.getByText(text, { exact: true })).toBeHidden();
+        }
+        await history.locator(':scope > summary').click();
+        await expect(history.getByText(introduction.text, { exact: true })).toBeVisible();
+        await expect(history.getByText(lateProgress, { exact: true })).toBeVisible();
+        await expectRecordedPeriod();
+        await page.screenshot({
+          path: info.outputPath('complete-reloaded-history.png'),
+          animations: 'disabled',
+        });
+
         // Older conversation snapshots can retain the answer without turn metadata.
         await page.route(
           `**/api/projects/${c.id}/chat/conversations/agent-conversation/turns`,
@@ -950,8 +1033,9 @@ for (const width of [1440, 390]) {
         await page.reload();
         await expect(page.locator('.agent-answer-tail')).toBeVisible();
         await expect(page.locator('.agent-answer-tail')).toContainText(
-          '지난달 결제 건수는 12건입니다.',
+          `기록된 참고 기간 ${recordedPeriod}의 결제 건수는 12건`,
         );
+        await expectRecordedPeriod();
       }
     } finally {
       await c.clean();
