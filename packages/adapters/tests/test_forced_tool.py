@@ -74,10 +74,17 @@ def test_a_property_with_a_default_is_required_in_the_order_named():
         "required": ["answerable"],
     }
     assert strict_schema(schema)["required"] == ["reason", "answerable", "sparql"]
-    assert strict_schema(tool(sparql)["inputSchema"]["json"])["required"] == [
+    actual = strict_schema(tool(sparql)["inputSchema"]["json"])
+    assert actual["required"] == [
         "reason",
         "answerable",
         "sparql",
+        "time_axis",
+    ]
+    # Required structured output must still express "no host time window".
+    assert actual["properties"]["time_axis"]["anyOf"] == [
+        {"type": "string"},
+        {"type": "null"},
     ]
 
 

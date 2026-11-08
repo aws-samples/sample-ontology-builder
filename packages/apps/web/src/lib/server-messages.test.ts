@@ -4,6 +4,7 @@ import en from '../i18n/locales/en/server';
 import ja from '../i18n/locales/ja/server';
 import { ApiError, errorMessage, request } from './api';
 import { jobError } from './jobs';
+import { sayNote } from './notes';
 import { serverMessage } from './server-messages';
 
 afterEach(async () => {
@@ -46,6 +47,7 @@ test('named service errors follow the reader language', async () => {
   ] as const) {
     await i18n.changeLanguage(language);
     for (const source of [
+      '조회 결과의 순서를 확인하지 못해 답을 확정하지 못했습니다.',
       '평가 작업을 시작하지 못했습니다.',
       '이 답이 읽은 데이터를 지금 권한으로는 볼 수 없습니다.',
       '권한 범위가 변경되었습니다. 다시 시도해 주세요.',
@@ -53,6 +55,22 @@ test('named service errors follow the reader language', async () => {
       expect(errorMessage(source)).toBe(translations[source]);
       expect(jobError(source)).toBe(translations[source]);
     }
+  }
+});
+
+test('the row-selection note is localized without claiming more rows or user approval', async () => {
+  const note = {
+    code: 'answer.selection_uncounted',
+    params: {},
+    text: '행 선택 범위가 지정된 결과이며, 전체 건수는 별도로 확인하지 않았습니다.',
+  };
+  for (const [language, expected] of [
+    ['ko', note.text],
+    ['en', 'A row selection was applied. The overall row count has not been checked separately.'],
+    ['ja', '行の選択範囲が指定された結果です。全体の行数は別途確認していません。'],
+  ] as const) {
+    await i18n.changeLanguage(language);
+    expect(sayNote(i18n.getFixedT(language, 'notes'), note)).toBe(expected);
   }
 });
 

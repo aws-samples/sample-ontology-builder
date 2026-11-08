@@ -403,5 +403,7 @@ export default {
     rows_counted: 'There are {{total}} rows in all; {{limit}} of them are shown.',
     rows_uncounted:
       'The rows were not counted: there are more than {{limit}}, and {{limit}} is not their total.',
+    selection_uncounted:
+      'A row selection was applied. The overall row count has not been checked separately.',
   },
 } satisfies Messages<typeof ko>;

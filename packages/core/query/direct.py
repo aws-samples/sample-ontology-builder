@@ -53,13 +53,30 @@ from core.query.column_schema import unknown_schema
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
+from core.query.direct_order import UnprovedOrder, calculation_hash, prove_order
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
 from core.query.notes import Note, note, plain, texts
 from core.query.path import PathAnswer, StatedPeriod, types_for
 from core.query.prompt_knowledge import description_shown
 from core.query.read import answer_read
+from core.query.result_window import (
+    ORDER_UNPROVED,
+    ORDER_UNPROVED_MESSAGE,
+    TIME_AXIS_REPAIR,
+    TIME_AXIS_UNPROVED,
+    ResultWindow,
+    TimeAxisUnproved,
+    WindowUnsupported,
+    apply_window,
+    authored_slice,
+    authored_window,
+    canonical_sql_hash,
+    ordered_window,
+    unproved_cut,
+)
 from core.query.scan_estimate import estimate
 from core.query.shown_values import shown
 from core.query.tooluse import decoded
@@ -115,7 +132,27 @@ Rules:
 - A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
   accuracy drifts between runs.
 - Name every output column in Korean for a reader (AS "국가", AS "매출").
-- ORDER BY what the question ranks by and LIMIT to at most 1000 rows.
+- If the question explicitly requests an order, top/bottom N, or an offset, write that
+  ORDER BY and its requested LIMIT/OFFSET.
+- Otherwise, for a simple GROUP BY that outputs every group key, omit ORDER BY: the
+  host orders the first aggregate output descending, then all group keys ascending.
+- `time_axis` requests the host's default time window, only for a simple final
+  GROUP BY exposing every group key, without HAVING, window expressions, or
+  subqueries in SELECT/FROM. Set it to the exact temporal group output alias when
+  the question asks for a sequence over time (daily, monthly, a trend; 일별, 추이; 日別, 推移).
+  The output must be a DATE/TIMESTAMP from a data column: native, CAST(text AS DATE),
+  date_parse(text, literal format), or date_trunc of such a value.
+  Otherwise use null: no host time window is requested. This includes date categories
+  such as date of birth, and complex time series (running totals, nested queries,
+  HAVING). Keep those computations and write their ordering in SQL itself; do not
+  remove features to fit time_axis. A period filter alone does not request a time axis.
+  For a supported simple time series with no explicitly requested order or slice,
+  set time_axis and omit ORDER BY/display LIMIT: the host keeps the newest rows and
+  displays them chronologically. Do not replace this with ascending ORDER BY/LIMIT.
+- For row lists or more complex queries, write a deterministic ORDER BY matching the
+  question, including meaningful tie-break keys.
+- Do not add LIMIT merely for display: the host applies the display cap. Write
+  LIMIT/OFFSET only when the question explicitly asks for that selection.
 - A column with `who` holds a placeholder on some rows, where another column says who the
   row is: counting, grouping or joining its people reads CASE WHEN col = 'placeholder'
   THEN 'other|' || other ELSE col END, never the column alone (its placeholder would be
@@ -162,6 +199,15 @@ class WrittenSql(BaseModel):
     answerable: bool = Field(description="카탈로그로 답할 수 있으면 true")
     sql: str = Field(default="", description="Trino SELECT 한 문장")
     reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (한국어)")
+    time_axis: str | None = Field(
+        default=None,
+        description=(
+            "host 기본 최신 시간 window 요청에만 사용: 모든 그룹키를 출력하는 단순 최종 "
+            "GROUP BY의 데이터 기반 DATE/TIMESTAMP 축 별칭. HAVING, window 표현식, "
+            "SELECT/FROM 서브쿼리가 있으면 null이고 필요한 정렬은 SQL에 작성. "
+            "생년월일 같은 날짜 범주나 기간 필터만 있는 경우도 null"
+        ),
+    )
 
 
 class DirectError(ValueError):
@@ -556,10 +602,14 @@ def answer_directly(
         return PathAnswer(status="not_answerable", message=f"[{missing.code}] {missing.message}")
     tokens: dict[str, int] = {}
     failed: tuple[str, str] | None = None
+    failed_axis: str | None = None
     last_error = ""
     failure_code = ""
     fitted = fitted_catalog(snapshot)
     semantic = False
+    order_body: str | None = None
+    axis_sql_hash: str | None = None
+    scanned_bytes = 0
     for _ in range(2):
         try:
             written, used = write_sql(
@@ -580,29 +630,63 @@ def answer_directly(
                 message=error.public_message,
                 tokens=tokens,
                 failure_code=UNVERIFIED,
+                scanned_bytes=scanned_bytes,
             )
         except DirectError as error:
-            return PathAnswer(status="failed", message=str(error), tokens=tokens)
+            return PathAnswer(
+                status="failed", message=str(error), tokens=tokens, scanned_bytes=scanned_bytes
+            )
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if not written.answerable:
-            return PathAnswer(status="not_answerable", message=plain(written.reason), tokens=tokens)
+            return PathAnswer(
+                status="not_answerable",
+                message=plain(written.reason),
+                tokens=tokens,
+                scanned_bytes=scanned_bytes,
+            )
         sql = written.sql.strip().rstrip(";")
         from core.query.execution_policy import policy
 
-        if policy().flow and failed is not None and sql == failed[0] and semantic:
+        if (
+            policy().flow
+            and failed is not None
+            and sql == failed[0]
+            and written.time_axis == failed_axis
+            and semantic
+        ):
             break
         if not sql:
             # Said answerable with no SQL (a compound question it could not write as one):
             # not written again over nothing, which the model refuses as an empty block.
             said = plain(written.reason) or EMPTY_SQL
-            return PathAnswer(status="not_answerable", message=said, tokens=tokens)
+            return PathAnswer(
+                status="not_answerable", message=said, tokens=tokens, scanned_bytes=scanned_bytes
+            )
         failure_code = ""
+        window: ResultWindow | None = None
+        # Retry only the writer's SQL. Host-enforced row policies must neither be
+        # disclosed to the writer nor change the ordering-repair identity.
+        repair_sql = sql
         try:
             tables = read_only_tables(sql)
             if any(t.lower() not in known for t in tables):
                 raise StopIteration("Unknown or ambiguous physical table")
             # A text's containment whatever its letters' case, as the compiler reads it.
             sql = insensitive_like(sql)
+            repair_sql = sql
+            raw_base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
+            # Keep syntax/name failures on the existing general SQL retry. An
+            # ordering-only repair must not conceal a changed calculation.
+            guard_sql(sql, source_columns(snapshot, snapshot.table(raw_base).source_id))
+            if order_body is not None and calculation_hash(sql) != order_body:
+                raise UnprovedOrder("calculation_changed")
+            if axis_sql_hash is not None and canonical_sql_hash(sql) != axis_sql_hash:
+                raise TimeAxisUnproved("axis_repair_changed_sql")
+            order_problem = ""
+            try:
+                order = prove_order(sql, snapshot, time_axis=written.time_axis)
+            except UnprovedOrder as error:
+                order, order_problem = None, str(error)
             sql = protect_row_policies(snapshot, sql)
             verify_requested_population(snapshot, sql)
             tables = read_only_tables(sql)
@@ -612,16 +696,45 @@ def answer_directly(
                     status="not_answerable",
                     message=f"[{missing.code}] {missing.message}",
                     tokens=tokens,
+                    scanned_bytes=scanned_bytes,
                 )
             # Every attempt must hold the default. A second unfiltered reading is
             # refused before execution rather than returned with a warning.
             if missed := unapplied_defaults(snapshot, question, logical, sql):
                 raise Unfiltered(required_conditions(snapshot, missed))
             base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
+            # The display transform reads the original GROUP BY lineage. A latest
+            # window wraps that query, without changing its output values.
+            value_sql = sql
+            if order is not None:
+                try:
+                    ordered = apply_window(sql, order)
+                    sql, window = ordered.sql, ordered.window
+                except WindowUnsupported as error:
+                    if written.time_axis is not None:
+                        raise TimeAxisUnproved("time_axis_window_unavailable") from error
+                    order_problem = str(error)
+            elif authored_slice(repair_sql):
+                preserved = authored_window(sql)
+                sql, window = preserved.sql, preserved.window
+            elif sqlglot.parse_one(sql, dialect="trino").args.get("order") is not None:
+                preserved = ordered_window(sql)
+                sql, window = preserved.sql, preserved.window
             ensure_sql_available(snapshot, sql, snapshot.table(base).source_id)
-            found, values = shown(snapshot, sql, run_sql(base, sql))
+            queried = run_sql(base, sql)
+            scanned_bytes += queried.scanned_bytes
+            if (window is None or window.kind == "authored") and unproved_cut(
+                sql, len(queried.rows), authored_sql=repair_sql
+            ):
+                raise UnprovedOrder(order_problem or "unproved_result_size")
+            found, values = shown(snapshot, value_sql, queried)
         except DataUnavailable as error:
-            return PathAnswer(status="not_answerable", message=str(error), tokens=tokens)
+            return PathAnswer(
+                status="not_answerable",
+                message=str(error),
+                tokens=tokens,
+                scanned_bytes=scanned_bytes,
+            )
         except PopulationUnverified as error:
             last_error = str(error)
             failure_code = UNVERIFIED
@@ -629,12 +742,30 @@ def answer_directly(
         except Unfiltered as error:
             last_error = str(error)
             failure_code = DEFAULT_UNAPPLIED
+        except TimeAxisUnproved:
+            last_error = f"[{TIME_AXIS_UNPROVED}] {TIME_AXIS_REPAIR}"
+            failure_code = TIME_AXIS_UNPROVED
+            semantic = True
+            if axis_sql_hash is None:
+                axis_sql_hash = canonical_sql_hash(repair_sql)
+        except UnprovedOrder as error:
+            last_error = (
+                f"[{ORDER_UNPROVED}] The result reaches the display cap without a proved "
+                f"order ({error}). Add an explicit deterministic top-level ORDER BY. "
+                "Keep SELECT, FROM, JOIN, WHERE, GROUP BY, HAVING, LIMIT and OFFSET "
+                "unchanged; do not change the calculation or its selected population."
+            )
+            failure_code = ORDER_UNPROVED
+            semantic = True
+            if order_body is None:
+                order_body = calculation_hash(repair_sql)
         except (NotReadOnly, StopIteration) as error:
             last_error = f"읽기 전용 SELECT 한 문장이 아니거나 아는 테이블이 없습니다: {error}"
         except QueryFailed as error:
             from core.query.retry_policy import SelectionMismatch, semantic_failure
 
             last_error = f"실행 실패: {error}"
+            scanned_bytes += error.scanned_bytes
             semantic = semantic_failure(error)
             failure_code = error.code if isinstance(error, SelectionMismatch) else ""
         else:
@@ -656,15 +787,24 @@ def answer_directly(
                     *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
                 ],
                 tokens=tokens,
-                scanned_bytes=found.scanned_bytes,
+                scanned_bytes=scanned_bytes,
+                result_window=window,
                 # It says nothing of rules as a fact (unkept_rules reads names in the SQL).
                 read=answer_read(snapshot, sql, None, source_id=snapshot.table(base).source_id),
             )
-        failed = (sql, last_error)
+        failed = (repair_sql, last_error)
+        failed_axis = written.time_axis
     return PathAnswer(
-        status="not_answerable" if failure_code in {DEFAULT_UNAPPLIED, UNVERIFIED} else "failed",
+        status="not_answerable"
+        if failure_code in {DEFAULT_UNAPPLIED, UNVERIFIED, ORDER_UNPROVED, TIME_AXIS_UNPROVED}
+        else "failed",
         sql=failed[0] if failed else "",
-        message=public_message() if failure_code == UNVERIFIED else last_error,
+        message=public_message()
+        if failure_code == UNVERIFIED
+        else ORDER_UNPROVED_MESSAGE
+        if failure_code in {ORDER_UNPROVED, TIME_AXIS_UNPROVED}
+        else last_error,
         tokens=tokens,
         failure_code=failure_code,
+        scanned_bytes=scanned_bytes,
     )

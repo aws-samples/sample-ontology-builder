@@ -39,3 +39,12 @@ def finished(
 def relationship_chosen() -> None:
     """A reply picked one of the relationships a question asked back about."""
     say({"RelationshipChosen": 1}, {}, ((),), {})
+
+
+def ontop_projection_unread() -> None:
+    """One Ontop attempt could not preserve its projection/order contract.
+
+    Count attempts, including a later successful fallback, without putting SQL,
+    a refusal's dynamic detail, or any customer identifier into metric dimensions.
+    """
+    say({"OntopProjectionUnread": 1}, {}, ((),), {})

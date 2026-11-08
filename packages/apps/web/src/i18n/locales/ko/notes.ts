@@ -399,5 +399,6 @@ export default {
     rows_counted: '조건에 맞는 행은 모두 {{total}}행이며, 그중 {{limit}}행만 보였습니다.',
     rows_uncounted:
       '전체 행 수는 세지 못했습니다. {{limit}}행보다 많으며, {{limit}}행이 전체 수는 아닙니다.',
+    selection_uncounted: '행 선택 범위가 지정된 결과이며, 전체 건수는 별도로 확인하지 않았습니다.',
   },
 };
