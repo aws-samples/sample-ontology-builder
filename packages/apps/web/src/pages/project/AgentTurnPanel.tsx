@@ -7,6 +7,7 @@ import type { LiveTurn } from '../../lib/agentProgress';
 import { toldSteps } from './AgentLiveProgress';
 import { StepList, type ChipStep } from './ProgressChips';
 import { ThinkingIndicator } from '../../components/ThinkingIndicator';
+import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { HistoryRecord } from './ConversationActivity';
 import { CurrentCalculation } from './CurrentCalculation';
 import type { Step } from '../../lib/questions';
@@ -92,6 +93,7 @@ export function AgentTurnPanel({
   live,
   forceActive = false,
   historyLabel,
+  completedUpdates = [],
 }: {
   turn: AgentTurn;
   onResume: () => void;
@@ -100,6 +102,8 @@ export function AgentTurnPanel({
   live?: LiveTurn;
   forceActive?: boolean;
   historyLabel?: string;
+  /** The owner has applied current question, language and access checks. */
+  completedUpdates?: readonly { sequence: number; text: string }[];
 }) {
   const { t } = useTranslation('agent');
   const [expanded, setExpanded] = useState(false);
@@ -199,6 +203,17 @@ export function AgentTurnPanel({
               <ChevronDown size={14} className="agent-turn-chevron" aria-hidden="true" />
             </summary>
             <StepList steps={steps} label={t('title')} />
+            {turn.status === 'completed' &&
+              !turn.cancel_requested &&
+              completedUpdates.length > 0 && (
+                <div className="agent-update-history">
+                  {completedUpdates.map((line) => (
+                    <div key={line.sequence}>
+                      <ModelMarkdown text={line.text} />
+                    </div>
+                  ))}
+                </div>
+              )}
           </details>
         )}
         {reconnect && (

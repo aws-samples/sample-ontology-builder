@@ -15,6 +15,51 @@ import './document-references.css';
 
 const normalized = (text: string) => text.replace(/\s+/g, ' ').trim();
 
+type Narration = Pick<NonNullable<AgentTurn['narration']>[number], 'sequence' | 'kind' | 'text'>;
+
+/** The body and folded history read the same currently authorized public narration. */
+export function publicNarration(
+  question: Question,
+  turn: AgentTurn | undefined,
+  live: LiveTurn | undefined,
+  language: string,
+): Narration[] {
+  if (
+    !turn ||
+    question.withheld ||
+    turn.withheld ||
+    question.cancel_requested ||
+    turn.cancel_requested ||
+    ['failed', 'cancelled'].includes(question.status) ||
+    ['failed', 'cancelled'].includes(turn.status)
+  )
+    return [];
+  const lines = new Map<number, Narration>();
+  if (!question.response_language || question.response_language === language)
+    for (const line of turn.narration ?? [])
+      if (line.source === 'agent') lines.set(line.sequence, line);
+  for (const line of live?.narration ?? [])
+    if (line.source === 'agent' && line.language === language && line.turn_id === turn.id)
+      lines.set(line.sequence, line);
+  return [...lines.values()].sort((left, right) => left.sequence - right.sequence);
+}
+
+export function isCompletedResultUpdate(
+  line: Narration,
+  question: Question,
+  turn: AgentTurn | undefined,
+  prefaceThrough: number | undefined,
+) {
+  return (
+    prefaceThrough !== undefined &&
+    line.sequence > prefaceThrough &&
+    line.kind === 'preface' &&
+    question.status === 'chat' &&
+    Boolean(question.answer) &&
+    turn?.status === 'completed'
+  );
+}
+
 export function draftIsConsumed(
   prefaces: Iterable<{ sequence: number; text: string }>,
   draft: string,
@@ -63,15 +108,8 @@ export function AgentResponse({
     turn.status === 'failed' ||
     turn.status === 'cancelled',
   );
-  const prefaces = new Map<number, { sequence: number; text: string }>();
-  if (!blocked && sameLanguage)
-    for (const line of turn.narration ?? [])
-      if (line.source === 'agent') prefaces.set(line.sequence, line);
-  if (!blocked)
-    for (const line of live?.narration ?? [])
-      if (line.source === 'agent' && line.language === language && line.turn_id === turn.id)
-        prefaces.set(line.sequence, line);
-  const before = Math.max(0, ...prefaces.keys());
+  const prefaces = publicNarration(question, turn, live, language);
+  const before = Math.max(0, ...prefaces.map((line) => line.sequence));
   const draft = blocked || !sameLanguage ? '' : (turn.draft ?? '');
   const sections =
     !blocked && sameLanguage && mode !== 'preface' ? (turn.published_sections ?? []) : [];
@@ -101,23 +139,17 @@ export function AgentResponse({
   }, [running, blocked]);
   if (blocked) return null;
 
-  const seen = new Set<string>();
-  const parts = [...prefaces.values()]
-    .sort((a, b) => a.sequence - b.sequence)
+  const parts = prefaces
     .map((line) => ({ ...line, text: line.text.trim() }))
-    .filter(({ text }) => {
-      const key = normalized(text);
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    .filter(({ text }) => Boolean(text));
+  const seen = new Set(parts.map((line) => normalized(line.text)));
   // The draft can clear one event before its preface or final Answer arrives. Keep
   // that already-public text within the same model call, never across abandoned calls.
   const pending =
     draft || (held.call === turn.model_calls || turn.status === 'completed' ? held.text : '');
   // A completed preface can be longer than the last streamed fragment. It consumes
   // that fragment, but never a later model response that happens to start the same way.
-  const consumed = draftIsConsumed(prefaces.values(), pending, held.before);
+  const consumed = draftIsConsumed(prefaces, pending, held.before);
   const pendingVisible =
     sameLanguage && Boolean(pending.trim()) && !consumed && !seen.has(normalized(pending));
   const current = sections.length
@@ -127,7 +159,16 @@ export function AgentResponse({
       : pendingVisible
         ? pending
         : '';
-  const displayed = parts
+  const bodySeen = new Set<string>();
+  const bodyParts = parts
+    .filter((line) => !isCompletedResultUpdate(line, question, turn, prefaceThrough))
+    .filter(({ text }) => {
+      const key = normalized(text);
+      if (bodySeen.has(key)) return false;
+      bodySeen.add(key);
+      return true;
+    });
+  const displayed = bodyParts
     .filter(({ sequence }) =>
       mode === 'all'
         ? true
@@ -148,7 +189,7 @@ export function AgentResponse({
     held.call === turn.model_calls
   )
     displayed.push(pending);
-  if (mode !== 'preface' && current.trim() && !seen.has(normalized(current)))
+  if (mode !== 'preface' && current.trim() && !bodySeen.has(normalized(current)))
     displayed.push(current);
   const text = displayed.join('\n\n');
   if (!text && !sections.length) return null;

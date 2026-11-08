@@ -19,7 +19,7 @@ import { useResponseTiming } from './useResponseTiming';
 import { calculationPreviews } from './calculation-previews';
 import { CalculationPreview } from './CalculationPreview';
 import { usePreviewClock } from './usePreviewClock';
-import { draftIsConsumed } from './AgentResponse';
+import { draftIsConsumed, isCompletedResultUpdate, publicNarration } from './AgentResponse';
 
 type Shared = Pick<
   ComponentProps<typeof AnswerSlot>,
@@ -102,12 +102,7 @@ export function AgentExchange({
   // Completion can clear the draft before the final Question arrives. The prose
   // moves below newly revealed results at that point, so retain only the current
   // call's already-public draft across that handoff. Revocation clears it too.
-  const prefaces = [
-    ...(turn?.narration ?? []).filter((line) => line.source === 'agent'),
-    ...(live?.narration ?? []).filter(
-      (line) => line.source === 'agent' && line.turn_id === turn?.id && line.language === locale(),
-    ),
-  ];
+  const prefaces = publicNarration(question, turn, live, locale());
   const latestPreface = Math.max(0, ...prefaces.map((line) => line.sequence));
   const [lastDraft, setLastDraft] = useState({ call: -1, text: '', before: 0 });
   const retainDraft =
@@ -187,15 +182,30 @@ export function AgentExchange({
       (result) => result.answer && ['answered', 'not_answerable'].includes(result.status),
     ) ||
     responseHost !== undefined;
-  const [prefaceThrough, setPrefaceThrough] = useState<number>();
-  const boundary = prefaceThrough ?? (hasResult ? latestPreface : undefined);
-  if (boundary !== undefined && prefaceThrough === undefined) setPrefaceThrough(boundary);
-  const responseBelow =
-    readable && ['running', 'chat'].includes(question.status) && boundary !== undefined;
   // Keep the existing request barrier when moving the reply below its results.
   const holdReply = Boolean(
     holdResults && (question.status === 'chat' || results.length > 1 || question.term_answer),
   );
+  const completedDataReply = Boolean(
+    question.status === 'chat' &&
+    question.answer &&
+    turn?.status === 'completed' &&
+    (hasResult || question.parts?.length || turn.question_ids.length),
+  );
+  const [prefaceThrough, setPrefaceThrough] = useState<number>();
+  // A restored completed reply has no observed pre-result boundary. Put its
+  // explicit prefaces in history instead of inventing their original placement.
+  const boundary =
+    prefaceThrough ??
+    (completedDataReply && !holdReply ? 0 : hasResult ? latestPreface : undefined);
+  if (boundary !== undefined && prefaceThrough === undefined && !(completedDataReply && holdReply))
+    setPrefaceThrough(boundary);
+  const responseBelow =
+    readable && ['running', 'chat'].includes(question.status) && boundary !== undefined;
+  const completedUpdates =
+    responseBelow && !holdReply
+      ? prefaces.filter((line) => isCompletedResultUpdate(line, question, turn, boundary))
+      : [];
   const pendingIds = shown
     .filter((result) => isPendingClarification(result) && clarificationOffer(result))
     .map((result) => result.id);
@@ -412,6 +422,7 @@ export function AgentExchange({
         !turn.withheld && (
           <AgentTurnPanel
             turn={turn}
+            completedUpdates={completedUpdates}
             historyLabel={results.length ? t('progress.history') : undefined}
             live={live}
             connection={shared.connection}
