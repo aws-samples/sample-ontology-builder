@@ -1,0 +1,12 @@
+# Copy to mise.local.toml (gitignored). mise loads it after mise.toml.
+# These switches are not secrets. Keeping their one-character values in the
+# redacted local.env would also mask those characters in ordinary test output.
+# When moving an existing value, remove its assignment from local.env as well:
+# overriding it here does not remove the earlier redaction.
+[env]
+# Stream questions through the answerer; unset or "0" uses POST and polling.
+# KNORIA_ANSWER_STREAM = "1"
+
+# Enable stopping questions only once the rollback release reads cancelled
+# questions (docs/RUNBOOK.md); unset or "0" leaves it off.
+# KNORIA_STOP_QUESTIONS = "1"
