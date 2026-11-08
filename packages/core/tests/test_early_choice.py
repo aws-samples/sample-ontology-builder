@@ -6,6 +6,7 @@ Synthetic tables only; the model is a fake that counts its calls."""
 
 from datetime import UTC, date, datetime
 
+import pytest
 from test_name_collisions import ALL, ON, SIGNED
 from test_name_collisions import known as collided
 from test_query import FakeModel
@@ -21,7 +22,7 @@ from core.knowledge.model import (
     TermRef,
 )
 from core.query.alike_tables import EACH, family_asked
-from core.query.answer import answer, early_choice
+from core.query.answer import answer
 from core.query.execution_policy import ExecutionPolicy, using_policy
 from core.query.metric_choice import metric_asked
 from core.query.spec import Measure, QuerySpec
@@ -135,9 +136,14 @@ def test_through_the_answer_the_question_back_costs_no_model_call():
     assert given.status == "answered" and len(model.calls) == 1
 
 
-def test_the_flow_switch_off_keeps_every_check_after_the_spec():
-    with using_policy(ExecutionPolicy(flow=False)):
-        assert early_choice(knowing(), "KC 라이선스 잔여 수량 알려줘") is None
+@pytest.mark.parametrize("cache", ["baseline", "detail", "stable"])
+@pytest.mark.parametrize("ttl", ["5m", "1h"])
+def test_cache_experiments_keep_an_early_choice_without_a_model_call(cache, ttl):
+    with using_policy(ExecutionPolicy(cache=cache, ttl=ttl)):
+        given, model = _asked(knowing(), "KC 라이선스 잔여 수량 알려줘")
+    assert given.status == "needs_clarification" and given.sql == ""
+    assert [o.refers[0].table for o in given.clarification.options] == [EU, US]
+    assert model.calls == []
 
 
 def test_metrics_apart_by_their_service_alone_are_asked_as_a_service_without_the_unable():

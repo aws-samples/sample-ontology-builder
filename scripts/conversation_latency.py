@@ -1,9 +1,9 @@
-"""Bounded, synthetic A/B/C/D prompt experiment; never executes warehouse SQL.
+"""Bounded, synthetic prompt-cache comparison; never executes warehouse SQL.
 
-A=baseline, B=cache, C=flow, D=both. Distinct prefixes isolate arms. Calls made under a
-warm condition are not labelled hits without usage.cacheReadInputTokens. Flow state
-machine and SQL result equivalence are covered separately by deterministic regressions.
-This small probe cannot establish product p95 or real-project accuracy.
+Compare baseline checkpoints with detail checkpoints (or the separate stable variant).
+Distinct prefixes isolate arms. Usage, not a warm condition, determines cache hits.
+Without --live, only request fingerprints are recorded; no latency samples are invented.
+This first-prompt probe cannot establish whole-question latency or real-project accuracy.
 """
 
 import argparse
@@ -13,6 +13,7 @@ import math
 import random
 import subprocess
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -29,10 +30,8 @@ from core.query.execution_trace import Trace, fingerprint, tracing
 from core.query.linking import Linked, linked, tier0
 
 ARMS = {
-    "A": ExecutionPolicy(flow=False, cache="baseline"),
-    "B": ExecutionPolicy(flow=False, cache="detail"),
-    "C": ExecutionPolicy(flow=True, cache="baseline"),
-    "D": ExecutionPolicy(flow=True, cache="detail"),
+    "baseline": ExecutionPolicy(cache="baseline"),
+    "detail": ExecutionPolicy(cache="detail"),
 }
 
 
@@ -51,9 +50,9 @@ def percentile(values: list[float], quantile: float) -> float | None:
     return sorted(values)[max(0, math.ceil(len(values) * quantile) - 1)] if values else None
 
 
-def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize(rows: list[dict[str, Any]], arms: Iterable[str] = ARMS) -> dict[str, Any]:
     out = {}
-    for arm in ARMS:
+    for arm in arms:
         found = [r for r in rows if r["arm"] == arm]
         usage = [r["usage"] for r in found if r.get("usage") is not None]
         tokens = {
@@ -88,7 +87,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--max-calls", type=int, default=24)
+    parser.add_argument("--max-calls", type=int, default=12)
     parser.add_argument("--max-usd", type=float, default=5)
     parser.add_argument("--max-seconds", type=float, default=900)
     parser.add_argument("--seed", type=int, default=1729)
@@ -96,15 +95,14 @@ def main() -> int:
     parser.add_argument(
         "--stable",
         action="store_true",
-        help="separate dynamic catalog fields in B/D (a separate experiment)",
+        help="compare baseline with stable catalog checkpoints instead of detail",
     )
     args = parser.parse_args()
-    policies = {
-        arm: ExecutionPolicy(
-            flow=p.flow, cache="stable" if args.stable and arm in {"B", "D"} else p.cache
-        )
-        for arm, p in ARMS.items()
-    }
+    policies = (
+        {"baseline": ARMS["baseline"], "stable": ExecutionPolicy(cache="stable")}
+        if args.stable
+        else ARMS
+    )
     inputs = load_inputs(FIXTURE_SNAPSHOT, FIXTURE_CASES)
     # Force the existing two-level catalog without adding any tables/content to it.
     inputs.snapshot = linked(
@@ -124,11 +122,15 @@ def main() -> int:
         return body | {"system": [b for b in body["system"] if "cachePoint" not in b]}
 
     if not args.stable:
-        assert all(text(requests["A"][p]) == text(requests["B"][p]) for p in requests["A"])
-        assert all(text(requests["C"][p]) == text(requests["D"][p]) for p in requests["C"])
+        assert all(
+            text(requests["baseline"][p]) == text(requests["detail"][p])
+            for p in requests["baseline"]
+        )
     report: dict[str, Any] = {
-        "schema": 1,
-        "baseline": "5971b325",
+        "schema": 2,
+        "experiment": "prompt_cache",
+        "mode": "live" if args.live else "dry_run",
+        "arms": list(policies),
         "head": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "fixture_hash": fingerprint(json.loads(FIXTURE_SNAPSHOT.read_text())),
         "case": case["id"],
@@ -137,10 +139,16 @@ def main() -> int:
         "limits": {"calls": args.max_calls, "usd": args.max_usd, "seconds": args.max_seconds},
         "input_equivalence": not args.stable,
         "cache_mode": "stable" if args.stable else "detail",
+        "request_fingerprints": {
+            arm: {path: fingerprint(body) for path, body in bodies.items()}
+            for arm, bodies in requests.items()
+        },
+        "planned_calls": min(args.max_calls, sum(len(paths) * 2 for paths in requests.values())),
         "rows": [],
         "limitations": [
             "Synthetic prompt validity probe; no production data or SQL execution.",
-            "Flow regressions are tested independently; no flow speedup inferred here.",
+            "Only first prompts are compared, not conversation execution or flow speedup.",
+            "Dry runs contain no model calls, usage or latency samples.",
             "Small sample p95 is descriptive, not a product SLO validation.",
             "TTL expiry and concurrent-user interference require a separate run.",
         ],
@@ -153,11 +161,11 @@ def main() -> int:
             args.max_usd,
         )
     started = time.monotonic()
-    order = [(arm, path) for arm in ARMS for path in requests[arm]]
+    order = [(arm, path) for arm in policies for path in requests[arm]]
     random.Random(args.seed).shuffle(order)
     namespace = uuid4().hex
     try:
-        for arm, path in order:
+        for arm, path in order if budget is not None else ():
             for repeat in range(2):
                 if len(report["rows"]) >= args.max_calls or time.monotonic() - started >= (
                     args.max_seconds
@@ -185,7 +193,7 @@ def main() -> int:
     except BudgetSpent as error:
         report["stopped"] = str(error)
     finally:
-        report["summary"] = summarize(report["rows"])
+        report["summary"] = summarize(report["rows"], policies)
         report["estimated_usd"] = budget.spent if budget else None
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2))

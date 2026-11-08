@@ -26,7 +26,6 @@ from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import plan as plan_compiler
-from core.query.age_reference import age_reference
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
 from core.query.code_set_choice import code_set_choice
@@ -36,14 +35,12 @@ from core.query.data_dates import checked, measured_days
 from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
     default_filter_notes,
-    lifted_notes,
     placed_refs,
     required_conditions,
     spec_scope,
     sql_scope,
     unapplied_defaults,
     unapplied_notes,
-    uncovered_notes,
     with_default_filters,
 )
 from core.query.defined_rows_said import defined_rows_unsaid
@@ -54,15 +51,13 @@ from core.query.definition_choice import (
     used_definition_notes,
 )
 from core.query.definition_notes import definition_notes
-from core.query.engines import Authored, ModelSpecEngine, SpecEngine, SpecRequest
+from core.query.engines import Authored, ModelSpecEngine, SpecEngine
 from core.query.evaluate import NotReadOnly, read_only_tables
-from core.query.execution_policy import policy
 from core.query.execution_trace import span
 from core.query.grounding import MissingEvidence
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError, SpecFailure
 from core.query.key_names import named_keys
-from core.query.literal_shapes import unlike_stored
 from core.query.metric_choice import (
     asks_service,
     metric_asked,
@@ -92,7 +87,6 @@ from core.query.read import Read, answer_read
 from core.query.refusals import KO, UNRESOLVED_EMPTY
 from core.query.relative_days import (
     PeriodAsked,
-    as_written,
     days_not_stated,
     month_last_weeks,
     resolved,
@@ -152,6 +146,9 @@ from core.query.shown_values import (
 )
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from core.query.spec import ROWS_SHOWN, Clarification, Condition, Measure, Option, QuerySpec
+from core.query.spec_result import all_empty as _all_empty
+from core.query.spec_result import says_nothing as _says_nothing
+from core.query.spec_result import zero as _zero
 from core.query.spec_running import plans, spec_runs
 from core.query.terms import grounded_options
 from core.query.value_probe import (
@@ -964,76 +961,57 @@ def _spec_path(
 ) -> tuple[Answer, Fallthrough | None]:
     """_by_spec's path: `result` the answer it fills in, kept with its spec when the path
     fails on a mistake of its own."""
-    from core.query.via_repair import ViaRepair
-    from core.query.via_repair import prepare as prepare_via_repair
+    from core.query.spec_attempt import (
+        AttemptState,
+        FinishedReading,
+        RetryReading,
+        StoppedReading,
+        author_reading,
+        execute_query,
+        own_rows,
+        read_matches,
+        read_meaning,
+        read_period,
+        read_scope,
+        read_values,
+    )
+    from core.query.spec_compilation import after_compile
+    from core.query.spec_result import after_review, check_rows
 
-    snapshot = hinted
-    failed: SpecFailure | None = None
-    # The last spec as the model wrote it, before its period was resolved to days: what a
-    # spec sent back says of its period (relative_days.as_written).
-    written: QuerySpec | None = None
-    # The compiler's refusal of the last spec and its words, when that is why it was not
-    # answered.
-    last_refusal: Refusal | None = None
-    last_said = ""
-    # Why the first reading was sent back, as a kind (notes answer.retried_<kind>): the
-    # reason itself is for the model, never shown (it may be the model's raw output).
-    why = ""
-    # An answer read as computing another thing, kept while the engine reads once more.
-    doubted: tuple[Answer, Fallthrough | None] | None = None
-    previous_sql = ""
-    semantic_run = False
-    # The refusal a reading's run set as its selection's mismatch: a later reading's run
-    # that does run answers past it, so it is not kept on that reading's result.
-    mismatched: Refusal | None = None
-    # A spec that does not compile or run, or whose answer is doubted, is sent back once
-    # with the reason: the engine names a metric that does not exist more often than it
-    # misreads a question.
-    # Two readings; one more only to read a containment again with the values it matched
-    # when the second was spent on another retry (matched_values, read once a question).
-    readings = 2
-    values_read = False
-    roles_locked = False
-    via_repair: ViaRepair | None = None
-    via_refused: tuple[Answer, Fallthrough | None] | None = None
+    state = AttemptState(hinted)
+
+    def record_spec(spec: QuerySpec) -> None:
+        result.spec = spec
 
     def refused_via() -> tuple[Answer, Fallthrough | None]:
-        assert via_refused is not None
-        refused, failure = via_refused
+        assert state.via_refused is not None
+        refused, failure = state.via_refused
         return refused.model_copy(
             update={"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}
         ), failure
 
     for attempt in itertools.count():
-        if (
-            attempt >= readings
-            or (via_repair is not None and attempt > 1)
-            or (roles_locked and not (via_repair is not None and attempt == 1))
-        ):
+        if not state.can_read(attempt):
             break
         on_step("retry" if attempt else "interpret")
         started = time.monotonic()
         try:
-            sent = failed
-            if failed is not None and failed[0] is not None and written is not None:
-                sent = (as_written(failed[0], written), failed[1])
-            with span("intent", correction=bool(sent)):
-                authored = engine.author(
-                    SpecRequest(question, hinted, today, history, answered, sent, tuple(chosen))
-                )
+            authored = author_reading(
+                engine, state, question, hinted, today, history, answered, chosen
+            )
             result.tokens = _added(result.tokens, authored.tokens)
         except (ContextTooLarge, ModelBusy) as error:
-            if via_repair is not None:
+            if state.via_repair is not None:
                 return refused_via()
             # Not asked (the knowledge it reads is past the budget), or not answered (the
             # model is busy): a later path, reading less or asked a moment later, may be.
             return result.model_copy(update={"message": str(error)}), _fell(error.code, str(error))
         except IntentError as error:
-            if via_repair is not None:
+            if state.via_repair is not None:
                 return refused_via()
             if attempt or not error.raw:
-                if doubted:
-                    return doubted
+                if state.doubted:
+                    return state.doubted
                 from core.query.record_source import REQUIRED, public_message
 
                 if error.code == REQUIRED:
@@ -1047,14 +1025,13 @@ def _spec_path(
             # the call it made and an error result. The call's bare template too
             # ({"$PARAMETER_NAME": "answerable"}): asked afresh, the same request, it came
             # back a template again in 12 of 24; sent back so, in none of 25 (2026-10-10).
-            failed = (None, error.retry)
-            why = "unreadable"
+            state = replace(state, failed=(None, error.retry), why="unreadable")
             continue
         finally:
             result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
                 (time.monotonic() - started) * 1000
             )
-        if via_repair is not None:
+        if state.via_repair is not None:
             candidate = authored.spec
             if (
                 not candidate.answerable
@@ -1063,14 +1040,15 @@ def _spec_path(
             ):
                 # Only a grounded question is adopted. The original executable spec
                 # and its plan-only relationship remain; no probe or later engine runs.
-                return _asked_back(result, snapshot, candidate.clarify)
-            if authored.replayed or not via_repair.accepts(candidate):
+                return _asked_back(result, state.snapshot, candidate.clarify)
+            if authored.replayed or not state.via_repair.accepts(candidate):
                 return refused_via()
-        spec = written = authored.spec
+        spec = authored.spec
+        state = replace(state, written=spec)
         result.spec = spec
         # Re-authoring could silently change a selected relationship, including a
         # selection supplied by the model itself. Only this exact reading may run.
-        roles_locked = selected_join_paths(spec)
+        state = replace(state, roles_locked=selected_join_paths(spec))
         from core.query.record_source import record_list
 
         if not authored.replayed and (
@@ -1084,7 +1062,9 @@ def _spec_path(
                 return result.model_copy(
                     update={"message": message, "spec": spec, "refusal": _refusal(REQUIRED, {})}
                 ), _fell(REQUIRED, message)
-            failed, why = (spec, MISSING if record_list(spec) else FORBIDDEN), "unreadable"
+            state = replace(
+                state, failed=(spec, MISSING if record_list(spec) else FORBIDDEN), why="unreadable"
+            )
             continue
         if (
             fresh is not None
@@ -1105,9 +1085,9 @@ def _spec_path(
             is not None
         ):
             return early_scope
-        spec = canonical_tables(spec, snapshot.table_aliases)
-        service = requested_service(snapshot, question, chosen)
-        if service is not None and (service_mismatch := service.mismatch(snapshot, spec)):
+        spec = canonical_tables(spec, state.snapshot.table_aliases)
+        service = requested_service(state.snapshot, question, chosen)
+        if service is not None and (service_mismatch := service.mismatch(state.snapshot, spec)):
             if attempt:
                 from core.query.asked_words import asked as asked_words
 
@@ -1124,7 +1104,7 @@ def _spec_path(
                         ),
                     }
                 ), None
-            failed, why = (spec, service_mismatch), "compile"
+            state = replace(state, failed=(spec, service_mismatch), why="compile")
             continue
         # A multi-query plan needs the person's selection first: it never waits for the
         # data clocks. Its saved parts are validated below without executing a query.
@@ -1132,8 +1112,10 @@ def _spec_path(
             len(spec.parts) >= 2 or (spec.chat.strip() and not spec.clarify)
         )
         if fresh is not None and not no_data:
-            snapshot = _fresh_for_plan(fresh, hinted, spec, question, today, chosen)
-        if via_repair is not None and not via_repair.still_valid(snapshot):
+            state = replace(
+                state, snapshot=_fresh_for_plan(fresh, hinted, spec, question, today, chosen)
+            )
+        if state.via_repair is not None and not state.via_repair.still_valid(state.snapshot):
             return refused_via()
         if not authored.replayed and days_not_stated(question, spec):
             # Days the question does not state (a relative phrase, a date without its
@@ -1141,43 +1123,38 @@ def _spec_path(
             # (relative_days). Read once more, naming its kind; read so twice, not answered
             # here: the days would be the model's.
             if attempt:
-                if doubted:
-                    return doubted
+                if state.doubted:
+                    return state.doubted
                 unstated = note("period.unstated")
                 return result.model_copy(update={"message": unstated.text}), _fell(
                     "period.unstated", unstated.text
                 )
-            failed, why = (spec, _RELATIVE_DAYS), "relative_days"
+            state = replace(state, failed=(spec, _RELATIVE_DAYS), why="relative_days")
             continue
         if not authored.replayed and (
-            guessed := calendar_guessed(snapshot, spec, answered, question)
+            guessed := calendar_guessed(state.snapshot, spec, answered, question)
         ):
             # A fiscal year or another calendar the data or the project defines, written
             # as days by the writer's own convention (period_calendar): read once more,
             # told to filter on the column defining it or ask back; so again, asked back.
             if attempt:
                 result.spec = spec
-                return _asked_back(result, snapshot, calendar_asked(snapshot, spec))
-            failed, why = (spec, guessed), "calendar"
+                return _asked_back(result, state.snapshot, calendar_asked(state.snapshot, spec))
+            state = replace(state, failed=(spec, guessed), why="calendar")
             continue
         try:
-            spec, period_said = resolved(snapshot, spec, today, question, chosen)
+            period = read_period(state.snapshot, spec, today, question, chosen)
         except PeriodAsked as asked:
             # Which year of the data a period said without one means (relative_days).
             result.spec = spec
-            return _asked_back(result, snapshot, asked.asking)
+            return _asked_back(result, state.snapshot, asked.asking)
         except ResolveError as error:
-            failed, why = (spec, str(error)), "relative_days"
+            state = replace(state, failed=(spec, str(error)), why="relative_days")
             continue
-        result._periods = stated_periods(period_said)
-        # An age or tenure bound of the period's subjects, held on its last day (code's).
-        spec, aged = age_reference(snapshot, spec, question, today)
-        period_said = [*period_said, *aged]
-        spec = settle(snapshot, spec)
-        # Each metric among its namesakes as the question's sense of time says (events,
-        # a day's state, a total to date); a sense no metric has is the answer itself,
-        # not passed on: another path would read another figure for it.
-        reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
+        result._periods = stated_periods(list(period.notes))
+        meaning = read_meaning(state.snapshot, period, today, question)
+        period_said = list(meaning.notes)
+        reading = meaning.reading
         # A sense refused is said after the family and service gates: a question back
         # they allow is asked, never lost to it (N review 2026-10-22, fix 3; No 42).
         sense_refused = reading.refused
@@ -1186,10 +1163,10 @@ def _spec_path(
         if not spec.answerable and spec.clarify:
             from core.query.partitioned_scope import resolved_clarification
 
-            scope = resolved_clarification(snapshot, question, spec.clarify, chosen)
+            scope = resolved_clarification(state.snapshot, question, spec.clarify, chosen)
             if scope:
                 if not attempt:
-                    failed, why = (spec, scope), "compile"
+                    state = replace(state, failed=(spec, scope), why="compile")
                     continue
                 # The same resolved question is not a new request for user input.
                 return result.model_copy(update={"status": "not_answerable"}), _fell(
@@ -1199,7 +1176,7 @@ def _spec_path(
         # Not in a question its spec splits: each part, asked on its own, probes for
         # itself; what the whole would measure is dropped with the split (N-review fix 8).
         splits = not spec.answerable and len(spec.parts) >= 2
-        probe = None if splits else probing(snapshot, run_sql)
+        probe = None if splits else probing(state.snapshot, run_sql)
         # The model's own question back among tables a value tells apart: read again in
         # the options holding it (one, or each apart), not asked.
         if (
@@ -1207,25 +1184,34 @@ def _spec_path(
             and not splits
             and spec.clarify
             and not attempt
-            and (settled := resolved_by_value(snapshot, question, spec, probe))
+            and (settled := resolved_by_value(state.snapshot, question, spec, probe))
         ):
-            failed, why = (spec, settled), "compile"
+            state = replace(state, failed=(spec, settled), why="compile")
             continue
         service_said: list[Note] = []
         deferred: list[bool] = []
         spec, ended = _what_it_asks(
-            result, spec, snapshot, question, chosen, split, part, probe, service_said, deferred
+            result,
+            spec,
+            state.snapshot,
+            question,
+            chosen,
+            split,
+            part,
+            probe,
+            service_said,
+            deferred,
         )
         if ended is None:
             # One service's table of several the question did not pick (service_choice):
             # every service apart, or asked back.
             spec, ended, said_of_service = _service_asks(
-                result, spec, snapshot, question, chosen, probe
+                result, spec, state.snapshot, question, chosen, probe
             )
             service_said += [said_of_service] if said_of_service else []
             if ended is None and deferred:
                 # The service decided without asking: its own metrics asked among now.
-                spec, ended = _metric_asks(result, spec, snapshot, question, chosen)
+                spec, ended = _metric_asks(result, spec, state.snapshot, question, chosen)
         if sense_refused and (ended is None or ended[0].status != "needs_clarification"):
             result.spec = spec
             return result.model_copy(
@@ -1237,78 +1223,34 @@ def _spec_path(
         from core.query.data_availability import (
             DataUnavailable,
             ensure_available,
-            ensure_sql_available,
         )
 
         try:
-            ensure_available(snapshot, spec_tables(snapshot, spec, scope_refs=True))
+            ensure_available(state.snapshot, spec_tables(state.snapshot, spec, scope_refs=True))
         except DataUnavailable as error:
             return result.model_copy(
                 update={"status": "not_answerable", "message": str(error), "sql": ""}
             ), None
-        # A person's default filter, for a question naming no value of its column (정의 표
-        # scope.default_filter): its condition added, compiled as the spec's own.
-        # A reading of a term's values the person picked earlier, as its exact values.
-        from core.query.matched_values import chosen_values
-
-        spec, picked_said = chosen_values(spec, chosen)
-        # A pattern the writer cut out of a word ('%iabetes mellitus type 2%') is read as
-        # contained, its matched values exactly (matched_values.fragment_values).
-        from core.query.matched_values import fragment_values
-
-        rows_of = _spec_rows(snapshot, question, today, reading.read, run_sql)
-        several: list[tuple[str, list[str]]] = []
-        reread = not values_read
-        fragment = fragment_values(spec, rows_of, several if reread else None)
-        spec, fragment_said = fragment
-        if several:
-            # A fragment holding several values: which the question means is the
-            # writer's, read again with them (one reading more when the last was spent).
-            from core.query.matched_values import sent_back
-
-            values_read, readings = True, max(readings, attempt + 2)
-            failed, why = (spec, sent_back(several) or ""), "matched_values"
+        rows_of = _spec_rows(state.snapshot, question, today, reading.read, run_sql)
+        values = read_values(spec, chosen, rows_of, values_read=state.values_read)
+        spec = values.spec
+        if values.correction is not None:
+            state = state.retry_values(attempt, spec, values.correction)
             continue
-        picked_said = [*picked_said, *fragment_said]
-        undefaulted, spec = spec, with_default_filters(snapshot, spec, question)
-        result.spec = spec
-        # A question saying who asks, of a default filter that would decide whose rows: the
-        # conversation's pick, else asked back (scope_choice; user ruling 2026-10-23).
-        from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
-
-        every: list[Note] = []
-        if picked(snapshot, spec) == "all":
-            # Only the asker's scope lifted: every other default kept (b94768e6c review).
-            every = picked_all_notes(snapshot, spec)
-            spec = every_reading(snapshot, spec, undefaulted, question)
-            result.spec = spec
-        elif (
-            scope := scope_choice(
-                snapshot,
-                spec,
-                undefaulted,
-                [question, person_words() or ""],
-                rows_of,
-                question,
-            )
-        ) is not None:
-            return _asked_back(result, snapshot, scope)
-        # One the question (or the spec's breakdown) lifted is said, never silent.
-        scoped: list[Note] = [
-            *service_said,
-            *lifted_notes(snapshot, undefaulted, question),
-            *every,
-            # A table read that the asker's default does not reach: said (Q review No 47).
-            *([] if every else uncovered_notes(snapshot, spec, question)),
-        ]
-        with span("spec.validate", correction=bool(failed)):
-            made = _compiled(snapshot, spec, question, today, sense_read=reading.read)
-            if via_repair is not None and made.ready is None:
+        picked_said = values.notes
+        scope = read_scope(state.snapshot, spec, question, rows_of, service_said, record_spec)
+        undefaulted, spec = scope.original, scope.spec
+        if scope.asking is not None:
+            return _asked_back(result, state.snapshot, scope.asking)
+        scoped = list(scope.notes)
+        with span("spec.validate", correction=bool(state.failed)):
+            made = _compiled(state.snapshot, spec, question, today, sense_read=reading.read)
+            if state.via_repair is not None and made.ready is None:
                 # This episode repairs one reference only. A newly revealed refusal
                 # must not offer another role, drop a figure, or open a later engine.
                 return refused_via()
             if made.figures and (
-                rest := _rest_compiled(snapshot, spec, made, question, today, reading)
+                rest := _rest_compiled(state.snapshot, spec, made, question, today, reading)
             ):
                 # One part's figures the data does not link: the others answered, those
                 # named (part_unmet.py), never all refused nor any dropped unsaid.
@@ -1318,85 +1260,39 @@ def _spec_path(
             unmet = made.refusal is not None and made.refusal.code in DATA_UNMET
             refused_by_default = False
             if made.ready is None and not made.ended and spec.defaulted and not unmet:
-                plain = _compiled(snapshot, undefaulted, question, today, sense_read=reading.read)
-                refused_by_default = plain.ready is not None
-        if made.refusal is not None and made.refusal.code in {"path.ambiguous", "path.invalid"}:
-            refused = _ambiguous_path(result, snapshot, made.refusal, made.said)
-            # Existing relationship choices take precedence. Only one malformed
-            # model-authored reference with one structural path may be sent back;
-            # neither coverage nor a later SQL engine chooses its replacement.
-            if (
-                made.refusal.code != "path.invalid"
-                or attempt
-                or authored.replayed
-                or refused[0].status == "needs_clarification"
-                or written is None
-            ):
-                return refused
-            via_repair = prepare_via_repair(snapshot, written, made.refusal.params)
-            if via_repair is None:
-                return refused
-            via_refused = refused
-            failed, why = (via_repair.written, via_repair.diagnostic), "compile"
-            last_refusal, last_said = made.refusal, made.said
-            continue
-        if unmet and not attempt and _breakdown_apart(snapshot, spec):
-            # Its figure read on another table than its breakdown, the data linking them
-            # none: the writer's pick of the figure's table, not the data's answer (a
-            # namesake figure of another service's devices, broken down by the registry's
-            # model: 2026-10-28). Read once more, told so.
-            failed, why = (spec, _UNLINKED), "unlinked"
-            continue
-        if unmet:
-            # The data does not link what the spec counts, as measured (DATA_UNMET): no
-            # reading again and no later path's SQL links it; said so, not tried again.
-            if doubted:
-                return doubted
-            assert made.refusal is not None
-            result.spec = spec
-            return result.model_copy(
-                update={"status": "not_answerable", "message": made.said, "refusal": made.refusal}
-            ), _fell(DATA, made.said).model_copy(update={"code": made.refusal.code})
-        if refused_by_default:
-            # Refused with the default's condition and not without it (a figure of a table
-            # that cannot reach the column): never answered without it. The model's spec
-            # holds no default to write again; a later path is asked with it required
-            # (direct.py), and none answering, the refusal says why (eval 2026-10-20:
-            # unscoped figures were answered, five notes the only sign).
-            if doubted:
-                return doubted
-            assert made.refusal is not None
-            result.spec = spec
-            unreached = default_filter_notes(snapshot, spec, "scope.default_filter_unreached")
-            reason = " ".join([made.said, *(n.text for n in unreached)])
-            refused = result.model_copy(
-                update={"message": reason, "refusal": made.refusal, "notes": unreached}
-            )
-            return refused, _fell(DEFAULT_UNAPPLIED, reason).model_copy(
-                update={"code": made.refusal.code}
-            )
-        if made.crash and result.plan_crash is None:
-            result.plan_crash = made.crash  # one record per question, its first crash
-        compiled = made.ready
-        if compiled is None:
-            failed, why = (spec, made.told), "compile"
-            last_refusal, last_said = made.refusal, made.said
-            if made.ended:
-                break  # the plan's own mistake: no retry reads it again; a later path tries
-            continue
-        if policy().flow and previous_sql == compiled.sql and why == "run" and semantic_run:
-            if doubted:
-                return (
-                    doubted[0].model_copy(
-                        update={"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}
-                    ),
-                    doubted[1],
+                plain = _compiled(
+                    state.snapshot, undefaulted, question, today, sense_read=reading.read
                 )
+                refused_by_default = plain.ready is not None
+        decision = after_compile(
+            result,
+            state,
+            spec,
+            made,
+            attempt=attempt,
+            replayed=authored.replayed,
+            refused_by_default=refused_by_default,
+            ambiguous=partial(_ambiguous_path, result, state.snapshot),
+            breakdown=partial(_breakdown_apart, state.snapshot, spec),
+            unlinked_diagnostic=_UNLINKED,
+        )
+        if isinstance(decision, FinishedReading):
+            return decision.outcome
+        if isinstance(decision, RetryReading):
+            state = decision.state
+            continue
+        if isinstance(decision, StoppedReading):
+            state = decision.state
             break
-        previous_sql = compiled.sql
-        if snapshot._source_context and (
+        compiled = made.ready
+        assert compiled is not None
+        state = replace(state, previous_sql=compiled.sql)
+        if state.snapshot._source_context and (
             missing := grounding_check(
-                snapshot, question, _logical_reads(snapshot, compiled.sql), tuple(spec.used_terms)
+                state.snapshot,
+                question,
+                _logical_reads(state.snapshot, compiled.sql),
+                tuple(spec.used_terms),
             )
         ):
             return result.model_copy(
@@ -1406,19 +1302,20 @@ def _spec_path(
                     "refusal": _refusal(missing.code, {"term": missing.term}),
                 }
             ), None
-        shown = _shown(result, spec, compiled, snapshot, period_said, reading, scoped)
+        shown = _shown(result, spec, compiled, state.snapshot, period_said, reading, scoped)
         # What it is about to compute, told before the step that runs it (spec_running).
         # Relationship notes normally join the answer after the query succeeds
         # (_found). The current plan needs those same labels before SQL starts,
         # without adding them to the answer early or duplicating its final notes.
         from core.query.join_choice import selected_notes
 
-        relationships = selected_notes(snapshot, spec)
+        relationships = selected_notes(state.snapshot, spec)
         plans(spec, [*result.notes, *relationships])
         on_step("query")
         spec_runs(spec)
         sized = estimate(
-            on_source(snapshot, snapshot.table(compiled.base_table).source_id), compiled.sql
+            on_source(state.snapshot, state.snapshot.table(compiled.base_table).source_id),
+            compiled.sql,
         )
         if sized.refusing_bytes > QUESTION_SCAN_BUDGET_BYTES:
             # Measured by the columns it reads (scan_estimate): over the question's budget
@@ -1426,17 +1323,8 @@ def _spec_path(
             return _over_budget(result, spec, sized)
         started = time.monotonic()
         try:
-            ensure_sql_available(
-                snapshot, compiled.sql, snapshot.table(compiled.base_table).source_id
-            )
-            from core.query.row_policy import certified_sql
-
-            # A query applying rules the person may not see comes with the one they may.
-            checked = [compiled.checked_sql] if compiled.checked_sql else []
-            rows = run_sql(
-                compiled.base_table,
-                certified_sql(snapshot, compiled.sql, compiled.base_table),
-                *checked,
+            rows = execute_query(
+                state.snapshot, compiled.base_table, compiled.sql, compiled.checked_sql, run_sql
             )
         except DataUnavailable as error:
             return result.model_copy(
@@ -1448,10 +1336,15 @@ def _spec_path(
             return _capped(result, spec, error)
         except QueryFailed as error:
             if isinstance(error, SelectionMismatch):
-                result.refusal = mismatched = Refusal(code=error.code)
-            detail = _PATH_FAILED if roles_locked else str(error)
-            failed, why = (spec, f"쿼리 실행 실패: {detail}"), "run"
-            semantic_run = semantic_failure(error)
+                result.refusal = Refusal(code=error.code)
+                state = replace(state, mismatched=result.refusal)
+            detail = _PATH_FAILED if state.roles_locked else str(error)
+            state = replace(
+                state,
+                failed=(spec, f"쿼리 실행 실패: {detail}"),
+                why="run",
+                semantic_run=semantic_failure(error),
+            )
             continue
         except SourceUnreachable as error:
             # The source not reached: no reading again runs it (source.unreachable).
@@ -1460,88 +1353,60 @@ def _spec_path(
             result.elapsed_ms["query"] = result.elapsed_ms.get("query", 0) + int(
                 (time.monotonic() - started) * 1000
             )
-        if mismatched is not None and result.refusal is mismatched:
-            result.refusal = mismatched = None
-        own, said = compiled.rows(rows.rows)
-        # The types of the columns `rows` kept: those of the carried ones taken off.
-        typed = len(rows.types) - compiled.carried
-        rows = replace(rows, rows=own, types=rows.types[:typed] if typed > 0 else ())
+        if state.mismatched is not None and result.refusal is state.mismatched:
+            result.refusal = None
+            state = replace(state, mismatched=result.refusal)
+        rows, said = own_rows(rows, compiled.rows, compiled.carried)
         # The compiler proved these requested days are beyond the data's coverage.
         # NULL is the correct outcome, not evidence of conflicting query conditions.
         # Still review the SQL against the question below; only the empty-result retry
         # and fallback are unnecessary.
         unavailable = any(n.code in _NO_DATA for n in result.notes)
-        absent = (
-            _quoted_absent(snapshot, spec, question, probe)
-            if quoted(question) and not unavailable and _says_nothing(rows.rows, len(spec.measures))
-            else None
+        checked_rows = check_rows(
+            result,
+            state,
+            spec,
+            rows,
+            question,
+            attempt=attempt,
+            unavailable=unavailable,
+            quoted_absent=partial(_quoted_absent, state.snapshot, spec, question, probe),
+            picked_none=partial(
+                _picked_none, compiled, rows, len(spec.measures), run_sql, state.snapshot
+            ),
+            unlike_diagnostic=lambda unlike: _UNLIKE.format(said=", ".join(unlike)),
+            empty_diagnostic=_EMPTY,
         )
-        if absent is not None:
-            # A value the question quotes that the table compared is measured not to hold:
-            # said so, never a count of 0 or no rows (O review, case 3).
-            result.spec = spec
-            return result.model_copy(
-                update={"status": "not_answerable", "message": absent, "rows": []}
-            ), _fell("not_answerable", absent, sql=result.sql)
-        unlike = (
-            unlike_stored(snapshot, spec)
-            if not unavailable and _says_nothing(rows.rows, len(spec.measures))
-            else []
-        )
-        if unlike and not attempt:
-            # A literal written apart from its column's values (U review No 43): read once
-            # more with them said, never answered as nothing on the first reading.
-            failed, why = (spec, _UNLIKE.format(said=", ".join(unlike))), "empty"
+        if isinstance(checked_rows, FinishedReading):
+            return checked_rows.outcome
+        if isinstance(checked_rows, RetryReading):
+            state = checked_rows.state
             continue
-        if unlike:
-            result.notes.append(note("answer.literal_unlike_values", columns=", ".join(unlike)))
-        none = (
-            None
-            if unavailable
-            else _picked_none(compiled, rows, len(spec.measures), run_sql, snapshot)
-        )
-        if none:
-            # A date picked among no row leaves every row without one: not an answer of
-            # empty values, but a spec to read again with the conditions that chose none.
-            failed, why = (spec, none), "picked_none"
-            continue
-        if (
-            not unavailable
-            and not attempt
-            and rows.rows
-            and _all_empty(rows.rows, len(spec.measures))
-        ):
-            # Conditions that miss each other (an id guessed beside a name) leave nothing:
-            # read once more before another path tries.
-            failed, why = (spec, _EMPTY), "empty"
-            continue
-        if attempt and failed:
-            result.notes.append(note(f"answer.retried_{why}"))
-            _log_retried(question, why, str(failed[1]))
+        if attempt and state.failed:
+            result.notes.append(note(f"answer.retried_{state.why}"))
+            _log_retried(question, state.why, str(state.failed[1]))
         found, rows = _found(
-            result, spec, compiled, rows, said, snapshot, shown, sized, authored, relationships
+            result,
+            spec,
+            compiled,
+            rows,
+            said,
+            state.snapshot,
+            shown,
+            sized,
+            authored,
+            relationships,
         )
-        found._count_rows = _spec_counter(snapshot, spec, compiled, run_sql, found)
-        found._count_outside = _spec_outside(snapshot, spec, question, today, reading.read, run_sql)
+        found._count_rows = _spec_counter(state.snapshot, spec, compiled, run_sql, found)
+        found._count_outside = _spec_outside(
+            state.snapshot, spec, question, today, reading.read, run_sql
+        )
         # A name it filtered by that several rows hold (two playlists named "Music"): said.
-        found.notes += shared_name_notes(snapshot, spec, run_sql)
-        # The values a text's containment matched over the answer's own rows, said; a term
-        # some values hold only inside a longer word asked back (matched_values).
-        from core.query.matched_values import match_check
-
-        seen: list[tuple[str, list[str]]] = []
-        # The values are read again before any question back: asked only when the
-        # reading of them still holds the term inside longer words (2026-10-23:
-        # '%diabetes%' for "2형 당뇨" asked Prediabetes or not, "2형" never applied).
-        matched, asking = match_check(spec, rows_of, seen, ask=values_read)
-        from core.query.matched_values import sent_back
-
-        if asking is None and not values_read and (values := sent_back(seen)):
-            # A containment matching several values, read once more with them: the
-            # question's words against the data's values, never a pattern guessed from a
-            # catalog that lists none (2026-10-22: '%type 2%' for "2형 당뇨").
-            values_read, readings = True, max(readings, attempt + 2)
-            failed, why = (spec, values), "matched_values"
+        found.notes += shared_name_notes(state.snapshot, spec, run_sql)
+        matched_reading = read_matches(spec, rows_of, values_read=state.values_read)
+        matched, asking = matched_reading.notes, matched_reading.asking
+        if matched_reading.correction is not None:
+            state = state.retry_values(attempt, spec, matched_reading.correction)
             continue
         if asking is not None:
             asked = result.model_copy(
@@ -1568,44 +1433,33 @@ def _spec_path(
             if not attempt:
                 # Read once more (never refused): a condition or window that tells no rows
                 # apart leaves a figure so. The first answer stands if the second fails.
-                doubted = (found, None)
+                state = replace(state, doubted=(found, None))
                 retry = _CONSTANT.format(measure=label, groups=len(rows.rows), value=value)
-                failed, why = (spec, retry), "constant_figure"
+                state = replace(state, failed=(spec, retry), why="constant_figure")
                 continue
         if not check:
             return found, None
         # Compiled and run is not yet answered: read what the SQL computes against the question.
         on_step("review")
-        found, verdict = _reviewed(result, found, question, spec, snapshot, client, model_id)
+        found, verdict = _reviewed(result, found, question, spec, state.snapshot, client, model_id)
         if verdict.answers:
             return found, None
         doubt = _doubted("queryspec", verdict, result.sql)
-        if roles_locked:
-            # A later engine cannot represent the selected role, and a doubtful
-            # answer must not expose its rows while no valid replacement exists.
-            refusal = _refusal("review.relationship_unconfirmed", {})
-            return found.model_copy(
-                update={
-                    "status": "not_answerable",
-                    "message": KO[refusal.code],
-                    "refusal": refusal,
-                    "rows": [],
-                    "columns": [],
-                    "column_types": [],
-                    "column_readings": [],
-                    "total_rows": None,
-                    "read": None,
-                }
-            ), doubt
-        if attempt:
-            return found, doubt
-        # Doubted once: the engine reads the question again with the doubt before any other
-        # path is tried. The compiled answer stays unless another reading holds.
-        doubted = (found, doubt)
-        failed, why = (spec, _DOUBTED.format(problem=verdict.problem)), "doubted"
-    if doubted:
-        return doubted
-    return _not_answered(result, failed, why, last_refusal, last_said)
+        reviewed = after_review(
+            state,
+            spec,
+            found,
+            doubt,
+            attempt=attempt,
+            relationship_refusal=lambda: _refusal("review.relationship_unconfirmed", {}),
+            diagnostic=_DOUBTED.format(problem=verdict.problem),
+        )
+        if isinstance(reviewed, FinishedReading):
+            return reviewed.outcome
+        state = reviewed.state
+    if state.doubted:
+        return state.doubted
+    return _not_answered(result, state.failed, state.why, state.last_refusal, state.last_said)
 
 
 def _spec_rows(
@@ -3044,13 +2898,6 @@ def _gated(answer: Answer, doubt: Fallthrough | None) -> Answer:
     )
 
 
-def _zero(value: str | None) -> bool:
-    try:
-        return float(value or "") == 0
-    except ValueError:
-        return False
-
-
 def constant_figure(rows: list[list[str | None]], spec: QuerySpec) -> tuple[str, str] | None:
     """(the label, the value) of a figure of rows of its own (a window, conditions, rows
     elsewhere) that is 0 or empty in every one of five or more groups while another
@@ -3112,23 +2959,6 @@ def _picked_none(
         if not found.rows or found.rows[0][0] in (None, "0"):
             return point.said.text
     return None
-
-
-def _says_nothing(rows: Sequence[Sequence[str | None]], measures: int) -> bool:
-    """No rows, or a figure empty or 0 in every row."""
-    if not rows:
-        return True
-    # A row narrower than the measures (no column for some of them) says only of those
-    # it has.
-    width = min(measures, min(len(row) for row in rows))
-    return any(
-        all(row[-width + j] is None or _zero(row[-width + j]) for row in rows) for j in range(width)
-    )
-
-
-def _all_empty(rows: list[list[str | None]], measures: int) -> bool:
-    """Every figure of every row is empty: what was kept and dropped left nothing."""
-    return bool(measures) and all(all(v is None for v in row[-measures:]) for row in rows)
 
 
 def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer:
@@ -3651,8 +3481,6 @@ def early_choice(
     written (no model call): a family named with none of its members (family_asked), a
     word naming metrics apart said with nothing telling them apart (metric_asked). The
     checks after the spec (_what_it_asks) stay, for what only a spec decides."""
-    if not policy().flow:
-        return None
     return family_asked(snapshot, question, chosen) or metric_asked(snapshot, question)
 
 
