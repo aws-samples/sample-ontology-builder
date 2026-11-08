@@ -218,7 +218,14 @@ def _come_to(q: _Query, s: SemiJoin) -> exp.Expr:
     names = [f"k{i}" for i in range(len(keys))]
     rows = exp.select(
         *(aliased(k, n) for k, n in zip(keys, names, strict=True)),
-        aliased(_aggregate(having.agg, target), "v"),
+        aliased(
+            _aggregate(
+                having.agg,
+                target,
+                input_type=inner.type_of(having.column) if having.column is not None else "",
+            ),
+            "v",
+        ),
     ).from_(source)
     for join in inner.joins:
         rows = rows.join(join)
@@ -384,7 +391,12 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     by: exp.Expr | None = q.ref(measure.by) if measure.by is not None else None
     if by is not None and kept is not None:
         by = exp.Case(ifs=[exp.If(this=kept, true=by)])
-    return _empty_as_said(q, m, _aggregate(measure.agg, target, by), kept)
+    input_type = (
+        q.type_of(measure.target)
+        if measure.target is not None and measure.gap is None and m.elapsed is None
+        else ""
+    )
+    return _empty_as_said(q, m, _aggregate(measure.agg, target, by, input_type=input_type), kept)
 
 
 def _select(q: _Query, shown: Project) -> exp.Select:
@@ -425,6 +437,7 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
     source: exp.Expr
     if isinstance(node, InnerRows):
         # The inner query's rows, read as a table: one aggregation, or over a calendar.
+        q.input_types = {output.name: output.sql_type for output in node.query.outputs}
         if is_part(node.query):
             inner = _Query(q.names, drop_hidden=q.drop_hidden)
             select = _select(inner, node.query)

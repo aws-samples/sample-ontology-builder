@@ -73,10 +73,15 @@ class _Query:
     grouped: bool = False
     # alias -> the days its rows are read on, where known (_Days).
     days: dict[str, _Days] = field(default_factory=dict)
+    # InnerRows' actual projected types override its synthetic binding's broad types.
+    input_types: dict[str, str] = field(default_factory=dict)
 
     def ref(self, column: BoundColumn) -> exp.Column:
         chain = tuple(j.id for j in column.via)
         return col(self.aliases[chain], column.name)
+
+    def type_of(self, column: BoundColumn) -> str:
+        return self.input_types.get(column.name, column.type) if not column.via else column.type
 
 
 def days_read(table: BoundTable, filters: list[Filter]) -> _Days | None:
