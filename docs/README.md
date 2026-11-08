@@ -22,6 +22,7 @@
 
 ## 변경과 검토
 
+- [DECIMAL 평균 후속 보완](decimal-average-followup.md): native 확인, 평균 타입, 감사 조회와 로컬 로그 마스킹
 - [2026-11-08 전체 리뷰 보완](project-review-fixes-2026-11-08.md): 수치 경계, 문서 감사, 스트림 인증, 시도 상태와 flow 정리
 - [2026-11-05 리뷰 수정](review-fixes-2026-11-05.md): 변경 내용, 검증 결과, 배포 전 확인 사항
 - [HEAD 대비 저장 spec 영향](COMPILE-IMPACT.json): 같은 입력의 상태 전이와 SQL 변경 집계

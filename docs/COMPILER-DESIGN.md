@@ -546,14 +546,24 @@ check가 하는 것(노드를 가로지른다):
 - 계획 해석기는 만들지 않는다. lower 디버깅이 필요해지면 그때 추가한다.
 
 수치 비교에서 정수와 Decimal은 정확히 비교하고, 실제 float 결과에만 허용 오차를 둔다.
-로컬 오라클의 정수·Decimal AVG는 합과 나눗셈을 정확히 계산한 뒤 최종 float로 변환한다. 합성 행은 선언된
-DOUBLE의 binary64, REAL/FLOAT의 binary32 저장 정밀도로 먼저 읽고, 정수·Decimal 입력은 유지한다.
+합성 행은 선언된 DOUBLE의 binary64, REAL/FLOAT의 binary32 저장 정밀도로 먼저 읽는다.
+정수와 Decimal의 합계·비교는 그 정밀도를 유지한다. 정수 AVG의 기존 로컬 계산은 정확한 합·나눗셈
+후 float 변환이며, 아래 DECIMAL 캡처가 다른 숫자형의 native 검증까지 넓힌 것은 아니다.
 
-이 AVG 계산은 DuckDB 차등 검사의 수치 보존이며 native Trino/Athena와의 동등성 보장은 아니다.
-검토한 Trino 477 `DecimalAverageAggregation` 소스는 결과를 입력과 같은 `decimal(p,s)`로 반환하고
-같은 scale에서 HALF_UP 반올림한다. 예를 들어 scale 0에서 합계 1을 2행으로 나누면 native 결과는
-1이며 이후 DOUBLE CAST도 1.0이다. 로컬 DuckDB/오라클의 0.5와 다르다. 생산 AVG는 변경하지 않았고,
-현재 Athena에서 이 경계를 실측하지 않았다. native 동등성은 별도의 DECIMAL AVG conformance가 필요하다.
+DECIMAL AVG는 입력을 각각 DOUBLE로 변환한 뒤 평균을 낸다. 컴파일러는
+`avg(CAST(x AS DOUBLE))`를 쓰고 오라클도 같은 입력 변환 순서를 따른다. 일반·그룹·조건부 평균,
+`rows_in.having`, 이동평균, 내부 집계 위의 평균에 같은 규칙을 적용한다. 내부 집계는 일반화된
+바깥 BoundColumn 타입 대신 내부 Project가 선언한 실제 출력 타입을 읽는다.
+
+2026-11-08 Athena engine version 3의 한 VALUES 질의(스캔0바이트)로 21개 조합을 확인했다.
+`decimal(5,0)`의 `[0,1]`은 기존 `CAST(avg(x) AS DOUBLE)`이 1.0, 입력을 먼저 변환하면 0.5다.
+`decimal(5,2)`의 `[0.00,0.01]`은 0.01에서 0.005로 바뀐다. NULL·음수·3분의1과 타입도
+`tests/conformance/trino.json`의 개별 원본 응답으로 고정한다. 원래 probe 기대값은 바꾸지 않았다.
+
+이는 임의 정밀도 평균이 아니다. 개별 값을 binary64로 읽으므로 큰 값의 하위 자릿수가 사라질 수
+있다. DECIMAL `[10^37+1,-10^37]`의 수학적 평균은 0.5지만 DOUBLE 입력 평균은 0.0이며 실제
+Athena에서도 확인됐다. 이 경계를 테스트에서 0.5로 숨기지 않는다. SUM을 DOUBLE로 바꾸지는
+않는다. 상세 범위와 기록은 [DECIMAL 평균 후속 보완](decimal-average-followup.md)을 본다.
 
 REAL/FLOAT 조건값을 비교할 때에는 유한한 binary64 값이 binary32 왕복 뒤에도 정확히 같은
 부분집합(`0.5`, `5e-1`, `-5E-1` 등)을 지원한다. `0.1`, `1e-1`처럼 SQL literal의 타입 승격에
