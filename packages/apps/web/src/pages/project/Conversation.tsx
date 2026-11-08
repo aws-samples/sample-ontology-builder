@@ -39,7 +39,7 @@ import { requestFamilies } from './request-families';
 import { certifiedResults } from './certified-results';
 import { calculationPreviews } from './calculation-previews';
 import { usePreviewClock } from './usePreviewClock';
-import { useRequestChoiceHosts } from './useRequestChoiceHosts';
+import { useRequestHosts } from './useRequestHosts';
 import { ChoiceDrafts } from './ChoiceDrafts';
 import { ConversationProgress } from './ConversationProgress';
 import { ConversationActivity, HistoryHost } from './ConversationActivity';
@@ -148,7 +148,8 @@ export function Conversation({
     accessEpoch,
   } = useQuestionLifecycle({ projectId, enabled, current, setCurrent, model, setText, useAgent });
   const availability = useAgentAvailability(projectId, current, useAgent && enabled);
-  const { hosts: choiceHosts, refFor: choiceHostRef } = useRequestChoiceHosts();
+  const { hosts: choiceHosts, refFor: choiceHostRef } = useRequestHosts();
+  const { hosts: responseHosts, refFor: responseHostRef } = useRequestHosts();
   const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null);
   const last = thread.at(-1);
   const shownThread = useMemo(() => acknowledgedChoices(thread, turns), [thread, turns]);
@@ -210,6 +211,16 @@ export function Conversation({
     }),
     [resultGroups],
   );
+  const responseGroups = useMemo(() => {
+    const byId = new Map(exchanges.map((exchange) => [exchange.question.id, exchange.question]));
+    const groups = new Map<string, string>();
+    for (const group of resultGroups) {
+      const question = byId.get(group.id);
+      const family = question && progressIndex.familyKey(question);
+      if (family) groups.set(family, group.id);
+    }
+    return groups;
+  }, [exchanges, resultGroups, progressIndex]);
   const activeProgressTurn = turns.findLast(
     (turn) => progress?.requestIds?.includes(turn.id) && turnActive(turn),
   );
@@ -497,6 +508,9 @@ export function Conversation({
             >
               {exchanges.map((exchange) => {
                 const family = familyLayout.byQuestion.get(exchange.question.id);
+                const responseGroup = responseGroups.get(
+                  progressIndex.familyKey(exchange.question) ?? '',
+                );
                 const ownsFamily = family?.owner.id === exchange.question.id;
                 const selectionFamily =
                   ownsFamily &&
@@ -513,6 +527,9 @@ export function Conversation({
                       choiceHost={family ? (choiceHosts.get(family.owner.id) ?? null) : null}
                       choiceHostRef={ownsFamily ? choiceHostRef(family.owner.id) : undefined}
                       choicesHidden={clarificationBusy}
+                      responseHost={
+                        responseGroup ? (responseHosts.get(responseGroup) ?? null) : undefined
+                      }
                       requestHeader={
                         ownsFamily ? (
                           <>
@@ -524,28 +541,30 @@ export function Conversation({
                                 snapshot={knowledge.data?.snapshot}
                               />
                             )}
-                            {family === activeFamily && requestWorking && (
-                              <div className="request-work">
-                                {activeProgressTurn ? (
-                                  <AgentTurnPanel
-                                    turn={activeProgressTurn}
-                                    live={live[activeProgressTurn.id]}
-                                    connection={connections[activeProgressTurn.id]}
-                                    forceActive
-                                    onResume={() => resume(activeProgressTurn.id)}
-                                  />
-                                ) : activeProgressQuestion ? (
-                                  <QuestionProgress
-                                    since={activeProgressQuestion.asked_at}
-                                    stage={activeProgressQuestion.stage}
-                                    step={activeProgressQuestion.step}
-                                  />
-                                ) : (
-                                  <ThinkingIndicator activity={t('progress.working')} />
-                                )}
-                              </div>
-                            )}
                           </>
+                        ) : undefined
+                      }
+                      requestProgress={
+                        ownsFamily && family === activeFamily && requestWorking ? (
+                          <div className="request-work">
+                            {activeProgressTurn ? (
+                              <AgentTurnPanel
+                                turn={activeProgressTurn}
+                                live={live[activeProgressTurn.id]}
+                                connection={connections[activeProgressTurn.id]}
+                                forceActive
+                                onResume={() => resume(activeProgressTurn.id)}
+                              />
+                            ) : activeProgressQuestion ? (
+                              <QuestionProgress
+                                since={activeProgressQuestion.asked_at}
+                                stage={activeProgressQuestion.stage}
+                                step={activeProgressQuestion.step}
+                              />
+                            ) : (
+                              <ThinkingIndicator activity={t('progress.working')} />
+                            )}
+                          </div>
                         ) : undefined
                       }
                       connection={connections[exchange.question.id]}
@@ -562,16 +581,18 @@ export function Conversation({
                     {resultGroups
                       .filter((group) => group.afterId === exchange.question.id)
                       .map((group) => (
-                        <RequestResults
-                          key={group.id}
-                          plan={group.plan}
-                          pickedId={onDesk?.id}
-                          replying={clarificationBusy}
-                          canEdit={canEdit}
-                          suggestions={suggestions}
-                          snapshot={knowledge.data?.snapshot}
-                          act={act}
-                        />
+                        <Fragment key={group.id}>
+                          <RequestResults
+                            plan={group.plan}
+                            pickedId={onDesk?.id}
+                            replying={clarificationBusy}
+                            canEdit={canEdit}
+                            suggestions={suggestions}
+                            snapshot={knowledge.data?.snapshot}
+                            act={act}
+                          />
+                          <div className="request-replies" ref={responseHostRef(group.id)} />
+                        </Fragment>
                       ))}
                   </Fragment>
                 );

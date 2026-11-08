@@ -54,6 +54,7 @@ export const AnswerSlot = memo(function AnswerSlot({
   embedded = false,
   onContentReady,
   responseMode = 'all',
+  prefaceThrough,
   showHistory = true,
   showProgress = true,
   choiceHost,
@@ -77,6 +78,7 @@ export const AnswerSlot = memo(function AnswerSlot({
   embedded?: boolean;
   onContentReady?: (ready: boolean) => void;
   responseMode?: 'all' | 'preface' | 'answer';
+  prefaceThrough?: number;
   showHistory?: boolean;
   /** A completed parent with actionable child choices has no work left to indicate. */
   showProgress?: boolean;
@@ -108,15 +110,14 @@ export const AnswerSlot = memo(function AnswerSlot({
         embedded={embedded}
         finishing={turn?.status === 'completed' && !turn.withheld && !turn.cancel_requested}
         draft={turn?.withheld || turn?.cancel_requested ? '' : turn?.draft}
-        agent={turn ? { turn, live, mode: responseMode } : undefined}
+        agent={turn ? { turn, live, mode: responseMode, prefaceThrough } : undefined}
         progress={
           showProgress &&
           turn &&
           question.status === 'running' &&
           !turn.cancel_requested &&
           !question.cancel_requested &&
-          !['waiting', 'failed', 'cancelled'].includes(turn.status) &&
-          responseMode !== 'answer' && (
+          !['waiting', 'failed', 'cancelled'].includes(turn.status) && (
             <AgentTurnPanel
               turn={turn}
               onResume={() => act.resume(question.id)}

@@ -225,7 +225,17 @@
 }
 
 /* The final explanation follows the result cards; an empty tail occupies no space. */
-.agent-answer-tail:not(:has(.agent-prose, .answer-wording-status)) {
+.agent-answer-tail:not(:has(.qa-answer > *, .answer-wording-status)) {
+  display: none;
+}
+
+.request-replies {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.request-replies:empty {
   display: none;
 }
 
