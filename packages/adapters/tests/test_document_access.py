@@ -1,10 +1,11 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID
 
 import boto3
 import pytest
 from moto import mock_aws
+from pydantic import ValidationError
 
 from adapters.persistence.expansion_store import DynamoExpansionRepository
 from application.knowledge.expansion_store import ExpansionConflict, InMemoryExpansionRepository
@@ -15,6 +16,7 @@ from application.projects.document_access import (
     CHANGE_PREFIX,
     PREFIX,
     DocumentAccess,
+    DocumentGrant,
     DocumentGrantChange,
 )
 from application.projects.repository import InMemoryProjectRepository, Project
@@ -107,6 +109,106 @@ def test_grant_and_revocation_keep_the_previous_decision_actor_time_and_reason(a
     assert access.records.get("p", ACCESS_EPOCH).revision == 2
     assert access.records.page("another-project", CHANGE_PREFIX)[0] == []
     assert access.notifications == ["p", "p"]
+    assert access.changes("p", "alice", target) == [first, second]
+    assert access.changes("p", "bob") == [first, second]
+
+
+def test_grant_history_reads_every_page_and_filters_exact_targets_within_the_project(
+    access, monkeypatch
+):
+    start = datetime(2026, 11, 8, tzinfo=UTC)
+    grant = DocumentGrant(readers=("reader",), reason="Approved", decided_by="alice")
+    history = [
+        DocumentGrantChange(
+            id=f"{i:032x}",
+            project_id="p",
+            target=(
+                f"collection:other-{i}"
+                if i < 102
+                else "document:guidebook"
+                if i == 102
+                else "document:guide"
+            ),
+            revision=2 if i == 104 else 1,
+            actor="alice",
+            at=start + timedelta(seconds=min(i, 103)),
+            before=grant if i == 104 else None,
+            after=grant,
+        )
+        for i in range(105)
+    ]
+    # Insert backwards; the final two decisions share a time and must keep id order.
+    for offset in range(0, len(history), 25):
+        puts = {
+            f"{CHANGE_PREFIX}{change.at.isoformat()}#{change.id}": change.model_dump(mode="json")
+            for change in list(reversed(history))[offset : offset + 25]
+        }
+        access.records.transact("p", dict.fromkeys(puts), puts)
+    foreign = history[-1].model_copy(update={"project_id": "other"})
+    foreign_key = f"{CHANGE_PREFIX}{foreign.at.isoformat()}#{foreign.id}"
+    access.records.transact(
+        "other", {foreign_key: None}, {foreign_key: foreign.model_dump(mode="json")}
+    )
+    # A current head is independent of its historical audit; most targets no longer exist.
+    access.records.transact(
+        "p", {PREFIX + "document:guide": None}, {PREFIX + "document:guide": grant.model_dump()}
+    )
+    page = access.records.page
+    cursors = []
+
+    def observed(project, prefix, limit=50, after=""):
+        cursors.append(after)
+        return page(project, prefix, limit, after)
+
+    monkeypatch.setattr(access.records, "page", observed)
+
+    assert access.changes("p", "alice", "document:guide") == history[-2:]
+    assert len(cursors) > 1 and cursors[0] == "" and cursors[1]
+    assert access.changes("p", "alice", "document:absent") == []
+    assert access.changes("p", "bob") == history
+    assert access.changes("p", "alice", "collection:other-0") == history[:1]
+    with pytest.raises(Refused) as refused:
+        access.changes("other", "alice")
+    assert refused.value.status_code == 404
+
+
+def test_a_project_without_grant_history_has_no_invented_decisions(access):
+    assert access.changes("p", "alice") == []
+
+
+@pytest.mark.parametrize(("user", "status"), [("outsider", 404), ("reader", 403), ("editor", 403)])
+def test_only_project_owners_can_read_grant_history(access, monkeypatch, user, status):
+    access.projects.add_member("p", "editor", Role.EDITOR)
+
+    def unread(*args, **kwargs):
+        pytest.fail("Unauthorized audit history was read")
+
+    monkeypatch.setattr(access.records, "page", unread)
+    with pytest.raises(Refused) as refused:
+        access.changes("p", user)
+    assert refused.value.status_code == status
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({"project_id": "another-project"}, ValueError),
+        ({"actor": None}, ValidationError),
+        ({"unexpected": "value"}, ValidationError),
+    ],
+)
+def test_corrupt_grant_history_is_not_silently_returned_or_skipped(access, changes, error):
+    access.set_grant("p", "alice", "document:guide", ["reader"], "Approved", None)
+    [row], _ = access.records.page("p", CHANGE_PREFIX)
+    access.records.transact("p", {row.key: row.revision}, {row.key: row.data | changes})
+
+    with pytest.raises(error):
+        access.changes("p", "alice", "document:guide")
+
+
+def test_grant_history_rejects_an_unsupported_target(access):
+    with pytest.raises(ValueError, match="document or collection target"):
+        access.changes("p", "alice", "table:guide")
 
 
 def test_an_existing_grant_without_an_audit_can_be_changed_without_inventing_its_history(access):

@@ -81,6 +81,27 @@ class DocumentAccess:
                 return found
             after = following
 
+    def changes(
+        self, project: str, user: str, target: str | None = None
+    ) -> list[DocumentGrantChange]:
+        """An owner's recorded grant decisions, oldest first, including deleted targets."""
+        require(self.projects, project, user, Role.OWNER)
+        if target is not None and not target.startswith(("document:", "collection:")):
+            raise ValueError("Document grant needs a document or collection target")
+        after = ""
+        found: list[DocumentGrantChange] = []
+        while True:
+            rows, following = self.records.page(project, CHANGE_PREFIX, 100, after)
+            for row in rows:
+                change = DocumentGrantChange.model_validate(row.data)
+                if change.project_id != project:
+                    raise ValueError("Document grant audit does not match its project partition")
+                if target is None or change.target == target:
+                    found.append(change)
+            if following is None:
+                return sorted(found, key=lambda change: (change.at, change.id))
+            after = following
+
     def policy(
         self,
         project: str,
