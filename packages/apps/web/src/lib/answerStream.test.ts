@@ -1,5 +1,6 @@
-import { afterEach, expect, test, vi } from 'vitest';
-import { ApiError } from './api';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import i18n from '../i18n';
+import { ApiError, setUnauthorizedHandler } from './api';
 import {
   answersStream,
   askStreamed,
@@ -11,6 +12,7 @@ import {
 import type { Question } from './questions';
 
 const ARN = 'arn:aws:bedrock-agentcore:ap-northeast-2:123456789012:runtime/knoria_answerer-x';
+const again = vi.fn();
 
 const running = {
   id: 'q1',
@@ -66,9 +68,15 @@ function following() {
   return { seen, follow };
 }
 
+beforeEach(() => {
+  again.mockClear();
+  setUnauthorizedHandler(again);
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   setAnswerer(undefined, undefined);
+  setUnauthorizedHandler(() => {});
 });
 
 test('questions stream only when config names the answerer and turns answerStream on', () => {
@@ -101,6 +109,7 @@ test('a question is taken as recorded, then its steps and its answer follow, the
   expect(taken).toEqual(running);
   await vi.waitUntil(() => seen.ended.length > 0);
   expect(seen).toEqual({ accepted: ['q1'], changed: [stage, answer], ended: ['q1'] });
+  expect(again).not.toHaveBeenCalled();
 
   const [url, init] = fetched.mock.calls[0] as unknown as [string, RequestInit];
   expect(url).toBe(`/answerer/runtimes/${encodeURIComponent(ARN)}/invocations?qualifier=DEFAULT`);
@@ -135,46 +144,89 @@ test('a reply to a question asked back is sent as one', async () => {
   });
 });
 
-test('refused before it is taken, the ask fails as a POST refused does', async () => {
+test('an HTTP 401 signs in again and keeps the runtime refusal contract', async () => {
+  setAnswerer(ARN, true);
+  served(new Response('Unauthorized', { status: 401 }));
+  const { seen, follow } = following();
+  const refused = askStreamed({ projectId: 'p1', question: '7월 매출' }, follow);
+  await expect(refused).rejects.toBeInstanceOf(ApiError);
+  await expect(refused).rejects.toMatchObject({
+    status: 401,
+    message: i18n.t('project:page.answererUnreachable'),
+  });
+  expect(again).toHaveBeenCalledOnce();
+  expect(seen).toEqual({ accepted: [], changed: [], ended: [] });
+});
+
+test('a streamed 401 before acceptance signs in again and rejects with the server refusal', async () => {
   setAnswerer(ARN, true);
   served(
     sse([
-      {
-        type: 'error',
-        code: 'answerer.refused',
-        message: '아직 적용된 지식이 없습니다.',
-        status: 409,
-      },
+      { type: 'error', code: 'auth.required', status: 401, message: '로그인이 필요합니다.' },
+      { type: 'accepted', question_id: 'q1', question: running },
     ]),
   );
   const { seen, follow } = following();
   const refused = askStreamed({ projectId: 'p1', question: '7월 매출' }, follow);
-  await expect(refused).rejects.toEqual(new ApiError(409, '아직 적용된 지식이 없습니다.'));
+  await expect(refused).rejects.toBeInstanceOf(ApiError);
+  await expect(refused).rejects.toMatchObject({ status: 401, message: '로그인이 필요합니다.' });
+  expect(again).toHaveBeenCalledOnce();
   expect(seen).toEqual({ accepted: [], changed: [], ended: [] });
 });
 
-test('a stream that ends or breaks after the question is taken ends it, to be read from the API', async () => {
-  setAnswerer(ARN, true);
-  served(
-    sse([
-      { type: 'accepted', question_id: 'q1', question: running },
-      { type: 'error', code: 'answerer.failed', message: 'lost', status: 500, question_id: 'q1' },
-    ]),
-  );
-  const { seen, follow } = following();
-  await expect(askStreamed({ projectId: 'p1', question: '7월 매출' }, follow)).resolves.toEqual(
-    running,
-  );
-  await vi.waitUntil(() => seen.ended.length > 0);
-  expect(seen.ended).toEqual(['q1']);
+test.each([403, 409, 500])(
+  'a streamed %i before acceptance rejects without signing in again',
+  async (status) => {
+    setAnswerer(ARN, true);
+    served(
+      sse([
+        {
+          type: 'error',
+          code: 'answerer.refused',
+          message: '질문을 처리할 수 없습니다.',
+          status,
+        },
+      ]),
+    );
+    const { seen, follow } = following();
+    const refused = askStreamed({ projectId: 'p1', question: '7월 매출' }, follow);
+    await expect(refused).rejects.toBeInstanceOf(ApiError);
+    await expect(refused).rejects.toMatchObject({ status, message: '질문을 처리할 수 없습니다.' });
+    expect(again).not.toHaveBeenCalled();
+    expect(seen).toEqual({ accepted: [], changed: [], ended: [] });
+  },
+);
 
-  // No stream at all (the runtime unreachable), or one that says nothing: refused.
+test.each([401, 500])(
+  'a streamed %i after acceptance keeps the question and ends it for an API read',
+  async (status) => {
+    setAnswerer(ARN, true);
+    served(
+      sse([
+        { type: 'accepted', question_id: 'q1', question: running },
+        { type: 'error', code: 'answerer.failed', message: 'lost', status, question_id: 'q1' },
+      ]),
+    );
+    const { seen, follow } = following();
+    await expect(askStreamed({ projectId: 'p1', question: '7월 매출' }, follow)).resolves.toEqual(
+      running,
+    );
+    await vi.waitUntil(() => seen.ended.length > 0);
+    expect(seen).toEqual({ accepted: ['q1'], changed: [], ended: ['q1'] });
+    expect(again).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+  },
+);
+
+test('an unreachable runtime or empty stream refuses the question', async () => {
+  setAnswerer(ARN, true);
+  const { follow } = following();
   served(new Response('', { status: 502 }));
   await expect(askStreamed({ projectId: 'p1', question: 'x' }, follow)).rejects.toBeInstanceOf(
     ApiError,
   );
   served(sse([]));
   await expect(askStreamed({ projectId: 'p1', question: 'x' }, follow)).rejects.toThrow();
+  expect(again).not.toHaveBeenCalled();
 });
 
 test('a step is put on the question held, and the answer is the question as stored', () => {

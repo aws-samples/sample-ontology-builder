@@ -73,7 +73,10 @@ export async function invokeRuntime<E extends RuntimeEvent>(
       const line = raw.startsWith('data:') ? raw.slice(5).trim() : raw.trim();
       if (!line) continue;
       const event = JSON.parse(line) as E;
-      if (event.type === 'error') throw new ApiError(event.status ?? 500, event.message ?? '');
+      if (event.type === 'error') {
+        if (event.status === 401) signInAgain();
+        throw new ApiError(event.status ?? 500, event.message ?? '');
+      }
       onEvent(event);
     }
     if (done) return;
