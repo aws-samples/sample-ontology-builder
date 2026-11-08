@@ -6,6 +6,7 @@ the rows of a period, a time bucket, and a predicate as §2.3 reads it: the comp
 
 import re
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 
 from sqlglot import exp
 
@@ -27,11 +28,48 @@ _NUMERIC = ("tinyint", "smallint", "int", "integer", "bigint", "float", "real", 
 _POSITIVE = {"!=": "=", "not in": "in", "not like": "like"}
 
 
+def _decimal_literal(kind: str, text: str) -> exp.Expr:
+    """Exact fixed-point literals within the comparison's supported decimal range."""
+    declared = re.fullmatch(r"decimal(?:\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?", kind)
+    if declared is None:
+        return number(text)
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        return number(text)
+    if not value.is_finite():
+        return number(text)
+    if value.is_zero():
+        zero = number(0)
+        return exp.Neg(this=zero) if value.is_signed() else zero
+    sign, digits, exponent = value.as_tuple()
+    assert isinstance(exponent, int)
+    # normalize()/abs() use the decimal context; strip only trailing zeroes instead.
+    end = len(digits)
+    while digits[end - 1] == 0:
+        end -= 1
+    exponent += len(digits) - end
+    digits = digits[:end]
+    whole, scale = max(0, len(digits) + exponent), max(0, -exponent)
+    column_precision, column_scale = int(declared[1] or 38), int(declared[2] or 0)
+    precision = max(column_precision - column_scale, whole) + max(column_scale, scale)
+    if precision > 38:
+        # Keep the existing literal semantics outside DECIMAL's common range.
+        # In particular, never expand an arbitrarily large positive/negative exponent.
+        return number(text)
+    magnitude = Decimal((0, digits, exponent))
+    literal = number(format(magnitude, "f"))
+    return exp.Neg(this=literal) if sign else literal
+
+
 def typed(kind: str, value: str) -> exp.Expr:
     """`value` as a literal of the column's type (resolve checked that it is one)."""
     kind = kind.lower()
     if kind.startswith(_NUMERIC):
-        return number(value.strip())
+        text = value.strip()
+        if kind.startswith("decimal"):
+            return _decimal_literal(kind, text)
+        return number(text)
     if kind.startswith("boolean"):
         return exp.Boolean(this=value.lower() == "true")
     if kind.startswith("date"):

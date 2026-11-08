@@ -545,6 +545,23 @@ check가 하는 것(노드를 가로지른다):
   이 코드를 바꿔야 한다.
 - 계획 해석기는 만들지 않는다. lower 디버깅이 필요해지면 그때 추가한다.
 
+수치 비교에서 정수와 Decimal은 정확히 비교하고, 실제 float 결과에만 허용 오차를 둔다.
+로컬 오라클의 정수·Decimal AVG는 합과 나눗셈을 정확히 계산한 뒤 최종 float로 변환한다. 합성 행은 선언된
+DOUBLE의 binary64, REAL/FLOAT의 binary32 저장 정밀도로 먼저 읽고, 정수·Decimal 입력은 유지한다.
+
+이 AVG 계산은 DuckDB 차등 검사의 수치 보존이며 native Trino/Athena와의 동등성 보장은 아니다.
+검토한 Trino 477 `DecimalAverageAggregation` 소스는 결과를 입력과 같은 `decimal(p,s)`로 반환하고
+같은 scale에서 HALF_UP 반올림한다. 예를 들어 scale 0에서 합계 1을 2행으로 나누면 native 결과는
+1이며 이후 DOUBLE CAST도 1.0이다. 로컬 DuckDB/오라클의 0.5와 다르다. 생산 AVG는 변경하지 않았고,
+현재 Athena에서 이 경계를 실측하지 않았다. native 동등성은 별도의 DECIMAL AVG conformance가 필요하다.
+
+REAL/FLOAT 조건값을 비교할 때에는 유한한 binary64 값이 binary32 왕복 뒤에도 정확히 같은
+부분집합(`0.5`, `5e-1`, `-5E-1` 등)을 지원한다. `0.1`, `1e-1`처럼 SQL literal의 타입 승격에
+따라 비교 결과가 달라질 수 있는 값은 `uncovered("filter.real_literal_coercion")`로 기록하며
+정답 일치나 거절 일치 건수에 넣지 않는다. 이 검증 한계를 `known.py` 예외로 통과시키지 않는다.
+부호·일반 소수·지수 표기에 따른 현행 SQL 결과는 `test_plan_float_literals.py`에서 손계산 값과
+기존 DuckDB 실행 하네스로 별도 검사한다. 이 회귀는 Athena 실측 기록을 대신하지 않는다.
+
 ### 5.2 검증 층
 
 1. **엔진 실행**: 모든 의미 테스트는 SQL을 DuckDB에서 실행해 값을 본다(지금과 같다).

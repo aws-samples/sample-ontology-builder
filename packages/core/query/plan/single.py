@@ -13,6 +13,7 @@ shown. What the rows are read over is decided here once:
   each inside its own aggregate when they do not.
 """
 
+import re
 from dataclasses import replace
 from datetime import timedelta
 from itertools import pairwise
@@ -136,8 +137,15 @@ def _measure_type(m: BoundMeasure) -> str:
     if m.target is None:  # every other figure reads a column (resolve: measure.needs_column)
         raise PlanBug("bug.no_target", measure=m.label)
     target = sql_type(m.target.type)
-    if m.agg == "sum" and target in ("INTEGER", "SMALLINT", "TINYINT"):
-        return "BIGINT"
+    if m.agg == "sum":
+        if target in ("INTEGER", "SMALLINT", "TINYINT"):
+            return "BIGINT"
+        decimal = re.fullmatch(r"DECIMAL\s*\(\s*\d+\s*,\s*(\d+)\s*\)", target)
+        if decimal:
+            # SUM keeps the scale, but its total can outgrow any one input value.
+            return f"DECIMAL(38,{decimal[1]})"
+        if re.fullmatch(r"DECIMAL(?:\s*\(\s*\d+\s*\))?", target):
+            return "DECIMAL(38,0)"
     return target
 
 

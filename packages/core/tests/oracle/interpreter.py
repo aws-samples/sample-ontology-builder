@@ -19,10 +19,12 @@ M0 reads QuerySpec + KnowledgeSnapshot; M1 moves it onto BoundSpec (the rules st
 import itertools
 import math
 import re
+import struct
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 from typing import Any, NamedTuple
 
@@ -351,6 +353,18 @@ def _numeric(type_: str) -> bool:
     return type_.lower().startswith(_NUMERIC)
 
 
+def _stored_float(column: ColumnKnowledge, value: Any) -> Any:
+    """A declared float is rounded on storage, before grouping or aggregation."""
+    if value is None:
+        return None
+    kind = column.type.lower()
+    if kind.startswith("double"):
+        return float(value)
+    if kind.startswith(("float", "real")):
+        return struct.unpack("!f", struct.pack("!f", float(value)))[0]
+    return value
+
+
 class Data:
     """The rows of each table as dicts, and N:1 parents by dictionary."""
 
@@ -365,8 +379,13 @@ class Data:
         self.tables: dict[str, TableKnowledge] = {t.id: t for t in snapshot.tables}
         self.rows: dict[str, list[dict]] = {}
         for t in snapshot.tables:
-            names = [c.name for c in t.columns]
-            self.rows[t.id] = [dict(zip(names, r, strict=True)) for r in rows.get(t.id, [])]
+            self.rows[t.id] = [
+                {
+                    column.name: _stored_float(column, value)
+                    for column, value in zip(t.columns, row, strict=True)
+                }
+                for row in rows.get(t.id, [])
+            ]
         self.joins = [j for j in snapshot.joins if j.cardinality in ("N:1", "1:1")]
         self._index: dict[str, dict[tuple, dict]] = {}
         for j in self.joins:
@@ -642,7 +661,18 @@ def _literal(col: ColumnKnowledge, text: Any) -> Any:
         raise Undefined("filter.value", "a list where one value is asked")
     try:
         if _numeric(col.type):
-            return float(text)
+            if col.type.lower().startswith(("float", "real")):
+                # SQL may compare a REAL with a REAL or a DOUBLE literal. Support
+                # only values equal under both promotions, without sharing a renderer.
+                double = float(text)
+                try:
+                    real = _numeric_value(col, text)
+                except OverflowError as error:
+                    raise uncovered("filter.real_literal_coercion", col.name) from error
+                if not math.isfinite(double) or real != double:
+                    raise uncovered("filter.real_literal_coercion", col.name)
+                return real
+            return _numeric_value(col, text)
         if col.type.lower().startswith("boolean"):
             # §2.3: a boolean's literal is true or false, in any case.
             if str(text).lower() not in ("true", "false"):
@@ -652,16 +682,22 @@ def _literal(col: ColumnKnowledge, text: Any) -> Any:
             return date.fromisoformat(str(text))
         if col.type.startswith("timestamp"):
             return datetime.fromisoformat(str(text))
-    except ValueError as error:
+    except (ValueError, InvalidOperation) as error:
         raise Undefined("filter.literal", f"{col.name}={text!r}") from error
     return str(text)
+
+
+def _numeric_value(col: ColumnKnowledge, value: Any) -> float | Decimal:
+    if col.type.lower().startswith(("double", "float", "real")):
+        return float(_stored_float(col, value))
+    return Decimal(str(value))
 
 
 def _comparable(col: ColumnKnowledge, value: Any) -> Any:
     if value is None:
         return None
     if _numeric(col.type):
-        return float(value)
+        return _numeric_value(col, value)
     if col.type.lower().startswith("boolean"):
         return bool(value)
     if col.type == "date":
@@ -2076,15 +2112,24 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
         # D6 (§2.3): rows whose values are all NULL sum to NULL on every path; "no rows"
         # and "values not known" differ.
         return None
-    nums = [float(v) for v in values] if agg in ("sum", "avg") else values
     if agg == "sum":
-        return sum(nums)
+        if any(isinstance(v, Decimal) for v in values):
+            # SQL decimals have up to 38 digits. Python's default 28 would round a
+            # valid total; leave room for every input, including cancellation.
+            with localcontext() as context:
+                context.prec = max(context.prec, 38 + len(str(len(values))))
+                return sum(values)
+        return sum(values)
     if agg == "avg":
-        return sum(nums) / len(nums)
+        if any(isinstance(v, float) for v in values):
+            return sum(values) / len(values)
+        # An exact input may cancel another beyond float precision. Round only the
+        # final average, after both the sum and the division have been computed.
+        return float(sum(Fraction(v) for v in values) / len(values))
     if agg == "min":
-        return min(nums)
+        return min(values)
     if agg == "max":
-        return max(nums)
+        return max(values)
     raise uncovered("measure.aggregation", agg)
 
 
@@ -3844,7 +3889,13 @@ def _rank_key(value: Any, descending: bool) -> tuple:
             float(value)
         except ValueError:
             return (0, 0.0, _Reversed(value) if descending else value)
-    v = number(value)
+    # Exact values separated by one unit must not become a floating-point tie.
+    if isinstance(value, Decimal):
+        v = Fraction(value)
+    elif isinstance(value, int):
+        v = value
+    else:
+        v = number(value)
     if v is None:
         return (1, 0.0, "")
     return (0, -v if descending else v, "")
