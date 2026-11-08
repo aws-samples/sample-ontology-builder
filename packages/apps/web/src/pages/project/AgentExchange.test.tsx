@@ -241,11 +241,11 @@ test('a settled calculation is placed before its final explanation', async () =>
   );
   expect(
     response.compareDocumentPosition(container.querySelector('.agent-results')!) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_PRECEDING,
   ).toBeTruthy();
 });
 
-test('completed history is shown in response-then-result order without turn metadata', async () => {
+test('completed history is shown in result-then-response order without turn metadata', async () => {
   const { container } = render(
     <AgentExchange
       exchange={{ question: parent, results: [result] }}
@@ -263,7 +263,7 @@ test('completed history is shown in response-then-result order without turn meta
         (_, node) => node?.tagName === 'P' && node.textContent === 'There are twelve demo shops.',
       )
       .compareDocumentPosition(container.querySelector('.agent-results')!) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_PRECEDING,
   ).toBeTruthy();
 });
 
@@ -307,7 +307,7 @@ test('results are available before the final explanation finishes translating', 
         (_, node) => node?.tagName === 'P' && node.textContent === 'There are twelve demo shops.',
       )
       .compareDocumentPosition(container.querySelector('.agent-results')!) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_PRECEDING,
   ).toBeTruthy();
 });
 
@@ -500,7 +500,7 @@ test('certified results appear before the final reply and retain arrival order',
   );
   expect(
     response.compareDocumentPosition(container.querySelector('.agent-results')!) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_PRECEDING,
   ).toBeTruthy();
   expect(
     container
@@ -509,6 +509,145 @@ test('certified results appear before the final reply and retain arrival order',
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
 });
+
+test('a visible result keeps earlier narration above and new narration and prose below', async () => {
+  await i18n.changeLanguage('en');
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const first = {
+    sequence: 1,
+    source: 'agent' as const,
+    kind: 'preface',
+    text: 'I will count the demo shops.',
+  };
+  const next = { ...first, sequence: 2, text: 'The count is ready; I will check its context.' };
+  const active = { ...turn, status: 'running' as const, narration: [first] };
+  const { container, rerender } = render(view(running, active, []));
+  const paragraph = (text: string) => (_: string, node: Element | null) =>
+    node?.tagName === 'P' && node.textContent === text;
+  const introduction = await screen.findByText(paragraph(first.text));
+  const event = part('east', '7', 0, 1);
+  rerender(view(running, active, [], ready(event)));
+  const card = container.querySelector('[data-result-id="east"]')!;
+  expect(card).toBeInTheDocument();
+  const later = {
+    ...active,
+    model_calls: 2,
+    narration: [first, next],
+    draft: 'Seven demo shops match this calculation.',
+  };
+  rerender(view(running, later, [], ready(event)));
+  expect(container.querySelector('[data-result-id="east"]')).toBe(card);
+  expect(screen.getByText(paragraph(first.text))).toBe(introduction);
+  expect(
+    introduction.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  for (const words of [next.text, later.draft]) {
+    const prose = await screen.findByText(paragraph(words));
+    expect(prose.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  }
+  rerender(view(running, { ...later, withheld: 'access.narrowed' }, [], ready(event)));
+  expect(container.querySelector('.agent-prose')).toBeNull();
+  expect(container.querySelector('[data-result-id]')).toBeNull();
+});
+
+test('a result preceding accepted narration places its pending draft below the result only', async () => {
+  await i18n.changeLanguage('en');
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const active = { ...turn, status: 'running' as const, draft: 'I am checking' };
+  const { container, rerender } = render(view(running, active, []));
+  await waitFor(() =>
+    expect(container.querySelector('.agent-prose')).toHaveTextContent(active.draft),
+  );
+  const event = part('east', '7', 0, 1);
+  rerender(view(running, active, [], ready(event)));
+  const card = container.querySelector('[data-result-id="east"]')!;
+  for (const draft of [active.draft, 'I am checking the seven matching shops.']) {
+    rerender(view(running, { ...active, draft }, [], ready(event)));
+    const prose = container.querySelectorAll('.agent-prose');
+    expect(prose).toHaveLength(1);
+    expect(prose[0]).toHaveTextContent(draft);
+    expect(prose[0].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(container.querySelector('[data-result-id="east"]')).toBe(card);
+  }
+});
+
+test('a reply after consolidated cards is cleared from its host when access narrows', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const hosted = (agent: AgentTurn) => (
+    <AgentExchange
+      exchange={{ question: parent, turn: agent, results: [result] }}
+      responseHost={host}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={actions}
+    />
+  );
+  try {
+    const { rerender } = render(hosted(turn));
+    await waitFor(() => expect(host).toHaveTextContent('There are twelve demo shops.'));
+    rerender(hosted({ ...turn, withheld: 'access.narrowed' }));
+    expect(host.textContent).toBe('');
+  } finally {
+    host.remove();
+  }
+});
+
+test('completion keeps the current public draft below results until the final question arrives', async () => {
+  await i18n.changeLanguage('en');
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const draft = 'The confirmed count is twelve demo shops.';
+  const active = { ...turn, status: 'running' as const, model_calls: 2, draft };
+  const { container, rerender } = render(view(running, active));
+  await waitFor(() => expect(container).toHaveTextContent(draft));
+  const completed = { ...active, status: 'completed' as const, draft: '' };
+  rerender(view(running, completed));
+  await waitFor(() =>
+    expect(container.querySelector('.agent-answer-tail')).toHaveTextContent(draft),
+  );
+  rerender(view(running, { ...completed, withheld: 'access.narrowed' }));
+  expect(container).not.toHaveTextContent(draft);
+  rerender(view(running, completed));
+  expect(container).not.toHaveTextContent(draft);
+});
+
+test.each([false, true])(
+  'completion consumes a preface fragment, but retains a later call with the same prefix (%s)',
+  async (laterCall) => {
+    await i18n.changeLanguage('en');
+    const running = { ...parent, status: 'running' as const, answer: null };
+    const fragment = 'I will count';
+    const preface = {
+      sequence: 1,
+      source: 'agent' as const,
+      kind: 'preface',
+      text: 'I will count the demo shops.',
+    };
+    const initial = {
+      ...turn,
+      status: 'running' as const,
+      model_calls: 1,
+      narration: laterCall ? [preface] : [],
+      draft: laterCall ? '' : fragment,
+    };
+    const { container, rerender } = render(view(running, initial, []));
+    const active = { ...initial, model_calls: laterCall ? 2 : 1, draft: fragment };
+    rerender(view(running, active, []));
+    rerender(
+      view(running, {
+        ...active,
+        status: 'completed',
+        narration: [preface],
+        draft: '',
+      }),
+    );
+    const tail = container.querySelector('.agent-answer-tail .agent-prose');
+    if (laterCall) await waitFor(() => expect(tail).toHaveTextContent(fragment));
+    else expect(tail).toBeNull();
+  },
+);
 
 test('a turn whose access narrowed shows nothing early', () => {
   const running = { ...parent, status: 'running' as const, answer: null };

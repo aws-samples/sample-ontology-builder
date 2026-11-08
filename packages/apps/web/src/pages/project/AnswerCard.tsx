@@ -147,6 +147,19 @@ function ReviewDetails({ active, children }: { active: boolean; children: ReactN
   );
 }
 
+/** The host's recorded recount period, never inferred from a figure or explanation. */
+function recountNote(answer: Answer): Note | undefined {
+  const recorded = (note: Note) =>
+    typeof note.params.start === 'string' &&
+    Boolean(note.params.start.trim()) &&
+    typeof note.params.end === 'string' &&
+    Boolean(note.params.end.trim());
+  return (
+    answer.notes.find((note) => note.code === 'period.counted_to_data' && recorded(note)) ??
+    answer.notes.find((note) => note.code === 'period.data_clock' && recorded(note))
+  );
+}
+
 export function CalculationResult({
   answer,
   snapshot,
@@ -178,6 +191,7 @@ export function CalculationResult({
   // carries this result; its SQL and exact stored rows remain available in the desk.
   if (
     answer.notes.some((note) => ['period.no_data', 'period.no_data_before'].includes(note.code)) &&
+    !recountNote(answer) &&
     answer.rows.every((row) => row.every((value) => value === null || Number(value) === 0))
   )
     return null;
@@ -242,9 +256,11 @@ export function CalculationResult({
 
 export function CalculationAvailability({ answer }: { answer: Answer }) {
   const { t } = useTranslation('notes');
+  const recounted = recountNote(answer);
   const notes = answer.notes.filter((note) =>
     ['period.no_data', 'period.no_data_before', 'period.covered_until'].includes(note.code),
   );
+  if (recounted) notes.push(recounted);
   if (!notes.length) return null;
   return (
     <div className="answer-availability">
@@ -821,7 +837,12 @@ function AnswerCardContent({
   snapshot?: KnowledgeSnapshot;
   progress?: ReactNode;
   /** One model response surface shared by its streamed drafts and final answer. */
-  agent?: { turn: AgentTurn; live?: LiveTurn; mode?: 'all' | 'preface' | 'answer' };
+  agent?: {
+    turn: AgentTurn;
+    live?: LiveTurn;
+    mode?: 'all' | 'preface' | 'answer';
+    prefaceThrough?: number;
+  };
   /** Its words in words alone are a model's markdown (an agent turn's), drawn as such. */
   markdown?: boolean;
   /** Internal calculations have results, not another bubble from the person. */
@@ -921,7 +942,7 @@ function AnswerCardContent({
   return (
     <article className="qa" aria-label={question.question}>
       {!repeated && !embedded && <p className="qa-question">{question.question}</p>}
-      {question.knowledge_added && (
+      {question.knowledge_added && agent?.mode !== 'answer' && (
         <button type="button" className="knowledge-added" onClick={onOpenKnowledge}>
           <BookPlus size={15} aria-hidden="true" />
           <span>
@@ -974,6 +995,7 @@ function AnswerCardContent({
               turn={agent.turn}
               live={agent.live}
               mode={agent.mode}
+              prefaceThrough={agent.prefaceThrough}
               hostReply={hostReply}
               citations={documentSelection}
             />

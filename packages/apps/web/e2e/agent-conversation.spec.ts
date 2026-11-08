@@ -257,7 +257,7 @@ test('one user message owns its progress, streamed words and data results', asyn
     await expect(thread.locator('.agent-results .answer-figure strong')).toHaveText('12');
     const response = await thread.locator('.answer-chat-text').boundingBox();
     const results = await thread.locator('.agent-results').boundingBox();
-    expect(results!.y).toBeGreaterThan(response!.y + response!.height);
+    expect(response!.y).toBeGreaterThan(results!.y + results!.height);
     await expect(thread.locator('.qa-question')).toHaveText([c.root.question]);
     expect(c.posts()).toBe(1);
 
@@ -849,11 +849,11 @@ test('certified results appear while thinking and precede the final process hist
     // The saved final branch order wins over result_ready arrival order.
     await expect(page.locator('.request-results .answer-figure strong')).toHaveText(['30', '12']);
     await openConversationActivity(page);
-    const prose = await page.locator('.agent-prose').boundingBox();
+    const prose = await page.locator('.agent-answer-tail .agent-prose').boundingBox();
     const results = await page.locator('.request-results').boundingBox();
     const log = page.locator('.agent-turn-history');
-    expect(results!.y).toBeGreaterThan(prose!.y + prose!.height);
-    expect((await log.boundingBox())!.y).toBeGreaterThan(results!.y + results!.height);
+    expect(prose!.y).toBeGreaterThan(results!.y + results!.height);
+    expect((await log.boundingBox())!.y).toBeGreaterThan(prose!.y + prose!.height);
     await log.locator('summary').click();
     await expect(log.locator('li')).toHaveCount(4);
     await page.screenshot({ path: '/tmp/knoria-thinking-finished.png', animations: 'disabled' });
@@ -861,6 +861,103 @@ test('certified results appear while thinking and precede the final process hist
     await c.clean();
   }
 });
+
+for (const width of [1440, 390]) {
+  test(`a visible result stays in place while its explanation arrives at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const c = await conversation(page, '지난달 결제 건수');
+    try {
+      const introduction = {
+        sequence: 1,
+        source: 'agent' as const,
+        kind: 'preface',
+        text: '지난달 결제 건수를 데이터에서 계산하겠습니다.',
+      };
+      await c.progress({ narration: [introduction] });
+      await expect(page.locator('.agent-prose')).toHaveText(introduction.text);
+      const result = {
+        ...c.child,
+        question: c.root.question,
+        answer: {
+          ...c.child.answer,
+          question: c.root.question,
+          columns: ['결제 건수'],
+        },
+      };
+      c.setQuestions([c.root, result]);
+      await c.progress({ question_ids: [result.id] });
+      await c.emit({
+        type: 'result_ready',
+        turn_id: c.root.id,
+        part_id: result.id,
+        call_id: 'calculation',
+        index: 0,
+        of: 1,
+        ready_at: new Date().toISOString(),
+        elapsed_ms: 2000,
+        question: result,
+      });
+      const card = page.locator(`.agent-result[data-result-id="${result.id}"]`);
+      await expect(card.locator('.answer-figure strong')).toHaveText('12');
+      await page.evaluate(() => document.fonts.ready);
+      await card.evaluate((node) => node.setAttribute('data-retained-result', 'yes'));
+      const position = () =>
+        card.evaluate((node) => {
+          const thread = node.closest('.question-thread')!;
+          return (
+            node.getBoundingClientRect().top - thread.getBoundingClientRect().top + thread.scrollTop
+          );
+        });
+      const before = await position();
+      await page.screenshot({ path: info.outputPath('result-ready.png'), animations: 'disabled' });
+      const explanation =
+        '지난달 결제 건수는 **12건**입니다.\n\n결제 내역을 합쳐 계산한 결과입니다. ' +
+        '계산 기준과 결과를 함께 확인할 수 있으며, 다른 기간을 지정해 이어서 비교할 수 있습니다.';
+      await c.progress({
+        model_calls: 2,
+        narration: [
+          introduction,
+          { ...introduction, sequence: 2, text: '계산 결과의 기준을 확인하고 있습니다.' },
+        ],
+        draft: explanation,
+      });
+      const response = page.locator('.agent-answer-tail');
+      await expect(response).toContainText('지난달 결제 건수는 12건입니다.');
+      expect(await position()).toBeCloseTo(before, 0);
+      await expect(card).toHaveAttribute('data-retained-result', 'yes');
+      const resultBox = (await card.boundingBox())!;
+      expect((await response.boundingBox())!.y).toBeGreaterThanOrEqual(
+        resultBox.y + resultBox.height,
+      );
+      await page.screenshot({
+        path: info.outputPath('explanation-streaming.png'),
+        animations: 'disabled',
+      });
+      await c.finish([result], explanation);
+      await expect(page.locator('.thinking-indicator')).toHaveCount(0);
+      await expect(response).toContainText('지난달 결제 건수는 12건입니다.');
+      expect(await position()).toBeCloseTo(before, 0);
+      await expect(card).toHaveAttribute('data-retained-result', 'yes');
+      await page.screenshot({ path: info.outputPath('complete.png'), animations: 'disabled' });
+      if (width === 1440) {
+        // Older conversation snapshots can retain the answer without turn metadata.
+        await page.route(
+          `**/api/projects/${c.id}/chat/conversations/agent-conversation/turns`,
+          (route) => route.fulfill({ json: { turns: [] } }),
+        );
+        await page.reload();
+        await expect(page.locator('.agent-answer-tail')).toBeVisible();
+        await expect(page.locator('.agent-answer-tail')).toContainText(
+          '지난달 결제 건수는 12건입니다.',
+        );
+      }
+    } finally {
+      await c.clean();
+    }
+  });
+}
 
 test('leaving a running turn for the project list and coming back shows its step and early result again', async ({
   page,
@@ -1212,7 +1309,7 @@ test("going straight to another project leaves a running turn's stream to its ow
   }
 });
 
-test('LLM prose remains stable as it streams, with the Knoria indicator below and results only at the end', async ({
+test('the preface stays in place and final prose follows results across completion', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -1252,16 +1349,23 @@ test('LLM prose remains stable as it streams, with the Knoria indicator below an
     await expect(prose.locator('strong')).toHaveText('사업 AU는 12명');
     await expect(page.locator('.agent-results')).toHaveCount(0);
     await c.progress({ status: 'completed', draft: '' });
-    await expect(prose).toContainText('12명');
+    const reply = page.locator('.agent-answer-tail .agent-prose');
+    const introduction = page.locator(
+      '.agent-exchange > .answer-slot:not(.agent-answer-tail) .agent-prose',
+    );
+    await expect(reply).toContainText('12명');
+    await expect(introduction).toHaveText(explanation);
     await expect(thinking).toHaveCount(1);
-    const before = await prose.boundingBox();
+    const before = await introduction.boundingBox();
     await c.finish();
     await expect(thinking).toHaveCount(0);
     await expect(page.locator('.agent-results')).toHaveCount(1);
-    expect(await prose.boundingBox()).toEqual(before);
+    expect(await introduction.boundingBox()).toEqual(before);
+    await expect(reply).toContainText('12명');
     expect(await first!.evaluate((node) => node.isConnected)).toBe(true);
     const resultBox = (await page.locator('.agent-results').boundingBox())!;
     expect(resultBox.y).toBeGreaterThan(before!.y + before!.height);
+    expect((await reply.boundingBox())!.y).toBeGreaterThan(resultBox.y + resultBox.height);
     await openConversationActivity(page);
     const shownResults = (await page.locator('.agent-results').boundingBox())!;
     expect((await page.locator('.agent-turn-history').boundingBox())!.y).toBeGreaterThan(
