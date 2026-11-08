@@ -230,13 +230,17 @@ def test_declared_floats_accept_finite_extremes_zero_and_null(kind, maximum):
         ("double", [2**53 + 1, -(2**53)], 0.0),
         ("real", [2**24 + 1, -(2**24)], 0.0),
         ("float", [2**24 + 1, -(2**24)], 0.0),
+        ("decimal(5,0)", [0, 1], 0.5),
+        ("decimal(5,2)", [Decimal("0.00"), Decimal("0.01")], 0.005),
+        ("decimal(5,0)", [-1, 0], -0.5),
+        ("decimal(38,0)", [10**37 + 1, -(10**37)], 0.0),
         (
             "decimal(38,0)",
             [
                 Decimal("10000000000000000000000000000000000001"),
                 Decimal("-10000000000000000000000000000000000000"),
             ],
-            0.5,
+            0.0,
         ),
         (
             "decimal(38,18)",
@@ -244,13 +248,14 @@ def test_declared_floats_accept_finite_extremes_zero_and_null(kind, maximum):
                 Decimal("10000000000000000000.000000000000000001"),
                 Decimal("-10000000000000000000.000000000000000000"),
             ],
-            5e-19,
+            0.0,
         ),
+        ("decimal(38,18)", [Decimal(0), Decimal("0.000000000000000001")], 5e-19),
         ("decimal(38,0)", [Decimal(1), Decimal(0), Decimal(0)], 1 / 3),
         ("decimal(38,0)", [None], None),
     ],
 )
-def test_averages_keep_exact_inputs_until_the_final_division(kind, values, expected):
+def test_average_precision_matches_its_declared_numeric_input(kind, values, expected):
     ex = numeric_example(RandomChooser(1), "binary_integer", "avg")
     snapshot = _declared_amount(ex.world.snapshot, kind)
     rows = {NUMBERS: [(1, value) for value in [*values, None]]}
@@ -260,7 +265,8 @@ def test_averages_keep_exact_inputs_until_the_final_division(kind, values, expec
     )
     out = differ(snapshot, spec, rows)
     assert out.kind == "match", (kind, out.kind, out.detail, out.sql)
-    # Check the hand-computed average as well: 5e-19 must not be hidden by abs_tol.
+    # Pin the actual binary64 contract, including cancellation after input conversion.
+    # An exact assertion also keeps the tiny nonzero case from hiding behind abs_tol.
     assert out.actual == [(expected,)]
     assert [row.values for row in out.expected.rows] == [(expected,)]
 

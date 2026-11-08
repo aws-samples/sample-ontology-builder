@@ -913,6 +913,8 @@ class Figure:
     between: contract.Between | None = None  # D24
     window: contract.Window | None = None  # D25, the figure's own
     shift: str | None = None  # D26
+    # AVG's DECIMAL input is read as binary64 before adding; SUM remains exact.
+    decimal_average: bool = False
 
 
 @dataclass
@@ -1144,6 +1146,11 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         between=m.between,
         window=m.window,
         shift=m.period_shift,
+        decimal_average=bool(
+            agg == "avg"
+            and column
+            and data.column(table, column).type.lower().startswith("decimal")
+        ),
     )
     if m.denominator_scope is not None and not divide:
         raise Undefined("denominator_scope.unsupported", "a population needs a denominator")
@@ -2121,6 +2128,8 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
                 return sum(values)
         return sum(values)
     if agg == "avg":
+        if f.decimal_average:
+            return sum(float(v) for v in values) / len(values)
         if any(isinstance(v, float) for v in values):
             return sum(values) / len(values)
         # An exact input may cancel another beyond float precision. Round only the

@@ -5,6 +5,7 @@ the executor does not close is one our SQL does not reach, said why, and the rea
 checked where it can be (every division has a DOUBLE operand). With KNORIA_ATHENA=1 the
 probes are asked of Athena again, so that a new engine version is a failing test."""
 
+import hashlib
 import json
 import os
 import sys
@@ -61,6 +62,39 @@ def test_the_executor_answers_each_probe_as_athena_did(name):
         assert got != expected, f"{name} now agrees: take it out of not_reached"
         return
     assert got == expected
+
+
+def test_decimal_average_probes_are_bound_to_the_one_values_capture():
+    batch = next(
+        item
+        for item in RECORDED["additional_recordings"]
+        if item["id"] == "decimal-average-2026-11-08"
+    )
+    probes = [PROBES[name] for name in batch["probes"]]
+    sql = "\nUNION ALL\n".join(
+        f"SELECT '{p['name']}' AS probe, CAST(v AS VARCHAR) AS value, typeof(v) AS kind "
+        f"FROM ({p['sql'].replace(' FROM ', ' AS v FROM ', 1)}) AS result"
+        for p in probes
+    )
+    assert hashlib.sha256(sql.encode()).hexdigest() == batch["sql_sha256"]
+    assert batch["literal_values_only"] and batch["query_executions"] == 1
+    assert batch["data_scanned_bytes"] == 0
+    assert not list(sqlglot.parse_one(sql, read="trino").find_all(exp.Table))
+    assert len(probes) == 21
+
+
+@pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))
+def test_decimal_average_input_conversion_keeps_the_native_double_result(name):
+    probe = PROBES[name]
+    assert probe["trino"]["output_type"] == "double"
+    assert "not_reached" not in probe
+    average = sqlglot.parse_one(probe["sql"], read="trino").find(exp.Avg)
+    assert average is not None and isinstance(average.this, exp.Cast)
+    assert average.this.to.this == exp.DataType.Type.DOUBLE
+    with duckdb.connect() as connection:
+        result = connection.execute(to_duckdb(probe["sql"]))
+        assert str(result.description[0][1]) == "DOUBLE"
+        assert _answer(result.fetchall()) == _answer(probe["trino"]["rows"])
 
 
 def test_every_division_the_compilers_write_has_a_double_operand():
