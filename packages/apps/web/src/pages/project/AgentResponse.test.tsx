@@ -182,6 +182,66 @@ const completedQuestion = (message: string): Question => ({
   },
 });
 
+test('completed result updates leave the body only after the final question arrives', async () => {
+  const update = { ...preface, sequence: 2, text: '계산 결과의 기준을 확인하고 있습니다.' };
+  const warning = { ...preface, sequence: 3, kind: 'warning', text: '일부 자료는 미확인입니다.' };
+  const finding = { ...preface, sequence: 4, kind: 'finding', text: '확인된 기준은 건수입니다.' };
+  const unknown = { ...preface, sequence: 5, kind: 'future-kind', text: '추가 원문 안내입니다.' };
+  const narration = [preface, update, warning, finding, unknown];
+  const draw = (status: AgentTurn['status'], q = question) => (
+    <AgentResponse
+      question={q}
+      turn={{ ...turn, status, narration, draft: '최종 집계를 설명합니다.' }}
+      mode="answer"
+      prefaceThrough={1}
+    />
+  );
+  const { container, rerender } = render(draw('running'));
+  await waitFor(() => expect(container).toHaveTextContent(update.text));
+  rerender(draw('waiting'));
+  expect(container).toHaveTextContent(update.text);
+  rerender(draw('completed'));
+  expect(container).toHaveTextContent(update.text);
+  rerender(draw('completed', completedQuestion('확인한 결제는 12건입니다.')));
+  expect(container).not.toHaveTextContent(update.text);
+  for (const line of [warning, finding, unknown]) expect(container).toHaveTextContent(line.text);
+  expect(container).toHaveTextContent('확인한 결제는 12건입니다.');
+  expect(narration[1]).toEqual(update);
+});
+
+test('a final answer identical to an archived update is still a final answer', async () => {
+  const update = { ...preface, sequence: 2, text: '기준을 확인했습니다.' };
+  const { container } = render(
+    <AgentResponse
+      question={completedQuestion(update.text)}
+      turn={{ ...turn, status: 'completed', narration: [preface, update] }}
+      mode="answer"
+      prefaceThrough={1}
+    />,
+  );
+  await waitFor(() => expect(container).toHaveTextContent(update.text));
+  expect(container.querySelectorAll('p')).toHaveLength(1);
+});
+
+test.each(['warning', 'finding', 'future-kind'])(
+  'a %s with the same words as an archived update remains in the answer',
+  async (kind) => {
+    const words = '일부 자료는 미확인입니다.';
+    const update = { ...preface, sequence: 2, text: words };
+    const kept = { ...update, sequence: 3, kind };
+    const { container } = render(
+      <AgentResponse
+        question={completedQuestion('확인된 건수는 12건입니다.')}
+        turn={{ ...turn, status: 'completed', narration: [preface, update, kept] }}
+        mode="answer"
+        prefaceThrough={1}
+      />,
+    );
+    await waitFor(() => expect(container).toHaveTextContent(words));
+    expect(container).toHaveTextContent('확인된 건수는 12건입니다.');
+  },
+);
+
 test('complete sections arrive before done, append once, and keep their DOM on completion', async () => {
   const one = section(0, '허용된 네트워크 연결을 먼저 확인하세요.');
   const two = section(1, '다운로드 시간대와 **저장 공간**도 확인하세요.');
