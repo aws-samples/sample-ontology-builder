@@ -720,9 +720,30 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
     const before = await indicator.boundingBox();
     const light = indicator.locator('.thinking-flow line').first();
     await expect(light).toHaveCSS('animation-name', 'thinking-flow');
-    const phase = await light.evaluate((el) => getComputedStyle(el).strokeDashoffset);
-    await page.waitForTimeout(180);
-    expect(await light.evaluate((el) => getComputedStyle(el).strokeDashoffset)).not.toBe(phase);
+    // The light rests from 42% to 100% of each cycle. Two arbitrary wall-clock
+    // samples can both land in that rest even while the animation is running.
+    // Sample the existing CSS animation's moving interval without changing its rules.
+    const offsets = await light.evaluate(async (el) => {
+      const animation = el
+        .getAnimations()
+        .find((item) => item instanceof CSSAnimation && item.animationName === 'thinking-flow');
+      if (!animation) throw new Error('The thinking light has no CSS animation');
+      await animation.ready;
+      if (animation.playState !== 'running') throw new Error('The thinking light is not running');
+      animation.pause();
+      await animation.ready;
+      const { delay, duration } = animation.effect!.getTiming();
+      if (typeof duration !== 'number') throw new Error('The thinking light has no duration');
+      try {
+        return [0.1, 0.3].map((phase) => {
+          animation.currentTime = delay + duration * phase;
+          return getComputedStyle(el).strokeDashoffset;
+        });
+      } finally {
+        animation.play();
+      }
+    });
+    expect(offsets[1]).not.toBe(offsets[0]);
     expect(await indicator.boundingBox()).toEqual(before);
     const progress = Array.from({ length: 9 }, (_, i) => ({
       sequence: i + 1,
