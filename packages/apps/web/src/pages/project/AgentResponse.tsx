@@ -15,6 +15,19 @@ import './document-references.css';
 
 const normalized = (text: string) => text.replace(/\s+/g, ' ').trim();
 
+export function draftIsConsumed(
+  prefaces: Iterable<{ sequence: number; text: string }>,
+  draft: string,
+  before: number,
+) {
+  return (
+    Boolean(draft.trim()) &&
+    [...prefaces].some(
+      (line) => line.sequence > before && normalized(line.text).startsWith(normalized(draft)),
+    )
+  );
+}
+
 /** One persistent prose surface, from the first model token through tool calls and
  * the final answer. Published prefaces stay in place; only new prose is appended. */
 export function AgentResponse({
@@ -22,6 +35,7 @@ export function AgentResponse({
   turn,
   live,
   mode = 'all',
+  prefaceThrough,
   citations,
   hostReply,
 }: {
@@ -29,6 +43,8 @@ export function AgentResponse({
   turn: AgentTurn;
   live?: LiveTurn;
   mode?: 'all' | 'preface' | 'answer';
+  /** Narration already above a result; later narration belongs below that result. */
+  prefaceThrough?: number;
   citations?: DocumentReferenceSelection;
   /** A completed reply that exactly repeats a canonical host notice. */
   hostReply?: string;
@@ -88,8 +104,8 @@ export function AgentResponse({
   const seen = new Set<string>();
   const parts = [...prefaces.values()]
     .sort((a, b) => a.sequence - b.sequence)
-    .map((line) => line.text.trim())
-    .filter((text) => {
+    .map((line) => ({ ...line, text: line.text.trim() }))
+    .filter(({ text }) => {
       const key = normalized(text);
       if (!key || seen.has(key)) return false;
       seen.add(key);
@@ -101,12 +117,7 @@ export function AgentResponse({
     draft || (held.call === turn.model_calls || turn.status === 'completed' ? held.text : '');
   // A completed preface can be longer than the last streamed fragment. It consumes
   // that fragment, but never a later model response that happens to start the same way.
-  const consumed =
-    Boolean(pending.trim()) &&
-    [...prefaces.values()].some(
-      (line) =>
-        line.sequence > held.before && normalized(line.text).startsWith(normalized(pending)),
-    );
+  const consumed = draftIsConsumed(prefaces.values(), pending, held.before);
   const pendingVisible =
     sameLanguage && Boolean(pending.trim()) && !consumed && !seen.has(normalized(pending));
   const current = sections.length
@@ -116,11 +127,20 @@ export function AgentResponse({
       : pendingVisible
         ? pending
         : '';
-  const displayed = mode === 'answer' ? [] : parts;
+  const displayed = parts
+    .filter(({ sequence }) =>
+      mode === 'all'
+        ? true
+        : mode === 'preface'
+          ? prefaceThrough === undefined || sequence <= prefaceThrough
+          : prefaceThrough !== undefined && sequence > prefaceThrough,
+    )
+    .map(({ text }) => text);
   // Query intake and the accepted preface may arrive as separate events. Preserve
   // the already-public fragment in its original place during that handoff.
   if (
     mode === 'preface' &&
+    prefaceThrough === undefined &&
     held.placement === 'all' &&
     running &&
     !parts.length &&
@@ -128,7 +148,7 @@ export function AgentResponse({
     held.call === turn.model_calls
   )
     displayed.push(pending);
-  if (mode !== 'preface' && current.trim() && (mode === 'answer' || !seen.has(normalized(current))))
+  if (mode !== 'preface' && current.trim() && !seen.has(normalized(current)))
     displayed.push(current);
   const text = displayed.join('\n\n');
   if (!text && !sections.length) return null;

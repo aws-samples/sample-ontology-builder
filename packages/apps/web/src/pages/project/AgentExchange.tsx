@@ -1,5 +1,7 @@
 import { useState, type ComponentProps, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { locale } from '../../i18n';
 import { ChevronDown, MessageSquareReply } from 'lucide-react';
 import type { Question } from '../../lib/questions';
 import type { LiveTurn } from '../../lib/agentProgress';
@@ -17,6 +19,7 @@ import { useResponseTiming } from './useResponseTiming';
 import { calculationPreviews } from './calculation-previews';
 import { CalculationPreview } from './CalculationPreview';
 import { usePreviewClock } from './usePreviewClock';
+import { draftIsConsumed } from './AgentResponse';
 
 type Shared = Pick<
   ComponentProps<typeof AnswerSlot>,
@@ -24,8 +27,8 @@ type Shared = Pick<
 >;
 
 /**
- * Model prose stays in one place while thinking. Results append below the final
- * response, followed by the folded process history.
+ * Once a result arrives, new prose and progress follow it. Earlier narration keeps
+ * its place, so explaining a visible number cannot push that number down the page.
  */
 export function AgentExchange({
   exchange: { question, turn, results },
@@ -38,6 +41,8 @@ export function AgentExchange({
   choiceHostRef,
   choicesHidden = false,
   requestHeader,
+  requestProgress,
+  responseHost,
   consolidated,
   questionOrder,
   ...shared
@@ -52,6 +57,9 @@ export function AgentExchange({
   choiceHostRef?: (host: HTMLDivElement | null) => void;
   choicesHidden?: boolean;
   requestHeader?: ReactNode;
+  requestProgress?: ReactNode;
+  /** Consolidated requests place each reply after the shared result cards. */
+  responseHost?: HTMLElement | null;
   consolidated?: Pick<RequestResultsPlan, 'resultIds' | 'conditionIds'>;
   questionOrder?: ReadonlyMap<string, number>;
 }) {
@@ -91,6 +99,42 @@ export function AgentExchange({
     !question.cancel_requested &&
     !turn?.cancel_requested &&
     !['failed', 'cancelled'].includes(turn?.status ?? '');
+  // Completion can clear the draft before the final Question arrives. The prose
+  // moves below newly revealed results at that point, so retain only the current
+  // call's already-public draft across that handoff. Revocation clears it too.
+  const prefaces = [
+    ...(turn?.narration ?? []).filter((line) => line.source === 'agent'),
+    ...(live?.narration ?? []).filter(
+      (line) => line.source === 'agent' && line.turn_id === turn?.id && line.language === locale(),
+    ),
+  ];
+  const latestPreface = Math.max(0, ...prefaces.map((line) => line.sequence));
+  const [lastDraft, setLastDraft] = useState({ call: -1, text: '', before: 0 });
+  const retainDraft =
+    readable &&
+    question.status === 'running' &&
+    (!question.response_language || question.response_language === locale());
+  const nextDraft = !retainDraft || turn?.model_calls !== lastDraft.call ? '' : lastDraft.text;
+  const draft = retainDraft ? turn?.draft || nextDraft : '';
+  const newResponse =
+    turn?.model_calls !== lastDraft.call ||
+    !lastDraft.text ||
+    Boolean(turn?.draft && !turn.draft.startsWith(lastDraft.text));
+  const draftBefore = newResponse ? latestPreface : lastDraft.before;
+  if (
+    lastDraft.call !== (turn?.model_calls ?? -1) ||
+    lastDraft.text !== draft ||
+    lastDraft.before !== draftBefore
+  )
+    setLastDraft({ call: turn?.model_calls ?? -1, text: draft, before: draftBefore });
+  const responseTurn =
+    turn?.status === 'completed' &&
+    question.status === 'running' &&
+    !turn.draft &&
+    draft &&
+    !draftIsConsumed(prefaces, draft, draftBefore)
+      ? { ...turn, draft }
+      : turn;
   // A direct reply can repeat a child engine's host notice as its final prose.
   // Keep the original records; only a whole, structured notice is localized.
   const hostNote =
@@ -137,6 +181,21 @@ export function AgentExchange({
     !question.withheld && !turn?.withheld && (settled || ((needsChoice || batchReply) && readable))
       ? [...early, ...later]
       : early;
+  const hasResult =
+    previews.length > 0 ||
+    shown.some(
+      (result) => result.answer && ['answered', 'not_answerable'].includes(result.status),
+    ) ||
+    responseHost !== undefined;
+  const [prefaceThrough, setPrefaceThrough] = useState<number>();
+  const boundary = prefaceThrough ?? (hasResult ? latestPreface : undefined);
+  if (boundary !== undefined && prefaceThrough === undefined) setPrefaceThrough(boundary);
+  const responseBelow =
+    readable && ['running', 'chat'].includes(question.status) && boundary !== undefined;
+  // Keep the existing request barrier when moving the reply below its results.
+  const holdReply = Boolean(
+    holdResults && (question.status === 'chat' || results.length > 1 || question.term_answer),
+  );
   const pendingIds = shown
     .filter((result) => isPendingClarification(result) && clarificationOffer(result))
     .map((result) => result.id);
@@ -196,6 +255,25 @@ export function AgentExchange({
       replyFailed={replyFailedFor === result.id}
     />
   );
+  const response = responseBelow && !holdReply && (
+    <AnswerSlot
+      {...shared}
+      question={question}
+      hostNote={hostNote}
+      hostRefusal={hostRefusal}
+      turn={responseTurn}
+      live={turn?.withheld ? undefined : live}
+      embedded
+      responseMode="answer"
+      prefaceThrough={boundary}
+      showAppliedAnswer={false}
+      showHistory={false}
+      showProgress={!holdResults && !(turn?.status === 'completed' && needsChoice)}
+      canReply={canSubmitChoice}
+      picked={question.id === pickedId}
+      replyFailed={replyFailedFor === question.id}
+    />
+  );
   return (
     <div ref={timingRef} className="agent-exchange" data-turn={turn ? question.id : undefined}>
       <AnswerSlot
@@ -208,22 +286,23 @@ export function AgentExchange({
         turn={turn}
         showHistory={false}
         hideAnswer={
+          (responseBelow && !turn) ||
           consolidated?.resultIds.has(question.id) ||
           (holdResults &&
             ['answered', 'not_answerable', 'failed', 'cancelled'].includes(question.status))
         }
-        responseMode={
-          holdResults && (question.status === 'chat' || results.length > 1 || question.term_answer)
-            ? 'preface'
-            : 'all'
-        }
+        responseMode={responseBelow || holdReply ? 'preface' : 'all'}
+        prefaceThrough={boundary}
         canReply={canSubmitChoice}
-        showProgress={!holdResults && !(turn?.status === 'completed' && needsChoice)}
+        showProgress={
+          !responseBelow && !holdResults && !(turn?.status === 'completed' && needsChoice)
+        }
         picked={question.id === pickedId}
         replyFailed={replyFailedFor === question.id}
         live={turn?.withheld ? undefined : live}
       />
       {requestHeader}
+      {!responseBelow && requestProgress}
       {previews.map((preview) => (
         <CalculationPreview
           key={`${preview.id}:${preview.calculation_preview!.id}`}
@@ -265,11 +344,6 @@ export function AgentExchange({
       )}
       {shown.length > 0 && (
         <div className="agent-results">
-          {!settled && early.length > 0 && (
-            <p className="agent-results-status" role="status">
-              {agentText('readyResults')}
-            </p>
-          )}
           {grouped.length > 0 && shared.act.replyBatch && (
             <ClarificationGroup
               questions={grouped}
@@ -320,8 +394,17 @@ export function AgentExchange({
                 </div>
               );
             })}
+          {!settled && early.length > 0 && (
+            <p className="agent-results-status" role="status">
+              {agentText('readyResults')}
+            </p>
+          )}
         </div>
       )}
+      {responseBelow && requestProgress}
+      {responseHost === undefined
+        ? response
+        : responseHost && createPortal(response, responseHost, question.id)}
       {settled &&
         turn &&
         !(holdResults && ['queued', 'running', 'waiting'].includes(turn.status)) &&
