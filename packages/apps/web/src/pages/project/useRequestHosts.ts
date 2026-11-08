@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 
-/** Stable portal targets keep each request's choice drafts beside its original question. */
-export function useRequestChoiceHosts() {
+/** Stable portal targets keep request content in its assigned place across updates. */
+export function useRequestHosts() {
   const [hosts, setHosts] = useState<ReadonlyMap<string, HTMLDivElement>>(() => new Map());
   const refs = useRef(new Map<string, (host: HTMLDivElement | null) => void>());
   const refFor = useCallback((id: string) => {
