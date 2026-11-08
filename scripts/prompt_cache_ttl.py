@@ -2,6 +2,7 @@
 
 One first call, one immediate repeat, one after 310 idle seconds per TTL. A TTL's last
 successful response starts its idle timer. Usage determines hits; elapsed time doesn't.
+Both arms use detail checkpoints; only TTL differs. This script makes live model calls.
 """
 
 import argparse
@@ -56,7 +57,8 @@ def main() -> int:
         Linked(frozenset(t.id for t in inputs.snapshot.tables), tier0(inputs.snapshot), 24),
     )
     case = next(q for q in inputs.questions if q["id"] == "count_month")
-    template = request("direct", case, inputs)
+    with using_policy(ExecutionPolicy(cache="detail")):
+        template = request("direct", case, inputs)
     template["modelId"] = args.model
     namespace = uuid4().hex
     client = LongBudget(
@@ -73,7 +75,7 @@ def main() -> int:
         body["system"].insert(0, {"text": f"TTL experiment {namespace}/{ttl}"})
         client.long_ttl = ttl == "1h"
         began = time.monotonic()
-        with using_policy(ExecutionPolicy(ttl=ttl)):
+        with using_policy(ExecutionPolicy(cache="detail", ttl=ttl)):
             response = client.converse(**body)
         now = time.monotonic()
         rows.append(
@@ -101,7 +103,13 @@ def main() -> int:
     finally:
         args.out.write_text(
             json.dumps(
-                {"model": args.model, "rows": rows, "estimated_upper_usd": client.spent},
+                {
+                    "experiment": "prompt_cache_ttl",
+                    "cache_mode": "detail",
+                    "model": args.model,
+                    "rows": rows,
+                    "estimated_upper_usd": client.spent,
+                },
                 ensure_ascii=False,
                 indent=2,
             )
