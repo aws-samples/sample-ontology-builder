@@ -56,9 +56,7 @@ _DAYLIKE = re.compile(r"^(\d{4}-\d{2}-\d{2})([ T]00:00:00(\.0+)?)?$")
 
 
 def plain(value: Any) -> Any:
-    """One value as both sides are compared: numbers as float, midnight as a day."""
-    if isinstance(value, Decimal):
-        return float(value)
+    """Keep numeric precision; compare midnight and its day alike."""
     if isinstance(value, bool):
         return value
     if isinstance(value, int):
@@ -197,13 +195,15 @@ def differ(
 
 
 def same(a: Any, b: Any) -> bool:
-    """Values agree: a Loose value is any of its readings (D6); floats within 1e-6."""
+    """Exact values agree; only two floating-point results get a tolerance."""
     if isinstance(a, Loose):
         return any(same(x, b) for x in a.options)
     if a is None or b is None:
         return a is None and b is None
-    if isinstance(a, int | float) and isinstance(b, int | float):
-        return math.isclose(float(a), float(b), rel_tol=1e-6, abs_tol=1e-6)
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, float) and isinstance(b, float):
+        return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)
     return plain(a) == plain(b)
 
 
@@ -265,12 +265,14 @@ def _ordered(expected: Answer, actual: list[tuple]) -> str | None:
         if any(a > b for a, b in itertools.pairwise(seen)):
             return "order: not in time order"
     if expected.order == "rank" and k < len(expected.labels):
-        seen = [r[k] for r in actual if isinstance(r[k], int | float)]
-        pairs = itertools.pairwise(seen)
-        if expected.descending and any(a < b - 1e-9 for a, b in pairs):
-            return "order: not highest first"
-        if not expected.descending and any(a > b + 1e-9 for a, b in pairs):
-            return "order: not lowest first"
+        seen = [r[k] for r in actual if isinstance(r[k], int | float | Decimal)]
+        for a, b in itertools.pairwise(seen):
+            if isinstance(a, float) and isinstance(b, float) and abs(a - b) <= 1e-9:
+                continue
+            if expected.descending and a < b:
+                return "order: not highest first"
+            if not expected.descending and a > b:
+                return "order: not lowest first"
     if expected.order == "bins" and expected.time_key is not None:
         ranks = [bin_rank(r[expected.time_key]) for r in actual]
         if any(a > b for a, b in itertools.pairwise(ranks)):
