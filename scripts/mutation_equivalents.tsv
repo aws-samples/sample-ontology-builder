@@ -8,6 +8,9 @@
 # U: a branch no plan reaches: its condition is never true where it is called (the
 # caller graph is named in the reason); kept, for removing it reaches past the module.
 B	lower_figures	_aggregate	return fragment("count(*)")	return fragment("COUNT(*)")	SQL keyword case: Trino and DuckDB read keywords in any case
+B	lower_figures	_aggregate	chosen = "min_by" if kind == "first" else "max_by"	chosen = "MIN_BY" if kind == "first" else "max_by"	SQL function case: fragment parses both forms into the same ArgMin AST and identical generated SQL
+B	lower_figures	_aggregate	chosen = "min_by" if kind == "first" else "max_by"	chosen = "min_by" if kind == "first" else "MAX_BY"	SQL function case: fragment parses both forms into the same ArgMax AST and identical generated SQL
+B	lower_figures	_aggregate	return fragment("avg(CAST(:x AS DOUBLE))", x=target)	return fragment("avg(cast(:x as double))", x=target)	SQL keyword case: fragment parses both forms into the same Avg and Cast AST and identical generated SQL
 B	lower_figures	_along	return fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=before)	return fragment("(cast(:a as double) - :b) / nullif(:b, 0)", a=of, b=before)	SQL keyword case: Trino and DuckDB read keywords in any case
 B	lower_figures	_along	return over(fragment("sum(:a)", a=of), _rows_up_to("UNBOUNDED"))	return over(fragment("sum(:a)", a=of), _rows_up_to("unbounded"))	SQL keyword case: Trino and DuckDB read keywords in any case
 B	lower_calendar	_asked	"max(CASE WHEN :t IS NULL OR CAST(:t AS DATE) >= :s THEN 1 ELSE 0 END)",	"max(case when :t is null or cast(:t as date) >= :s then 1 else 0 end)",	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
