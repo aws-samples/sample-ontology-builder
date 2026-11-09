@@ -12,6 +12,8 @@ from typing import Any
 
 from application.questions.answer_metrics import ontop_projection_unread
 from application.questions.scoped_sql import later_sql
+from application.questions.translation import Translate as Translate
+from application.questions.translation_preparation import Preparation, begin
 from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
@@ -70,11 +72,8 @@ from core.query.sparql import (
     unmapped_namesakes,
 )
 from core.query.text_match import insensitive_like
-
-# (project, knowledge version, SPARQL) -> {"sql": ...} or {"error": ...}: Ontop's SQL
-# over that version's mapping.
-Translate = Callable[[str, int, str], dict[str, Any]]
-
+from core.stopping import Stopped
+from core.stopping import check as check_stopped
 
 # The code a path refusal is counted by (the fallthrough log) and said with.
 PROVED_EMPTY = "ontop.proved_empty"
@@ -104,6 +103,7 @@ def sparql_path(
     today: date,
     translate: Translate,
     run_sql: Callable[[KnowledgeSnapshot], Callable[..., QueryResult]],
+    stopped: Stopped | None = None,
 ) -> Callable[[str, KnowledgeSnapshot, tuple[StatedPeriod, ...]], PathAnswer]:
     """`run_sql(snapshot)`: the runner for the knowledge the question is read with."""
 
@@ -114,15 +114,30 @@ def sparql_path(
             return PathAnswer(
                 status="not_answerable", message=f"[{missing.code}] {missing.message}"
             )
+        preparation = begin(translate, project_id, snapshot.version, stopped)
+        try:
+            return prepared_run(question, snapshot, periods, preparation)
+        finally:
+            if preparation is not None:
+                preparation.close()
+
+    def prepared_run(
+        question: str,
+        snapshot: KnowledgeSnapshot,
+        periods: tuple[StatedPeriod, ...],
+        preparation: Preparation | None,
+    ) -> PathAnswer:
         fitted = fitted_vocabulary(snapshot)
-        first = written_and_run(question, snapshot, periods, fitted, None)
+        first = written_and_run(question, snapshot, periods, fitted, None, preparation)
         if first.failure_code not in {DEFAULT_UNAPPLIED, TIME_AXIS_UNPROVED} or not first.source:
             return first
         # Its SQL missing the person's default filter: the SPARQL written again once,
         # told the condition required (as the model's SQL is: direct.py); missed again,
         # passed on, never run.
         diagnosis = TIME_AXIS_REPAIR if first.failure_code == TIME_AXIS_UNPROVED else first.message
-        again = written_and_run(question, snapshot, periods, fitted, (first.source, diagnosis))
+        again = written_and_run(
+            question, snapshot, periods, fitted, (first.source, diagnosis), preparation
+        )
         spent = {
             k: first.tokens.get(k, 0) + again.tokens.get(k, 0)
             for k in {*first.tokens, *again.tokens}
@@ -135,6 +150,7 @@ def sparql_path(
         periods: tuple[StatedPeriod, ...],
         fitted: Any,
         repair: tuple[str, str] | None,
+        preparation: Preparation | None,
     ) -> PathAnswer:
         written, tokens = to_sparql(
             question,
@@ -210,6 +226,15 @@ def sparql_path(
                 tokens=tokens,
             )
         # Translated on the mapping of the version the question is read with.
+        check_stopped(stopped)
+        if preparation is not None and (failure := preparation.failure(stopped)) is not None:
+            return PathAnswer(
+                status="failed",
+                source=written.sparql,
+                message=failure,
+                failure_code="ontop.preparation_failed",
+                tokens=tokens,
+            )
         translated = translate(project_id, snapshot.version, written.sparql)
         if "sql" not in translated:
             message = translated.get("error", str(translated))

@@ -44,6 +44,11 @@ _FIELDS = (
     "subject",
     "peak_mb",
     "resident_mb",
+    # Fixed operation phases and numeric budgets, never model or mapping text.
+    "phase",
+    "budget_ms",
+    "elapsed_ms",
+    "protocol",
 )
 
 

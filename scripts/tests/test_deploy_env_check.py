@@ -3,6 +3,7 @@ so a machine without ~/.config/knoria/aws.env cannot deploy as whatever credenti
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,6 +20,9 @@ def api_with_uploads_off(monkeypatch):
     monkeypatch.delenv("KNORIA_FILE_UPLOADS", raising=False)
     monkeypatch.delenv("KNORIA_SOURCE_CONTEXT", raising=False)
     monkeypatch.delenv("KNORIA_REALTIME", raising=False)
+    monkeypatch.delenv("KNORIA_ONTOP", raising=False)
+    monkeypatch.delenv("KNORIA_ONTOP_PROJECT", raising=False)
+    monkeypatch.delenv("KNORIA_SPEC_ENGINE", raising=False)
     monkeypatch.setattr(deploy_env_check, "_api_env", lambda: {"KNORIA_FILE_UPLOADS": "0"})
 
 
@@ -155,3 +159,123 @@ def test_realtime_is_not_turned_on_before_its_endpoint_is_deployed(monkeypatch, 
     monkeypatch.setattr(deploy_env_check, "_api_env", lambda: {"KNORIA_REALTIME": "0"})
     monkeypatch.setenv("KNORIA_REALTIME", "1")
     assert deploy_env_check.main() == 0
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_ontop_protocol_is_required_before_new_app_even_with_env_override(
+    monkeypatch, capsys, allowed
+):
+    _operator(monkeypatch, {})
+    monkeypatch.setenv("KNORIA_ONTOP", "1")
+    if allowed:
+        monkeypatch.setenv("KNORIA_ALLOW_ENV_CHANGE", "1")
+    monkeypatch.setattr(
+        deploy_env_check, "_worker_env", lambda: {"KNORIA_ONTOP_FUNCTION_NAME": "translator"}
+    )
+    seen = []
+    monkeypatch.setattr(deploy_env_check, "_ontop_ready", lambda name: seen.append(name) or False)
+    assert deploy_env_check.main() == 1
+    assert seen == ["translator"]
+    assert "deploy Knoria-Ontop before" in capsys.readouterr().out
+    monkeypatch.setattr(deploy_env_check, "_ontop_ready", lambda _: True)
+    assert deploy_env_check.main() == 0
+
+
+def test_first_ontop_activation_can_use_the_translator_from_its_deployed_stack(monkeypatch):
+    _operator(monkeypatch, {})
+    monkeypatch.setenv("KNORIA_ONTOP_PROJECT", "enabled")
+    monkeypatch.setenv("KNORIA_ALLOW_ENV_CHANGE", "1")
+    seen = []
+    monkeypatch.setattr(deploy_env_check, "_ontop_ready", lambda name: seen.append(name) or True)
+    assert deploy_env_check.main() == 0
+    assert seen == [""]
+
+
+@pytest.mark.parametrize(
+    ("version", "state", "updated", "ready"),
+    [
+        ("1", "Active", "Successful", True),
+        (None, "Active", "Successful", False),
+        ("2", "Active", "Successful", False),
+        (1, "Active", "Successful", False),
+        ("1", "Pending", "Successful", False),
+        ("1", "Active", "InProgress", False),
+    ],
+)
+def test_ontop_protocol_needs_exact_deployed_capability(
+    monkeypatch, version, state, updated, ready
+):
+    called = []
+
+    def config(*, FunctionName):
+        called.append(FunctionName)
+        return {
+            "State": state,
+            "LastUpdateStatus": updated,
+            "Environment": {"Variables": {"KNORIA_ONTOP_PROTOCOL": version}},
+        }
+
+    monkeypatch.setattr(
+        deploy_env_check.boto3,
+        "client",
+        lambda _: SimpleNamespace(get_function_configuration=config),
+    )
+    assert deploy_env_check._ontop_protocol("registered-translator") is ready
+    assert called == ["registered-translator"]
+
+
+def test_ontop_configuration_read_failure_stays_closed(monkeypatch, capsys):
+    def failed(_):
+        raise RuntimeError("private AWS endpoint")
+
+    monkeypatch.setattr(deploy_env_check.boto3, "client", failed)
+    assert deploy_env_check._ontop_protocol("registered-translator") is False
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("wired", ["", "stack-translator"])
+@pytest.mark.parametrize("status", ["CREATE_COMPLETE", "UPDATE_COMPLETE"])
+def test_ontop_stack_reader_first_preparation_supports_new_and_existing_wiring(
+    monkeypatch, wired, status
+):
+    cloudformation = SimpleNamespace(
+        describe_stacks=lambda **_: {"Stacks": [{"StackStatus": status}]},
+        get_paginator=lambda _: SimpleNamespace(
+            paginate=lambda **_: [
+                {"StackResourceSummaries": []},
+                {
+                    "StackResourceSummaries": [
+                        {
+                            "ResourceType": "AWS::Lambda::Function",
+                            "LogicalResourceId": "TranslatorA1",
+                            "PhysicalResourceId": "stack-translator",
+                        }
+                    ]
+                },
+            ]
+        ),
+    )
+    monkeypatch.setattr(deploy_env_check.boto3, "client", lambda _: cloudformation)
+    checked = []
+    monkeypatch.setattr(
+        deploy_env_check, "_ontop_protocol", lambda name: checked.append(name) or True
+    )
+    assert deploy_env_check._ontop_ready(wired)
+    assert checked == ["stack-translator"]
+    assert not deploy_env_check._ontop_ready("another-function")
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["CREATE_IN_PROGRESS", "UPDATE_IN_PROGRESS", "UPDATE_ROLLBACK_COMPLETE", "DELETE_COMPLETE"],
+)
+def test_updated_translator_cannot_pass_while_router_stack_is_not_ready(monkeypatch, status):
+    cloudformation = SimpleNamespace(
+        describe_stacks=lambda **_: {"Stacks": [{"StackStatus": status}]},
+        get_paginator=lambda _: pytest.fail("unsettled stack is rejected first"),
+    )
+    monkeypatch.setattr(deploy_env_check.boto3, "client", lambda _: cloudformation)
+    monkeypatch.setattr(
+        deploy_env_check, "_ontop_protocol", lambda _: pytest.fail("Lambda alone is insufficient")
+    )
+    assert not deploy_env_check._ontop_ready("translator")

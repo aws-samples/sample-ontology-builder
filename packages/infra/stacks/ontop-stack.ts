@@ -137,11 +137,14 @@ export class OntopStack extends Stack {
       uvPackage: 'knoria-worker',
       handler: 'knoria_worker.ontop_translator.handler',
       logGroup: translatorLogs,
-      timeout: Duration.seconds(60),
+      timeout: Duration.seconds(110),
       vpc: props.vpc,
       vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
       securityGroups: [props.clientSecurityGroup],
-      environment: { KNORIA_ONTOP_URL: `http://ontop.${props.domain}:8080` },
+      environment: {
+        KNORIA_ONTOP_URL: `http://ontop.${props.domain}:8080`,
+        KNORIA_ONTOP_PROTOCOL: '1',
+      },
     });
   }
 }

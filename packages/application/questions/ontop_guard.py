@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from application.questions.translation import Translation, ready_for
 from core.query.path import PathAnswer
 
 log = logging.getLogger(__name__)
@@ -98,8 +99,8 @@ def guarded(
     def run(project_id: str, version: int, sparql: str) -> dict[str, Any]:
         try:
             translated = translate(project_id, version, sparql)
-        except Exception as error:
-            said = f"{type(error).__name__}: {error}"[:500]
+        except Exception as failure:
+            said = f"{type(failure).__name__}: {failure}"[:500]
             _trip(said)
             return {"error": said}
         error = translated.get("error") if "sql" not in translated else None
@@ -107,6 +108,29 @@ def guarded(
             _trip(str(error))
         return translated
 
+    if isinstance(translate, Translation) and translate.prepare is not None:
+        prepare = translate.prepare
+
+        def preparing(project_id: str, version: int) -> dict[str, Any]:
+            try:
+                result = prepare(project_id, version)
+            except Exception:
+                said = "Ontop 503: mapping preparation failed"
+                _trip(said)
+                return {"error": said}
+            error = result.get("error")
+            if error is None and not ready_for(result, project_id, version):
+                error = "Ontop 502: mapping preparation was not confirmed"
+                result = {"error": error}
+            if error is not None and service_failed(str(error)):
+                _trip(str(error))
+            return result
+
+        def observed(error: str) -> None:
+            if service_failed(error) and not tripped():
+                _trip(error)
+
+        return Translation(run, preparing, observed)
     return run
 
 
