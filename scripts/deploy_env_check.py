@@ -130,6 +130,10 @@ def main() -> int:
     # only after the readers are deployed: an API that has the key at all was deployed
     # with them (b6f80770), one without it was not.
     api = _api_env()
+    if os.environ.get("KNORIA_SPEC_ENGINE") == "llm_membership":
+        from membership_release import problems as reader_problems
+
+        required.extend(reader_problems(api))
     uploads_was = api.get("KNORIA_FILE_UPLOADS", "0") == "1"
     uploads_now = os.environ.get("KNORIA_FILE_UPLOADS", "0") == "1"
     print(f"KNORIA_FILE_UPLOADS: deployed {on[uploads_was]}, local.env {on[uploads_now]}")

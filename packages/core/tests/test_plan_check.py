@@ -1055,6 +1055,10 @@ def _bugs() -> set[str]:
 
 def plan_refusals() -> set[str]:
     """Every refusal code of the plan, each made by a spec (MADE_BY: the first of each)."""
+    from test_plan_membership import asked as membership_spec
+    from test_plan_membership import membership
+    from test_plan_membership import world as membership_world
+
     orders = "dw.orders"
     spec = lambda **f: QuerySpec(answerable=True, **f)  # noqa: E731
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
@@ -1064,6 +1068,15 @@ def plan_refusals() -> set[str]:
         measured_at=datetime.now(UTC),
     )
     return {
+        _refusal(
+            membership_spec(member=membership(time_basis="event_time")),
+            membership_world(),
+        ),
+        _refusal(membership_spec(offset=1), membership_world()),
+        _refusal(
+            membership_spec(member=membership(entity=ColumnRef(table="unavailable", column="id"))),
+            membership_world(),
+        ),
         _refusal(
             spec(
                 measures=[amount()],

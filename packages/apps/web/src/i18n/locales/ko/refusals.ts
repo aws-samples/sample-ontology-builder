@@ -1,5 +1,10 @@
 /** Query refusal codes and parameters (core/query/refusals.py). */
 export default {
+  'membership.time':
+    '발생 당시의 소속을 확인할 이력이 없어 계산할 수 없습니다. 현재 소속으로 바꾸어 계산하지 않았습니다.',
+  'membership.unverified': '소속별 집계에 필요한 키와 관계의 검증이 충분하지 않습니다.',
+  'membership.unsupported':
+    '현재 소속별 집계는 검증된 고유 건수를 한 분류 기준으로 나누는 경우에만 지원합니다.',
   'across.sources': '서로 다른 소스의 테이블({{tables}})은 한 질문에서 함께 계산하지 않습니다.',
   'across.unreachable':
     '{{table_label}}의 수치를 {{what}}(으)로 나누거나 거를 방법이 없습니다: 이어지는 조인도, 같은 값을 가진 컬럼도 없습니다.',

@@ -199,6 +199,14 @@ PLAN = {
         "안쪽 질의(over)의 행은 답에 보이지 않고 그 위에서 다시 셉니다: 바깥 측정값(measures)을 "
         "주세요. 행 목록이 필요하면 안쪽 질의 없이 물으세요."
     ),
+    "membership.time": (
+        "발생 당시의 소속을 확인할 이력이 없어 계산할 수 없습니다. "
+        "현재 소속으로 바꾸어 계산하지 않았습니다."
+    ),
+    "membership.unsupported": (
+        "현재 소속별 집계는 검증된 고유 건수를 한 분류 기준으로 나누는 경우에만 지원합니다."
+    ),
+    "membership.unverified": "소속별 집계에 필요한 키와 관계의 검증이 충분하지 않습니다.",
     "metric.denominator_missing": "지표 {metric}의 분모 지표 {denominator}가 지식에 없습니다.",
     "metric.invalid": "지표 {metric}은(는) 검증되지 않았습니다: {problems}",
     "metric.rule_only": (

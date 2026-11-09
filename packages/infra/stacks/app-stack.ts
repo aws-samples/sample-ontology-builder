@@ -2004,6 +2004,7 @@ export class AppStack extends Stack {
       KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'dry_run',
       KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
       KNORIA_COMMIT: props.commit ?? '',
+      KNORIA_MEMBERSHIP_READER_VERSION: '1',
       // The install's Glue prefixes and metric namespace (none: the legacy install's).
       ...names.environment,
     };
@@ -2165,6 +2166,7 @@ export class AppStack extends Stack {
             'KNORIA_DOCUMENT_BUCKET',
             'KNORIA_LLM_MODEL_ID',
             'KNORIA_COMMIT',
+            'KNORIA_MEMBERSHIP_READER_VERSION',
             ...Object.keys(names.environment),
           ].includes(name),
         ),
@@ -2401,6 +2403,7 @@ export class AppStack extends Stack {
             KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
             KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
             KNORIA_COMMIT: environment.KNORIA_COMMIT,
+            KNORIA_MEMBERSHIP_READER_VERSION: environment.KNORIA_MEMBERSHIP_READER_VERSION,
             ...names.environment,
           },
         })

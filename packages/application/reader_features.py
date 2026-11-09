@@ -13,3 +13,8 @@ promise compatibility with v1 records.
 """
 
 RELATIONSHIP_CHOICE_READER_VERSIONS = (1,)
+
+# Membership v1 is retained in completed answers and saved QuerySpecs as well as
+# unfinished questions. Once this reader is deployed, rollback keeps this floor;
+# clearing pending questions cannot make an older reader safe.
+MEMBERSHIP_READER_VERSIONS = (1,)

@@ -2,6 +2,11 @@ import type ko from '../ko/refusals';
 
 /** Query refusal codes and parameters (core/query/refusals.py). */
 export default {
+  'membership.time':
+    '発生当時の所属を確認できる履歴がないため計算できません。現在の所属で代わりに計算していません。',
+  'membership.unverified': '所属別集計に必要なキーと関係が十分に検証されていません。',
+  'membership.unsupported':
+    '現在の所属別集計では、検証済みのユニーク件数を1つの分類基準で分ける場合のみ対応しています。',
   'across.sources':
     '異なるソースのテーブル({{tables}})を一つの質問でまとめて計算することはできません。',
   'across.unreachable':

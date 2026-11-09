@@ -60,6 +60,8 @@ from core.query.plan.nodes import (
     Keep,
     Limit,
     Meet,
+    MembershipRows,
+    MembershipTotals,
     Output,
     Part,
     PartitionWindow,
@@ -186,6 +188,8 @@ def _scopes(plan: Part) -> Iterable[Part]:
     for n in walk(plan):
         if isinstance(n, SemiJoin | InnerRows | Pick):
             yield from children(n)
+        elif isinstance(n, MembershipRows):
+            yield from n.lookups
 
 
 def _check_i6(plan: Part) -> None:
@@ -457,6 +461,14 @@ def check_i10(plan: Part, spec: BoundSpec) -> None:
         missing = [r for r in spec.rules_of(s.table.id) if r not in kept]
         if missing:
             raise PlanBug("bug.semi_rules", table=s.table.id, rules=len(missing))
+    for member in (n for n in walk(plan) if isinstance(n, MembershipRows)):
+        for scope in (member.input, *member.lookups):
+            own = list(walk_own(scope))
+            kept = {n.predicate for n in own if isinstance(n, Filter) and n.scope == "rule"}
+            for scan in (n for n in own if isinstance(n, Scan)):
+                missing = [rule for rule in spec.rules_of(scan.table.id) if rule not in kept]
+                if missing:
+                    raise PlanBug("bug.semi_rules", table=scan.table.id, rules=len(missing))
 
 
 # Where each node is in the order of a question (D11): 1 the rows, 2 their aggregate,
@@ -476,6 +488,7 @@ PLACE: dict[type[Part], int | None] = {
     Elapsed: 1,
     Gaps: 1,
     InnerRows: 1,
+    MembershipRows: 1,
     GrainKey: 1,
     FunnelRows: 1,
     FunnelStep: 1,
@@ -487,6 +500,7 @@ PLACE: dict[type[Part], int | None] = {
     TimeSpine: 2,
     Funnel: 2,
     Window: 3,
+    MembershipTotals: 3,
     Trim: 3,
     Derive: 3,
     Keep: 4,
@@ -529,7 +543,247 @@ def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
     check_i9(plan)
     check_i13(plan)
     check_i16(plan)
+    check_membership(plan, spec)
     check_spine_groups(plan)
+
+
+def check_membership(plan: Part, spec: BoundSpec) -> None:
+    members = [node for node in walk(plan) if isinstance(node, MembershipRows)]
+    if spec.membership is None:
+        if members:
+            raise PlanBug(
+                "bug.node", node="MembershipRows", detail="membership has no bound reading"
+            )
+        return
+    if len(members) != 1 or members[0].binding != spec.membership:
+        raise PlanBug(
+            "bug.node", node="MembershipRows", detail="membership differs from its bound reading"
+        )
+    aggregates = [node for node in walk(plan) if isinstance(node, Aggregate)]
+    if len(aggregates) != 1 or aggregates[0].input is not members[0]:
+        raise PlanBug(
+            "bug.node", node="MembershipRows", detail="membership has one direct aggregation"
+        )
+    aggregate = aggregates[0]
+    if (
+        len(aggregate.measures) != 1
+        or aggregate.measures[0].measure.agg != "count_distinct"
+        or aggregate.measures[0].measure.target != spec.membership.fact
+        or aggregate.measures[0].measure.additivity.kind != "non_additive"
+        or not aggregate.grain
+        or aggregate.grain[0].column != spec.membership.category
+        or any(
+            key.column not in (spec.membership.category, spec.membership.category_name)
+            for key in aggregate.grain
+        )
+    ):
+        raise PlanBug(
+            "bug.node",
+            node="MembershipRows",
+            detail="membership must count its canonical fact key by canonical categories",
+        )
+
+
+def check_membership_sql(plan: Part, lowered: Lowered) -> None:
+    """Every explicit membership edge keeps its exact keys and parent conditions.
+
+    Tags locate an edge, not its expected SQL: expected predicates come independently
+    from the immutable binding. A removed tag, changed role or altered ON fails closed.
+    """
+    from core.query.plan.lower_membership import CATEGORY, FACT, NAME
+    from core.query.plan.lower_values import typed
+    from core.sqltree import all_of, column
+
+    expected = {}
+    bindings = {}
+    for node in walk(plan):
+        if isinstance(node, MembershipRows):
+            b = node.binding
+            bindings[b.source] = b
+            expected.update(
+                {
+                    (b.source, "entity"): b.entity_join,
+                    (b.source, "category"): b.category_join,
+                    **{(b.source, f"path:{i}"): join for i, join in enumerate(b.entity.via)},
+                }
+            )
+    if not expected:
+        return
+    found = set()
+    tagged = {}
+    for joined in lowered.tree.find_all(exp.Join):
+        on = joined.args.get("on")
+        tag = on.meta.get("membership_edge") if isinstance(on, exp.Expr) else None
+        if tag is None:
+            continue
+        source, role, ident, child, parent = tag
+        key = (source, role)
+        bound = expected.get(key)
+        if bound is None or key in found or bound.id != ident:
+            raise PlanBug("bug.node", node="MembershipRows", detail="SQL changed a membership role")
+        scope = joined.parent
+        if not isinstance(scope, exp.Select):
+            raise PlanBug("bug.node", node="MembershipRows", detail="SQL lost the membership scope")
+        base = scope.args.get("from_")
+        if not isinstance(base, exp.From):
+            raise PlanBug("bug.node", node="MembershipRows", detail="SQL lost its membership input")
+        if role.startswith("path:"):
+            index = int(role.partition(":")[2])
+            previous = [
+                other
+                for other in scope.args.get("joins", [])
+                if isinstance(other.args.get("on"), exp.Expr)
+                and other.args["on"].meta.get("membership_edge", (None, None))[:2]
+                == (source, f"path:{index - 1}")
+            ]
+            actual_child = (
+                base.this.alias_or_name
+                if index == 0
+                else (previous[0].this.alias_or_name if len(previous) == 1 else "")
+            )
+        else:
+            actual_child = base.this.alias_or_name
+        actual_parent = joined.this.alias_or_name
+        if child != actual_child or parent != actual_parent:
+            raise PlanBug("bug.node", node="MembershipRows", detail="SQL crossed membership scopes")
+        target = joined.this.this if isinstance(joined.this, exp.Subquery) else None
+        actual = target.args.get("from_") if isinstance(target, exp.Select) else None
+        physical = actual.this if isinstance(actual, exp.From) else None
+        if not isinstance(physical, exp.Table) or (physical.db, physical.name) != (
+            bound.parent.database,
+            bound.parent.name,
+        ):
+            raise PlanBug(
+                "bug.node", node="MembershipRows", detail="SQL changed a membership table"
+            )
+        predicates: list[exp.Expr] = [
+            exp.EQ(this=column(child, left), expression=column(parent, right))
+            for left, right in bound.pairs
+        ]
+        predicates.extend(
+            exp.EQ(this=column(parent, name), expression=typed(kind, value))
+            for name, value, kind in bound.parent_conditions
+        )
+        if on != all_of(predicates):
+            raise PlanBug(
+                "bug.node", node="MembershipRows", detail="SQL changed a membership predicate"
+            )
+        wanted = "LEFT" if role.startswith("path:") else "INNER"
+        if (joined.args.get("side") or joined.args.get("kind") or "").upper() != wanted:
+            raise PlanBug(
+                "bug.node", node="MembershipRows", detail="SQL changed membership preservation"
+            )
+        found.add(key)
+        tagged[key] = joined
+    if found != set(expected):
+        raise PlanBug(
+            "bug.node", node="MembershipRows", detail="SQL lost a membership relationship"
+        )
+    for source, binding in bindings.items():
+        pairs = [
+            node
+            for node in lowered.tree.find_all(exp.Select)
+            if node.meta.get("membership_pairs") == source
+        ]
+        rows = [
+            node
+            for node in lowered.tree.find_all(exp.Select)
+            if node.meta.get("membership_rows") == source
+        ]
+        attachments = [
+            node
+            for node in lowered.tree.find_all(exp.Join)
+            if node.meta.get("membership_attachment") == source
+        ]
+        if len(pairs) != 1 or len(rows) != 1 or len(attachments) != 1:
+            raise PlanBug(
+                "bug.node", node="MembershipRows", detail="SQL lost a membership relation"
+            )
+        pair, row, attachment = pairs[0], rows[0], attachments[0]
+        for selected, root in ((pair, binding.bridge), (row, binding.fact.table)):
+            source_from = selected.args.get("from_")
+            source_query = (
+                source_from.this.this
+                if isinstance(source_from, exp.From) and isinstance(source_from.this, exp.Subquery)
+                else None
+            )
+            source_root = (
+                source_query.args.get("from_") if isinstance(source_query, exp.Select) else None
+            )
+            physical = source_root.this if isinstance(source_root, exp.From) else None
+            if not isinstance(physical, exp.Table) or (physical.db, physical.name) != (
+                root.database,
+                root.name,
+            ):
+                raise PlanBug(
+                    "bug.node", node="MembershipRows", detail="SQL changed a membership source"
+                )
+        if (
+            tagged[(source, "entity")].parent is not pair
+            or tagged[(source, "category")].parent is not pair
+            or len(pair.args.get("joins", [])) != 2
+            or len(row.args.get("joins", [])) != len(binding.entity.via) + 1
+            or any(
+                tagged[(source, f"path:{i}")].parent is not row
+                for i in range(len(binding.entity.via))
+            )
+        ):
+            raise PlanBug(
+                "bug.node", node="MembershipRows", detail="SQL mixed membership relationship scopes"
+            )
+        if not pair.args.get("distinct") or not row.args.get("distinct"):
+            raise PlanBug(
+                "bug.node", node="MembershipRows", detail="SQL did not deduplicate membership"
+            )
+        if (
+            attachment.parent is not row
+            or not isinstance(attachment.this, exp.Subquery)
+            or attachment.this.this is not pair
+        ):
+            raise PlanBug(
+                "bug.node", node="MembershipRows", detail="SQL attached a different membership"
+            )
+        if (attachment.args.get("side") or "").upper() != "LEFT":
+            raise PlanBug(
+                "bug.node", node="MembershipRows", detail="SQL dropped unclassified facts"
+            )
+        base = row.args["from_"].this.alias_or_name
+        owner = (
+            tagged[(source, f"path:{len(binding.entity.via) - 1}")].this.alias_or_name
+            if binding.entity.via
+            else base
+        )
+        member = attachment.this.alias_or_name
+        if attachment.args.get("on") != exp.EQ(
+            this=column(owner, binding.entity.name), expression=column(member, "e")
+        ):
+            raise PlanBug(
+                "bug.node", node="MembershipRows", detail="SQL changed the canonical membership tie"
+            )
+        entity = tagged[(source, "entity")].this.alias_or_name
+        category = tagged[(source, "category")].this.alias_or_name
+        expected_pairs = [
+            (column(entity, binding.entity.name), "e"),
+            (column(category, binding.category.name), "c"),
+            *(
+                [(column(category, binding.category_name.name), "n")]
+                if binding.category_name
+                else []
+            ),
+        ]
+        expected_rows = [
+            (column(base, binding.fact.name), FACT),
+            (column(member, "c"), CATEGORY),
+            *([(column(member, "n"), NAME)] if binding.category_name else []),
+        ]
+        for selected, required in ((pair, expected_pairs), (row, expected_rows)):
+            if len(selected.expressions) != len(required) or any(
+                not isinstance(actual, exp.Alias) or actual.alias != name or actual.this != value
+                for actual, (value, name) in zip(selected.expressions, required, strict=True)
+            ):
+                raise PlanBug(
+                    "bug.node", node="MembershipRows", detail="SQL changed membership identities"
+                )
 
 
 def check_spine_groups(plan: Part) -> None:
@@ -608,7 +862,7 @@ def changes_meaning(n: Part) -> bool:
         return isinstance(p, BoundPredicate) and keeps_null(p)
     if isinstance(n, GrainKey) and n.presence is not None:
         return True
-    if isinstance(n, Gaps | Funnel | Pick):
+    if isinstance(n, Gaps | Funnel | Pick | MembershipRows | MembershipTotals):
         return True
     if isinstance(n, Scan) and n.members:
         return True  # rows of a family read combined (family.combined)

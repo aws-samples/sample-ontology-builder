@@ -434,6 +434,42 @@ describe('app', () => {
     });
   });
 
+  test.each([false, true])(
+    'every membership reader declares v1 before writer activation (configured: %s)',
+    (configured) => {
+      const template = configured ? configuredApp : app;
+      const readers = [
+        'ApiFunction',
+        'AnalysisWorker',
+        'OperatorWorker',
+        'EvaluationWorker',
+        'JsonPrepareWorker',
+        'GraphLoader',
+        'ChatQuestionWorker',
+        'McpQuestionWorker',
+        ...(configured ? [] : ['McpFunction']),
+      ];
+      for (const name of readers) {
+        const [, reader] = lambdaNamed(name, template);
+        expect(reader.Properties.Environment.Variables.KNORIA_MEMBERSHIP_READER_VERSION, name).toBe(
+          '1',
+        );
+      }
+      const runtimes = Object.values(template.findResources('AWS::BedrockAgentCore::Runtime'));
+      expect(runtimes).toHaveLength(3);
+      for (const runtime of runtimes) {
+        expect(
+          runtime.Properties.EnvironmentVariables.KNORIA_MEMBERSHIP_READER_VERSION,
+          runtime.Properties.AgentRuntimeName,
+        ).toBe('1');
+      }
+      const [, api] = lambdaNamed('ApiFunction', template);
+      expect(api.Properties.Environment.Variables.KNORIA_SPEC_ENGINE).toBe(
+        configured ? 'plan' : 'llm',
+      );
+    },
+  );
+
   test('JSON preparation has a bounded worker of its own, invoked by the API alone', () => {
     const [id, json] = lambdaNamed('JsonPrepareWorker');
     const [workerId, worker] = lambdaNamed('AnalysisWorker');

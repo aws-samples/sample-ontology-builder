@@ -8885,6 +8885,41 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * Membership
+         * @description Versioned classification by an entity's explicitly selected memberships.
+         */
+        Membership: {
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+            entity: components["schemas"]["ColumnRef"];
+            bridge: components["schemas"]["MembershipBridge"];
+            /**
+             * Time Basis
+             * @enum {string}
+             */
+            time_basis: "current" | "event_time";
+            /**
+             * Null Policy
+             * @constant
+             */
+            null_policy: "keep";
+        };
+        /**
+         * MembershipBridge
+         * @description Two declared child-to-parent relationships of a membership table.
+         */
+        MembershipBridge: {
+            /** Table */
+            table: string;
+            /** Entity Join */
+            entity_join: string;
+            /** Category Join */
+            category_join: string;
+        };
         /** MetricAdd */
         MetricAdd: {
             /**
@@ -10243,6 +10278,7 @@ export interface components {
              */
             ratios: components["schemas"]["ReadRatio"][];
             population?: components["schemas"]["ReadPopulation"] | null;
+            membership?: components["schemas"]["ReadMembership"] | null;
         };
         /**
          * ReadCounted
@@ -10338,6 +10374,73 @@ export interface components {
              * @default
              */
             join: string;
+        };
+        /** ReadMembership */
+        ReadMembership: {
+            /**
+             * Version
+             * @default 1
+             * @constant
+             */
+            version: 1;
+            fact: components["schemas"]["ReadMembershipColumn"];
+            entity: components["schemas"]["ReadMembershipColumn"];
+            category: components["schemas"]["ReadMembershipColumn"];
+            bridge: components["schemas"]["ReadTable"];
+            /** Fact Path */
+            fact_path: components["schemas"]["ReadMembershipJoin"][];
+            entity_join: components["schemas"]["ReadMembershipJoin"];
+            category_join: components["schemas"]["ReadMembershipJoin"];
+            /**
+             * Time Basis
+             * @constant
+             */
+            time_basis: "current";
+            /**
+             * Null Policy
+             * @constant
+             */
+            null_policy: "keep";
+            /**
+             * Non Additive
+             * @default true
+             * @constant
+             */
+            non_additive: true;
+            /**
+             * Distinct Pairs
+             * @default true
+             * @constant
+             */
+            distinct_pairs: true;
+            category_name?: components["schemas"]["ReadMembershipColumn"] | null;
+        };
+        /** ReadMembershipColumn */
+        ReadMembershipColumn: {
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+        };
+        /**
+         * ReadMembershipJoin
+         * @description The registered direction and conditions, not a relationship guessed from SQL.
+         */
+        ReadMembershipJoin: {
+            /** Id */
+            id: string;
+            child: components["schemas"]["ReadTable"];
+            parent: components["schemas"]["ReadTable"];
+            /** Pairs */
+            pairs: [
+                string,
+                string
+            ][];
+            /** Parent Conditions */
+            parent_conditions: [
+                string,
+                string
+            ][];
         };
         /**
          * ReadPeriod

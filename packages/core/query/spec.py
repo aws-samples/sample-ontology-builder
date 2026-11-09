@@ -8,7 +8,7 @@ import json
 from datetime import date
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field, ValidationInfo, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 
@@ -66,6 +66,42 @@ class ColumnRef(BaseModel):
             table, column = column_parts(value)
             return {"table": table, "column": column}
         return value
+
+
+class MembershipBridge(BaseModel):
+    """Two declared child-to-parent relationships of a membership table."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str
+    entity_join: str = Field(min_length=1)
+    category_join: str = Field(min_length=1)
+
+
+class Membership(BaseModel):
+    """Versioned classification by an entity's explicitly selected memberships."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1]
+    entity: ColumnRef
+    bridge: MembershipBridge
+    time_basis: Literal["current", "event_time"]
+    null_policy: Literal["keep"]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _version_is_an_integer(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "version" in value and type(value["version"]) is not int:
+            raise PydanticCustomError("membership_version", "membership.version must be an integer")
+        return value
+
+    @model_validator(mode="after")
+    def _writer_is_enabled(self, info: ValidationInfo) -> Self:
+        context = info.context or {}
+        if context.get("model") and context.get("membership") is not True:
+            raise PydanticCustomError("membership_forbidden", "membership authoring is not enabled")
+        return self
 
 
 class Window(BaseModel):
@@ -385,6 +421,9 @@ class Dimension(BaseModel):
     table: str
     column: str = Field(default="", description="나눌 컬럼. rows_in으로 나눌 때는 비움")
     via: list[str] = Field(default=[], max_length=32, description=_VIA)
+    membership: SkipJsonSchema[Membership | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     label: str
     rows_in: RowsIn | None = Field(
         default=None,
