@@ -28,6 +28,10 @@ dev = [
 target-version = "py314"
 line-length = 100
 
+[tool.ruff.per-file-target-version]
+# The Ontop image runs Ubuntu Jammy's Python, independently of the Lambda packages.
+"packages/apps/ontop/router.py" = "py310"
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 
@@ -75,6 +79,9 @@ files = [
     "packages/application/questions/join_selection.py",
     "packages/application/questions/calculation_preview.py",
     "packages/application/questions/response_metrics.py",
+    "packages/application/questions/translation.py",
+    "packages/application/questions/translation_preparation.py",
+    "packages/application/questions/ontop_guard.py",
     "packages/adapters/execution/deployed_runner.py",
     "packages/mcp_contract",
     "packages/apps/api/src/knoria_api",

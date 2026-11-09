@@ -1371,6 +1371,7 @@ class QuestionRunner(TermLearning, NewestData):
                 if self.ontop_skip_after_error
                 else self.translate,
                 run_sql=run_sql,
+                stopped=stop.requested if stop is not None else None,
             )
             if guard:
                 ontop = skipping(ontop)
