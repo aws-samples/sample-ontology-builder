@@ -1097,6 +1097,7 @@ class QuestionRunner(TermLearning, NewestData):
         billed = billed if billed is not None else Billed()
         stopped = stop.requested if stop is not None else None
         fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
+        from core.query.membership_intent import protected as membership_present
         from core.query.plan_only import selected_join_paths
 
         # Only the server's selected_spec path opts in, after validating the saved
@@ -1223,7 +1224,9 @@ class QuestionRunner(TermLearning, NewestData):
         spent = [tables.tokens, found.tokens]
         # A new authoring episode would forget this relationship, even if the first
         # episode refused its repair. Keep that relationship boundary across retries.
-        relationship_failed = found.spec is not None and selected_join_paths(found.spec)
+        relationship_failed = found.spec is not None and (
+            selected_join_paths(found.spec) or membership_present(found.spec)
+        )
         choice_failure = (
             found.status == "needs_clarification"
             or (found.refusal is not None and found.refusal.code == "scope.selection_mismatch")
@@ -1317,10 +1320,16 @@ class QuestionRunner(TermLearning, NewestData):
     def _fits(self) -> tuple[Callable[[KnowledgeSnapshot], object], ...]:
         """Each path's catalog as it is fitted to its prompt (trim.fit), for the paths this
         runner asks: a widened retry is sent only as all of them fit (within_budget)."""
+        from functools import partial
+
         from core.query import direct, intent, sparql
 
         return (
-            intent.fitted_catalog,
+            (
+                partial(intent.fitted_catalog, membership=True)
+                if self.spec_engine == "llm_membership"
+                else intent.fitted_catalog
+            ),
             *((direct.fitted_catalog,) if self.direct else ()),
             *((sparql.fitted_vocabulary,) if self.translate is not None else ()),
         )

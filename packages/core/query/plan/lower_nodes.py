@@ -66,6 +66,7 @@ from core.query.plan.lower_values import (
     typed,
 )
 from core.query.plan.nodes import (
+    MEMBERSHIP_UNCLASSIFIED,
     AggMeasure,
     Aggregate,
     AnyFigure,
@@ -87,6 +88,8 @@ from core.query.plan.nodes import (
     JoinPeriods,
     Keep,
     Meet,
+    MembershipRows,
+    MembershipTotals,
     PartitionWindow,
     Pick,
     Pin,
@@ -429,13 +432,17 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
     """FROM, joins and WHERE of the rows below an Aggregate, in the plan's order."""
     below: list[Plan] = []
     node = plan
-    while not isinstance(node, Scan | InnerRows):
+    while not isinstance(node, Scan | InnerRows | MembershipRows):
         if not isinstance(node, JoinN1 | JoinPeriods | Filter | Gaps):
             raise Unsupported("plan.unplanned", field=type(node).__name__)
         below.append(node)
         node = node.input
     source: exp.Expr
-    if isinstance(node, InnerRows):
+    if isinstance(node, MembershipRows):
+        from core.query.plan.lower_membership import membership_rows
+
+        source = membership_rows(q, node, _rows)
+    elif isinstance(node, InnerRows):
         # The inner query's rows, read as a table: one aggregation, or over a calendar.
         q.input_types = {output.name: output.sql_type for output in node.query.outputs}
         if is_part(node.query):
@@ -506,6 +513,19 @@ def _part(ctx: _Lowering, shown: Project) -> _Rel:
 
 
 def _relation(ctx: _Lowering, node: Relation) -> _Rel:
+    if isinstance(node, MembershipTotals):
+        below = _part(ctx, node.input)
+        unclassified = exp.Case(
+            ifs=[
+                exp.If(
+                    this=exp.Is(this=col(None, node.category), expression=exp.Null()),
+                    true=col(None, node.measure),
+                )
+            ],
+            default=number(0),
+        )
+        counted = exp.Window(this=exp.Max(this=unclassified), over="OVER")
+        return _extended(ctx, below, [(MEMBERSHIP_UNCLASSIFIED, counted)])
     if isinstance(node, Project):
         if not is_part(node):
             raise PlanBug("bug.node", node="Project", detail="a relation's Project is a part")

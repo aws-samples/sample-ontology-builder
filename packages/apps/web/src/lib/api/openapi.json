@@ -24670,6 +24670,72 @@
     ],
     "title": "MemberOut"
    },
+   "Membership": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "const": 1,
+      "title": "Version"
+     },
+     "entity": {
+      "$ref": "#/components/schemas/ColumnRef"
+     },
+     "bridge": {
+      "$ref": "#/components/schemas/MembershipBridge"
+     },
+     "time_basis": {
+      "type": "string",
+      "enum": [
+       "current",
+       "event_time"
+      ],
+      "title": "Time Basis"
+     },
+     "null_policy": {
+      "type": "string",
+      "const": "keep",
+      "title": "Null Policy"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "version",
+     "entity",
+     "bridge",
+     "time_basis",
+     "null_policy"
+    ],
+    "title": "Membership",
+    "description": "Versioned classification by an entity's explicitly selected memberships."
+   },
+   "MembershipBridge": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "entity_join": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Entity Join"
+     },
+     "category_join": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Category Join"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table",
+     "entity_join",
+     "category_join"
+    ],
+    "title": "MembershipBridge",
+    "description": "Two declared child-to-parent relationships of a membership table."
+   },
    "MetricAdd": {
     "properties": {
      "kind": {
@@ -27738,6 +27804,16 @@
         "type": "null"
        }
       ]
+     },
+     "membership": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadMembership"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -27911,6 +27987,162 @@
     ],
     "title": "ReadJoin",
     "description": "Two columns (database.table.column) rows were matched on: child and parent as the\nknowledge's join (`join`) has them, else as the SQL wrote them (`join` \"\")."
+   },
+   "ReadMembership": {
+    "properties": {
+     "version": {
+      "type": "integer",
+      "const": 1,
+      "title": "Version",
+      "default": 1
+     },
+     "fact": {
+      "$ref": "#/components/schemas/ReadMembershipColumn"
+     },
+     "entity": {
+      "$ref": "#/components/schemas/ReadMembershipColumn"
+     },
+     "category": {
+      "$ref": "#/components/schemas/ReadMembershipColumn"
+     },
+     "bridge": {
+      "$ref": "#/components/schemas/ReadTable"
+     },
+     "fact_path": {
+      "items": {
+       "$ref": "#/components/schemas/ReadMembershipJoin"
+      },
+      "type": "array",
+      "title": "Fact Path"
+     },
+     "entity_join": {
+      "$ref": "#/components/schemas/ReadMembershipJoin"
+     },
+     "category_join": {
+      "$ref": "#/components/schemas/ReadMembershipJoin"
+     },
+     "time_basis": {
+      "type": "string",
+      "const": "current",
+      "title": "Time Basis"
+     },
+     "null_policy": {
+      "type": "string",
+      "const": "keep",
+      "title": "Null Policy"
+     },
+     "non_additive": {
+      "type": "boolean",
+      "const": true,
+      "title": "Non Additive",
+      "default": true
+     },
+     "distinct_pairs": {
+      "type": "boolean",
+      "const": true,
+      "title": "Distinct Pairs",
+      "default": true
+     },
+     "category_name": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadMembershipColumn"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "fact",
+     "entity",
+     "category",
+     "bridge",
+     "fact_path",
+     "entity_join",
+     "category_join",
+     "time_basis",
+     "null_policy"
+    ],
+    "title": "ReadMembership"
+   },
+   "ReadMembershipColumn": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "column"
+    ],
+    "title": "ReadMembershipColumn"
+   },
+   "ReadMembershipJoin": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "child": {
+      "$ref": "#/components/schemas/ReadTable"
+     },
+     "parent": {
+      "$ref": "#/components/schemas/ReadTable"
+     },
+     "pairs": {
+      "items": {
+       "prefixItems": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "string"
+        }
+       ],
+       "type": "array",
+       "maxItems": 2,
+       "minItems": 2
+      },
+      "type": "array",
+      "title": "Pairs"
+     },
+     "parent_conditions": {
+      "items": {
+       "prefixItems": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "string"
+        }
+       ],
+       "type": "array",
+       "maxItems": 2,
+       "minItems": 2
+      },
+      "type": "array",
+      "title": "Parent Conditions"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "child",
+     "parent",
+     "pairs",
+     "parent_conditions"
+    ],
+    "title": "ReadMembershipJoin",
+    "description": "The registered direction and conditions, not a relationship guessed from SQL."
    },
    "ReadPeriod": {
     "properties": {

@@ -471,6 +471,23 @@ class BoundDimension:
 
 
 @dataclass(frozen=True)
+class BoundMembership:
+    """Classification identities and the exact, verified relationship roles."""
+
+    version: Literal[1]
+    fact: BoundColumn
+    entity: BoundColumn
+    bridge: BoundTable
+    category: BoundColumn
+    entity_join: BoundJoin
+    category_join: BoundJoin
+    time_basis: Literal["current"]
+    null_policy: Literal["keep"]
+    source: SpecPath
+    category_name: BoundColumn | None = None
+
+
+@dataclass(frozen=True)
 class BoundPeriod:
     start: date
     end: date
@@ -564,6 +581,7 @@ class BoundSpec:
     # Of a question over an inner one, the inner rows its ranked figures count (정의 표
     # over.top_share).
     top_share: BoundTopShare | None = None
+    membership: BoundMembership | None = None
 
     def output_of(self, m: BoundMeasure) -> str:
         return m.name or f"m{m.index}"

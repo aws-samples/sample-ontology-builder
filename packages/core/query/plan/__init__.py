@@ -28,6 +28,7 @@ from core.query.plan.check import (
     check_i12,
     check_i14,
     check_i17,
+    check_membership_sql,
     check_plan,
     project_of,
 )
@@ -38,6 +39,7 @@ from core.query.plan.funnel import plan_funnel
 from core.query.plan.lower import lower, point_check
 from core.query.plan.lower_relations import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from core.query.plan.nodes import (
+    MEMBERSHIP_UNCLASSIFIED,
     Filter,
     Part,
     Pick,
@@ -195,6 +197,12 @@ def compile_plan(
     from core.knowledge.identifiers import canonical_tables
 
     spec = canonical_tables(spec, snapshot.table_aliases)
+    from core.query.plan.membership import bind as bind_membership
+    from core.query.plan.membership import check_read_scope
+    from core.query.plan.membership import plan as plan_membership
+    from core.query.plan.membership import present as has_membership
+
+    membership = has_membership(spec)
     if spec.records_from is not None and (
         spec.measures or spec.over is not None or spec.funnel is not None or not spec.dimensions
     ):
@@ -219,7 +227,11 @@ def compile_plan(
     # rows' cover together (plan/combined.py).
     view, members = combined_view(snapshot, spec)
     try:
-        bound = resolve(view, spec, today=today_is or today(), question=question)
+        bound = (
+            bind_membership(view, spec, today=today_is or today(), question=question)
+            if membership
+            else resolve(view, spec, today=today_is or today(), question=question)
+        )
     except ResolveError as error:
         if spec.records_from is not None and error.code == "path.none":
             # A missing parent-to-child projection is not permission to switch the
@@ -228,8 +240,10 @@ def compile_plan(
         raise
     if sense_read:
         bound = _read_with(bound, frozenset(sense_read))
-    if bound.steps:
-        plan: Plan = plan_funnel(bound)
+    if bound.membership is not None:
+        plan: Plan = plan_membership(bound)
+    elif bound.steps:
+        plan = plan_funnel(bound)
     else:
         plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
     if members:
@@ -241,11 +255,15 @@ def compile_plan(
         check_plan(plan, bound, rewritten=True)
     _record_population(plan, spec, members)
     lowered = lower(plan)
+    check_read_scope(snapshot, bound, lowered.reads)
     checked = stripped = None
     if any(f.hidden for f in _filters(plan)):
         checked = lower(plan, drop_hidden=True)
         stripped = lower(_without_hidden(plan))
     check_i11(snapshot, lowered, checked, stripped)
+    check_membership_sql(plan, lowered)
+    if checked is not None:
+        check_membership_sql(plan, checked)
     check_i17(render(lowered.tree))
     shown = project_of(plan)
     check_i14(shown, lowered)
@@ -427,4 +445,30 @@ def answer_rows(
     if compiled.compared:
         unknown = side[COMPARED_UNKNOWN] if side is not None else None
         said += compared_unknown(list(compiled.compared), unknown)
+    if MEMBERSHIP_UNCLASSIFIED in compiled.carried:
+        value = side[MEMBERSHIP_UNCLASSIFIED] if side is not None else 0
+        if isinstance(value, bool) or not isinstance(value, int | str):
+            raise PlanBug(
+                "bug.output_type",
+                output=MEMBERSHIP_UNCLASSIFIED,
+                declared="BIGINT",
+                lowered=type(value).__name__,
+            )
+        try:
+            count = int(value)
+        except ValueError as error:
+            raise PlanBug(
+                "bug.output_type",
+                output=MEMBERSHIP_UNCLASSIFIED,
+                declared="BIGINT",
+                lowered="invalid integer",
+            ) from error
+        if count < 0:
+            raise PlanBug(
+                "bug.output_type",
+                output=MEMBERSHIP_UNCLASSIFIED,
+                declared="BIGINT",
+                lowered="negative count",
+            )
+        said.append(note("membership.unclassified", count=str(count)))
     return own, said

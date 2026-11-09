@@ -141,6 +141,11 @@ export default {
       'Rows without a {{column}}, if any, belong to no subject, so whether they have rows in {{other}} is unknown: they were left out.',
   },
   membership: {
+    current: 'Classified using memberships at the time of this query.',
+    overlap:
+      'An item can belong to several groups, so the sum of group distinct counts can differ from the overall distinct count.',
+    unclassified:
+      'There are {{count}} unclassified items in the current view. Unclassified items are included in a separate group.',
     has: 'Counted only {{subject}} with rows in {{other}}{{later}}.',
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
   },

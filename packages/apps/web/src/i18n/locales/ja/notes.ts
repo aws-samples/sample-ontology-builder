@@ -135,6 +135,11 @@ export default {
     no_subject: '{{column}}が空の行があれば、{{other}}に行があるか分からないため除きました。',
   },
   membership: {
+    current: '照会時点の現在の所属に基づいて分類しました。',
+    overlap:
+      '1件が複数の所属に含まれる場合があるため、所属別のユニーク件数の合計は全体のユニーク件数と異なることがあります。',
+    unclassified:
+      '今回の参照範囲の未分類件数は{{count}}件です。未分類の項目は別のグループに含めます。',
     has: '{{other}}に{{later}}行がある{{subject}}だけを数えました。',
     lacks: '{{other}}に{{later}}行がない{{subject}}だけを数えました。',
   },

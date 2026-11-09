@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[2] / "scripts"))
 try:
     import deploy_env_check
+    import membership_release
 finally:
     sys.path.pop(0)
 
@@ -189,6 +190,23 @@ def test_first_ontop_activation_can_use_the_translator_from_its_deployed_stack(m
     monkeypatch.setattr(deploy_env_check, "_ontop_ready", lambda name: seen.append(name) or True)
     assert deploy_env_check.main() == 0
     assert seen == [""]
+
+
+def test_membership_writer_waits_for_all_readers_and_rollback_target(monkeypatch, capsys):
+    _operator(monkeypatch, {})
+    monkeypatch.setenv("KNORIA_SPEC_ENGINE", "llm_membership")
+    monkeypatch.setenv("KNORIA_ALLOW_ENV_CHANGE", "1")
+    monkeypatch.setattr(membership_release, "problems", lambda _: ["membership reader missing"])
+    assert deploy_env_check.main() == 1
+    assert "membership reader missing" in capsys.readouterr().out
+    monkeypatch.setattr(membership_release, "problems", lambda _: [])
+    assert deploy_env_check.main() == 0
+
+
+def test_default_writer_does_not_start_membership_reader_activation_check(monkeypatch):
+    _operator(monkeypatch, {})
+    monkeypatch.setattr(membership_release, "problems", lambda _: pytest.fail("writer is off"))
+    assert deploy_env_check.main() == 0
 
 
 @pytest.mark.parametrize(

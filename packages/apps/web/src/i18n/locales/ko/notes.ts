@@ -146,6 +146,11 @@ export default {
       '{{column}}이(가) 비어 있는 행이 있다면 {{other}}에 행이 있는지 알 수 없어 뺐습니다.',
   },
   membership: {
+    current: '조회할 때의 현재 소속 기준으로 분류했습니다.',
+    overlap:
+      '한 건이 여러 소속에 포함될 수 있어 소속별 고유 건수의 합은 전체 고유 건수와 다를 수 있습니다.',
+    unclassified:
+      '현재 조회 범위의 미분류 건수는 {{count}}건입니다. 미분류 건은 별도 그룹에 포함합니다.',
     has: '{{other}}에{{later}} 행이 있는 {{subject}}만 셌습니다.',
     lacks: '{{other}}에{{later}} 행이 없는 {{subject}}만 셌습니다.',
   },
