@@ -1,5 +1,6 @@
-"""DECIMAL averages convert their inputs, including filters and calendar windows."""
+"""DECIMAL averages convert inputs without changing other aggregates or window bounds."""
 
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -10,6 +11,8 @@ from test_query_semantics import MARKET, column, join, loaded, snapshot, table
 from trino_duckdb import to_duckdb
 
 from core.query.plan import compile_plan
+from core.query.plan.errors import PlanBug
+from core.query.plan.lower import lower
 from core.query.plan.nodes import Combine, Meet, TimeSpine, walk
 from core.query.spec import (
     Condition,
@@ -111,6 +114,33 @@ def test_grouped_and_conditional_averages_keep_nulls_and_other_measures():
     assert cast_input(average) and isinstance(average.this.this, exp.Case)
 
 
+def test_first_and_last_keep_the_value_on_the_chosen_row_even_when_null():
+    """Sharing aggregate construction with AVG must not turn last into first or skip NULL."""
+    known = snapshot([amounts()])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[measure("first", by="day"), measure("last", by="day")],
+        dimensions=[Dimension(table=AMOUNTS, column="member_id", label="member")],
+    )
+    rows = {
+        AMOUNTS: [
+            (date(2026, 7, 3), 1, Decimal(7), "Y"),
+            (date(2026, 7, 1), 1, None, "Y"),
+            (date(2026, 7, 2), 1, Decimal(1), "Y"),
+            (date(2026, 7, 1), 2, Decimal(2), "Y"),
+            (date(2026, 7, 2), 2, None, "Y"),
+            (None, 3, Decimal(99), "Y"),
+            (date(2026, 7, 1), 3, Decimal(3), "Y"),
+        ]
+    }
+    _, result = written(known, spec, rows)
+    assert sorted(result, key=lambda row: row[0]) == [
+        (1, None, Decimal(7)),
+        (2, Decimal(2), None),
+        (3, Decimal(3), Decimal(3)),
+    ]
+
+
 def test_population_having_uses_the_fraction_before_comparison():
     members = table(
         "d.members",
@@ -209,6 +239,39 @@ def test_moving_average_reads_decimal_outputs_of_combined_or_shared_scans(rewrit
     assert all(cast_input(a) for a in averages(plan.sql))
     [spine] = [n for n in walk(plan.plan) if isinstance(n, TimeSpine)]
     assert isinstance(spine.input, Combine) is (not rewrite)
+
+
+@pytest.mark.parametrize("fault", ["missing", "conflicting"])
+def test_lowering_rejects_a_window_whose_input_has_no_unique_declared_type(fault):
+    """A broken IR is a compiler bug, not an uncast average guessed from its values."""
+    known = snapshot([amounts()])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            measure("sum"),
+            Measure(label="moving", derive=Derived(op="moving_average", of=0, periods=2)),
+        ],
+        dimensions=[Dimension(table=AMOUNTS, column="day", label="day", time_grain="day")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 2)),
+    )
+    plan = compile_plan(known, spec, today_is=TODAY).plan
+    [spine] = [node for node in walk(plan) if isinstance(node, TimeSpine)]
+    source = spine.input
+    [figure] = [output for output in source.outputs if output.name == "m0"]
+    outputs = (
+        tuple(output for output in source.outputs if output is not figure)
+        if fault == "missing"
+        else (*source.outputs, replace(figure, sql_type="DOUBLE"))
+    )
+    broken = replace(spine, input=replace(source, outputs=outputs))
+
+    def changed(node):
+        return broken if node is spine else replace(node, input=changed(node.input))
+
+    with pytest.raises(PlanBug) as caught:
+        lower(changed(plan))
+    assert caught.value.code == "bug.node"
+    assert caught.value.params["node"] == "Window"
 
 
 @pytest.mark.parametrize("ratio", [False, True])
