@@ -1,3 +1,4 @@
+import { conversationHistory } from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { showcase, showcaseQuestions } from './showcase';
 
@@ -63,14 +64,11 @@ async function opened(page: Page, answers: { status: number; json: unknown }[]) 
 
 const kept = { questions: [], verified: [], references: [], knowledge_changes: [] };
 
-async function askToDelete(page: Page, list: string, title: string | RegExp) {
-  await page
-    .getByRole('button', { name: new RegExp(list) })
-    .first()
-    .click();
-  const panel = page.getByRole('dialog', { name: list });
+async function askToDelete(page: Page, _list: string, title: string) {
+  const panel = await conversationHistory(page);
   const row = panel.getByRole('listitem').filter({ hasText: title });
   await row.hover();
+  await row.locator('.sidebar-history-more').click();
   return { panel, row };
 }
 
@@ -82,7 +80,7 @@ test('the open conversation deleted, a new empty one takes its place and the lis
   ]);
   const { panel, row } = await askToDelete(page, '대화 이력', showcaseQuestions[0].question);
   if (shots) await page.screenshot({ path: `${shots}/after-picker-ko.png` });
-  await row.getByRole('button', { name: `${showcaseQuestions[0].question} 삭제` }).click();
+  await row.getByRole('menuitem', { name: `${showcaseQuestions[0].question} 삭제` }).click();
   await expect(panel).toBeVisible();
   const dialog = page.getByRole('dialog', { name: '대화 삭제' });
   await expect(dialog).toBeVisible();
@@ -95,11 +93,7 @@ test('the open conversation deleted, a new empty one takes its place and the lis
   expect(deletes).toEqual(['c1']);
   await expect(page).not.toHaveURL(/conversation=/);
   await expect(page.locator('.question-welcome')).toBeVisible();
-  await page
-    .getByRole('button', { name: /대화 이력/ })
-    .first()
-    .click();
-  const list = page.getByRole('dialog', { name: '대화 이력' });
+  const list = await conversationHistory(page);
   await expect(list.getByRole('listitem')).toHaveCount(1);
   await expect(list.getByRole('listitem')).toContainText(second.title);
 });
@@ -109,7 +103,7 @@ test('a conversation still answering is not deleted, and the dialog says why', a
     { status: 409, json: { detail: '답을 만드는 중인 대화는 삭제할 수 없습니다.' } },
   ]);
   const { row } = await askToDelete(page, '대화 이력', second.title);
-  await row.getByRole('button', { name: `${second.title} 삭제` }).click();
+  await row.getByRole('menuitem', { name: `${second.title} 삭제` }).click();
   const dialog = page.getByRole('dialog', { name: '대화 삭제' });
   await dialog.getByRole('button', { name: '삭제', exact: true }).click();
   await expect(dialog.getByRole('alert')).toHaveText(
@@ -127,7 +121,7 @@ test('in English the delete and its dialog say the same', async ({ page }) => {
   await opened(page, []);
   const { row } = await askToDelete(page, 'Conversations', second.title);
   if (shots) await page.screenshot({ path: `${shots}/after-picker-en.png` });
-  await row.getByRole('button', { name: `Delete ${second.title}` }).click();
+  await row.getByRole('menuitem', { name: `Delete ${second.title}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Delete conversation' });
   await expect(dialog).toContainText(`Delete the conversation “${second.title}”?`);
   await expect(dialog).toContainText('saved as references');

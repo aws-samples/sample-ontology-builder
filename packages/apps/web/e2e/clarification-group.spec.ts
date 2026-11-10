@@ -247,11 +247,12 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
   await page.goto(`/projects/${project}?conversation=c1`);
   const currentChoices = page.locator('.conversation-choices');
   const history = page.locator('.agent-exchange > .answer-slot, .agent-exchange > .agent-results');
-  const activity = page.locator('details.conversation-activity');
-  const activitySummary = activity.locator(':scope > summary');
-  const activityInputs = activity.locator(
-    'input:enabled, textarea:enabled, button[role=radio]:enabled, button[role=tab]:enabled',
-  );
+  const activity = page.locator('.question-thread');
+  const activityInputs = page
+    .locator('.conversation-activity-dialog[open]')
+    .locator(
+      'input:enabled, textarea:enabled, button[role=radio]:enabled, button[role=tab]:enabled',
+    );
   const group = currentChoices.getByRole('region', { name: '확인할 사항' });
   const selections = page.locator('.request-selection-summary');
   const selectedEntry = (id: string) => selections.locator(`[data-selection-id="${id}"]`);
@@ -324,42 +325,32 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
     await expectChoiceThreadScroll(page, group, viewport, tabName);
   };
   await expect(group).toBeVisible();
-  await expect(activity).toHaveCount(1);
-  await expect(activity).toHaveJSProperty('open', false);
-  await expect(activitySummary).toHaveText('진행·선택 기록');
-  await expect(activity.locator('summary:visible')).toHaveCount(1);
-  await expect(history.locator('.agent-turn-history')).toHaveCount(0);
-  await expect(activity.locator('[data-kind=process]')).toHaveCount(2);
-  const originalReceipt = activity.locator('[data-kind=selection][data-record-id=original]');
-  await expect(originalReceipt).not.toBeVisible();
-  await activitySummary.click();
-  await expect(activity).toHaveJSProperty('open', true);
-  await expect(originalReceipt.locator('.scope-selection-complete')).toBeVisible();
-  await expect(activity.locator('.agent-turn-history > summary:visible')).toHaveCount(2);
-  await activity.locator('.agent-turn-history > summary').first().click();
-  await expect(activity.locator('.progress-step-list').first()).toBeVisible();
+  await expect(page.locator('details.conversation-activity')).toHaveCount(0);
+  const processRecords = activity.locator('.conversation-activity-entry[data-kind=process]');
+  await expect(processRecords).toHaveCount(2);
+  const processButton = processRecords.first().locator(':scope > button');
+  await expect(processButton).toContainText('진행 기록');
+  await processButton.scrollIntoViewIfNeeded();
+  const beforePopup = await activity.evaluate((node) => node.scrollTop);
+  await processButton.click();
+  const processDialog = page.getByRole('dialog', { name: '진행 기록', exact: true });
+  await expect(processDialog.locator('.progress-step-list')).toBeVisible();
   await expect(activityInputs).toHaveCount(0);
-  await expect(group).toBeVisible();
-  await activitySummary.click();
-  await expect(activity).toHaveJSProperty('open', false);
-  await expect(originalReceipt).not.toBeVisible();
-  await expect(activity.locator('summary:visible')).toHaveCount(1);
-  // Stable pointer layout must leave native keyboard disclosure intact.
-  await activitySummary.focus();
-  await activitySummary.press('Enter');
-  await expect(activity).toHaveJSProperty('open', true);
-  await expect(originalReceipt).toBeVisible();
-  await activitySummary.press('Space');
-  await expect(activity).toHaveJSProperty('open', false);
-  await expect(originalReceipt).not.toBeVisible();
-  expect(
-    await activity.evaluate((node) =>
-      Boolean(
-        node.compareDocumentPosition(document.querySelector('.conversation-choices')!) &
-        Node.DOCUMENT_POSITION_PRECEDING,
-      ),
-    ),
-  ).toBe(true);
+  expect(await activity.evaluate((node) => node.scrollTop)).toBe(beforePopup);
+  await page.keyboard.press('Escape');
+  await expect(processDialog).not.toBeVisible();
+  await expect(processButton).toBeFocused();
+  await processButton.press('Enter');
+  await expect(processDialog).toBeVisible();
+  await processDialog.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(processDialog).not.toBeVisible();
+  const originalReceipt = activity.locator('[data-kind=selection][data-record-id=original]');
+  await expect(originalReceipt).toHaveCount(1);
+  await expect(originalReceipt.locator('dialog')).not.toBeVisible();
+  await originalReceipt.locator(':scope > button').click();
+  await expect(originalReceipt.locator('.scope-selection-complete')).toBeVisible();
+  await expect(activityInputs).toHaveCount(0);
+  await page.getByRole('dialog').getByRole('button', { name: '닫기', exact: true }).click();
   expect(posted).toHaveLength(0);
   await expect(history.locator('.choice-history-note')).toHaveCount(0);
   await expect(
@@ -452,7 +443,7 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
   await expectSubmittedSelections();
   await expect(selections.locator('[data-draft]')).toHaveCount(0);
   await expect(activity.locator('[data-record-id="group-chosen"]')).toHaveCount(1);
-  await expect(activity.locator('[data-record-id="group-chosen"]')).not.toBeVisible();
+  await expect(activity.locator('[data-record-id="group-chosen"] dialog')).not.toBeVisible();
   expect(runtime).toHaveLength(0);
   acknowledgeReply();
   const replies = [
@@ -476,19 +467,18 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
   await expectSubmittedSelections();
   const submittedGroup = activity.locator('[data-kind=selection][data-record-id="group-chosen"]');
   await expect(submittedGroup).toHaveCount(1);
-  await expect(submittedGroup).not.toBeVisible();
+  await expect(submittedGroup.locator('dialog')).not.toBeVisible();
   await expect(currentChoices.locator('.clarification-group')).toHaveCount(0);
   // Keep the press across a frame: the disappearing to-end button must not move it.
-  await activitySummary.click({ delay: 150 });
+  await submittedGroup.locator(':scope > button').click({ delay: 150 });
   await expect(
     submittedGroup.getByText('선택한 답변을 반영했습니다.', { exact: true }),
   ).toBeVisible();
   await expect(submittedGroup.locator('.clarification-group-submitted li')).toHaveCount(4);
   await expect(activity.locator('[data-kind=process]')).toHaveCount(3);
   await expect(activityInputs).toHaveCount(0);
-  await activitySummary.click();
-  await expect(activity.locator('summary:visible')).toHaveCount(1);
-  await expect(submittedGroup).not.toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(submittedGroup.locator('dialog')).not.toBeVisible();
   await expect(
     history.locator('input:enabled, textarea:enabled, button[role=radio]:enabled'),
   ).toHaveCount(0);
@@ -528,24 +518,22 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
   for (const subject of subjects.slice(1))
     await expect(group.getByRole('tab', { name: subject, exact: true })).toHaveCount(1);
   await expect(group.getByRole('radio', { name: /^일반 비품/ })).toBeEnabled();
-  await expect(activity).toHaveJSProperty('open', false);
-  await expect(activity.locator('summary:visible')).toHaveCount(1);
+  await expect(page.locator('.conversation-activity-dialog[open]')).toHaveCount(0);
   const acceptedReceipt = activity.locator('[data-kind=selection][data-record-id="choice-0"]');
   await expect(acceptedReceipt).toHaveCount(1);
-  await expect(acceptedReceipt).not.toBeVisible();
+  await expect(acceptedReceipt.locator('dialog')).not.toBeVisible();
   const acceptedAnswer = page.locator(`[data-result-id="${acceptedChild.id}"]`);
   await expect(acceptedAnswer).toHaveCount(0);
   await expect(
     page.locator('.conversation-progress').getByRole('button', { name: '결과 보기' }),
   ).toHaveCount(0);
-  await activitySummary.click();
+  await acceptedReceipt.locator(':scope > button').click();
   await expect(acceptedReceipt.locator('.scope-selection-complete')).toBeVisible();
   await expect(activity.locator('[data-kind=process]')).toHaveCount(3);
   await expect(activityInputs).toHaveCount(0);
   await expect(group.getByRole('radio', { name: /^일반 비품/ })).toBeEnabled();
-  await activitySummary.click();
-  await expect(activity.locator('summary:visible')).toHaveCount(1);
-  await expect(acceptedReceipt).not.toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(acceptedReceipt.locator('dialog')).not.toBeVisible();
   await expect(acceptedAnswer).toHaveCount(0);
   await expect(group).toBeVisible();
   await expect(

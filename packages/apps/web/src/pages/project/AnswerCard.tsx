@@ -1,10 +1,12 @@
+import { CalculationAvailability, recountNote } from './CalculationAvailability';
+import { Fallthroughs } from './AnswerFallthroughs';
+import { AnswerDetailsDialog, hasAnswerDetails } from './AnswerDetailsDialog';
 import { relatedRecordsPopulation } from '../../lib/answer-population';
 import { AnswerPopulation } from './AnswerPopulation';
 import { AnswerWordingProject, useAnswerWording } from './AnswerWording';
 import {
   AlertTriangle,
   BookPlus,
-  Check,
   ChevronDown,
   CircleStop,
   ListTree,
@@ -12,12 +14,10 @@ import {
   Loader2,
   LockKeyhole,
   MessageSquareReply,
-  PanelRightOpen,
   RotateCcw,
   Route,
   Sparkles,
   FileText,
-  CalendarRange,
 } from 'lucide-react';
 import {
   useContext,
@@ -28,15 +28,12 @@ import {
   type ReactNode,
 } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { Dialog } from '../../components/Dialog';
 import { pickText, textForms } from '../../lib/display-text';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { AgentResponse } from './AgentResponse';
 import { locale } from '../../i18n';
 import type { AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
-import { SqlView } from '../../components/SqlView';
-import { formatBytes } from '../../lib/analyses';
 import { answerTrend } from '../../lib/answer-trend';
 import { answerColumns, cellText, figure, type ColumnFormat } from '../../lib/answer-columns';
 import { compactKo } from '../../lib/format';
@@ -47,13 +44,7 @@ import {
 } from '../../lib/knowledge';
 import { AnswerNotes } from './AnswerNotes';
 import { AnswerReason } from './AnswerReason';
-import type {
-  Answer,
-  ClarifyReply,
-  DocumentEvidence,
-  Fallthrough,
-  Question,
-} from '../../lib/questions';
+import type { Answer, ClarifyReply, DocumentEvidence, Question } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
 import { ChoiceLocation } from './ChoiceLocation';
 import { HistoryRecord } from './ConversationActivity';
@@ -70,7 +61,6 @@ import '../../components/popup-scroll.css';
 import { useGrownOnce } from '../../lib/grown-once';
 import { jobError } from '../../lib/jobs';
 import { withheldReason } from '../../lib/questions';
-import { SaveReference } from '../evaluation/SaveReference';
 import { DocumentAnswerCard } from './DocumentAnswerCard';
 import { documentReferences, type DocumentReferenceSelection } from './document-references';
 import { sayNote, sayNoteText, type Note } from '../../lib/notes';
@@ -148,18 +138,6 @@ function ReviewDetails({ active, children }: { active: boolean; children: ReactN
 }
 
 /** The host's recorded recount period, never inferred from a figure or explanation. */
-function recountNote(answer: Answer): Note | undefined {
-  const recorded = (note: Note) =>
-    typeof note.params.start === 'string' &&
-    Boolean(note.params.start.trim()) &&
-    typeof note.params.end === 'string' &&
-    Boolean(note.params.end.trim());
-  return (
-    answer.notes.find((note) => note.code === 'period.counted_to_data' && recorded(note)) ??
-    answer.notes.find((note) => note.code === 'period.data_clock' && recorded(note))
-  );
-}
-
 export function CalculationResult({
   answer,
   snapshot,
@@ -254,340 +232,47 @@ export function CalculationResult({
   );
 }
 
-export function CalculationAvailability({ answer }: { answer: Answer }) {
-  const { t } = useTranslation('notes');
-  const recounted = recountNote(answer);
-  const notes = answer.notes.filter((note) =>
-    ['period.no_data', 'period.no_data_before', 'period.covered_until'].includes(note.code),
-  );
-  if (recounted) notes.push(recounted);
-  if (!notes.length) return null;
-  return (
-    <div className="answer-availability">
-      <CalendarRange size={16} aria-hidden="true" />
-      <div>
-        {notes.map((note, index) => (
-          <p key={index}>{sayNote(t, note)}</p>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Step({
-  n,
-  title,
-  note,
-  children,
-  defaultOpen = false,
+function DetailsButton({
+  question,
+  onOpen,
+  snapshot,
+  onAsk,
+  onCompare,
+  onVerify,
+  onOpenKnowledge,
 }: {
-  n: number;
-  title: string;
-  note?: string;
-  children: ReactNode;
-  defaultOpen?: boolean;
+  question: Question;
+  onOpen?: () => void;
+  snapshot?: KnowledgeSnapshot;
+  onAsk?: (text: string) => void;
+  onCompare?: () => void;
+  onVerify?: () => void;
+  onOpenKnowledge?: () => void;
 }) {
-  return (
-    <li className="pipeline-step">
-      <details className="process-step" open={defaultOpen || undefined}>
-        <summary>
-          <span className="pipeline-n" aria-hidden="true">
-            {String(n).padStart(2, '0')}
-          </span>
-          <span className="process-step-label">
-            <strong>{title}</strong>
-            {note && <small>{note}</small>}
-          </span>
-          <ChevronDown size={16} className="process-step-chevron" aria-hidden="true" />
-        </summary>
-        <div className="process-step-body">{children}</div>
-      </details>
-    </li>
-  );
-}
-
-function value(v: string | string[]): string {
-  return Array.isArray(v) ? v.join(', ') : v;
-}
-
-function EvidenceFacts({ answer }: { answer: Answer }) {
   const { t } = useTranslation('project');
-  const seconds = (ms: number) => t('answer.seconds', { value: (ms / 1000).toFixed(1) });
-  const engine =
-    answer.engine === 'direct' ? 'direct' : answer.engine === 'ontop' ? 'ontop' : 'queryspec';
-  return (
-    <>
-      <div className="process-context">
-        <span>
-          <Route size={13} aria-hidden="true" />
-          {engine === 'queryspec' ? 'QuerySpec → SQL' : t(`paths.engine.${engine}`)}
-        </span>
-        <span>{t('evidence.version', { version: answer.knowledge_version })}</span>
-      </div>
-      <dl className="evidence-facts">
-        {answer.elapsed_ms.intent != null && (
-          <div>
-            <dt>{t('evidence.interpretTime')}</dt>
-            <dd>{seconds(answer.elapsed_ms.intent)}</dd>
-          </div>
-        )}
-        {answer.elapsed_ms.query != null && (
-          <div>
-            <dt>{t('evidence.queryTime')}</dt>
-            <dd>{seconds(answer.elapsed_ms.query)}</dd>
-          </div>
-        )}
-        <div>
-          <dt>{t('evidence.returnedRows')}</dt>
-          <dd>{t('evidence.rows', { count: answer.rows.length })}</dd>
-        </div>
-        {answer.scanned_bytes != null && (
-          <div>
-            <dt>{t('evidence.scanned')}</dt>
-            <dd>{formatBytes(answer.scanned_bytes)}</dd>
-          </div>
-        )}
-      </dl>
-    </>
-  );
-}
-
-/** How the answer was made, step by step: what was understood, the spec, the SQL, the run. */
-function Evidence({ question, onCompare }: { question: Question; onCompare?: () => void }) {
-  const { t } = useTranslation('project');
-  const answer = question.answer!;
   const [open, setOpen] = useState(false);
-  const seconds = (ms: number | undefined) =>
-    ms != null ? t('answer.seconds', { value: (ms / 1000).toFixed(1) }) : '';
-  const spec = answer.spec;
-  // Answered by a path after the QuerySpec: its own evidence, not the spec that failed.
-  const byOther = Boolean(answer.engine && answer.engine !== 'queryspec');
+  if (!hasAnswerDetails(question)) return null;
   return (
     <div className="answer-evidence">
-      <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <ListTree size={14} aria-hidden="true" />
-        <strong className="answer-evidence-label">{t('evidence.button')}</strong>
-      </button>
-      <Dialog
-        open={open && (Boolean(spec) || byOther)}
-        title={t('evidence.title')}
-        onClose={() => setOpen(false)}
-        className="evidence-dialog"
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => (onOpen ? onOpen() : setOpen(true))}
       >
-        {byOther ? (
-          <div className="evidence-body">
-            <div className="evidence-overview">
-              <p className="evidence-question" title={question.question}>
-                {question.question}
-              </p>
-              <EvidenceFacts answer={answer} />
-            </div>
-            <ol className="pipeline" tabIndex={0} aria-label={t('evidence.stages')}>
-              <Step n={1} title={t('paths.before')} note={t('paths.beforeNote')} defaultOpen>
-                <Fallthroughs
-                  passed={answer.fallthrough ?? []}
-                  answer={answer}
-                  error={question.error}
-                />
-              </Step>
-              {answer.source && (
-                <Step n={2} title="SPARQL" note={t('ontop.note')}>
-                  <pre>{answer.source}</pre>
-                </Step>
-              )}
-              <Step
-                n={answer.source ? 3 : 2}
-                title={answer.engine === 'direct' ? t('paths.directSql') : t('ontop.sql')}
-                note={answer.engine === 'direct' ? t('paths.directNote') : undefined}
-              >
-                <SqlView sql={answer.sql} />
-              </Step>
-              <Step
-                n={answer.source ? 4 : 3}
-                title={t('evidence.readableRun')}
-                note={t('evidence.runNote')}
-                defaultOpen
-              >
-                <p className="pipeline-run">
-                  <strong>{t('evidence.rows', { count: answer.rows.length })}</strong>
-                  {answer.scanned_bytes != null
-                    ? t('evidence.read', { bytes: formatBytes(answer.scanned_bytes) })
-                    : ''}
-                </p>
-              </Step>
-            </ol>
-          </div>
-        ) : (
-          spec && (
-            <div className="evidence-body">
-              <div className="evidence-overview">
-                <p className="evidence-question" title={question.question}>
-                  {question.question}
-                </p>
-                <EvidenceFacts answer={answer} />
-              </div>
-              <ol className="pipeline" tabIndex={0} aria-label={t('evidence.stages')}>
-                <Step
-                  n={1}
-                  title={t('evidence.readableIntent')}
-                  note={t('evidence.readableIntentNote')}
-                  defaultOpen
-                >
-                  <dl className="intent">
-                    <dt>{t('evidence.measures')}</dt>
-                    <dd>
-                      {spec.measures.map((m) => (
-                        <span key={m.label} className="intent-chip" title={m.metric ?? undefined}>
-                          {m.label}
-                        </span>
-                      ))}
-                    </dd>
-                    {spec.dimensions.length > 0 && (
-                      <>
-                        <dt>{t('evidence.dimensions')}</dt>
-                        <dd>
-                          {spec.dimensions.map((d) => (
-                            <span key={d.label} className="intent-chip">
-                              {d.label}
-                              <code>
-                                {d.column}
-                                {d.time_grain ? ` · ${d.time_grain}` : ''}
-                              </code>
-                            </span>
-                          ))}
-                        </dd>
-                      </>
-                    )}
-                    {(spec.filters ?? []).length > 0 && (
-                      <>
-                        <dt>{t('evidence.filters')}</dt>
-                        <dd>
-                          {spec.filters!.map((f) => (
-                            <span key={`${f.column}${f.op}`} className="intent-chip">
-                              <code>
-                                {f.column} {f.op} {value(f.value)}
-                              </code>
-                            </span>
-                          ))}
-                        </dd>
-                      </>
-                    )}
-                    {spec.period && (
-                      <>
-                        <dt>{t('evidence.interpretedPeriod')}</dt>
-                        <dd>
-                          {spec.period.start} ~ {spec.period.end}
-                        </dd>
-                      </>
-                    )}
-                    {(spec.used_terms ?? []).length > 0 && (
-                      <>
-                        <dt>{t('evidence.usedTerms')}</dt>
-                        <dd>
-                          {spec.used_terms!.map((term) => (
-                            <span key={term} className="intent-term">
-                              #{term}
-                            </span>
-                          ))}
-                        </dd>
-                      </>
-                    )}
-                    {spec.reason && (
-                      <>
-                        <dt>{t('evidence.assumption')}</dt>
-                        <dd>{spec.reason}</dd>
-                      </>
-                    )}
-                  </dl>
-                </Step>
-                <Step
-                  n={2}
-                  title={t('evidence.readableSpec')}
-                  note={t('evidence.readableSpecNote')}
-                >
-                  <pre aria-label="QuerySpec JSON">{JSON.stringify(spec, null, 2)}</pre>
-                </Step>
-                <Step n={3} title={t('evidence.readableSql')} note={t('evidence.readableSqlNote')}>
-                  <SqlView sql={answer.sql} />
-                </Step>
-                <Step
-                  n={4}
-                  title={t('evidence.readableRun')}
-                  note={t('evidence.runNote')}
-                  defaultOpen
-                >
-                  <p className="pipeline-run">
-                    <strong>{t('evidence.rows', { count: answer.rows.length })}</strong> ·{' '}
-                    {seconds(answer.elapsed_ms.query)}
-                    {answer.scanned_bytes != null
-                      ? t('evidence.read', { bytes: formatBytes(answer.scanned_bytes) })
-                      : ''}
-                  </p>
-                </Step>
-                <OntopStep question={question} onCompare={onCompare} />
-              </ol>
-            </div>
-          )
-        )}
-      </Dialog>
+        <ListTree size={14} aria-hidden="true" />
+        <strong className="answer-evidence-label">{t('details.open')}</strong>
+      </button>
+      <AnswerDetailsDialog
+        question={question}
+        snapshot={snapshot}
+        open={open}
+        onClose={() => setOpen(false)}
+        onAsk={onAsk}
+        onCompare={onCompare}
+        onVerify={onVerify}
+        onOpenKnowledge={onOpenKnowledge}
+      />
     </div>
-  );
-}
-
-/** The other engine on the same question: SPARQL over the mapping, SQL by Ontop. */
-export function OntopStep({ question, onCompare }: { question: Question; onCompare?: () => void }) {
-  const { t } = useTranslation('project');
-  const run = question.ontop;
-  return (
-    <Step n={5} title={t('ontop.title')} note={t('ontop.note')} defaultOpen={Boolean(run)}>
-      {!run ? (
-        <button type="button" className="button button-secondary" onClick={onCompare}>
-          {t('ontop.try')}
-        </button>
-      ) : run.status === 'running' ? (
-        <p className="answer-waiting">
-          <Loader2 size={14} className="spin" aria-hidden="true" />
-          {t('ontop.running')}
-        </p>
-      ) : (
-        <div className="ontop-result">
-          <p className="ontop-verdict" data-same={String(run.same_as_answer)}>
-            {run.status !== 'answered'
-              ? t('ontop.failed', { message: jobError(run.message) })
-              : run.same_as_answer
-                ? t('ontop.same', {
-                    count: run.rows.length,
-                    seconds: (run.elapsed_ms / 1000).toFixed(1),
-                  })
-                : run.same_as_answer === null
-                  ? t('ontop.notCompared', { count: run.rows.length })
-                  : t('ontop.different', { count: run.rows.length })}
-          </p>
-          {run.sparql && (
-            <details className="pipeline-json">
-              <summary>SPARQL</summary>
-              <pre>{run.sparql}</pre>
-            </details>
-          )}
-          {run.sql && (
-            <details className="pipeline-json">
-              <summary>{t('ontop.sql')}</summary>
-              <pre>{run.sql}</pre>
-            </details>
-          )}
-          {run.status === 'answered' && !run.same_as_answer && run.rows.length > 0 && (
-            <details className="pipeline-json" open>
-              <summary>{t('ontop.result')}</summary>
-              <pre>
-                {[run.columns.join('\t'), ...run.rows.slice(0, 10).map((r) => r.join('\t'))].join(
-                  '\n',
-                )}
-              </pre>
-            </details>
-          )}
-        </div>
-      )}
-    </Step>
   );
 }
 
@@ -617,84 +302,6 @@ function AnsweredBy({ answer }: { answer: Answer }) {
       </p>
       {doubted}
     </>
-  );
-}
-
-/**
- * An answer another path gave, confirmed by its person as an example to learn from:
- * asked after its evidence is read, so it sits under the evidence.
- */
-function VerifyAnswer({
-  answer,
-  verified,
-  onVerify,
-}: {
-  answer: Answer;
-  verified: boolean;
-  onVerify?: () => void;
-}) {
-  const { t } = useTranslation('project');
-  if (!answer.engine || answer.engine === 'queryspec') return null;
-  if (verified) {
-    return (
-      <p className="answer-verify-line">
-        <small className="answer-verified">
-          <Check size={13} aria-hidden="true" />
-          {t('paths.verified')}
-        </small>
-      </p>
-    );
-  }
-  if (!onVerify) return null;
-  return (
-    <p className="answer-verify-line">
-      <button type="button" className="answer-verify" onClick={onVerify}>
-        {t('paths.verify')}
-      </button>
-    </p>
-  );
-}
-
-/** The paths that did not answer, and why. */
-function Fallthroughs({
-  passed,
-  answer,
-  error,
-}: {
-  passed: Fallthrough[];
-  answer: Answer;
-  error: string;
-}) {
-  const { t } = useTranslation('project');
-  const { t: tn } = useTranslation('notes');
-  const { t: tr } = useTranslation('refusals');
-  const refusal = sayRefusal(tr, answer.refusal);
-  return (
-    <ul className="answer-fallthrough">
-      {passed.map((f) => (
-        <li key={f.engine}>
-          <strong>{t(`paths.engine.${f.engine}`)}</strong>
-          <span>
-            {t(`paths.kind.${f.kind}`, { defaultValue: f.kind })}
-            {f.shape ? ` · ${f.shape}` : ''}
-          </span>
-          {/* An attempt whose words a later path's SQL contradicts is said neutrally. */}
-          {f.shown ? (
-            <small>{sayNote(tn, f.shown)}</small>
-          ) : (
-            f.reason && (
-              <small>
-                {refusal &&
-                f.code === answer.refusal?.code &&
-                (f.reason === answer.message || f.reason === error)
-                  ? refusal
-                  : jobError(sayNoteText(tn, f.reason, answer.notes))}
-              </small>
-            )
-          )}
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -1122,29 +729,23 @@ function AnswerCardContent({
                 <div className="answer-context" role="group" aria-label={t('answer.information')}>
                   <div className="answer-context-links">
                     <AnswerNotes notes={answer.notes ?? []} />
-                    <Evidence question={question} onCompare={onCompare} />
+                    <DetailsButton
+                      question={question}
+                      onOpen={onOpenDesk}
+                      snapshot={snapshot}
+                      onAsk={onAsk}
+                      onCompare={onCompare}
+                      onVerify={onVerify}
+                      onOpenKnowledge={onOpenKnowledge}
+                    />
                   </div>
                   <span className="answer-context-version">
                     {t('evidence.version', { version: answer.knowledge_version })}
                   </span>
                 </div>
-                <VerifyAnswer
-                  answer={answer}
-                  verified={Boolean(question.verified_id)}
-                  onVerify={onVerify}
-                />
-                {(onOpenDesk || onDiscuss || onVerify) && (
+                {onDiscuss && (
                   <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
-                    {onOpenDesk && (
-                      <button type="button" className="answer-open-desk" onClick={onOpenDesk}>
-                        <PanelRightOpen size={14} aria-hidden="true" />
-                        {t('desk.open')}
-                      </button>
-                    )}
-                    {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
-                    {onVerify && snapshot && (
-                      <SaveReference projectId={snapshot.project_id} question={question} />
-                    )}
+                    <DiscussButton onDiscuss={onDiscuss} />
                   </div>
                 )}
               </footer>

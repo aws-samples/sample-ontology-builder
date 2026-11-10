@@ -30,7 +30,7 @@ export default {
     backToProjects: 'すべてのプロジェクトに戻る: {{name}}',
     brand: 'Knoria プロジェクト',
   },
-  account: { label: 'アカウント: {{name}}', signOut: 'ログアウト' },
+  account: { language: '言語', label: 'アカウント: {{name}}', signOut: 'ログアウト' },
   auth: {
     failed: 'ログインに失敗しました: {{message}}',
     signingIn: 'ログイン中',

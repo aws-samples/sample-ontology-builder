@@ -186,11 +186,12 @@ test('four planned queries remain unstarted until one scope submission', async (
   await page.goto(`/projects/${project}?conversation=c1`);
   const currentChoices = page.locator('.conversation-choices');
   const history = page.locator('.agent-exchange > .answer-slot, .agent-exchange > .agent-results');
-  const activity = page.locator('details.conversation-activity');
-  const activitySummary = activity.locator(':scope > summary');
-  const activityInputs = activity.locator(
-    'input:enabled, textarea:enabled, button[role=radio]:enabled, button[role=tab]:enabled',
-  );
+  const activity = page.locator('.question-thread');
+  const activityInputs = page
+    .locator('.conversation-activity-dialog[open]')
+    .locator(
+      'input:enabled, textarea:enabled, button[role=radio]:enabled, button[role=tab]:enabled',
+    );
   const scope = currentChoices.getByRole('region', { name: '조회할 대상을 확인해 주세요' });
   const wheelCurrentForm = async (
     viewport: { width: number; height: number },
@@ -220,31 +221,27 @@ test('four planned queries remain unstarted until one scope submission', async (
     await expectChoiceThreadScroll(page, scope, viewport, tabName);
   };
   await expect(scope).toBeVisible();
-  await expect(activity).toHaveCount(1);
-  await expect(activity).toHaveJSProperty('open', false);
-  await expect(activitySummary).toHaveText('진행·선택 기록');
-  await expect(activity.locator('summary:visible')).toHaveCount(1);
-  await expect(activity.locator('[data-kind=process]')).toHaveCount(1);
-  await expect(activity.locator('[data-kind=selection]')).toHaveCount(0);
-  await expect(history.locator('.agent-turn-history')).toHaveCount(0);
-  await activitySummary.click();
-  await expect(activity.locator('.agent-turn-history > summary')).toBeVisible();
-  await activity.locator('.agent-turn-history > summary').click();
-  await expect(activity.locator('.progress-step-list')).toBeVisible();
+  await expect(page.locator('details.conversation-activity')).toHaveCount(0);
+  const processRecords = activity.locator('.conversation-activity-entry[data-kind=process]');
+  await expect(processRecords).toHaveCount(1);
+  const processButton = processRecords.first().locator(':scope > button');
+  await expect(processButton).toContainText('진행 기록');
+  await processButton.scrollIntoViewIfNeeded();
+  const beforePopup = await activity.evaluate((node) => node.scrollTop);
+  await processButton.click();
+  const processDialog = page.getByRole('dialog', { name: '진행 기록', exact: true });
+  await expect(processDialog.locator('.progress-step-list')).toBeVisible();
   await expect(activityInputs).toHaveCount(0);
-  await expect(scope).toBeVisible();
-  await activitySummary.click();
-  await expect(activity).toHaveJSProperty('open', false);
-  await expect(activity.locator('.progress-step-list')).not.toBeVisible();
-  await expect(activity.locator('summary:visible')).toHaveCount(1);
-  expect(
-    await activity.evaluate((node) =>
-      Boolean(
-        node.compareDocumentPosition(document.querySelector('.conversation-choices')!) &
-        Node.DOCUMENT_POSITION_PRECEDING,
-      ),
-    ),
-  ).toBe(true);
+  expect(await activity.evaluate((node) => node.scrollTop)).toBe(beforePopup);
+  await page.keyboard.press('Escape');
+  await expect(processDialog).not.toBeVisible();
+  await expect(processButton).toBeFocused();
+  await processButton.press('Enter');
+  await expect(processDialog).toBeVisible();
+  await processDialog.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(processDialog).not.toBeVisible();
+  await expect(activity.locator('[data-kind=selection]')).toHaveCount(0);
+  expect(posted).toHaveLength(0);
   await expect(history.locator('.choice-history-note')).toHaveCount(0);
   await expect(
     history.locator('input:enabled, textarea:enabled, button[role=radio]:enabled'),
@@ -332,16 +329,15 @@ test('four planned queries remain unstarted until one scope submission', async (
   ).toHaveCount(0);
   const submittedScope = activity.locator('[data-kind=selection][data-record-id="scope-question"]');
   await expect(submittedScope).toHaveCount(1);
-  await expect(submittedScope).not.toBeVisible();
-  await activitySummary.click();
+  await expect(submittedScope.locator('dialog')).not.toBeVisible();
+  await submittedScope.locator(':scope > button').click();
   await expect(submittedScope.locator('.scope-selection-complete')).toBeVisible();
   await expect(activity.locator('[data-kind=process]')).toHaveCount(2);
   await expect(activityInputs).toHaveCount(0);
   await expect(currentChoices).toBeHidden();
   await expect(currentChoices.getByRole('radio')).toHaveCount(0);
-  await activitySummary.click();
-  await expect(activity.locator('summary:visible')).toHaveCount(1);
-  await expect(submittedScope).not.toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(submittedScope.locator('dialog')).not.toBeVisible();
 
   // A durable split child proves the original selection was accepted even if its
   // old needs_clarification projection is returned on the next page load.
@@ -389,19 +385,17 @@ test('four planned queries remain unstarted until one scope submission', async (
   ).toHaveCount(1);
   await expect(currentChoices).toBeHidden();
   await expect(currentChoices.getByRole('radio')).toHaveCount(0);
-  await expect(activity).toHaveJSProperty('open', false);
-  await expect(activity.locator('summary:visible')).toHaveCount(1);
+  await expect(page.locator('.conversation-activity-dialog[open]')).toHaveCount(0);
   await expect(submittedScope).toHaveCount(1);
-  await expect(submittedScope).not.toBeVisible();
-  await activitySummary.click();
+  await expect(submittedScope.locator('dialog')).not.toBeVisible();
+  await submittedScope.locator(':scope > button').click();
   await expect(submittedScope.locator('.scope-selection-complete')).toBeVisible();
   await expect(activity.locator('[data-kind=process]')).toHaveCount(2);
   await expect(activityInputs).toHaveCount(0);
   await expect(currentChoices).toBeHidden();
   await expect(currentChoices.getByRole('radio')).toHaveCount(0);
-  await activitySummary.click();
-  await expect(activity.locator('summary:visible')).toHaveCount(1);
-  await expect(submittedScope).not.toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(submittedScope.locator('dialog')).not.toBeVisible();
   await expect(
     history.locator('input:enabled, textarea:enabled, button[role=radio]:enabled'),
   ).toHaveCount(0);

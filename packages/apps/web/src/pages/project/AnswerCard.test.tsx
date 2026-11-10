@@ -1,3 +1,4 @@
+import { OntopStep } from './AnswerProcess';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { answerColumns } from '../../lib/answer-columns';
@@ -5,7 +6,7 @@ import { answerTrend } from '../../lib/answer-trend';
 import { trendGeometry } from '../../lib/trend';
 import type { Answer, Measure, Question } from '../../lib/questions';
 import i18n from '../../i18n';
-import { AnswerCard, inCard, OntopStep } from './AnswerCard';
+import { AnswerCard, inCard } from './AnswerCard';
 
 const answer: Answer = {
   question: '대상별 소요일 중앙값',
@@ -166,7 +167,7 @@ test('an empty retained result with a current SQL doubt cannot claim no matching
   expect(screen.getByText(unconfirmedEmpty)).toBeVisible();
   expect(screen.queryByText(confirmedEmpty)).toBeNull();
   expect(container.querySelector('.answer-empty')).toHaveAttribute('data-quality', 'unconfirmed');
-  expect(screen.getByRole('button', { name: /만들어진 과정|근거|계산/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '자세히 보기' })).toBeInTheDocument();
   expect(held.status).toBe('answered');
 });
 
@@ -310,7 +311,7 @@ test('a zero over unloaded days is shown as unavailable data, with its evidence 
   );
   expect(container.querySelector('.answer-availability')).toHaveTextContent('2026-07-29');
   expect(container.querySelector('.answer-figure strong')).toBeNull();
-  expect(screen.getByRole('button', { name: /만들어진 과정|근거|계산/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '자세히 보기' })).toBeInTheDocument();
 });
 
 test.each([
@@ -823,7 +824,6 @@ test('answer tools stay compact while the evidence window keeps the processing d
           notes: [{ code: 'text.reading', params: {}, text: '오류 이벤트를 세었습니다.' }],
         },
       })}
-      onOpenDesk={() => opened.push('desk')}
       onDiscuss={() => opened.push('discuss')}
     />,
   );
@@ -832,8 +832,9 @@ test('answer tools stay compact while the evidence window keeps the processing d
   expect(information.getByText('지식 v3')).toBeVisible();
   expect(screen.queryByText('4.8초')).not.toBeInTheDocument();
 
-  await userEvent.click(information.getByRole('button', { name: '근거' }));
-  const evidence = within(screen.getByRole('dialog', { name: '이 답을 만든 과정' }));
+  await userEvent.click(information.getByRole('button', { name: '자세히 보기' }));
+  await userEvent.click(screen.getByRole('tab', { name: '이 답을 만든 과정' }));
+  const evidence = within(screen.getByRole('dialog', { name: '답변 자세히 보기' }));
   expect(evidence.getByText('해석 시간')).toBeVisible();
   expect(evidence.getByText('4.8초')).toBeVisible();
   expect(evidence.getByText('조회 시간')).toBeVisible();
@@ -842,9 +843,8 @@ test('answer tools stay compact while the evidence window keeps the processing d
   await userEvent.click(evidence.getByRole('button', { name: '닫기' }));
 
   const tools = within(screen.getByRole('group', { name: '답변 도구' }));
-  await userEvent.click(tools.getByRole('button', { name: '자세히 보기' }));
   await userEvent.click(tools.getByRole('button', { name: 'Knoria AI' }));
-  expect(opened).toEqual(['desk', 'discuss']);
+  expect(opened).toEqual(['discuss']);
 });
 
 test('a question that stopped is said so in the reader language and can be asked again', async () => {
@@ -1331,7 +1331,8 @@ test("an earlier attempt a later path's SQL contradicts is shown by its neutral 
       })}
     />,
   );
-  await userEvent.click(screen.getByRole('button', { name: /만들어진 과정|근거|계산/ }));
+  await userEvent.click(screen.getByRole('button', { name: '자세히 보기' }));
+  await userEvent.click(screen.getByRole('tab', { name: '이 답을 만든 과정' }));
   expect(
     screen.getByText('구조화 질의로는 이 계산을 표현하지 못해 다른 경로로 계산했습니다.'),
   ).toBeInTheDocument();
@@ -1366,8 +1367,9 @@ test('the process opens with readable interpretation and result while exact SQL 
       })}
     />,
   );
-  await userEvent.click(screen.getByRole('button', { name: '근거' }));
-  const dialog = screen.getByRole('dialog', { name: '이 답을 만든 과정' });
+  await userEvent.click(screen.getByRole('button', { name: '자세히 보기' }));
+  await userEvent.click(screen.getByRole('tab', { name: '이 답을 만든 과정' }));
+  const dialog = screen.getByRole('dialog', { name: '답변 자세히 보기' });
   const stages = dialog.querySelectorAll('.process-step');
   expect(stages[0]).toHaveAttribute('open');
   expect(stages[1]).not.toHaveAttribute('open');

@@ -1,9 +1,9 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
-import { AnswerDesk } from './AnswerDesk';
+import { AnswerDetailsDialog } from './AnswerDetailsDialog';
 import { waitUntil } from '../../test-wait';
 
 const snapshot = {
@@ -77,11 +77,9 @@ const question = {
 test('an answer on the desk sorts, suggests what to ask next from the knowledge, and says its basis', async () => {
   const asked = vi.fn();
   render(
-    <AnswerDesk
-      answered={[question]}
-      picked={question}
+    <AnswerDetailsDialog
+      question={question}
       snapshot={snapshot}
-      onPick={() => {}}
       onAsk={asked}
       onOpenKnowledge={() => {}}
       open
@@ -96,13 +94,12 @@ test('an answer on the desk sorts, suggests what to ask next from the knowledge,
   await userEvent.click(screen.getByRole('button', { name: '매출로 정렬' }));
   expect(cells()).toEqual(['organic200', 'store35', 'ads10']);
 
-  await userEvent.click(screen.getByRole('tab', { name: '이어서' }));
   // A code the answer did not break down by; the rule column too is a code.
   await userEvent.click(screen.getByRole('button', { name: /국가별로 나눠서 보여줘/ }));
   expect(asked).toHaveBeenCalledWith('국가별로 나눠서 보여줘');
   expect(screen.getByRole('button', { name: /직전 같은 기간과 비교해줘/ })).toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole('tab', { name: '근거' }));
+  await userEvent.click(screen.getByRole('tab', { name: '근거 흐름' }));
   expect(screen.getByText('구매')).toBeInTheDocument();
   expect(screen.getByText('구매 · 테스트 여부 = Y')).toBeInTheDocument();
 });
@@ -113,33 +110,29 @@ test('the desk is there only when opened, takes the focus, and gives it back whe
   opener.focus();
   const closed = vi.fn();
   const props = {
-    answered: [question],
-    picked: question,
+    question: question,
     snapshot,
-    onPick: () => {},
     onAsk: () => {},
     onOpenKnowledge: () => {},
     onClose: closed,
   };
-  const { rerender } = render(<AnswerDesk {...props} open={false} />);
-  expect(screen.queryByRole('complementary')).toBeNull();
-  rerender(<AnswerDesk {...props} open />);
-  const desk = screen.getByRole('complementary', { name: '결과' });
-  expect(within(desk).getByRole('heading', { name: '채널별 매출' })).toHaveFocus();
-  await userEvent.keyboard('{Escape}');
+  const { rerender } = render(<AnswerDetailsDialog {...props} open={false} />);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  rerender(<AnswerDetailsDialog {...props} open />);
+  const desk = screen.getByRole('dialog', { name: '답변 자세히 보기' });
+  expect(within(desk).getByText('채널별 매출')).toBeVisible();
+  act(() => desk.dispatchEvent(new Event('cancel', { cancelable: true })));
   expect(closed).toHaveBeenCalledTimes(1);
-  rerender(<AnswerDesk {...props} open={false} />);
+  rerender(<AnswerDetailsDialog {...props} open={false} />);
   expect(opener).toHaveFocus();
   opener.remove();
 });
 
 test("the desk's tabs are one Tab stop, the arrows move between them, and each names its panel", async () => {
   render(
-    <AnswerDesk
-      answered={[question]}
-      picked={question}
+    <AnswerDetailsDialog
+      question={question}
       snapshot={snapshot}
-      onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
       open
@@ -148,7 +141,7 @@ test("the desk's tabs are one Tab stop, the arrows move between them, and each n
   );
   const tabs = screen.getAllByRole('tab');
   // Its data, then what it was counted from, then what to ask next.
-  expect(tabs.map((t) => t.textContent)).toEqual(['데이터', '근거', '이어서']);
+  expect(tabs.map((t) => t.textContent)).toEqual(['데이터', '이 답을 만든 과정', '근거 흐름']);
   expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1]);
   tabs[0].focus();
   await userEvent.keyboard('{ArrowRight}');
@@ -192,11 +185,9 @@ test('the desk writes keys as they came, sorts them as words, and exports what n
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   render(
-    <AnswerDesk
-      answered={[keyed]}
-      picked={keyed}
+    <AnswerDetailsDialog
+      question={keyed}
       snapshot={snapshot}
-      onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
       open
@@ -240,18 +231,22 @@ test('copying the SQL says it was copied only once it was, and says so when it w
   const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   render(
-    <AnswerDesk
-      answered={[question]}
-      picked={question}
+    <AnswerDetailsDialog
+      question={question}
       snapshot={snapshot}
-      onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
       open
       onClose={() => {}}
     />,
   );
-  await userEvent.click(screen.getByRole('button', { name: 'SQL 복사' }));
+  expect(screen.queryByRole('button', { name: 'SQL 복사' })).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'SQL 보기' }));
+  await userEvent.click(
+    within(screen.getByRole('dialog', { name: 'SQL' })).getByRole('button', {
+      name: 'SQL 복사',
+    }),
+  );
   expect(await screen.findByText(/복사하지 못했습니다/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: /복사하지 못했습니다/ }));
   expect(await screen.findByText('복사했습니다')).toBeInTheDocument();
@@ -260,11 +255,9 @@ test('copying the SQL says it was copied only once it was, and says so when it w
 
 test('the basis is one strand from what was asked to what came out, only the steps the answer has', async () => {
   render(
-    <AnswerDesk
-      answered={[question]}
-      picked={question}
+    <AnswerDetailsDialog
+      question={question}
       snapshot={snapshot}
-      onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
       open
@@ -273,14 +266,12 @@ test('the basis is one strand from what was asked to what came out, only the ste
   );
   // Its table scrolls, so it is a stop of its own.
   expect(screen.getByRole('region', { name: '결과 표' })).toHaveAttribute('tabindex', '0');
-  await userEvent.click(screen.getByRole('tab', { name: '근거' }));
-  const strand = screen.getByRole('list', { name: '이 답이 나온 길' });
-  const steps = within(strand)
-    .getAllByRole('listitem')
-    .map((li) => li.querySelector('.desk-strand-title')?.textContent);
-  expect(steps).toEqual(['지표', '테이블', '빼고 센 것', '기간', '기준', '결과']);
-  expect(within(strand).getByText('3행 × 2열')).toBeInTheDocument();
-  expect(screen.getByText('검증된 경로 · QuerySpec')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('tab', { name: '근거 흐름' }));
+  const flow = screen.getByRole('tabpanel');
+  expect(within(flow).getByText('구매')).toBeInTheDocument();
+  expect(within(flow).getByText('구매 · 테스트 여부 = Y')).toBeInTheDocument();
+  expect(within(flow).getByText('3행')).toBeInTheDocument();
+  expect(within(flow).getByText('검증된 경로 · QuerySpec')).toBeInTheDocument();
 });
 
 test('an answer with no record of what it read says so, and guesses nothing', async () => {
@@ -289,25 +280,19 @@ test('an answer with no record of what it read says so, and guesses nothing', as
     answer: { ...question.answer!, read: null },
   } as Question;
   render(
-    <AnswerDesk
-      answered={[unrecorded]}
-      picked={unrecorded}
+    <AnswerDetailsDialog
+      question={unrecorded}
       snapshot={snapshot}
-      onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
       open
       onClose={() => {}}
     />,
   );
-  await userEvent.click(screen.getByRole('tab', { name: '근거' }));
+  await userEvent.click(screen.getByRole('tab', { name: '근거 흐름' }));
   expect(screen.getByText(/근거 기록 없음/)).toBeInTheDocument();
-  const strand = screen.getByRole('list', { name: '이 답이 나온 길' });
-  const steps = within(strand)
-    .getAllByRole('listitem')
-    .map((li) => li.querySelector('.desk-strand-title')?.textContent);
-  // Only how the question was read: no tables, rules or period worked out again.
-  expect(steps).toEqual(['지표', '기준', '결과']);
+  expect(screen.queryByText('구매', { exact: true })).toBeNull();
+  expect(screen.queryByText('구매 · 테스트 여부 = Y')).toBeNull();
 });
 
 const deskWith = (columns: string[], rows: (string | null)[][], measures?: string[]) => {
@@ -321,11 +306,9 @@ const deskWith = (columns: string[], rows: (string | null)[][], measures?: strin
     : answer.spec;
   const asked = { ...question, answer: { ...answer, columns, rows, spec } } as Question;
   render(
-    <AnswerDesk
-      answered={[asked]}
-      picked={asked}
+    <AnswerDetailsDialog
+      question={asked}
       snapshot={snapshot}
-      onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
       open
@@ -398,8 +381,8 @@ test('one record keeps identifiers and timestamps intact in compact labeled rows
       .map((value) => value.textContent),
   ).toEqual(values.map((value) => value ?? '—'));
   expect(screen.getByRole('button', { name: /CSV/ })).toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: 'SQL' })).toBeNull();
   expect(screen.getByRole('button', { name: 'SQL 보기' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'SQL 복사' })).toBeInTheDocument();
 });
 
 test('numeric-looking identifiers without measures remain record fields', () => {
@@ -412,48 +395,35 @@ test('numeric-looking identifiers without measures remain record fields', () => 
   ]);
 });
 
-test('the result shelf distinguishes sources and regions while keeping the full questions', async () => {
-  const labels = ['기기 원장', '단말 기록(EU)', '단말 기록(US)'];
-  const sources = {
-    ...snapshot,
-    tables: labels.map((label, index) => ({
-      id: `dw.source_${index}`,
-      name: `source_${index}`,
-      label,
-      columns: [],
-    })),
-  } as unknown as KnowledgeSnapshot;
-  const answered = labels.map((label, index) => ({
-    ...question,
-    id: `q${index + 1}`,
-    question: `시리얼 해시가 B2taPjWC로 시작하는 기기의 ${label}에 있는 기록을 알려주세요.`,
-  }));
-  const pick = vi.fn();
-  render(
-    <AnswerDesk
-      answered={answered}
-      picked={answered[0]}
-      snapshot={sources}
-      onPick={pick}
-      onAsk={() => {}}
-      onOpenKnowledge={() => {}}
-      open
-      onClose={() => {}}
-    />,
-  );
-  const shelf = document.querySelector<HTMLElement>('.desk-shelf');
-  expect(shelf).toBeInTheDocument();
-  const tabs = within(shelf!).getAllByRole('tab');
-  expect(tabs.map((tab) => tab.textContent)).toEqual(labels);
-  for (const [index, tab] of tabs.entries()) {
-    expect(within(tab).getByTitle(answered[index].question)).toBeInTheDocument();
-  }
-  await userEvent.click(within(shelf!).getByRole('tab', { name: '단말 기록(US)' }));
-  expect(pick).toHaveBeenCalledExactlyOnceWith('q3');
-  expect(screen.getByRole('heading', { name: labels[0] })).toHaveAttribute(
-    'title',
-    answered[0].question,
-  );
-  await userEvent.click(screen.getByText('질문 보기'));
-  expect(screen.getByText(answered[0].question)).toBeVisible();
+test('details stays on the answer opened from the conversation, without an answer selector', () => {
+  render(<AnswerDetailsDialog question={question} snapshot={snapshot} open onClose={() => {}} />);
+  expect(screen.getByText(question.question)).toBeVisible();
+  expect(screen.queryByRole('combobox')).toBeNull();
+});
+
+test('closing SQL keeps the details tab open', async () => {
+  const close = vi.fn();
+  render(<AnswerDetailsDialog question={question} snapshot={snapshot} open onClose={close} />);
+  await userEvent.click(screen.getByRole('tab', { name: '근거 흐름' }));
+  const opener = document.querySelector<HTMLButtonElement>(
+    '.answer-details-tools button:last-child',
+  )!;
+  await userEvent.click(opener);
+  const sql = screen.getByRole('dialog', { name: 'SQL' });
+  await userEvent.click(within(sql).getByRole('button', { name: '닫기' }));
+  expect(screen.queryByRole('dialog', { name: 'SQL' })).toBeNull();
+  expect(screen.getByRole('tab', { name: '근거 흐름' })).toHaveAttribute('aria-selected', 'true');
+  expect(close).not.toHaveBeenCalled();
+});
+
+test('verification remains available inside details only for an editor', async () => {
+  const direct = { ...question, answer: { ...question.answer!, engine: 'direct' as const } };
+  const verify = vi.fn();
+  const { rerender } = render(<AnswerDetailsDialog question={direct} open onClose={() => {}} />);
+  expect(screen.queryByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' })).toBeNull();
+  rerender(<AnswerDetailsDialog question={direct} open onClose={() => {}} onVerify={verify} />);
+  await userEvent.click(screen.getByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' }));
+  expect(verify).toHaveBeenCalledOnce();
+  rerender(<AnswerDetailsDialog question={direct} open onClose={() => {}} />);
+  expect(screen.queryByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' })).toBeNull();
 });

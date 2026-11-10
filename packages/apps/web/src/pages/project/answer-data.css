@@ -1,0 +1,177 @@
+.desk-data {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.desk-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.desk-tools small {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.desk-filter {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 10px;
+  color: var(--muted);
+}
+
+.desk-filter input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.desk-tools small {
+  margin-left: auto;
+}
+
+.desk-table {
+  max-height: 46vh;
+}
+
+.desk-record {
+  display: grid;
+  grid-template-columns: fit-content(36%) minmax(0, 1fr);
+  column-gap: 12px;
+  margin: 0;
+}
+.desk-record > dt,
+.desk-record > dd {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.desk-record > dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.desk-record > dd {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+}
+.desk-record > :nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+/* One row of figures: each value large, with its column's name. */
+.desk-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.desk-figure {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px 18px 18px;
+  overflow: hidden;
+  border: 1px solid rgb(var(--shine-rgb) / 11%);
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 120% at 0% 0%, rgb(var(--teal-rgb) / 14%), transparent 60%),
+    rgb(var(--surface-rgb) / 42%);
+  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 10%);
+}
+
+.desk-figure[data-kind='measure']::before {
+  position: absolute;
+  top: 16px;
+  bottom: 18px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(rgb(var(--teal-rgb)), rgb(var(--teal-rgb) / 30%));
+  content: '';
+}
+
+.desk-figure dt {
+  overflow: hidden;
+  color: rgb(var(--pearl-rgb) / 80%);
+  font-size: 12px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desk-figure dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.desk-figure strong {
+  color: var(--ink);
+  font-size: clamp(22px, 2vw, 28px);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.desk-figure:not([data-kind='measure']) strong {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.desk-figure small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-next {
+  display: grid;
+  gap: 6px;
+}
+
+.desk-next p {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.desk-next button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 30%);
+  border-radius: 12px;
+  background: rgb(var(--teal-rgb) / 6%);
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.desk-next button svg {
+  flex-shrink: 0;
+  color: var(--link);
+}

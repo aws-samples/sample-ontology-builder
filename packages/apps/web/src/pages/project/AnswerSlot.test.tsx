@@ -125,7 +125,7 @@ test("a reply that is no agent turn's is said as before: plain words, its starte
   expect(screen.getByRole('button', { name: '지난달 에이전트 오류 건수' })).toBeInTheDocument();
 });
 
-test('the same tool called again right after itself is one step, with how many times', () => {
+test('the same tool called again right after itself is one step, with how many times', async () => {
   render(
     slot(
       said('끝'),
@@ -138,6 +138,7 @@ test('the same tool called again right after itself is one step, with how many t
       ]),
     ),
   );
+  await userEvent.click(screen.getByRole('button', { name: /진행 기록/ }));
   const steps = screen.getAllByRole('listitem').filter((li) => li.closest('.agent-turn'));
   expect(steps.map((li) => li.textContent)).toEqual([
     '관련 지표 찾기2회',

@@ -428,7 +428,12 @@ export default {
     details: '詳細',
     hideDetails: '閉じる',
   },
-  activity: { title: '処理・選択の記録' },
+  activity: {
+    selection: '選択の記録',
+    evidence: '計算結果の根拠',
+    viewEvidence: '計算の根拠を見る',
+    evidenceFor: '{{question}}の計算の根拠を見る',
+  },
   progress: {
     finished: '処理終了 {{count}}件',
     pendingAfterWork: '処理後に選択 {{count}}件',
@@ -527,7 +532,18 @@ export default {
     answerAndAsk: '回答する',
     working: '回答を探しています',
   },
+  sidebar: {
+    collapse: 'サイドバーを折りたたむ',
+    expand: 'サイドバーを展開',
+    navigation: 'プロジェクトの移動',
+    projects: 'プロジェクト一覧',
+    currentProject: '現在のプロジェクト',
+    history: '履歴',
+    title: '会話',
+    open: 'サイドバーを開く',
+  },
   conversations: {
+    more: '{{title}} のその他の操作',
     active: '現在の会話',
     history: '会話履歴',
     current: '会話履歴: {{title}}',
@@ -549,6 +565,13 @@ export default {
         '回答の作成中のため、まだ削除できません。回答が終わるか停止してから、もう一度お試しください。',
       forbidden: '会話を始めた人かプロジェクトのオーナーだけが削除できます。',
     },
+  },
+  details: {
+    open: '詳しく見る',
+    title: '回答の詳細',
+    tabs: { data: 'データ', process: 'この回答ができるまで', basis: '根拠の流れ' },
+    next: '続けて質問',
+    noProcess: 'この回答には詳しい処理過程が記録されていません。',
   },
   desk: {
     question: '質問を見る',

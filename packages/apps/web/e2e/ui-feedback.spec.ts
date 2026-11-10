@@ -1,3 +1,4 @@
+import { conversationHistory } from './conversation-navigation';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { showcase, showcaseQuestions, showcaseSnapshot, knowledgePage } from './showcase';
 
@@ -161,15 +162,14 @@ test("an answer's model fits its frame and is centred, a tall table too", async 
     r.fulfill({ json: { questions: [joined, ...rest] } }),
   );
   await page.goto(`/projects/${id}`);
-  await page.getByRole('button', { name: /대화 이력/ }).click();
+  await conversationHistory(page);
   await page
     .getByRole('button', { name: new RegExp(first.question) })
     .first()
     .click();
   await page.getByRole('button', { name: '자세히 보기' }).first().click();
-  const desk = page.getByRole('complementary', { name: '결과' });
-  await desk.getByRole('tab', { name: '근거' }).click();
-  await desk.getByRole('button', { name: '근거 흐름 자세히 보기' }).click();
+  const desk = page.getByRole('dialog', { name: '답변 자세히 보기' });
+  await desk.getByRole('tab', { name: '근거 흐름' }).click();
   const dialog = page.getByRole('dialog').last();
   await dialog.getByRole('button', { name: '모형으로 보기' }).click();
   const steps = dialog.getByRole('navigation', { name: '답이 만들어진 단계' });

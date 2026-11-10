@@ -26,7 +26,7 @@ import {
 import type { AnswerTrace } from '../source/knowledge-search';
 import { useKnowledge } from '../../lib/useKnowledge';
 import { useAgentAvailability } from '../../lib/useAgentAvailability';
-import { AnswerDesk } from './AnswerDesk';
+import { AnswerDetailsDialog } from './AnswerDetailsDialog';
 import type { SlotActions } from './AnswerSlot';
 import { AgentExchange } from './AgentExchange';
 import { RequestResults } from './RequestResults';
@@ -42,7 +42,6 @@ import { usePreviewClock } from './usePreviewClock';
 import { useRequestHosts } from './useRequestHosts';
 import { ChoiceDrafts } from './ChoiceDrafts';
 import { ConversationProgress } from './ConversationProgress';
-import { ConversationActivity, HistoryHost } from './ConversationActivity';
 import { useConversationInUrl } from './conversation-url';
 import { ConversationMenu } from './ConversationMenu';
 import { examples, stoppableOf } from './question-thread';
@@ -150,7 +149,6 @@ export function Conversation({
   const availability = useAgentAvailability(projectId, current, useAgent && enabled);
   const { hosts: choiceHosts, refFor: choiceHostRef } = useRequestHosts();
   const { hosts: responseHosts, refFor: responseHostRef } = useRequestHosts();
-  const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null);
   const last = thread.at(-1);
   const shownThread = useMemo(() => acknowledgedChoices(thread, turns), [thread, turns]);
   const [submittedSelections, setSubmittedSelections] = useState<
@@ -239,7 +237,7 @@ export function Conversation({
   const answered = thread.filter(
     (q) => q.status === 'answered' && q.answer && !heldRequestIds.has(q.id),
   );
-  const { onDesk, deskOpen, closeDesk, pick, openDesk } = useAnswerDesk(answered, follow, unfollow);
+  const { onDesk, deskOpen, closeDesk, openDesk } = useAnswerDesk(answered, follow, unfollow);
   const arrivalBoundary = useMemo(
     () => [projectId, current, accessEpoch],
     [projectId, current, accessEpoch],
@@ -260,7 +258,6 @@ export function Conversation({
     toEnd,
   } = useStickToBottom<HTMLDivElement>([
     choiceHost,
-    historyHost,
     thread.length,
     last?.status,
     last?.answer,
@@ -439,232 +436,6 @@ export function Conversation({
   );
   return (
     <ChoiceDrafts key={choiceOwnerKey} projectId={projectId} questions={shownThread}>
-      <HistoryHost.Provider value={historyHost}>
-        <section
-          className="question-main"
-          aria-label={t('page.conversation')}
-          data-desk={deskOpen || undefined}
-        >
-          {showReadError ? (
-            <div className="question-thread">
-              <LoadError error={readError} onRetry={() => void questions.refetch()} />
-            </div>
-          ) : unread || thread.length === 0 ? (
-            <div className="question-welcome" data-unread={unread || undefined}>
-              {conversations.isError && (
-                <LoadError
-                  error={conversations.error}
-                  compact
-                  onRetry={() => void conversations.refetch()}
-                />
-              )}
-              {unread || !starting ? (
-                // While it is read, the mark draws itself where it will rest, the words of the
-                // greeting already in their places for when it settles.
-                <>
-                  <KnowledgeMark className="question-mark" drawing={unread} />
-                  <h1 aria-hidden={unread || undefined}>{t('page.welcome')}</h1>
-                  <p aria-hidden={unread || undefined}>{t('page.welcomeCaption')}</p>
-                  {unread && (
-                    <p className="visually-hidden" role="status">
-                      {t('page.loadingProject')}
-                    </p>
-                  )}
-                </>
-              ) : (
-                // Nothing known yet: the way to a first answer, not a greeting.
-                <StartPath
-                  sources={sourceCount}
-                  running={running}
-                  canEdit={canConnect}
-                  onStart={onStart}
-                />
-              )}
-              {/* Its row kept while the page is read, so the chips coming do not move the mark. */}
-              {(unread || !starting || ready) && (
-                <div className="question-examples">
-                  {ready &&
-                    !unread &&
-                    suggestions.map((example, i) => (
-                      <button
-                        key={example}
-                        type="button"
-                        className="glass"
-                        style={{ ['--i' as string]: i }}
-                        onClick={() => send(example)}
-                      >
-                        {example}
-                      </button>
-                    ))}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div
-              ref={followThread}
-              className="question-thread"
-              data-has-choices={hasPendingChoices || undefined}
-              data-compact-history
-            >
-              {exchanges.map((exchange) => {
-                const family = familyLayout.byQuestion.get(exchange.question.id);
-                const responseGroup = responseGroups.get(
-                  progressIndex.familyKey(exchange.question) ?? '',
-                );
-                const ownsFamily = family?.owner.id === exchange.question.id;
-                const selectionFamily =
-                  ownsFamily &&
-                  !turns.some((turn) => turn.withheld && family.requestIds.includes(turn.id))
-                    ? family
-                    : undefined;
-                return (
-                  <Fragment key={cards[exchange.question.id] ?? exchange.question.id}>
-                    <AgentExchange
-                      exchange={exchange}
-                      holdResults={heldRequestIds.has(exchange.question.id)}
-                      consolidated={consolidated}
-                      questionOrder={questionOrder}
-                      choiceHost={family ? (choiceHosts.get(family.owner.id) ?? null) : null}
-                      choiceHostRef={ownsFamily ? choiceHostRef(family.owner.id) : undefined}
-                      choicesHidden={clarificationBusy}
-                      responseHost={
-                        responseGroup ? (responseHosts.get(responseGroup) ?? null) : undefined
-                      }
-                      requestHeader={
-                        ownsFamily ? (
-                          <>
-                            {selectionFamily && (
-                              <RequestSelectionSummary
-                                questions={family.questions}
-                                requestIds={family.requestIds}
-                                submitted={submittedSelections[selectionBucket]}
-                                snapshot={knowledge.data?.snapshot}
-                              />
-                            )}
-                          </>
-                        ) : undefined
-                      }
-                      requestProgress={
-                        ownsFamily && family === activeFamily && requestWorking ? (
-                          <div className="request-work">
-                            {activeProgressTurn ? (
-                              <AgentTurnPanel
-                                turn={activeProgressTurn}
-                                live={live[activeProgressTurn.id]}
-                                connection={connections[activeProgressTurn.id]}
-                                forceActive
-                                onResume={() => resume(activeProgressTurn.id)}
-                              />
-                            ) : activeProgressQuestion ? (
-                              <QuestionProgress
-                                since={activeProgressQuestion.asked_at}
-                                stage={activeProgressQuestion.stage}
-                                step={activeProgressQuestion.step}
-                              />
-                            ) : (
-                              <ThinkingIndicator activity={t('progress.working')} />
-                            )}
-                          </div>
-                        ) : undefined
-                      }
-                      connection={connections[exchange.question.id]}
-                      live={live[exchange.question.id]}
-                      pickedId={onDesk?.id}
-                      replying={clarificationBusy}
-                      batchReplies={useAgent}
-                      replyFailedFor={reply.isError ? reply.variables?.id : undefined}
-                      canEdit={canEdit}
-                      suggestions={suggestions}
-                      snapshot={knowledge.data?.snapshot}
-                      act={act}
-                    />
-                    {resultGroups
-                      .filter((group) => group.afterId === exchange.question.id)
-                      .map((group) => (
-                        <Fragment key={group.id}>
-                          <RequestResults
-                            plan={group.plan}
-                            pickedId={onDesk?.id}
-                            replying={clarificationBusy}
-                            canEdit={canEdit}
-                            suggestions={suggestions}
-                            snapshot={knowledge.data?.snapshot}
-                            act={act}
-                          />
-                          <div className="request-replies" ref={responseHostRef(group.id)} />
-                        </Fragment>
-                      ))}
-                  </Fragment>
-                );
-              })}
-              <ConversationActivity key={current} onHost={setHistoryHost} />
-              <ToEndButton shown={!atEnd && !hasPendingChoices} onClick={toEnd} />
-            </div>
-          )}
-          <p className="visually-hidden" role="status">
-            {readUnavailable ? '' : told}
-          </p>
-          <div className="question-compose-area" data-conversation={Boolean(current) || undefined}>
-            <PendingKnowledge projectId={projectId} enabled={enabled && !readUnavailable} />
-            {showRefreshFailure && (
-              <div className="conversation-refresh" role="status">
-                <span>{t('page.refreshFailed')}</span>
-                <button
-                  type="button"
-                  disabled={questions.isFetching}
-                  onClick={() => void questions.refetch()}
-                >
-                  {t(questions.isFetching ? 'page.refreshing' : 'page.refreshRetry')}
-                </button>
-              </div>
-            )}
-            {options.isError && (
-              <LoadError error={options.error} onRetry={() => void options.refetch()} compact />
-            )}
-            <QuestionComposer
-              status={
-                !unread && !readUnavailable ? (
-                  <ConversationProgress
-                    progress={progress}
-                    onViewAnswer={openDesk}
-                    canChoose={routeReady && !clarificationBusy}
-                    showingResults={showingResults}
-                  />
-                ) : undefined
-              }
-              arriving={arriving}
-              ready={ready}
-              answering={answering}
-              followUp={Boolean(current)}
-              busyNotice={
-                availability.busy && !localAgentBusy ? t('page.otherResponse') : undefined
-              }
-              text={text}
-              onText={setText}
-              onSend={send}
-              error={ask.isError || reply.isError ? (ask.error ?? reply.error) : null}
-              models={options.data?.models ?? []}
-              model={model}
-              onChooseModel={chooseModel}
-              stoppable={stoppable}
-              stopping={stop.isPending}
-              onStop={(id) => stop.mutate(id)}
-            />
-          </div>
-        </section>
-      </HistoryHost.Provider>
-      {!readUnavailable && (
-        <AnswerDesk
-          answered={answered}
-          picked={onDesk}
-          snapshot={knowledge.data?.snapshot}
-          onPick={pick}
-          onAsk={send}
-          onOpenKnowledge={onOpenKnowledge}
-          open={deskOpen}
-          onClose={closeDesk}
-        />
-      )}
       <ConversationMenu
         key={readUnavailable ? 'blocked' : 'readable'}
         projectId={projectId}
@@ -692,6 +463,223 @@ export function Conversation({
           });
         }}
       />
+      <section className="question-main" aria-label={t('page.conversation')}>
+        {showReadError ? (
+          <div className="question-thread">
+            <LoadError error={readError} onRetry={() => void questions.refetch()} />
+          </div>
+        ) : unread || thread.length === 0 ? (
+          <div className="question-welcome" data-unread={unread || undefined}>
+            {conversations.isError && (
+              <LoadError
+                error={conversations.error}
+                compact
+                onRetry={() => void conversations.refetch()}
+              />
+            )}
+            {unread || !starting ? (
+              // While it is read, the mark draws itself where it will rest, the words of the
+              // greeting already in their places for when it settles.
+              <>
+                <KnowledgeMark className="question-mark" drawing={unread} />
+                <h1 aria-hidden={unread || undefined}>{t('page.welcome')}</h1>
+                <p aria-hidden={unread || undefined}>{t('page.welcomeCaption')}</p>
+                {unread && (
+                  <p className="visually-hidden" role="status">
+                    {t('page.loadingProject')}
+                  </p>
+                )}
+              </>
+            ) : (
+              // Nothing known yet: the way to a first answer, not a greeting.
+              <StartPath
+                sources={sourceCount}
+                running={running}
+                canEdit={canConnect}
+                onStart={onStart}
+              />
+            )}
+            {/* Its row kept while the page is read, so the chips coming do not move the mark. */}
+            {(unread || !starting || ready) && (
+              <div className="question-examples">
+                {ready &&
+                  !unread &&
+                  suggestions.map((example, i) => (
+                    <button
+                      key={example}
+                      type="button"
+                      className="glass"
+                      style={{ ['--i' as string]: i }}
+                      onClick={() => send(example)}
+                    >
+                      {example}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div
+            ref={followThread}
+            className="question-thread"
+            data-has-choices={hasPendingChoices || undefined}
+            data-compact-history
+          >
+            {exchanges.map((exchange) => {
+              const family = familyLayout.byQuestion.get(exchange.question.id);
+              const responseGroup = responseGroups.get(
+                progressIndex.familyKey(exchange.question) ?? '',
+              );
+              const ownsFamily = family?.owner.id === exchange.question.id;
+              const selectionFamily =
+                ownsFamily &&
+                !turns.some((turn) => turn.withheld && family.requestIds.includes(turn.id))
+                  ? family
+                  : undefined;
+              return (
+                <Fragment key={cards[exchange.question.id] ?? exchange.question.id}>
+                  <AgentExchange
+                    exchange={exchange}
+                    holdResults={heldRequestIds.has(exchange.question.id)}
+                    consolidated={consolidated}
+                    questionOrder={questionOrder}
+                    choiceHost={family ? (choiceHosts.get(family.owner.id) ?? null) : null}
+                    choiceHostRef={ownsFamily ? choiceHostRef(family.owner.id) : undefined}
+                    choicesHidden={clarificationBusy}
+                    responseHost={
+                      responseGroup ? (responseHosts.get(responseGroup) ?? null) : undefined
+                    }
+                    requestHeader={
+                      ownsFamily ? (
+                        <>
+                          {selectionFamily && (
+                            <RequestSelectionSummary
+                              questions={family.questions}
+                              requestIds={family.requestIds}
+                              submitted={submittedSelections[selectionBucket]}
+                              snapshot={knowledge.data?.snapshot}
+                            />
+                          )}
+                        </>
+                      ) : undefined
+                    }
+                    requestProgress={
+                      ownsFamily && family === activeFamily && requestWorking ? (
+                        <div className="request-work">
+                          {activeProgressTurn ? (
+                            <AgentTurnPanel
+                              turn={activeProgressTurn}
+                              live={live[activeProgressTurn.id]}
+                              connection={connections[activeProgressTurn.id]}
+                              forceActive
+                              onResume={() => resume(activeProgressTurn.id)}
+                            />
+                          ) : activeProgressQuestion ? (
+                            <QuestionProgress
+                              since={activeProgressQuestion.asked_at}
+                              stage={activeProgressQuestion.stage}
+                              step={activeProgressQuestion.step}
+                            />
+                          ) : (
+                            <ThinkingIndicator activity={t('progress.working')} />
+                          )}
+                        </div>
+                      ) : undefined
+                    }
+                    connection={connections[exchange.question.id]}
+                    live={live[exchange.question.id]}
+                    pickedId={onDesk?.id}
+                    replying={clarificationBusy}
+                    batchReplies={useAgent}
+                    replyFailedFor={reply.isError ? reply.variables?.id : undefined}
+                    canEdit={canEdit}
+                    suggestions={suggestions}
+                    snapshot={knowledge.data?.snapshot}
+                    act={act}
+                  />
+                  {resultGroups
+                    .filter((group) => group.afterId === exchange.question.id)
+                    .map((group) => (
+                      <Fragment key={group.id}>
+                        <RequestResults
+                          plan={group.plan}
+                          pickedId={onDesk?.id}
+                          replying={clarificationBusy}
+                          canEdit={canEdit}
+                          suggestions={suggestions}
+                          snapshot={knowledge.data?.snapshot}
+                          act={act}
+                        />
+                        <div className="request-replies" ref={responseHostRef(group.id)} />
+                      </Fragment>
+                    ))}
+                </Fragment>
+              );
+            })}
+            <ToEndButton shown={!atEnd && !hasPendingChoices} onClick={toEnd} />
+          </div>
+        )}
+        <p className="visually-hidden" role="status">
+          {readUnavailable ? '' : told}
+        </p>
+        <div className="question-compose-area" data-conversation={Boolean(current) || undefined}>
+          <PendingKnowledge projectId={projectId} enabled={enabled && !readUnavailable} />
+          {showRefreshFailure && (
+            <div className="conversation-refresh" role="status">
+              <span>{t('page.refreshFailed')}</span>
+              <button
+                type="button"
+                disabled={questions.isFetching}
+                onClick={() => void questions.refetch()}
+              >
+                {t(questions.isFetching ? 'page.refreshing' : 'page.refreshRetry')}
+              </button>
+            </div>
+          )}
+          {options.isError && (
+            <LoadError error={options.error} onRetry={() => void options.refetch()} compact />
+          )}
+          <QuestionComposer
+            status={
+              !unread && !readUnavailable ? (
+                <ConversationProgress
+                  progress={progress}
+                  onViewAnswer={openDesk}
+                  canChoose={routeReady && !clarificationBusy}
+                  showingResults={showingResults}
+                />
+              ) : undefined
+            }
+            arriving={arriving}
+            ready={ready}
+            answering={answering}
+            followUp={Boolean(current)}
+            busyNotice={availability.busy && !localAgentBusy ? t('page.otherResponse') : undefined}
+            text={text}
+            onText={setText}
+            onSend={send}
+            error={ask.isError || reply.isError ? (ask.error ?? reply.error) : null}
+            models={options.data?.models ?? []}
+            model={model}
+            onChooseModel={chooseModel}
+            stoppable={stoppable}
+            stopping={stop.isPending}
+            onStop={(id) => stop.mutate(id)}
+          />
+        </div>
+      </section>
+      {!readUnavailable && onDesk && (
+        <AnswerDetailsDialog
+          question={onDesk}
+          snapshot={knowledge.data?.snapshot}
+          onAsk={send}
+          onOpenKnowledge={onOpenKnowledge}
+          onCompare={() => compare.mutate(onDesk.id)}
+          onVerify={canEdit ? () => verify.mutate(onDesk.id) : undefined}
+          open={deskOpen}
+          onClose={closeDesk}
+        />
+      )}
     </ChoiceDrafts>
   );
 }

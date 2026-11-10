@@ -1,4 +1,5 @@
 import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import i18n from '../../i18n';
 import type { AgentTurn } from '../../lib/agentChat';
@@ -167,7 +168,7 @@ test('recovery remains available when the connection breaks', () => {
   expect(resume).toHaveBeenCalledOnce();
 });
 
-test('completed work keeps all steps inside a closed process disclosure', () => {
+test('completed work opens all its steps in a popup from its own history button', async () => {
   const history = [
     earlier,
     done(2, 'checking_definition'),
@@ -184,11 +185,14 @@ test('completed work keeps all steps inside a closed process disclosure', () => 
     />,
   );
   expect(screen.queryByRole('status')).toBeNull();
-  const disclosure = container.querySelector('details')!;
-  expect(disclosure).not.toHaveAttribute('open');
-  expect(disclosure.querySelector('summary')).toHaveTextContent('확인한 과정');
-  expect(within(disclosure).getAllByRole('listitem', { hidden: true })).toHaveLength(5);
-  expect(disclosure).toHaveTextContent('1.4초');
+  const trigger = screen.getByRole('button', { name: /진행 기록/ });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(container.querySelector('details')).toBeNull();
+  expect(screen.queryByRole('list')).toBeNull();
+  await userEvent.click(trigger);
+  const dialog = screen.getByRole('dialog', { name: '진행 기록' });
+  expect(within(dialog).getAllByRole('listitem')).toHaveLength(5);
+  expect(dialog).toHaveTextContent('1.4초');
 });
 
 test('thinking label follows the selected language and withheld work stays hidden', async () => {

@@ -31,7 +31,7 @@ export default {
     backToProjects: 'Back to all projects: {{name}}',
     brand: 'Knoria projects',
   },
-  account: { label: 'Account: {{name}}', signOut: 'Sign out' },
+  account: { language: 'Language', label: 'Account: {{name}}', signOut: 'Sign out' },
   auth: { failed: 'Sign-in failed: {{message}}', signingIn: 'Signing in', again: 'Sign in again' },
   load: { failed: "Couldn't load this", retry: 'Try again' },
   notFound: {

@@ -2,7 +2,8 @@ import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 import { answerBasis } from '../../lib/answer-basis';
-import { CalculationAvailability, CalculationResult } from './AnswerCard';
+import { CalculationResult } from './AnswerCard';
+import { CalculationAvailability } from './CalculationAvailability';
 import { AnswerNotes } from './AnswerNotes';
 import { AnswerPopulation } from './AnswerPopulation';
 

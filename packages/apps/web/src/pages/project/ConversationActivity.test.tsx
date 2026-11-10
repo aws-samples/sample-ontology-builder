@@ -1,141 +1,102 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
 import { expect, test, vi } from 'vitest';
-import { ConversationActivity, HistoryHost, HistoryRecord } from './ConversationActivity';
+import { HistoryRecord } from './ConversationActivity';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-test('standalone records keep their original inline rendering', () => {
-  const { container } = render(
-    <HistoryRecord kind="selection" id="choice">
-      <p>Saved choice</p>
+test('current work remains inline and has no history button', () => {
+  render(
+    <HistoryRecord kind="process" id="running" active={false}>
+      <p>Current progress</p>
     </HistoryRecord>,
   );
-  expect(screen.getByText('Saved choice')).toBeVisible();
-  expect(container.querySelector('.conversation-activity-entry')).toBeNull();
-});
-
-test('records wait without an inline duplicate while the host mounts', () => {
-  const { container } = render(
-    <HistoryHost.Provider value={null}>
-      <HistoryRecord kind="process" id="run">
-        <p>Finished process</p>
-      </HistoryRecord>
-    </HistoryHost.Provider>,
-  );
-  expect(container).toBeEmptyDOMElement();
-  expect(screen.queryByText('Finished process')).toBeNull();
-});
-
-test.each([null, undefined])('inactive records stay inline with host %s', (host) => {
-  render(
-    <HistoryHost.Provider value={host}>
-      <HistoryRecord kind="process" id="running" active={false}>
-        <p>Current progress</p>
-      </HistoryRecord>
-    </HistoryHost.Provider>,
-  );
   expect(screen.getByText('Current progress')).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
 });
 
-function Conversation({
-  onSubmit,
-  includeSelection = true,
-}: {
-  onSubmit: () => void;
-  includeSelection?: boolean;
-}) {
-  const [host, setHost] = useState<HTMLDivElement | null>(null);
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSubmit();
-      }}
-    >
-      <HistoryHost.Provider value={host}>
-        <div data-testid="original-locations">
-          <HistoryRecord kind="process" id="run-1" label="First process">
-            <details>
-              <summary>Process details</summary>
-              <p>Checked the saved sources</p>
-            </details>
-          </HistoryRecord>
-          {includeSelection && (
-            <HistoryRecord kind="selection" id="choice-1" label="First choice">
-              <p>Submitted purchase scope</p>
-            </HistoryRecord>
-          )}
-          <HistoryRecord kind="selection" id="choice-2">
-            <p>Submitted second scope</p>
-          </HistoryRecord>
-          <HistoryRecord kind="process" id="current" active={false}>
-            <p>Current progress</p>
-          </HistoryRecord>
-        </div>
-        <ConversationActivity onHost={setHost} />
-      </HistoryHost.Provider>
-    </form>
-  );
-}
-
-test('different records share one initially closed history and toggle without submitting', async () => {
+test('each reply opens only its own record without expanding or submitting the conversation', async () => {
   const onSubmit = vi.fn();
   const user = userEvent.setup();
-  const { container } = render(<Conversation onSubmit={onSubmit} />);
-  const history = container.querySelector<HTMLDetailsElement>('.conversation-activity')!;
-  const original = screen.getByTestId('original-locations');
-  expect(history.open).toBe(false);
-  expect(
-    [...history.querySelectorAll('.conversation-activity-entry')].map((record) => [
-      record.getAttribute('data-kind'),
-      record.getAttribute('data-record-id'),
-    ]),
-  ).toEqual([
-    ['process', 'run-1'],
-    ['selection', 'choice-1'],
-    ['selection', 'choice-2'],
-  ]);
-  const process = history.querySelector('[data-record-id="run-1"]')!;
-  expect(process).toHaveAttribute('aria-label', 'First process');
-  expect(process).toHaveAttribute('title', 'First process');
-  expect(within(original).queryByText('Submitted purchase scope')).toBeNull();
-  expect(within(original).getByText('Current progress')).toBeVisible();
-  expect(screen.getByText('Submitted purchase scope')).not.toBeVisible();
+  const { container } = render(
+    <form onSubmit={onSubmit}>
+      <section aria-label="First reply">
+        <p>First answer</p>
+        <HistoryRecord kind="process" id="first" label="First question" detail="44s">
+          <p>Checked the first sources</p>
+        </HistoryRecord>
+      </section>
+      <section aria-label="Second reply">
+        <p>Second answer</p>
+        <HistoryRecord kind="process" id="second" label="Second question" detail="17s">
+          <p>Checked the second sources</p>
+        </HistoryRecord>
+      </section>
+    </form>,
+  );
+  const first = within(screen.getByRole('region', { name: 'First reply' })).getByRole('button');
+  const second = within(screen.getByRole('region', { name: 'Second reply' })).getByRole('button');
+  expect(first).toHaveAttribute('aria-haspopup', 'dialog');
+  expect(first).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByText('Checked the first sources')).toBeNull();
+  expect(container.querySelector('details')).toBeNull();
 
-  await user.click(screen.getByText('activity.title'));
-  expect(history.open).toBe(true);
-  expect(screen.getByText('Submitted purchase scope')).toBeVisible();
-  expect(screen.getByText('Submitted second scope')).toBeVisible();
-  await user.click(screen.getByText('Process details'));
-  expect(screen.getByText('Checked the saved sources')).toBeVisible();
-  await user.click(screen.getByText('activity.title'));
-  expect(history.open).toBe(false);
-  expect(screen.getByText('Submitted purchase scope')).not.toBeVisible();
+  await user.click(first);
+  const dialog = screen.getByRole('dialog', { name: 'progress.history' });
+  expect(dialog.id).toBe(first.getAttribute('aria-controls'));
+  expect(within(dialog).getByText('First question')).toBeVisible();
+  expect(within(dialog).getByText('Checked the first sources')).toBeVisible();
+  expect(within(dialog).queryByText('Checked the second sources')).toBeNull();
+  await user.click(within(dialog).getByRole('button', { name: 'close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  await user.click(second);
+  const next = screen.getByRole('dialog');
+  expect(within(next).getByText('Second question')).toBeVisible();
+  expect(within(next).queryByText('Checked the first sources')).toBeNull();
+  act(() => next.dispatchEvent(new Event('cancel', { cancelable: true })));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(second).toHaveAttribute('aria-expanded', 'false');
   expect(onSubmit).not.toHaveBeenCalled();
 });
 
-test('removing a record removes its portal without disturbing another record', () => {
-  const { container, rerender, unmount } = render(<Conversation onSubmit={vi.fn()} />);
-  const retained = container.querySelector('[data-record-id="choice-2"]');
-  rerender(<Conversation onSubmit={vi.fn()} includeSelection={false} />);
-  expect(screen.queryByText('Submitted purchase scope')).toBeNull();
-  expect(container.querySelector('[data-record-id="choice-2"]')).toBe(retained);
-  expect(container.querySelectorAll('.conversation-activity-entry')).toHaveLength(2);
-  unmount();
-  expect(screen.queryByText('Submitted second scope')).toBeNull();
+test('an accepted choice opens separately and closes when intake must resume', async () => {
+  const user = userEvent.setup();
+  const view = (active: boolean) => (
+    <HistoryRecord kind="selection" id="choice" active={active} label="Purchase choices">
+      <p>Choice details</p>
+    </HistoryRecord>
+  );
+  const { rerender } = render(view(true));
+  await user.click(screen.getByRole('button', { name: 'activity.selection' }));
+  expect(within(screen.getByRole('dialog')).getByText('Choice details')).toBeVisible();
+  rerender(view(false));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByText('Choice details')).toBeVisible();
+  rerender(view(true));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: 'activity.selection' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
 });
 
-test('an empty history still supplies its host for later records', () => {
-  const onHost = vi.fn();
-  const { container, unmount } = render(<ConversationActivity onHost={onHost} />);
-  const host = container.querySelector('.conversation-activity-body');
-  expect(onHost.mock.calls.at(-1)?.[0]).toBe(host);
-  expect(host).toBeEmptyDOMElement();
-  expect(container.querySelector('details')).not.toHaveAttribute('open');
+test('replacing or removing a record cannot leave another question in its open popup', async () => {
+  const user = userEvent.setup();
+  const view = (id: string) => (
+    <HistoryRecord kind="process" id={id}>
+      <p>{id} details</p>
+    </HistoryRecord>
+  );
+  const { rerender, unmount } = render(view('first'));
+  await user.click(screen.getByRole('button'));
+  rerender(view('second'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('first details')).toBeNull();
+  await user.click(screen.getByRole('button'));
+  expect(screen.getByText('second details')).toBeVisible();
   unmount();
-  expect(onHost.mock.calls.at(-1)?.[0]).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
