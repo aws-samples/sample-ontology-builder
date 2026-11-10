@@ -1511,3 +1511,35 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
 - 원본 로컬 파일을 해시와 함께 보존한 뒤 수정했고, 저장된 f34b 응답 재채점은
   57/58에서 58/58이다. 이 수치는 새 배포 평가가 아니다.
 - 범위와 검증은 [Ontop 결과 정렬](ontop-result-ordering.md)에 기록했다.
+
+## 2026-11-11
+
+### 지식 그래프 계층 표현 검토 — 네 후보 모두 이번에는 하지 않음
+조사만 했고 코드는 바꾸지 않았다. 확인한 사실과 결정:
+
+- 지금 발행되는 T-Box: 예시 프로젝트 하나에 10,526 triple, `owl:Class` 50, `rdf:Property` 308,
+  `owl:ObjectProperty` 100, SKOS 개념 172, 지표 147. 계층(`rdfs:subClassOf`, `skos:broader`,
+  `*Match`)은 없다.
+- 후보 1 (문서 개념 ↔ DB 개념, `skos:broadMatch`/`closeMatch`): **하지 않음.** 같은 개념 연결은 이미
+  있다: 결정적 IRI 공유, `kn:maybeSameAs` 후보(`core/documents/rdf.py:90`), 검토된
+  `concept_correspondence`·`entity_identity`(project graph, 후보/확정/구분 판정). `closeMatch`는 이것과
+  같은 기능을 다른 저장소(Ontop의 `ontology.ttl`)에 하나 더 만드는 일이다. 상하 관계의 근거는
+  `ClassProposal.parent`(모델 출력, 검증 없음)뿐이고 승인 때 버려진다(`ConceptAdd`에 부모 필드 없음).
+  측정·승인된 broader 근거가 없고, 그것을 읽는 경로도 없다.
+- 후보 2 (코드 값 계층, `skos:broader`): **하지 않음.** 코드 간 부모/자식은 어디에도 측정·저장되지
+  않는다. `CodeSet`은 키(범위) 아래의 코드 목록이고 QuerySpec에서 `in`/`not in` 필터로만 쓰인다.
+  `ValueLabel.category`는 검증 없는 글자다. 사전의 두 단계 구조는 `link_dictionaries.py:643`에서
+  알아차리지만 기록하지 않는다. 하려면 먼저 사전에서 부모 컬럼을 찾아 검증하는 분석 단계가 필요하다
+  (새 기능: 정의 → 오라클 → mutation). 그 근거가 생기면 다시 본다.
+- 후보 3 (테이블 묶음 → Ontop 상위 클래스): **하지 않음.** 겹침이 없다는 측정 근거는 사람이 확인한
+  `partitioned_families`에만 있다(운영 10개 프로젝트 중 2개, 6개 묶음; 식별 키 겹침 0, 멤버당 30키
+  이상). 그러나 컬럼·mention 속성이 멤버마다 따로라 `subClassOf`만으로는 읽을 컬럼이 없고, 컬럼별
+  `subPropertyOf`, 멤버 간 `identity_scope` 일치, `combined`의 거절(최신 파티션 차이, 조인 차이)
+  이식, `sparql.py`의 클래스→테이블 검사 갱신이 함께 필요하다. 이는 `QuerySpec.combined`가 이미 하는
+  일을 OWL로 다시 만드는 것이고 가드는 더 약하다(같은 기능 두 경로). 확인되지 않은 일반 묶음
+  (게임별 테이블 등)은 설계상 합치면 안 되므로 상위 클래스를 줄 수 없다.
+- 후보 4 (외부 온톨로지 정렬): **하지 않음.** 읽는 소비자가 없고 정확도와 무관하다.
+- 보류(클래스에 업무 규칙 상속): 계획대로 구현하지 않는다.
+
+남은 것: 후보 2의 전제인 "사전 부모 컬럼 측정"은 별도 설계 대상이다. EX 비교 배치는 실행하지
+않았다(구현한 후보가 없음).
