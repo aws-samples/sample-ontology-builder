@@ -14,7 +14,7 @@ from core.query.membership_authoring import annotate
 from core.query.membership_intent import historical, protected, requested_time
 from core.query.path import Path
 from core.query.plan_only import plan_only
-from core.query.spec import Condition, QuerySpec
+from core.query.spec import ColumnRef, Condition, Period, QuerySpec
 
 
 class Model:
@@ -47,6 +47,105 @@ def test_membership_writer_is_opt_in_and_default_request_does_not_gain_key_hints
     assert "membership_key" in json.dumps(opt.calls)
     assert old.calls[0]["inferenceConfig"] == opt.calls[0]["inferenceConfig"]
     assert old.calls[0]["messages"] == opt.calls[0]["messages"]
+
+
+def test_membership_writer_requests_and_retains_the_stated_fact_date_and_current_basis():
+    spec = asked(
+        time_sense="period",
+        period=Period(
+            start=date(2026, 7, 1),
+            end=date(2026, 7, 31),
+            column=ColumnRef(table=F, column="occurred"),
+            quote="2026-07-01 through 2026-07-31",
+        ),
+    )
+    model = Model(spec)
+    written = spec_engine("llm_membership", client=model, model_id="test").author(
+        SpecRequest(
+            "Count distinct facts whose occurred is 2026-07-01 through 2026-07-31 "
+            "by current category membership.",
+            world(),
+            TODAY,
+        )
+    )
+    rules = next(
+        block["text"]
+        for block in model.calls[0]["system"]
+        if block.get("text", "").startswith("MEMBERSHIP CLASSIFICATION")
+    )
+    assert 'time_sense="period"' in rules
+    assert "period.column" in rules and "even when it is the only date column" in rules
+    assert "fact-event period and the membership time basis are independent" in rules
+    assert written.spec == spec
+    assert written.spec.dimensions[0].membership.time_basis == "current"
+    assert len(model.calls) == 1
+
+
+def test_declared_missing_membership_refusal_uses_the_opt_in_rule_and_stops_before_fallback():
+    spec = QuerySpec(answerable=False, unsupported="membership.unsupported")
+    model = Model(spec)
+    result = answer(
+        "등록되지 않은 팀 소속으로 거래 고유 건수를 분류해 줘. 카테고리 소속으로 대신하지 마.",
+        world(),
+        engine=spec_engine("llm_membership", client=model, model_id="test"),
+        client=model,
+        model_id="test",
+        today=TODAY,
+        fresh=lambda *_: pytest.fail("an unavailable membership is not repaired by a refresh"),
+        check=False,
+        run_sql=lambda *_: pytest.fail("a missing relationship cannot execute"),
+        later=[Path("direct", lambda *_: pytest.fail("do not substitute another relationship"))],
+    )
+    blocks = [block.get("text", "") for block in model.calls[0]["system"]]
+    rules = next(block for block in blocks if block.startswith("MEMBERSHIP CLASSIFICATION"))
+    assert "explicitly requests an unregistered or unverified membership" in rules
+    assert "forbids substituting another supplied membership relationship" in rules
+    assert "takes precedence over the general" in rules
+    assert blocks.index(rules) > next(
+        index for index, block in enumerate(blocks) if "is asked back, not refused" in block
+    )
+    assert result.status == "not_answerable"
+    assert result.refusal.code == "membership.unsupported"
+    assert protected(result.spec)
+    assert len(model.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "unknown_word", [False, True], ids=["verified-role-choice", "unknown-word"]
+)
+def test_membership_writer_keeps_clarification_outside_the_explicit_refusal_case(unknown_word):
+    known = world()
+    if unknown_word:
+        question = "주요 거래의 고유 건수를 세어 줘."
+        term, message = "주요", "'주요' 거래의 기준을 알려 주세요."
+    else:
+        # Both relationships exist with the same retained verification; the question
+        # leaves their role open rather than requesting an unavailable relationship.
+        other = known.joins[-1].model_copy(update={"id": "other_bridge_category"})
+        known = known.model_copy(update={"joins": [*known.joins, other]})
+        question = "두 검증된 카테고리 소속 관계 중 어느 것으로 거래를 분류할지 정해 줘."
+        term, message = "카테고리 소속 관계", "두 검증된 소속 관계 중 어느 것을 사용할까요?"
+    spec = QuerySpec.model_validate(
+        {"answerable": False, "clarify": {"kind": "term", "term": term, "question": message}}
+    )
+    model = Model(spec)
+    result = answer(
+        question,
+        known,
+        engine=spec_engine("llm_membership", client=model, model_id="test"),
+        client=model,
+        model_id="test",
+        today=TODAY,
+        check=False,
+        run_sql=lambda *_: pytest.fail("clarification must wait for the user"),
+        later=[Path("direct", lambda *_: pytest.fail("clarification must not fall through"))],
+    )
+    assert result.status == "needs_clarification"
+    assert result.refusal is None
+    assert result.spec.unsupported == ""
+    assert not protected(result.spec)
+    assert result.clarification.term == term
+    assert len(model.calls) == 1
 
 
 def test_writer_schema_is_closed_and_requires_each_membership_policy():

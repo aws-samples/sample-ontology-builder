@@ -22,12 +22,22 @@ RULES = """MEMBERSHIP CLASSIFICATION v1:
 - Always set version=1, null_policy="keep", and the intended time_basis explicitly.
   time_basis="current" means memberships when this query executes, including when
   the fact rows are from an earlier period. Unclassified facts are kept separately.
+- The fact-event period and the membership time basis are independent. For a stated
+  fact-event period, set time_sense="period". When writing period, include any date
+  column named in the question in period.column, even when it is the only date column.
+  An earlier fact period does not change an explicitly requested current membership.
 - A fact can belong to multiple categories. Group counts must not be summed into an
   overall distinct count. SUM, AVG, ratios, additional axes, offset, windows and
   derived measures are not supported by this operation.
 - For an unsupported membership operation, set answerable=false and
   unsupported="membership.unsupported". Do not omit the declaration and substitute
   an ordinary join or a different aggregate.
+- If the question explicitly requests an unregistered or unverified membership
+  relationship and forbids substituting another supplied membership relationship,
+  set answerable=false and unsupported="membership.unsupported", without a term
+  clarification or substitute relationship. This takes precedence over the general
+  unknown-term clarification rule. Keep asking when choosing among existing verified
+  relationships is ambiguous, and for ordinary unknown words outside this refusal case.
 - Event-time or historical membership is not supported. Never substitute current
   membership. If you can express the requested membership, set time_basis="event_time"
   so it is explicitly refused. Otherwise set answerable=false and
