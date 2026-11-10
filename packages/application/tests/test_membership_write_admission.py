@@ -196,9 +196,9 @@ def test_terminal_cancellation_discards_the_whole_result_without_reinterpreting_
     assert world.store.get(original.project_id, original.id).answer.spec is None
 
 
+# Dynamo's conditional write is the independent second fence: the Dynamo worlds only.
+@pytest.mark.parametrize("world", ["inline", "artifact"], indirect=True)
 def test_a_lost_private_marker_cannot_overwrite_a_persisted_membership_item(world):
-    if world.native is None:
-        pytest.skip("Dynamo conditional write is the independent second fence")
     original = seed(world, question())
     stripped = question(membership=False).at_rev(original.rev)
     with pytest.raises(QuestionChanged):
@@ -206,9 +206,9 @@ def test_a_lost_private_marker_cannot_overwrite_a_persisted_membership_item(worl
     assert representations(world.store.get(original.project_id, original.id))
 
 
+# A Dynamo request count: the Dynamo worlds only.
+@pytest.mark.parametrize("world", ["inline", "artifact"], indirect=True)
 def test_ordinary_dynamo_writes_do_not_add_a_read_request(world, monkeypatch):
-    if world.native is None:
-        pytest.skip("Dynamo request count")
     ordinary = question(membership=False)
     monkeypatch.setattr(world.store, "get", lambda *_: pytest.fail("ordinary write read"))
     world.store.put(ordinary)
