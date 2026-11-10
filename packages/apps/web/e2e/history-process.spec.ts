@@ -29,8 +29,9 @@ test('conversation sidebar and unified answer details work on desktop and mobile
       sidebar.locator('.sidebar-history-item').filter({ hasText: '최근 매출 분석' }),
     ).toHaveAttribute('aria-current', 'true');
     await expect(page.locator('.global-header')).toHaveCount(0);
+    // The rail's 288px column holds the aside with a 12px outer margin (border box 276).
     const left = (await sidebar.boundingBox())!;
-    expect(left.width).toBe(288);
+    expect(left.width).toBe(276);
     const historyToggle = sidebar.getByRole('button', { name: '대화 이력', exact: true });
     await historyToggle.click();
     await expect(sidebar.locator('.sidebar-history-list')).toBeHidden();
@@ -45,10 +46,10 @@ test('conversation sidebar and unified answer details work on desktop and mobile
     expect(dateBox.x).toBeGreaterThan(titleBox.x);
     expect(Math.abs(dateBox.y - titleBox.y)).toBeLessThan(8);
     await sidebar.getByRole('button', { name: '사이드바 접기', exact: true }).click();
-    expect((await sidebar.boundingBox())!.width).toBe(72);
-    await expect(sidebar.getByRole('link', { name: '홈', exact: true })).toBeVisible();
+    expect((await sidebar.boundingBox())!.width).toBe(60);
+    await expect(sidebar.getByRole('link', { name: 'Knoria', exact: true })).toBeVisible();
     await sidebar.getByRole('button', { name: '사이드바 펼치기', exact: true }).click();
-    expect((await sidebar.boundingBox())!.width).toBe(288);
+    expect((await sidebar.boundingBox())!.width).toBe(276);
     const middle = (await page.locator('.question-main').boundingBox())!;
     const right = (await page.locator('.knowledge-deck').boundingBox())!;
     expect(left.x + left.width).toBeLessThanOrEqual(middle.x);
