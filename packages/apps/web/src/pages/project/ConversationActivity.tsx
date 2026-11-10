@@ -1,59 +1,70 @@
-import { ChevronDown, History } from 'lucide-react';
-import { createContext, useContext, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { History, MessageSquareReply, SquareArrowOutUpRight } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Dialog } from '../../components/Dialog';
 import './conversation-activity.css';
 
-/** Undefined preserves standalone rendering; null waits for the conversation host. */
-export const HistoryHost = createContext<HTMLElement | null | undefined>(undefined);
-
-export function HistoryRecord({
-  kind,
-  id,
-  label,
-  active = true,
-  children,
-}: {
+type RecordProps = {
   kind: 'process' | 'selection';
   id: string;
   label?: string;
+  detail?: string;
   active?: boolean;
   children: ReactNode;
-}) {
-  const host = useContext(HistoryHost);
-  if (!active || host === undefined) return children;
-  if (host === null) return null;
-  return createPortal(
-    <div
-      className="conversation-activity-entry"
-      data-kind={kind}
-      data-record-id={id}
-      role="group"
-      aria-label={label}
-      title={label}
-    >
-      {children}
-    </div>,
-    host,
-    `${kind}:${id}`,
+  actions?: (close: () => void) => ReactNode;
+};
+
+/** A completed record stays beside its own reply and opens without moving the thread. */
+export function HistoryRecord({ active = true, ...record }: RecordProps) {
+  return active ? (
+    <RecordDialog key={`${record.kind}:${record.id}`} {...record} />
+  ) : (
+    record.children
   );
 }
 
-/** One collapsed history; expanded records keep using the conversation's scroll. */
-export function ConversationActivity({
-  onHost,
-}: {
-  onHost: (host: HTMLDivElement | null) => void;
-}) {
+function RecordDialog({ kind, id, label, detail, children, actions }: Omit<RecordProps, 'active'>) {
   const { t } = useTranslation('project');
+  const dialogId = useId();
+  const [open, setOpen] = useState(false);
+  const title = t(kind === 'process' ? 'progress.history' : 'activity.selection');
   return (
-    <details className="conversation-activity">
-      <summary>
-        <History size={14} aria-hidden="true" />
-        <span>{t('activity.title')}</span>
-        <ChevronDown size={13} className="conversation-activity-chevron" aria-hidden="true" />
-      </summary>
-      <div className="conversation-activity-body" ref={onHost} />
-    </details>
+    <div className="conversation-activity-entry" data-kind={kind} data-record-id={id}>
+      <button
+        type="button"
+        className="conversation-activity-trigger"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={dialogId}
+        onClick={() => setOpen(true)}
+      >
+        {kind === 'process' ? (
+          <History size={14} aria-hidden="true" />
+        ) : (
+          <MessageSquareReply size={14} aria-hidden="true" />
+        )}
+        <span>{title}</span>
+        {detail && <small>{detail}</small>}
+        <SquareArrowOutUpRight size={12} aria-hidden="true" />
+      </button>
+      <Dialog
+        id={dialogId}
+        open={open}
+        title={title}
+        onClose={() => setOpen(false)}
+        className="conversation-activity-dialog"
+      >
+        {(label || detail) && (
+          <div className="conversation-activity-context">
+            {label && <p>{label}</p>}
+            {detail && <small>{detail}</small>}
+          </div>
+        )}
+        <div className="conversation-activity-body">{children}</div>
+        {actions && (
+          <footer className="conversation-activity-actions">{actions(() => setOpen(false))}</footer>
+        )}
+      </Dialog>
+    </div>
   );
 }

@@ -1,15 +1,4 @@
-.dialog.evidence-dialog[open] {
-  display: flex;
-  flex-direction: column;
-  width: min(980px, calc(100vw - 32px));
-  height: min(820px, calc(100dvh - 40px));
-  max-height: none;
-  overflow: hidden;
-}
-.evidence-dialog > .dialog-header {
-  flex: none;
-}
-.evidence-dialog .evidence-body {
+.answer-details-dialog .evidence-body {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -17,10 +6,10 @@
   overflow: hidden;
   padding: 4px 24px 24px;
 }
-.evidence-dialog .evidence-overview {
+.answer-details-dialog .evidence-overview {
   flex: none;
 }
-.evidence-dialog .evidence-question {
+.answer-details-dialog .evidence-question {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -50,7 +39,7 @@
   border: 1px solid var(--line);
   border-radius: 6px;
 }
-.evidence-dialog .evidence-facts {
+.answer-details-dialog .evidence-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 10px;
@@ -58,7 +47,7 @@
   padding: 0;
   border: none;
 }
-.evidence-dialog .evidence-facts > div {
+.answer-details-dialog .evidence-facts > div {
   display: grid;
   gap: 7px;
   padding: 14px;
@@ -66,18 +55,18 @@
   border-radius: 11px;
   background: rgb(var(--teal-rgb) / 4%);
 }
-.evidence-dialog .evidence-facts dt {
+.answer-details-dialog .evidence-facts dt {
   color: var(--muted);
   font-size: 11px;
 }
-.evidence-dialog .evidence-facts dd {
+.answer-details-dialog .evidence-facts dd {
   margin: 0;
   color: var(--ink);
   font-size: 21px;
   font-weight: 570;
   font-variant-numeric: tabular-nums;
 }
-.evidence-dialog .pipeline {
+.answer-details-dialog .pipeline {
   position: relative;
   flex: 1;
   min-height: 0;
@@ -87,7 +76,7 @@
   gap: 10px;
   margin: 0;
 }
-.evidence-dialog .pipeline-step {
+.answer-details-dialog .pipeline-step {
   display: block;
 }
 .process-step {
@@ -155,22 +144,22 @@
 .process-step[open] > .process-step-body {
   animation: process-body-in 180ms ease-out both;
 }
-.evidence-dialog .intent {
+.answer-details-dialog .intent {
   grid-template-columns: minmax(70px, auto) minmax(0, 1fr);
   gap: 12px 16px;
   line-height: 1.75;
   font-size: 12px;
 }
-.evidence-dialog .intent-chip {
+.answer-details-dialog .intent-chip {
   border-color: rgb(var(--teal-rgb) / 18%);
   background: rgb(var(--teal-rgb) / 5%);
   padding: 3px 8px;
 }
-.evidence-dialog .intent dd {
+.answer-details-dialog .intent dd {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.evidence-dialog .pipeline-run {
+.answer-details-dialog .pipeline-run {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -178,12 +167,12 @@
   margin: 0;
   line-height: 1.7;
 }
-.evidence-dialog .pipeline-run strong {
+.answer-details-dialog .pipeline-run strong {
   color: var(--brand);
   font-size: 20px;
   font-weight: 580;
 }
-.evidence-dialog .pipeline-step pre {
+.answer-details-dialog .pipeline-step pre {
   max-height: 300px;
   scrollbar-width: thin;
 }
@@ -194,10 +183,10 @@
   }
 }
 @media (max-width: 640px) {
-  .evidence-dialog .evidence-body {
+  .answer-details-dialog .evidence-body {
     padding: 0 12px 16px;
   }
-  .evidence-dialog .evidence-facts {
+  .answer-details-dialog .evidence-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .process-step > summary {
@@ -207,11 +196,11 @@
   .process-step-body {
     padding: 0 14px 16px;
   }
-  .evidence-dialog .intent {
+  .answer-details-dialog .intent {
     grid-template-columns: 1fr;
     gap: 4px;
   }
-  .evidence-dialog .intent dd {
+  .answer-details-dialog .intent dd {
     margin-bottom: 10px;
   }
 }
@@ -224,29 +213,29 @@
   }
 }
 
-.evidence-dialog .pipeline:focus-visible {
+.answer-details-dialog .pipeline:focus-visible {
   outline: 1px solid var(--brand);
   outline-offset: -2px;
   border-radius: 12px;
 }
 @media (max-width: 640px) {
-  .evidence-dialog .evidence-question {
+  .answer-details-dialog .evidence-question {
     padding: 10px 12px;
     font-size: 13px;
     margin-bottom: 10px;
   }
-  .evidence-dialog .process-context {
+  .answer-details-dialog .process-context {
     margin-bottom: 10px;
   }
-  .evidence-dialog .evidence-facts {
+  .answer-details-dialog .evidence-facts {
     gap: 8px;
     margin-bottom: 16px;
   }
-  .evidence-dialog .evidence-facts > div {
+  .answer-details-dialog .evidence-facts > div {
     gap: 4px;
     padding: 10px 12px;
   }
-  .evidence-dialog .evidence-facts dd {
+  .answer-details-dialog .evidence-facts dd {
     font-size: 19px;
   }
 }

@@ -1,8 +1,9 @@
+import { conversationHistory } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
 for (const first of ['history', 'review'] as const) {
-  test(`core panels arrive together while secondary reads wait, ${first} header read first`, async ({
+  test(`core panels arrive together while secondary reads wait, ${first} control read first`, async ({
     page,
     request,
   }) => {
@@ -60,10 +61,10 @@ for (const first of ['history', 'review'] as const) {
       });
       await page.goto(`/projects/${id}?conversation=c1`);
       const deck = page.locator('.knowledge-deck');
-      const slot = page.locator('.header-slot');
+      const slot = page.locator('.workspace-project-controls');
       await expect(deck).toBeEmpty();
       await expect(page.locator('.glass-workspace')).toHaveAttribute('data-arriving', 'true');
-      await expect(slot).toHaveCSS('visibility', 'hidden');
+      await expect(page.locator('.global-header')).toHaveCount(0);
       // The whole supplementary set is still blocked; core knowledge is enough to enter.
       core.release();
       await expect(page.locator('.glass-workspace')).not.toHaveAttribute('data-arriving', 'true');
@@ -74,32 +75,20 @@ for (const first of ['history', 'review'] as const) {
       const graph = await deck.locator('.graph-glance').elementHandle();
       secondary.release();
       (first === 'history' ? history : review).release();
-      await expect(
-        page.locator(`[data-header-control='${first === 'history' ? 'conversation' : 'review'}']`),
-      ).toHaveAttribute('data-ready');
-      await expect(slot).toHaveCSS('visibility', 'hidden');
+      if (first === 'history') {
+        await expect(page.locator('.sidebar-history-item')).toHaveCount(1);
+      } else {
+        await expect(slot.locator('[data-header-control="review"]')).toHaveAttribute('data-ready');
+      }
       (first === 'history' ? review : history).release();
-      await expect(slot).toHaveCSS('opacity', '1');
-      await expect(slot).toHaveCSS('visibility', 'visible');
-      await expect(page.getByRole('button', { name: '대화 이력', exact: true })).toHaveAttribute(
-        'title',
-        '대화 이력: 처음부터 표시할 대화 제목',
-      );
-      const boxes = await Promise.all(
-        [
-          '.header-slot .conversation-header-actions',
-          '.header-review-button',
-          '.header-project-settings',
-          '.language-menu',
-          '.account-menu',
-        ].map((selector) => page.locator(selector).boundingBox()),
-      );
-      expect(boxes.every((box, index) => index === 0 || box!.x > boxes[index - 1]!.x)).toBe(true);
+      await page.locator('.sidebar-account-trigger:visible').click();
+      await expect(slot.getByRole('button', { name: '지식 검토함', exact: true })).toBeVisible();
+      await expect(
+        page.locator('.sidebar-history-item').filter({ hasText: '처음부터 표시할 대화 제목' }),
+      ).toHaveAttribute('aria-current', 'true');
       expect(await graph!.evaluate((node) => node.isConnected)).toBe(true);
       // The revealed controls remain usable, including the history popover.
-      await page.getByRole('button', { name: '대화 이력', exact: true }).click();
-      await expect(page.getByRole('dialog', { name: '대화 이력' })).toBeVisible();
-      await page.keyboard.press('Escape');
+      await expect(await conversationHistory(page)).toBeVisible();
       const composer = page.getByLabel('질문', { exact: true });
       const draft = '설정을 확인하는 동안 작성 중인 질문';
       await composer.fill(draft);
@@ -109,6 +98,7 @@ for (const first of ['history', 'review'] as const) {
       page.on('request', (request) => {
         if (request.method() === 'PATCH') patches.push(request.url());
       });
+      await page.locator('.sidebar-account-trigger:visible').click();
       await expect(settings).toBeInViewport();
       await settings.click();
       const dialog = page.getByRole('dialog', { name: '프로젝트 설정', exact: true });
@@ -135,33 +125,16 @@ for (const first of ['history', 'review'] as const) {
       expect(patches).toEqual([]);
       for (const width of [390, 320]) {
         await page.setViewportSize({ width, height: 844 });
+        const drawer = await conversationHistory(page);
+        await drawer.locator('.sidebar-account-trigger').click();
         await expect(settings).toBeInViewport();
         await expect(
           page.getByRole('button', { name: '지식 검토함', exact: true }),
         ).toBeInViewport();
-        await expect(page.getByLabel('화면 언어', { exact: true })).toBeInViewport();
-        const controls = [
-          page.locator('.brand'),
-          page.locator('.header-project'),
-          page.getByRole('button', { name: '새 대화', exact: true }),
-          page.getByRole('button', { name: '대화 이력', exact: true }),
-          page.getByRole('button', { name: '지식 검토함', exact: true }),
-          settings,
-          page.locator('.language-menu'),
-          page.locator('.account-menu'),
-        ];
-        const compactBoxes = await Promise.all(controls.map((control) => control.boundingBox()));
-        // At the narrowest supported width, every action still has its own hit area;
-        // merely being in the viewport does not catch overlapping header controls.
-        compactBoxes.forEach((box, index) => {
-          expect(box!.width).toBeGreaterThan(0);
-          expect(box!.x).toBeGreaterThanOrEqual(0);
-          expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-          if (index > 0) {
-            const previous = compactBoxes[index - 1]!;
-            expect(box!.x).toBeGreaterThanOrEqual(previous.x + previous.width - 1);
-          }
-        });
+        await expect(page.getByRole('button', { name: '언어', exact: true })).toBeInViewport();
+        expect(await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
+          true,
+        );
         await settings.click();
         await expect(dialog).toBeInViewport();
         await expect(dialog.getByRole('textbox', { name: /^이름/ })).toBeInViewport();
@@ -169,6 +142,7 @@ for (const first of ['history', 'review'] as const) {
         await dialog.getByRole('button', { name: '취소', exact: true }).click();
         await expect(composer).toHaveValue(draft);
         await expect(page).toHaveURL(url);
+        await drawer.getByRole('button', { name: '닫기', exact: true }).click();
       }
       expect(patches).toEqual([]);
     } finally {
@@ -199,6 +173,7 @@ test('project settings save from the conversation updates its header without los
     await composer.fill(draft);
     const url = page.url();
     const settings = page.getByRole('button', { name: '프로젝트 설정', exact: true });
+    await page.locator('.sidebar-account-trigger:visible').click();
     await settings.click();
     const dialog = page.getByRole('dialog', { name: '프로젝트 설정', exact: true });
     const renamed = 'Renamed from conversation';

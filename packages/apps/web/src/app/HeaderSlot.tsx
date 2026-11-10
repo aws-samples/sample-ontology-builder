@@ -1,10 +1,10 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-/** The top bar's place for a page's own controls; the app shell provides it. */
+/** The shell's place for page controls: top bar or project sidebar. */
 export const HeaderSlotContext = createContext<HTMLElement | null>(null);
 
-/** Renders its children into the top bar, beside the account menu. */
+/** Renders page controls at the shell-provided destination. */
 export function HeaderPortal({
   children,
   name,
@@ -24,3 +24,9 @@ export function HeaderPortal({
       )
     : null;
 }
+
+/** Project navigation carries the shell controls when there is no top bar. */
+export const WorkspaceChromeContext = createContext<{
+  project: ReactNode;
+  controls: ReactNode;
+} | null>(null);

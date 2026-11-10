@@ -21,6 +21,7 @@ export function ProjectSettingsControl({ project }: { project: Project }) {
         onClick={() => setOpen(true)}
       >
         <Settings size={17} aria-hidden="true" />
+        <span className="project-settings-label">{t('settings')}</span>
       </Button>
       {open && (
         <EditProjectDialog project={project} title={t('settings')} onClose={() => setOpen(false)} />

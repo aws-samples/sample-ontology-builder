@@ -1,3 +1,4 @@
+import { conversationHistory } from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { showcase, showcaseQuestions } from './showcase';
 
@@ -94,7 +95,7 @@ async function opened(page: Page, questions: unknown[], config?: Record<string, 
 }
 
 async function openConversation(page: Page) {
-  await page.getByRole('button', { name: /대화 이력/ }).click();
+  await conversationHistory(page);
   await page
     .getByRole('button', { name: new RegExp(showcaseQuestions[0].question) })
     .first()

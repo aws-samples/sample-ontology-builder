@@ -150,42 +150,8 @@
   font-size: var(--text-2xs);
 }
 
-.agent-turn-history summary {
-  display: flex;
-  align-items: center;
-  width: fit-content;
-  gap: 8px;
-  padding: 6px 0;
-  cursor: pointer;
-  list-style: none;
-}
-
-.agent-turn-history summary::-webkit-details-marker {
-  display: none;
-}
-
-.agent-turn-history summary:hover,
-.agent-turn-history[open] summary {
-  color: var(--ink);
-}
-
-.agent-turn-history summary:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 4px;
-  border-radius: var(--radius-xs);
-}
-
-.agent-turn-history summary small {
-  font-size: var(--text-2xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.agent-turn-history[open] .agent-turn-chevron {
-  rotate: 180deg;
-}
-
 .agent-turn-history .progress-step-list {
-  margin-top: 6px;
+  margin: 0;
 }
 
 .agent-update-history {
@@ -297,7 +263,7 @@
   }
 }
 
-/* A portalled record leaves no empty row or nested grid gap in the conversation.
+/* Empty slots collapse, while each reply's history button keeps its own place.
    Content checks include every rendered answer and non-answer notice in .qa. */
 .question-thread[data-compact-history] {
   --thread-gap: 24px;
@@ -318,6 +284,7 @@
       .qa-answer > *,
       .answer-wording-status,
       .agent-turn,
+      .conversation-activity-entry,
       .clarification-group,
       .scope-selection,
       .agent-result-pending-subject,

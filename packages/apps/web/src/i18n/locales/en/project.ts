@@ -450,7 +450,12 @@ export default {
     details: 'Details',
     hideDetails: 'Close',
   },
-  activity: { title: 'Process and choices' },
+  activity: {
+    selection: 'Choice history',
+    evidence: 'Calculation evidence',
+    viewEvidence: 'View calculation evidence',
+    evidenceFor: 'View calculation evidence for {{question}}',
+  },
   progress: {
     finished: '{{count}} finished',
     pendingAfterWork: '{{count}} to choose after processing',
@@ -553,7 +558,18 @@ export default {
     answerAndAsk: 'Answer',
     working: 'Finding the answer',
   },
+  sidebar: {
+    collapse: 'Collapse sidebar',
+    expand: 'Expand sidebar',
+    navigation: 'Project navigation',
+    projects: 'Projects',
+    currentProject: 'Current project',
+    history: 'History',
+    title: 'Conversations',
+    open: 'Open sidebar',
+  },
   conversations: {
+    more: 'More actions for {{title}}',
     active: 'Current',
     history: 'Conversations',
     current: 'Conversations: {{title}}',
@@ -576,6 +592,13 @@ export default {
         'An answer is still being made, so it cannot be deleted yet. Try again once it finishes or is stopped.',
       forbidden: 'Only the person who started the conversation or a project owner can delete it.',
     },
+  },
+  details: {
+    open: 'View details',
+    title: 'Answer details',
+    tabs: { data: 'Data', process: 'How this answer was made', basis: 'Evidence flow' },
+    next: 'Ask next',
+    noProcess: 'A detailed process was not recorded for this answer.',
   },
   desk: {
     question: 'View question',

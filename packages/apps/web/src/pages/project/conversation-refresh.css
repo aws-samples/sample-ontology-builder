@@ -22,3 +22,7 @@
   opacity: 0.6;
   cursor: default;
 }
+
+.question-compose-area > .conversation-refresh {
+  margin-bottom: 10px;
+}

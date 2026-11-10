@@ -309,40 +309,19 @@
   color: var(--muted);
   font-size: 12px;
 }
-.clarification-receipt > summary {
+.clarification-receipt-status {
   display: flex;
   align-items: center;
   gap: 7px;
   width: fit-content;
   min-height: 32px;
-  cursor: pointer;
-  list-style: none;
 }
-.clarification-receipt > summary::-webkit-details-marker {
-  display: none;
-}
-.clarification-receipt > summary:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 3px;
-  border-radius: 4px;
-}
-.clarification-receipt > summary svg:first-child {
+.clarification-receipt-status svg {
   color: var(--brand);
 }
-.clarification-receipt-chevron {
-  transition: transform 140ms ease;
-}
-.clarification-receipt[open] .clarification-receipt-chevron {
-  transform: rotate(180deg);
-}
-.clarification-receipt > p {
+.clarification-receipt > p:not(.clarification-receipt-status) {
   margin: 8px 0 0 21px;
   line-height: 1.6;
-}
-@media (prefers-reduced-motion: reduce) {
-  .clarification-receipt-chevron {
-    transition: none;
-  }
 }
 
 .choice-history-note {

@@ -1,38 +1,48 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Check, History, MessageSquare, Search, SquarePen, Trash2 } from 'lucide-react';
+import {
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type Ref,
+} from 'react';
+import {
+  ArrowLeft,
+  MessageSquare,
+  PanelLeft,
+  PanelLeftClose,
+  Plus,
+  Search,
+  ChevronDown,
+} from 'lucide-react';
+import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
-import { Button } from '../../components/Button';
-import './conversation-history.css';
-import '../../components/popup-scroll.css';
-import { HeaderPortal } from '../../app/HeaderSlot';
+import { WorkspaceChromeContext } from '../../app/HeaderSlot';
 import { locale } from '../../i18n';
 import { sinceWhen } from '../../lib/format';
 import type { Conversation, ConversationDeleted } from '../../lib/questions';
+import { ConversationActions } from './ConversationActions';
 import { DeleteConversationDialog } from './DeleteConversationDialog';
+import './conversation-sidebar.css';
 
-/** When a conversation was last spoken in, in full, in the reader's language. */
-const dayTime = (at: Date) =>
-  new Intl.DateTimeFormat(locale(), {
-    ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(at);
-
-/** How long ago, with the day and time in full beneath the pointer. */
 function LastSpoken({ iso }: { iso: string }) {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return null;
   return (
-    <time dateTime={iso} title={dayTime(at)}>
+    <time
+      dateTime={iso}
+      title={new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(
+        at,
+      )}
+    >
       {sinceWhen(iso, locale())}
     </time>
   );
 }
 
-/** An icon in the header opens the conversation library in a focused dialog. */
+/** Persistent project conversation navigation; narrow screens use the same list in a drawer. */
 export function ConversationMenu({
   projectId,
   ready = true,
@@ -51,14 +61,24 @@ export function ConversationMenu({
   onDeleted: (deleted: ConversationDeleted) => void;
 }) {
   const { t } = useTranslation('project');
+  const chrome = useContext(WorkspaceChromeContext);
+  const [collapsed, setCollapsed] = useState(false);
   const [asked, setAsked] = useState<Conversation | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const dialogId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  const drawer = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
-  const contentId = useId();
-  const title = conversations.find((item) => item.id === current)?.title;
+  useLayoutEffect(() => {
+    if (open) {
+      const current = drawer.current?.querySelector<HTMLButtonElement>('[aria-current="true"]');
+      (current ?? drawer.current?.querySelector<HTMLInputElement>('input'))?.focus();
+      current?.scrollIntoView({ block: 'nearest' });
+    } else if (wasOpen.current) trigger.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
   const words = query.trim().toLocaleLowerCase(locale());
   const shown = conversations.filter((item) =>
     item.title.toLocaleLowerCase(locale()).includes(words),
@@ -75,43 +95,21 @@ export function ConversationMenu({
     close();
     onNew();
   };
-  useLayoutEffect(() => {
-    if (open) {
-      const active = panel.current?.querySelector<HTMLButtonElement>('[aria-current="true"]');
-      (active ?? panel.current?.querySelector<HTMLInputElement>('input'))?.focus();
-      active?.scrollIntoView({ block: 'nearest' });
-    } else if (wasOpen.current) trigger.current?.focus();
-    wasOpen.current = open;
-  }, [open]);
-  useEffect(() => {
-    if (!open) return;
-    const dialog = panel.current?.closest('dialog');
-    const outside = (event: MouseEvent) => {
-      if (!dialog || event.target !== dialog) return;
-      const box = dialog.getBoundingClientRect();
-      if (
-        event.clientX < box.left ||
-        event.clientX > box.right ||
-        event.clientY < box.top ||
-        event.clientY > box.bottom
-      ) {
-        setOpen(false);
-        setQuery('');
-      }
-    };
-    dialog?.addEventListener('click', outside);
-    return () => dialog?.removeEventListener('click', outside);
-  }, [open]);
   const walk = (event: KeyboardEvent<HTMLDivElement>) => {
+    if ((event.target as Element).closest('.sidebar-account, .sidebar-row-actions')) return;
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
+      if (open) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
       return;
     }
     const stops = [
-      ...(panel.current?.querySelectorAll<HTMLElement>('input, [data-history-stop]') ?? []),
-    ];
+      ...event.currentTarget.querySelectorAll<HTMLElement>('input, [data-history-stop]'),
+    ].filter((node) => !node.closest('[hidden]'));
+    if (!stops.length) return;
     const at = stops.indexOf(document.activeElement as HTMLElement);
     const input = event.target instanceof HTMLInputElement;
     const next =
@@ -129,107 +127,158 @@ export function ConversationMenu({
       stops[next]?.focus();
     }
   };
+  const content = (ref?: Ref<HTMLDivElement>, inDrawer = false) => (
+    <div ref={ref} className="conversation-sidebar-content" onKeyDown={walk}>
+      <div className="sidebar-brand-row">
+        <Link className="brand" to="/" aria-label="Knoria" onClick={close}>
+          <img src="/brand-mark.svg" alt="" />
+          <span>Knoria</span>
+        </Link>
+        {!inDrawer && (
+          <button
+            type="button"
+            className="sidebar-collapse"
+            aria-label={t(collapsed ? 'sidebar.expand' : 'sidebar.collapse')}
+            title={t(collapsed ? 'sidebar.expand' : 'sidebar.collapse')}
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            {collapsed ? (
+              <PanelLeft size={18} aria-hidden="true" />
+            ) : (
+              <PanelLeftClose size={18} aria-hidden="true" />
+            )}
+          </button>
+        )}
+      </div>
+      {(!open || inDrawer) && (
+        <nav className="sidebar-project-name" aria-label={t('sidebar.navigation')}>
+          <Link
+            className="sidebar-projects-link"
+            to="/"
+            data-history-stop
+            onClick={close}
+            aria-label={t('sidebar.projects')}
+            title={t('sidebar.projects')}
+          >
+            <ArrowLeft size={15} aria-hidden="true" />
+          </Link>
+          {chrome?.project && <div className="sidebar-current-project">{chrome.project}</div>}
+        </nav>
+      )}
+      <div className="sidebar-conversations">
+        <button
+          type="button"
+          className="sidebar-new-chat"
+          aria-label={t('conversations.new')}
+          title={t('conversations.new')}
+          data-history-stop
+          disabled={!ready}
+          onClick={start}
+        >
+          <Plus size={18} aria-hidden="true" />
+          <span>{t('conversations.new')}</span>
+        </button>
+        <section className="sidebar-history" aria-label={t('conversations.history')}>
+          <div className="sidebar-history-heading">
+            <button
+              type="button"
+              aria-expanded={historyOpen}
+              aria-controls={`${dialogId}-${inDrawer ? 'drawer' : 'rail'}-history`}
+              onClick={() => setHistoryOpen((value) => !value)}
+            >
+              <h2>{t('conversations.history')}</h2>
+              <ChevronDown size={15} aria-hidden="true" />
+            </button>
+          </div>
+          <div
+            className="sidebar-history-content"
+            id={`${dialogId}-${inDrawer ? 'drawer' : 'rail'}-history`}
+            hidden={!historyOpen || (collapsed && !inDrawer)}
+          >
+            <label className="sidebar-history-search">
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                value={query}
+                aria-label={t('conversations.find')}
+                placeholder={t('conversations.find')}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                  if (event.key === 'Enter' && shown[0]) {
+                    event.preventDefault();
+                    choose(shown[0].id);
+                  }
+                }}
+              />
+            </label>
+            <ul
+              className="sidebar-history-list"
+              aria-label={t('conversations.count', { count: conversations.length })}
+            >
+              {shown.map((item) => (
+                <li key={item.id} data-current={item.id === current || undefined}>
+                  <button
+                    type="button"
+                    className="sidebar-history-item"
+                    data-history-stop
+                    aria-current={item.id === current ? 'true' : undefined}
+                    onClick={() => choose(item.id)}
+                    title={item.title}
+                  >
+                    <MessageSquare size={16} aria-hidden="true" />
+                    <span>
+                      <strong>{item.title}</strong>
+                      <LastSpoken iso={item.updated_at} />
+                    </span>
+                  </button>
+                  <ConversationActions title={item.title} onDelete={() => setAsked(item)} />
+                </li>
+              ))}
+            </ul>
+            {!shown.length && (
+              <p className="sidebar-history-empty">
+                {t(conversations.length ? 'conversations.none' : 'conversations.empty')}
+              </p>
+            )}
+          </div>
+        </section>
+      </div>
+      {(!open || inDrawer) && <div className="sidebar-shell-controls">{chrome?.controls}</div>}
+    </div>
+  );
   return (
     <>
-      <HeaderPortal name="conversation" ready={ready}>
-        <div className="conversation-header-actions">
-          <button
-            type="button"
-            className="conversation-header-button"
-            aria-label={t('conversations.new')}
-            title={t('conversations.new')}
-            onClick={start}
-          >
-            <SquarePen size={17} aria-hidden="true" />
-          </button>
-          <button
-            ref={trigger}
-            type="button"
-            className="conversation-header-button"
-            aria-label={t('conversations.history')}
-            title={title ? t('conversations.current', { title }) : t('conversations.history')}
-            aria-haspopup="dialog"
-            aria-expanded={open}
-            aria-controls={open ? contentId : undefined}
-            onClick={() => setOpen(true)}
-          >
-            <History size={17} aria-hidden="true" />
-          </button>
-        </div>
-      </HeaderPortal>
-      <Dialog
-        open={open}
-        id={contentId}
-        title={t('conversations.history')}
-        onClose={close}
-        className="conversation-history-dialog"
+      <button
+        type="button"
+        ref={trigger}
+        className="conversation-menu-toggle"
+        title={t('sidebar.open')}
+        aria-label={t('sidebar.open')}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={dialogId}
+        onClick={() => setOpen(true)}
       >
-        <div ref={panel} className="conversation-history-content" onKeyDown={walk}>
-          <div className="conversation-history-toolbar">
-            <span>{t('conversations.count', { count: conversations.length })}</span>
-            <Button variant="secondary" data-history-stop onClick={start}>
-              <SquarePen size={15} aria-hidden="true" />
-              {t('conversations.new')}
-            </Button>
-          </div>
-          <label className="conversation-history-search">
-            <Search size={16} aria-hidden="true" />
-            <input
-              type="search"
-              value={query}
-              aria-label={t('conversations.find')}
-              placeholder={t('conversations.find')}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-                if (event.key === 'Enter' && shown[0]) choose(shown[0].id);
-              }}
-            />
-          </label>
-          <ul
-            className="conversation-history-list"
-            aria-label={t('conversations.count', { count: conversations.length })}
-          >
-            {shown.map((item) => (
-              <li key={item.id} data-current={item.id === current || undefined}>
-                <button
-                  type="button"
-                  className="conversation-history-item"
-                  data-history-stop
-                  aria-current={item.id === current ? 'true' : undefined}
-                  onClick={() => choose(item.id)}
-                  title={item.title}
-                >
-                  <MessageSquare size={17} aria-hidden="true" />
-                  <span className="conversation-history-copy">
-                    <strong>{item.title}</strong>
-                    <LastSpoken iso={item.updated_at} />
-                  </span>
-                  {item.id === current && (
-                    <span className="conversation-history-current">
-                      <Check size={12} aria-hidden="true" />
-                      {t('conversations.active')}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="conversation-history-delete"
-                  aria-label={t('conversations.delete', { title: item.title })}
-                  title={t('conversations.delete', { title: item.title })}
-                  onClick={() => setAsked(item)}
-                >
-                  <Trash2 size={15} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-          {!shown.length && (
-            <p className="conversation-history-empty">
-              {t(conversations.length ? 'conversations.none' : 'conversations.empty')}
-            </p>
-          )}
-        </div>
+        <PanelLeft size={18} aria-hidden="true" />
+      </button>
+      <aside
+        className="conversation-sidebar"
+        data-collapsed={collapsed || undefined}
+        aria-label={t('sidebar.title')}
+        aria-busy={!ready || undefined}
+      >
+        {content()}
+      </aside>
+      <Dialog
+        id={dialogId}
+        open={open}
+        title={t('sidebar.title')}
+        onClose={close}
+        className="conversation-sidebar-dialog"
+      >
+        {content(drawer, true)}
       </Dialog>
       <DeleteConversationDialog
         projectId={projectId}
