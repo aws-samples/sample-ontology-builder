@@ -854,9 +854,13 @@ def membership_contract(value: Any) -> dict[str, Any]:
         "unsupported",
     }:
         raise ValueError("membership_contract requires current, history or unsupported")
+    versioned = "version" in value
+    if versioned and (not isinstance(value["version"], int) or value["version"] != 2):
+        raise ValueError("membership_contract supports the unversioned v1 or explicit version 2")
+    version_keys = {"version"} if versioned else set()
     kind = value["kind"]
     if kind == "current":
-        if set(value) != {"kind", "spec"} or not isinstance(value["spec"], dict):
+        if set(value) != {"kind", "spec"} | version_keys or not isinstance(value["spec"], dict):
             raise ValueError("current membership_contract requires an exact spec")
         dimensions = value["spec"].get("dimensions")
         if (
@@ -868,7 +872,29 @@ def membership_contract(value: Any) -> dict[str, Any]:
             or dimensions[0]["membership"].get("time_basis") != "current"
         ):
             raise ValueError("current membership_contract requires one explicit membership")
-        from core.query.spec import QuerySpec
+        from core.query.spec import ColumnRef, QuerySpec
+
+        if versioned and (period := value["spec"].get("period")) is not None:
+            # v1 keeps its historical defaults and exact-spec grading. A v2 gold
+            # must state its time meaning and date reference before defaults fill
+            # them; this does not relax the model answer's comparison.
+            if value["spec"].get("time_sense") not in ("period", "day_state", "to_date"):
+                raise ValueError(
+                    "membership_contract v2 period requires explicit time_sense: "
+                    "period, day_state or to_date"
+                )
+            if not isinstance(period, dict) or period.get("column") is None:
+                raise ValueError("membership_contract v2 period requires an explicit column")
+            try:
+                column = ColumnRef.model_validate(period["column"])
+            except ValueError as error:
+                raise ValueError(
+                    "membership_contract v2 period requires a valid explicit column reference"
+                ) from error
+            if not column.table.strip() or not column.column.strip():
+                raise ValueError(
+                    "membership_contract v2 period requires a nonempty table and column"
+                )
 
         # Validate before building requests or spending a call, while retaining the raw
         # contract for the base reader (which may not support this field).
@@ -886,7 +912,7 @@ def membership_contract(value: Any) -> dict[str, Any]:
             }
         )
         if (
-            set(value) != {"kind", "codes"}
+            set(value) != {"kind", "codes"} | version_keys
             or not isinstance(codes, list)
             or not codes
             or any(not isinstance(code, str) or code not in allowed for code in codes)
@@ -2020,10 +2046,16 @@ def main() -> int:
     parser.add_argument("--runs", type=int, default=3, help="times each case is asked, a side")
     parser.add_argument("--paths", default="", help="comma-separated paths, run changed or not")
     parser.add_argument(
+        "--base-intent-engine",
+        choices=INTENT_ENGINES,
+        default="llm",
+        help="base intent writer; set with the candidate writer to compare two revisions of it",
+    )
+    parser.add_argument(
         "--candidate-intent-engine",
         choices=INTENT_ENGINES,
         default="llm",
-        help="candidate intent writer only; the base stays llm and other paths are unchanged",
+        help="candidate intent writer; other paths are unchanged (base defaults to llm)",
     )
     parser.add_argument("--model", default=os.environ.get("KNORIA_LLM_MODEL_ID", MODEL))
     parser.add_argument("--share", type=float, default=SHARE, help="a rise's limit, of the runs")
@@ -2068,11 +2100,12 @@ def main() -> int:
         "--detect-only", action="store_true", help="say which paths' requests changed, no model"
     )
     args = parser.parse_args()
-    if args.candidate_intent_engine != "llm":
-        if args.reports:
-            parser.error("--candidate-intent-engine cannot be used with --reports")
-        if args.paths and "intent" not in args.paths.split(","):
-            parser.error("--candidate-intent-engine requires the intent path")
+    for side in ("base", "candidate"):
+        if getattr(args, f"{side}_intent_engine") != "llm":
+            if args.reports:
+                parser.error(f"--{side}-intent-engine cannot be used with --reports")
+            if args.paths and "intent" not in args.paths.split(","):
+                parser.error(f"--{side}-intent-engine requires the intent path")
     if not 0 < args.base_budget_share < 1:
         parser.error("--base-budget-share must be between 0 and 1")
     args.limit, args.max_calls = budget(args.wide, args.limit, args.max_calls, bool(args.cases))
@@ -2105,7 +2138,11 @@ def main() -> int:
         bad, reasons = verdict(measured, args.share)
         print(f"verdict: {'WORSE' if bad else 'OK'}" + (f" ({'; '.join(reasons)})" if bad else ""))
         return 1 if bad else 0
-    if args.detect_only and not args.snapshot and args.candidate_intent_engine == "llm":
+    print(
+        f"intent engines: base={args.base_intent_engine}, candidate={args.candidate_intent_engine}"
+    )
+    ordinary_writers = args.base_intent_engine == args.candidate_intent_engine == "llm"
+    if args.detect_only and not args.snapshot and ordinary_writers:
         base = git("merge-base", args.base, "HEAD")
         detected = detect(base)
         print(f"requests changed: {', '.join(detected) or 'none'} (measured paths only)")
@@ -2145,14 +2182,11 @@ def main() -> int:
         "inputs": {
             "snapshot": common[common.index("--snapshot") + 1],
             "cases": args.cases or str(FIXTURE_CASES),
+            "base_intent_engine": args.base_intent_engine,
+            "candidate_intent_engine": args.candidate_intent_engine,
             **({"reviews": args.reviews} if args.reviews else {}),
             "linked": args.linked,
             **({"source_context": args.source_context} if args.source_context else {}),
-            **(
-                {"candidate_intent_engine": args.candidate_intent_engine}
-                if args.candidate_intent_engine != "llm"
-                else {}
-            ),
         },
         "compared": list(PATHS),
         "unmeasured_changes": {"agent_chat": agent_source_changes(base)},
@@ -2162,27 +2196,27 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="prompt-ab-") as temp:
         folder = Path(temp)
         sides = [
-            Side("base", core_of(base, folder / "base")),
+            Side("base", core_of(base, folder / "base"), args.base_intent_engine),
             Side("candidate", ROOT / "packages", args.candidate_intent_engine),
         ]
         built = run_sides(sides, "requests", [*common, "--paths", ",".join(PATHS)], folder)
         changed = changed_paths(built["base"]["requests"], built["candidate"]["requests"])
         # What the commit hook compares: the requests on the fixture, whatever was asked.
-        if args.candidate_intent_engine == "llm":
+        if ordinary_writers:
             report["digests"] = (
                 fixture_digests(sides[1:], folder)["candidate"]
                 if args.snapshot
                 else digests(built["candidate"]["requests"])
             )
         else:
-            # An opt-in writer run must not attest the ordinary writer's commit gate.
+            # Either opt-in side makes this a writer comparison, not an attestation
+            # of the ordinary writer's commit gate.
             report["digests"] = {}
+            report["base_writer_digests"] = digests(built["base"]["requests"])
             report["candidate_writer_digests"] = digests(built["candidate"]["requests"])
         chosen = [p for p in args.paths.split(",") if p] or changed
         if args.detect_only:
             print(f"requests changed: {', '.join(changed) or 'none'} (measured paths only)")
-            if args.candidate_intent_engine != "llm":
-                print(f"candidate intent engine: {args.candidate_intent_engine}; base: llm")
             return 0
         report |= {
             "changed": changed,

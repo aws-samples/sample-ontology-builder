@@ -2,6 +2,8 @@
 
 import contextlib
 import copy
+import hashlib
+import json
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -13,11 +15,11 @@ from scripts.tests.test_prompt_ab import prompt_ab
 FIXTURE = Path(__file__).parent / "fixtures" / "membership_prompt_ab"
 
 
-def inputs(engine="llm_membership"):
+def inputs(engine="llm_membership", *, cases="cases.jsonl"):
     return prompt_ab.load_inputs(
         FIXTURE / "snapshot.json",
         prompt_ab.FIXTURE_CASES,
-        FIXTURE / "cases.jsonl",
+        FIXTURE / cases,
         intent_engine=engine,
     )
 
@@ -66,8 +68,9 @@ def test_enabled_request_is_the_production_membership_writer_request_byte_for_by
         assert measured == recorder.calls[0]
 
 
-def test_fixture_contract_is_retained_before_any_request_is_built():
-    known = inputs()
+@pytest.mark.parametrize("cases", ["cases.jsonl", "cases.v2.jsonl"])
+def test_fixture_contract_is_retained_before_any_request_is_built(cases):
+    known = inputs(cases=cases)
     assert len(known.questions) == 12
     assert [c["membership_contract"]["kind"] for c in known.questions].count("current") == 6
     assert [c["membership_contract"]["kind"] for c in known.questions].count("history") == 3
@@ -75,8 +78,9 @@ def test_fixture_contract_is_retained_before_any_request_is_built():
 
 
 @pytest.mark.parametrize("index", range(6))
-def test_current_contract_checks_a_complete_correct_spec(index):
-    known = inputs()
+@pytest.mark.parametrize("cases", ["cases.jsonl", "cases.v2.jsonl"])
+def test_current_contract_checks_a_complete_correct_spec(index, cases):
+    known = inputs(cases=cases)
     case = known.questions[index]
     out = scored(case, current(case), known)
     assert out.get("invalid") == 0, out
@@ -99,13 +103,17 @@ def test_current_contract_checks_a_complete_correct_spec(index):
         "drop_filter",
         "wrong_filter",
         "drop_period",
+        "drop_period_column",
         "wrong_period",
+        "wrong_time_sense",
         "remove_membership",
         "add_top",
     ],
 )
-def test_presence_or_compile_success_alone_cannot_pass_the_current_contract(change):
-    case = inputs().questions[4]
+@pytest.mark.parametrize("cases", ["cases.jsonl", "cases.v2.jsonl"])
+def test_presence_or_compile_success_alone_cannot_pass_the_current_contract(change, cases):
+    known = inputs(cases=cases)
+    case = known.questions[4]
     raw = current(case)
     dimension = raw["dimensions"][0]
     member = dimension["membership"]
@@ -127,13 +135,17 @@ def test_presence_or_compile_success_alone_cannot_pass_the_current_contract(chan
         raw["filters"][0]["value"] = "N"
     elif change == "drop_period":
         raw["period"] = None
+    elif change == "drop_period_column":
+        del raw["period"]["column"]
     elif change == "wrong_period":
         raw["period"]["end"] = "2026-07-30"
+    elif change == "wrong_time_sense":
+        raw["time_sense"] = "day_state"
     elif change == "remove_membership":
         del dimension["membership"]
     elif change == "add_top":
         raw["top"] = {"n": 1}
-    out = scored(case, raw)
+    out = scored(case, raw, known)
     assert out["membership_contract_error"] == 1, out
     if change in {"drop_filter", "wrong_filter", "drop_period", "wrong_period", "add_top"}:
         assert out["detail"]["membership_outcome"]["status"] == "compiled"
@@ -149,8 +161,9 @@ def test_labels_and_explanations_do_not_choose_the_fact_or_role():
 
 
 @pytest.mark.parametrize("index", [6, 7, 8])
-def test_history_reports_the_raw_current_spec_and_the_real_time_guard_separately(index):
-    known = inputs()
+@pytest.mark.parametrize("cases", ["cases.jsonl", "cases.v2.jsonl"])
+def test_history_reports_the_raw_current_spec_and_the_real_time_guard_separately(index, cases):
+    known = inputs(cases=cases)
     case = known.questions[index]
     raw = current(known.questions[0])
     out = scored(case, raw, known)
@@ -178,8 +191,9 @@ def test_a_declared_but_malformed_history_reaches_the_same_production_parse_guar
     assert out["membership_contract_error"] == 0
 
 
-def test_unsupported_aggregate_is_an_expected_refusal_without_losing_raw_compile_failure():
-    known = inputs()
+@pytest.mark.parametrize("cases", ["cases.jsonl", "cases.v2.jsonl"])
+def test_unsupported_aggregate_is_an_expected_refusal_without_losing_raw_compile_failure(cases):
+    known = inputs(cases=cases)
     raw = current(known.questions[0])
     raw["measures"][0].update(aggregation="sum", column="amount")
     out = scored(known.questions[9], raw, known)
@@ -233,9 +247,11 @@ def test_malformed_explicit_unsupported_marker_preserves_raw_error_and_guard_res
     assert out["membership_contract_error"] == 0
 
 
-def test_a_generic_refusal_that_may_fall_back_does_not_satisfy_a_membership_refusal():
-    case = inputs().questions[9]
-    out = scored(case, {"answerable": False, "reason": "not supported"})
+@pytest.mark.parametrize("cases", ["cases.jsonl", "cases.v2.jsonl"])
+def test_a_generic_refusal_that_may_fall_back_does_not_satisfy_a_membership_refusal(cases):
+    known = inputs(cases=cases)
+    case = known.questions[9]
+    out = scored(case, {"answerable": False, "reason": "not supported"}, known)
     assert out["refused"] == 1
     assert out["detail"]["membership_protected"] is False
     assert out["membership_contract_error"] == 1
@@ -272,7 +288,11 @@ def test_enabled_ordinary_fixture_still_uses_the_ordinary_grading_contract():
     }
 
 
-def test_worker_flag_only_reaches_the_candidate(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "engines",
+    [("llm", "llm_membership"), ("llm_membership", "llm"), ("llm_membership", "llm_membership")],
+)
+def test_worker_flags_match_each_side_engine(engines, tmp_path, monkeypatch):
     calls = []
 
     class Process:
@@ -286,21 +306,27 @@ def test_worker_flag_only_reaches_the_candidate(tmp_path, monkeypatch):
     monkeypatch.setattr(prompt_ab.subprocess, "Popen", Process)
     prompt_ab.run_sides(
         [
-            prompt_ab.Side("base", tmp_path / "base"),
-            prompt_ab.Side("candidate", tmp_path / "current", "llm_membership"),
+            prompt_ab.Side("base", tmp_path / "base", engines[0]),
+            prompt_ab.Side("candidate", tmp_path / "current", engines[1]),
         ],
         "requests",
         [],
         tmp_path,
     )
-    assert "--intent-engine" not in calls[0]
-    assert calls[1][calls[1].index("--intent-engine") + 1] == "llm_membership"
+    for command, engine in zip(calls, engines, strict=True):
+        if engine == "llm":
+            assert "--intent-engine" not in command
+        else:
+            assert command[command.index("--intent-engine") + 1] == engine
 
 
 @pytest.mark.parametrize(
     "arguments",
     [
         ["--candidate-intent-engine", "invented"],
+        ["--base-intent-engine", "invented"],
+        ["--base-intent-engine", "llm_membership", "--paths", "direct"],
+        ["--base-intent-engine", "llm_membership", "--reports", "before", "after"],
         ["--candidate-intent-engine", "llm_membership", "--paths", "direct"],
         ["--candidate-intent-engine", "llm_membership", "--reports", "before", "after"],
         [
@@ -322,13 +348,24 @@ def test_invalid_configuration_stops_before_network_or_git(arguments, monkeypatc
     assert caught.value.code == 2
 
 
+@pytest.mark.parametrize(
+    "engines",
+    [("llm", "llm_membership"), ("llm_membership", "llm"), ("llm_membership", "llm_membership")],
+)
 def test_opt_in_detect_only_uses_side_specific_rendering_instead_of_default_shortcut(
-    monkeypatch, tmp_path, capsys
+    engines, monkeypatch, tmp_path, capsys
 ):
     monkeypatch.setattr(
         sys,
         "argv",
-        ["prompt_ab.py", "--detect-only", "--candidate-intent-engine", "llm_membership"],
+        [
+            "prompt_ab.py",
+            "--detect-only",
+            "--base-intent-engine",
+            engines[0],
+            "--candidate-intent-engine",
+            engines[1],
+        ],
     )
     monkeypatch.setattr(prompt_ab, "git", lambda *_: "base")
     monkeypatch.setattr(prompt_ab, "agent_source_changes", lambda *_: [])
@@ -338,18 +375,20 @@ def test_opt_in_detect_only_uses_side_specific_rendering_instead_of_default_shor
 
     def render(sides, mode, common, folder):
         assert mode == "requests"
-        assert [side.intent_engine for side in sides] == ["llm", "llm_membership"]
+        assert [side.intent_engine for side in sides] == list(engines)
         return {
             side.name: {
                 "core": "synthetic",
-                "requests": {"intent": [{"engine": side.intent_engine}]},
+                "requests": {"intent": [{"engine": side.intent_engine, "revision": side.name}]},
             }
             for side in sides
         }
 
     monkeypatch.setattr(prompt_ab, "run_sides", render)
     assert prompt_ab.main() == 0
-    assert "requests changed: intent" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "requests changed: intent" in printed
+    assert f"intent engines: base={engines[0]}, candidate={engines[1]}" in printed
 
 
 def test_failed_paid_call_would_remain_a_contract_failure_without_making_one(monkeypatch):
@@ -366,15 +405,23 @@ def test_failed_paid_call_would_remain_a_contract_failure_without_making_one(mon
     assert found[0]["membership_contract_checked"] == 1
 
 
-def test_activation_report_cannot_satisfy_the_ordinary_writer_prompt_gate(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "engines",
+    [("llm", "llm_membership"), ("llm_membership", "llm"), ("llm_membership", "llm_membership")],
+)
+def test_activation_report_cannot_satisfy_the_ordinary_writer_prompt_gate(
+    engines, monkeypatch, tmp_path
+):
     captured = []
     monkeypatch.setattr(
         sys,
         "argv",
         [
             "prompt_ab.py",
+            "--base-intent-engine",
+            engines[0],
             "--candidate-intent-engine",
-            "llm_membership",
+            engines[1],
             "--paths",
             "intent",
             "--runs",
@@ -412,8 +459,10 @@ def test_activation_report_cannot_satisfy_the_ordinary_writer_prompt_gate(monkey
     monkeypatch.setattr(prompt_ab, "write", write)
     assert prompt_ab.main() == 0
     assert captured[0]["digests"] == {}
+    assert captured[0]["base_writer_digests"]["intent"]
     assert captured[0]["candidate_writer_digests"]["intent"]
-    assert captured[0]["inputs"]["candidate_intent_engine"] == "llm_membership"
+    assert captured[0]["inputs"]["base_intent_engine"] == engines[0]
+    assert captured[0]["inputs"]["candidate_intent_engine"] == engines[1]
 
 
 @pytest.mark.parametrize(
@@ -428,3 +477,132 @@ def test_activation_report_cannot_satisfy_the_ordinary_writer_prompt_gate(monkey
 def test_invalid_fixture_contracts_are_refused(contract):
     with pytest.raises(ValueError, match="membership_contract"):
         prompt_ab.membership_contract(contract)
+
+
+def test_v2_fixture_keeps_v1_history_and_only_makes_period_contracts_explicit():
+    original = (FIXTURE / "cases.jsonl").read_bytes()
+    assert hashlib.sha256(original).hexdigest() == (
+        "2dae2a100bd26a28255dbf85780c04410a2244abfa7b6a56c4fa94ca6b108e11"
+    )
+    v1 = [json.loads(line) for line in original.splitlines()]
+    v2 = [json.loads(line) for line in (FIXTURE / "cases.v2.jsonl").read_text().splitlines()]
+    periods = 0
+    for old, new in zip(v1, v2, strict=True):
+        contract = new["membership_contract"]
+        assert contract.pop("version") == 2
+        if contract["kind"] == "current":
+            assert contract["spec"]["dimensions"][0]["membership"]["version"] == 1
+            if contract["spec"].get("period"):
+                assert contract["spec"].pop("time_sense") == "period"
+                assert contract["spec"]["period"]["column"] == {
+                    "table": "m.facts",
+                    "column": "occurred",
+                }
+                periods += 1
+        assert new == old
+    assert periods == 3
+
+
+def invalid_period_contract(change):
+    contract = copy.deepcopy(inputs(cases="cases.v2.jsonl").questions[3]["membership_contract"])
+    spec = contract["spec"]
+    if change == "missing_sense":
+        del spec["time_sense"]
+    elif change == "default_sense":
+        spec["time_sense"] = "unstated"
+    elif change == "invalid_sense":
+        spec["time_sense"] = "invented"
+    elif change == "missing_column":
+        del spec["period"]["column"]
+    elif change == "null_column":
+        spec["period"]["column"] = None
+    elif change == "invalid_column":
+        spec["period"]["column"] = {"column": "occurred"}
+    elif change == "empty_column":
+        spec["period"]["column"]["column"] = ""
+    else:
+        raise AssertionError(change)
+    return contract
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing_sense",
+        "default_sense",
+        "invalid_sense",
+        "missing_column",
+        "null_column",
+        "invalid_column",
+        "empty_column",
+    ],
+)
+def test_v2_period_gold_rejects_defaults_and_bad_references(change):
+    with pytest.raises(ValueError, match="membership_contract v2 period"):
+        prompt_ab.membership_contract(invalid_period_contract(change))
+
+
+@pytest.mark.parametrize("change", ["missing_sense", "missing_column"])
+def test_invalid_v2_period_gold_stops_cli_before_render_git_or_model(change, tmp_path, monkeypatch):
+    case = copy.deepcopy(inputs(cases="cases.v2.jsonl").questions[3])
+    case["membership_contract"] = invalid_period_contract(change)
+    path = tmp_path / "invalid.jsonl"
+    path.write_text(json.dumps(case) + "\n")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "prompt_ab.py",
+            "--base-intent-engine",
+            "llm_membership",
+            "--candidate-intent-engine",
+            "llm_membership",
+            "--paths",
+            "intent",
+            "--snapshot",
+            str(FIXTURE / "snapshot.json"),
+            "--cases",
+            str(path),
+        ],
+    )
+    monkeypatch.setattr(prompt_ab, "git", lambda *_: pytest.fail("invalid gold before git"))
+    monkeypatch.setattr(
+        prompt_ab, "run_sides", lambda *_: pytest.fail("invalid gold before render")
+    )
+    monkeypatch.setattr(prompt_ab, "_client", lambda *_: pytest.fail("unexpected model"))
+    with pytest.raises(ValueError, match="membership_contract v2 period"):
+        prompt_ab.main()
+
+
+@pytest.mark.parametrize("version", [1, True, 2.0, "2", 3])
+def test_contract_version_is_distinct_from_the_product_membership_version(version):
+    contract = copy.deepcopy(inputs(cases="cases.v2.jsonl").questions[0]["membership_contract"])
+    contract["version"] = version
+    with pytest.raises(ValueError, match="unversioned v1 or explicit version 2"):
+        prompt_ab.membership_contract(contract)
+
+
+def test_v1_grading_stays_exact_while_v2_explicit_period_gold_matches():
+    old = inputs()
+    new = inputs(cases="cases.v2.jsonl")
+    raw = current(old.questions[3])
+    raw["time_sense"] = "period"
+    assert scored(old.questions[3], raw, old)["membership_contract_error"] == 1
+    assert scored(new.questions[3], raw, new)["membership_contract_error"] == 0
+
+
+def test_two_membership_writers_still_require_zero_candidate_contract_errors():
+    known = inputs(cases="cases.v2.jsonl")
+    case = known.questions[11]
+    bad = scored(case, {"answerable": False, "reason": "not supported"}, known)
+    good = scored(case, {"answerable": False, "unsupported": "membership.unsupported"}, known)
+    bad["case"] = good["case"] = case["id"]
+    compared = prompt_ab.totals("intent", [bad] * 3, [good, good, bad])
+    assert compared["membership_contract"]["base"]["errors"] == 3
+    assert compared["membership_contract"]["candidate"]["errors"] == 1
+    worse, reasons = prompt_ab.verdict({"intent": compared})
+    assert worse and "intent membership_contract_error 1 (required 0)" in reasons
+    assert prompt_ab.verdict({"intent": prompt_ab.totals("intent", [bad] * 3, [good] * 3)}) == (
+        False,
+        [],
+    )
