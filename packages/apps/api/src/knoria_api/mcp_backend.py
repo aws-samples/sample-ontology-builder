@@ -65,7 +65,11 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
     app.state.agent_turns_reader = DynamoTurnReader(settings.table_name)
     app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)
     app.state.questions = deadlines.Overdue(
-        DynamoQuestionRepository(settings.table_name, app.state.artifacts),
+        DynamoQuestionRepository(
+            settings.table_name,
+            app.state.artifacts,
+            membership_writes=settings.membership_writes,
+        ),
         deadlines.question,
         keep=True,
     )
@@ -100,6 +104,7 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
         sources=InMemorySourceRepository(),
         model_id=settings.llm_model_id,
         models=settings.model_choices,
+        membership_writes=settings.membership_writes,
         query_factory=unavailable,
         model_client=unavailable,
     )

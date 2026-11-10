@@ -178,6 +178,7 @@ class QuestionRunner(TermLearning, NewestData):
     review: bool = True
     # Who writes the QuerySpec (core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
+    membership_writes: bool = False
     # Whether a question asking independent computations is answered as its parts
     # (Settings.split_questions); off: it is not answered, its parts named.
     split_questions: bool = False
@@ -1061,6 +1062,20 @@ class QuestionRunner(TermLearning, NewestData):
 
     def measure(self, project_id: str, user: str, request: MeasureInput) -> Check:
         """A steward's measurement over the knowledge its person sees."""
+        from application.questions.membership_writes import admit_spec
+
+        # This tool hides Membership in its schema and its Check has no membership
+        # basis notes/Read. v1 admission stays closed even when the question writer is on.
+        admit_spec(
+            QuerySpec(
+                answerable=True,
+                measures=request.measures,
+                dimensions=request.dimensions,
+                filters=request.filters,
+                period=request.period,
+            ),
+            enabled=False,
+        )
         snapshot = self.snapshot(project_id, user)
         scope = self.scopes(project_id, user)
         return measure(snapshot, request, self.sql_runner(project_id, snapshot, scope))
@@ -1097,8 +1112,20 @@ class QuestionRunner(TermLearning, NewestData):
         billed = billed if billed is not None else Billed()
         stopped = stop.requested if stop is not None else None
         fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
+        from application.questions.membership_writes import (
+            MembershipWritesDisabled,
+            admit_spec,
+        )
+        from application.questions.membership_writes import (
+            writer as membership_writer,
+        )
         from core.query.membership_intent import protected as membership_present
         from core.query.plan_only import selected_join_paths
+
+        if isinstance(engine, ReplayEngine):
+            admit_spec(engine.spec, enabled=self.membership_writes)
+        elif engine is None and self.spec_engine == "llm_membership" and not self.membership_writes:
+            raise MembershipWritesDisabled
 
         # Only the server's selected_spec path opts in, after validating the saved
         # choice and relationship signature. Other replays keep their usual path.
@@ -1147,8 +1174,11 @@ class QuestionRunner(TermLearning, NewestData):
                     over,
                     client=client,
                     model_id=self.model_id,
-                    engine=engine
-                    or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
+                    engine=membership_writer(
+                        engine
+                        or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
+                        enabled=self.membership_writes,
+                    ),
                     run_sql=self.sql_runner(project_id, snapshot, scope, billed, stop),
                     today=today or datetime.now(LOCAL_ZONE).date(),
                     history=history,

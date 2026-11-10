@@ -289,7 +289,7 @@ def test_running_preview_uses_the_same_membership_scope_check_as_a_final_answer(
     from application.questions.calculation_preview import publish
     from packages.application.tests.test_calculation_preview import world
 
-    questions, question = world()
+    questions, question = world(membership_writes=True)
     answer = membership_question().answer
     assert publish(questions, question, answer, kept_to(*TABLES))
     original = questions.get(question.project_id, question.id)

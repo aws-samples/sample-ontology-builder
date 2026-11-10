@@ -378,6 +378,9 @@ class Question(BaseModel):
     # write may take. Kept by model_copy; a put that succeeds sets it on the question it
     # wrote, so its writer's next write names it.
     _rev: int = PrivateAttr(default=0)
+    # A repository read observed a membership representation in this record.
+    # Retained by copies so removing it still invokes the disabled-write guard.
+    _membership_stored: bool = PrivateAttr(default=False)
     # Only the first intake write: it must still own its user's slot in that same
     # write. Not stored or served; a delayed intake cannot revive an evicted slot.
     _admitted: bool = PrivateAttr(default=False)
@@ -430,10 +433,11 @@ class ConversationRepository(Protocol):
 
 
 class InMemoryQuestionRepository:
-    def __init__(self) -> None:
+    def __init__(self, *, membership_writes: bool = False) -> None:
         from application.questions.admission import InMemoryBookStore, QuestionAdmission
 
         self._questions: dict[tuple[str, str], Question] = {}
+        self._membership_writes = membership_writes
         # A put's check of the rev and its write are one step, as DynamoDB's condition is:
         # two writers of one rev from two threads are one write and a refusal.
         self._lock = threading.Lock()
@@ -452,8 +456,15 @@ class InMemoryQuestionRepository:
                 stored = self._questions.get(key)
                 if stored is not None and stored.rev and stored.rev != question.rev:
                     raise QuestionChanged(question.project_id, question.id)
+                if not self._membership_writes:
+                    from application.questions.membership_writes import admit_write
+
+                    admit_write(question, stored)
+                from application.questions.membership_writes import representations
+
                 question._rev += 1
-                self._questions[key] = question.model_copy()
+                question._membership_stored = bool(representations(question))
+                self._questions[key] = question.model_copy(deep=True)
 
         if question._admitted and question.rev == 0:
             self._admission_books.while_reserved(question, write)
@@ -463,19 +474,22 @@ class InMemoryQuestionRepository:
     def get(self, project_id: str, question_id: str) -> Question | None:
         with self._lock:
             found = self._questions.get((project_id, question_id))
-            return found.model_copy() if found else None
+            return found.model_copy(deep=True) if found else None
 
     def settle_overdue(self, read: Question, settled: Question) -> bool:
         return settle_if_unchanged(self, read, settled)
 
     def list(self, project_id: str, limit: int) -> builtins.list[Question]:
-        mine = [q for (p, _), q in self._questions.items() if p == project_id]
+        with self._lock:
+            mine = [
+                q.model_copy(deep=True) for (p, _), q in self._questions.items() if p == project_id
+            ]
         return sorted(mine, key=lambda q: q.id, reverse=True)[:limit]
 
     def in_conversation(self, project_id: str, conversation_id: str) -> builtins.list[Question]:
         return sorted(
             (
-                q
+                q.model_copy(deep=True)
                 for (p, _), q in self._questions.items()
                 if p == project_id and q.conversation_id == conversation_id
             ),

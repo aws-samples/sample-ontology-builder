@@ -17,6 +17,8 @@ from packages.application.tests.test_answer_scope import LEGACY, kept_to
 
 @pytest.fixture
 def saved(app, client, as_user, monkeypatch):
+    repository = app.state.questions._repository
+    monkeypatch.setattr(repository, "_membership_writes", True)
     project = client.post("/projects", json={"name": "synthetic"}, headers=as_user("alice")).json()[
         "id"
     ]
@@ -38,6 +40,7 @@ def saved(app, client, as_user, monkeypatch):
     # Exercise the same stored JSON decoding, then the repository, not a ready-made REST body.
     restored = Question.model_validate_json(stored_json(question), context=STORED)
     app.state.questions.put(restored)
+    monkeypatch.setattr(repository, "_membership_writes", False)
     return restored
 
 

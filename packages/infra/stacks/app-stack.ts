@@ -229,6 +229,10 @@ const SPA_REWRITE = `function handler(event) {
 export class AppStack extends Stack {
   constructor(scope: Construct, id: string, props: AppStackProps) {
     super(scope, id, props);
+    const membershipWrites = process.env.KNORIA_MEMBERSHIP_WRITES ?? '0';
+    if (!['0', '1'].includes(membershipWrites)) {
+      throw new Error('KNORIA_MEMBERSHIP_WRITES must be exactly 0 or 1');
+    }
     const names = props.names;
     // The models a question may be answered with: the default first (Settings.model_choices).
     const questionModels = [
@@ -2001,6 +2005,7 @@ export class AppStack extends Stack {
       KNORIA_QUESTION_MODELS: questionModels.join(','),
       KNORIA_STOP_QUESTIONS: props.stopQuestions ? '1' : '0',
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
+      KNORIA_MEMBERSHIP_WRITES: membershipWrites,
       KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'dry_run',
       KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
       KNORIA_COMMIT: props.commit ?? '',
@@ -2167,6 +2172,7 @@ export class AppStack extends Stack {
             'KNORIA_LLM_MODEL_ID',
             'KNORIA_COMMIT',
             'KNORIA_MEMBERSHIP_READER_VERSION',
+            'KNORIA_MEMBERSHIP_WRITES',
             ...Object.keys(names.environment),
           ].includes(name),
         ),
@@ -2404,6 +2410,7 @@ export class AppStack extends Stack {
             KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
             KNORIA_COMMIT: environment.KNORIA_COMMIT,
             KNORIA_MEMBERSHIP_READER_VERSION: environment.KNORIA_MEMBERSHIP_READER_VERSION,
+            KNORIA_MEMBERSHIP_WRITES: environment.KNORIA_MEMBERSHIP_WRITES,
             ...names.environment,
           },
         })

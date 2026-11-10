@@ -18,7 +18,11 @@ def deployment(monkeypatch):
             "State": "Active",
             "LastUpdateStatus": "Successful",
             "Environment": {
-                "Variables": {release.VERSION_KEY: "1", "KNORIA_COMMIT": "reader-release"}
+                "Variables": {
+                    release.VERSION_KEY: "1",
+                    "KNORIA_COMMIT": "reader-release",
+                    release.WRITE_KEY: "0",
+                }
             },
         }
         for name in (*release.FUNCTIONS, "McpFunction")
@@ -29,6 +33,7 @@ def deployment(monkeypatch):
             "environmentVariables": {
                 release.VERSION_KEY: "1",
                 "KNORIA_COMMIT": "reader-release",
+                release.WRITE_KEY: "0",
             },
         }
         for name in release.RUNTIMES
@@ -70,11 +75,16 @@ def deployment(monkeypatch):
         ),
     }
     monkeypatch.setattr(release, "tag_commit", lambda _: "reader-release")
+    monkeypatch.setattr(release, "activated", lambda *_: False)
     monkeypatch.setattr(release, "membership_reader", lambda *_, **__: True)
     monkeypatch.setattr(release, "_resources", lambda: resources)
     monkeypatch.setattr(release.boto3, "client", lambda service: clients[service])
     return SimpleNamespace(
-        api={"KNORIA_COMMIT": "reader-release"},
+        api={
+            "KNORIA_COMMIT": "reader-release",
+            release.VERSION_KEY: "1",
+            release.WRITE_KEY: "0",
+        },
         functions=functions,
         runtimes=runtimes,
         endpoints=endpoints,
@@ -154,3 +164,156 @@ def test_aws_failure_is_closed_and_does_not_print_private_error_details(deployme
     found = release.problems(deployment.api)
     assert len(found) == 1 and "blocked" in found[0]
     assert "private" not in found[0]
+
+
+def test_reader_only_deploy_before_first_activation_can_still_use_an_old_reader(
+    deployment, monkeypatch
+):
+    monkeypatch.setattr(release, "membership_reader", lambda *_: False)
+    monkeypatch.setattr(
+        release, "_resources", lambda: pytest.fail("no activation readiness scan for writes=0")
+    )
+    assert release.problems(deployment.api, write_enabled=False) == []
+
+
+def test_after_activation_writes_off_keeps_the_reader_requirement(deployment, monkeypatch):
+    monkeypatch.setattr(release, "activated", lambda *_: True)
+    monkeypatch.setattr(release, "membership_reader", lambda *_: False)
+    assert release.problems(deployment.api, write_enabled=False) == [
+        "membership: activated storage requires a v1-compatible candidate"
+    ]
+    monkeypatch.setattr(release, "membership_reader", lambda *_: True)
+    monkeypatch.setattr(
+        release, "tag_commit", lambda *_: pytest.fail("reader compatibility is not ancestry")
+    )
+    assert release.problems(deployment.api, write_enabled=False) == []
+
+
+@pytest.mark.parametrize("kind", ["function", "runtime"])
+def test_first_activation_requires_deployed_writers_to_still_be_off(deployment, kind):
+    if kind == "function":
+        deployment.functions["AnalysisWorker"]["Environment"]["Variables"][release.WRITE_KEY] = "1"
+    else:
+        deployment.runtimes["Answerer"]["environmentVariables"][release.WRITE_KEY] = "1"
+    assert release.problems(deployment.api)
+
+
+def test_later_writer_deploy_accepts_the_existing_activation_history(deployment, monkeypatch):
+    monkeypatch.setattr(release, "activated", lambda *_: True)
+    deployment.api[release.WRITE_KEY] = "1"
+    for config in deployment.functions.values():
+        config["Environment"]["Variables"][release.WRITE_KEY] = "1"
+    for config in deployment.runtimes.values():
+        config["environmentVariables"][release.WRITE_KEY] = "1"
+    assert release.problems(deployment.api) == []
+
+
+@pytest.mark.parametrize("value", [None, True, 1, "yes", "true", " 1 "])
+def test_invalid_live_write_flags_never_mean_off(deployment, value):
+    deployment.functions["AnalysisWorker"]["Environment"]["Variables"][release.WRITE_KEY] = value
+    assert release.problems(deployment.api)
+
+
+def test_unknown_activation_history_blocks_before_aws_readiness_checks(deployment, monkeypatch):
+    def unknown(*_):
+        raise release.Unknown("membership: history unavailable")
+
+    monkeypatch.setattr(release, "activated", unknown)
+    monkeypatch.setattr(release, "_resources", lambda: pytest.fail("history must be established"))
+    assert release.problems(deployment.api, write_enabled=False) == [
+        "membership: history unavailable"
+    ]
+
+
+@pytest.fixture
+def command(monkeypatch):
+    import deployed_commit
+
+    events = []
+    monkeypatch.delenv("KNORIA_SPEC_ENGINE", raising=False)
+    monkeypatch.setenv(release.WRITE_KEY, "0")
+    monkeypatch.setattr(deployed_commit, "deployed_env", lambda: {"raw": "deployed environment"})
+
+    def checked(api, *, write_enabled):
+        assert api == {"raw": "deployed environment"}
+        events.append(("checked", write_enabled))
+        return []
+
+    monkeypatch.setattr(release, "problems", checked)
+    monkeypatch.setattr(release, "mark", lambda: events.append(("marked", True)))
+    monkeypatch.setattr(release, "read", lambda: "")
+    monkeypatch.setattr(release, "membership_reader", lambda *_: True)
+
+    def invoke(*args):
+        monkeypatch.setattr(sys, "argv", ["membership_release.py", *args])
+        return release.main()
+
+    return SimpleNamespace(events=events, invoke=invoke)
+
+
+def test_read_only_preflight_never_marks_even_when_the_requested_writer_is_enabled(
+    command, monkeypatch
+):
+    monkeypatch.setenv(release.WRITE_KEY, "1")
+    assert command.invoke() == 0
+    assert command.events == [("checked", True)]
+
+
+def test_last_writer_deploy_step_marks_only_after_all_readiness_checks(command, monkeypatch):
+    monkeypatch.setenv(release.WRITE_KEY, "1")
+    assert command.invoke("--before-deploy") == 0
+    assert command.events == [("checked", True), ("marked", True)]
+
+
+def test_last_reader_only_step_never_marks(command):
+    assert command.invoke("--before-deploy") == 0
+    assert command.events == [("checked", False)]
+
+
+def test_failed_readiness_cannot_establish_an_activation_floor(command, monkeypatch):
+    monkeypatch.setenv(release.WRITE_KEY, "1")
+    monkeypatch.setattr(release, "problems", lambda *_, **__: ["not ready"])
+    assert command.invoke("--before-deploy") == 1
+    assert command.events == []
+
+
+def test_unconfirmed_mark_refuses_the_final_writer_deploy_step(command, monkeypatch):
+    monkeypatch.setenv(release.WRITE_KEY, "1")
+
+    def failed():
+        raise release.Unknown("membership: remote marker not confirmed")
+
+    monkeypatch.setattr(release, "mark", failed)
+    assert command.invoke("--before-deploy") == 1
+    assert command.events == [("checked", True)]
+
+
+def test_all_stack_bootstrap_is_off_only_and_does_not_need_a_deployed_api(command, monkeypatch):
+    import deployed_commit
+
+    monkeypatch.setattr(
+        deployed_commit, "deployed_env", lambda: pytest.fail("bootstrap has no API yet")
+    )
+    assert command.invoke("--all-stacks") == 0
+    assert command.events == []
+    monkeypatch.setenv(release.WRITE_KEY, "1")
+    assert command.invoke("--all-stacks") == 1
+    assert command.events == []
+
+
+def test_all_stack_update_cannot_erase_a_reader_after_activation(command, monkeypatch):
+    monkeypatch.setattr(release, "read", lambda: "first-writer-release")
+    monkeypatch.setattr(release, "membership_reader", lambda *_: False)
+    assert command.invoke("--all-stacks") == 1
+    assert command.events == []
+    monkeypatch.setattr(release, "membership_reader", lambda *_: True)
+    assert command.invoke("--all-stacks") == 0
+    assert command.events == []
+
+
+@pytest.mark.parametrize("mode", ["--before-deploy", "--all-stacks"])
+@pytest.mark.parametrize("value", ["true", "yes", "on", " 1 "])
+def test_nonprotocol_local_flag_never_reaches_admission_or_mark(command, monkeypatch, mode, value):
+    monkeypatch.setenv(release.WRITE_KEY, value)
+    assert command.invoke(mode) == 1
+    assert command.events == []

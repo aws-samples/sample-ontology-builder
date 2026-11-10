@@ -164,6 +164,7 @@ class IdentifierMigrations:
         Callable[[KnowledgeVersion, KnowledgeSnapshot], evidence.EvidenceLedger] | None
     ) = None
     after_publish: Callable[[str, int], None] | None = None
+    membership_writes: bool = False
 
     def _basis(self, manifest: IdentifierManifest) -> KnowledgeSnapshot:
         active = self.knowledge.active(manifest.project_id)
@@ -414,6 +415,10 @@ class IdentifierMigrations:
         valid_for: timedelta = timedelta(hours=1),
         workers: int = 1,
     ) -> MigrationVerification:
+        from application.questions.membership_writes import admit_spec
+
+        for case in cases:
+            admit_spec(case.spec, enabled=self.membership_writes)
         manifest = self.manifest(project, id)
         try:
             manifest.require_current_reference_policy()
