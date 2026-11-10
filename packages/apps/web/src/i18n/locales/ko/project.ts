@@ -426,7 +426,12 @@ export default {
     details: '상세',
     hideDetails: '접기',
   },
-  activity: { title: '진행·선택 기록' },
+  activity: {
+    selection: '선택 기록',
+    evidence: '계산 결과의 근거',
+    viewEvidence: '계산 근거 보기',
+    evidenceFor: '{{question}} 계산 근거 보기',
+  },
   progress: {
     finished: '처리 종료 {{count}}개',
     pendingAfterWork: '처리 후 선택 {{count}}개',
@@ -524,7 +529,18 @@ export default {
     answerAndAsk: '답하기',
     working: '답을 찾는 중',
   },
+  sidebar: {
+    collapse: '사이드바 접기',
+    expand: '사이드바 펼치기',
+    navigation: '프로젝트 탐색',
+    projects: '프로젝트 목록',
+    currentProject: '현재 프로젝트',
+    history: '대화 기록',
+    title: '대화',
+    open: '사이드바 열기',
+  },
   conversations: {
+    more: '{{title}} 더보기',
     active: '현재 대화',
     history: '대화 이력',
     current: '대화 이력: {{title}}',
@@ -546,6 +562,13 @@ export default {
         '답을 만드는 중이라 지금은 삭제할 수 없습니다. 답이 끝나거나 중지한 뒤 다시 시도하세요.',
       forbidden: '대화를 시작한 사람이나 프로젝트 소유자만 삭제할 수 있습니다.',
     },
+  },
+  details: {
+    open: '자세히 보기',
+    title: '답변 자세히 보기',
+    tabs: { data: '데이터', process: '이 답을 만든 과정', basis: '근거 흐름' },
+    next: '이어서 물어보기',
+    noProcess: '이 답변에는 상세한 처리 과정이 기록되어 있지 않습니다.',
   },
   desk: {
     question: '질문 보기',

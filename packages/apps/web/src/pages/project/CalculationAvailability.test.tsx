@@ -1,9 +1,10 @@
+import { CalculationAvailability } from './CalculationAvailability';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import i18n from '../../i18n';
 import type { Note } from '../../lib/notes';
 import type { Answer, Question } from '../../lib/questions';
-import { AnswerCard, CalculationAvailability, CalculationResult } from './AnswerCard';
+import { AnswerCard, CalculationResult } from './AnswerCard';
 import { CalculationPreview } from './CalculationPreview';
 
 afterEach(async () => {

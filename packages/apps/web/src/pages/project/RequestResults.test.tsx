@@ -353,7 +353,9 @@ test('extracted cards and conditions disappear only from their original places; 
   expect(container.querySelectorAll('.applied-conditions')).toHaveLength(0);
   expect(container.querySelectorAll('.empty-results')).toHaveLength(0);
   expect(container.querySelector('[data-result-id="charlie"]')).toBeNull();
-  expect(container.querySelectorAll('.agent-turn-history')).toHaveLength(3);
+  expect(
+    container.querySelectorAll('.conversation-activity-entry[data-kind="process"] > button'),
+  ).toHaveLength(3);
   expect(screen.getByText('request', { selector: '.qa-question' })).toBeVisible();
 });
 
@@ -401,7 +403,7 @@ test('a completed group keeps its location and contents when another independent
   ).toHaveLength(0);
 });
 
-test('memoized results adopt new actions, editor access, selected card and inherited conditions', async () => {
+test('memoized results adopt new actions, selected card and inherited conditions', async () => {
   const first = q('first', {
     answer: { ...answer('first'), engine: 'direct' },
   });
@@ -439,8 +441,8 @@ test('memoized results adopt new actions, editor access, selected card and inher
   const firstCard = container.querySelector('[data-result-id="first"]') as HTMLElement;
   await userEvent.click(within(firstCard).getByRole('button', { name: '자세히 보기' }));
   expect(openDesk).toHaveBeenCalledWith(first.id);
-  await userEvent.click(screen.getByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' }));
-  expect(verify).toHaveBeenCalledWith(first.id);
+  // Verification lives inside the selected answer's details, not on its card.
+  expect(screen.queryByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' })).toBeNull();
   rerender(<RequestResults {...shared} plan={{ ...plan, questions: [] }} />);
   expect(screen.queryByText('first value')).toBeNull();
   expect(screen.queryByText('second value')).toBeNull();

@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
+import { conversationHistory } from './conversation-navigation';
 
-test('icon history and answer process dialogs stay readable on desktop and mobile', async ({
+test('conversation sidebar and unified answer details work on desktop and mobile', async ({
   page,
   request,
-}) => {
-  const name = 'History and process dialogs';
+}, info) => {
+  const name = 'Conversation workspace and answer details';
   const { id } = await (await request.post('/api/projects', { data: { name } })).json();
   try {
     await showcase(page, id);
@@ -21,62 +22,136 @@ test('icon history and answer process dialogs stay readable on desktop and mobil
         },
       }),
     );
-    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.setViewportSize({ width: 1600, height: 1000 });
     await page.goto(`/projects/${id}?conversation=c1`);
-    const icon = page.getByRole('button', { name: '대화 이력', exact: true });
-    await expect(icon).toHaveText('');
-    await icon.click();
-    const history = page.getByRole('dialog', { name: '대화 이력' });
-    await expect(history).toBeVisible();
+    const sidebar = await conversationHistory(page);
     await expect(
-      history.locator('.conversation-history-item').filter({ hasText: '최근 매출 분석' }),
+      sidebar.locator('.sidebar-history-item').filter({ hasText: '최근 매출 분석' }),
     ).toHaveAttribute('aria-current', 'true');
-    const list = history.locator('.conversation-history-list');
+    await expect(page.locator('.global-header')).toHaveCount(0);
+    const left = (await sidebar.boundingBox())!;
+    expect(left.width).toBe(288);
+    const historyToggle = sidebar.getByRole('button', { name: '대화 이력', exact: true });
+    await historyToggle.click();
+    await expect(sidebar.locator('.sidebar-history-list')).toBeHidden();
+    await expect(sidebar.getByRole('button', { name: '새 대화', exact: true })).toBeVisible();
+    await historyToggle.click();
+    await expect(sidebar.locator('.sidebar-history-list')).toBeVisible();
+    const firstRow = sidebar.locator('.sidebar-history-item').first();
+    const row = (await firstRow.boundingBox())!;
+    expect(row.height).toBeLessThanOrEqual(42);
+    const titleBox = (await firstRow.locator('strong').boundingBox())!;
+    const dateBox = (await firstRow.locator('time').boundingBox())!;
+    expect(dateBox.x).toBeGreaterThan(titleBox.x);
+    expect(Math.abs(dateBox.y - titleBox.y)).toBeLessThan(8);
+    await sidebar.getByRole('button', { name: '사이드바 접기', exact: true }).click();
+    expect((await sidebar.boundingBox())!.width).toBe(72);
+    await expect(sidebar.getByRole('link', { name: '홈', exact: true })).toBeVisible();
+    await sidebar.getByRole('button', { name: '사이드바 펼치기', exact: true }).click();
+    expect((await sidebar.boundingBox())!.width).toBe(288);
+    const middle = (await page.locator('.question-main').boundingBox())!;
+    const right = (await page.locator('.knowledge-deck').boundingBox())!;
+    expect(left.x + left.width).toBeLessThanOrEqual(middle.x);
+    expect(middle.x + middle.width).toBeLessThanOrEqual(right.x + 10);
+    await expect(page.locator('.question-composer')).toBeInViewport();
+    await expect(page.locator('.answer-desk')).toHaveCount(0);
+    const list = sidebar.locator('.sidebar-history-list');
     await list.hover();
     await page.mouse.wheel(0, 700);
-    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-    expect(await list.evaluate((el) => getComputedStyle(el, '::-webkit-scrollbar').width)).toBe(
-      '10px',
-    );
-    await history.getByRole('searchbox').fill('최근');
-    await expect(history.getByRole('listitem')).toHaveCount(1);
-    await page.screenshot({ path: '/tmp/knoria-history-popup.png', animations: 'disabled' });
-    await page.keyboard.press('Escape');
-    await expect(history).toBeHidden();
-    await expect(icon).toBeFocused();
-    await page.locator('.answer-evidence > button').first().click();
-    const process = page.getByRole('dialog', { name: '이 답을 만든 과정' });
-    const stages = process.locator('.process-step');
-    await expect(stages.nth(0)).toHaveAttribute('open', '');
-    await expect(stages.nth(2)).not.toHaveAttribute('open');
-    await page.screenshot({ path: '/tmp/knoria-answer-process.png', animations: 'disabled' });
-    await stages.nth(2).locator('summary').click();
-    await expect(stages.nth(2).locator('pre')).toBeVisible();
-    const overview = process.locator('.evidence-overview');
-    const overviewBefore = await overview.boundingBox();
-    const steps = process.getByRole('list', { name: '답변 처리 단계' });
-    await steps.hover();
-    await page.mouse.wheel(0, 600);
-    await expect.poll(() => steps.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-    expect(await overview.boundingBox()).toEqual(overviewBefore);
-    expect(await steps.evaluate((el) => getComputedStyle(el, '::-webkit-scrollbar').width)).toBe(
-      '10px',
-    );
-    await expect(process.getByRole('button', { name: '닫기', exact: true })).toBeInViewport();
-    await page.setViewportSize({ width: 390, height: 844 });
-    expect(await process.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    await expect(overview).toBeInViewport();
-    expect(await steps.evaluate((el) => el.clientHeight)).toBeGreaterThan(100);
+    await expect.poll(() => list.evaluate((n) => n.scrollTop)).toBeGreaterThan(0);
+    await sidebar.getByRole('searchbox').fill('최근');
+    await expect(list.getByRole('listitem')).toHaveCount(1);
     await page.screenshot({
-      path: '/tmp/knoria-answer-process-mobile.png',
+      path: info.outputPath('workspace-desktop.png'),
       animations: 'disabled',
     });
-    await process.getByRole('button', { name: '닫기', exact: true }).click();
-    await icon.click();
-    await expect(history).toBeInViewport();
-    expect(await history.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    await page.screenshot({ path: '/tmp/knoria-history-popup-mobile.png', animations: 'disabled' });
-    await history.getByRole('button', { name: '닫기', exact: true }).click();
+
+    const opener = page.locator('.answer-evidence > button').first();
+    await expect(opener).toHaveText('자세히 보기');
+    await expect(page.locator('.answer-actions .answer-open-desk')).toHaveCount(0);
+    await opener.click();
+    const details = page.getByRole('dialog', { name: '답변 자세히 보기', exact: true });
+    await expect(details).toBeVisible();
+    await expect(details.getByRole('tab')).toHaveText(['데이터', '이 답을 만든 과정', '근거 흐름']);
+    const fixedBox = await details.boundingBox();
+    await expect(details.getByRole('combobox')).toHaveCount(0);
+    await expect(details.getByRole('button', { name: /CSV 받기/ })).toBeVisible();
+    const downloadPromise = page.waitForEvent('download');
+    await details.getByRole('button', { name: /CSV 받기/ }).click();
+    expect((await downloadPromise).suggestedFilename()).toMatch(/\.csv$/);
+
+    await details.getByRole('tab', { name: '이 답을 만든 과정', exact: true }).click();
+    expect(await details.boundingBox()).toEqual(fixedBox);
+    const stages = details.locator('.process-step');
+    await expect(stages.first()).toHaveAttribute('open', '');
+    await stages.nth(2).locator('summary').click();
+    await expect(stages.nth(2).locator('pre')).toBeVisible();
+    const tabsBefore = await details.locator('.answer-details-tabs').boundingBox();
+    const body = details.locator('.answer-details-body');
+    await body.hover();
+    await page.mouse.wheel(0, 600);
+    await expect.poll(() => body.evaluate((n) => n.scrollTop)).toBeGreaterThan(0);
+    expect(await details.locator('.answer-details-tabs').boundingBox()).toEqual(tabsBefore);
+    await expect(details.getByRole('button', { name: '닫기', exact: true })).toBeInViewport();
+
+    await details.getByRole('tab', { name: '근거 흐름', exact: true }).click();
+    await expect(details.locator('.basis-flow')).toBeVisible();
+    expect(await details.boundingBox()).toEqual(fixedBox);
+    await details
+      .locator('.answer-details-tools')
+      .getByRole('button', { name: 'SQL 보기', exact: true })
+      .click();
+    const sqlDialog = page.getByRole('dialog', { name: 'SQL', exact: true });
+    await expect(sqlDialog.locator('.sql-view')).toContainText('SELECT');
+    await expect(page.locator('dialog[open]')).toHaveCount(2);
+    await page.evaluate(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            (window as unknown as { copiedSql: string }).copiedSql = text;
+          },
+        },
+      }),
+    );
+    await sqlDialog.getByRole('button', { name: 'SQL 복사', exact: true }).click();
+    await expect(
+      sqlDialog.getByRole('button', { name: '복사했습니다', exact: true }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => (window as unknown as { copiedSql: string }).copiedSql),
+    ).toContain('SELECT');
+    await page.keyboard.press('Escape');
+    await expect(sqlDialog).toBeHidden();
+    await expect(
+      details
+        .locator('.answer-details-tools')
+        .getByRole('button', { name: 'SQL 보기', exact: true }),
+    ).toBeFocused();
+    await expect(details).toBeVisible();
+    await expect(details.getByRole('tab', { name: '근거 흐름', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(await details.boundingBox()).toEqual(fixedBox);
+    // The flow's existing SQL entry opens the same window.
+    await details.locator('.basis').getByRole('button', { name: 'SQL 보기', exact: true }).click();
+    await expect(sqlDialog).toBeVisible();
+    await sqlDialog.getByRole('button', { name: '닫기', exact: true }).click();
+    await expect(sqlDialog).toBeHidden();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await details.evaluate((n) => n.scrollWidth <= n.clientWidth + 1)).toBe(true);
+    await expect(details.getByRole('button', { name: '닫기', exact: true })).toBeInViewport();
+    await page.screenshot({ path: info.outputPath('details-mobile.png'), animations: 'disabled' });
+    await details.getByRole('button', { name: '닫기', exact: true }).click();
+    const drawer = await conversationHistory(page);
+    await expect(drawer).toBeInViewport();
+    await expect(drawer.getByRole('searchbox')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('sidebar-mobile.png'), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(page.locator('.conversation-menu-toggle')).toBeFocused();
   } finally {
     await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
   }

@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { expect, test, vi } from 'vitest';
 import { sending, type Question, type ScopeSelection } from '../../lib/questions';
 import { ClarificationGroup } from './ClarificationGroup';
-import { ConversationActivity, HistoryHost } from './ConversationActivity';
 
 function question(id: string, scope?: ScopeSelection): Question {
   return {
@@ -81,6 +80,7 @@ test('independent choices submit exact snapshots once, only after final review',
       reply: { option: index, remember: false },
     })),
   );
+  await user.click(screen.getByRole('button', { name: '선택 기록' }));
   expect(screen.getAllByRole('status').at(-1)!).toHaveTextContent('답변 반영 중');
 });
 
@@ -162,6 +162,7 @@ test('sequential acknowledgements stay grouped and unaccepted dispatch retries o
   rerender(<ClarificationGroup {...props} busy />);
   const accepted = { ...south, status: 'clarified' as const };
   rerender(<ClarificationGroup {...props} questions={[accepted, north]} busy />);
+  await user.click(screen.getByRole('button', { name: '선택 기록' }));
   expect(screen.getAllByRole('status').at(-1)!).toHaveTextContent('반영됨');
   expect(screen.queryByRole('button', { name: '답변 제출하고 계속' })).toBeNull();
   // The batch turn can finish with a per-item error after HTTP intake succeeded.
@@ -175,6 +176,7 @@ test('sequential acknowledgements stay grouped and unaccepted dispatch retries o
   rerender(
     <ClarificationGroup {...props} questions={[accepted, { ...north, status: 'clarified' }]} />,
   );
+  await user.click(screen.getByRole('button', { name: '선택 기록' }));
   expect(screen.getAllByRole('status').at(-1)!).toHaveTextContent('선택한 답변을 반영했습니다.');
   expect(screen.queryByText('답변 반영 중…')).toBeNull();
 });
@@ -346,9 +348,8 @@ test('editing an answer keeps its tab when earlier items arrive', async () => {
 
 function LocatedGroup(props: Parameters<typeof ClarificationGroup>[0]) {
   const [choiceHost, setChoiceHost] = useState<HTMLDivElement | null>(null);
-  const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null);
   return (
-    <HistoryHost.Provider value={historyHost}>
+    <>
       <ClarificationGroup
         {...props}
         choiceHost={choiceHost}
@@ -356,8 +357,7 @@ function LocatedGroup(props: Parameters<typeof ClarificationGroup>[0]) {
         historyLabel="Submitted purchase choices"
       />
       <div data-testid="current-choices" ref={setChoiceHost} />
-      <ConversationActivity onHost={setHistoryHost} />
-    </HistoryHost.Provider>
+    </>
   );
 }
 
@@ -373,35 +373,37 @@ test('submitted choices move into history immediately and failed partial intake 
   const user = userEvent.setup();
   const { container, rerender } = render(<LocatedGroup {...props} />);
   const choices = screen.getByTestId('current-choices');
-  const history = container.querySelector<HTMLDetailsElement>('.conversation-activity')!;
   expect(within(choices).getByRole('region', { name: '확인할 사항' })).toBeVisible();
-  expect(history.querySelector('[data-kind="selection"]')).toBeNull();
+  expect(container.querySelector('[data-kind="selection"]')).toBeNull();
   await chooseBoth(user);
   await user.click(screen.getByRole('button', { name: '답변 제출하고 계속' }));
 
   expect(choices).toBeEmptyDOMElement();
-  expect(history.open).toBe(false);
-  const record = history.querySelector('[data-record-id="located-group"]')!;
-  expect(record).toHaveAttribute('aria-label', 'Submitted purchase choices');
-  expect(record.querySelector('.clarification-group')).toHaveAttribute('aria-label', '답변 제출됨');
-  expect(record.querySelector('.clarification-group-submitted')).toHaveTextContent('답변 반영 중');
-  expect(record).not.toBeVisible();
-  expect(record.querySelector('input, textarea, button')).toBeNull();
+  const record = container.querySelector('[data-record-id="located-group"]')!;
+  const trigger = within(record as HTMLElement).getByRole('button', { name: '선택 기록' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('region', { name: '답변 제출됨' })).toBeNull();
+  await user.click(trigger);
+  const dialog = screen.getByRole('dialog', { name: '선택 기록' });
+  expect(dialog).toHaveTextContent('Submitted purchase choices');
+  expect(dialog.querySelector('.clarification-group')).toHaveAttribute('aria-label', '답변 제출됨');
+  expect(dialog.querySelector('.clarification-group-submitted')).toHaveTextContent('답변 반영 중');
+  expect(dialog.querySelector('input, textarea')).toBeNull();
   expect(props.onReplyBatch).toHaveBeenCalledOnce();
 
   const accepted = { ...south, status: 'clarified' as const };
   rerender(<LocatedGroup {...props} questions={[accepted, north]} busy />);
   expect(choices).toBeEmptyDOMElement();
-  expect(history.querySelector('[data-record-id="located-group"]')).toBe(record);
-  expect(record.querySelectorAll('.clarification-group-submitted small')[0]).toHaveTextContent(
+  expect(container.querySelector('[data-record-id="located-group"]')).toBe(record);
+  expect(dialog.querySelectorAll('.clarification-group-submitted small')[0]).toHaveTextContent(
     '반영됨',
   );
-  expect(record.querySelectorAll('.clarification-group-submitted small')[1]).toHaveTextContent(
+  expect(dialog.querySelectorAll('.clarification-group-submitted small')[1]).toHaveTextContent(
     '답변 반영 중',
   );
 
   rerender(<LocatedGroup {...props} questions={[accepted, north]} failed />);
-  expect(history.querySelector('[data-kind="selection"]')).toBeNull();
+  expect(container.querySelector('[data-kind="selection"]')).toBeNull();
   expect(within(choices).getByRole('region', { name: '확인할 사항' })).toBeVisible();
   expect(within(choices).getByRole('alert')).toHaveTextContent('선택은 유지');
   expect(within(choices).getByText('선택 완료 1 / 1')).toBeVisible();
@@ -415,7 +417,7 @@ test('submitted choices move into history immediately and failed partial intake 
   });
   expect(props.onReplyBatch).toHaveBeenCalledOnce();
   expect(choices).toBeEmptyDOMElement();
-  expect(history.querySelectorAll('[data-record-id="located-group"]')).toHaveLength(1);
+  expect(container.querySelectorAll('[data-record-id="located-group"]')).toHaveLength(1);
 });
 
 test('groups containing only scope questions name the current task before becoming a submitted receipt', async () => {
@@ -443,6 +445,7 @@ test('groups containing only scope questions name the current task before becomi
   expect(props.onReplyBatch).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: '선택한 대상 조회' }));
   expect(props.onReplyBatch).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole('button', { name: '선택 기록' }));
   expect(screen.getByRole('region', { name: '답변 제출됨' })).toBeVisible();
   expect(screen.getByRole('heading', { name: '답변 제출됨' })).toBeVisible();
 });

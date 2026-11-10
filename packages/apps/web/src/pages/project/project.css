@@ -1,22 +1,27 @@
-/* Project canvas: sources on the left, the question in the middle. */
+/* Project workspace: conversation navigation, the question, and project knowledge. */
 :root {
   --project-content-top: clamp(20px, 3vh, 56px);
-  --knowledge-column-width: clamp(328px, 24vw, 352px);
+  --knowledge-column-width: clamp(280px, 22vw, 320px);
+  --conversation-sidebar-width: 288px;
 }
 
 .project-canvas {
   position: relative;
   min-height: calc(100dvh - var(--header-height));
-  padding: 0 24px 24px;
+  padding: 0 24px 0 0;
   background: radial-gradient(ellipse at 49% 34%, rgb(var(--pearl-rgb) / 9%), transparent 61%);
 }
 
 .glass-workspace {
   display: grid;
-  grid-template-columns: var(--knowledge-column-width) minmax(0, 1fr);
-  gap: clamp(24px, 2.5vw, 48px);
-  max-width: 1600px;
-  min-height: calc(100dvh - var(--header-height) - 24px);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: var(--conversation-sidebar-width) minmax(0, 1fr) var(
+      --knowledge-column-width
+    );
+  gap: clamp(18px, 2vw, 32px);
+  max-width: none;
+  height: calc(100dvh - var(--header-height));
+  min-height: 0;
   margin-inline: auto;
 }
 
@@ -312,11 +317,13 @@
   display: flex;
   flex-direction: column;
   grid-column: 2;
+  grid-row: 1;
   min-width: 0;
-  max-width: 900px;
+  min-height: 0;
+  max-width: 980px;
   width: 100%;
   /* The thread scrolls; the composer stays at the bottom. */
-  height: calc(100dvh - var(--header-height) - 24px);
+  height: 100%;
   padding-bottom: max(16px, env(safe-area-inset-bottom));
   justify-self: center;
 }
@@ -1155,13 +1162,13 @@
   }
 
   .project-canvas {
-    padding-bottom: 12px;
+    padding: 0 18px 0 0;
   }
 
   .glass-workspace {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: var(--conversation-sidebar-width) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
-    height: calc(100dvh - var(--header-height) - 12px);
+    height: calc(100dvh - var(--header-height));
     min-height: 0;
     row-gap: 12px;
   }
@@ -1181,7 +1188,8 @@
   }
 
   .question-main {
-    grid-column: 1;
+    grid-column: 2;
+    grid-row: 2;
     height: 100%;
     min-height: 0;
   }
@@ -1606,19 +1614,17 @@
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   scroll-padding-block: calc(var(--thread-fade) + 16px);
-  /* Fade the scrolling content itself into the page, without a blocking overlay.
-     Padding keeps the first and last content clear of the fades at either end. */
+  /* Keep the top edge fully readable now that the workspace has no top bar.
+     Only soften the bottom edge where the conversation meets the composer. */
   -webkit-mask-image: linear-gradient(
     to bottom,
-    transparent 0,
-    #000 var(--thread-fade),
+    #000 0,
     #000 calc(100% - var(--thread-fade)),
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
-    transparent 0,
-    #000 var(--thread-fade),
+    #000 0,
     #000 calc(100% - var(--thread-fade)),
     transparent 100%
   );
@@ -3328,19 +3334,6 @@ button.sources-panel-preview:hover .mini-graph circle {
   transition: max-width var(--dur-slow) var(--ease-out);
 }
 
-@media (min-width: 1180px) {
-  .question-main[data-desk] {
-    justify-self: start;
-    max-width: min(
-      900px,
-      calc(
-        100vw - 48px - var(--knowledge-column-width) - clamp(24px, 2.5vw, 48px) -
-          var(--desk-width) - 64px
-      )
-    );
-  }
-}
-
 /* A project being opened: the mark drawing itself, in the middle of the page. */
 /*
  * Arriving: the page is laid out in its places at once, and only the mark at the head of
@@ -3605,4 +3598,48 @@ button.sources-panel-preview:hover .mini-graph circle {
   .question-main:has(.question-thread[data-has-choices]) .question-composer textarea {
     max-height: 32px;
   }
+}
+
+/* The former answer sidebar is a modal; this right column is always project knowledge. */
+.glass-workspace > .arrival-part > .knowledge-deck {
+  grid-column: 3;
+  grid-row: 1;
+  max-height: calc(100dvh - var(--header-height) - var(--deck-top-space) - 12px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+@media (min-width: 801px) {
+  .glass-workspace > .arrival-part > .knowledge-deck {
+    --deck-top-space: 12px;
+  }
+}
+@media (max-width: 1100px) {
+  .glass-workspace > .arrival-part > .knowledge-deck {
+    grid-column: 2;
+    grid-row: 1;
+    max-height: 40dvh;
+  }
+  .conversation-sidebar {
+    top: 12px;
+    height: calc(100% - 24px);
+  }
+}
+@media (max-width: 800px) {
+  .project-canvas {
+    padding: 0 14px;
+  }
+  .glass-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .glass-workspace > .arrival-part > .knowledge-deck {
+    grid-column: 1;
+  }
+  .question-main {
+    grid-column: 1;
+    grid-row: 2;
+  }
+}
+
+.glass-workspace:has(> .conversation-sidebar[data-collapsed]) {
+  --conversation-sidebar-width: 72px;
 }

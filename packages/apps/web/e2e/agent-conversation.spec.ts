@@ -1,3 +1,4 @@
+import { conversationHistory } from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { agentChatOn, showcase } from './showcase';
 import type { CurrentCalculation, PublishedAnswerSection } from '../src/lib/agentChat';
@@ -8,12 +9,15 @@ type Channel = {
   agentConnections: number;
 };
 
-async function openConversationActivity(page: Page) {
-  const activity = page.locator('.conversation-activity');
-  if (!(await activity.count())) return;
-  await expect(activity).toBeVisible();
-  if ((await activity.getAttribute('open')) === null)
-    await activity.locator(':scope > summary').click();
+async function openProcessHistory(page: Page) {
+  const trigger = page
+    .locator('.conversation-activity-entry[data-kind="process"] > button')
+    .first();
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '진행 기록', exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
 }
 
 async function conversation(page: Page, question = '어제 표준 AU / 사업 AU 알려줘') {
@@ -274,8 +278,8 @@ test('one user message owns its progress, streamed words and data results', asyn
       path: info.outputPath('conversation-desktop.png'),
       animations: 'disabled',
     });
-    await thread.locator('.answer-open-desk').click();
-    await expect(page.locator('.answer-desk')).toBeVisible();
+    await thread.locator('.answer-evidence > button').click();
+    await expect(page.locator('.answer-details-dialog')).toBeVisible();
   } finally {
     await c.clean();
   }
@@ -766,13 +770,13 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
     await expect(light).toHaveCSS('animation-name', 'none');
     await c.finish();
     await expect(indicator).toHaveCount(0);
-    await openConversationActivity(page);
-    const history = page.locator('.agent-turn-history');
-    await expect(history).not.toHaveAttribute('open');
-    await history.locator('summary').click();
-    await expect(history.locator('.progress-step-list li')).toHaveCount(9);
+    const trigger = page
+      .locator('.conversation-activity-entry[data-kind=process] > button')
+      .first();
     const cards = await page.locator('.agent-results').boundingBox();
-    expect((await history.boundingBox())!.y).toBeGreaterThan(cards!.y + cards!.height);
+    expect((await trigger.boundingBox())!.y).toBeGreaterThanOrEqual(cards!.y + cards!.height);
+    const history = await openProcessHistory(page);
+    await expect(history.locator('.progress-step-list li')).toHaveCount(9);
   } finally {
     await c.clean();
   }
@@ -848,14 +852,13 @@ test('certified results appear while thinking and precede the final process hist
     await expect(page.locator('.thinking-indicator')).toHaveCount(0);
     // The saved final branch order wins over result_ready arrival order.
     await expect(page.locator('.request-results .answer-figure strong')).toHaveText(['30', '12']);
-    await openConversationActivity(page);
     const prose = await page.locator('.agent-answer-tail .agent-prose').boundingBox();
     const results = await page.locator('.request-results').boundingBox();
-    const log = page.locator('.agent-turn-history');
+    const log = page.locator('.conversation-activity-entry[data-kind=process] > button').first();
     expect(prose!.y).toBeGreaterThan(results!.y + results!.height);
     expect((await log.boundingBox())!.y).toBeGreaterThan(prose!.y + prose!.height);
-    await log.locator('summary').click();
-    await expect(log.locator('li')).toHaveCount(4);
+    const process = await openProcessHistory(page);
+    await expect(process.locator('li')).toHaveCount(4);
     await page.screenshot({ path: '/tmp/knoria-thinking-finished.png', animations: 'disabled' });
   } finally {
     await c.clean();
@@ -985,12 +988,8 @@ for (const width of [1440, 390]) {
       await card.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('complete.png'), animations: 'disabled' });
       await card.screenshot({ path: info.outputPath('period-card.png'), animations: 'disabled' });
-      await openConversationActivity(page);
-      const history = page.locator('.agent-turn-history');
-      await expect(history).not.toHaveAttribute('open');
-      await expect(history).toContainText(lateProgress);
-      await expect(history.getByText(lateProgress, { exact: true })).toBeHidden();
-      await history.locator(':scope > summary').click();
+      await expect(page.locator('.agent-update-history')).toHaveCount(0);
+      const history = await openProcessHistory(page);
       await expect(history.getByText(lateProgress, { exact: true })).toBeVisible();
       await expectRecordedPeriod();
       expect(await position()).toBeCloseTo(before, 0);
@@ -1010,13 +1009,8 @@ for (const width of [1440, 390]) {
         for (const text of [introduction.text, lateProgress]) {
           await expect(page.locator('.agent-prose').filter({ hasText: text })).toHaveCount(0);
         }
-        await openConversationActivity(page);
-        await expect(history).not.toHaveAttribute('open');
-        for (const text of [introduction.text, lateProgress]) {
-          await expect(history).toContainText(text);
-          await expect(history.getByText(text, { exact: true })).toBeHidden();
-        }
-        await history.locator(':scope > summary').click();
+        await expect(page.locator('.agent-update-history')).toHaveCount(0);
+        await openProcessHistory(page);
         await expect(history.getByText(introduction.text, { exact: true })).toBeVisible();
         await expect(history.getByText(lateProgress, { exact: true })).toBeVisible();
         await expectRecordedPeriod();
@@ -1317,7 +1311,7 @@ test('checked calculation appears while evidence waits and a reclaimed preview i
     );
     await expect(card.getByLabel('현재 계산 기준')).toContainText('테스트 계정 = true');
     await expect(page.locator('[data-certified-result]')).toHaveCount(0);
-    await expect(card.locator('.answer-open-desk')).toHaveCount(0);
+    await expect(card.locator('.answer-evidence > button')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('calculation-before-evidence.png') });
     await page.locator('.header-project').click();
     await expect(page).toHaveURL(/\/$/);
@@ -1450,11 +1444,13 @@ test('the preface stays in place and final prose follows results across completi
     const resultBox = (await page.locator('.agent-results').boundingBox())!;
     expect(resultBox.y).toBeGreaterThan(before!.y + before!.height);
     expect((await reply.boundingBox())!.y).toBeGreaterThan(resultBox.y + resultBox.height);
-    await openConversationActivity(page);
     const shownResults = (await page.locator('.agent-results').boundingBox())!;
-    expect((await page.locator('.agent-turn-history').boundingBox())!.y).toBeGreaterThan(
-      shownResults.y + shownResults.height,
-    );
+    expect(
+      (await page
+        .locator('.conversation-activity-entry[data-kind=process] > button')
+        .first()
+        .boundingBox())!.y,
+    ).toBeGreaterThan(shownResults.y + shownResults.height);
   } finally {
     await c.clean();
   }
@@ -1783,9 +1779,7 @@ test('split choices hold results while independent work runs and failed replies 
       .poll(() => page.evaluate(() => (window as unknown as Channel).agentConnections))
       .toBe(2);
     await expect(
-      page.locator(
-        '.conversation-activity [data-record-id="group-turn-original"] .clarification-group-submitted',
-      ),
+      page.locator('.conversation-activity-entry[data-record-id="group-turn-original"] > button'),
     ).toHaveCount(1);
     await expect(currentChoices).toBeHidden();
     await expect(requestWork).toHaveCount(1);
@@ -1793,9 +1787,7 @@ test('split choices hold results while independent work runs and failed replies 
     replyTurn = { ...replyTurn, status: 'waiting', revision: 2 };
     await c.emit({ type: 'agent_turn', turn: replyTurn });
     await expect(
-      page.locator(
-        '.conversation-activity [data-record-id="group-turn-original"] .clarification-group-submitted',
-      ),
+      page.locator('.conversation-activity-entry[data-record-id="group-turn-original"] > button'),
     ).toHaveCount(1);
     await expect(currentChoices).toBeHidden();
     await expect(requestWork).toHaveCount(1);
@@ -1914,8 +1906,8 @@ test('server availability protects another conversation and a racing rejection p
         json: { detail: '에이전트가 이전 질문을 처리 중입니다. 완료한 뒤 다시 질문하세요.' },
       });
     });
-    await page.getByRole('button', { name: '대화 이력', exact: true }).click();
-    await page.locator('.conversation-history-item').first().click();
+    await conversationHistory(page);
+    await page.locator('.sidebar-history-item').first().click();
     const group = page.getByRole('region', { name: '확인할 사항', includeHidden: true });
     await expect(group).toBeHidden();
     await expect(page.locator('.composer-notice')).toContainText('다른 응답이 진행 중');
@@ -1948,6 +1940,45 @@ test('server availability protects another conversation and a racing rejection p
     await group.getByRole('tab', { name: children[0].question, exact: true }).click();
     await expect(group.getByRole('radio', { name: '승인된 요청', exact: true })).toBeChecked();
     expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);
+  } finally {
+    await c.clean();
+  }
+});
+
+test('progress opens the existing calculation evidence without stacking dialogs', async ({
+  page,
+}) => {
+  const c = await conversation(page);
+  try {
+    const calculation = {
+      ...c.child,
+      answer: { ...c.child.answer, engine: 'direct', sql: 'SELECT 12 AS count' },
+    };
+    await c.finish([calculation]);
+    const trigger = page
+      .locator('.conversation-activity-entry[data-kind=process] > button')
+      .first();
+    const history = await openProcessHistory(page);
+    await expect(history).not.toContainText('SELECT 12 AS count');
+    await history.getByRole('button', { name: /계산 근거 보기/ }).click();
+    const evidence = page.getByRole('dialog', { name: '답변 자세히 보기', exact: true });
+    await expect(evidence).toBeVisible();
+    await expect(history).not.toBeVisible();
+    await expect(page.locator('dialog[open]')).toHaveCount(1);
+    await expect(evidence).toHaveClass(/answer-details-dialog/);
+    await expect(evidence.locator('pre')).toContainText('SELECT 12 AS count');
+    await page.keyboard.press('Escape');
+    await expect(evidence).not.toBeVisible();
+    await expect(trigger).toBeFocused();
+    await page.locator('.answer-evidence > button').first().click();
+    await expect(evidence).toBeVisible();
+    await evidence
+      .locator('.answer-details-tools')
+      .getByRole('button', { name: 'SQL 보기', exact: true })
+      .click();
+    await expect(
+      page.getByRole('dialog', { name: 'SQL', exact: true }).locator('pre'),
+    ).toContainText('SELECT');
   } finally {
     await c.clean();
   }

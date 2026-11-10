@@ -378,8 +378,10 @@ test('with the answerer on, a reply to a question asked back is streamed too', a
   vi.mocked(fetch).mockImplementation(async (url, init) =>
     String(url).startsWith('/answerer/') ? stream.respond(init) : shown(url, init),
   );
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  await userEvent.click(await screen.findByRole('button', { name: /^(?!.* 삭제$).*하늘별 매출/ }));
+  await screen.findByRole('complementary', { name: '대화' });
+  await userEvent.click(
+    await screen.findByRole('button', { name: /^(?!.* (?:삭제|더보기)$).*하늘별 매출/ }),
+  );
   await userEvent.click((await screen.findAllByRole('radio'))[0]);
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
   await waitUntil(() =>
@@ -666,7 +668,7 @@ test.each(['owner', 'editor'])(
 
 test('viewers have no project settings action', async () => {
   renderPage([source], 'viewer');
-  await screen.findByRole('button', { name: '대화 이력' });
+  await screen.findByRole('complementary', { name: '대화' });
   expect(screen.queryByRole('button', { name: '프로젝트 설정' })).toBeNull();
 });
 
@@ -717,8 +719,10 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   };
   renderPage([source], 'owner', [clarifying]);
 
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  await userEvent.click(await screen.findByRole('button', { name: /^(?!.* 삭제$).*하늘별 매출/ }));
+  await screen.findByRole('complementary', { name: '대화' });
+  await userEvent.click(
+    await screen.findByRole('button', { name: /^(?!.* (?:삭제|더보기)$).*하늘별 매출/ }),
+  );
   expect(await screen.findByText("'하늘별'는 어떤 게임인가요?")).toBeInTheDocument();
   await userEvent.click(screen.getAllByRole('radio')[0]);
   const keep = screen.getByRole('checkbox', { name: /"하늘별"의 뜻을 지식에 기억하기/ });
@@ -756,8 +760,10 @@ test('a value the question left open is chosen for that question alone', async (
   };
   renderPage([source], 'viewer', [choosing]);
 
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  await userEvent.click(await screen.findByRole('button', { name: /^(?!.* 삭제$).*패치 전후/ }));
+  await screen.findByRole('complementary', { name: '대화' });
+  await userEvent.click(
+    await screen.findByRole('button', { name: /^(?!.* (?:삭제|더보기)$).*패치 전후/ }),
+  );
   expect(await screen.findByText('어느 패치를 기준으로 비교할까요?')).toBeInTheDocument();
   expect(screen.getByText('고른 답은 이 질문에만 씁니다.')).toBeInTheDocument();
   expect(screen.queryByRole('checkbox')).toBeNull();
@@ -801,7 +807,7 @@ test('a running question alone is read again until it settles, not its whole con
   renderPage([source], 'owner', questions);
   const calls = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
   const read = (end: string) => calls().filter((url) => url.endsWith(end)).length;
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await screen.findByRole('complementary', { name: '대화' });
   // By its words: the history list is a menu before web-a11y and buttons after it.
   await userEvent.click(await screen.findByText('지난달 매출'));
   await vi.waitUntil(() => read('/questions/q1') > 0, { timeout: 5000 });
@@ -993,9 +999,9 @@ test('an older pending request keeps its choice with its own prompt after a newe
     answer: { status: 'chat', message: 'Different question answer.' },
   };
   renderPage([source], 'owner', [old, later]);
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await screen.findByRole('complementary', { name: '대화' });
   await userEvent.click(
-    await screen.findByRole('button', { name: /^(?!.* 삭제$).*Earlier device lookup/ }),
+    await screen.findByRole('button', { name: /^(?!.* (?:삭제|더보기)$).*Earlier device lookup/ }),
   );
   const scope = await screen.findByText('Which scope for the earlier lookup?');
   expect(scope.closest('.agent-exchange')?.querySelector('.qa-question')).toHaveTextContent(
@@ -1063,9 +1069,9 @@ test('an older request still waiting for choices does not reveal partial rows wh
     answer: { status: 'chat', message: 'Different question answer.' },
   };
   renderPage([source], 'owner', [old, pending, partial, latest]);
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await screen.findByRole('complementary', { name: '대화' });
   await userEvent.click(
-    await screen.findByRole('button', { name: /^(?!.* 삭제$).*Earlier device lookup/ }),
+    await screen.findByRole('button', { name: /^(?!.* (?:삭제|더보기)$).*Earlier device lookup/ }),
   );
   await screen.findByText('Choose the earlier scope');
   expect(screen.queryByText('partial record token')).toBeNull();
@@ -1112,9 +1118,9 @@ test('saved choices remain beside their completed request after a newer independ
     answer: { status: 'chat', message: 'New independent answer.' },
   };
   renderPage([source], 'owner', [original, receipt, newer]);
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await screen.findByRole('complementary', { name: '대화' });
   await userEvent.click(
-    await screen.findByRole('button', { name: /^(?!.* 삭제$).*Earlier choice request/ }),
+    await screen.findByRole('button', { name: /^(?!.* (?:삭제|더보기)$).*Earlier choice request/ }),
   );
   const chosen = await screen.findByText('All selected customers');
   expect(chosen.closest('.request-selection-summary')).toBeVisible();
@@ -1143,9 +1149,9 @@ test('an unsent older choice draft keeps its DOM, outside the submitted summary,
   };
   const questions: Question[] = [original];
   renderPage([source], 'owner', questions);
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await screen.findByRole('complementary', { name: '대화' });
   await userEvent.click(
-    await screen.findByRole('button', { name: /^(?!.* 삭제$).*Earlier draft request/ }),
+    await screen.findByRole('button', { name: /^(?!.* (?:삭제|더보기)$).*Earlier draft request/ }),
   );
   const radio = await screen.findByRole('radio', { name: /Keep this earlier choice/ });
   await userEvent.click(radio);
@@ -1330,12 +1336,13 @@ test('a denied conversation drops cached titles and closes an open delete confir
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const question = { ...refreshChoice(), question: 'PRIVATE-METADATA-TITLE' };
   renderPage([source], 'owner', [question], [], '/projects/p1?conversation=c1', client);
-  const history = await screen.findByRole('button', { name: '대화 이력' });
-  await waitUntil(() =>
-    expect(history).toHaveAttribute('title', '대화 이력: PRIVATE-METADATA-TITLE'),
+  await screen.findByRole('button', { name: /^PRIVATE-METADATA-TITLE(?! 삭제| 더보기)/ });
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'PRIVATE-METADATA-TITLE 더보기' }),
   );
-  await userEvent.click(history);
-  await userEvent.click(await screen.findByRole('button', { name: 'PRIVATE-METADATA-TITLE 삭제' }));
+  await userEvent.click(
+    await screen.findByRole('menuitem', { name: 'PRIVATE-METADATA-TITLE 삭제' }),
+  );
   expect(await screen.findByRole('dialog', { name: '대화 삭제' })).toHaveTextContent(
     'PRIVATE-METADATA-TITLE',
   );
@@ -1344,21 +1351,12 @@ test('a denied conversation drops cached titles and closes an open delete confir
     client.invalidateQueries({ queryKey: keys.conversation('p1', 'c1'), exact: true }),
   );
   await waitUntil(() => expect(screen.queryByRole('dialog', { name: '대화 삭제' })).toBeNull());
-  expect(screen.queryByRole('dialog', { name: '대화 이력' })).toBeNull();
-  expect(screen.getByRole('button', { name: '대화 이력' })).not.toHaveAttribute(
-    'title',
-    '대화 이력: PRIVATE-METADATA-TITLE',
-  );
+  expect(screen.queryByRole('dialog', { name: '대화' })).toBeNull();
   expect(screen.queryByText(/PRIVATE-METADATA-TITLE/)).toBeNull();
   expect(client.getQueryData(keys.conversations('p1'))).toEqual({ conversations: [] });
   conversationReadFailure = null;
   question.question = 'AUTHORIZED-METADATA-TITLE';
   await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
-  await waitUntil(() =>
-    expect(screen.getByRole('button', { name: '대화 이력' })).toHaveAttribute(
-      'title',
-      '대화 이력: AUTHORIZED-METADATA-TITLE',
-    ),
-  );
+  await screen.findByRole('button', { name: /^AUTHORIZED-METADATA-TITLE(?! 삭제| 더보기)/ });
   expect(screen.queryByText(/PRIVATE-METADATA-TITLE/)).toBeNull();
 });

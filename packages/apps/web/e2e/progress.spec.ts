@@ -1,3 +1,4 @@
+import { conversationHistory } from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { showcase } from './showcase';
 
@@ -60,7 +61,7 @@ async function watching(page: Page, question: ReturnType<typeof running>) {
   await page.route(`**/api/projects/${id}/chat/questions/q1`, (r) => r.fulfill({ json: question }));
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/projects/${id}`);
-  await page.getByRole('button', { name: /대화 이력/ }).click();
+  await conversationHistory(page);
   await page
     .getByRole('button', { name: new RegExp(question.question) })
     .first()

@@ -7,6 +7,7 @@ import type { Question } from '../../lib/questions';
 import type { LiveTurn } from '../../lib/agentProgress';
 import type { Exchange } from './agent-thread';
 import { AnswerSlot } from './AnswerSlot';
+import { AnswerDetailsDialog, hasAnswerDetails } from './AnswerDetailsDialog';
 import { AgentTurnPanel } from './AgentTurnPanel';
 import { ClarificationGroup } from './ClarificationGroup';
 import { clarificationOffer, isPendingClarification } from './clarification-batch';
@@ -66,6 +67,16 @@ export function AgentExchange({
   const { t } = useTranslation('project');
   const { t: agentText } = useTranslation('agent');
   const [groupedIds, setGroupedIds] = useState<string[]>([]);
+  const [evidenceId, setEvidenceId] = useState<string | null>(null);
+  // Resolve the selected ID from current stored answers, never a cached result-ready event.
+  const evidence =
+    !holdResults && !question.withheld && !turn?.withheld
+      ? [...new Map([question, ...results].map((item) => [item.id, item])).values()].filter(
+          hasAnswerDetails,
+        )
+      : [];
+  const selectedEvidence = evidence.find((item) => item.id === evidenceId);
+  if (evidenceId && !selectedEvidence) setEvidenceId(null);
   const timingRef = useResponseTiming(
     question.id,
     question.status === 'running',
@@ -265,24 +276,47 @@ export function AgentExchange({
       replyFailed={replyFailedFor === result.id}
     />
   );
-  const response = responseBelow && !holdReply && (
-    <AnswerSlot
-      {...shared}
-      question={question}
-      hostNote={hostNote}
-      hostRefusal={hostRefusal}
-      turn={responseTurn}
-      live={turn?.withheld ? undefined : live}
-      embedded
-      responseMode="answer"
-      prefaceThrough={boundary}
-      showAppliedAnswer={false}
-      showHistory={false}
-      showProgress={!holdResults && !(turn?.status === 'completed' && needsChoice)}
-      canReply={canSubmitChoice}
-      picked={question.id === pickedId}
-      replyFailed={replyFailedFor === question.id}
-    />
+  const response = (
+    <>
+      {responseBelow && !holdReply && (
+        <AnswerSlot
+          {...shared}
+          question={question}
+          hostNote={hostNote}
+          hostRefusal={hostRefusal}
+          turn={responseTurn}
+          live={turn?.withheld ? undefined : live}
+          embedded
+          responseMode="answer"
+          prefaceThrough={boundary}
+          showAppliedAnswer={false}
+          showHistory={false}
+          showProgress={!holdResults && !(turn?.status === 'completed' && needsChoice)}
+          canReply={canSubmitChoice}
+          picked={question.id === pickedId}
+          replyFailed={replyFailedFor === question.id}
+        />
+      )}
+      {settled &&
+        turn &&
+        !(holdResults && ['queued', 'running', 'waiting'].includes(turn.status)) &&
+        !question.withheld &&
+        !turn.withheld && (
+          <AgentTurnPanel
+            turn={turn}
+            completedUpdates={completedUpdates}
+            subject={questionLabels(question.question, shared.snapshot)}
+            live={live}
+            connection={shared.connection}
+            onResume={() => shared.act.resume(question.id)}
+            evidence={evidence.map((item) => ({
+              id: item.id,
+              label: questionLabels(item.question, shared.snapshot),
+            }))}
+            onEvidence={setEvidenceId}
+          />
+        )}
+    </>
   );
   return (
     <div ref={timingRef} className="agent-exchange" data-turn={turn ? question.id : undefined}>
@@ -415,20 +449,19 @@ export function AgentExchange({
       {responseHost === undefined
         ? response
         : responseHost && createPortal(response, responseHost, question.id)}
-      {settled &&
-        turn &&
-        !(holdResults && ['queued', 'running', 'waiting'].includes(turn.status)) &&
-        !question.withheld &&
-        !turn.withheld && (
-          <AgentTurnPanel
-            turn={turn}
-            completedUpdates={completedUpdates}
-            historyLabel={results.length ? t('progress.history') : undefined}
-            live={live}
-            connection={shared.connection}
-            onResume={() => shared.act.resume(question.id)}
-          />
-        )}
+      {selectedEvidence && (
+        <AnswerDetailsDialog
+          question={selectedEvidence}
+          snapshot={shared.snapshot}
+          initialTab="process"
+          onAsk={shared.act.ask}
+          onOpenKnowledge={shared.act.openKnowledge}
+          onVerify={shared.canEdit ? () => shared.act.verify(selectedEvidence.id) : undefined}
+          open
+          onClose={() => setEvidenceId(null)}
+          onCompare={() => shared.act.compare(selectedEvidence.id)}
+        />
+      )}
     </div>
   );
 }

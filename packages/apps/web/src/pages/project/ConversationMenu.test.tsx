@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -31,20 +32,22 @@ function Top({
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [client] = useState(() => new QueryClient());
   return (
-    <QueryClientProvider client={client}>
-      <HeaderSlotContext.Provider value={slot}>
-        <div ref={setSlot} />
-        <button type="button">elsewhere</button>
-        <ConversationMenu
-          projectId="p1"
-          conversations={conversations}
-          current={current}
-          onPick={onPick}
-          onNew={onNew}
-          onDeleted={onDeleted}
-        />
-      </HeaderSlotContext.Provider>
-    </QueryClientProvider>
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <HeaderSlotContext.Provider value={slot}>
+          <div ref={setSlot} />
+          <button type="button">elsewhere</button>
+          <ConversationMenu
+            projectId="p1"
+            conversations={conversations}
+            current={current}
+            onPick={onPick}
+            onNew={onNew}
+            onDeleted={onDeleted}
+          />
+        </HeaderSlotContext.Provider>
+      </QueryClientProvider>
+    </MemoryRouter>
   );
 }
 
@@ -56,27 +59,28 @@ const deleted: ConversationDeleted = {
 };
 
 async function askToDelete(title: string) {
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  const list = screen.getByRole('dialog', { name: '대화 이력' });
-  await userEvent.click(within(list).getByRole('button', { name: `${title} 삭제` }));
+  await userEvent.click(await screen.findByRole('button', { name: '사이드바 열기' }));
+  const list = screen.getByRole('dialog', { name: '대화' });
+  await userEvent.click(within(list).getByRole('button', { name: `${title} 더보기` }));
+  await userEvent.click(within(list).getByRole('menuitem', { name: `${title} 삭제` }));
   return screen.findByRole('dialog', { name: '대화 삭제' });
 }
 
 test('the history opens onto the conversation open now, and Escape gives the focus back', async () => {
   render(<Top />);
-  const trigger = await screen.findByRole('button', { name: '대화 이력' });
-  expect(trigger).toHaveAttribute('title', '대화 이력: 둘째 대화');
+  const trigger = await screen.findByRole('button', { name: '사이드바 열기' });
+  expect(trigger).toHaveAttribute('title', '사이드바 열기');
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   trigger.focus();
   await userEvent.keyboard('{Enter}');
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  const list = screen.getByRole('dialog', { name: '대화 이력' });
+  const list = screen.getByRole('dialog', { name: '대화' });
   expect(trigger).toHaveAttribute('aria-controls', list.id);
-  expect(within(list).getByRole('button', { name: /^둘째 대화(?! 삭제)/ })).toHaveFocus();
+  expect(within(list).getByRole('button', { name: /^둘째 대화(?! 삭제| 더보기)/ })).toHaveFocus();
   // The count is the list's heading, not a number in the control.
   expect(within(list).getByRole('list', { name: '대화 2개' })).toBeInTheDocument();
   await userEvent.keyboard('{Escape}');
-  expect(screen.queryByRole('dialog', { name: '대화 이력' })).toBeNull();
+  expect(screen.queryByRole('dialog', { name: '대화' })).toBeNull();
   expect(trigger).toHaveFocus();
   // No menu is claimed that is not one.
   expect(screen.queryByRole('menu')).toBeNull();
@@ -84,8 +88,8 @@ test('the history opens onto the conversation open now, and Escape gives the foc
 
 test('with no conversation open the control says what it opens', async () => {
   render(<Top current={null} />);
-  const icon = await screen.findByRole('button', { name: '대화 이력' });
-  expect(icon).toHaveAttribute('title', '대화 이력');
+  const icon = await screen.findByRole('button', { name: '사이드바 열기' });
+  expect(icon).toHaveAttribute('title', '사이드바 열기');
   expect(icon).toHaveTextContent('');
   expect(icon).toHaveAttribute('aria-haspopup', 'dialog');
 });
@@ -95,22 +99,24 @@ test('a new conversation starts from the control and from the top of the list', 
   render(<Top onNew={onNew} />);
   await userEvent.click(await screen.findByRole('button', { name: '새 대화' }));
   expect(onNew).toHaveBeenCalledTimes(1);
-  const trigger = screen.getByRole('button', { name: /대화 이력/ });
+  const trigger = screen.getByRole('button', { name: '사이드바 열기' });
   await userEvent.click(trigger);
-  const list = screen.getByRole('dialog', { name: '대화 이력' });
+  const list = screen.getByRole('dialog', { name: '대화' });
   await userEvent.click(within(list).getByRole('button', { name: '새 대화' }));
   expect(onNew).toHaveBeenCalledTimes(2);
-  expect(screen.queryByRole('dialog', { name: '대화 이력' })).toBeNull();
+  expect(screen.queryByRole('dialog', { name: '대화' })).toBeNull();
   expect(trigger).toHaveFocus();
 });
 
 test('the arrow keys walk the list round, and a pick closes it', async () => {
   const onPick = vi.fn();
   render(<Top onPick={onPick} />);
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  const list = screen.getByRole('dialog', { name: '대화 이력' });
+  await userEvent.click(await screen.findByRole('button', { name: '사이드바 열기' }));
+  const list = screen.getByRole('dialog', { name: '대화' });
   const fresh = within(list).getByRole('button', { name: '새 대화' });
-  const first = within(list).getByRole('button', { name: /^첫 대화(?! 삭제)/ });
+  const first = within(list).getByRole('button', { name: /^첫 대화(?! 삭제| 더보기)/ });
+  await userEvent.keyboard('{ArrowDown}');
+  expect(within(list).getByRole('link', { name: '프로젝트 목록' })).toHaveFocus();
   await userEvent.keyboard('{ArrowDown}');
   expect(fresh).toHaveFocus();
   await userEvent.keyboard('{ArrowDown}');
@@ -118,17 +124,17 @@ test('the arrow keys walk the list round, and a pick closes it', async () => {
   await userEvent.keyboard('{ArrowDown}');
   expect(first).toHaveFocus();
   await userEvent.keyboard('{End}');
-  expect(within(list).getByRole('button', { name: /^둘째 대화(?! 삭제)/ })).toHaveFocus();
+  expect(within(list).getByRole('button', { name: /^둘째 대화(?! 삭제| 더보기)/ })).toHaveFocus();
   await userEvent.keyboard('{Home}{ArrowUp}{ArrowUp}{Enter}');
   expect(onPick).toHaveBeenCalledWith('c1');
-  expect(screen.queryByRole('dialog', { name: '대화 이력' })).toBeNull();
+  expect(screen.queryByRole('dialog', { name: '대화' })).toBeNull();
 });
 
 test('the modal stays open until explicitly dismissed', async () => {
   render(<Top />);
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await userEvent.click(await screen.findByRole('button', { name: '사이드바 열기' }));
   act(() => screen.getByRole('button', { name: 'elsewhere' }).focus());
-  expect(screen.getByRole('dialog', { name: '대화 이력' })).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '대화' })).toBeInTheDocument();
 });
 
 test('a long list is found by its words, and Enter opens the first found', async () => {
@@ -140,8 +146,8 @@ test('a long list is found by its words, and Enter opens the first found', async
   }));
   const onPick = vi.fn();
   render(<Top conversations={many} current={null} onPick={onPick} />);
-  await userEvent.click(await screen.findByRole('button', { name: '대화 이력' }));
-  const list = screen.getByRole('dialog', { name: '대화 이력' });
+  await userEvent.click(await screen.findByRole('button', { name: '사이드바 열기' }));
+  const list = screen.getByRole('dialog', { name: '대화' });
   await userEvent.click(within(list).getByRole('searchbox', { name: '대화 찾기' }));
   await userEvent.keyboard('없는 말');
   expect(within(list).getByText('찾는 대화가 없습니다.')).toBeInTheDocument();
@@ -154,8 +160,12 @@ test('a long list is found by its words, and Enter opens the first found', async
 
 test('even a short list offers search in the popup', async () => {
   render(<Top />);
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  expect(screen.getByRole('searchbox', { name: '대화 찾기' })).toBeVisible();
+  await userEvent.click(await screen.findByRole('button', { name: '사이드바 열기' }));
+  expect(
+    within(screen.getByRole('dialog', { name: '대화' })).getByRole('searchbox', {
+      name: '대화 찾기',
+    }),
+  ).toBeVisible();
 });
 
 test.each([
@@ -164,12 +174,14 @@ test.each([
 ])('confirming IME text keeps the history open (%j)', async (composition) => {
   const onPick = vi.fn();
   render(<Top onPick={onPick} />);
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  const input = screen.getByRole('searchbox', { name: '대화 찾기' });
+  await userEvent.click(await screen.findByRole('button', { name: '사이드바 열기' }));
+  const input = within(screen.getByRole('dialog', { name: '대화' })).getByRole('searchbox', {
+    name: '대화 찾기',
+  });
   fireEvent.change(input, { target: { value: '첫' } });
   fireEvent.keyDown(input, { key: 'Enter', ...composition });
   expect(onPick).not.toHaveBeenCalled();
-  expect(screen.getByRole('dialog', { name: '대화 이력' })).toBeVisible();
+  expect(screen.getByRole('dialog', { name: '대화' })).toBeVisible();
   expect(input).toHaveValue('첫');
   fireEvent.keyDown(input, { key: 'Enter', isComposing: false, keyCode: 13 });
   expect(onPick).toHaveBeenCalledWith('c1');
@@ -181,7 +193,7 @@ test('each conversation has a delete that asks first, saying what goes and what 
   const onDeleted = vi.fn();
   render(<Top onDeleted={onDeleted} />);
   const dialog = await askToDelete('첫 대화');
-  expect(screen.getByRole('dialog', { name: '대화 이력', hidden: true })).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '대화', hidden: true })).toBeInTheDocument();
   expect(within(dialog).getByText('“첫 대화” 대화를 삭제할까요?')).toBeInTheDocument();
   expect(within(dialog).getByText(/질문·답변이 지워집니다/)).toBeInTheDocument();
   expect(within(dialog).getByText(/프로젝트 지식이라 그대로 남습니다/)).toBeInTheDocument();
@@ -193,12 +205,12 @@ test('each conversation has a delete that asks first, saying what goes and what 
 
 test('the arrow keys walk the conversations, not their deletes', async () => {
   render(<Top />);
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  const list = screen.getByRole('dialog', { name: '대화 이력' });
+  await userEvent.click(await screen.findByRole('button', { name: '사이드바 열기' }));
+  const list = screen.getByRole('dialog', { name: '대화' });
   await userEvent.keyboard('{End}');
-  expect(within(list).getByRole('button', { name: /^둘째 대화(?! 삭제)/ })).toHaveFocus();
+  expect(within(list).getByRole('button', { name: /^둘째 대화(?! 삭제| 더보기)/ })).toHaveFocus();
   await userEvent.tab();
-  expect(within(list).getByRole('button', { name: '둘째 대화 삭제' })).toHaveFocus();
+  expect(within(list).getByRole('button', { name: '둘째 대화 더보기' })).toHaveFocus();
 });
 
 test('a deletion confirmed is sent, and the menu is told what it removed', async () => {
@@ -231,4 +243,18 @@ test('a conversation still answering is not deleted, and the dialog says why', a
   );
   expect(onDeleted).not.toHaveBeenCalled();
   expect(screen.getByRole('dialog', { name: '대화 삭제' })).toBeInTheDocument();
+});
+
+test('desktop navigation shows existing history and new chat without a popup or folders', async () => {
+  const onPick = vi.fn();
+  const onNew = vi.fn();
+  render(<Top onPick={onPick} onNew={onNew} />);
+  const sidebar = screen.getByRole('complementary', { name: '대화' });
+  expect(within(sidebar).getByRole('link', { name: '프로젝트 목록' })).toHaveAttribute('href', '/');
+  expect(within(sidebar).getAllByRole('listitem')).toHaveLength(2);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await userEvent.click(within(sidebar).getByRole('button', { name: /^첫 대화(?! 삭제| 더보기)/ }));
+  expect(onPick).toHaveBeenCalledWith('c1');
+  await userEvent.click(within(sidebar).getByRole('button', { name: '새 대화' }));
+  expect(onNew).toHaveBeenCalledOnce();
 });
