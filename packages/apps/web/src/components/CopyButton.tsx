@@ -25,10 +25,11 @@ export function CopyButton({ text, said }: { text: string; said: Said }) {
     }
   };
   const Icon = state === 'copied' ? Check : state === 'failed' ? AlertTriangle : Copy;
+  const label = state === 'idle' ? said.copy : said[state];
   return (
-    <button type="button" data-state={state} onClick={() => void copy()}>
+    <button type="button" aria-label={label} data-state={state} onClick={() => void copy()}>
       <Icon size={13} aria-hidden="true" />
-      <span role="status">{state === 'idle' ? said.copy : said[state]}</span>
+      <span role="status">{label}</span>
     </button>
   );
 }

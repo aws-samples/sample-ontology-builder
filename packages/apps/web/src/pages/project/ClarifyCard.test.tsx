@@ -108,7 +108,7 @@ test('an option shows the values it means, never the table or column it refers t
   expect(container.textContent).not.toMatch(/devices|device_state|\bday\b/);
 });
 
-test('an accepted clarification folds its old choices and preserves the question in history', async () => {
+test('an accepted clarification supplies a read-only receipt without a nested disclosure', () => {
   const onReply = vi.fn();
   const { container } = render(
     <ClarifyCard
@@ -120,10 +120,8 @@ test('an accepted clarification folds its old choices and preserves the question
   );
   expect(screen.queryByRole('radio')).toBeNull();
   expect(screen.queryByRole('button', { name: '답하기' })).toBeNull();
-  const history = container.querySelector('details')!;
-  expect(history.open).toBe(false);
-  await userEvent.click(screen.getByText('선택한 답변을 제출했습니다.'));
-  expect(history.open).toBe(true);
+  expect(container.querySelector('details')).toBeNull();
+  expect(screen.getByText('선택한 답변을 제출했습니다.')).toBeVisible();
   expect(screen.getByText('활성 사용자는 무엇인가요?')).toBeVisible();
   expect(onReply).not.toHaveBeenCalled();
 });

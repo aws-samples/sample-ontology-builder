@@ -1,3 +1,4 @@
+import { conversationHistory } from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { showcase, showcaseQuestions } from './showcase';
 
@@ -56,7 +57,7 @@ async function asking(page: Page, width?: number) {
   );
   await page.setViewportSize({ width: width ?? 1280, height: 900 });
   await page.goto(`/projects/${id}`);
-  await page.getByRole('button', { name: /대화 이력/ }).click();
+  await conversationHistory(page);
   await page
     .getByRole('button', { name: new RegExp(showcaseQuestions[0].question) })
     .first()
@@ -72,7 +73,7 @@ test('how the question was read is on the answer, quiet, between the chart and t
 }) => {
   // A card narrow enough for the reading to run past its two lines, so the rest is a click
   // away (on a wide card it fits, and no button is shown).
-  const card = await asking(page, 700);
+  const card = await asking(page, 390);
   if (shots) await card.screenshot({ path: `${shots}/1-card.png` });
   const reason = card.locator('.answer-reason p');
   await expect(reason).toHaveText(SHOWN);
@@ -115,7 +116,7 @@ test('how the question was read is on the answer, quiet, between the chart and t
 });
 
 test("a chart's time labels never run into each other, the last two either", async ({ page }) => {
-  const card = await asking(page, 700);
+  const card = await asking(page, 390);
   const plot = card.getByRole('group', { name: /추이/ });
   if (shots) await plot.screenshot({ path: `${shots}/2-axis.png` });
   const boxes = await plot.evaluate((el) =>

@@ -1,5 +1,4 @@
-import { Check, ChevronDown, RotateCcw, X } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowUpRight, ListTree, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNow } from '../../components/useNow';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
@@ -85,15 +84,17 @@ function stations(turn: AgentTurn): Station[] {
   return found;
 }
 
-/** One stable status line follows real work; the full process stays folded after completion. */
+/** Live work stays in place; completed steps open from that reply's history button. */
 export function AgentTurnPanel({
   turn,
   onResume,
   connection,
   live,
   forceActive = false,
-  historyLabel,
+  subject,
   completedUpdates = [],
+  evidence = [],
+  onEvidence,
 }: {
   turn: AgentTurn;
   onResume: () => void;
@@ -101,12 +102,14 @@ export function AgentTurnPanel({
   /** What the turn's stream says it is doing: its steps, with their names and times. */
   live?: LiveTurn;
   forceActive?: boolean;
-  historyLabel?: string;
+  subject?: string;
   /** The owner has applied current question, language and access checks. */
   completedUpdates?: readonly { sequence: number; text: string }[];
+  evidence?: readonly { id: string; label: string }[];
+  onEvidence?: (id: string) => void;
 }) {
   const { t } = useTranslation('agent');
-  const [expanded, setExpanded] = useState(false);
+  const { t: projectText } = useTranslation('project');
   const active =
     (forceActive || ['queued', 'running'].includes(turn.status)) && !turn.cancel_requested;
   const now = useNow(active);
@@ -162,8 +165,39 @@ export function AgentTurnPanel({
     <HistoryRecord
       kind="process"
       id={turn.id}
-      label={historyLabel ?? t('title')}
-      active={!active && ['completed', 'failed', 'cancelled'].includes(turn.status)}
+      label={subject}
+      detail={t('seconds', { count: seconds })}
+      active={!active}
+      actions={
+        evidence.length && onEvidence
+          ? (close) => (
+              <div
+                className="agent-evidence-links"
+                role="group"
+                aria-label={projectText('activity.evidence')}
+              >
+                {evidence.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-label={projectText('activity.evidenceFor', { question: item.label })}
+                    onClick={() => {
+                      close();
+                      onEvidence(item.id);
+                    }}
+                  >
+                    <ListTree size={15} aria-hidden="true" />
+                    <span>
+                      {evidence.length > 1 && <strong>{item.label}</strong>}
+                      <span>{projectText('activity.viewEvidence')}</span>
+                    </span>
+                    <ArrowUpRight size={14} aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            )
+          : undefined
+      }
     >
       <div
         className="agent-turn"
@@ -187,21 +221,7 @@ export function AgentTurnPanel({
             <CurrentCalculation plans={turn.current_plans ?? []} />
           </>
         ) : (
-          <details
-            className="agent-turn-history"
-            open={expanded || undefined}
-            onToggle={(event) => setExpanded(event.currentTarget.open)}
-          >
-            <summary>
-              {turn.status === 'failed' || turn.status === 'cancelled' ? (
-                <X size={14} aria-hidden="true" />
-              ) : (
-                <Check size={14} aria-hidden="true" />
-              )}
-              <span>{historyLabel ?? t('title')}</span>
-              <small>{t('seconds', { count: seconds })}</small>
-              <ChevronDown size={14} className="agent-turn-chevron" aria-hidden="true" />
-            </summary>
+          <div className="agent-turn-history">
             <StepList steps={steps} label={t('title')} />
             {turn.status === 'completed' &&
               !turn.cancel_requested &&
@@ -214,7 +234,7 @@ export function AgentTurnPanel({
                   ))}
                 </div>
               )}
-          </details>
+          </div>
         )}
         {reconnect && (
           <div className="agent-connection" role="status">

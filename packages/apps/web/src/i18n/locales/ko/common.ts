@@ -26,7 +26,7 @@ export default {
     backToProjects: '모든 프로젝트로 돌아가기: {{name}}',
     brand: 'Knoria 프로젝트',
   },
-  account: { label: '계정: {{name}}', signOut: '로그아웃' },
+  account: { language: '언어', label: '계정: {{name}}', signOut: '로그아웃' },
   auth: {
     failed: '로그인에 실패했습니다: {{message}}',
     signingIn: '로그인 중',

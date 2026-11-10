@@ -8,13 +8,20 @@ import { projectsApi } from '../lib/projects';
 import { ApiError } from '../lib/api';
 import { useRealtimeQuery } from '../lib/useRealtime';
 import { AccountMenu } from './AccountMenu';
+import { SidebarAccountMenu } from './SidebarAccountMenu';
 import { LanguageMenu } from './LanguageMenu';
-import { HeaderSlotContext } from './HeaderSlot';
+import { HeaderSlotContext, WorkspaceChromeContext } from './HeaderSlot';
 import './app-shell.css';
 import { keys } from '../lib/query-keys';
 
-/** Inside a project the header carries the way back to all projects. */
-function HeaderProject({ projectId }: { projectId: string }) {
+/** The authorized project name and way back, in the sidebar or header. */
+function HeaderProject({
+  projectId,
+  titleOnly = false,
+}: {
+  projectId: string;
+  titleOnly?: boolean;
+}) {
   const { t } = useTranslation();
   const realtime = useRealtimeQuery(projectId, 'access', keys.projectDetail(projectId));
   const project = useQuery({
@@ -33,10 +40,22 @@ function HeaderProject({ projectId }: { projectId: string }) {
     : unavailable
       ? t('shell.allProjects')
       : (project.data?.name ?? t('shell.allProjects'));
+  if (titleOnly) {
+    return (
+      <strong
+        aria-busy={pending || undefined}
+        title={!pending && !unavailable ? project.data?.name : undefined}
+      >
+        {!pending && !unavailable ? project.data?.name : undefined}
+      </strong>
+    );
+  }
   return (
     <Link
       className="header-project"
       to="/"
+      data-history-stop
+      title={t('shell.allProjects')}
       aria-busy={pending || undefined}
       aria-label={t('shell.backToProjects', { name: name ?? t('shell.allProjects') })}
     >
@@ -48,32 +67,50 @@ function HeaderProject({ projectId }: { projectId: string }) {
 
 export function AppShell() {
   const projectId = useMatch('/projects/:projectId/*')?.params.projectId;
+  const workspace = Boolean(useMatch('/projects/:projectId'));
   const { t } = useTranslation();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   return (
     <HeaderSlotContext.Provider value={slot}>
-      <div className="app-shell">
-        <AuroraField />
-        <header className="global-header">
-          <div className="global-header-left">
-            <Link className="brand" to="/" aria-label={t('shell.brand')}>
-              <img src="/brand-mark.svg" alt="" />
-              <span>Knoria</span>
-            </Link>
-            <span className="header-divider" aria-hidden="true" />
-            {projectId && <HeaderProject key={projectId} projectId={projectId} />}
-          </div>
-          <div className="global-header-right">
-            {/* A page puts its own controls here (the conversations of a project). */}
-            <div ref={setSlot} className="header-slot" />
-            <LanguageMenu />
-            <AccountMenu />
-          </div>
-        </header>
-        <main id="main-content">
-          <Outlet />
-        </main>
-      </div>
+      <WorkspaceChromeContext.Provider
+        value={
+          workspace && projectId
+            ? {
+                project: <HeaderProject key={projectId} projectId={projectId} titleOnly />,
+                controls: (
+                  <SidebarAccountMenu>
+                    <div ref={setSlot} className="workspace-project-controls" />
+                  </SidebarAccountMenu>
+                ),
+              }
+            : null
+        }
+      >
+        <div className="app-shell" data-workspace={workspace || undefined}>
+          <AuroraField />
+          {!workspace && (
+            <header className="global-header">
+              <div className="global-header-left">
+                <Link className="brand" to="/" aria-label={t('shell.brand')}>
+                  <img src="/brand-mark.svg" alt="" />
+                  <span>Knoria</span>
+                </Link>
+                <span className="header-divider" aria-hidden="true" />
+                {projectId && <HeaderProject key={projectId} projectId={projectId} />}
+              </div>
+              <div className="global-header-right">
+                {/* A page puts its own controls here (the conversations of a project). */}
+                <div ref={setSlot} className="header-slot" />
+                <LanguageMenu />
+                <AccountMenu />
+              </div>
+            </header>
+          )}
+          <main id="main-content">
+            <Outlet />
+          </main>
+        </div>
+      </WorkspaceChromeContext.Provider>
     </HeaderSlotContext.Provider>
   );
 }

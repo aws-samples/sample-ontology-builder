@@ -1,3 +1,4 @@
+import { conversationHistory } from './conversation-navigation';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { showcase } from './showcase';
@@ -98,13 +99,8 @@ test('the open conversation and what is being written survive leaving the page a
   page,
 }) => {
   await page.goto(`/projects/${id}`);
-  await page.getByRole('button', { name: /대화 이력/ }).click();
-  await page
-    .getByRole('dialog', { name: /대화 이력/ })
-    .getByRole('list')
-    .getByRole('button')
-    .first()
-    .click();
+  await conversationHistory(page);
+  await (await conversationHistory(page)).getByRole('list').getByRole('button').first().click();
   await expect(page).toHaveURL(/conversation=c1/);
   // Written once the conversation is open: a draft belongs to the conversation it is written in.
   await expect(page.getByRole('article', { name: /Revenue by channel/ })).toBeVisible();
@@ -249,6 +245,13 @@ test('a window opened while Knoria AI is open does not bring it over the window,
   const box = page.getByLabel('Knoria AI에게');
   await expect(box).toBeVisible();
   await box.fill('keep this');
+  // Knowledge now sits on the right. Move the floating assistant aside before
+  // opening a knowledge decision, using its normal drag handle.
+  const handle = (await page.locator('.steward-head').boundingBox())!;
+  await page.mouse.move(handle.x + 90, handle.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(300, 140, { steps: 12 });
+  await page.mouse.up();
   await topDecisions(page)
     .getByRole('button', { name: /^우선 결정/ })
     .click();

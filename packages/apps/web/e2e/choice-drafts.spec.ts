@@ -1,3 +1,4 @@
+import { conversationHistory } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
@@ -196,10 +197,10 @@ test('older choices and partial-result barriers survive a newer request and conv
   ).toBe(true);
   await expect(earlierExchange.locator('.request-selection-summary')).toHaveCount(0);
   await expect(page.getByText('HIDDEN-PARTIAL-RECORD')).toHaveCount(0);
-  await page.getByRole('button', { name: /대화 이력/ }).click();
+  await conversationHistory(page);
   await page.getByRole('button', { name: /^(?!.* 삭제$).*다른 대화/ }).click();
   await expect(page.getByText('다른 대화의 저장된 답변입니다.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /대화 이력/ }).click();
+  await conversationHistory(page);
   await page.getByRole('button', { name: /^(?!.* 삭제$).*이전 기기 조회/ }).click();
   const restored = page.getByRole('radio', { name: /전체 회사/ });
   await expect(restored).toHaveAttribute('aria-checked', 'true');

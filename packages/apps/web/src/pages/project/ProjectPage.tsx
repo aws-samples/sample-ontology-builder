@@ -207,6 +207,24 @@ export function ProjectPage() {
             </div>
           )}
           <div className="glass-workspace" data-arriving={workspaceLoading || undefined}>
+            <Conversation
+              arriving={workspaceLoading}
+              onTrace={setAnswerTrace}
+              projectId={projectId}
+              enabled={(sources.data?.sources.length ?? 0) > 0 || hasDocuments}
+              documentReady={documentsReady || Boolean(sourcePage?.has_usable_knowledge)}
+              hasDocuments={hasDocuments}
+              sourceCount={sources.data?.sources.length ?? 0}
+              sourcesKnown={sources.isSuccess}
+              running={activity.running[0]}
+              canConnect={role !== 'viewer'}
+              onAskReady={(send) => {
+                askHere.current = send;
+              }}
+              onStart={start}
+              canEdit={canImprove}
+              onOpenKnowledge={(trace) => openKnowledge(undefined, undefined, trace)}
+            />
             <div className="arrival-part" inert={workspaceLoading}>
               {workspaceLoading ? (
                 <aside
@@ -241,24 +259,6 @@ export function ProjectPage() {
                 />
               )}
             </div>
-            <Conversation
-              arriving={workspaceLoading}
-              onTrace={setAnswerTrace}
-              projectId={projectId}
-              enabled={(sources.data?.sources.length ?? 0) > 0 || hasDocuments}
-              documentReady={documentsReady || Boolean(sourcePage?.has_usable_knowledge)}
-              hasDocuments={hasDocuments}
-              sourceCount={sources.data?.sources.length ?? 0}
-              sourcesKnown={sources.isSuccess}
-              running={activity.running[0]}
-              canConnect={role !== 'viewer'}
-              onAskReady={(send) => {
-                askHere.current = send;
-              }}
-              onStart={start}
-              canEdit={canImprove}
-              onOpenKnowledge={(trace) => openKnowledge(undefined, undefined, trace)}
-            />
           </div>
 
           <SourcesModal

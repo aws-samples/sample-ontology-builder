@@ -1,4 +1,4 @@
-import { Check, ChevronDown, HelpCircle, PenLine } from 'lucide-react';
+import { Check, HelpCircle, PenLine } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { ClarifyReply, Question } from '../../lib/questions';
@@ -121,14 +121,13 @@ function SingleClarifyCard({
 
   if (question.status === 'clarified') {
     return (
-      <details className="clarification-receipt">
-        <summary>
+      <div className="clarification-receipt">
+        <p className="clarification-receipt-status">
           <Check size={14} aria-hidden="true" />
           <span>{t('clarify.submitted')}</span>
-          <ChevronDown size={13} className="clarification-receipt-chevron" aria-hidden="true" />
-        </summary>
+        </p>
         <p>{clarification.question}</p>
-      </details>
+      </div>
     );
   }
   return (
