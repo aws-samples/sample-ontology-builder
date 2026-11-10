@@ -39,9 +39,12 @@ def test_cli_migration_promotion_dispatches_graph_loader_and_project_translation
         document_bucket="migration-documents",
         graph_loader_function_name="graph-loader",
         source_function_name="source-worker",
+        membership_writes=False,
     )
     calls = []
     monkeypatch.setattr(knoria_ops, "deployed_settings", lambda: settings)
+    # write_settings reads the live Lambda environment; this test drives the CLI offline.
+    monkeypatch.setattr(identifier_migrate, "write_settings", lambda: settings)
     monkeypatch.setattr(lambdas, "start", lambda name, payload: calls.append((name, payload)))
     with mock_aws():
         boto3.client("dynamodb").create_table(
