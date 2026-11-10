@@ -246,7 +246,8 @@ def test_permutation_and_duplicate_membership_rows_do_not_change_compiled_answer
 
 @pytest.mark.oracle
 @pytest.mark.skipif(
-    os.environ.get("KNORIA_ORACLE") != "1", reason="membership survey needs KNORIA_ORACLE=1"
+    os.environ.get("KNORIA_ORACLE") != "1",
+    reason="the oracle runs with KNORIA_ORACLE=1 (membership survey)",
 )
 def test_generated_memberships_all_match_the_independent_set_interpreter():
     n = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "200"))

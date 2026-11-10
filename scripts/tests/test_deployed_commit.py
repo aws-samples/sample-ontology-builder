@@ -164,7 +164,12 @@ def test_first_activation_is_after_approval_before_cdk_and_survives_deploy_failu
     steps = _deploy_app()
     [index] = [i for i, step in enumerate(steps) if "cdk deploy Knoria-App" in step]
     config = tmp_path / "mise.toml"
-    config.write_text("[tasks.release-check]\nrun = " + json.dumps(steps[index:]) + "\n")
+    # mise puts the tools it manages (uv, pnpm) ahead of PATH, as on the CI image;
+    # the fakes come first through the task config itself.
+    config.write_text(
+        "[env]\n_.path = " + json.dumps([str(scripts)]) + "\n"
+        "[tasks.release-check]\nrun = " + json.dumps(steps[index:]) + "\n"
+    )
     env["MISE_TRUSTED_CONFIG_PATHS"] = str(config)
     result = subprocess.run(
         ["mise", "run", "release-check"],
