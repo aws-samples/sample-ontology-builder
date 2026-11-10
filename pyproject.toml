@@ -86,6 +86,7 @@ files = [
     "packages/application/questions/translation_preparation.py",
     "packages/application/questions/ontop_guard.py",
     "packages/application/questions/membership_scope.py",
+    "packages/application/questions/membership_writes.py",
     "packages/adapters/execution/deployed_runner.py",
     "packages/mcp_contract",
     "packages/apps/api/src/knoria_api",

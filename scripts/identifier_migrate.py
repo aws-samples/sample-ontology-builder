@@ -87,9 +87,20 @@ def deployed_capabilities(
             raise RuntimeError("분석 시작과 승격의 경합을 차단하는 쓰기 보완을 먼저 배포하세요.")
 
 
-def services() -> tuple[Settings, IdentifierMigrations]:
+def write_settings() -> Settings:
+    """The new write switch is live authority, never a local/cache value left over."""
+    from deployed_commit import deployed_env
     from knoria_ops import deployed_settings
+    from membership_activation import Unknown, activated, deployed_writes
 
+    environment = deployed_env()
+    enabled = deployed_writes(environment)
+    if enabled and not activated(environment):
+        raise Unknown("membership: operator writes require confirmed activation history")
+    return deployed_settings().model_copy(update={"membership_writes": enabled})
+
+
+def services() -> tuple[Settings, IdentifierMigrations]:
     from adapters.execution.question_starters import graph_loader
     from adapters.execution.translation import translation_starter
     from adapters.persistence.analysis_store import DynamoAnalysisRepository
@@ -108,7 +119,7 @@ def services() -> tuple[Settings, IdentifierMigrations]:
     from application.knowledge.translation import after_publish
     from application.projects.repository import knowledge_languages
 
-    settings = deployed_settings()
+    settings = write_settings()
     projects = DynamoProjectRepository(settings.table_name)
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     inventory = IdentifierInventory(
@@ -127,6 +138,7 @@ def services() -> tuple[Settings, IdentifierMigrations]:
         DynamoIdentifierRepository(settings.table_name),
         inventory,
         inventory.source_names,
+        membership_writes=settings.membership_writes,
         after_publish=after_publish(
             graph_loader(settings.graph_loader_function_name),
             translation_starter(settings.source_function_name),
@@ -161,6 +173,9 @@ def executor(settings: Settings) -> Callable[[KnowledgeSnapshot, BenchmarkCase, 
     )
 
     def execute(snapshot: KnowledgeSnapshot, case: BenchmarkCase, budget: int) -> QueryResult:
+        from application.questions.membership_writes import admit_spec
+
+        admit_spec(case.spec, enabled=settings.membership_writes)
         if case.spec is not None:
             compiled = compile_plan(snapshot, case.spec, today_is=case.as_of)
             sql, base = compiled.sql, compiled.base_table

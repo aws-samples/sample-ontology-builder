@@ -201,7 +201,9 @@ def _analysis() -> Pipeline:
         readings=MetricReadings(DynamoExpansionRepository(settings.table_name)),
         semantics_budget_share=settings.semantics_budget_share,
         questions=DynamoQuestionRepository(
-            settings.table_name, S3ArtifactStore(settings.artifact_bucket)
+            settings.table_name,
+            S3ArtifactStore(settings.artifact_bucket),
+            membership_writes=settings.membership_writes,
         ),
         languages=lambda project_id: knowledge_languages(
             DynamoProjectRepository(settings.table_name), project_id

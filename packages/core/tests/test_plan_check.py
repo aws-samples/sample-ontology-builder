@@ -1423,3 +1423,62 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
     with pytest.raises(PlanBug) as guarded:
         as_day(replace(bound.measures[0].time, type="string", form=None), exp.column("x"))
     assert guarded.value.code == "bug.date_form"
+
+
+def test_i5_binary_sum_checks_each_operand_independently():
+    from core.query.plan.nodes import DerivedFigure
+
+    def added(first, second):
+        _, original = planned(measures=[first, second])
+        part = project_of(original)
+        left, right = [output.name for output in part.outputs if output.role == "measure"]
+        return Derive(
+            input=part,
+            figures=(DerivedFigure(name="added", op="sum", of=left, other=right),),
+        )
+
+    total = amount()
+    count = Measure(table="dw.orders", aggregation="count", label="orders")
+    average = Measure(table="dw.orders", column="amt", aggregation="avg", label="average amount")
+    check_i5(added(total, count))
+    for first, second in ((average, count), (total, average)):
+        with pytest.raises(PlanBug) as error:
+            check_i5(added(first, second))
+        assert error.value.code == "bug.additive"
+        assert error.value.params["measure"] == average.label
+        operation = error.value.params["what"]
+        assert isinstance(operation, str) and operation.strip()
+
+
+def test_i5_snapshot_share_must_keep_its_day_in_the_denominator():
+    from core.query.plan.nodes import DerivedFigure
+
+    count = Measure(table="dw.daily", aggregation="count", label="daily members")
+    _, original = planned(
+        measures=[count],
+        dimensions=[
+            Dimension(table="dw.daily", column="base_dt", label="day", time_grain="day"),
+            Dimension(table="dw.daily", column="user_id", label="member"),
+        ],
+        period=JULY,
+    )
+    part = project_of(original)
+    assert isinstance(part.input, Aggregate)
+    [figure] = part.input.measures
+    assert figure.measure.additivity.kind == "semi_additive"
+    [day] = [
+        key.name
+        for key in part.input.grain
+        if key.grain == "day"
+        and key.column.name == figure.measure.additivity.along
+        and not key.column.via
+    ]
+    [value] = [output.name for output in part.outputs if output.role == "measure"]
+    share = DerivedFigure(name="share", op="share", of=value, within=(day,))
+    check_i5(Derive(input=part, figures=(share,)))
+    with pytest.raises(PlanBug) as error:
+        check_i5(Derive(input=part, figures=(replace(share, within=()),)))
+    assert error.value.code == "bug.additive"
+    assert error.value.params["measure"] == figure.measure.label
+    operation = error.value.params["what"]
+    assert isinstance(operation, str) and operation.strip()

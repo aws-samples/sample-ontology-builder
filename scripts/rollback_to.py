@@ -468,17 +468,16 @@ def rollback(
     deploy: Callable[[Path], int] = deploy_app,
     running: str = "",
     source_manifest_writes: bool = False,
-    membership_reader_version: int = 0,
+    membership_activated: bool = False,
     question_body: QuestionBody | None = None,
 ) -> int:
     commit = check_tree(ref, tree)
     if running == commit:
         raise Refused(f"{ref} ({commit[:12]}) is the release deployed")
-    if membership_reader_version and membership_reader_version not in reader_versions(
-        tree, "MEMBERSHIP_READER_VERSIONS"
-    ):
+    if membership_activated and not membership_reader(tree):
         raise Refused(
-            "The deployed membership reader establishes a rollback floor. "
+            "Membership writes have been activated; the activation tag preserves the "
+            "rollback floor. "
             "Completed answers and saved specs retain membership meaning; clearing pending "
             "questions is insufficient. Use a membership-compatible target; nothing changed."
         )
@@ -559,15 +558,23 @@ def main() -> int:
 
     settings = get_settings()
     try:
-        membership_version = deployed_env().get("KNORIA_MEMBERSHIP_READER_VERSION", "")
+        from membership_activation import Unknown as ActivationUnknown
+        from membership_activation import activated
+
+        environment = deployed_env()
+        membership_version = environment.get("KNORIA_MEMBERSHIP_READER_VERSION", "")
         if membership_version not in ("", "1"):
             raise Refused("Cannot identify the deployed membership reader version; nothing changed")
+        try:
+            membership_activated = activated(environment)
+        except ActivationUnknown as error:
+            raise Refused(str(error)) from error
         return rollback(
             args.ref,
             args.tree.resolve(),
             settings.table_name,
             source_manifest_writes=settings.source_manifest_writes,
-            membership_reader_version=int(membership_version or "0"),
+            membership_activated=membership_activated,
             dry_run=args.dry_run,
             format_of=s3_format(settings.artifact_bucket),
             question_body=s3_question_body(settings.artifact_bucket),

@@ -123,7 +123,7 @@ class CaseRunner(QuestionRunner):
     ) -> CaseRunner:
         values = {f.name: getattr(runner, f.name) for f in fields(QuestionRunner) if f.init}
         values |= {
-            "questions": InMemoryQuestionRepository(),
+            "questions": InMemoryQuestionRepository(membership_writes=runner.membership_writes),
             "changes": InMemoryChangeRepository(),
             # Documents describe the stored knowledge, not a candidate's (as the engine path).
             "evidence": None if changed else runner.evidence,
@@ -667,7 +667,7 @@ def execute(
     try:
         private = replace(
             runner,
-            questions=InMemoryQuestionRepository(),
+            questions=InMemoryQuestionRepository(membership_writes=runner.membership_writes),
             changes=InMemoryChangeRepository(),
             artifacts=PrivateArtifacts(runner.artifacts),
             version=run.base_version,

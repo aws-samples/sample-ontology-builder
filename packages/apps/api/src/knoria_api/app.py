@@ -219,7 +219,11 @@ def create_app(
         app.state.analyses = DynamoAnalysisRepository(settings.table_name, app.state.artifacts)
         app.state.csv_uploads = DynamoUploadRepository(settings.table_name)
         app.state.knowledge = DynamoKnowledgeRepository(settings.table_name)
-        app.state.questions = DynamoQuestionRepository(settings.table_name, app.state.artifacts)
+        app.state.questions = DynamoQuestionRepository(
+            settings.table_name,
+            app.state.artifacts,
+            membership_writes=settings.membership_writes,
+        )
         app.state.conversations = DynamoConversationRepository(settings.table_name)
         app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)
         app.state.identifiers = DynamoIdentifierRepository(settings.table_name)
@@ -234,7 +238,9 @@ def create_app(
         app.state.csv_uploads = InMemoryUploadRepository()
         app.state.knowledge = InMemoryKnowledgeRepository()
         app.state.analyses.source_epoch = app.state.knowledge.source_epoch
-        app.state.questions = InMemoryQuestionRepository()
+        app.state.questions = InMemoryQuestionRepository(
+            membership_writes=settings.membership_writes
+        )
         app.state.conversations = InMemoryConversationRepository()
         app.state.knowledge_changes = InMemoryChangeRepository(app.state.knowledge)
         app.state.identifiers = InMemoryIdentifierRepository(app.state.knowledge.source_epoch)
@@ -498,6 +504,7 @@ def create_app(
         models=settings.model_choices,
         changes=app.state.knowledge_changes,
         spec_engine=settings.spec_engine,
+        membership_writes=settings.membership_writes,
         split_questions=settings.split_questions,
     )
     if query_factory:

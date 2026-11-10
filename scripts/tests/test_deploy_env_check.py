@@ -24,6 +24,8 @@ def api_with_uploads_off(monkeypatch):
     monkeypatch.delenv("KNORIA_ONTOP", raising=False)
     monkeypatch.delenv("KNORIA_ONTOP_PROJECT", raising=False)
     monkeypatch.delenv("KNORIA_SPEC_ENGINE", raising=False)
+    monkeypatch.delenv("KNORIA_MEMBERSHIP_WRITES", raising=False)
+    monkeypatch.setattr(membership_release, "problems", lambda *_, **__: [])
     monkeypatch.setattr(deploy_env_check, "_api_env", lambda: {"KNORIA_FILE_UPLOADS": "0"})
 
 
@@ -195,18 +197,53 @@ def test_first_ontop_activation_can_use_the_translator_from_its_deployed_stack(m
 def test_membership_writer_waits_for_all_readers_and_rollback_target(monkeypatch, capsys):
     _operator(monkeypatch, {})
     monkeypatch.setenv("KNORIA_SPEC_ENGINE", "llm_membership")
+    monkeypatch.setenv("KNORIA_MEMBERSHIP_WRITES", "1")
     monkeypatch.setenv("KNORIA_ALLOW_ENV_CHANGE", "1")
-    monkeypatch.setattr(membership_release, "problems", lambda _: ["membership reader missing"])
+    monkeypatch.setattr(
+        membership_release, "problems", lambda *_, **__: ["membership reader missing"]
+    )
     assert deploy_env_check.main() == 1
     assert "membership reader missing" in capsys.readouterr().out
-    monkeypatch.setattr(membership_release, "problems", lambda _: [])
+    monkeypatch.setattr(membership_release, "problems", lambda *_, **__: [])
     assert deploy_env_check.main() == 0
 
 
-def test_default_writer_does_not_start_membership_reader_activation_check(monkeypatch):
+def test_default_writer_checks_history_without_requesting_activation(monkeypatch):
     _operator(monkeypatch, {})
-    monkeypatch.setattr(membership_release, "problems", lambda _: pytest.fail("writer is off"))
+    seen = []
+    monkeypatch.setattr(
+        membership_release,
+        "problems",
+        lambda _, *, write_enabled: seen.append(write_enabled) or [],
+    )
     assert deploy_env_check.main() == 0
+    assert seen == [False]
+
+
+def test_write_activation_is_checked_even_when_the_model_writer_is_still_llm(monkeypatch):
+    _operator(monkeypatch, {})
+    monkeypatch.setenv("KNORIA_MEMBERSHIP_WRITES", "1")
+    seen = []
+    monkeypatch.setattr(
+        membership_release,
+        "problems",
+        lambda _, *, write_enabled: seen.append(write_enabled) or [],
+    )
+    assert deploy_env_check.main() == 0
+    assert seen == [True]
+
+
+@pytest.mark.parametrize("value", ["true", "yes", "on", " 1 "])
+def test_bad_write_flags_cannot_use_the_environment_override(monkeypatch, value):
+    _operator(monkeypatch, {})
+    monkeypatch.setenv("KNORIA_MEMBERSHIP_WRITES", value)
+    monkeypatch.setenv("KNORIA_ALLOW_ENV_CHANGE", "1")
+    monkeypatch.setattr(
+        membership_release,
+        "problems",
+        lambda *_, **__: pytest.fail("a malformed switch is not a reader request"),
+    )
+    assert deploy_env_check.main() == 1
 
 
 @pytest.mark.parametrize(

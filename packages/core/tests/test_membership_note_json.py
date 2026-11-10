@@ -39,3 +39,14 @@ def test_empty_membership_population_serializes_its_zero_count_as_text_too():
     assert actual == []
     [note] = [item for item in notes if item.code == "membership.unclassified"]
     assert json.loads(note.model_dump_json())["params"]["count"] == "0"
+
+
+@pytest.mark.parametrize("bad_count", [True, False, 1.5, None, "1.5", "not-an-integer", -1, "-1"])
+def test_invalid_unclassified_count_raises_a_structured_plan_bug(bad_count):
+    """Execution metadata must not become a rounded count or an unstructured error."""
+    from core.query.plan import PlanBug
+
+    compiled = compile_plan(world(), asked(), today_is=TODAY)
+    with pytest.raises(PlanBug) as error:
+        answer_rows(compiled, [["a", "3", bad_count]])
+    assert error.value.code == "bug.output_type"

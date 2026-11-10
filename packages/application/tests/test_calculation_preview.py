@@ -47,7 +47,7 @@ def calculated():
     )
 
 
-def world():
+def world(*, membership_writes=False):
     now = datetime.now(UTC)
     question = Question(
         id="q",
@@ -59,7 +59,7 @@ def world():
         status="running",
         lease=RunLease(token="private-run-token", until=now + timedelta(minutes=5)),
     )
-    questions = InMemoryQuestionRepository()
+    questions = InMemoryQuestionRepository(membership_writes=membership_writes)
     questions.put(question)
     return questions, question
 
