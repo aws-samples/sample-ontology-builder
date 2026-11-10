@@ -86,7 +86,10 @@ def services() -> Services:
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     changes = DynamoChangeRepository(table)
     # Jobs read as the API reads them: past their deadline, failed (deadlines.py).
-    questions = Overdue(DynamoQuestionRepository(table, artifacts), deadlines.question)
+    questions = Overdue(
+        DynamoQuestionRepository(table, artifacts, membership_writes=settings.membership_writes),
+        deadlines.question,
+    )
     projects = DynamoProjectRepository(table)
     # What each member may read of the data: the snapshot the steward sees is narrowed to it.
     runner = QuestionRunner(
@@ -97,6 +100,7 @@ def services() -> Services:
         settings.llm_model_id,
         query_factory=source_query,
         model_client=question_client,
+        membership_writes=settings.membership_writes,
         changes=changes,
         scopes=projects.scope_of,
     )

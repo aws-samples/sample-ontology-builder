@@ -349,6 +349,9 @@ SAID_ONTOP = frozenset({"sparql", "message"})
 # not served.
 COMPUTED_NOTES = frozenset(
     {
+        "membership.current",
+        "membership.overlap",
+        "membership.unclassified",
         # Phrases said inside other notes.
         "unit.day",
         "unit.hour",
@@ -706,6 +709,12 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
         return _projected(
             question, scope, update={**unsaid, "answer": None, "ontop": None, "withheld": NARROWED}
         )
+    if question.answer is not None:
+        from application.questions.membership_scope import projected as membership_projected
+
+        answer = membership_projected(question.answer, scope)
+        if answer is not question.answer:
+            question = _projected(question, scope, {"answer": answer})
     held: dict[str, object] = {}
     compared = question.ontop
     if compared is not None and not _within(compared.compared_within, scope):

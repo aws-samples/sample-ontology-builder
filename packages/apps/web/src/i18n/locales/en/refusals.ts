@@ -2,6 +2,12 @@ import type ko from '../ko/refusals';
 
 /** Query refusal codes and parameters (core/query/refusals.py). */
 export default {
+  'membership.time':
+    'Membership history is unavailable, so membership at the time of the event cannot be calculated. Current membership was not substituted.',
+  'membership.unverified':
+    'The keys and relationships needed for grouping by membership are not sufficiently verified.',
+  'membership.unsupported':
+    'Grouping by current membership currently supports only verified distinct counts grouped by one classification.',
   'across.sources':
     'Tables from different sources ({{tables}}) cannot be calculated together in one question.',
   'across.unreachable':

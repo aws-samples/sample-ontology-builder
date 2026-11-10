@@ -49,6 +49,8 @@ from core.query.plan.nodes import (
     Keep,
     Limit,
     Meet,
+    MembershipRows,
+    MembershipTotals,
     Part,
     PartitionWindow,
     Pick,
@@ -491,6 +493,13 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             # 정의 표 shift.period: the days a moved figure was counted over.
             said.add(plan, note(f"shift.{moved.shift}", start=str(moved.start), end=str(moved.end)))
     for n in reversed(list(walk(plan))):
+        if isinstance(n, MembershipRows):
+            said.add(n, note("membership.current"))
+            said.add(n, note("membership.overlap"))
+            continue
+        if isinstance(n, MembershipTotals):
+            said.from_rows(n)
+            continue
         if isinstance(n, Filter) and id(n) in elsewhere:
             continue
         if isinstance(n, Funnel):
@@ -999,6 +1008,25 @@ def describe(node: Part) -> dict[str, Any]:
             out["days"] = f"row's own: {join.aligned_on[0]} = {join.aligned_on[1]}"
         elif join.on_newest:
             out["days"] = "newest " + ", ".join(f"{k}={v}" for k, v in join.parent.latest)
+    elif isinstance(node, MembershipRows):
+        b = node.binding
+        out.update(
+            version=b.version,
+            fact=_column(b.fact),
+            entity=_column(b.entity),
+            category=_column(b.category),
+            bridge=b.bridge.id,
+            fact_path=[join.id for join in b.entity.via],
+            entity_join=b.entity_join.id,
+            category_join=b.category_join.id,
+            time_basis=b.time_basis,
+            null_policy=b.null_policy,
+            distinct_pairs=True,
+            additivity="non_additive",
+            lookups=[describe(lookup) for lookup in node.lookups],
+        )
+    elif isinstance(node, MembershipTotals):
+        out.update(category=node.category, measure=node.measure, carries="unclassified count")
     elif isinstance(node, Filter):
         out.update(scope=node.scope, predicate=_predicate(node.predicate))
         if node.hidden:

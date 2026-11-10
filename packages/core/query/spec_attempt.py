@@ -30,6 +30,7 @@ from core.query.matched_values import (
     match_check,
     sent_back,
 )
+from core.query.membership_intent import requested_time
 from core.query.notes import Note
 from core.query.path import Fallthrough
 from core.query.relative_days import as_written, resolved
@@ -117,9 +118,15 @@ def author_reading(
 ) -> Authored:
     sent = state.correction()
     with span("intent", correction=bool(sent)):
-        return engine.author(
+        authored = engine.author(
             SpecRequest(question, hinted, today, history, answered, sent, tuple(chosen))
         )
+    return replace(
+        authored,
+        spec=requested_time(
+            question, authored.spec, membership_writer=engine.name == "llm_membership"
+        ),
+    )
 
 
 @dataclass(frozen=True)

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
+from core.query.membership_intent import protected as membership_present
 from core.query.spec import ColumnRef, Condition, Dimension, QuerySpec
 
 
@@ -55,6 +56,7 @@ def selected_join_paths(spec: QuerySpec) -> bool:
 
 
 # Direct SQL and Ontop receive the question's words, not these selected relationships.
+register(PlanOnly("membership", ("Dimension.membership",), membership_present))
 register(
     PlanOnly("join.via", ("Dimension.via", "Condition.via", "ColumnRef.via"), selected_join_paths)
 )

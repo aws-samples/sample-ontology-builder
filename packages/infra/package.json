@@ -5,7 +5,7 @@
   "scripts": {
     "synth": "cdk synth --quiet",
     "diff": "cdk diff",
-    "deploy": "cdk deploy --all --require-approval broadening --outputs-file cdk-outputs.json",
+    "deploy": "uv run python ../../scripts/membership_release.py --all-stacks && cdk deploy --all --require-approval broadening --outputs-file cdk-outputs.json",
     "typecheck": "tsc",
     "test": "vitest run",
     "lint": "prettier --check main.ts stacks constructs tests"

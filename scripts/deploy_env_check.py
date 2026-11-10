@@ -17,6 +17,46 @@ import sys
 import boto3
 
 
+def _ontop_protocol(function: str) -> bool:
+    try:
+        config = boto3.client("lambda").get_function_configuration(FunctionName=function)
+        return bool(
+            config.get("State") == "Active"
+            and config.get("LastUpdateStatus") == "Successful"
+            and config.get("Environment", {}).get("Variables", {}).get("KNORIA_ONTOP_PROTOCOL")
+            == "1"
+        )
+    except Exception:
+        return False
+
+
+def _ontop_ready(wired: str) -> bool:
+    """The translator and ECS router are one settled stack deployment.
+
+    Before the first app wiring the worker has no function name. Resolve it from
+    the already deployed Ontop stack. Existing wiring must name that same resource.
+    """
+    try:
+        cloudformation = boto3.client("cloudformation")
+        [stack] = cloudformation.describe_stacks(StackName="Knoria-Ontop")["Stacks"]
+        if stack["StackStatus"] not in {"CREATE_COMPLETE", "UPDATE_COMPLETE"}:
+            return False
+        translators = [
+            item["PhysicalResourceId"]
+            for page in cloudformation.get_paginator("list_stack_resources").paginate(
+                StackName="Knoria-Ontop"
+            )
+            for item in page["StackResourceSummaries"]
+            if item["ResourceType"] == "AWS::Lambda::Function"
+            and item["LogicalResourceId"].startswith("Translator")
+        ]
+        if len(translators) != 1 or (wired and translators[0] != wired):
+            return False
+        return _ontop_protocol(translators[0])
+    except Exception:
+        return False
+
+
 def _function_env(logical: str) -> dict[str, str]:
     from stack_resources import stack_resource
 
@@ -45,6 +85,7 @@ def main() -> int:
         return 1
     deployed = _worker_env()
     problems = []
+    required = []
     kept_roles = _pairs(deployed.get("KNORIA_TRUSTED_ROLES", ""))
     local_roles = _pairs(os.environ.get("KNORIA_TRUSTED_ROLES", ""))
     print(f"trusted roles: deployed {len(kept_roles)}, local.env {len(local_roles)}")
@@ -56,6 +97,13 @@ def main() -> int:
     print(f"ontop: deployed {on[ontop_deployed]}, local.env {on[ontop_local]}")
     if ontop_deployed and not ontop_local:
         problems.append("Ontop is wired into the deployed app but local.env does not turn it on")
+    if ontop_local:
+        translator = deployed.get("KNORIA_ONTOP_FUNCTION_NAME", "")
+        if not _ontop_ready(translator):
+            required.append(
+                "Ontop readiness protocol 1 is not deployed and ready; deploy Knoria-Ontop "
+                "before this app release"
+            )
     # The erasure sweep's mode, said: dry_run unless local.env sets it.
     sweep = deployed.get("KNORIA_ERASE_REDRIVE", "dry_run")
     print(
@@ -82,6 +130,16 @@ def main() -> int:
     # only after the readers are deployed: an API that has the key at all was deployed
     # with them (b6f80770), one without it was not.
     api = _api_env()
+    from membership_activation import WRITE_KEY, Unknown, switch
+    from membership_release import problems as reader_problems
+
+    try:
+        membership_writes = switch(os.environ.get(WRITE_KEY, "0"))
+        if os.environ.get("KNORIA_SPEC_ENGINE") == "llm_membership" and not membership_writes:
+            raise Unknown("membership: llm_membership requires writes=1")
+        required.extend(reader_problems(api, write_enabled=membership_writes))
+    except Unknown as error:
+        required.append(str(error))
     uploads_was = api.get("KNORIA_FILE_UPLOADS", "0") == "1"
     uploads_now = os.environ.get("KNORIA_FILE_UPLOADS", "0") == "1"
     print(f"KNORIA_FILE_UPLOADS: deployed {on[uploads_was]}, local.env {on[uploads_now]}")
@@ -132,6 +190,13 @@ def main() -> int:
     )
     for name in ("KNORIA_SPEC_ENGINE", "KNORIA_ALARM_EMAIL"):
         print(f"{name}: local.env {'set' if os.environ.get(name) else 'not set'}")
+    if required:
+        for problem in required:
+            print(f"deploy-env: {problem}")
+        print(
+            "deploy-env: reader/protocol requirements cannot be bypassed by KNORIA_ALLOW_ENV_CHANGE"
+        )
+        return 1
     if not problems:
         print("deploy-env: nothing the running app is deployed with would be dropped")
         return 0

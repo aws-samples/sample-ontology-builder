@@ -141,7 +141,7 @@ run = [
   # the deployed-app tag moved to it only once the deploy has succeeded (a step fails the task).
   # broadening by default; KNORIA_APPROVAL=never only with a security-diff row in PROGRESS
   # since the deployed commit (scripts/deploy_approval.py refuses otherwise).
-  "approval=\"$(uv run python scripts/deploy_approval.py)\" && cd packages/infra && KNORIA_COMMIT=\"$(git rev-parse HEAD)\" pnpm exec cdk deploy Knoria-App --exclusively --require-approval \"$approval\" --outputs-file cdk-outputs.json < /dev/null",
+  "approval=\"$(uv run python scripts/deploy_approval.py)\" && uv run python scripts/membership_release.py --before-deploy && cd packages/infra && KNORIA_COMMIT=\"$(git rev-parse HEAD)\" pnpm exec cdk deploy Knoria-App --exclusively --require-approval \"$approval\" --outputs-file cdk-outputs.json < /dev/null",
   "git tag -f deployed-app HEAD",
 ]
 

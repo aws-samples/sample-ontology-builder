@@ -29,6 +29,7 @@ from core.query.plan.bound import (
     BoundInside,
     BoundJoin,
     BoundLater,
+    BoundMembership,
     BoundPeriod,
     BoundPredicate,
     BoundRule,
@@ -457,6 +458,49 @@ class InnerRows(Part):
 
 
 @dataclass(frozen=True, kw_only=True)
+class MembershipRows(Part):
+    """P's fact keys paired with distinct current categories, or one NULL category.
+
+    Lookup rows are independently filtered by their own rules. This operation does
+    not change an ordinary JoinN1 into a reverse or many-to-many join.
+    """
+
+    input: Plan
+    lookups: tuple[Plan, ...]
+    binding: BoundMembership
+
+    def __post_init__(self) -> None:
+        b = self.binding
+        if b.version != 1 or b.time_basis != "current" or b.null_policy != "keep":
+            _refuse(self, "membership has one explicit supported policy")
+        if b.fact.nullable or b.entity.nullable or b.category.nullable:
+            _refuse(self, "membership identities must be verified non-null keys")
+        if b.entity_join.child != b.bridge.id or b.category_join.child != b.bridge.id:
+            _refuse(self, "membership edges start at its bridge")
+        if (
+            b.entity_join.parent.id != b.entity.table.id
+            or b.category_join.parent.id != b.category.table.id
+        ):
+            _refuse(self, "membership edges end at their declared identities")
+        expected = {
+            b.bridge.id,
+            b.entity.table.id,
+            b.category.table.id,
+            *(join.parent.id for join in b.entity.via),
+        }
+        actual = []
+        for lookup in self.lookups:
+            node = lookup
+            while isinstance(node, Filter):
+                node = node.input
+            if not isinstance(node, Scan):
+                _refuse(self, "a membership lookup is its table filtered by rules")
+            actual.append(node.table.id)
+        if len(actual) != len(set(actual)) or set(actual) != expected:
+            _refuse(self, "membership has exactly its independent lookup scopes")
+
+
+@dataclass(frozen=True, kw_only=True)
 class GrainKey(Part):
     name: str
     label: str
@@ -604,6 +648,27 @@ class Project(Part):
 def is_part(node: object) -> bool:
     """A Project of an Aggregate: the figures of one aggregation, typed."""
     return isinstance(node, Project) and isinstance(node.input, Aggregate)
+
+
+MEMBERSHIP_UNCLASSIFIED = "__membership_unclassified"
+
+
+@dataclass(frozen=True, kw_only=True)
+class MembershipTotals(Part):
+    """Carry the unclassified count before output ordering and truncation."""
+
+    input: Project
+    category: str = "d0"
+    measure: str = "m0"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.input.input, Aggregate) or not isinstance(
+            self.input.input.input, MembershipRows
+        ):
+            _refuse(self, "membership totals stand over a membership aggregation")
+        names = {o.name for o in self.input.outputs}
+        if self.category not in names or self.measure not in names:
+            _refuse(self, "membership totals refer to their displayed key and count")
 
 
 @dataclass(frozen=True)
@@ -1036,8 +1101,32 @@ class Funnel(Part):
                 _refuse(self, "a step repeats a step before it")
 
 
-Relation = Project | Combine | Meet | TimeSpine | Window | Trim | Derive | Rank | Keep | Funnel
-_RELATIONS = (Project, Combine, Meet, TimeSpine, Window, Trim, Derive, Rank, Keep, Funnel)
+Relation = (
+    Project
+    | Combine
+    | Meet
+    | TimeSpine
+    | Window
+    | Trim
+    | Derive
+    | Rank
+    | Keep
+    | Funnel
+    | MembershipTotals
+)
+_RELATIONS = (
+    Project,
+    Combine,
+    Meet,
+    TimeSpine,
+    Window,
+    Trim,
+    Derive,
+    Rank,
+    Keep,
+    Funnel,
+    MembershipTotals,
+)
 
 Plan = (
     Scan
@@ -1059,6 +1148,8 @@ Plan = (
     | Rank
     | Keep
     | Funnel
+    | MembershipRows
+    | MembershipTotals
 )
 
 
@@ -1082,6 +1173,9 @@ def walk_own(node: Part) -> Iterator[Part]:
     """walk, not into the other table's rows a rows_in reads (a SemiJoin's `other`): the
     nodes of the counted rows' own reading."""
     yield node
+    if isinstance(node, MembershipRows):
+        yield from walk_own(node.input)
+        return
     if isinstance(node, SemiJoin | InnerRows | Pick):
         return
     for child in children(node):

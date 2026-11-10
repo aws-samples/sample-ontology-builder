@@ -376,3 +376,97 @@ def test_putting_the_extra_row_first_refuses_offsets_and_custom_value_orders(
         lambda: Sort(input=limited, keys=outer, beyond_first=True),
         "plain limit only",
     )
+
+
+@pytest.fixture
+def membership_node_pair():
+    """Real bound nodes; each test damages only the constructor contract it names."""
+    from test_plan_membership import TODAY, asked, world
+
+    from core.query.plan import compile_plan
+    from core.query.plan.nodes import MembershipRows, MembershipTotals, walk
+
+    plan = compile_plan(world(), asked(), today_is=TODAY).plan
+    assert plan is not None
+    [rows] = [node for node in walk(plan) if isinstance(node, MembershipRows)]
+    [totals] = [node for node in walk(plan) if isinstance(node, MembershipTotals)]
+    return rows, totals
+
+
+def _rejects_invalid_node(make):
+    """A compiler invariant is an alarm, not an uncaught Python exception."""
+    with pytest.raises(PlanBug) as caught:
+        make()
+    assert caught.value.code == "bug.node"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("version", 2), ("time_basis", "event_time"), ("null_policy", "drop")],
+)
+def test_membership_rows_refuse_each_unsupported_policy_independently(
+    membership_node_pair, field, value
+):
+    rows, _ = membership_node_pair
+    changed = replace(rows.binding, **{field: value})
+    _rejects_invalid_node(lambda: replace(rows, binding=changed))
+
+
+@pytest.mark.parametrize("identity", ["fact", "entity", "category"])
+def test_membership_rows_require_each_canonical_identity_to_be_non_null(
+    membership_node_pair, identity
+):
+    rows, _ = membership_node_pair
+    nullable = replace(getattr(rows.binding, identity), nullable=True)
+    changed = replace(rows.binding, **{identity: nullable})
+    _rejects_invalid_node(lambda: replace(rows, binding=changed))
+
+
+@pytest.mark.parametrize("edge", ["entity_join", "category_join"])
+@pytest.mark.parametrize("endpoint", ["child", "parent"])
+def test_membership_rows_require_each_relationship_endpoint_independently(
+    membership_node_pair, edge, endpoint
+):
+    rows, _ = membership_node_pair
+    binding = rows.binding
+    changed_endpoint = binding.fact.table.id if endpoint == "child" else binding.bridge
+    changed_join = replace(getattr(binding, edge), **{endpoint: changed_endpoint})
+    changed = replace(binding, **{edge: changed_join})
+    _rejects_invalid_node(lambda: replace(rows, binding=changed))
+
+
+@pytest.mark.parametrize("change", ["missing", "duplicate"])
+def test_membership_rows_require_all_lookup_scopes_exactly_once(membership_node_pair, change):
+    rows, _ = membership_node_pair
+    lookups = rows.lookups[1:] if change == "missing" else (*rows.lookups, rows.lookups[0])
+    _rejects_invalid_node(lambda: replace(rows, lookups=lookups))
+
+
+def test_membership_totals_cannot_be_attached_to_an_ordinary_aggregation(membership_node_pair):
+    rows, totals = membership_node_pair
+    without_membership = replace(totals.input.input, input=rows.input)
+    ordinary = replace(totals.input, input=without_membership)
+    _rejects_invalid_node(lambda: replace(totals, input=ordinary))
+
+
+@pytest.mark.parametrize("field", ["category", "measure"])
+def test_membership_totals_require_each_declared_output_to_exist(membership_node_pair, field):
+    _, totals = membership_node_pair
+    _rejects_invalid_node(lambda: replace(totals, **{field: "missing_output"}))
+
+
+def test_drill_across_refuses_a_grain_key_missing_from_both_parts():
+    from core.query.plan.nodes import Meet
+
+    shown = _shown()
+    assert Meet(parts=(shown, shown), on=(), axis=None, figures=()).on == ()
+    _rejects_invalid_node(lambda: Meet(parts=(shown, shown), on=("d0",), axis=None, figures=()))
+
+
+def test_calendar_lookup_without_a_calendar_raises_a_structured_plan_bug():
+    from core.query.plan.nodes import spine_of
+
+    spine = _spine(_shown())
+    assert spine_of(Window(input=spine, figures=())) is spine
+    leaf = Scan(table=ORDERS, days=NOT_SNAPSHOT)
+    _rejects_invalid_node(lambda: spine_of(leaf))

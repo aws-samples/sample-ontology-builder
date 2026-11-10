@@ -70,6 +70,7 @@ class Runner:
     start_part: object = lambda question: None
     version: int | None = None
     operational: bool = True
+    membership_writes: bool = False
 
 
 def deployed():
@@ -255,8 +256,9 @@ def test_existing_output_blocks_execution_before_live_import_or_calls(tmp_path, 
 
 
 @pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("membership_writes", [False, True])
 def test_suite_runs_once_per_question_with_local_storage_and_no_automatic_retry(
-    tmp_path, monkeypatch, fail
+    tmp_path, monkeypatch, fail, membership_writes
 ):
     from adapters.execution import deployed_runner
     from adapters.persistence import repository
@@ -267,9 +269,11 @@ def test_suite_runs_once_per_question_with_local_storage_and_no_automatic_retry(
     calls = []
     conversations = []
     old = deployed()
+    old.membership_writes = membership_writes
 
     def run(self, event):
         calls.append(event)
+        assert self.questions._membership_writes is membership_writes
         if fail:
             raise RuntimeError("synthetic failure")
         q = self.questions.get(event["project_id"], event["question_id"])

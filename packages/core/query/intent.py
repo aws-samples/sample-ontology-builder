@@ -501,21 +501,33 @@ def code_set_list(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
     }
 
 
-def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
+def fitted_catalog(snapshot: KnowledgeSnapshot, *, membership: bool = False) -> Fitted:
     """The CATALOG block the model is sent: cut toward the target when past it (trim.py)."""
+    from core.query.membership_authoring import RULES, annotate
+
+    def shown_catalog(shown: KnowledgeSnapshot, taken: frozenset[str]) -> str:
+        value = catalog(shown, alike_grouped="alike" in taken)
+        if membership:
+            value = annotate(value, shown)
+        return "CATALOG " + json.dumps(value, ensure_ascii=False)
+
     return fit(
         "intent",
         snapshot,
-        lambda shown, taken: (
-            "CATALOG "
-            + json.dumps(catalog(shown, alike_grouped="alike" in taken), ensure_ascii=False)
-        ),
-        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(snapshot), ensure_ascii=False),
+        shown_catalog,
+        system_for(snapshot)
+        + BLOCK["text"]
+        + (RULES if membership else "")
+        + json.dumps(tool_spec(snapshot, membership=membership), ensure_ascii=False),
     )
 
 
-def tool_spec(snapshot: KnowledgeSnapshot | None = None) -> dict[str, Any]:
-    schema = QuerySpec.model_json_schema()
+def tool_spec(
+    snapshot: KnowledgeSnapshot | None = None, *, membership: bool = False
+) -> dict[str, Any]:
+    from core.query.membership_authoring import schema as membership_schema
+
+    schema = membership_schema() if membership else QuerySpec.model_json_schema()
     schema.pop("title", None)
     # API readers need the server's relationship-choice metadata; the model cannot
     # author it and must not see it as part of the record_query tool's contract.
@@ -748,15 +760,22 @@ def to_spec(
     answered: list[dict[str, str]] | None = None,
     fitted: Fitted | None = None,
     chosen: tuple[str, ...] = (),
+    *,
+    membership: bool = False,
 ) -> tuple[QuerySpec, dict[str, int]]:
     """`failed`: a previous spec for this question and why it could not run.
     `answered`: the user's answers to what was asked back about it. `fitted`: the
     catalog, fitted already (fitted_catalog), else fitted here."""
     # The catalog is the same for every question on this version: cache it.
+    from core.query.membership_authoring import RULES
+
     system = [
         {"text": system_for(snapshot)},
         BLOCK,
-        *compact_catalog_blocks((fitted or fitted_catalog(snapshot)).blocks()),
+        *([{"text": RULES}] if membership else []),
+        *compact_catalog_blocks(
+            (fitted or fitted_catalog(snapshot, membership=membership)).blocks()
+        ),
     ]
     payload = question_payload(question, snapshot, today, answered, chosen)
     messages = []
@@ -775,7 +794,7 @@ def to_spec(
         system=system,
         messages=messages,
         toolConfig={
-            "tools": [tool_spec(snapshot)],
+            "tools": [tool_spec(snapshot, membership=membership)],
             "toolChoice": {"tool": {"name": "record_query"}},
         },
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
@@ -788,17 +807,24 @@ def to_spec(
     if tool is None:
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
     answer = _unwrapped(tool["input"])
+    from core.query.membership_intent import INVALID, declared, raw_marker
+
+    membership_declared = membership and (declared(answer) or declared(tool["input"]))
+    membership_failure = (
+        raw_marker(answer.get("unsupported")) or INVALID if isinstance(answer, dict) else INVALID
+    )
     if _missing_record_source(answer):
         from core.query.record_source import MISSING, REQUIRED
 
         raise IntentError(
             MISSING,
             raw=json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000],
-            code=REQUIRED,
+            code=membership_failure if membership_declared else REQUIRED,
             diagnostic="record_query input validation failed:\n- records_from.table: missing",
         )
     try:
-        spec = QuerySpec.model_validate(answer, context=MODEL, extra="forbid")
+        context = {**MODEL, "membership": True} if membership else MODEL
+        spec = QuerySpec.model_validate(answer, context=context, extra="forbid")
         if (
             snapshot.identifier_format == "scoped-v1"
             and canonical_tables(spec, snapshot.table_aliases) != spec
@@ -806,11 +832,23 @@ def to_spec(
             raise IntentError(
                 "물리 테이블 이름 대신 카탈로그에 표시된 테이블 id를 그대로 사용하세요.",
                 raw=json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000],
+                code=membership_failure if membership_declared else "intent",
             )
         return spec, tokens
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
         diagnostic = _validation_diagnostic(error)
+        if membership_declared:
+            from core.query.refusals import KO
+
+            # No valid spec exists to freeze for a retry. Do not let a rewrite erase
+            # the explicit operation and then answer a different population.
+            raise IntentError(
+                KO["membership.unsupported"],
+                raw=raw,
+                code=membership_failure,
+                diagnostic=diagnostic,
+            ) from error
         if (
             isinstance(answer, dict)
             and (

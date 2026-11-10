@@ -83,7 +83,7 @@ from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
 from core.query.plan_only import plan_only, selected_join_paths
-from core.query.read import Read, answer_read
+from core.query.read import Read, ReadJoin, ReadMembership, answer_read
 from core.query.refusals import KO, UNRESOLVED_EMPTY
 from core.query.relative_days import (
     PeriodAsked,
@@ -203,6 +203,10 @@ class Refusal(BaseModel):
 
 
 def _refusal(code: str, params: dict[str, Any]) -> Refusal:
+    if code in {"membership.time", "membership.unsupported", "membership.unverified"}:
+        # These messages have no public placeholders. Verification diagnostics may
+        # name a private rule dependency, even when the selected axis is visible.
+        params = {}
     return Refusal(
         code=code,
         params={k: v if isinstance(v, str | int | float) else str(v) for k, v in params.items()},
@@ -420,10 +424,15 @@ class _Ready:
     points: tuple[plan_compiler.PointCheck, ...] = ()
     # How it was computed (the plan's basis notes): said in the answer's read, not its notes.
     basis: list[Note] = field(default_factory=list)
+    membership_read: ReadMembership | None = None
+    membership_joins: tuple[ReadJoin, ...] = ()
 
 
 def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
+    from core.query.membership_read import from_plan
+
     funnel = compiled.bound is not None and bool(compiled.bound.steps)
+    membership, joins = from_plan(compiled)
     return _Ready(
         sql=compiled.sql,
         checked_sql=compiled.checked_sql,
@@ -439,6 +448,8 @@ def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
         column_schema=compiled.column_schema,
         newest_kept=compiled.newest_kept,
         points=compiled.points,
+        membership_read=membership,
+        membership_joins=joins,
     )
 
 
@@ -961,6 +972,9 @@ def _spec_path(
 ) -> tuple[Answer, Fallthrough | None]:
     """_by_spec's path: `result` the answer it fills in, kept with its spec when the path
     fails on a mistake of its own."""
+    from core.query.membership_intent import failed_authoring, historical
+    from core.query.membership_intent import refused as membership_refused
+    from core.query.refusals import KO
     from core.query.spec_attempt import (
         AttemptState,
         FinishedReading,
@@ -979,6 +993,17 @@ def _spec_path(
     from core.query.spec_result import after_review, check_rows
 
     state = AttemptState(hinted)
+
+    def stop_membership(spec: QuerySpec) -> tuple[Answer, None]:
+        code = "membership.time" if historical(spec) else "membership.unsupported"
+        return result.model_copy(
+            update={
+                "spec": spec,
+                "status": "not_answerable",
+                "message": KO[code],
+                "refusal": _refusal(code, {}),
+            }
+        ), None
 
     def record_spec(spec: QuerySpec) -> None:
         result.spec = spec
@@ -1003,12 +1028,20 @@ def _spec_path(
         except (ContextTooLarge, ModelBusy) as error:
             if state.via_repair is not None:
                 return refused_via()
+            if held_membership := failed_authoring(
+                question, error.code, membership_writer=engine.name == "llm_membership"
+            ):
+                return stop_membership(held_membership)
             # Not asked (the knowledge it reads is past the budget), or not answered (the
             # model is busy): a later path, reading less or asked a moment later, may be.
             return result.model_copy(update={"message": str(error)}), _fell(error.code, str(error))
         except IntentError as error:
             if state.via_repair is not None:
                 return refused_via()
+            if held_membership := failed_authoring(
+                question, error.code, membership_writer=engine.name == "llm_membership"
+            ):
+                return stop_membership(held_membership)
             if attempt or not error.raw:
                 if state.doubted:
                     return state.doubted
@@ -1048,7 +1081,11 @@ def _spec_path(
         result.spec = spec
         # Re-authoring could silently change a selected relationship, including a
         # selection supplied by the model itself. Only this exact reading may run.
-        state = replace(state, roles_locked=selected_join_paths(spec))
+        from core.query.membership_intent import protected as membership_present
+
+        state = replace(state, roles_locked=selected_join_paths(spec) or membership_present(spec))
+        if membership_refused(spec):
+            return stop_membership(spec)
         from core.query.record_source import record_list
 
         if not authored.replayed and (
@@ -1928,6 +1965,8 @@ def _found(
     authored: Authored,
     relationships: list[Note],
 ) -> tuple[Answer, QueryResult]:
+    from core.query.membership_read import attach as membership_read
+
     """The rows run as the answer: its notes (`said`: the compiled rows'), the rows past
     the spec's limit cut, rendered with their columns; and the rows as cut."""
     result.notes += relationships
@@ -1960,11 +1999,15 @@ def _found(
             "rows": rendered,
             "scanned_bytes": rows.scanned_bytes,
             "estimate": read_estimate(snapshot, compiled.sql, sized),
-            "read": answer_read(
-                snapshot,
-                shown,
-                [*result.notes, *compiled.basis],
-                source_id=snapshot.table(compiled.base_table).source_id,
+            "read": membership_read(
+                answer_read(
+                    snapshot,
+                    shown,
+                    [*result.notes, *compiled.basis],
+                    source_id=snapshot.table(compiled.base_table).source_id,
+                ),
+                compiled.membership_read,
+                compiled.membership_joins,
             ),
         }
     )
