@@ -276,6 +276,7 @@ mutation:
           - resolve,resolve_tables # ~8.5 h
           - lower_nodes # ~8 h
           - render,lower_calendar # ~8 h
+          - membership,lower_membership # 1,173 mutants in 680 s on the Mac (2026-11-09)
           # ~7 h
           - lower,lower_values,__init__,lower_figures,lower_rows,rewrite,funnel,lower_relations,nodes,periods,top_share,lower_shares,errors,bound,crash,combined
   script:

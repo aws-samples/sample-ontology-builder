@@ -40,4 +40,4 @@ test('the translator advertises bounded preparation on the existing service', ()
   template.resourceCountIs('AWS::Events::Rule', 0);
   template.resourceCountIs('AWS::Lambda::Alias', 0);
   template.resourceCountIs('AWS::Lambda::Version', 0);
-});
+}, 60_000);

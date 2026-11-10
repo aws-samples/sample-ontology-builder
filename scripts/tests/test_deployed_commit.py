@@ -97,7 +97,8 @@ def test_deploy_app_refuses_a_tree_other_than_its_commit_before_cdk_runs(tmp_pat
 
 
 def _release_fake(path: Path, body: str) -> None:
-    path.write_text("#!/usr/bin/env python3\n" + body)
+    # The running interpreter: a CI image may have Python only through mise, not on PATH.
+    path.write_text(f"#!{sys.executable}\n" + body)
     path.chmod(0o755)
 
 
@@ -179,6 +180,7 @@ def test_first_activation_is_after_approval_before_cdk_and_survives_deploy_failu
         expected.append("cdk")
     if not failure:
         expected.append("deployed-app")
+    assert events.exists(), result.stderr
     assert events.read_text().splitlines() == expected, result.stderr
     assert (result.returncode == 0) is (failure == "")
     assert marker.exists() is (failure not in ("approval", "admission"))
