@@ -1099,7 +1099,10 @@ test('leaving a running turn for the project list and coming back shows its step
 
     // Away to the project list and back, inside the app: no reload, no second stream.
     await page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
-    await page.locator('.header-project').click();
+    await page
+      .getByRole('link', { name: '프로젝트 목록', exact: true })
+      .filter({ visible: true })
+      .click();
     await expect(page).toHaveURL(/\/$/);
     await expect(thread).toHaveCount(0);
     await page.goBack();
@@ -1313,7 +1316,10 @@ test('checked calculation appears while evidence waits and a reclaimed preview i
     await expect(page.locator('[data-certified-result]')).toHaveCount(0);
     await expect(card.locator('.answer-evidence > button')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('calculation-before-evidence.png') });
-    await page.locator('.header-project').click();
+    await page
+      .getByRole('link', { name: '프로젝트 목록', exact: true })
+      .filter({ visible: true })
+      .click();
     await expect(page).toHaveURL(/\/$/);
     await page.goBack();
     await expect(card.locator('.answer-figure strong')).toHaveText('12');
@@ -1362,7 +1368,9 @@ test("going straight to another project leaves a running turn's stream to its ow
       window.dispatchEvent(new PopStateEvent('popstate'));
     }, b);
     await expect(page).toHaveURL(new RegExp(`/projects/${b}$`));
-    await expect(page.locator('.header-project')).toContainText('Other project');
+    await expect(page.locator('.sidebar-current-project strong:visible')).toContainText(
+      'Other project',
+    );
     // Said by A's stream while B is shown, never by A's turns list read again.
     await c.emit({
       type: 'agent_turn',
@@ -1372,7 +1380,9 @@ test("going straight to another project leaves a running turn's stream to its ow
 
     await page.goBack();
     await expect(page).toHaveURL(/conversation=agent-conversation/);
-    await expect(page.locator('.header-project')).toContainText('Agent conversation');
+    await expect(page.locator('.sidebar-current-project strong:visible')).toContainText(
+      'Agent conversation',
+    );
     expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
     await expect(thread.locator('.agent-response')).toContainText('A에서 이어지는 진행');
     expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);

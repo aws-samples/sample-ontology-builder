@@ -189,9 +189,11 @@ test('project settings save from the conversation updates its header without los
     expect((await saved).ok()).toBe(true);
     currentName = renamed;
     await expect(dialog).toHaveCount(0);
-    await expect(page.locator('.header-project strong')).toHaveText(renamed);
+    await expect(page.locator('.sidebar-current-project strong:visible')).toHaveText(renamed);
     await expect(composer).toHaveValue(draft);
     await expect(page).toHaveURL(url);
+    if (!(await settings.isVisible()))
+      await page.locator('.sidebar-account-trigger:visible').click();
     await settings.click();
     await expect(dialog.getByRole('textbox', { name: /^이름/ })).toHaveValue(renamed);
     await expect(dialog.getByRole('textbox', { name: /^설명/ })).toHaveValue(description);

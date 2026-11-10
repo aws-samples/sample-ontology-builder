@@ -347,11 +347,12 @@
     left: 14px;
     background: var(--surface);
   }
-  .app-shell[data-workspace] .project-canvas {
-    padding-top: 52px;
+  /* Room for the fixed drawer toggle; every workspace height subtracts it. */
+  .app-shell[data-workspace] {
+    --workspace-top: 52px;
   }
-  .app-shell[data-workspace] .glass-workspace {
-    height: calc(100dvh - 52px);
+  .app-shell[data-workspace] .project-canvas {
+    padding-top: var(--workspace-top);
   }
 }
 

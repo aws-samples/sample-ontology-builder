@@ -195,7 +195,7 @@ test('refresh reveals the deck after realtime authority and keeps it during back
       await route.fallback();
     });
     await page.goto(`/projects/${id}`);
-    const title = page.locator('.header-project strong');
+    const title = page.locator('aside.conversation-sidebar .sidebar-current-project strong');
     const deck = page.locator('.knowledge-deck');
     const graph = deck.locator('canvas.graph-glance');
     // Wait for authority before starting work that would otherwise be discarded.
@@ -259,7 +259,9 @@ test('refresh reveals the deck after realtime authority and keeps it during back
     );
     notify({ type: 'access_changed', project_id: id });
     await expect(graph).toHaveCount(0);
-    await expect(title).toHaveText('모든 프로젝트');
+    // The sidebar title clears instead of naming a project the person can no longer read.
+    await expect(page.locator('.sidebar-current-project', { hasText: name })).toHaveCount(0);
+    await expect(page.getByText(name, { exact: true })).toHaveCount(0);
     expect(await canvas!.evaluate((node) => node.isConnected)).toBe(false);
   } finally {
     releaseProject();

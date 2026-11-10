@@ -33,6 +33,8 @@ test('review filters share the toolbar row and leave more room for the workspace
       route.fulfill({ json: { enabled: true, mode: 'review' } }),
     );
     await page.goto(`/projects/${id}`);
+    // The review inbox is one of the project controls in the sidebar's account menu.
+    await page.locator('.sidebar-account-trigger:visible').click();
     await page.getByRole('button', { name: '지식 검토함', exact: true }).click();
     const resolved = page.getByRole('checkbox', { name: '처리한 판단도 보기' });
     const observations = page.getByRole('checkbox', { name: '자료 등록 내역도 보기' });

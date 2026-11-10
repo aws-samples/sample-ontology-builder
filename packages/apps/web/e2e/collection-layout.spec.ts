@@ -86,9 +86,12 @@ for (const viewport of [
       }),
     );
     await page.goto(`/projects/${id}?open=documents`);
+    // The review inbox is a shell control (the sidebar's account menu), not part of the deck.
     await expect(
-      page.locator('.global-header').getByRole('button', { name: '지식 검토함', exact: true }),
-    ).toBeVisible();
+      page
+        .locator('.workspace-project-controls')
+        .getByRole('button', { name: '지식 검토함', exact: true, includeHidden: true }),
+    ).toHaveCount(1);
     await expect(
       page.locator('.arrival-part').getByRole('button', { name: '지식 검토함', exact: true }),
     ).toHaveCount(0);
@@ -120,7 +123,10 @@ for (const viewport of [
   });
 }
 
-test('review inbox in the header does not add a page scroll row', async ({ page, request }) => {
+test('review inbox in the sidebar menu does not add a page scroll row', async ({
+  page,
+  request,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const created = await request.post('/api/projects', { data: { name: 'Header controls' } });
   const { id } = await created.json();
@@ -130,8 +136,11 @@ test('review inbox in the header does not add a page scroll row', async ({ page,
     route.fulfill({ json: { enabled: true, mode: 'observe' } }),
   );
   await page.goto(`/projects/${id}`);
+  await page.locator('.sidebar-account-trigger:visible').click();
   await expect(
-    page.locator('.global-header').getByRole('button', { name: '지식 검토함', exact: true }),
+    page
+      .locator('.workspace-project-controls')
+      .getByRole('button', { name: '지식 검토함', exact: true }),
   ).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight))

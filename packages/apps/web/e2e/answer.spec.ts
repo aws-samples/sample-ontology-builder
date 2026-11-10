@@ -379,12 +379,12 @@ test('the desk writes keys as they came, and its CSV is one no spreadsheet runs'
       ],
     }),
   );
-  // The desk comes in when the answer is opened on it.
+  // The details window opens on the answer's data, with the focus in it.
   const open = page.getByRole('button', { name: '자세히 보기' });
   await open.focus();
   await page.keyboard.press('Enter');
-  const desk = page.getByRole('complementary', { name: '결과' });
-  await expect(desk.getByRole('heading', { level: 3 })).toBeFocused();
+  const desk = page.getByRole('dialog', { name: '답변 자세히 보기', exact: true });
+  await expect(desk.getByRole('tab', { name: '데이터', exact: true })).toBeFocused();
   const table = desk.getByRole('table');
   await expect(table.getByRole('cell', { name: '202606', exact: true })).toBeVisible();
   await expect(table.getByRole('cell', { name: '001', exact: true })).toBeVisible();
@@ -403,7 +403,7 @@ test('the desk writes keys as they came, and its CSV is one no spreadsheet runs'
     "202607,'=cmd(),-5",
   ]);
   // Put away from the keyboard, it gives the focus back to what opened it.
-  await desk.getByRole('heading', { level: 3 }).focus();
+  await desk.getByRole('tab', { name: '데이터', exact: true }).focus();
   await page.keyboard.press('Escape');
   await expect(desk).toHaveCount(0);
   await expect(open).toBeFocused();
@@ -467,10 +467,13 @@ test('an answer come in is said once to a screen reader, in a page with one main
   // The result table, on the answer's panel, is reached by Tab and scrolled by the arrows.
   await page.getByRole('button', { name: '자세히 보기' }).first().click();
   const table = page
-    .getByRole('complementary', { name: '결과' })
+    .getByRole('dialog', { name: '답변 자세히 보기', exact: true })
     .getByRole('region', { name: '결과 표' });
   await table.focus();
   await expect(table).toBeFocused();
+  // The details window is modal: put away, the page behind is reachable again.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: '답변 자세히 보기', exact: true })).toHaveCount(0);
   // The steward, opened, has the focus where one writes to it.
   await page.getByRole('button', { name: 'Knoria AI' }).first().click();
   await expect(page.getByLabel('Knoria AI에게')).toBeFocused();
@@ -687,7 +690,7 @@ test('one row of figures opens on the desk as figures, each named, with nothing 
     }),
   );
   await page.getByRole('button', { name: '자세히 보기' }).click();
-  const desk = page.getByRole('complementary', { name: '결과' });
+  const desk = page.getByRole('dialog', { name: '답변 자세히 보기', exact: true });
   await expect(desk.getByRole('table')).toHaveCount(0);
   await expect(desk.getByRole('definition').first()).toContainText('93,622,443');
   await expect(desk.getByRole('term')).toHaveText(['revenue', 'buyers']);
@@ -723,7 +726,7 @@ test('a single device record stays compact with exact identifiers and timestamps
   await page.setViewportSize({ width: 1440, height: 1000 });
   await projectWith(page, answered({ spec: null, columns, rows: [values] }));
   await page.getByRole('button', { name: '자세히 보기' }).click();
-  const desk = page.getByRole('complementary', { name: '결과' });
+  const desk = page.getByRole('dialog', { name: '답변 자세히 보기', exact: true });
   const record = desk.locator('.desk-record');
   await expect(record.getByRole('term')).toHaveText(columns);
   await expect(record.getByRole('definition')).toHaveText(values);

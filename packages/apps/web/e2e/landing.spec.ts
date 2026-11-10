@@ -164,7 +164,7 @@ test('a hosted sign-in callback restores the project, query and fragment', async
   const address = '/projects/p1?open=knowledge#ask';
   await hostedCallback(page, address);
   await expect(page).toHaveURL(new URL(address, page.url()).href);
-  await expect(page.locator('.header-project')).toContainText('목록에 있는 프로젝트');
+  await expect(page.locator('.sidebar-current-project')).toContainText('목록에 있는 프로젝트');
   await expect(page.locator('.project-canvas')).toBeVisible();
 });
 

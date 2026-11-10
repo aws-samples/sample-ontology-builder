@@ -52,7 +52,7 @@ for (const count of [1, 6]) {
   });
 }
 
-test('the desktop deck uses page scrolling and the conversation stays available', async ({
+test('the desktop deck scrolls by itself and the conversation stays available', async ({
   page,
   request,
 }) => {
@@ -66,12 +66,15 @@ test('the desktop deck uses page scrolling and the conversation stays available'
     await page.goto(`/projects/${id}`);
     const deck = page.locator('.knowledge-deck');
     await expect(deck.getByRole('button', { name: '지식의 흐름', exact: true })).toBeVisible();
-    expect(await deck.evaluate((el) => getComputedStyle(el).overflowY)).toBe('visible');
-    expect(await deck.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+    // Since the sidebar workspace (9373fc0c5) the deck is its own scrolling column; the page
+    // itself stays put so the conversation and its composer never move.
+    expect(await deck.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto');
+    expect(await deck.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(1);
     const last = deck.getByRole('button', { name: '지식의 흐름', exact: true });
     await last.scrollIntoViewIfNeeded();
-    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
-    expect(await deck.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(last).toBeInViewport();
+    expect(await deck.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
     await expect(page.getByRole('textbox', { name: '질문', exact: true })).toBeInViewport();
     await page.screenshot({ path: '/tmp/knoria-deck-page-scroll.png' });
   } finally {
