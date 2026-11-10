@@ -107,6 +107,7 @@ def shown(path: Path) -> str:
 MODEL = "global.anthropic.claude-sonnet-5-5"
 
 PATHS = ("intent", "direct", "sparql", "review", "interpret")
+INTENT_ENGINES = ("llm", "llm_membership")
 # These sources affect the agent's requests or streaming protocol, which the five
 # measured paths below do not exercise. This is change detection, not an agent verdict.
 AGENT_SOURCES = frozenset(
@@ -732,6 +733,14 @@ def verdict(measured: dict[str, dict[str, Any]], share: float = SHARE) -> tuple[
                 f"{path} choice moved on {len(chose['moved_questions'])} questions without a"
                 f" gold: {', '.join(chose['moved_questions'])}"
             )
+        if contract := found.get("membership_contract"):
+            if contract["candidate"]["errors"]:
+                reasons.append(
+                    f"{path} membership_contract_error {contract['candidate']['errors']}"
+                    " (required 0)"
+                )
+            if contract["candidate"]["checked"] != contract["cases"]:
+                reasons.append(f"{path} membership contract was not checked for every candidate")
     return bool(reasons), reasons
 
 
@@ -790,6 +799,7 @@ class Inputs:
     reviews: list[dict[str, Any]] = field(default_factory=list)
     tables: list[dict[str, Any]] = field(default_factory=list)
     linked: bool = False
+    intent_engine: str = "llm"
 
     def cases(self, path: str) -> list[dict[str, Any]]:
         if path == "review":
@@ -812,6 +822,11 @@ def read_cases(
                 "id": q.get("id") or f"q{i}",
                 "question": q["question"],
                 **({"as_of": q["as_of"]} if q.get("as_of") else {}),
+                **(
+                    {"membership_contract": q["membership_contract"]}
+                    if "membership_contract" in q
+                    else {}
+                ),
                 # The tables a right answer reads: the choice a moved answer is judged by;
                 # its SQL, the shape an answer's time is judged by.
                 **(
@@ -825,7 +840,85 @@ def read_cases(
         ]
     if limit:
         found["questions"] = found["questions"][:limit]
+    for case in found["questions"]:
+        if "membership_contract" in case:
+            membership_contract(case["membership_contract"])
     return found
+
+
+def membership_contract(value: Any) -> dict[str, Any]:
+    """An explicit, pre-run fixture contract; never infer an expected role from prose."""
+    if not isinstance(value, dict) or value.get("kind") not in {
+        "current",
+        "history",
+        "unsupported",
+    }:
+        raise ValueError("membership_contract requires current, history or unsupported")
+    versioned = "version" in value
+    if versioned and (not isinstance(value["version"], int) or value["version"] != 2):
+        raise ValueError("membership_contract supports the unversioned v1 or explicit version 2")
+    version_keys = {"version"} if versioned else set()
+    kind = value["kind"]
+    if kind == "current":
+        if set(value) != {"kind", "spec"} | version_keys or not isinstance(value["spec"], dict):
+            raise ValueError("current membership_contract requires an exact spec")
+        dimensions = value["spec"].get("dimensions")
+        if (
+            not value["spec"].get("answerable")
+            or not isinstance(dimensions, list)
+            or len(dimensions) != 1
+            or not isinstance(dimensions[0], dict)
+            or not isinstance(dimensions[0].get("membership"), dict)
+            or dimensions[0]["membership"].get("time_basis") != "current"
+        ):
+            raise ValueError("current membership_contract requires one explicit membership")
+        from core.query.spec import ColumnRef, QuerySpec
+
+        if versioned and (period := value["spec"].get("period")) is not None:
+            # v1 keeps its historical defaults and exact-spec grading. A v2 gold
+            # must state its time meaning and date reference before defaults fill
+            # them; this does not relax the model answer's comparison.
+            if value["spec"].get("time_sense") not in ("period", "day_state", "to_date"):
+                raise ValueError(
+                    "membership_contract v2 period requires explicit time_sense: "
+                    "period, day_state or to_date"
+                )
+            if not isinstance(period, dict) or period.get("column") is None:
+                raise ValueError("membership_contract v2 period requires an explicit column")
+            try:
+                column = ColumnRef.model_validate(period["column"])
+            except ValueError as error:
+                raise ValueError(
+                    "membership_contract v2 period requires a valid explicit column reference"
+                ) from error
+            if not column.table.strip() or not column.column.strip():
+                raise ValueError(
+                    "membership_contract v2 period requires a nonempty table and column"
+                )
+
+        # Validate before building requests or spending a call, while retaining the raw
+        # contract for the base reader (which may not support this field).
+        QuerySpec.model_validate(value["spec"])
+    else:
+        codes = value.get("codes")
+        allowed = (
+            {"membership.time"}
+            if kind == "history"
+            else {
+                "membership.unsupported",
+                "membership.unverified",
+                "membership.invalid",
+                "path.invalid",
+            }
+        )
+        if (
+            set(value) != {"kind", "codes"} | version_keys
+            or not isinstance(codes, list)
+            or not codes
+            or any(not isinstance(code, str) or code not in allowed for code in codes)
+        ):
+            raise ValueError("membership_contract requires explicit supported refusal codes")
+    return value
 
 
 def load_inputs(
@@ -836,6 +929,7 @@ def load_inputs(
     today: str | None = None,
     source_context: Path | None = None,
     linked: bool = False,
+    intent_engine: str = "llm",
 ) -> Inputs:
     from core.knowledge import model
 
@@ -861,6 +955,7 @@ def load_inputs(
         reviews=found.get("reviews", []),
         tables=found.get("interpret", []),
         linked=linked,
+        intent_engine=intent_engine,
     )
 
 
@@ -957,6 +1052,13 @@ def ask(path: str, case: dict[str, Any], inputs: Inputs, client: Any, model: str
         case_day(inputs, case),
     )
     if path == "intent":
+        if inputs.intent_engine == "llm_membership":
+            from core.query.engines import SpecRequest, spec_engine
+
+            authored = spec_engine("llm_membership", client=client, model_id=model).author(
+                SpecRequest(case["question"], snapshot, today)
+            )
+            return authored.spec, authored.tokens
         return intent.to_spec(case["question"], snapshot, client, model, today)
     if path == "direct":
         return direct.write_sql(
@@ -1074,18 +1176,42 @@ def _read_intent(
 ) -> None:
     from core.query import intent
 
+    enabled = inputs.intent_engine == "llm_membership"
     try:
-        spec, _ = intent.to_spec(
-            case["question"],
-            prompt_snapshot(inputs, case["question"], "intent"),
-            Replay(response),
-            model,
-            case_day(inputs, case),
-        )
+        spec, _ = ask("intent", case, inputs, Replay(response), model)
     except intent.IntentError as error:
         out["invalid"] = 1
-        out["detail"]["error"] = str(error)[:400]
-        return
+        held = None
+        if enabled:
+            from core.query.membership_intent import failed_authoring
+
+            held = failed_authoring(case["question"], error.code, membership_writer=True)
+            out["detail"]["raw_authoring_error"] = error.code
+        if held is None:
+            out["detail"]["error"] = str(error)[:400]
+            return
+        spec = held
+    else:
+        if enabled:
+            out["detail"]["raw_spec"] = spec.model_dump(mode="json")
+    if enabled:
+        from core.query.membership_intent import historical, protected, refused, requested_time
+
+        spec = requested_time(case["question"], spec, membership_writer=True)
+        out["detail"]["guarded_spec"] = spec.model_dump(mode="json")
+        out["detail"]["membership_protected"] = protected(spec)
+        if refused(spec):
+            out["refused"] = 1
+            out["detail"]["membership_outcome"] = {
+                "status": "refused",
+                "code": "membership.time" if historical(spec) else "membership.unsupported",
+                "stage": "parse_guard"
+                if "raw_authoring_error" in out["detail"]
+                else "time_guard"
+                if historical(spec)
+                else "membership_guard",
+            }
+            return
     out["detail"]["spec"] = spec.model_dump(mode="json", exclude_defaults=True)
     if spec.answerable and spec.clarify is not None:
         # Answered and asking back at once: the compiler refuses it as a contradiction
@@ -1097,6 +1223,16 @@ def _read_intent(
         return
     if not spec.answerable:
         out["split" if len(spec.parts) >= 2 else "asked" if spec.clarify else "refused"] = 1
+        if enabled:
+            out["detail"]["membership_outcome"] = {
+                "status": "split"
+                if len(spec.parts) >= 2
+                else "asked"
+                if spec.clarify
+                else "refused",
+                "code": spec.unsupported,
+                "stage": "declaration",
+            }
         return
     out["answered"] = 1
     chosen = []
@@ -1163,9 +1299,77 @@ def _read_intent(
         compile_plan(
             inputs.snapshot, sense.spec, today_is=case_day(inputs, case), sense_read=sense.read
         )
+        if enabled:
+            out["detail"]["membership_outcome"] = {"status": "compiled", "stage": "compiler"}
+            out["detail"]["compiled_spec"] = sense.spec.model_dump(mode="json")
     except Exception as error:
         out["compile_error"] = 1
         out["detail"]["compile_error"] = str(error)[:400]
+        if enabled:
+            out["detail"]["membership_outcome"] = {
+                "status": "refused" if getattr(error, "code", None) else "error",
+                "code": getattr(error, "code", None),
+                "stage": "compiler",
+            }
+
+
+def _membership_semantics(spec: Any) -> Any:
+    """Ignore display labels/reason, but compare every computational field and reference."""
+    value = spec.model_dump(mode="json")
+    value.pop("reason", None)
+    # Quote wording is checked separately by days_unstated; dates and their column stay.
+    if isinstance(value.get("period"), dict):
+        value["period"].pop("quote", None)
+
+    def plain(item: Any) -> Any:
+        if isinstance(item, dict):
+            return {key: plain(child) for key, child in item.items() if key != "label"}
+        if isinstance(item, list):
+            return [plain(child) for child in item]
+        return item
+
+    return plain(value)
+
+
+def _membership_grade(case: dict[str, Any], inputs: Inputs, out: dict[str, Any]) -> None:
+    """Only explicitly marked fixtures have a separate required-zero activation contract."""
+    if "membership_contract" not in case:
+        return
+    contract = membership_contract(case["membership_contract"])
+    out["membership_contract_case"] = 1
+    detail = out["detail"]
+    detail["membership_contract_sha256"] = hashlib.sha256(
+        json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    if inputs.intent_engine != "llm_membership":
+        detail["membership_contract"] = {"status": "not_enabled", "kind": contract["kind"]}
+        return
+    out["membership_contract_checked"] = 1
+    outcome = detail.get("membership_outcome") or {}
+    matched = False
+    if contract["kind"] == "current" and outcome.get("status") == "compiled":
+        from core.query.spec import QuerySpec
+
+        wanted = QuerySpec.model_validate(contract["spec"])
+        actual = QuerySpec.model_validate(detail["compiled_spec"])
+        matched = (
+            bool(detail.get("membership_protected"))
+            and not out.get("days_unstated")
+            and not out.get("days_written")
+            and _membership_semantics(actual) == _membership_semantics(wanted)
+        )
+    elif contract["kind"] != "current":
+        matched = (
+            bool(detail.get("membership_protected"))
+            and outcome.get("status") == "refused"
+            and outcome.get("code") in contract["codes"]
+        )
+    out["membership_contract_error"] = int(not matched)
+    out["membership_expected_refusal"] = int(matched and contract["kind"] != "current")
+    detail["membership_contract"] = {
+        "kind": contract["kind"],
+        "status": "matched" if matched else "mismatched",
+    }
 
 
 def days_unstated(question: str, spec: QuerySpec) -> bool:
@@ -1430,9 +1634,15 @@ def read_answer(
         out["detail"]["expected_tables"] = case["expected_tables"]
     try:
         READERS[path](case, response, inputs, model, out)
+        if path == "intent":
+            _membership_grade(case, inputs, out)
     except Exception as error:  # an answer the path cannot read at all
         out["invalid"] = 1
         out["detail"]["error"] = f"{type(error).__name__}: {error}"[:400]
+        if path == "intent" and "membership_contract" in case:
+            out["membership_contract_case"] = 1
+            if inputs.intent_engine == "llm_membership":
+                out.update(membership_contract_checked=1, membership_contract_error=1)
     return out
 
 
@@ -1496,6 +1706,11 @@ def measure(
     def one(job: tuple[str, dict[str, Any], int, dict[str, Any]]) -> dict[str, Any]:
         path, case, run, sent = job
         head = {"path": path, "case": case.get("id", ""), "run": run}
+        if path == "intent" and "membership_contract" in case:
+            head["membership_contract_case"] = 1
+            if inputs.intent_engine == "llm_membership":
+                # Build/provider failures must not disappear from the contract denominator.
+                head.update(membership_contract_checked=1, membership_contract_error=1)
         if "_build_error" in sent:
             return (
                 head
@@ -1586,6 +1801,7 @@ def worker(args: argparse.Namespace) -> int:
         args.today,
         Path(args.source_context) if args.source_context else None,
         args.linked,
+        getattr(args, "intent_engine", "llm"),
     )
     paths = [p for p in args.paths.split(",") if p]
     if args.mode == "requests":
@@ -1605,6 +1821,8 @@ def worker(args: argparse.Namespace) -> int:
         )
         out = {"runs": runs, "spent": spent, **audit}
     out["core"] = str(Path(core.__file__).parent)
+    if getattr(args, "intent_engine", "llm") != "llm":
+        out["intent_engine"] = args.intent_engine
     Path(args.out).write_text(json.dumps(out, ensure_ascii=False, default=str), encoding="utf-8")
     return 0
 
@@ -1651,6 +1869,7 @@ def core_of(tree: str, into: Path, root: Path = ROOT) -> Path:
 class Side:
     name: str
     core: Path
+    intent_engine: str = "llm"
 
 
 def run_sides(
@@ -1667,6 +1886,8 @@ def run_sides(
         env = os.environ | {"PYTHONPATH": str(side.core)}
         command = [sys.executable, str(Path(__file__).resolve()), "_worker", "--mode", mode]
         extra = ["--max-usd", str(budgets[side.name])] if budgets else []
+        if side.intent_engine != "llm":
+            extra += ["--intent-engine", side.intent_engine]
         started[side.name] = (
             subprocess.Popen([*command, *common, *extra, "--out", str(out)], cwd=ROOT, env=env),
             out,
@@ -1713,6 +1934,13 @@ def staged_changes(root: Path = ROOT) -> dict[str, str]:
 def totals(
     path: str, base: list[dict[str, Any]], candidate: list[dict[str, Any]]
 ) -> dict[str, Any]:
+    contract_runs = {
+        side: [r for r in rows if r.get("membership_contract_case")]
+        for side, rows in (("base", base), ("candidate", candidate))
+    }
+    base, candidate = (
+        [r for r in rows if not r.get("membership_contract_case")] for rows in (base, candidate)
+    )
     metrics = BAD[path] + INFO[path]
 
     def summed(runs: list[dict[str, Any]]) -> dict[str, int]:
@@ -1723,6 +1951,30 @@ def totals(
         "base": summed(base),
         "candidate": summed(candidate),
     }
+    if contract_runs["base"] or contract_runs["candidate"]:
+        found["membership_contract"] = {
+            "cases": len(contract_runs["candidate"]),
+            **{
+                side: {
+                    "checked": sum(r.get("membership_contract_checked", 0) for r in rows),
+                    "errors": sum(r.get("membership_contract_error", 0) for r in rows),
+                    "expected_refusals": sum(r.get("membership_expected_refusal", 0) for r in rows),
+                    "raw_counts": summed(rows),
+                    "by_case": {
+                        case: {
+                            "runs": sum(r["case"] == case for r in rows),
+                            "errors": sum(
+                                r.get("membership_contract_error", 0)
+                                for r in rows
+                                if r["case"] == case
+                            ),
+                        }
+                        for case in sorted({r["case"] for r in rows})
+                    },
+                }
+                for side, rows in contract_runs.items()
+            },
+        }
     if path == "interpret":
         found["base"]["role_changes"], found["candidate"]["role_changes"] = role_changes(
             base, candidate
@@ -1749,6 +2001,14 @@ def show(measured: dict[str, dict[str, Any]], share: float) -> None:
         runs = found["runs"]
         print(f"\n{path} ({runs} runs a side, limit {limit(runs, share):g})")
         print(f"  {'':24} {'base':>5} {'cand':>5}")
+        if contract := found.get("membership_contract"):
+            candidate = contract["candidate"]
+            print(
+                f"  membership activation contract: {candidate['checked']}/{contract['cases']}"
+                f" checked, {candidate['errors']} errors (required 0),"
+                f" {candidate['expected_refusals']} expected refusals"
+            )
+            print("  Contract cases are separate; their unadjusted counts remain in the report.")
         for metric in BAD[path] + INFO[path]:
             before, after = found["base"].get(metric, 0), found["candidate"].get(metric, 0)
             bad = metric in BAD[path]
@@ -1785,6 +2045,18 @@ def main() -> int:
     parser.add_argument("--base", default="main", help="the ref compared against (its merge-base)")
     parser.add_argument("--runs", type=int, default=3, help="times each case is asked, a side")
     parser.add_argument("--paths", default="", help="comma-separated paths, run changed or not")
+    parser.add_argument(
+        "--base-intent-engine",
+        choices=INTENT_ENGINES,
+        default="llm",
+        help="base intent writer; set with the candidate writer to compare two revisions of it",
+    )
+    parser.add_argument(
+        "--candidate-intent-engine",
+        choices=INTENT_ENGINES,
+        default="llm",
+        help="candidate intent writer; other paths are unchanged (base defaults to llm)",
+    )
     parser.add_argument("--model", default=os.environ.get("KNORIA_LLM_MODEL_ID", MODEL))
     parser.add_argument("--share", type=float, default=SHARE, help="a rise's limit, of the runs")
     parser.add_argument("--max-calls", type=int, help="model calls a run may make")
@@ -1828,6 +2100,12 @@ def main() -> int:
         "--detect-only", action="store_true", help="say which paths' requests changed, no model"
     )
     args = parser.parse_args()
+    for side in ("base", "candidate"):
+        if getattr(args, f"{side}_intent_engine") != "llm":
+            if args.reports:
+                parser.error(f"--{side}-intent-engine cannot be used with --reports")
+            if args.paths and "intent" not in args.paths.split(","):
+                parser.error(f"--{side}-intent-engine requires the intent path")
     if not 0 < args.base_budget_share < 1:
         parser.error("--base-budget-share must be between 0 and 1")
     args.limit, args.max_calls = budget(args.wide, args.limit, args.max_calls, bool(args.cases))
@@ -1860,7 +2138,11 @@ def main() -> int:
         bad, reasons = verdict(measured, args.share)
         print(f"verdict: {'WORSE' if bad else 'OK'}" + (f" ({'; '.join(reasons)})" if bad else ""))
         return 1 if bad else 0
-    if args.detect_only and not args.snapshot:
+    print(
+        f"intent engines: base={args.base_intent_engine}, candidate={args.candidate_intent_engine}"
+    )
+    ordinary_writers = args.base_intent_engine == args.candidate_intent_engine == "llm"
+    if args.detect_only and not args.snapshot and ordinary_writers:
         base = git("merge-base", args.base, "HEAD")
         detected = detect(base)
         print(f"requests changed: {', '.join(detected) or 'none'} (measured paths only)")
@@ -1872,6 +2154,15 @@ def main() -> int:
     unknown = [p for p in args.paths.split(",") if p and p not in PATHS]
     if unknown:
         parser.error(f"unknown paths {unknown}; the paths are {', '.join(PATHS)}")
+    selected_cases = read_cases(FIXTURE_CASES, Path(args.cases) if args.cases else None, args.limit)
+    has_contract = any("membership_contract" in case for case in selected_cases["questions"])
+    if has_contract and (
+        args.candidate_intent_engine != "llm_membership" or args.paths != "intent"
+    ):
+        parser.error(
+            "membership contract cases require --candidate-intent-engine llm_membership"
+            " --paths intent"
+        )
 
     started = time.monotonic()
     head = git("rev-parse", "HEAD")
@@ -1891,6 +2182,8 @@ def main() -> int:
         "inputs": {
             "snapshot": common[common.index("--snapshot") + 1],
             "cases": args.cases or str(FIXTURE_CASES),
+            "base_intent_engine": args.base_intent_engine,
+            "candidate_intent_engine": args.candidate_intent_engine,
             **({"reviews": args.reviews} if args.reviews else {}),
             "linked": args.linked,
             **({"source_context": args.source_context} if args.source_context else {}),
@@ -1903,17 +2196,24 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="prompt-ab-") as temp:
         folder = Path(temp)
         sides = [
-            Side("base", core_of(base, folder / "base")),
-            Side("candidate", ROOT / "packages"),
+            Side("base", core_of(base, folder / "base"), args.base_intent_engine),
+            Side("candidate", ROOT / "packages", args.candidate_intent_engine),
         ]
         built = run_sides(sides, "requests", [*common, "--paths", ",".join(PATHS)], folder)
         changed = changed_paths(built["base"]["requests"], built["candidate"]["requests"])
         # What the commit hook compares: the requests on the fixture, whatever was asked.
-        report["digests"] = (
-            fixture_digests(sides[1:], folder)["candidate"]
-            if args.snapshot
-            else digests(built["candidate"]["requests"])
-        )
+        if ordinary_writers:
+            report["digests"] = (
+                fixture_digests(sides[1:], folder)["candidate"]
+                if args.snapshot
+                else digests(built["candidate"]["requests"])
+            )
+        else:
+            # Either opt-in side makes this a writer comparison, not an attestation
+            # of the ordinary writer's commit gate.
+            report["digests"] = {}
+            report["base_writer_digests"] = digests(built["base"]["requests"])
+            report["candidate_writer_digests"] = digests(built["candidate"]["requests"])
         chosen = [p for p in args.paths.split(",") if p] or changed
         if args.detect_only:
             print(f"requests changed: {', '.join(changed) or 'none'} (measured paths only)")
@@ -2072,6 +2372,7 @@ def _worker_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--today")
     parser.add_argument("--source-context")
     parser.add_argument("--linked", action="store_true")
+    parser.add_argument("--intent-engine", choices=INTENT_ENGINES, default="llm")
     parser.add_argument("--paths", required=True)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--model", default=MODEL)

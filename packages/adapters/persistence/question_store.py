@@ -24,6 +24,7 @@ from application.questions.question_store import (
     log,
     settle_if_unchanged,
     stored_json,
+    unwithheld,
 )
 from application.refusals import Refused
 from core.knowledge.model import STORED
@@ -98,13 +99,14 @@ def question_folder(project_id: str, question_id: str) -> str:
     return f"projects/{project_id}/questions/{question_id}/"
 
 
-def _as_read(question: Question) -> dict[str, Any]:
+def _as_read(question: Question, *, without_membership: bool = False) -> dict[str, Any]:
     """The put's condition: the item is as `question` was read (its rev), or not there, or
     written by a release before revs."""
+    condition = "attribute_not_exists(SK) OR attribute_not_exists(rev) OR rev = :seen"
+    if without_membership:
+        condition = f"({condition}) AND attribute_not_exists(membership_v1)"
     return {
-        "ConditionExpression": (
-            "attribute_not_exists(SK) OR attribute_not_exists(rev) OR rev = :seen"
-        ),
+        "ConditionExpression": condition,
         "ExpressionAttributeValues": {":seen": question.rev},
     }
 
@@ -135,15 +137,24 @@ class DynamoQuestionRepository:
     under its project's folder, the item holding `body_key` and, as its `question`, the
     question without its rows."""
 
-    def __init__(self, table_name: str, bodies: ArtifactStore) -> None:
+    def __init__(
+        self, table_name: str, bodies: ArtifactStore, *, membership_writes: bool = False
+    ) -> None:
         self._dynamo = boto3.resource("dynamodb")
         self._table = self._dynamo.Table(table_name)
         self._bodies = bodies
+        self._membership_writes = membership_writes
         self._admission_books = DynamoBookStore(table_name)
         self._admission = QuestionAdmission(self, self._admission_books)
 
     def reserve(self, question: Question) -> None:
         self._admission.reserve(question)
+
+    def _as_read(self, question: Question) -> dict[str, Any]:
+        return _as_read(
+            question,
+            without_membership=not self._membership_writes and not question._membership_stored,
+        )
 
     def _transaction(self, writes: builtins.list[dict[str, Any]]) -> None:
         # A canceled transaction wrote nothing. Retry only a positively identified
@@ -159,12 +170,25 @@ class DynamoQuestionRepository:
                 time.sleep(random.uniform(0.05, 0.2) * (attempt + 1))
 
     def put(self, question: Question) -> None:
+        from application.questions.membership_writes import admit_write, representations
+
+        unwithheld(question)
+        membership = bool(representations(question))
+        if not self._membership_writes and (membership or question._membership_stored):
+            # Only disabled writes retaining an existing membership need a read.
+            # The normal revision condition below still fences the whole update.
+            previous = self.get(question.project_id, question.id)
+            if previous is not None and previous.rev != question.rev:
+                raise QuestionChanged(question.project_id, question.id)
+            admit_write(question, previous)
         body = stored_json(question)
         item: dict[str, Any] = {
             "PK": f"PROJECT#{question.project_id}",
             "SK": f"QUESTION#{question.id}",
             "conversation_id": question.conversation_id,
         }
+        if membership:
+            item["membership_v1"] = True
         if len(body.encode()) > INLINE_MOST:
             # Named by its content: two writes of one question never point at each
             # other's body. Written before the item, so the item never points at none.
@@ -185,6 +209,7 @@ class DynamoQuestionRepository:
             self._drop_unheld(item)
             raise
         question._rev += 1
+        question._membership_stored = membership
         replaced = old.get("body_key")
         if replaced and replaced != item.get("body_key"):
             try:
@@ -208,7 +233,7 @@ class DynamoQuestionRepository:
                             "Put": {
                                 "TableName": self._table.name,
                                 "Item": item,
-                                **_as_read(question),
+                                **self._as_read(question),
                             }
                         },
                     ]
@@ -222,7 +247,7 @@ class DynamoQuestionRepository:
                 raise
             return {}
         try:
-            put = self._table.put_item(Item=item, ReturnValues="ALL_OLD", **_as_read(question))
+            put = self._table.put_item(Item=item, ReturnValues="ALL_OLD", **self._as_read(question))
         except ClientError as error:
             if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
                 raise QuestionChanged(question.project_id, question.id) from error
@@ -242,7 +267,10 @@ class DynamoQuestionRepository:
             self._bodies.delete(mine)
 
     def _read(self, item: dict[str, Any]) -> Question:
+        from application.questions.membership_writes import representations
+
         found = self._body(item)
+        found._membership_stored = bool(item.get("membership_v1") or representations(found))
         return found.at_rev(int(item.get("rev", 0)))
 
     def _body(self, item: dict[str, Any]) -> Question:
@@ -306,7 +334,7 @@ class DynamoQuestionRepository:
                 "Put": {
                     "TableName": self._table.name,
                     "Item": item,
-                    **_as_read(question),
+                    **self._as_read(question),
                 }
             },
             {

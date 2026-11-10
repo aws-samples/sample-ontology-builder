@@ -59,6 +59,14 @@ KO = {
         "{label}: {other}(으)로 구분되는 행이라 이 식별자의 이름을 찾을 수 없어 비워 두었습니다."
     ),
     "metric.caveat": "{metric}: {text}",
+    "membership.current": "조회할 때의 현재 소속 기준으로 분류했습니다.",
+    "membership.overlap": (
+        "한 건이 여러 소속에 포함될 수 있어 소속별 고유 건수의 합은 전체 고유 건수와 "
+        "다를 수 있습니다."
+    ),
+    "membership.unclassified": (
+        "현재 조회 범위의 미분류 건수는 {count}건입니다. 미분류 건은 별도 그룹에 포함합니다."
+    ),
     "ratio.defined_rows": "{measure}: 분모는 {columns} 값이 있는 행만 셌습니다(값이 없는 행은 "
     "비교할 수 없어 분자에도 들지 않습니다).",
     "metric.read_as": "{metric}: {sense} 기준으로 셌습니다. {others} 기준 지표도 있습니다.",

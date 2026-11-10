@@ -12,6 +12,7 @@ library only, and the AWS CLI.
 
 import heapq
 import json
+import math
 import os
 import re
 import shutil
@@ -22,8 +23,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TABLE = os.environ["KNORIA_TABLE_NAME"]
@@ -35,6 +37,11 @@ HEAP = os.environ.get("KNORIA_ONTOP_HEAP", "640m")
 FRESH_SECONDS = int(os.environ.get("KNORIA_ONTOP_FRESH_SECONDS", "30"))
 # How long a new process may take before it takes requests.
 START_SECONDS = 90
+PREPARE_SECONDS = 85
+TRANSLATE_SECONDS = 55
+# ReformulateController gets the repository connection (and initializes it) before
+# reformulating this query. It never executes the resulting SQL.
+READY_QUERY = "SELECT (1 AS ?ready) WHERE {}"
 FILES = ("mapping.ttl", "ontology.ttl", "ontop-metadata.json")
 # Where Ontop is installed, where versions are copied to, and where the router listens.
 ONTOP = os.environ.get("KNORIA_ONTOP_BIN", "/opt/ontop/ontop")
@@ -75,6 +82,9 @@ class Served:
         self.retired = False
         self.stopped = False
         self.stop_lock = threading.Lock()
+        self.ready = False
+        self.ready_lock = threading.Lock()
+        self.reaping = False
 
 
 served: dict[tuple[str, int], Served] = {}
@@ -95,6 +105,35 @@ class EngineBusy(RuntimeError):
     pass
 
 
+@dataclass(frozen=True)
+class Deadline:
+    until: float
+
+    @classmethod
+    def after(cls, seconds: float):
+        return cls(time.monotonic() + seconds)
+
+    def left(self, cap: float | None = None) -> float:
+        remaining = self.until - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Ontop request budget expired")
+        return remaining if cap is None else min(cap, remaining)
+
+
+@contextmanager
+def held(lock, deadline: Deadline | None = None):
+    if deadline is None:
+        lock.acquire()
+    elif not lock.acquire(timeout=deadline.left()):
+        raise TimeoutError("Ontop request budget expired waiting for an engine")
+    try:
+        if deadline is not None:
+            deadline.left()
+        yield
+    finally:
+        lock.release()
+
+
 class PortPool:
     """Reservations cover startup, serving and shutdown; return only after process exit."""
 
@@ -106,6 +145,10 @@ class PortPool:
 
     def acquire(self):
         with self.lock:
+            # Failed starts and asynchronous shutdowns still occupy memory. Their
+            # reservations count until exit, even before/after a cache entry exists.
+            if len(self.used) >= MOST:
+                raise EngineBusy("Ontop process capacity is still occupied")
             if not self.free:
                 raise RuntimeError("No Ontop port is available")
             port = heapq.heappop(self.free)
@@ -132,7 +175,8 @@ def log(message: str) -> None:
     print(message, flush=True)
 
 
-def _item(project: str, sk: str, query: str) -> str:
+def _item(project: str, sk: str, query: str, deadline: Deadline | None = None) -> str:
+    deadline = deadline or Deadline.after(START_SECONDS)
     key = json.dumps({"PK": {"S": f"PROJECT#{project}"}, "SK": {"S": sk}})
     found = subprocess.run(
         [
@@ -151,52 +195,59 @@ def _item(project: str, sk: str, query: str) -> str:
         capture_output=True,
         text=True,
         check=True,
+        timeout=deadline.left(),
     ).stdout.strip()
+    deadline.left()
     return "" if found == "None" else found
 
 
-def active_version(project: str) -> int:
-    found = _item(project, "KNOWLEDGE#active", "Item.version.N")
+def active_version(project: str, deadline: Deadline | None = None) -> int:
+    found = _item(project, "KNOWLEDGE#active", "Item.version.N", deadline)
     if not found:
         raise LookupError(f"{project} has no active knowledge")
     return int(found)
 
 
-def check_version(project: str, version: int) -> None:
+def check_version(project: str, version: int, deadline: Deadline | None = None) -> None:
     """LookupError unless `version` is one of the project's own, published or candidate."""
-    found = _item(project, f"KNOWLEDGE#v{version:06d}", "Item.knowledge.S")
+    found = _item(project, f"KNOWLEDGE#v{version:06d}", "Item.knowledge.S", deadline)
     status = json.loads(found).get("status") if found else None
     if status not in SERVED_STATUSES:
         raise LookupError(f"{project} has no version {version} to serve ({status or 'none'})")
 
 
-def wanted_version(project: str) -> int:
+def wanted_version(project: str, deadline: Deadline | None = None) -> int:
     """The project's active version, read again past FRESH_SECONDS."""
     now = time.monotonic()
     with guard:
         known = active.get(project)
     if known and now - known[1] < FRESH_SECONDS:
         return known[0]
-    version = active_version(project)
+    version = active_version(project, deadline)
     with guard:
         active[project] = (version, now)
     return version
 
 
-def wait_until_listening(port: int, process: subprocess.Popen) -> None:
-    deadline = time.monotonic() + START_SECONDS
-    while time.monotonic() < deadline:
+def wait_until_listening(
+    port: int, process: subprocess.Popen, deadline: Deadline | None = None
+) -> None:
+    deadline = deadline or Deadline.after(START_SECONDS)
+    while True:
+        deadline.left()
         if process.poll() is not None:
             raise RuntimeError(f"Ontop exited with {process.returncode}")
         with socket.socket() as probe:
-            probe.settimeout(1)
+            probe.settimeout(deadline.left(1))
             if probe.connect_ex(("127.0.0.1", port)) == 0:
+                deadline.left()
                 return
-        time.sleep(0.5)
-    raise TimeoutError("Ontop did not start in time")
+        time.sleep(deadline.left(0.5))
 
 
-def start(project: str, version: int) -> Served:
+def start(project: str, version: int, deadline: Deadline | None = None) -> Served:
+    deadline = deadline or Deadline.after(START_SECONDS)
+    deadline.left()
     started_at = time.monotonic()
     reservation = ports.acquire()
     port = reservation.port
@@ -211,7 +262,9 @@ def start(project: str, version: int) -> Served:
             subprocess.run(
                 ["aws", "s3", "cp", "--only-show-errors", f"{prefix}/{name}", f"{folder}/{name}"],
                 check=True,
+                timeout=deadline.left(),
             )
+            deadline.left()
         with open(f"{folder}/ontop.properties", "w", encoding="utf-8") as properties:
             properties.write(PROPERTIES)
         env = {**os.environ, "JAVA_TOOL_OPTIONS": f"-Xmx{HEAP}"}
@@ -233,7 +286,7 @@ def start(project: str, version: int) -> Served:
             ],
             env=env,
         )
-        wait_until_listening(port, process)
+        wait_until_listening(port, process, deadline)
         log(f"serving {project} v{version} on {port}")
         log(
             json.dumps(
@@ -250,20 +303,25 @@ def start(project: str, version: int) -> Served:
 
     except BaseException:
         if process is not None:
-            _terminate(process)
-        shutil.rmtree(folder, ignore_errors=True)
-        ports.release(reservation)
+            # Reap outside the exhausted request budget. The reservation keeps this
+            # process inside MOST until it has actually exited.
+            failed = Served(project, version, reservation, process)
+            failed.retired = True
+            reap(failed)
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
+            ports.release(reservation)
         raise
 
 
-def _terminate(process):
+def _terminate(process, deadline: Deadline | None = None):
     if process.poll() is None:
         process.terminate()
     try:
-        process.wait(timeout=20)
+        process.wait(timeout=20 if deadline is None else deadline.left(20))
     except subprocess.TimeoutExpired:
         process.kill()
-        process.wait(timeout=20)
+        process.wait(timeout=20 if deadline is None else deadline.left(20))
 
 
 def resident_bytes(process) -> int | None:
@@ -275,22 +333,49 @@ def resident_bytes(process) -> int | None:
             for line in stream:
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1]) * 1024
-    except OSError, ValueError:
+    except (OSError, ValueError):
         pass
     return None
 
 
-def stop(old: Served) -> None:
+def reap(old: Served) -> None:
+    """At most MOST reapers: reservations are held until the process is reaped."""
+    with guard:
+        if old.reaping or old.stopped or old.leases:
+            return
+        old.reaping = True
+
+    def run():
+        while True:
+            try:
+                stop(old)
+                return
+            except subprocess.TimeoutExpired:
+                # Even after SIGKILL a process can take time to exit. Keep its port,
+                # folder and capacity reservation; never reuse them prematurely.
+                continue
+            except Exception as error:
+                log(json.dumps({"event": "ontop.cleanup_failed", "kind": type(error).__name__}))
+                return
+
+    threading.Thread(target=run, daemon=True, name="ontop-reaper").start()
+
+
+def stop(old: Served, deadline: Deadline | None = None) -> None:
     # One shutdown per generation. A late duplicate cannot remove a newer folder or
     # return the port that a newer process now owns.
-    with old.stop_lock:
+    with held(old.stop_lock, deadline):
         with guard:
             if old.stopped:
                 return
             if old.leases:
                 raise EngineBusy("Ontop engine is serving a request")
             old.retired = True
-        _terminate(old.process)
+        try:
+            _terminate(old.process, deadline)
+        except (TimeoutError, subprocess.TimeoutExpired):
+            reap(old)
+            raise
         shutil.rmtree(old.folder, ignore_errors=True)
         ports.release(old.reservation)
         with guard:
@@ -301,7 +386,9 @@ def stop(old: Served) -> None:
         log(f"stopped {old.project} v{old.version}")
 
 
-def _acquire(project: str, version: int) -> Served:
+def _acquire(project: str, version: int, deadline: Deadline | None = None) -> Served:
+    deadline = deadline or Deadline.after(START_SECONDS)
+    deadline.left()
     key = (project, version)
     with guard:
         current = served.get(key)
@@ -309,7 +396,7 @@ def _acquire(project: str, version: int) -> Served:
             current.leases += 1
             current.used = time.monotonic()
             return current
-    with starting:
+    with held(starting, deadline):
         with guard:
             current = served.get(key)
             if current and not current.retired and current.process.poll() is None:
@@ -337,8 +424,8 @@ def _acquire(project: str, version: int) -> Served:
                         }
                     )
                 )
-            stop(old)
-        fresh = start(project, version)
+            stop(old, deadline)
+        fresh = start(project, version, deadline)
         with guard:
             fresh.leases = 1
             served[key] = fresh
@@ -346,18 +433,25 @@ def _acquire(project: str, version: int) -> Served:
 
 
 @contextmanager
-def endpoint(project: str, version: int | None = None):
+def endpoint(
+    project: str,
+    version: int | None = None,
+    deadline: Deadline | None = None,
+    phase: str = "translate",
+):
     """Lease the exact engine through forwarding AND reading the response body."""
     began = time.monotonic()
+    deadline = deadline or Deadline.after(TRANSLATE_SECONDS)
     if version is None:
-        version = wanted_version(project)
+        version = wanted_version(project, deadline)
     else:
-        check_version(project, version)
-    target = _acquire(project, version)
+        check_version(project, version, deadline)
+    target = _acquire(project, version, deadline)
     acquired = time.monotonic()
     with guard:
-        cold = target.requests == 0
-        target.requests += 1
+        cold = not target.ready
+        if phase == "translate":
+            target.requests += 1
     try:
         yield target
     finally:
@@ -365,10 +459,14 @@ def endpoint(project: str, version: int | None = None):
         with guard:
             target.leases -= 1
             target.used = time.monotonic()
+            retired = target.retired and target.leases == 0
+        if retired:
+            reap(target)
         log(
             json.dumps(
                 {
                     "event": "ontop.request",
+                    "phase": phase,
                     "project": project,
                     "version": version,
                     "cold": cold,
@@ -380,18 +478,107 @@ def endpoint(project: str, version: int | None = None):
         )
 
 
+def forward(target: Served, query: str, deadline: Deadline) -> tuple[int, bytes]:
+    """Read the complete reformulation within the remaining wall-clock budget.
+
+    A socket inactivity timeout alone permits a slowly streamed body to outlive its
+    request. The deadline shuts down this request's socket even during a body read.
+    It never closes another lease's connection to the same JVM.
+    """
+    connection = HTTPConnection("127.0.0.1", target.port, timeout=deadline.left())
+    expired = threading.Event()
+    timer = None
+    response = None
+    try:
+        connection.connect()
+        deadline.left()
+        peer = connection.sock
+        assert peer is not None
+        peer.settimeout(deadline.left())
+
+        def expire():
+            expired.set()
+            with suppress(OSError):
+                peer.shutdown(socket.SHUT_RDWR)
+
+        timer = threading.Timer(deadline.left(), expire)
+        timer.daemon = True
+        timer.start()
+        connection.request(
+            "POST",
+            "/ontop/reformulate",
+            urllib.parse.urlencode({"query": query}).encode(),
+            {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
+        )
+        response = connection.getresponse()
+        payload = response.read()
+        if expired.is_set():
+            raise TimeoutError("Ontop request budget expired reading its response")
+        deadline.left()
+        return response.status, payload
+    except Exception as error:
+        if expired.is_set():
+            raise TimeoutError("Ontop request budget expired reading its response") from error
+        raise
+    finally:
+        if timer is not None:
+            timer.cancel()
+        if response is not None:
+            response.close()
+        connection.close()
+
+
+def ensure_ready(target: Served, deadline: Deadline) -> bool:
+    """One repository initialization shared by prepare and ordinary translations."""
+    with held(target.ready_lock, deadline):
+        with guard:
+            if target.retired or target.stopped or target.process.poll() is not None:
+                raise EngineBusy("Ontop engine is no longer available")
+            if target.ready:
+                return True
+        try:
+            status, _ = forward(target, READY_QUERY, deadline)
+            if status != 200:
+                raise RuntimeError(f"Ontop initialization returned HTTP {status}")
+            deadline.left()
+        except BaseException:
+            with guard:
+                target.retired = True
+            raise
+        with guard:
+            target.ready = True
+        return False
+
+
+def request_budget(form, prepare: bool) -> Deadline:
+    default = PREPARE_SECONDS if prepare else TRANSLATE_SECONDS
+    cap = START_SECONDS if prepare else TRANSLATE_SECONDS
+    raw = (form.get("timeout_s") or [str(default)])[0]
+    try:
+        seconds = float(raw)
+    except (ValueError, TypeError):
+        raise ValueError("timeout_s must be a positive finite number") from None
+    if not math.isfinite(seconds) or not 0 < seconds <= cap:
+        raise ValueError(f"timeout_s must be greater than zero and at most {cap}")
+    return Deadline.after(seconds)
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
-        if self.path != "/ontop/reformulate":
+        if self.path not in {"/ontop/reformulate", "/ontop/prepare"}:
             self.send_error(404)
             return
+        prepare = self.path == "/ontop/prepare"
         body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
-        form = urllib.parse.parse_qs(body)
+        form = urllib.parse.parse_qs(body, keep_blank_values=True)
         project = (form.get("project") or [""])[0]
         query = (form.get("query") or [""])[0]
         asked = (form.get("version") or [""])[0]
-        if not project or not query:
-            self.send_error(400, "project and query are required")
+        if not project or (not prepare and not query) or (prepare and not asked):
+            self.send_error(
+                400,
+                "project and version are required" if prepare else "project and query are required",
+            )
             return
         if not PROJECT.fullmatch(project):
             self.send_error(400, "not a project id")
@@ -401,28 +588,47 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400, "version must be a positive integer")
             return
         try:
-            with endpoint(project, int(asked) if asked else None) as target:
-                request = urllib.request.Request(
-                    f"http://127.0.0.1:{target.port}/ontop/reformulate",
-                    data=urllib.parse.urlencode({"query": query}).encode(),
-                    headers={"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
-                )
-                try:
-                    with urllib.request.urlopen(request, timeout=55) as response:
-                        status, payload = response.status, response.read()
-                except urllib.error.HTTPError as error:
-                    with error:
-                        status, payload = error.code, error.read()
+            deadline = request_budget(form, prepare)
+        except ValueError as error:
+            self.send_error(400, str(error))
+            return
+        content_type = "text/plain; charset=utf-8"
+        try:
+            with endpoint(
+                project,
+                int(asked) if asked else None,
+                deadline,
+                "prepare" if prepare else "translate",
+            ) as target:
+                reused = ensure_ready(target, deadline)
+                if prepare:
+                    status, payload = (
+                        200,
+                        json.dumps(
+                            {
+                                "ready": True,
+                                "project_id": project,
+                                "version": target.version,
+                                "reused": reused,
+                            }
+                        ).encode(),
+                    )
+                    content_type = "application/json"
+                else:
+                    status, payload = forward(target, query, deadline)
         except EngineBusy as error:
             log(json.dumps({"event": "ontop.busy", "project": project}))
             status, payload = 503, str(error).encode()
+        except (TimeoutError, subprocess.TimeoutExpired):
+            status, payload = 504, b"Ontop request budget expired"
         except Exception as error:  # reported to the caller, who says it did not answer
             status, payload = 502, f"{type(error).__name__}: {error}".encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        with suppress(BrokenPipeError, ConnectionResetError):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
     def log_message(self, format: str, *args: object) -> None:
         log(format % args)

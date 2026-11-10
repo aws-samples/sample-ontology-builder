@@ -68,10 +68,15 @@ class ModelSpecEngine:
     client: Any
     model_id: str
     name: str = "llm"
+    membership: bool = False
 
     def author(self, request: SpecRequest) -> Authored:
         candidates = candidate_catalog(request.snapshot, request.question, request.chosen)
-        fitted = fitted_catalog(candidates)
+        fitted = (
+            fitted_catalog(candidates, membership=True)
+            if self.membership
+            else fitted_catalog(candidates)
+        )
         spec, tokens = to_spec(
             request.question,
             candidates,
@@ -83,6 +88,7 @@ class ModelSpecEngine:
             answered=request.answered,
             fitted=fitted,
             chosen=request.chosen,
+            **({"membership": True} if self.membership else {}),
         )
         return Authored(spec, tokens, fitted.dropped, fitted.linked)
 
@@ -102,6 +108,9 @@ class ReplayEngine:
 # name -> engine, made with the model the deployment uses.
 ENGINES: dict[str, Callable[[Any, str], SpecEngine]] = {
     "llm": lambda client, model_id: ModelSpecEngine(client, model_id),
+    "llm_membership": lambda client, model_id: ModelSpecEngine(
+        client, model_id, name="llm_membership", membership=True
+    ),
 }
 DEFAULT_ENGINE = "llm"
 

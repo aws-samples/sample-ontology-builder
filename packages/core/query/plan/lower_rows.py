@@ -75,8 +75,12 @@ class _Query:
     days: dict[str, _Days] = field(default_factory=dict)
     # InnerRows' actual projected types override its synthetic binding's broad types.
     input_types: dict[str, str] = field(default_factory=dict)
+    # A typed relation can project columns of independent scopes under distinct names.
+    projected: dict[BoundColumn, str] = field(default_factory=dict)
 
     def ref(self, column: BoundColumn) -> exp.Column:
+        if column in self.projected:
+            return col(self.base, self.projected[column])
         chain = tuple(j.id for j in column.via)
         return col(self.aliases[chain], column.name)
 

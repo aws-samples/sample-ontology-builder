@@ -102,9 +102,15 @@ def relationship_choice_reader(tree: Path) -> bool:
     An unversioned target is treated as unsupported even if old implementation names
     happen to match. It can still pass the rollback gate once no active choice uses v1.
     """
-    source = tree / "packages/application/reader_features.py"
+    return 1 in reader_versions(tree, "RELATIONSHIP_CHOICE_READER_VERSIONS")
+
+
+def reader_versions(tree: Path, name: str, *, ref: str = "") -> tuple[int, ...]:
+    """Read literal capabilities from a checkout or a git object, never importing it."""
     try:
-        module = ast.parse(source.read_text(encoding="utf-8"))
+        source = "packages/application/reader_features.py"
+        text = _git(tree, "show", f"{ref}:{source}") if ref else (tree / source).read_text("utf-8")
+        module = ast.parse(text)
         declarations: dict[str, Any] = {}
         value: ast.expr | None
         for node in module.body:
@@ -119,24 +125,29 @@ def relationship_choice_reader(tree: Path) -> bool:
             elif isinstance(node, ast.AnnAssign):
                 targets, value = [node.target], node.value
             else:
-                return False
+                return ()
             if value is None or any(not isinstance(target, ast.Name) for target in targets):
-                return False
+                return ()
             literal = ast.literal_eval(value)
             for target in targets:
                 assert isinstance(target, ast.Name)
                 if target.id in declarations:
-                    return False
+                    return ()
                 declarations[target.id] = literal
-        versions = declarations.get("RELATIONSHIP_CHOICE_READER_VERSIONS")
-    except OSError, UnicodeError, SyntaxError, ValueError, TypeError:
-        return False
-    return (
-        isinstance(versions, tuple)
-        and all(type(version) is int and version > 0 for version in versions)
-        and len(set(versions)) == len(versions)
-        and 1 in versions
-    )
+        versions = declarations.get(name)
+    except OSError, UnicodeError, SyntaxError, ValueError, TypeError, subprocess.CalledProcessError:
+        return ()
+    if (
+        not isinstance(versions, tuple)
+        or not all(type(version) is int and version > 0 for version in versions)
+        or len(set(versions)) != len(versions)
+    ):
+        return ()
+    return versions
+
+
+def membership_reader(tree: Path, *, ref: str = "") -> bool:
+    return 1 in reader_versions(tree, "MEMBERSHIP_READER_VERSIONS", ref=ref)
 
 
 QuestionBody = Callable[[str], str | bytes]
@@ -457,11 +468,19 @@ def rollback(
     deploy: Callable[[Path], int] = deploy_app,
     running: str = "",
     source_manifest_writes: bool = False,
+    membership_activated: bool = False,
     question_body: QuestionBody | None = None,
 ) -> int:
     commit = check_tree(ref, tree)
     if running == commit:
         raise Refused(f"{ref} ({commit[:12]}) is the release deployed")
+    if membership_activated and not membership_reader(tree):
+        raise Refused(
+            "Membership writes have been activated; the activation tag preserves the "
+            "rollback floor. "
+            "Completed answers and saved specs retain membership meaning; clearing pending "
+            "questions is insufficient. Use a membership-compatible target; nothing changed."
+        )
     pending = pending_relationship_choices(table_name, tree, question_body)
     if pending:
         raise Refused(
@@ -526,7 +545,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).parent))
-    from deployed_commit import Unknown, deployed
+    from deployed_commit import Unknown, deployed, deployed_env
     from knoria_ops import load_deployed_settings
 
     try:
@@ -539,11 +558,23 @@ def main() -> int:
 
     settings = get_settings()
     try:
+        from membership_activation import Unknown as ActivationUnknown
+        from membership_activation import activated
+
+        environment = deployed_env()
+        membership_version = environment.get("KNORIA_MEMBERSHIP_READER_VERSION", "")
+        if membership_version not in ("", "1"):
+            raise Refused("Cannot identify the deployed membership reader version; nothing changed")
+        try:
+            membership_activated = activated(environment)
+        except ActivationUnknown as error:
+            raise Refused(str(error)) from error
         return rollback(
             args.ref,
             args.tree.resolve(),
             settings.table_name,
             source_manifest_writes=settings.source_manifest_writes,
+            membership_activated=membership_activated,
             dry_run=args.dry_run,
             format_of=s3_format(settings.artifact_bucket),
             question_body=s3_question_body(settings.artifact_bucket),

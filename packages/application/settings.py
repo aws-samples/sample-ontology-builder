@@ -94,6 +94,9 @@ class Settings(BaseSettings):
     document_chat: bool = True
     # Who writes the QuerySpec from a question (core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
+    # Reader-only releases keep this false. Enable only after all live readers are
+    # compatible and the first activation is durably tagged by the release gate.
+    membership_writes: bool = False
     # Whether a question asking independent computations is answered as its parts
     # (status split). Off until the release before it reads a split question: a
     # rollback to one that cannot would find questions it cannot read.
@@ -223,6 +226,23 @@ class Settings(BaseSettings):
         if value not in ENGINES:
             raise ValueError(f"unknown spec engine {value!r}; known: {', '.join(sorted(ENGINES))}")
         return value
+
+    @field_validator("membership_writes", mode="before")
+    @classmethod
+    def _membership_switch(cls, value: object) -> bool:
+        if type(value) is bool:
+            return value
+        if type(value) is int and value in (0, 1):
+            return bool(value)
+        if value in ("0", "1"):
+            return value == "1"
+        raise ValueError("KNORIA_MEMBERSHIP_WRITES must be exactly 0 or 1")
+
+    @model_validator(mode="after")
+    def _membership_writer_is_enabled(self) -> Settings:
+        if self.spec_engine == "llm_membership" and not self.membership_writes:
+            raise ValueError("llm_membership requires KNORIA_MEMBERSHIP_WRITES=1")
+        return self
 
     @model_validator(mode="after")
     def _cognito_is_configured(self) -> Settings:

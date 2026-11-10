@@ -51,7 +51,11 @@ def deployed_runner(
     return QuestionRunner(
         # Read as the API reads it: a question past its deadline is not answered.
         questions=Overdue(
-            DynamoQuestionRepository(settings.table_name, artifacts), question, keep=True
+            DynamoQuestionRepository(
+                settings.table_name, artifacts, membership_writes=settings.membership_writes
+            ),
+            question,
+            keep=True,
         ),
         project_open=project_open,
         knowledge=DynamoKnowledgeRepository(settings.table_name),
@@ -73,6 +77,7 @@ def deployed_runner(
             pending_definitions, expansion, usable=usable_documents(documents, expansion)
         ),
         spec_engine=settings.spec_engine,
+        membership_writes=settings.membership_writes,
         split_questions=settings.split_questions,
         start_part=start_part,
         query_factory=query_factory,

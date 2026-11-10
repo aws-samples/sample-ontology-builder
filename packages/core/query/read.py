@@ -132,6 +132,39 @@ class ReadRatio(BaseModel):
     denominator: ReadCounted
 
 
+class ReadMembershipColumn(BaseModel):
+    table: str
+    column: str
+
+
+class ReadMembershipJoin(BaseModel):
+    """The registered direction and conditions, not a relationship guessed from SQL."""
+
+    id: str
+    child: ReadTable
+    parent: ReadTable
+    pairs: list[tuple[str, str]]
+    parent_conditions: list[tuple[str, str]]
+
+
+class ReadMembership(BaseModel):
+    version: Literal[1] = 1
+    fact: ReadMembershipColumn
+    entity: ReadMembershipColumn
+    category: ReadMembershipColumn
+    bridge: ReadTable
+    fact_path: list[ReadMembershipJoin]
+    entity_join: ReadMembershipJoin
+    category_join: ReadMembershipJoin
+    time_basis: Literal["current"]
+    null_policy: Literal["keep"]
+    non_additive: Literal[True] = True
+    distinct_pairs: Literal[True] = True
+    category_name: ReadMembershipColumn | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
 class Read(BaseModel):
     knowledge_version: int
     tables: list[ReadTable]
@@ -145,6 +178,7 @@ class Read(BaseModel):
     filters: list[ReadFilter] = []
     ratios: list[ReadRatio] = []
     population: ReadPopulation | None = Field(default=None, exclude_if=lambda value: value is None)
+    membership: ReadMembership | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def _joined_containing_record(

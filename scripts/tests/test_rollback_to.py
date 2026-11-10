@@ -243,6 +243,174 @@ def test_declared_reader_can_resume_pending_relationship_choices(table, tmp_path
     assert rollback_to.pending_relationship_choices(table, tmp_path) == 0
 
 
+@pytest.mark.parametrize("status", ["answered", "cancelled", "needs_clarification"])
+def test_activated_membership_blocks_legacy_target_before_any_discard(table, tree, status):
+    published(table, "p1", candidates=1)
+    _question_record(
+        table,
+        "q1",
+        status,
+        answer={"spec": {"dimensions": [{"membership": {"version": 1}}]}},
+    )
+    with pytest.raises(rollback_to.Refused, match="Completed answers and saved specs"):
+        rollback_to.rollback(
+            "release",
+            tree,
+            table,
+            membership_activated=True,
+            format_of=FIRST,
+            deploy=lambda _: pytest.fail("must not deploy"),
+        )
+    assert len(rollback_to.waiting(table)) == 1
+
+
+def test_membership_floor_does_not_depend_on_reading_customer_question_history(
+    table, tree, monkeypatch
+):
+    monkeypatch.setattr(
+        rollback_to, "_items", lambda *_: pytest.fail("no history scan is necessary")
+    )
+    with pytest.raises(rollback_to.Refused, match="rollback floor"):
+        rollback_to.rollback("release", tree, table, membership_activated=True, format_of=FIRST)
+
+
+def test_reader_only_release_can_roll_back_to_a_legacy_reader_before_activation(table, tree):
+    seen = []
+    assert not rollback_to.membership_reader(tree)
+    assert (
+        rollback_to.rollback(
+            "release",
+            tree,
+            table,
+            membership_activated=False,
+            format_of=FIRST,
+            deploy=lambda target: seen.append(target) or 0,
+        )
+        == 0
+    )
+    assert seen == [tree]
+
+
+def test_activated_storage_can_roll_back_to_an_earlier_compatible_reader_only_release(table, tree):
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", str(tree), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    reader = tree / "packages/application/reader_features.py"
+    reader.parent.mkdir(parents=True)
+    reader.write_text("MEMBERSHIP_READER_VERSIONS = (1,)\n")
+    git("add", ".")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "reader with writes off")
+    git("tag", "reader-zero")
+    compatible = git("rev-parse", "HEAD")
+    git(
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "first writer deployment",
+    )
+    activation = git("rev-parse", "HEAD")
+    git("tag", "membership-writes-v1")
+    git("checkout", "-q", "--detach", "reader-zero")
+    seen = []
+    assert (
+        rollback_to.rollback(
+            "reader-zero",
+            tree,
+            table,
+            membership_activated=True,
+            running=activation,
+            format_of=FIRST,
+            deploy=lambda target: seen.append(target) or 0,
+        )
+        == 0
+    )
+    assert seen == [tree]
+    assert git("rev-parse", "deployed-app") == compatible
+    assert git("rev-parse", "membership-writes-v1") == activation
+
+
+@pytest.mark.parametrize("active", [False, True, None])
+def test_rollback_command_uses_authoritative_history_before_any_rollback_work(
+    tmp_path, monkeypatch, active
+):
+    from types import SimpleNamespace
+
+    import deployed_commit
+    import knoria_ops
+    import membership_activation
+
+    from application import settings as configuration
+
+    raw = {
+        "KNORIA_MEMBERSHIP_READER_VERSION": "1",
+        "KNORIA_MEMBERSHIP_WRITES": "0",
+    }
+    seen = []
+    monkeypatch.setattr(sys, "argv", ["rollback_to.py", "release", str(tmp_path)])
+    monkeypatch.setattr(deployed_commit, "deployed", lambda _: "running-release")
+    monkeypatch.setattr(deployed_commit, "deployed_env", lambda: raw)
+    monkeypatch.setattr(knoria_ops, "load_deployed_settings", lambda: None)
+    monkeypatch.setattr(
+        configuration,
+        "get_settings",
+        lambda: SimpleNamespace(
+            table_name="unused",
+            artifact_bucket="unused",
+            source_manifest_writes=False,
+            membership_writes=True,  # a local/cached value cannot replace the live history
+        ),
+    )
+    monkeypatch.setattr(rollback_to, "s3_format", lambda _: FIRST)
+    monkeypatch.setattr(rollback_to, "s3_question_body", lambda _: None)
+
+    def history(environment):
+        assert environment is raw
+        seen.append("history")
+        if active is None:
+            raise membership_activation.Unknown("membership: remote history unavailable")
+        return active
+
+    def execute(*args, **kwargs):
+        seen.append(("rollback", kwargs["membership_activated"]))
+        return 0
+
+    monkeypatch.setattr(membership_activation, "activated", history)
+    monkeypatch.setattr(rollback_to, "rollback", execute)
+    assert rollback_to.main() == (1 if active is None else 0)
+    assert seen == (["history"] if active is None else ["history", ("rollback", active)])
+
+
+def test_membership_reader_is_an_explicit_literal_contract(tmp_path):
+    manifest = tmp_path / "packages/application/reader_features.py"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("MEMBERSHIP_READER_VERSIONS = (1,)\n")
+    assert rollback_to.membership_reader(tmp_path)
+    for version in ("(True,)", "(2,)", "[1]", "(1, 1)", "tuple([1])"):
+        manifest.write_text(f"MEMBERSHIP_READER_VERSIONS = {version}\n")
+        assert not rollback_to.membership_reader(tmp_path)
+    assert rollback_to.membership_reader(Path(__file__).parents[2])
+
+
+def test_reader_promise_from_git_is_read_without_checking_out_or_executing_target(
+    tmp_path, monkeypatch
+):
+    calls = []
+
+    def read(tree, *args):
+        calls.append((tree, args))
+        return "MEMBERSHIP_READER_VERSIONS = (1,)\n"
+
+    monkeypatch.setattr(rollback_to, "_git", read)
+    assert rollback_to.membership_reader(tmp_path, ref="deployed-app")
+    assert calls == [(tmp_path, ("show", "deployed-app:packages/application/reader_features.py"))]
+
+
 @pytest.fixture
 def table(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")

@@ -492,7 +492,7 @@ def run_suite(
         version,
         pinned(suite["snapshot"]).read_text(),
         suite["asked_by"],
-        InMemoryQuestionRepository(),
+        InMemoryQuestionRepository(membership_writes=deployed.membership_writes),
         InMemoryChangeRepository(),
     )
     runner = replace(

@@ -6,10 +6,11 @@ import { App, FileSystem, Stack } from 'aws-cdk-lib';
 import { Function as Lambda } from 'aws-cdk-lib/aws-lambda';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { Match, Template } from 'aws-cdk-lib/assertions';
-import { beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { PythonFunction, workspaceDependencies } from '../constructs/python-function.js';
 import {
   AppStack,
+  type AppStackProps,
   LINK_ROUNDS,
   PUBLISH_ROUNDS,
   WEB_ROUNDS,
@@ -35,6 +36,7 @@ let app: Template;
 let configuredApp: Template;
 let legacyWithoutCallback: string | undefined;
 let edge: Template;
+let savedMembershipWrites: string | undefined;
 
 function lambdaNamed(name: string, template = app) {
   const matches = Object.entries(template.findResources('AWS::Lambda::Function')).filter(([id]) =>
@@ -45,6 +47,8 @@ function lambdaNamed(name: string, template = app) {
 }
 
 beforeAll(() => {
+  savedMembershipWrites = process.env.KNORIA_MEMBERSHIP_WRITES;
+  process.env.KNORIA_MEMBERSHIP_WRITES = '0';
   const web = mkdtempSync(path.join(tmpdir(), 'knoria-web-'));
   writeFileSync(path.join(web, 'index.html'), '<!doctype html>');
   // Skip Lambda bundling: these tests check the template, not the bundle.
@@ -117,6 +121,11 @@ beforeAll(() => {
   // Synthesizing the stacks takes a few seconds alone and more than vitest's 10 s hook
   // default when other suites load the machine: a gate red only under load is ignored.
 }, 60_000);
+
+afterAll(() => {
+  if (savedMembershipWrites === undefined) delete process.env.KNORIA_MEMBERSHIP_WRITES;
+  else process.env.KNORIA_MEMBERSHIP_WRITES = savedMembershipWrites;
+});
 
 describe('data', () => {
   test('document vectors are kept in one retained, S3-encrypted index of 1024 cosine dimensions', () => {
@@ -433,6 +442,60 @@ describe('app', () => {
       Ref: id,
     });
   });
+
+  test.each([false, true])(
+    'every membership reader declares v1 before writer activation (configured: %s)',
+    (configured) => {
+      const template = configured ? configuredApp : app;
+      const readers = [
+        'ApiFunction',
+        'AnalysisWorker',
+        'OperatorWorker',
+        'EvaluationWorker',
+        'JsonPrepareWorker',
+        'GraphLoader',
+        'ChatQuestionWorker',
+        'McpQuestionWorker',
+        ...(configured ? [] : ['McpFunction']),
+      ];
+      for (const name of readers) {
+        const [, reader] = lambdaNamed(name, template);
+        expect(reader.Properties.Environment.Variables.KNORIA_MEMBERSHIP_READER_VERSION, name).toBe(
+          '1',
+        );
+        expect(reader.Properties.Environment.Variables.KNORIA_MEMBERSHIP_WRITES, name).toBe('0');
+      }
+      const runtimes = Object.values(template.findResources('AWS::BedrockAgentCore::Runtime'));
+      expect(runtimes).toHaveLength(3);
+      for (const runtime of runtimes) {
+        expect(
+          runtime.Properties.EnvironmentVariables.KNORIA_MEMBERSHIP_READER_VERSION,
+          runtime.Properties.AgentRuntimeName,
+        ).toBe('1');
+        expect(runtime.Properties.EnvironmentVariables.KNORIA_MEMBERSHIP_WRITES).toBe('0');
+      }
+      const [, api] = lambdaNamed('ApiFunction', template);
+      expect(api.Properties.Environment.Variables.KNORIA_SPEC_ENGINE).toBe(
+        configured ? 'plan' : 'llm',
+      );
+    },
+  );
+
+  test.each(['true', 'yes', 'on', ' 1 ', '', 'TRUE'])(
+    'membership synthesis rejects non-protocol write flag %j',
+    (value) => {
+      const previous = process.env.KNORIA_MEMBERSHIP_WRITES;
+      try {
+        process.env.KNORIA_MEMBERSHIP_WRITES = value;
+        expect(() => new AppStack(new App(), 'BadMembershipFlag', {} as AppStackProps)).toThrow(
+          'KNORIA_MEMBERSHIP_WRITES must be exactly 0 or 1',
+        );
+      } finally {
+        if (previous === undefined) delete process.env.KNORIA_MEMBERSHIP_WRITES;
+        else process.env.KNORIA_MEMBERSHIP_WRITES = previous;
+      }
+    },
+  );
 
   test('JSON preparation has a bounded worker of its own, invoked by the API alone', () => {
     const [id, json] = lambdaNamed('JsonPrepareWorker');

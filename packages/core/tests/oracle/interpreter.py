@@ -2324,6 +2324,13 @@ def interpret(
     """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
     A gap over rows of one subject at one moment is read in both orders: either answer.
     `shown`: as the answer shows it (D22's keys in two columns), not as rows read on."""
+    if any(
+        dimension.membership is not None
+        for dimension in [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]
+    ):
+        from oracle.membership_interpreter import interpret as membership_answer
+
+        return membership_answer(snapshot, spec, rows, readings, shown)
     snapshot, rows = _combined(snapshot, spec, rows)
     answer = _interpret(snapshot, spec, rows, readings)
     gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])

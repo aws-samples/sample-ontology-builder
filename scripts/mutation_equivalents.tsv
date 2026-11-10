@@ -274,3 +274,5 @@ B	top_share	ranked_spec	ColumnKnowledge(name=name, type="boolean")	ColumnKnowled
 V	nodes	InnerRows.__post_init__	if not {r.by for r in self.shares.ranks} <= names:	if not {r.by for r in self.shares.ranks} < names:	names holds the percent's column beside every ranked figure: a subset of it is always a proper one
 V	render	_share_notes	n,	None,	I12: the node is not one that must be said (check.changes_meaning): which node a note is marked from changes nothing
 V	render	derive_notes	_share_notes(said, n, n.shares, spec, inner)	_share_notes(said, None, n.shares, spec, inner)	I12: the node is not one that must be said (check.changes_meaning): which node a note is marked from changes nothing
+B	lower_membership	membership_rows	join_type="INNER",	join_type="inner",	Select.join parses both literals into the same INNER kind and identical SQLGlot AST/Trino SQL; the two actual generated case-only variants have no other AST changes
+B	lower_membership	membership_rows	join_type="LEFT",	join_type="left",	Select.join parses both literals into the same LEFT side and identical SQLGlot AST/Trino SQL; the two actual generated case-only variants have no other AST changes
