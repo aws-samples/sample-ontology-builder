@@ -130,6 +130,35 @@ Steward의 `measure`는 필수 기준 노트와 Read를 반환하지 않고 도�
 저장된 한 사례의 구조적 적합성은 실제 고객 질문을 새 작성기로 맞혔다는 근거가 아니다.
 발생 당시 소속은 실제 이력 데이터가 있을 때 기간 조인·겹침·공백을 포함해 별도 설계한다.
 
+### 후속 로컬 검증 (2026-11-10)
+
+원래 9개 모듈의 9,316개 변이를 완전히 판정한 뒤, 최소 14사례 추가의 영향을 새
+전체 도달 통계로 확인했다. 영향을 받은 `__init__`, `nodes`, `render`의 3,443개를
+정식 재측정해 각각 96.39% ≥ 96.02%, 99.70% ≥ 98.05%, 99.11% ≥ 99.11%로 통과했다.
+실제 worker 실행은 3,442개이고 no-tests 1개도 판정에 포함했다. 정상 timeout 규칙으로
+kill 처리한 변이 1개를 포함하며, 내부 오류와 stale 동치는 없었다.
+
+나머지 6개는 함수별 테스트 도달·테스트 문맥·원본 및 생성 코드·변이 목록·결과와
+명시한 실행 설정·의존성·Python의 불변을 확인해 이전 핀의 완전 측정을 유지했다.
+이전 프로세스가 상속한 환경 변수의 해시는 수집하지 않아 전체 실행 환경의 동일성까지
+입증한 것은 아니다.
+원래 9개 모두 기준선을 충족하며, `membership` 90.12%와 `lower_membership` 90.24%도
+각 90% 목표를 충족한다. 이는 이전 9개 측정과 새 3개 재측정을 연결한 결과이며,
+최종 후보에서 9개를 모두 새로 실행한 결과는 아니다.
+
+현재 구현 후보의 정상 precommit은 3,566개 통과·예상된 건너뜀 2개이고 strict mypy는
+256개 소스 파일에서 통과했다. 일반 461개 컴파일 비교와 독립 오라클 2,000개는
+제품·fixture·의존성 불변을 확인해 기존 증거를 유지했으며 이번에 다시 실행하지 않았다.
+
+실모델 A/B는 아직 실행하지 않았다. 최종 `--detect-only`에서 기본 5개 경로는 같고,
+새 작성기의 새 기능 12문항·일반 22문항은 intent만 달라졌다. 양쪽의 요청 수와 렌더 오류
+0을 확인하고 본문 없이 요청 지문을 처음 보존했다. 이는 모델 품질 측정이 아니며,
+agent 채팅·streaming은 이 비교 범위에 포함되지 않는다.
+
+### 초기 구현의 검증 기록
+
+아래는 초기 커밋의 과거 결과를 보존한 것이며, 현재 후속 검증의 합격 근거가 아니다.
+
 이전 커밋 `76fa60000`에서는 집중 검사 176개, strict mypy 254파일, API 타입 동기화와
 변경 Python 62파일의 lint·format 검사를 통과했다. 일반 질문 461개의 컴파일 비교는
 기준 커밋 `fc0f2d57d825a0923aa0726e9bcd112ee1f7bc85`와 차이가 없었다.
@@ -139,7 +168,7 @@ Steward의 `measure`는 필수 기준 노트와 Read를 반환하지 않고 도�
 모두 일치했다. 이 측정은 suite lock을 얻은 뒤 seed 0으로 실행했으며, 검사 전후
 소스 핀이 같았다.
 
-새 두 모듈의 mutation 결과는 다음과 같다. 선택된 테스트 모듈 95개 안에 보완한
+초기 검토 당시 새 두 모듈의 mutation 결과는 다음과 같다. 선택된 테스트 모듈 95개 안에 보완한
 lowering 테스트 5개가 들어갔고, 실제 함수 도달 통계에서도 5개 모두 확인했다.
 
 | 모듈 | 생성 | kill | 원시 live | 동치 | 점수 | 목표 90% |
@@ -157,12 +186,14 @@ lowering의 실제 반례 후보 7개는 보완한 검사에서 모두 잡혔다
 기존 캐시 367개는 새 검증으로 세지 않았다. 그 뒤 최소 IR 정리와 테스트 보완이
 있었으므로 함수 본문 해시의 일치만으로 이전 측정을 최종 의존 소스의 검증으로
 보지 않는다. 이 기록은 후속 보완의 합격 근거가 아니다. 후속 검토에서는 변경 함수가
-속한 기존 모듈 전체를 기준선과 비교하도록 범위를 확대했으며, 그 결과를 별도 기록한다.
+속한 기존 모듈 전체를 기준선과 비교하도록 범위를 확대했다. 그 결과는 위 후속 검증
+요약에 초기 기록과 구분해 남겼다.
 
 ### 실모델 측정 명령
 
 기존 `prompt_ab.py`에 `--candidate-intent-engine llm_membership`을 추가했다.
-base는 기존 llm이고 candidate의 intent만 새 작성기로 측정한다. 옵션을 생략하면
+base는 Ontop 준비만 포함한 `ccb4ade5c`의 기존 llm이고 candidate의 intent만 새 작성기로
+측정한다. 옵션을 생략하면
 기존 5개 경로의 요청·판정은 그대로다. 다음 명령은 준비만 했으며 실행하지 않았다.
 비용 상한도 지출 동의를 뜻하지 않는다.
 
@@ -175,7 +206,7 @@ base는 기존 llm이고 candidate의 intent만 새 작성기로 측정한다. �
 
 ```sh
 .venv/bin/python scripts/prompt_ab.py \
-  --base fc0f2d57d --candidate-intent-engine llm_membership \
+  --base ccb4ade5c --candidate-intent-engine llm_membership \
   --paths intent --wide --runs 3 --workers 2 --max-calls 72 --max-usd 12 \
   --snapshot scripts/tests/fixtures/membership_prompt_ab/snapshot.json \
   --cases scripts/tests/fixtures/membership_prompt_ab/cases.jsonl
@@ -186,7 +217,7 @@ base는 기존 llm이고 candidate의 intent만 새 작성기로 측정한다. �
 
 ```sh
 .venv/bin/python scripts/prompt_ab.py \
-  --base fc0f2d57d --candidate-intent-engine llm_membership \
+  --base ccb4ade5c --candidate-intent-engine llm_membership \
   --paths intent --wide --runs 3 --workers 2 --max-calls 132 --max-usd 12
 ```
 
