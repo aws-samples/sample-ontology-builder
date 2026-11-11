@@ -1,14 +1,12 @@
 import { keys } from '../../lib/query-keys';
 import { answerTranslationEnabled } from '../../lib/config';
 import { AnswerWordingProject } from './AnswerWording';
-import { ClipboardCheck } from 'lucide-react';
 import { HeaderPortal } from '../../app/HeaderSlot';
 import { setAnswerTrace } from '../../lib/answer-trace';
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { request } from '../../lib/api';
 import { Dialog } from '../../components/Dialog';
-import { Button } from '../../components/Button';
 import { KnowledgeReviewInbox } from './KnowledgeReviewInbox';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
@@ -180,18 +178,6 @@ export function ProjectPage() {
     <AnswerWordingProject.Provider value={answerTranslationEnabled() ? projectId : null}>
       <StewardDock projectId={projectId} canEdit={role !== 'viewer'}>
         <HeaderPortal name="review" ready={headerReady}>
-          {reviewSettings?.enabled && (
-            <Button
-              variant="secondary"
-              className="header-review-button"
-              title={reviewText('registry.title')}
-              aria-label={reviewText('registry.title')}
-              onClick={() => setRegistryOpen(true)}
-            >
-              <ClipboardCheck size={16} aria-hidden="true" />
-              <span>{reviewText('registry.title')}</span>
-            </Button>
-          )}
           {project.data && canImprove && (
             <ProjectSettingsControl key={projectId} project={project.data} />
           )}
@@ -235,6 +221,7 @@ export function ProjectPage() {
               ) : (
                 <KnowledgePanel
                   key={projectId}
+                  onOpenReview={reviewSettings?.enabled ? () => setRegistryOpen(true) : undefined}
                   sourceKnowledge={sourcePage}
                   decisions={decisionData?.items ? decisionData : undefined}
                   onOpenDecision={(_kind, id) => setDecisionTarget(id)}
