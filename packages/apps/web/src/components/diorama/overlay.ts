@@ -23,7 +23,7 @@ function sizeOf(el: HTMLElement) {
 export function placeLabels(
   layer: HTMLDivElement | null,
   at: At,
-  { bounded = false }: { bounded?: boolean } = {},
+  { bounded = false, avoidOverlap = false }: { bounded?: boolean; avoidOverlap?: boolean } = {},
 ) {
   if (!layer) return;
   const width = layer.clientWidth;
@@ -50,7 +50,7 @@ export function placeLabels(
       stacked.push({ el, key, x: p.x, y: p.y });
       continue;
     }
-    if (key.startsWith('tower:')) {
+    if (key.startsWith('tower:') || avoidOverlap) {
       const { w, h } = sizeOf(el);
       if (bounded)
         p = {

@@ -3,6 +3,7 @@ import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerCard } from './AnswerCard';
+import { documentAnswerPassages } from './document-references';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
 import { AgentTurnPanel } from './AgentTurnPanel';
@@ -139,7 +140,12 @@ export const AnswerSlot = memo(function AnswerSlot({
         onCompare={() => act.compare(question.id)}
         onVerify={canEdit ? () => act.verify(question.id) : undefined}
         onOpenKnowledge={act.openKnowledge}
-        onOpenDesk={answered ? () => act.openDesk(question.id) : undefined}
+        onOpenDesk={
+          answered ||
+          (responseMode !== 'preface' && documentAnswerPassages(question, turn).length > 0)
+            ? () => act.openDesk(question.id)
+            : undefined
+        }
         suggestions={embedded ? NONE : offered(suggestions, turn, question)}
         onAsk={act.ask}
         markdown={Boolean(turn || question.parts?.length)}

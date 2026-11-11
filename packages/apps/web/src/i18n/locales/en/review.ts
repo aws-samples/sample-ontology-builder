@@ -2,6 +2,32 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  workspace: {
+    loading: {
+      questions: 'Loading questions and answer outcomes…',
+      definitions: 'Loading definitions and evidence…',
+      refreshing: 'Loading the latest information…',
+    },
+    decisionUnavailable:
+      'This item is no longer in the review queue. Return to the decision list to see its current state.',
+    navigation: 'Review work',
+    tabs: {
+      decisions: 'Decisions',
+      definitions: 'Definitions & evidence',
+      questions: 'Improve answers',
+    },
+    intro: {
+      decisions:
+        'Review proposed changes and conflicting definitions to decide which rules the project should use.',
+      definitions:
+        'Compare registered definitions with their source evidence and alternatives, and inspect earlier decisions.',
+      questions:
+        'See how questions handled through other paths were answered, and find recurring patterns to improve.',
+    },
+    tools: 'Review tools',
+    back: 'Back to decisions',
+    definitionsUnavailable: 'Definition review is not enabled for this project.',
+  },
   decisionText: {
     definitionTitle: 'Which definition should apply to {{name}}?',
     definitionGeneric: 'Which definition should apply?',

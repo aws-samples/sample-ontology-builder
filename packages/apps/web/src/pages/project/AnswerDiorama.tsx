@@ -1,55 +1,22 @@
 import { motion } from 'motion/react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Maximize2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as THREE from 'three';
 import { Atoms } from '../../components/diorama/atoms';
 import { placeLabels } from '../../components/diorama/overlay';
-import { Stage, type Area, type Rect } from '../../components/diorama/stage';
+import { Stage } from '../../components/diorama/stage';
 import { prefersReducedMotion, spring } from '../../components/motion';
-import type { AnswerRead } from '../../lib/answer-basis';
+import { answerBasis, type AnswerRead } from '../../lib/answer-basis';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Answer } from '../../lib/questions';
 import { answerModel, STEPS, type AnswerModel, type AnswerStep } from './answer-diorama';
 import '../source/diorama.css';
+import './answer-diorama.css';
 
 const EDGE = new THREE.Color('#aed7de');
 const LINK = new THREE.Color('#9dc9d4');
-const PAD = 0.08;
-
-/**
- * Where a step's model may be drawn, as measured now (the caption is the step's own):
- * below the step tabs, the whole width while it stays off the caption at the top left;
- * else right of the caption, or below it.
- */
-function clearOf(
-  canvas: HTMLElement,
-  tabs: HTMLElement | null,
-  caption: HTMLElement | null,
-): { areas: Area[]; avoid: Rect[] } {
-  const box = canvas.getBoundingClientRect();
-  if (!box.width || !box.height) return { areas: [{}], avoid: [] };
-  const gap = 8;
-  const top = tabs ? (tabs.getBoundingClientRect().bottom + gap - box.top) / box.height : 0;
-  if (!caption) return { areas: [{ top }], avoid: [] };
-  const c = caption.getBoundingClientRect();
-  const x1 = (c.right + gap - box.left) / box.width;
-  const y1 = (c.bottom + gap - box.top) / box.height;
-  return {
-    areas: [{ top }, { top, left: x1 }, { top: Math.max(top, y1) }],
-    avoid: [{ x0: 0, y0: 0, x1, y1 }],
-  };
-}
-
-/** The camera moved to hold the step's model, clear of what is written over the canvas. */
-function frame(
-  stage: Stage,
-  bounds: THREE.Box3,
-  ms: number,
-  over: { canvas: HTMLElement | null; tabs: HTMLElement | null; caption: HTMLElement | null },
-) {
-  if (!over.canvas) return;
-  stage.fitTo(bounds, ms, { pad: PAD, ...clearOf(over.canvas, over.tabs, over.caption) });
-}
+const PAD = 0.14;
 
 /**
  * How one answer was made, as a model a reader steps through (answer-diorama.ts): the
@@ -67,9 +34,8 @@ export default function AnswerDiorama({
   const { t } = useTranslation('project');
   const host = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
-  const tabs = useRef<HTMLElement>(null);
-  const captionBox = useRef<HTMLElement>(null);
   const [step, setStep] = useState<AnswerStep>('read');
+  const currentStep = useRef<AnswerStep>('read');
   const model = useMemo(
     () =>
       answerModel(answer, read, snapshot, {
@@ -83,33 +49,30 @@ export default function AnswerDiorama({
     atoms: Atoms;
     show: (s: AnswerStep, ms: number) => void;
     step: AnswerStep;
-    framed: AnswerStep;
   } | null>(null);
 
   useEffect(() => {
     if (!host.current) return;
     const still = prefersReducedMotion();
+    const initial = currentStep.current;
     const stage = new Stage(host.current, { still });
     const atoms = new Atoms(model.count, EDGE);
     stage.scene.add(atoms.group);
     atoms.set((i) => {
-      const p = model.place('read', i);
+      const p = model.place(initial, i);
       return still ? p : { ...p, y: p.y - 50, alpha: 0 };
     });
     atoms.outline(() => ({ color: EDGE, alpha: 0.3 }));
-    atoms.fly((i) => model.place('read', i), {
+    atoms.fly((i) => model.place(initial, i), {
       duration: still ? 0 : 1400,
       stagger: 0.55,
       arc: 0,
-      order: (i) => model.place('read', i).y / 120,
+      order: (i) => model.place(initial, i).y / 120,
     });
     stage.move((at) => atoms.update(at));
-    frame(stage, model.bounds('read'), 0, {
-      canvas: host.current,
-      tabs: tabs.current,
-      caption: captionBox.current,
-    });
+    stage.fitTo(model.bounds(initial), 0, { pad: PAD });
     const show = buildExtras(stage, model);
+    show(initial, 0);
     for (const tower of model.towers) {
       stage.anchor(`tower:${tower.id}`, () =>
         scene.current && scene.current.step !== 'group'
@@ -132,9 +95,16 @@ export default function AnswerDiorama({
         scene.current?.step === 'group' ? new THREE.Vector3(bar.x, bar.h + 4, bar.z) : null,
       );
     }
-    const stop = stage.onFrame((at) => placeLabels(overlay.current, at));
-    scene.current = { stage, atoms, show, step: 'read', framed: 'read' };
+    const stop = stage.onFrame((at) =>
+      placeLabels(overlay.current, at, { bounded: true, avoidOverlap: true }),
+    );
+    scene.current = { stage, atoms, show, step: initial };
+    const resized = new ResizeObserver(() => {
+      stage.fitTo(model.bounds(currentStep.current), 0, { pad: PAD });
+    });
+    resized.observe(host.current);
     return () => {
+      resized.disconnect();
       stop();
       atoms.dispose();
       stage.dispose();
@@ -158,20 +128,10 @@ export default function AnswerDiorama({
     s.stage.move((at) => s.atoms.update(at));
     s.show(next, s.stage.still ? 0 : 700);
     s.step = next;
+    currentStep.current = next;
+    s.stage.fitTo(model.bounds(next), s.stage.still ? 0 : 700, { pad: PAD });
     setStep(next);
   };
-
-  // Framed once the step's own caption is laid out, so the model clears it.
-  useLayoutEffect(() => {
-    const s = scene.current;
-    if (!s || s.framed === step) return;
-    s.framed = step;
-    frame(s.stage, model.bounds(step), s.stage.still ? 0 : 1300, {
-      canvas: host.current,
-      tabs: tabs.current,
-      caption: captionBox.current,
-    });
-  });
 
   const labels = [
     ...model.towers.map((tower) => ({
@@ -180,11 +140,11 @@ export default function AnswerDiorama({
       title: tower.label,
       value: '',
     })),
-    ...model.sieves.map((sieve) => ({
+    ...model.sieves.map((sieve, index) => ({
       key: `sieve:${sieve.key}`,
-      kind: 'tower',
-      title: sieve.label,
-      value: t(`diorama.sieve.${sieve.kind}`),
+      kind: 'marker',
+      title: String(index + 1),
+      value: '',
     })),
     ...model.axes.map((axis) => ({ key: axis.key, kind: 'axis', title: axis.label, value: '' })),
     // A value over each bar when they are few; over the highest alone when they are many.
@@ -197,24 +157,24 @@ export default function AnswerDiorama({
         value: bar.text,
       })),
   ];
+  const records =
+    step === 'filter'
+      ? model.sieves.map((sieve) => ({
+          label: sieve.label,
+          detail: t(`diorama.sieve.${sieve.kind}`),
+        }))
+      : step === 'group'
+        ? model.bars.map((bar) => ({ label: bar.label, detail: bar.text }))
+        : step === 'join'
+          ? (answerBasis(answer, snapshot).read?.joins.map((join) => ({
+              label: `${join.from} → ${join.to}`,
+              detail: join.on,
+            })) ?? [])
+          : model.towers.map((tower) => ({ label: tower.label, detail: '' }));
 
   return (
-    <div className="diorama diorama-answer" data-mode={step}>
-      <div ref={host} className="diorama-stage" aria-hidden="true" />
-      <div ref={overlay} className="diorama-overlay" aria-hidden="true">
-        {labels.map((label) => (
-          <span
-            key={`${label.key}:${label.title}`}
-            className={`diorama-label diorama-label-${label.kind}`}
-            data-anchor={label.key}
-          >
-            {label.kind === 'bar' && <b>{label.value}</b>}
-            <span>{label.title}</span>
-            {label.kind !== 'bar' && label.value && <small>{label.value}</small>}
-          </span>
-        ))}
-      </div>
-      <nav ref={tabs} className="diorama-modes" aria-label={t('diorama.steps')}>
+    <div className="diorama diorama-answer answer-model" data-mode={step}>
+      <nav className="diorama-modes" aria-label={t('diorama.steps')}>
         {STEPS.map((s, n) => (
           <button key={s} type="button" aria-pressed={step === s} onClick={() => go(s)}>
             {step === s && (
@@ -229,21 +189,52 @@ export default function AnswerDiorama({
           </button>
         ))}
       </nav>
-      <motion.header
-        key={step}
-        ref={captionBox}
-        className="diorama-caption"
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={spring.gentle}
-      >
-        <p className="diorama-eyebrow">{t(`diorama.eyebrow.${step}`)}</p>
+      <div className="answer-model-viewport">
+        <div ref={host} className="diorama-stage" aria-hidden="true" />
+        <div ref={overlay} className="diorama-overlay" aria-hidden="true">
+          {labels.map((label) => (
+            <span
+              key={`${label.key}:${label.title}`}
+              className={`diorama-label diorama-label-${label.kind}`}
+              data-anchor={label.key}
+              title={label.title}
+            >
+              {label.kind === 'bar' && <b>{label.value}</b>}
+              <span>{label.title}</span>
+            </span>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="answer-model-fit"
+          aria-label={t('diorama.fit')}
+          onClick={() => scene.current?.stage.fitTo(model.bounds(step), 0, { pad: PAD })}
+        >
+          <Maximize2 size={15} />
+        </button>
+      </div>
+      <div className="diorama-caption">
         <p>{caption(model, step, t)}</p>
         {step === 'filter' && <p className="diorama-fine">{t('diorama.drawn')}</p>}
         {step === 'group' && model.more > 0 && (
           <p className="diorama-fine">{t('diorama.more', { count: model.more })}</p>
         )}
-      </motion.header>
+      </div>
+      {records.length > 0 && (
+        <ol className="answer-model-records" aria-label={t(`diorama.step.${step}`)}>
+          {records.map((record, index) => (
+            <li key={index}>
+              <span className="answer-model-number" aria-hidden="true">
+                {index + 1}
+              </span>
+              <div>
+                <span>{record.label}</span>
+                {record.detail && <small>{record.detail}</small>}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }

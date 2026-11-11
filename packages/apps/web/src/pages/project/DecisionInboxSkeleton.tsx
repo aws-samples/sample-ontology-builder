@@ -7,7 +7,7 @@ export function DecisionInboxSkeleton() {
       <span className="visually-hidden">{t('worklist.preparingList')}</span>
       <div className="decision-inbox-sidebar" aria-hidden="true">
         <div className="decision-list-heading">
-          <span className="decision-skeleton-line" />
+          <span>{t('worklist.preparingList')}</span>
         </div>
         <div className="decision-skeleton-rows">
           {[0, 1, 2, 3, 4].map((n) => (

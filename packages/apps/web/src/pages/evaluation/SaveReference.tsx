@@ -15,11 +15,13 @@ export function SaveReference({
   projectId,
   question,
   seed: given,
+  label,
 }: {
   projectId: string;
   question: Question;
   /** What this answer seeds beyond its question (a document answer's source and checks). */
   seed?: Partial<ReferenceInput>;
+  label?: string;
 }) {
   const { t } = useTranslation('evaluation');
   const [open, setOpen] = useState(false);
@@ -60,11 +62,12 @@ export function SaveReference({
         type="button"
         className="answer-save-reference"
         title={t('saveFromAnswer')}
+        aria-label={label ? t('saveAction') : undefined}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
         <BookmarkPlus size={13} aria-hidden="true" />
-        <span>{t('saveAction')}</span>
+        <span>{label ?? t('saveAction')}</span>
       </button>
       <Dialog
         open={open}

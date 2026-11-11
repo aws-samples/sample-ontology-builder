@@ -2,6 +2,7 @@ import i18n, { locale } from '../i18n';
 import { request, requestPaged } from './api';
 import { internalColumn } from './identifier-reference';
 import { pickText } from './display-text';
+import type { components } from './api/schema.gen';
 
 /** The languages knowledge is written in (core.knowledge.model.LANGUAGES). */
 export type KnowledgeLanguage = 'ko' | 'en' | 'ja';
@@ -287,6 +288,8 @@ export type KnowledgeSnapshot = {
   concept_relations?: ConceptRelation[];
   terms?: TermKnowledge[];
   definition_pairs?: DefinitionPair[];
+  /** Explicitly confirmed disjoint partitions of one logical population. */
+  partitioned_families?: components['schemas']['FamilyPartition'][];
 };
 
 /** An editing basis, not an applied knowledge version. The first approval publishes v1. */

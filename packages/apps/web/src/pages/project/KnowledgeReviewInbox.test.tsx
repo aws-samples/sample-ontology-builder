@@ -12,6 +12,31 @@ vi.mock('../documents/DocumentDetail', () => ({ DocumentDetail: () => null }));
 vi.mock('./KnowledgeReviewTools', () => ({ KnowledgeReviewTools: () => null }));
 afterEach(() => vi.unstubAllGlobals());
 
+test('the definitions tab shows loading before it asks the reader to select a case', async () => {
+  let finish!: (response: Response) => void;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+  );
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <KnowledgeReviewInbox projectId="p" canEdit embedded />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('정의와 근거를 불러오고 있습니다');
+  expect(screen.queryByText('검토할 항목을 선택하세요')).toBeNull();
+  await act(async () => finish(Response.json({ items: [], next: null })));
+  expect(await screen.findByText('검토할 항목을 선택하세요')).toBeVisible();
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
 test('unavailable candidates remain readable in English and become applicable after a refresh', async () => {
   const item = {
     id: 'root',

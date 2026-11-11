@@ -35,6 +35,8 @@ export function ResultTable({
   grown,
   sort,
   onSort,
+  selectedRow,
+  onSelectRow,
 }: {
   /** The host's own frame (how tall it may be). */
   className: string;
@@ -47,6 +49,8 @@ export function ResultTable({
   grown: boolean;
   sort?: Sort | null;
   onSort?: (at: number) => void;
+  selectedRow?: number | null;
+  onSelectRow?: (at: number) => void;
 }) {
   const { t } = useTranslation('project');
   const shown = useMemo(
@@ -87,6 +91,7 @@ export function ResultTable({
               <th
                 key={column}
                 data-numeric={formats[i].numeric || undefined}
+                data-kind={formats[i].kind}
                 aria-sort={sort?.at === i ? (sort.up ? 'ascending' : 'descending') : undefined}
               >
                 {onSort ? (
@@ -115,6 +120,19 @@ export function ResultTable({
               key={at}
               {...(moving ? { layout: 'position' as const, transition: spring.gentle } : {})}
               style={{ ['--r' as string]: Math.min(r, 16) }}
+              data-selected={selectedRow === at || undefined}
+              onClick={
+                onSelectRow
+                  ? (event) => {
+                      if (
+                        (event.target as HTMLElement).closest('button') ||
+                        window.getSelection()?.toString()
+                      )
+                        return;
+                      onSelectRow(at);
+                    }
+                  : undefined
+              }
             >
               {cells.map((value, i) => {
                 const format = formats[i];
@@ -129,7 +147,19 @@ export function ResultTable({
                     data-kind={format.kind}
                     title={every !== text ? every : undefined}
                   >
-                    {text}
+                    {i === 0 && onSelectRow ? (
+                      <button
+                        type="button"
+                        className="result-row-select"
+                        aria-label={t('explorer.selectRow', { value: text })}
+                        aria-pressed={selectedRow === at}
+                        onClick={() => onSelectRow(at)}
+                      >
+                        {text}
+                      </button>
+                    ) : (
+                      text
+                    )}
                     {share !== null && (
                       <span
                         className="result-bar"

@@ -1,5 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { locale } from '../../i18n';
 import { useSession } from '../../app/auth';
@@ -17,6 +25,7 @@ import { useDraft } from '../../lib/draft';
 import { transientConversationError } from '../../lib/conversation-read';
 import { useModelChoice } from '../../lib/model-choice';
 import { keys } from '../../lib/query-keys';
+import { knowledgeApi } from '../../lib/knowledge';
 import {
   questionsApi,
   type ClarificationBatchItem,
@@ -26,7 +35,8 @@ import {
 import type { AnswerTrace } from '../source/knowledge-search';
 import { useKnowledge } from '../../lib/useKnowledge';
 import { useAgentAvailability } from '../../lib/useAgentAvailability';
-import { AnswerDetailsDialog } from './AnswerDetailsDialog';
+import { AnswerExplorer } from './AnswerExplorer';
+import { documentAnswerPassages } from './document-references';
 import type { SlotActions } from './AnswerSlot';
 import { AgentExchange } from './AgentExchange';
 import { RequestResults } from './RequestResults';
@@ -59,6 +69,7 @@ import './conversation-refresh.css';
  * conversations. The questions' lifecycle is useQuestionLifecycle; this draws them.
  */
 export function Conversation({
+  knowledgePanel,
   arriving,
   projectId,
   enabled,
@@ -74,6 +85,7 @@ export function Conversation({
   onOpenKnowledge,
   onTrace,
 }: {
+  knowledgePanel?: ReactNode;
   /** The page is still being read: it is in its places, not yet shown. */
   arriving: boolean;
   projectId: string;
@@ -234,10 +246,34 @@ export function Conversation({
         (previewNow !== null &&
           calculationPreviews(question, turn, results, live[question.id], previewNow).length > 0)),
   );
+  const documentAnswers = new Map(
+    exchanges.map(
+      ({ question, turn }) => [question.id, documentAnswerPassages(question, turn)] as const,
+    ),
+  );
   const answered = thread.filter(
-    (q) => q.status === 'answered' && q.answer && !heldRequestIds.has(q.id),
+    (q) =>
+      q.answer &&
+      !heldRequestIds.has(q.id) &&
+      (q.status === 'answered' || Boolean(documentAnswers.get(q.id)?.length)),
   );
   const { onDesk, deskOpen, closeDesk, openDesk } = useAnswerDesk(answered, follow, unfollow);
+  const answerVersion = onDesk?.answer?.knowledge_version;
+  const needsAnswerKnowledge =
+    deskOpen &&
+    onDesk?.status === 'answered' &&
+    !readUnavailable &&
+    !onDesk?.withheld &&
+    !onDesk?.cancel_requested &&
+    answerVersion != null &&
+    answerVersion !== knowledge.data?.snapshot.version;
+  const answerKnowledge = useQuery({
+    queryKey: [...keys.knowledge.at(projectId, answerVersion), accessEpoch],
+    queryFn: ({ signal }) => knowledgeApi.version(projectId, answerVersion!, signal),
+    enabled: enabled && needsAnswerKnowledge,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   const arrivalBoundary = useMemo(
     () => [projectId, current, accessEpoch],
     [projectId, current, accessEpoch],
@@ -437,6 +473,7 @@ export function Conversation({
   return (
     <ChoiceDrafts key={choiceOwnerKey} projectId={projectId} questions={shownThread}>
       <ConversationMenu
+        knowledgePanel={knowledgePanel}
         key={readUnavailable ? 'blocked' : 'readable'}
         projectId={projectId}
         ready={!arriving && (!enabled || !conversations.isPending)}
@@ -669,9 +706,16 @@ export function Conversation({
         </div>
       </section>
       {!readUnavailable && onDesk && (
-        <AnswerDetailsDialog
+        <AnswerExplorer
           question={onDesk}
-          snapshot={knowledge.data?.snapshot}
+          projectId={projectId}
+          documentPassages={documentAnswers.get(onDesk.id)}
+          snapshot={
+            needsAnswerKnowledge ? answerKnowledge.data?.snapshot : knowledge.data?.snapshot
+          }
+          knowledgeLoading={needsAnswerKnowledge && answerKnowledge.isFetching}
+          knowledgeFailed={needsAnswerKnowledge && answerKnowledge.isError}
+          onRetryKnowledge={() => void answerKnowledge.refetch()}
           onAsk={send}
           onOpenKnowledge={onOpenKnowledge}
           onCompare={() => compare.mutate(onDesk.id)}

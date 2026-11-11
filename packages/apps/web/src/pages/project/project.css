@@ -1,8 +1,8 @@
 /* Project workspace: conversation navigation, the question, and project knowledge. */
 :root {
   --project-content-top: clamp(20px, 3vh, 56px);
-  --knowledge-column-width: clamp(280px, 22vw, 320px);
-  --conversation-sidebar-width: 288px;
+  --conversation-sidebar-width: clamp(304px, 22vw, 340px);
+  --workspace-top-gap: 12px;
 }
 
 .project-canvas {
@@ -15,9 +15,7 @@
 .glass-workspace {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  grid-template-columns: var(--conversation-sidebar-width) minmax(0, 1fr) var(
-      --knowledge-column-width
-    );
+  grid-template-columns: var(--conversation-sidebar-width) minmax(0, 1fr);
   gap: clamp(18px, 2vw, 32px);
   max-width: none;
   height: calc(100dvh - var(--header-height) - var(--workspace-top, 0px));
@@ -1167,7 +1165,7 @@
 
   .glass-workspace {
     grid-template-columns: var(--conversation-sidebar-width) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     height: calc(100dvh - var(--header-height) - var(--workspace-top, 0px));
     min-height: 0;
     row-gap: 12px;
@@ -1189,7 +1187,7 @@
 
   .question-main {
     grid-column: 2;
-    grid-row: 2;
+    grid-row: 1;
     height: 100%;
     min-height: 0;
   }
@@ -3426,11 +3424,18 @@ button.sources-panel-preview:hover .mini-graph circle {
     align-self: start;
     padding-top: var(--project-content-top);
   }
-  .question-main > .question-thread {
-    margin-top: 0;
-  }
   .glass-workspace > .arrival-part {
     min-height: 0;
+  }
+}
+
+/* Clip scrolled messages at the same top edge as the two workspace panels. */
+@media (min-width: 801px) {
+  .question-main:has(> .question-thread) {
+    padding-top: var(--workspace-top-gap);
+  }
+  .question-main > .question-thread {
+    margin-top: 0;
   }
 }
 
@@ -3600,28 +3605,10 @@ button.sources-panel-preview:hover .mini-graph circle {
   }
 }
 
-/* The former answer sidebar is a modal; this right column is always project knowledge. */
-.glass-workspace > .arrival-part > .knowledge-deck {
-  grid-column: 3;
-  grid-row: 1;
-  max-height: calc(100dvh - var(--header-height) - var(--deck-top-space) - 12px);
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-@media (min-width: 801px) {
-  .glass-workspace > .arrival-part > .knowledge-deck {
-    --deck-top-space: 12px;
-  }
-}
 @media (max-width: 1100px) {
-  .glass-workspace > .arrival-part > .knowledge-deck {
-    grid-column: 2;
-    grid-row: 1;
-    max-height: 40dvh;
-  }
   .conversation-sidebar {
-    top: 12px;
-    height: calc(100% - 24px);
+    top: var(--workspace-top-gap);
+    height: calc(100% - var(--workspace-top-gap) - 12px);
   }
 }
 @media (max-width: 800px) {
@@ -3631,12 +3618,9 @@ button.sources-panel-preview:hover .mini-graph circle {
   .glass-workspace {
     grid-template-columns: minmax(0, 1fr);
   }
-  .glass-workspace > .arrival-part > .knowledge-deck {
-    grid-column: 1;
-  }
   .question-main {
     grid-column: 1;
-    grid-row: 2;
+    grid-row: 1;
   }
 }
 

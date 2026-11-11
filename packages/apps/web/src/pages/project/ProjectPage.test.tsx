@@ -113,6 +113,8 @@ function renderPage(
       if (url.endsWith('/document-collections'))
         return Response.json({ collections: collectionItems });
       if (url.split('?')[0].endsWith('/documents')) return Response.json({ documents: [] });
+      if (url.split('?')[0].endsWith('/knowledge/decisions'))
+        return Response.json({ items: [], total: 0, next: null, budget_exceeded: false });
       const listed = (sources as { id: string }[]).find((s) => url.endsWith(`/sources/${s.id}`));
       if (listed) return Response.json(listed);
       if (url.endsWith('/sources/source-1')) return Response.json(source);
@@ -541,7 +543,10 @@ test('the pending count reads the sets waiting for review alone, not the history
     }
     return shown(url, init);
   });
-  const row = await screen.findByRole('button', { name: /검토 대기 제안/ });
+  await userEvent.click(await screen.findByRole('button', { name: '지식 검토함' }));
+  const inbox = await screen.findByRole('dialog', { name: '지식 검토함' });
+  await userEvent.click(within(inbox).getByText('검토 도구'));
+  const row = await within(inbox).findByRole('button', { name: /검토 대기 제안/ });
   expect(within(row).getByText('2')).toBeInTheDocument();
   expect(asked.every((a) => a.endsWith('?status=pending'))).toBe(true);
 });

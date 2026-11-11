@@ -1,0 +1,151 @@
+.diorama.answer-model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  height: auto;
+  min-height: 0;
+  padding: 14px;
+  border: 1px solid rgb(var(--metal-rgb) / 23%);
+  border-radius: 14px;
+  background: rgb(var(--surface-rgb) / 10%);
+  container-type: inline-size;
+  container-name: answer-model;
+}
+.answer-model .diorama-modes {
+  position: static;
+  translate: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  border-radius: 10px;
+  background: rgb(var(--surface-rgb) / 45%);
+  backdrop-filter: none;
+}
+.answer-model .diorama-modes button {
+  isolation: isolate;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px;
+  border-radius: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.answer-model .diorama-modes small {
+  font-size: 10px;
+}
+.answer-model .diorama-caption {
+  position: static;
+  max-width: none;
+  min-width: 0;
+  padding: 0 2px;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.answer-model .diorama-fine {
+  font-size: 11px;
+}
+.answer-model-viewport {
+  position: relative;
+  height: clamp(240px, 65cqi, 420px);
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid rgb(var(--metal-rgb) / 15%);
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 65%, rgb(var(--teal-rgb) / 10%), transparent 70%);
+}
+.answer-model .diorama-stage canvas {
+  display: block;
+}
+.answer-model .diorama-label {
+  translate: -50% -100%;
+  max-width: min(130px, 38%);
+  border-radius: 7px;
+  padding: 3px 7px;
+  border: 1px solid rgb(var(--metal-rgb) / 25%);
+  background: rgb(var(--surface-rgb) / 92%);
+  text-align: center;
+}
+.answer-model .diorama-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+}
+.answer-model .diorama-label-marker {
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border-color: var(--brand);
+}
+.answer-model .diorama-label-marker > span {
+  color: var(--ink);
+  font-weight: 600;
+}
+.answer-model-fit {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--link);
+  background: rgb(var(--surface-rgb) / 90%);
+}
+.answer-model-records {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.answer-model-records li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 2px;
+  border-bottom: 1px solid rgb(var(--metal-rgb) / 12%);
+  font-size: 12px;
+}
+.answer-model-records li:last-child {
+  border-bottom: 0;
+}
+.answer-model-number {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgb(var(--metal-rgb) / 35%);
+  border-radius: 50%;
+  color: var(--link);
+  font-size: 10px;
+}
+.answer-model-records li > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.answer-model-records small {
+  color: var(--muted);
+  font-size: 11px;
+}
+@container answer-model (max-width: 360px) {
+  .answer-model .diorama-modes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

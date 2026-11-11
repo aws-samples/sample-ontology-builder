@@ -1,0 +1,217 @@
+.answer-single {
+  padding: 20px;
+}
+.answer-single-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+  font-size: 13px;
+}
+.answer-single-heading button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--link);
+  font-size: 11px;
+}
+.answer-single-request {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 22px;
+  border: 1px dashed rgb(var(--metal-rgb) / 32%);
+  border-radius: 10px;
+  color: var(--muted);
+}
+.answer-single-request > div {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+}
+.answer-single-request small {
+  font-size: 10px;
+}
+.answer-single-request span {
+  font-size: 12px;
+}
+.answer-single-request > strong {
+  padding: 4px 7px;
+  border-radius: 5px;
+  color: var(--warning-ink);
+  background: rgb(246 199 111 / 8%);
+  font-size: 10px;
+  font-weight: 500;
+}
+.answer-single-flow {
+  display: grid;
+  justify-items: stretch;
+  gap: 10px;
+  max-width: 620px;
+  margin-inline: auto;
+}
+.answer-single-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.answer-single-sources > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.answer-single-source {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 180px;
+  padding: 12px 14px;
+  border: 1px solid rgb(var(--teal-rgb) / 25%);
+  border-radius: 10px;
+  text-align: left;
+  background: rgb(var(--teal-rgb) / 5%);
+}
+.answer-single-source > svg {
+  flex: none;
+  color: var(--link);
+}
+.answer-single-source span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.answer-single-source strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.answer-single-source small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.answer-single-source[aria-pressed='true'],
+.answer-single-source:hover {
+  border-color: var(--brand);
+}
+.answer-single-arrow,
+.answer-single-operation {
+  justify-self: center;
+  color: var(--link);
+}
+.answer-single-scope {
+  padding: 15px;
+  border: 1px solid rgb(var(--teal-rgb) / 28%);
+  border-radius: 12px;
+  background: rgb(var(--teal-rgb) / 5%);
+}
+.answer-single-period > span {
+  display: block;
+  margin-top: 12px;
+  color: var(--link);
+  font-size: 12px;
+}
+.answer-single-period > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.answer-single-period > div > span {
+  position: relative;
+  flex: 1;
+  min-width: 14px;
+  height: 4px;
+  border-radius: 4px;
+  background: rgb(var(--teal-rgb) / 40%);
+}
+.answer-single-period > div > span::before,
+.answer-single-period > div > span::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+.answer-single-period > div > span::after {
+  right: 0;
+}
+.answer-single-conditions {
+  margin-top: 12px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.answer-single-conditions p {
+  margin: 6px 0;
+  line-height: 1.6;
+}
+.answer-single-operation {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.answer-single-operation span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+}
+.answer-single-value {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 22px 16px;
+  border: 1px solid rgb(var(--teal-rgb) / 35%);
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 50% 0%, rgb(var(--teal-rgb) / 16%), transparent 85%);
+  overflow-wrap: anywhere;
+}
+.answer-single-value > span {
+  color: var(--link);
+  font-size: 13px;
+}
+.answer-single-value > strong {
+  color: var(--ink);
+  font-size: clamp(28px, 7cqi, 46px);
+  font-weight: 550;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.answer-single-value small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.answer-single-value:hover,
+.answer-single-value[aria-pressed='true'] {
+  border-color: var(--brand);
+  background-color: rgb(var(--teal-rgb) / 6%);
+}
+.answer-single-note {
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.answer-single-note .answer-availability {
+  margin-top: 12px;
+}
+@container answer-explorer (max-width: 420px) {
+  .answer-single {
+    padding: 14px;
+  }
+  .answer-single-period > div {
+    gap: 8px;
+    font-size: 12px;
+  }
+}

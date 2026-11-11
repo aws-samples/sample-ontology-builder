@@ -8,14 +8,26 @@ export function ReviewWorkbench({
   listRef,
   detailRef,
   onBack,
+  detailOnly = false,
 }: {
   list: ReactNode;
   detail: ReactNode;
   listRef: RefObject<HTMLUListElement | null>;
   detailRef: RefObject<HTMLElement | null>;
   onBack: () => void;
+  detailOnly?: boolean;
 }) {
   const { t } = useTranslation('review');
+  if (detailOnly)
+    return (
+      <section
+        className="decision-detail decision-detail-only"
+        aria-label={t('detail')}
+        ref={detailRef}
+      >
+        {detail}
+      </section>
+    );
   return (
     <div className="decision-workbench">
       <section className="decision-list" aria-label={t('list')}>

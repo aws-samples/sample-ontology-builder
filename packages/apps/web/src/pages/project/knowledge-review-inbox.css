@@ -63,6 +63,10 @@
   overflow: hidden;
 }
 
+.knowledge-review-workspace > .review-loading {
+  grid-column: 1 / -1;
+}
+
 .knowledge-review-list-panel {
   display: flex;
   flex-direction: column;

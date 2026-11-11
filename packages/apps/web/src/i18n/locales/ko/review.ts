@@ -1,4 +1,28 @@
 export default {
+  workspace: {
+    loading: {
+      questions: '질문과 답변 결과를 모으고 있습니다…',
+      definitions: '정의와 근거를 불러오고 있습니다…',
+      refreshing: '최신 내용을 불러오고 있습니다…',
+    },
+    decisionUnavailable:
+      '이 항목은 현재 검토 목록에 없습니다. 판단 목록으로 돌아가 최신 상태를 확인하세요.',
+    navigation: '검토 작업',
+    tabs: {
+      decisions: '판단할 항목',
+      definitions: '정의·근거',
+      questions: '답변 개선',
+    },
+    intro: {
+      decisions: '변경 제안과 정의 충돌을 살펴보고, 프로젝트에 적용할 기준을 결정하세요.',
+      definitions: '등록된 정의의 원문 근거와 대안을 비교하고, 이전 판단을 확인하세요.',
+      questions:
+        '다른 경로로 처리된 질문의 답변 결과를 살펴보고, 반복되는 유형에서 개선할 부분을 찾으세요.',
+    },
+    tools: '검토 도구',
+    back: '판단 목록으로',
+    definitionsUnavailable: '이 프로젝트에서는 정의 검토 기능이 활성화되어 있지 않습니다.',
+  },
   decisionText: {
     definitionTitle: '{{name}}에 어떤 정의를 적용할까요?',
     definitionGeneric: '어떤 정의를 적용할까요?',

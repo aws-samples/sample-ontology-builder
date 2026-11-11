@@ -60,6 +60,7 @@ export function ProposalWorkspace({
   sourceId,
   tableIds,
   initialDecision,
+  singleDecision = false,
 }: {
   projectId: string;
   snapshot: KnowledgeSnapshot;
@@ -67,6 +68,8 @@ export function ProposalWorkspace({
   sourceId?: string;
   tableIds?: string[];
   initialDecision?: string;
+  /** The review inbox has already selected an item; keep this view on that item. */
+  singleDecision?: boolean;
 }) {
   const { t } = useTranslation('review');
   const draft = useDraft();
@@ -99,8 +102,8 @@ export function ProposalWorkspace({
   const [inspecting, setInspecting] = useState<Focus | null>(null);
   const [limits, setLimits] = useState<Partial<Record<DecisionKind, number>>>({});
   const [collapsed, setCollapsed] = useState<Partial<Record<DecisionKind, boolean>>>({});
-  const [autoNext, setAutoNext] = useState(true);
-  const [reading, setReading] = useState(false);
+  const [autoNext, setAutoNext] = useState(!singleDecision);
+  const [reading, setReading] = useState(singleDecision);
   const listRef = useRef<HTMLUListElement>(null);
   const listId = useId();
   const detailRef = useRef<HTMLElement>(null);
@@ -160,7 +163,8 @@ export function ProposalWorkspace({
     return items.length ? [{ kind, items }] : [];
   });
   // A choice remains in the detail even when it leaves the waiting list.
-  const selected = decisions.find((d) => d.id === chosen) ?? visible[0];
+  const selected =
+    decisions.find((d) => d.id === chosen) ?? (singleDecision ? undefined : visible[0]);
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
   }, [words, kind, table, filter]);
@@ -180,6 +184,7 @@ export function ProposalWorkspace({
     if (key) draft?.removeDecision(key);
   };
   const nextUnreviewed = () => {
+    if (!selected) return;
     const pending = visible.filter((d) => d.id !== selected?.id && stateOf(d) === 'waiting');
     const after = pending.find((d) => decisions.indexOf(d) > decisions.indexOf(selected));
     const next = after ?? pending[0];
@@ -204,7 +209,11 @@ export function ProposalWorkspace({
   if (isAccessError(team.error))
     return <LoadError error={team.error} onRetry={() => void team.refetch()} />;
   return (
-    <div className="proposal-workspace" data-reading={reading || undefined}>
+    <div
+      className="proposal-workspace"
+      data-reading={reading || undefined}
+      data-single-decision={singleDecision || undefined}
+    >
       {teamDecision !== null && (
         <DecisionInbox
           projectId={projectId}
@@ -215,71 +224,76 @@ export function ProposalWorkspace({
         />
       )}
       <p className="review-intro">{t('note')}</p>
-      <NoValueBatchReview decisions={decisions} snapshot={snapshot} />
-      <div className="decision-filters">
-        <label className="decision-search">
-          <Search size={16} aria-hidden="true" />
-          <input
-            type="search"
-            aria-label={t('search')}
-            placeholder={t('search')}
-            value={words}
-            onChange={(e) => {
-              setWords(e.target.value);
-              reset();
-            }}
-          />
-        </label>
-        <Select
-          aria-label={t('allKinds')}
-          value={kind}
-          onChange={(e) => {
-            setKind(e.target.value as DecisionKind | '');
-            reset();
-          }}
-        >
-          <option value="">{t('allKinds')}</option>
-          {DECISIONS.filter((k) => decisions.some((d) => d.kinds.includes(k))).map((k) => (
-            <option key={k} value={k}>
-              {t(`kinds.${k}`)}
-            </option>
-          ))}
-        </Select>
-        <Select
-          aria-label={t('allTables')}
-          value={table}
-          onChange={(e) => {
-            setTable(e.target.value);
-            reset();
-          }}
-        >
-          <option value="">{t('allTables')}</option>
-          {[...new Map(decisions.map((d) => [d.table, d.tableLabel]))].map(([id, label]) => (
-            <option key={id} value={id}>
-              {label}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <div className="decision-states" role="group" aria-label={t('filters')}>
-        {(['waiting', 'selected', 'deferred', 'all'] as const).map((state) => (
-          <button
-            key={state}
-            type="button"
-            aria-pressed={filter === state}
-            onClick={() => {
-              setFilter(state);
-              reset();
-            }}
-          >
-            {t(`status.${state}`)}
-            <strong>
-              {decisions.filter((d) => state === 'all' || stateOf(d) === state).length}
-            </strong>
-          </button>
-        ))}
-      </div>
+      {!singleDecision && (
+        <>
+          <NoValueBatchReview decisions={decisions} snapshot={snapshot} />
+          <div className="decision-filters">
+            <label className="decision-search">
+              <Search size={16} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label={t('search')}
+                placeholder={t('search')}
+                value={words}
+                onChange={(e) => {
+                  setWords(e.target.value);
+                  reset();
+                }}
+              />
+            </label>
+            <Select
+              aria-label={t('allKinds')}
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value as DecisionKind | '');
+                reset();
+              }}
+            >
+              <option value="">{t('allKinds')}</option>
+              {DECISIONS.filter((k) => decisions.some((d) => d.kinds.includes(k))).map((k) => (
+                <option key={k} value={k}>
+                  {t(`kinds.${k}`)}
+                </option>
+              ))}
+            </Select>
+            <Select
+              aria-label={t('allTables')}
+              value={table}
+              onChange={(e) => {
+                setTable(e.target.value);
+                reset();
+              }}
+            >
+              <option value="">{t('allTables')}</option>
+              {[...new Map(decisions.map((d) => [d.table, d.tableLabel]))].map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="decision-states" role="group" aria-label={t('filters')}>
+            {(['waiting', 'selected', 'deferred', 'all'] as const).map((state) => (
+              <button
+                key={state}
+                type="button"
+                aria-pressed={filter === state}
+                onClick={() => {
+                  setFilter(state);
+                  reset();
+                }}
+              >
+                {t(`status.${state}`)}
+                <strong>
+                  {decisions.filter((d) => state === 'all' || stateOf(d) === state).length}
+                </strong>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <ReviewWorkbench
+        detailOnly={singleDecision}
         listRef={listRef}
         detailRef={detailRef}
         onBack={() => setReading(false)}
@@ -379,14 +393,16 @@ export function ProposalWorkspace({
                     <h3 tabIndex={-1}>{selected.title}</h3>
                   </div>
                   <div className="decision-tools">
-                    <label className="decision-auto-next">
-                      <input
-                        type="checkbox"
-                        checked={autoNext}
-                        onChange={(e) => setAutoNext(e.target.checked)}
-                      />
-                      {t('autoNext')}
-                    </label>
+                    {!singleDecision && (
+                      <label className="decision-auto-next">
+                        <input
+                          type="checkbox"
+                          checked={autoNext}
+                          onChange={(e) => setAutoNext(e.target.checked)}
+                        />
+                        {t('autoNext')}
+                      </label>
+                    )}
                     {answered(selected) && (
                       <button type="button" onClick={() => undo(selected)}>
                         <Undo2 size={14} />
@@ -451,7 +467,7 @@ export function ProposalWorkspace({
                     />
                   }
                 />
-                {answered(selected) && (
+                {!singleDecision && answered(selected) && (
                   <button type="button" className="decision-next" onClick={nextUnreviewed}>
                     {t('nextWaiting')}
                   </button>
@@ -506,7 +522,9 @@ export function ProposalWorkspace({
                 />
               </div>
             ) : (
-              <p className="field-hint">{t('pick')}</p>
+              <p className="field-hint">
+                {t(singleDecision ? 'workspace.decisionUnavailable' : 'pick')}
+              </p>
             )}
           </>
         }

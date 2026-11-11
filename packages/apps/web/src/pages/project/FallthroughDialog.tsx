@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Loader2, Sparkles } from 'lucide-react';
+import { ChevronRight, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import { locale } from '../../i18n';
 import { fallthroughsApi, type PassedOnGroup, type PassedOnReport } from '../../lib/fallthroughs';
 import { keys } from '../../lib/query-keys';
+import { ReviewLoading } from './ReviewLoading';
 import './passed-on.css';
 
 /** Where a question went: answered by the QuerySpec, or passed on and answered, or not. */
@@ -42,49 +43,56 @@ export function FallthroughDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation('project');
+  return (
+    <Dialog open={open} title={t('passedOn.title')} onClose={onClose} className="passed-on-dialog">
+      {open && <FallthroughReport projectId={projectId} />}
+    </Dialog>
+  );
+}
+
+export function FallthroughReport({ projectId }: { projectId: string }) {
+  const { t } = useTranslation('project');
+  const { t: reviewText } = useTranslation('review');
   const found = useQuery({
     queryKey: keys.fallthroughs(projectId, 'merged'),
-    queryFn: () => fallthroughsApi.report(projectId, true),
-    enabled: open,
+    queryFn: ({ signal }) => fallthroughsApi.report(projectId, true, signal),
   });
   const report = found.data;
   return (
-    <Dialog open={open} title={t('passedOn.title')} onClose={onClose} className="passed-on-dialog">
-      <div className="passed-on">
-        {found.isPending ? (
-          <p className="answer-waiting">
-            <Loader2 size={15} className="spin" aria-hidden="true" />
-            {t('passedOn.loading')}
-          </p>
-        ) : found.isError ? (
-          <p className="form-error" role="alert">
-            {found.error.message}
-          </p>
-        ) : report && report.groups.length > 0 ? (
-          <>
-            <PathsBar report={report} />
-            <section className="passed-on-shapes" aria-labelledby="passed-on-shapes">
-              <h3 id="passed-on-shapes">{t('passedOn.shapes')}</h3>
-              <ol>
-                {[...report.groups]
-                  .sort((a, b) => b.count - a.count)
-                  .map((group, i, all) => (
-                    <GroupRow
-                      key={`${group.kind}:${group.name}`}
-                      group={group}
-                      first={i === 0}
-                      most={all[0].count}
-                      index={i}
-                    />
-                  ))}
-              </ol>
-            </section>
-          </>
-        ) : (
-          <p className="field-hint">{t('passedOn.empty')}</p>
-        )}
-      </div>
-    </Dialog>
+    <div className="passed-on">
+      {found.isFetching && report && (
+        <ReviewLoading compact label={reviewText('workspace.loading.refreshing')} />
+      )}
+      {found.isPending ? (
+        <ReviewLoading label={reviewText('workspace.loading.questions')} />
+      ) : found.isError ? (
+        <p className="form-error" role="alert">
+          {found.error.message}
+        </p>
+      ) : report && report.groups.length > 0 ? (
+        <>
+          <PathsBar report={report} />
+          <section className="passed-on-shapes" aria-labelledby="passed-on-shapes">
+            <h3 id="passed-on-shapes">{t('passedOn.shapes')}</h3>
+            <ol>
+              {[...report.groups]
+                .sort((a, b) => b.count - a.count)
+                .map((group, i, all) => (
+                  <GroupRow
+                    key={`${group.kind}:${group.name}`}
+                    group={group}
+                    first={i === 0}
+                    most={all[0].count}
+                    index={i}
+                  />
+                ))}
+            </ol>
+          </section>
+        </>
+      ) : (
+        <p className="field-hint">{t('passedOn.empty')}</p>
+      )}
+    </div>
   );
 }
 

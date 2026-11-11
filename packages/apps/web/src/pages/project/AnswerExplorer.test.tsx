@@ -1,0 +1,244 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test, vi } from 'vitest';
+import { initialKnowledge, type KnowledgeSnapshot } from '../../lib/knowledge';
+import type { Question } from '../../lib/questions';
+import type { DocumentPassage } from '../../lib/agentChat';
+import { AnswerExplorer } from './AnswerExplorer';
+
+const snapshot = {
+  ...initialKnowledge('p'),
+  version: 4,
+  tables: [
+    {
+      id: 'db.customer',
+      label: '고객',
+      description: '고객 정보',
+      columns: [
+        { name: 'store_id', label: '매장 ID', description: '고객의 등록 매장', role: 'identifier' },
+      ],
+    },
+  ],
+} as unknown as KnowledgeSnapshot;
+const question = {
+  id: 'q1',
+  question: '매장별 결제 건수',
+  status: 'answered',
+  answer: {
+    question: '매장별 결제 건수',
+    status: 'answered',
+    knowledge_version: 4,
+    engine: 'queryspec',
+    spec: {
+      measures: [{ metric: null, label: '결제 건수', aggregation: 'count' }],
+      dimensions: [{ table: 'db.customer', column: 'store_id', label: '매장 ID' }],
+      period: null,
+    },
+    columns: ['매장 ID', '결제 건수'],
+    column_types: ['int', 'int'],
+    rows: [
+      ['1', '398'],
+      ['2', '316'],
+    ],
+    sql: 'SELECT store_id, count(*) FROM payment GROUP BY store_id',
+    read: {
+      knowledge_version: 4,
+      tables: [{ id: 'db.customer', label: '고객' }],
+      joins: [],
+      joins_complete: true,
+      rules: [],
+      filters: [],
+      periods: [],
+    },
+    notes: [],
+    message: '',
+    elapsed_ms: {},
+    scanned_bytes: 0,
+  },
+} as unknown as Question;
+
+test('the panel opens without a modal, restores focus, and supports keyboard resizing', async () => {
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  opener.focus();
+  const onClose = vi.fn();
+  const { rerender } = render(
+    <AnswerExplorer open question={question} snapshot={snapshot} onClose={onClose} />,
+  );
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('heading', { name: question.question })).toHaveFocus();
+  const resize = screen.getByRole('separator');
+  resize.focus();
+  await userEvent.keyboard('{End}');
+  expect(resize).toHaveAttribute('aria-valuenow', resize.getAttribute('aria-valuemax'));
+  await userEvent.keyboard('{Escape}');
+  expect(onClose).toHaveBeenCalledOnce();
+  rerender(
+    <AnswerExplorer open={false} question={question} snapshot={snapshot} onClose={onClose} />,
+  );
+  expect(opener).toHaveFocus();
+  opener.remove();
+});
+
+test('selecting a sorted result preserves its identity and reveals its grouping definition', async () => {
+  const ask = vi.fn();
+  render(
+    <AnswerExplorer open question={question} snapshot={snapshot} onClose={() => {}} onAsk={ask} />,
+  );
+  await userEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  await userEvent.click(screen.getByRole('button', { name: '결제 건수로 정렬' }));
+  await userEvent.click(screen.getByRole('button', { name: '결제 건수로 정렬' }));
+  await userEvent.click(screen.getByRole('button', { name: '2 결과 선택' }));
+  const selected = screen.getByLabelText('선택한 결과');
+  expect(selected).toHaveTextContent('매장 ID: 2 · 결제 건수: 316');
+  expect(screen.getByLabelText('선택한 지식')).toHaveTextContent('고객의 등록 매장');
+  expect(ask).not.toHaveBeenCalled();
+  await userEvent.click(within(selected).getByRole('button', { name: '이 결과 자세히 질문하기' }));
+  expect(ask).toHaveBeenCalledWith(expect.stringContaining('매장 ID: 2 · 결제 건수: 316'));
+});
+
+test('changing answers clears the selection and access withdrawal removes the panel', async () => {
+  const props = { open: true, snapshot, onClose: () => {} };
+  const { rerender } = render(<AnswerExplorer {...props} question={question} />);
+  await userEvent.click(screen.getByRole('button', { name: '1 · 398 선택' }));
+  rerender(<AnswerExplorer {...props} question={{ ...question, id: 'q2' }} />);
+  expect(screen.queryByLabelText('선택한 결과')).toBeNull();
+  rerender(<AnswerExplorer {...props} question={{ ...question, withheld: 'access.narrowed' }} />);
+  expect(screen.queryByRole('complementary')).toBeNull();
+});
+
+test('saved document quotes remain readable when there is no recorded graph', async () => {
+  const noRead = {
+    ...question,
+    answer: {
+      ...question.answer!,
+      read: null,
+      spec: null,
+      evidence: [
+        {
+          document_id: 'd1',
+          document: '매장 안내',
+          about: '소속 매장',
+          text: '해석한 설명',
+          quote: '원문 인용',
+          segment: 0,
+          kind: 'definition' as const,
+        },
+      ],
+    },
+  };
+  render(<AnswerExplorer open question={noRead} onClose={() => {}} />);
+  expect(screen.queryByRole('button', { name: /구분 기준/ })).toBeNull();
+  await userEvent.click(screen.getByText('답을 뒷받침하는 문서'));
+  await userEvent.click(screen.getByText('소속 매장'));
+  expect(screen.getByText('원문 인용')).toBeVisible();
+  expect(screen.getByText('해석한 설명')).toBeVisible();
+});
+
+test('document-only answers explore exact saved citations rather than inventing data relationships', async () => {
+  const passages = ['doc-a', 'doc-b'].map((id, index) => ({
+    document_id: id,
+    document_name: `자료 ${index + 1}`,
+    text: `저장된 원문 ${index + 1}`,
+    section: '',
+    path: '',
+    page: null,
+    segment: index,
+    source_url: '',
+    uri: '',
+    via: 'search_documents',
+  })) as DocumentPassage[];
+  const doc = {
+    ...question,
+    status: 'chat' as const,
+    answer: {
+      ...question.answer!,
+      status: 'chat' as const,
+      message: '자료에 근거한 답변',
+      rows: [],
+      columns: [],
+      spec: null,
+      read: null,
+    },
+  };
+  const { rerender } = render(
+    <AnswerExplorer open question={doc} documentPassages={passages} onClose={() => {}} />,
+  );
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByText('이번 답의 연결')).toBeNull();
+  expect(screen.queryByText('저장된 원문 1')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: /자료 1/ }));
+  expect(screen.getByText('저장된 원문 1')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: /자료 2/ }));
+  expect(screen.getByText('저장된 원문 2')).toBeVisible();
+  expect(screen.queryByText('저장된 원문 1')).toBeNull();
+  rerender(<AnswerExplorer open question={doc} documentPassages={[]} onClose={() => {}} />);
+  expect(screen.queryByRole('complementary')).toBeNull();
+});
+
+test('historical definitions can load while the actual result and its selection stay visible', async () => {
+  const { rerender } = render(
+    <AnswerExplorer open question={question} knowledgeLoading onClose={() => {}} />,
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('답변 당시의 정의');
+  await userEvent.click(screen.getByRole('button', { name: '2 · 316 선택' }));
+  rerender(<AnswerExplorer open question={question} snapshot={snapshot} onClose={() => {}} />);
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByLabelText('선택한 결과')).toHaveTextContent('316');
+  expect(screen.getByLabelText('선택한 지식')).toHaveTextContent('고객의 등록 매장');
+});
+
+test('every observed time point can be selected with the keyboard, including between date labels', async () => {
+  const timeline = {
+    ...question,
+    answer: {
+      ...question.answer!,
+      columns: ['날짜', '결제 건수'],
+      column_types: ['date', 'int'],
+      rows: Array.from({ length: 9 }, (_, index) => [`2026-07-0${index + 1}`, String(100 + index)]),
+      spec: {
+        ...question.answer!.spec!,
+        dimensions: [
+          { table: 'db.customer', column: 'date', label: '날짜', time_grain: 'day' as const },
+        ],
+      },
+    },
+  };
+  render(<AnswerExplorer open question={timeline} snapshot={snapshot} onClose={() => {}} />);
+  const intermediate = screen.getByRole('button', { name: /101 선택$/ });
+  intermediate.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(screen.getByLabelText('선택한 결과')).toHaveTextContent('101');
+  expect(intermediate).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('derived values show their recorded operands instead of inventing a source table', async () => {
+  const calculated = {
+    ...question,
+    answer: {
+      ...question.answer!,
+      columns: ['응답 수', '전체 수', '응답 비율'],
+      rows: [['10', '20', '0.5']],
+      spec: {
+        ...question.answer!.spec!,
+        dimensions: [],
+        measures: [
+          { metric: null, table: 'db.customer', label: '응답 수', divide_by: null },
+          { metric: null, table: 'db.customer', label: '전체 수', divide_by: null },
+          {
+            metric: null,
+            label: '응답 비율',
+            divide_by: null,
+            derive: { op: 'ratio' as const, of: 0, other: 1 },
+          },
+        ],
+      },
+    },
+  };
+  render(<AnswerExplorer open question={calculated} snapshot={snapshot} onClose={() => {}} />);
+  await userEvent.click(screen.getByText('계산된 지표'));
+  const derivation = screen.getByLabelText('계산된 지표');
+  expect(derivation).toHaveTextContent('응답 수 · 전체 수');
+  expect(derivation).toHaveTextContent('→ 비율 →');
+  expect(derivation).toHaveTextContent('응답 비율');
+});

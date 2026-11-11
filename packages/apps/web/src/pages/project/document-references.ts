@@ -1,4 +1,21 @@
-import type { DocumentPassage, PublishedAnswerSection } from '../../lib/agentChat';
+import type { AgentTurn, DocumentPassage, PublishedAnswerSection } from '../../lib/agentChat';
+import type { Question } from '../../lib/questions';
+
+/** The same visibility boundary for the conversation and its evidence explorer. */
+export function documentAnswerPassages(question: Question, turn?: AgentTurn): DocumentPassage[] {
+  return turn &&
+    turn.id === question.id &&
+    question.status === 'chat' &&
+    !question.withheld &&
+    !question.cancel_requested &&
+    !turn.withheld &&
+    !turn.cancel_requested &&
+    !['failed', 'cancelled'].includes(turn.status) &&
+    !question.parts?.length &&
+    !turn.question_ids.length
+    ? (turn.document_evidence ?? [])
+    : [];
+}
 
 export type DocumentReference = {
   id: string;
