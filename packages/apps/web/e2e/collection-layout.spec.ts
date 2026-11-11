@@ -86,14 +86,16 @@ for (const viewport of [
       }),
     );
     await page.goto(`/projects/${id}?open=documents`);
-    // The review inbox is a shell control (the sidebar's account menu), not part of the deck.
+    // The review inbox is in the knowledge deck, once, and not among the shell controls.
+    await expect(
+      page
+        .locator('.arrival-part')
+        .getByRole('button', { name: '지식 검토함', exact: true, includeHidden: true }),
+    ).toHaveCount(1);
     await expect(
       page
         .locator('.workspace-project-controls')
         .getByRole('button', { name: '지식 검토함', exact: true, includeHidden: true }),
-    ).toHaveCount(1);
-    await expect(
-      page.locator('.arrival-part').getByRole('button', { name: '지식 검토함', exact: true }),
     ).toHaveCount(0);
     await page.getByRole('button', { name: /Documentation/ }).click();
     const dialog = page.getByRole('dialog', { name: 'Documentation', exact: true });
@@ -123,7 +125,7 @@ for (const viewport of [
   });
 }
 
-test('review inbox in the sidebar menu does not add a page scroll row', async ({
+test('review inbox in the knowledge deck does not add a page scroll row', async ({
   page,
   request,
 }) => {
@@ -136,11 +138,8 @@ test('review inbox in the sidebar menu does not add a page scroll row', async ({
     route.fulfill({ json: { enabled: true, mode: 'observe' } }),
   );
   await page.goto(`/projects/${id}`);
-  await page.locator('.sidebar-account-trigger:visible').click();
   await expect(
-    page
-      .locator('.workspace-project-controls')
-      .getByRole('button', { name: '지식 검토함', exact: true }),
+    page.locator('.knowledge-deck').getByRole('button', { name: '지식 검토함', exact: true }),
   ).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight))

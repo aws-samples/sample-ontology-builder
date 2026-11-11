@@ -144,3 +144,15 @@ test('published knowledge keeps its graph preview when document knowledge is pre
   expect(within(card).getByTestId('knowledge-preview')).toBeVisible();
   expect(within(card).queryByText('자료 근거 지식')).toBeNull();
 });
+
+test('the review inbox opens from the deck only where review is enabled', async () => {
+  const review = vi.fn();
+  panel({ onOpenReview: review });
+  await userEvent.click(screen.getByRole('button', { name: '지식 검토함' }));
+  expect(review).toHaveBeenCalledOnce();
+});
+
+test('without review enabled the deck has no review inbox', () => {
+  panel();
+  expect(screen.queryByRole('button', { name: '지식 검토함' })).toBeNull();
+});
