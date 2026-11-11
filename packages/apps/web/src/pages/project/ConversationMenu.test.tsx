@@ -2,7 +2,7 @@ import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { HeaderSlotContext } from '../../app/HeaderSlot';
 import { waitUntil } from '../../test-wait';
@@ -17,12 +17,14 @@ const two = [
 afterEach(() => vi.unstubAllGlobals());
 
 function Top({
+  knowledgePanel,
   conversations = two,
   current = 'c2',
   onPick = () => {},
   onNew = () => {},
   onDeleted = () => {},
 }: {
+  knowledgePanel?: ReactNode;
   conversations?: Conversation[];
   current?: string | null;
   onPick?: (id: string) => void;
@@ -38,6 +40,7 @@ function Top({
           <div ref={setSlot} />
           <button type="button">elsewhere</button>
           <ConversationMenu
+            knowledgePanel={knowledgePanel}
             projectId="p1"
             conversations={conversations}
             current={current}
@@ -57,6 +60,17 @@ const deleted: ConversationDeleted = {
   turns_deleted: 1,
   kept: { questions: [], verified: [], references: [], knowledge_changes: [] },
 };
+
+test('knowledge moves into the drawer once and returns to the sidebar on close', async () => {
+  render(<Top knowledgePanel={<button type="button">Project knowledge</button>} />);
+  expect(screen.getByRole('button', { name: 'Project knowledge' }).closest('aside')).not.toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '사이드바 열기' }));
+  const drawer = screen.getByRole('dialog', { name: '대화' });
+  expect(within(drawer).getByRole('button', { name: 'Project knowledge' })).toBeVisible();
+  expect(screen.getAllByText('Project knowledge')).toHaveLength(1);
+  await userEvent.keyboard('{Escape}');
+  expect(screen.getByRole('button', { name: 'Project knowledge' }).closest('aside')).not.toBeNull();
+});
 
 async function askToDelete(title: string) {
   await userEvent.click(await screen.findByRole('button', { name: '사이드바 열기' }));

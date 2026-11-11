@@ -142,7 +142,17 @@ function RecordDetails({ answer, formats }: { answer: Answer; formats: ColumnFor
   );
 }
 
-export function AnswerData({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnapshot }) {
+export function AnswerData({
+  answer,
+  snapshot,
+  selectedRow,
+  onSelectRow,
+}: {
+  answer: Answer;
+  snapshot?: KnowledgeSnapshot;
+  selectedRow?: number | null;
+  onSelectRow?: (at: number) => void;
+}) {
   const { t } = useTranslation('project');
   const [sort, setSort] = useState<{ at: number; up: boolean } | null>(null);
   const [filter, setFilter] = useState('');
@@ -208,8 +218,20 @@ export function AnswerData({ answer, snapshot }: { answer: Answer; snapshot?: Kn
             grown={grown}
             sort={sort}
             onSort={(at) => setSort((s) => (s?.at === at ? { at, up: !s.up } : { at, up: false }))}
+            selectedRow={selectedRow}
+            onSelectRow={onSelectRow}
           />
         </>
+      )}
+      {answer.rows.length === 1 && onSelectRow && (
+        <button
+          type="button"
+          className="answer-explorer-link"
+          aria-pressed={selectedRow === 0}
+          onClick={() => onSelectRow(0)}
+        >
+          {t('explorer.selectResult')}
+        </button>
       )}
     </div>
   );

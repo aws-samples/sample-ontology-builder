@@ -7,7 +7,7 @@ import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { request } from '../../lib/api';
 import { Dialog } from '../../components/Dialog';
-import { KnowledgeReviewInbox } from './KnowledgeReviewInbox';
+import { KnowledgeReviewWorkspace } from './KnowledgeReviewWorkspace';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import { NotFound } from '../../app/RouteError';
@@ -23,7 +23,6 @@ import { fileUploadsEnabled } from '../../lib/sources';
 import { FallthroughDialog } from './FallthroughDialog';
 import { KnowledgePanel, summaries } from './KnowledgePanel';
 import { useSourceKnowledge } from '../../lib/source-knowledge';
-import { DecisionInbox } from './DecisionInbox';
 import { OverlapReview } from './OverlapReview';
 import { PendingReview } from './PendingReview';
 import { ProposalReview } from './ProposalReview';
@@ -53,8 +52,6 @@ export function ProjectPage() {
   const { t: reviewText } = useTranslation('review');
   const { projectId = '' } = useParams();
   const [registryOpen, setRegistryOpen] = useState(false);
-  const [decisionTarget, setDecisionTarget] = useState<string | null>(null);
-  const [proposalTarget, setProposalTarget] = useState<string>();
 
   const {
     modal,
@@ -79,10 +76,8 @@ export function ProjectPage() {
     documents,
     collections,
     webSources,
-    passedOn,
     changes,
     recent,
-    versions,
     role,
     canImprove,
     arriving,
@@ -104,25 +99,6 @@ export function ProjectPage() {
     projectId,
     project.isSuccess && !knowledge.isPending && !knowledge.data?.snapshot.tables.length,
   );
-  const decisions = useQuery({
-    queryKey: keys.decisions(projectId),
-    queryFn: ({ signal }) =>
-      request<{
-        items: {
-          id: string;
-          title: string;
-          reason: string;
-          members: string[];
-          kind: string;
-          impact: string;
-        }[];
-        total: number;
-        budget_exceeded: boolean;
-      }>(`/projects/${projectId}/knowledge/decisions`, { signal }),
-    enabled: project.isSuccess,
-    retry: false,
-    refetchInterval: 15000,
-  });
   // The conversation's way to ask, for what asks from the sources window.
   const askHere = useRef<((question: string) => void) | null>(null);
   const activity = useProjectActivity(
@@ -145,7 +121,6 @@ export function ProjectPage() {
   const webData = retainedData(webSources);
   const sourcePage = retainedData(sourceKnowledge);
   const reviewSettings = retainedData(registrySettings);
-  const decisionData = retainedData(decisions);
   const collectionRows = collectionData?.collections ?? [];
   const documentsReady =
     Boolean(documentData?.some((doc) => doc.analysis_version != null)) ||
@@ -194,6 +169,26 @@ export function ProjectPage() {
           )}
           <div className="glass-workspace" data-arriving={workspaceLoading || undefined}>
             <Conversation
+              knowledgePanel={
+                <div className="arrival-part" inert={workspaceLoading}>
+                  <KnowledgePanel
+                    key={projectId}
+                    onOpenReview={() => setRegistryOpen(true)}
+                    sourceKnowledge={sourcePage}
+                    loading={
+                      workspaceLoading ||
+                      panelLoading ||
+                      (sourceKnowledge.isPending && sourceKnowledge.fetchStatus === 'fetching')
+                    }
+                    snapshot={retainedData(knowledge)?.snapshot}
+                    sources={items}
+                    running={activity.running}
+                    recent={recent.data?.reached}
+                    onOpenKnowledge={openKnowledge}
+                    onOpenSources={openSources}
+                  />
+                </div>
+              }
               arriving={workspaceLoading}
               onTrace={setAnswerTrace}
               projectId={projectId}
@@ -211,41 +206,6 @@ export function ProjectPage() {
               canEdit={canImprove}
               onOpenKnowledge={(trace) => openKnowledge(undefined, undefined, trace)}
             />
-            <div className="arrival-part" inert={workspaceLoading}>
-              {workspaceLoading ? (
-                <aside
-                  className="knowledge-deck"
-                  aria-label={t('panel.knowledge')}
-                  aria-busy="true"
-                />
-              ) : (
-                <KnowledgePanel
-                  key={projectId}
-                  onOpenReview={reviewSettings?.enabled ? () => setRegistryOpen(true) : undefined}
-                  sourceKnowledge={sourcePage}
-                  decisions={decisionData?.items ? decisionData : undefined}
-                  onOpenDecision={(_kind, id) => setDecisionTarget(id)}
-                  decisionsLoading={decisions.isPending}
-                  loading={
-                    panelLoading ||
-                    (sourceKnowledge.isPending && sourceKnowledge.fetchStatus === 'fetching')
-                  }
-                  snapshot={retainedData(knowledge)?.snapshot}
-                  changes={changes.data?.changes ?? []}
-                  versions={versions.data?.versions ?? []}
-                  sources={items}
-                  running={activity.running}
-                  recent={recent.data?.reached}
-                  onOpenKnowledge={openKnowledge}
-                  onOpenSources={openSources}
-                  passedOn={passedOn.data?.passed_on ?? 0}
-                  onOpenPassedOn={() => setPassedOnOpen(true)}
-                  onOpenPending={() => setReviewing('pending')}
-                  onOpenProposals={() => setReviewing('proposals')}
-                  onOpenOverlaps={() => setReviewing('overlaps')}
-                />
-              )}
-            </div>
           </div>
 
           <SourcesModal
@@ -296,19 +256,23 @@ export function ProjectPage() {
             open={reviewing === 'pending'}
             onClose={() => setReviewing(null)}
           />
-          {registryOpen && reviewSettings?.enabled && (
+          {registryOpen && (
             <Dialog
               open
+              className="project-review-dialog"
               onClose={() => setRegistryOpen(false)}
               title={reviewText('registry.title')}
             >
-              <KnowledgeReviewInbox
+              <KnowledgeReviewWorkspace
                 projectId={projectId}
-                canEdit={
-                  canImprove &&
-                  (reviewSettings.manual_review === true || reviewSettings.mode === 'review')
-                }
-                observe={reviewSettings.mode === 'observe' && !reviewSettings.manual_review}
+                snapshot={retainedData(knowledge)?.snapshot}
+                changes={retainedData(changes)?.changes ?? []}
+                canEdit={canImprove}
+                registry={reviewSettings}
+                onOpenKnowledge={(at, version) => {
+                  setRegistryOpen(false);
+                  openKnowledge(at, version);
+                }}
               />
             </Dialog>
           )}
@@ -319,7 +283,6 @@ export function ProjectPage() {
             onClose={() => setReviewing(null)}
           />
           <ProposalReview
-            initialDecision={proposalTarget}
             projectId={projectId}
             snapshot={knowledge.data?.snapshot}
             canApply={canImprove}
@@ -327,24 +290,6 @@ export function ProjectPage() {
             onClose={() => setReviewing(null)}
             onOpenKnowledge={(at) => openKnowledge(at)}
           />
-          {decisionTarget !== null && (
-            <DecisionInbox
-              snapshot={knowledge.data?.snapshot}
-              key={projectId}
-              projectId={projectId}
-              target={decisionTarget}
-              canEdit={canImprove}
-              onClose={() => setDecisionTarget(null)}
-              onOpen={(kind, id) => {
-                if (kind === 'pending') setReviewing('pending');
-                else if (kind === 'registry') setRegistryOpen(true);
-                else {
-                  setProposalTarget(id);
-                  setReviewing('proposals');
-                }
-              }}
-            />
-          )}
           <FallthroughDialog
             projectId={projectId}
             open={passedOnOpen}

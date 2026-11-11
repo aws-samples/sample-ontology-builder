@@ -1,5 +1,7 @@
 /* An answer's rows as a table (ResultTable.tsx), in its card and on its desk alike. */
 .result-scroll {
+  width: fit-content;
+  max-width: 100%;
   overflow: auto;
   border: 1px solid rgb(var(--shine-rgb) / 10%);
   border-radius: 14px;
@@ -32,13 +34,14 @@
 }
 
 .result-table {
-  width: 100%;
+  width: max-content;
   border-collapse: separate;
   border-spacing: 0;
   font-size: 13px;
 }
 
 .result-table th {
+  min-width: 144px;
   position: sticky;
   z-index: 2;
   top: 0;
@@ -63,12 +66,12 @@
   transition: color 160ms;
 }
 
-.result-table th[data-numeric] button {
+.result-table th[data-kind='measure'][data-numeric] button {
   flex-direction: row-reverse;
   justify-content: flex-start;
 }
 
-.result-table th[data-numeric] > span {
+.result-table th[data-kind='measure'][data-numeric] > span {
   justify-content: flex-end;
 }
 
@@ -104,14 +107,21 @@
 }
 
 /* What a row is about reads first; its figures are in even columns of digits. */
-.result-table td:first-child:not([data-numeric]) {
+.result-table td:first-child[data-kind='label'] {
   color: var(--ink);
   font-weight: 550;
 }
 
 .result-table [data-numeric] {
-  text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.result-table td {
+  text-align: left;
+}
+
+.result-table [data-kind='measure'][data-numeric] {
+  text-align: right;
 }
 
 .result-table td[data-kind='measure'] {
@@ -131,7 +141,7 @@
   position: absolute;
   right: 14px;
   bottom: 5px;
-  width: calc((100% - 28px) * var(--share, 0));
+  width: calc(min(96px, 100% - 28px) * var(--share, 0));
   height: 2px;
   border-radius: 2px;
   background: linear-gradient(to left, rgb(var(--teal-rgb) / 85%), rgb(var(--teal-rgb) / 25%));

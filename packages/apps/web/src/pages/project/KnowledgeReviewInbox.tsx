@@ -12,7 +12,7 @@ import { ImpactView } from '../source/ImpactView';
 import type { Change, ReviewedImpact } from '../../lib/knowledge';
 import { reviewReading } from '../../lib/knowledge';
 import './knowledge-review-inbox.css';
-import { DocumentLoading } from '../documents/DocumentLoading';
+import { ReviewLoading } from './ReviewLoading';
 import { ChevronRight } from 'lucide-react';
 import { PreparingMark } from '../../components/PreparingMark';
 import { pickKept, type KeptTexts, type Picked } from '../../lib/display-text';
@@ -129,14 +129,26 @@ export function KnowledgeReviewInbox(props: ComponentProps<typeof ReviewInbox>) 
   return <ReviewInbox key={`${props.projectId}:${epoch}`} {...props} />;
 }
 
+/** Opens the exact definition selected in the shared decision list. */
+export function KnowledgeReviewCase(props: ComponentProps<typeof ReviewCasePanel>) {
+  const epoch = useProjectAccessEpoch(props.projectId);
+  return (
+    <section className="knowledge-review-inbox knowledge-review-case-view">
+      <ReviewCasePanel key={`${props.projectId}:${epoch}:${props.id}`} {...props} />
+    </section>
+  );
+}
+
 function ReviewInbox({
   projectId,
   canEdit,
   observe = false,
+  embedded = false,
 }: {
   projectId: string;
   canEdit: boolean;
   observe?: boolean;
+  embedded?: boolean;
 }) {
   const { t } = useTranslation('review');
   const [after, setAfter] = useState('');
@@ -154,14 +166,19 @@ function ReviewInbox({
     return <LoadError error={list.error} onRetry={() => void list.refetch()} />;
   return (
     <section className="knowledge-review-inbox" aria-label={t('registry.title')}>
-      <header className="knowledge-review-heading">
-        <h2>{t('registry.title')}</h2>
-        <p>{t('registry.intro')}</p>
-      </header>
+      {!embedded && (
+        <header className="knowledge-review-heading">
+          <h2>{t('registry.title')}</h2>
+          <p>{t('registry.intro')}</p>
+        </header>
+      )}
       {observe && <p role="status">{t('registry.observeNote')}</p>}
+      {list.data && list.isFetching && (
+        <ReviewLoading compact label={t('workspace.loading.refreshing')} />
+      )}
       <div className="knowledge-review-toolbar">
-        <EvidenceReview projectId={projectId} canEdit={canEdit} />
-        {canEdit && <KnowledgeReviewTools projectId={projectId} />}
+        {!embedded && <EvidenceReview projectId={projectId} canEdit={canEdit} />}
+        {!embedded && canEdit && <KnowledgeReviewTools projectId={projectId} />}
         <div className="knowledge-review-filters">
           <label className="knowledge-review-filter">
             <input
@@ -188,50 +205,61 @@ function ReviewInbox({
         </div>
       </div>
       <div className="knowledge-review-workspace">
-        <div className="knowledge-review-list-panel">
-          {list.isPending && <DocumentLoading label={t('registry.loading')} />}
-          {list.isError && <p role="alert">{t('registry.failed')}</p>}
-          {list.data?.items.length === 0 && <p>{t('registry.empty')}</p>}
-          <ul className="knowledge-review-cases" aria-label={t('registry.caseList')}>
-            {list.data?.items.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  aria-current={selected === item.id ? 'true' : undefined}
-                  onClick={() => setSelected(item.id)}
-                >
-                  <strong>{caseTarget(item).label || item.question}</strong>
-                  <PreparingMark picked={caseTarget(item)} />
-                  <span className="knowledge-review-case-meta">
-                    <span>{t('registry.alternatives', { count: item.candidates })}</span>
-                    <span data-state={item.state}>
-                      {t(`registry.state.${item.superseded ? 'superseded' : item.state}`)}
-                    </span>
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-          <nav className="knowledge-review-pagination" aria-label={t('registry.caseList')}>
-            <Button disabled={!after} onClick={() => setAfter('')}>
-              {t('registry.first')}
-            </Button>
-            <Button disabled={!list.data?.next} onClick={() => setAfter(list.data?.next ?? '')}>
-              {t('registry.next')}
-            </Button>
-          </nav>
-        </div>
-        <div className="knowledge-review-detail">
-          {selected ? (
-            <ReviewCasePanel key={selected} projectId={projectId} id={selected} canEdit={canEdit} />
-          ) : (
-            <div className="knowledge-review-empty">
-              <h3>{t('registry.selectCase')}</h3>
-              <p>{t('registry.selectCaseHint')}</p>
+        {list.isPending && !selected ? (
+          <ReviewLoading label={t('workspace.loading.definitions')} />
+        ) : (
+          <>
+            <div className="knowledge-review-list-panel">
+              {list.isPending && <ReviewLoading label={t('workspace.loading.definitions')} />}
+              {list.isError && <p role="alert">{t('registry.failed')}</p>}
+              {list.data?.items.length === 0 && <p>{t('registry.empty')}</p>}
+              <ul className="knowledge-review-cases" aria-label={t('registry.caseList')}>
+                {list.data?.items.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      aria-current={selected === item.id ? 'true' : undefined}
+                      onClick={() => setSelected(item.id)}
+                    >
+                      <strong>{caseTarget(item).label || item.question}</strong>
+                      <PreparingMark picked={caseTarget(item)} />
+                      <span className="knowledge-review-case-meta">
+                        <span>{t('registry.alternatives', { count: item.candidates })}</span>
+                        <span data-state={item.state}>
+                          {t(`registry.state.${item.superseded ? 'superseded' : item.state}`)}
+                        </span>
+                      </span>
+                      <ChevronRight size={16} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <nav className="knowledge-review-pagination" aria-label={t('registry.caseList')}>
+                <Button disabled={!after} onClick={() => setAfter('')}>
+                  {t('registry.first')}
+                </Button>
+                <Button disabled={!list.data?.next} onClick={() => setAfter(list.data?.next ?? '')}>
+                  {t('registry.next')}
+                </Button>
+              </nav>
             </div>
-          )}
-        </div>
+            <div className="knowledge-review-detail">
+              {selected ? (
+                <ReviewCasePanel
+                  key={selected}
+                  projectId={projectId}
+                  id={selected}
+                  canEdit={canEdit}
+                />
+              ) : (
+                <div className="knowledge-review-empty">
+                  <h3>{t('registry.selectCase')}</h3>
+                  <p>{t('registry.selectCaseHint')}</p>
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </section>
   );
@@ -322,7 +350,7 @@ function ReviewCasePanel({
   return (
     <article aria-label={t('registry.detail')}>
       {item.isError && <p role="alert">{String(item.error)}</p>}
-      {item.isPending && <DocumentLoading label={t('registry.loading')} />}
+      {item.isPending && <ReviewLoading label={t('registry.loading')} />}
       {item.data && (
         <h3>
           {item.data.case.target

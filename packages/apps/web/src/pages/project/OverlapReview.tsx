@@ -50,12 +50,18 @@ export function OverlapReview({
   const { t } = useTranslation('project');
   return (
     <Dialog open={open} title={t('panel.repeated')} onClose={onClose} className="review-dialog">
-      {open && snapshot && <OverlapBody projectId={projectId} snapshot={snapshot} />}
+      {open && snapshot && <OverlapReviewContent projectId={projectId} snapshot={snapshot} />}
     </Dialog>
   );
 }
 
-function OverlapBody({ projectId, snapshot }: { projectId: string; snapshot: KnowledgeSnapshot }) {
+export function OverlapReviewContent({
+  projectId,
+  snapshot,
+}: {
+  projectId: string;
+  snapshot: KnowledgeSnapshot;
+}) {
   const { t } = useTranslation('project');
   const { t: tk } = useTranslation('knowledge');
   const openSteward = useSteward();

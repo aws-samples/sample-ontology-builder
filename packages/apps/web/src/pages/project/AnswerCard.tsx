@@ -62,7 +62,11 @@ import { useGrownOnce } from '../../lib/grown-once';
 import { jobError } from '../../lib/jobs';
 import { withheldReason } from '../../lib/questions';
 import { DocumentAnswerCard } from './DocumentAnswerCard';
-import { documentReferences, type DocumentReferenceSelection } from './document-references';
+import {
+  documentAnswerPassages,
+  documentReferences,
+  type DocumentReferenceSelection,
+} from './document-references';
 import { sayNote, sayNoteText, type Note } from '../../lib/notes';
 import { serverMessage } from '../../lib/server-messages';
 import { sayRefusal, type HostRefusal } from '../../lib/refusals';
@@ -256,7 +260,7 @@ function DetailsButton({
     <div className="answer-evidence">
       <button
         type="button"
-        aria-haspopup="dialog"
+        aria-haspopup={onOpen ? undefined : 'dialog'}
         onClick={() => (onOpen ? onOpen() : setOpen(true))}
       >
         <ListTree size={14} aria-hidden="true" />
@@ -487,19 +491,7 @@ function AnswerCardContent({
   const arrived = seenRunning && question.status !== 'running';
   const card = inCard(question);
   // An agent's answer drawn from documents alone: the passages it cites, as a card.
-  const passages =
-    agent &&
-    agent.mode !== 'preface' &&
-    question.status === 'chat' &&
-    !question.withheld &&
-    !question.cancel_requested &&
-    !agent.turn.withheld &&
-    !agent.turn.cancel_requested &&
-    !['failed', 'cancelled'].includes(agent.turn.status) &&
-    !question.parts?.length &&
-    !agent.turn.question_ids.length
-      ? (agent.turn.document_evidence ?? [])
-      : [];
+  const passages = agent?.mode === 'preface' ? [] : documentAnswerPassages(question, agent?.turn);
   const documents = documentReferences(passages, t('documentAnswer.unnamed'));
   if (selectedDocumentId && !documents.some((document) => document.id === selectedDocumentId))
     setSelectedDocumentId(null);
@@ -670,7 +662,23 @@ function AnswerCardContent({
               <CalculationAvailability answer={answer} />
             )}
             <AnswerPopulation answer={answer} snapshot={snapshot} />
-            <CalculationResult answer={answer} snapshot={snapshot} />
+            <div
+              className={onOpenDesk ? 'answer-result-open' : undefined}
+              onClick={
+                onOpenDesk
+                  ? (event) => {
+                      if (
+                        (event.target as HTMLElement).closest('button, a, input') ||
+                        window.getSelection()?.toString()
+                      )
+                        return;
+                      onOpenDesk();
+                    }
+                  : undefined
+              }
+            >
+              <CalculationResult answer={answer} snapshot={snapshot} />
+            </div>
             <ReviewDetails active={unconfirmed}>
               <AnswerReason text={answer.reason_shown ?? ''} />
               {/* What to heed and how it was read come after the answer, not before it. */}
@@ -852,6 +860,7 @@ function AnswerCardContent({
             projectId={snapshot?.project_id}
             canSave={Boolean(onVerify)}
             selection={documentSelection}
+            onExplore={onOpenDesk}
           />
         )}
         {onDiscuss &&

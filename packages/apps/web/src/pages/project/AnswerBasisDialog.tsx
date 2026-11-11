@@ -104,10 +104,18 @@ export function AnswerBasisContent({
   snapshot,
   onOpenGraph,
   onShowSql,
-}: BasisProps & { onShowSql: () => void }) {
+  view,
+  showActions = true,
+}: BasisProps & {
+  onShowSql: () => void;
+  view?: { model: boolean; onChange: (model: boolean) => void };
+  showActions?: boolean;
+}) {
   const { t } = useTranslation('project');
   // How it was made as a model to step through, beside the flow (answer-diorama.ts).
-  const [model, setModel] = useState(false);
+  const [localModel, setLocalModel] = useState(false);
+  const model = view?.model ?? localModel;
+  const setModel = view?.onChange ?? setLocalModel;
   const answer = question.answer!;
   const basis = answerBasis(answer, snapshot);
   const engine = answer.engine ?? 'queryspec';
@@ -215,36 +223,38 @@ export function AnswerBasisContent({
           </Lane>
         </div>
       )}
-      <div className="basis-footer">
-        {answer.read && (
-          <button type="button" aria-pressed={model} onClick={() => setModel((on) => !on)}>
-            {model ? (
-              <Waypoints size={13} aria-hidden="true" />
-            ) : (
-              <Box size={13} aria-hidden="true" />
-            )}
-            {model ? t('diorama.hide') : t('diorama.show')}
+      {showActions && (
+        <div className="basis-footer">
+          {answer.read && (
+            <button type="button" aria-pressed={model} onClick={() => setModel(!model)}>
+              {model ? (
+                <Waypoints size={13} aria-hidden="true" />
+              ) : (
+                <Box size={13} aria-hidden="true" />
+              )}
+              {model ? t('diorama.hide') : t('diorama.show')}
+            </button>
+          )}
+          {sql && (
+            <button type="button" onClick={onShowSql}>
+              <Code2 size={13} aria-hidden="true" />
+              {t('basis.showSql')}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              onOpenGraph(
+                read?.tables.map((x) => x.id) ?? [],
+                basis.terms.map((w) => w.term),
+              )
+            }
+          >
+            <GitBranch size={13} aria-hidden="true" />
+            {t('desk.basis.openGraph')}
           </button>
-        )}
-        {sql && (
-          <button type="button" onClick={onShowSql}>
-            <Code2 size={13} aria-hidden="true" />
-            {t('basis.showSql')}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() =>
-            onOpenGraph(
-              read?.tables.map((x) => x.id) ?? [],
-              basis.terms.map((w) => w.term),
-            )
-          }
-        >
-          <GitBranch size={13} aria-hidden="true" />
-          {t('desk.basis.openGraph')}
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

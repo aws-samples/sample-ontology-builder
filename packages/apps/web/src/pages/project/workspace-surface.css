@@ -1,0 +1,42 @@
+@import './workspace-scroll.css';
+
+/* The conversation rail and answer panel share one glass surface. */
+.conversation-sidebar,
+.dialog.conversation-sidebar-dialog,
+.answer-explorer {
+  isolation: isolate;
+  background: var(--workspace-surface-backdrop, transparent);
+  box-shadow:
+    inset 0 1px 1px rgb(var(--shine-rgb) / 38%),
+    inset 1px 0 0 rgb(var(--shine-rgb) / 12%),
+    inset 0 -1px 1px rgb(var(--metal-rgb) / 14%),
+    0 18px 48px -24px rgb(var(--shadow-rgb) / 40%);
+}
+/* Blur only the surface so fixed menus keep their viewport positioning. */
+.conversation-sidebar::before,
+.conversation-sidebar-dialog::before,
+.answer-explorer::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(145deg, rgb(var(--shine-rgb) / 9%), transparent 38%, rgb(var(--teal-rgb) / 3%)),
+    rgb(var(--surface-rgb) / 10%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%) brightness(1.14);
+  backdrop-filter: blur(18px) saturate(160%) brightness(1.14);
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .conversation-sidebar,
+  .dialog.conversation-sidebar-dialog,
+  .answer-explorer {
+    background: var(--surface);
+  }
+  .conversation-sidebar::before,
+  .conversation-sidebar-dialog::before,
+  .answer-explorer::before {
+    display: none;
+  }
+}

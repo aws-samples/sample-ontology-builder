@@ -406,6 +406,23 @@
   cursor: pointer;
 }
 
+.deck-knowledge-card .deck-review {
+  width: calc(100% - 20px);
+  margin: 0 10px 6px;
+  padding: 5px 0;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.4;
+  backdrop-filter: none;
+}
+
+.deck-knowledge-open:hover,
+.deck-knowledge-open:active {
+  transform: none;
+}
+
 .deck-review > svg:first-child {
   color: var(--link);
 }

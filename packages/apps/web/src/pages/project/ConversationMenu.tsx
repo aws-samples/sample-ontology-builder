@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent,
   type Ref,
+  type ReactNode,
 } from 'react';
 import {
   ArrowLeft,
@@ -44,6 +45,7 @@ function LastSpoken({ iso }: { iso: string }) {
 
 /** Persistent project conversation navigation; narrow screens use the same list in a drawer. */
 export function ConversationMenu({
+  knowledgePanel,
   projectId,
   ready = true,
   conversations,
@@ -52,6 +54,7 @@ export function ConversationMenu({
   onNew,
   onDeleted,
 }: {
+  knowledgePanel?: ReactNode;
   projectId: string;
   ready?: boolean;
   conversations: Conversation[];
@@ -165,6 +168,9 @@ export function ConversationMenu({
           </Link>
           {chrome?.project && <div className="sidebar-current-project">{chrome.project}</div>}
         </nav>
+      )}
+      {knowledgePanel && ((inDrawer && open) || (!inDrawer && !open && !collapsed)) && (
+        <div className="sidebar-knowledge">{knowledgePanel}</div>
       )}
       <div className="sidebar-conversations">
         <button

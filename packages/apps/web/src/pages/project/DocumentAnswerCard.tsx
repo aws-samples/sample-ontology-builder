@@ -31,7 +31,13 @@ function sourceUrl(value: string): string | undefined {
 }
 
 /** Original links are read only on request, through the same authorized file endpoint. */
-function OpenSource({ passage, projectId }: { passage: DocumentPassage; projectId?: string }) {
+export function OpenSource({
+  passage,
+  projectId,
+}: {
+  passage: DocumentPassage;
+  projectId?: string;
+}) {
   const { t } = useTranslation('project');
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -80,6 +86,7 @@ export function DocumentAnswerCard({
   projectId: given,
   canSave = false,
   selection,
+  onExplore,
 }: {
   question: Question;
   passages: DocumentPassage[];
@@ -87,6 +94,7 @@ export function DocumentAnswerCard({
   /** An editor may keep the question and this answer as an evaluation reference. */
   canSave?: boolean;
   selection?: DocumentReferenceSelection;
+  onExplore?: () => void;
 }) {
   const { t } = useTranslation('project');
   const routed = useParams<{ projectId: string }>().projectId;
@@ -145,6 +153,12 @@ export function DocumentAnswerCard({
           </li>
         ))}
       </ol>
+      {onExplore && (
+        <button type="button" className="answer-explorer-link" onClick={onExplore}>
+          <FileText size={14} aria-hidden="true" />
+          {t('explorer.exploreEvidence')}
+        </button>
+      )}
       {canSave && projectId && message && (
         <div className="document-reference-actions" role="group" aria-label={t('answer.actions')}>
           <SaveReference

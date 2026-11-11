@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { PassedOnReport } from '../../lib/fallthroughs';
-import { FallthroughDialog, pathsTaken } from './FallthroughDialog';
+import { FallthroughDialog, FallthroughReport, pathsTaken } from './FallthroughDialog';
+import { keys } from '../../lib/query-keys';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -41,6 +42,80 @@ const report: PassedOnReport = {
 
 test('every question asked is counted once by the path that answered it', () => {
   expect(pathsTaken(report)).toEqual({ queryspec: 13, ontop: 3, direct: 1, none: 3 });
+});
+
+test('answer improvement shows loading until the request completes, without an empty-state flash', async () => {
+  let finish!: (response: Response) => void;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+  );
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <FallthroughReport projectId="p1" />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('질문과 답변 결과를 모으고 있습니다');
+  expect(screen.queryByText('QuerySpec이 넘긴 질문이 아직 없습니다.')).toBeNull();
+  await act(async () => finish(Response.json(report)));
+  expect(await screen.findByText('35%')).toBeVisible();
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
+test('a refresh shows its progress while keeping the previous report visible', async () => {
+  let finish!: (response: Response) => void;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(keys.fallthroughs('p1', 'merged'), report);
+  render(
+    <QueryClientProvider client={client}>
+      <FallthroughReport projectId="p1" />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText('35%')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('최신 내용을 불러오고 있습니다');
+  await act(async () => finish(Response.json(report)));
+  await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  expect(screen.getByText('35%')).toBeVisible();
+});
+
+test('a failed request replaces the loading indicator with its error', async () => {
+  let finish!: (response: Response) => void;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+  );
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <FallthroughReport projectId="p1" />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('status')).toBeVisible();
+  await act(async () => finish(Response.json({ detail: 'Report unavailable' }, { status: 503 })));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Report unavailable');
+  expect(screen.queryByRole('status')).toBeNull();
 });
 
 test('what the QuerySpec could not say comes most met first, the first opened as what to learn next', async () => {

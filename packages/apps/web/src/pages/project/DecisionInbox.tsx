@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -46,6 +47,25 @@ export function DecisionInbox(props: ComponentProps<typeof DecisionInboxSession>
   return <DecisionInboxSession key={`${props.projectId}:${epoch}`} {...props} />;
 }
 
+function DecisionFrame({
+  embedded,
+  onClose,
+  children,
+}: {
+  embedded: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation('review');
+  return embedded ? (
+    <div className="decision-embedded">{children}</div>
+  ) : (
+    <Dialog open title={t('worklist.title')} onClose={onClose} className="decision-inbox-dialog">
+      {children}
+    </Dialog>
+  );
+}
+
 function DecisionInboxSession({
   projectId,
   onClose,
@@ -53,6 +73,7 @@ function DecisionInboxSession({
   target = '',
   canEdit = true,
   snapshot,
+  embedded = false,
 }: {
   projectId: string;
   onClose: () => void;
@@ -60,6 +81,7 @@ function DecisionInboxSession({
   target?: string;
   canEdit?: boolean;
   snapshot?: KnowledgeSnapshot;
+  embedded?: boolean;
 }) {
   const { t } = useTranslation('review');
   const client = useQueryClient();
@@ -256,7 +278,7 @@ function DecisionInboxSession({
   const accessError = [list.error, save.error, prepare.error, groupAccessError].find(isAccessError);
   if (accessError)
     return (
-      <Dialog open title={t('worklist.title')} onClose={onClose} className="decision-inbox-dialog">
+      <DecisionFrame embedded={embedded} onClose={onClose}>
         <LoadError
           error={accessError}
           onRetry={() => {
@@ -274,10 +296,10 @@ function DecisionInboxSession({
             });
           }}
         />
-      </Dialog>
+      </DecisionFrame>
     );
   return (
-    <Dialog open title={t('worklist.title')} onClose={onClose} className="decision-inbox-dialog">
+    <DecisionFrame embedded={embedded} onClose={onClose}>
       <div className="decision-inbox">
         <div className="decision-inbox-heading">
           {data ? (
@@ -675,6 +697,6 @@ function DecisionInboxSession({
           </nav>
         )}
       </div>
-    </Dialog>
+    </DecisionFrame>
   );
 }

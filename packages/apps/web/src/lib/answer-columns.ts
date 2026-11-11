@@ -10,8 +10,8 @@ export type ColumnKind = 'time' | 'label' | 'measure';
 /**
  * How one column of an answer reads, decided from what the column is and never from its
  * values: '202606' in a text column stays '202606', '001' stays '001'.
- * `numeric`: its values are numbers, compared as numbers and set right; only a measure's
- * are also written with separators or in short units.
+ * `numeric`: its values are numbers and compared as numbers; only numeric measures
+ * align right and are written with separators or in short units.
  */
 export type ColumnFormat = {
   kind: ColumnKind;

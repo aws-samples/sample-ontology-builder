@@ -2,6 +2,30 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/review';
 
 export default {
+  workspace: {
+    loading: {
+      questions: '質問と回答結果を読み込んでいます…',
+      definitions: '定義と根拠を読み込んでいます…',
+      refreshing: '最新の内容を読み込んでいます…',
+    },
+    decisionUnavailable:
+      'この項目は現在のレビュー一覧にありません。判断一覧に戻って最新の状態を確認してください。',
+    navigation: 'レビュー作業',
+    tabs: {
+      decisions: '判断する項目',
+      definitions: '定義・根拠',
+      questions: '回答の改善',
+    },
+    intro: {
+      decisions: '変更案や定義の相違を確認し、プロジェクトに適用する基準を決めます。',
+      definitions: '登録された定義の原文根拠や代案を比較し、過去の判断を確認します。',
+      questions:
+        '別の経路で処理された質問の回答結果を確認し、繰り返し現れる種類から改善点を見つけます。',
+    },
+    tools: 'レビューツール',
+    back: '判断一覧に戻る',
+    definitionsUnavailable: 'このプロジェクトでは定義のレビューが有効になっていません。',
+  },
   decisionText: {
     definitionTitle: '{{name}}にはどの定義を適用しますか？',
     definitionGeneric: 'どの定義を適用しますか？',

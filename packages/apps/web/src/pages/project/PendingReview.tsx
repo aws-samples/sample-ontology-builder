@@ -58,7 +58,7 @@ export function PendingReview({
       className="knowledge-review-dialog pending-review-dialog"
     >
       {open && (
-        <PendingBody
+        <PendingReviewContent
           projectId={projectId}
           snapshot={snapshot ?? initialKnowledge(projectId)}
           canApply={canApply}
@@ -104,14 +104,16 @@ function currentMeaning(change: Change, snapshot: KnowledgeSnapshot): string {
   return '';
 }
 
-function PendingBody({
+export function PendingReviewContent({
   projectId,
   snapshot,
   canApply,
+  initialChange,
 }: {
   projectId: string;
   snapshot: KnowledgeSnapshot;
   canApply: boolean;
+  initialChange?: string;
 }) {
   const { t } = useTranslation('project');
   const { t: tk } = useTranslation('knowledge');
@@ -119,9 +121,9 @@ function PendingBody({
   const review = usePendingReview(projectId);
   const [words, setWords] = useState('');
   const [family, setFamily] = useState<ChangeFamily | ''>('');
-  const [pointed, setPointed] = useState<string | null>(null);
+  const [pointed, setPointed] = useState<string | null>(initialChange ?? null);
   const [page, setPage] = useState(0);
-  const [reading, setReading] = useState(false);
+  const [reading, setReading] = useState(Boolean(initialChange));
   const listRef = useRef<HTMLUListElement>(null);
   const detailRef = useRef<HTMLElement>(null);
   const { pending, chosen } = review;
@@ -136,7 +138,7 @@ function PendingBody({
   );
   const start = Math.min(page * 25, Math.max(0, Math.ceil(filtered.length / 25) - 1) * 25);
   const shown = filtered.slice(start, start + 25);
-  const focused = pending.find((s) => s.id === pointed) ?? shown[0];
+  const focused = pending.find((s) => s.id === pointed) ?? (initialChange ? undefined : shown[0]);
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
   }, [start, words, family]);
@@ -147,65 +149,71 @@ function PendingBody({
   }, [focused?.id, reading]);
   if (review.loading) return <p className="field-hint">{t('loading', { ns: 'common' })}</p>;
   if (!pending.length) return <p className="field-hint">{t('review.nothing')}</p>;
+  if (initialChange && !focused)
+    return <p className="field-hint">{tr('workspace.decisionUnavailable')}</p>;
   return (
     <div
       className="proposal-workspace pending-review-workspace"
+      data-single-decision={Boolean(initialChange) || undefined}
       data-reading={reading || undefined}
     >
-      <div className="pending-review-toolbar">
-        <div className="pending-review-controls">
-          <p className="review-intro">{tr('pendingNote')}</p>
-          {review.changed > 0 && (
-            <p className="form-error" role="status">
-              {tr('selectionChanged', { count: review.changed })}
-            </p>
-          )}
-          <div className="decision-filters">
-            <label className="decision-search">
-              <Search size={15} />
-              <input
-                type="search"
-                aria-label={tr('search')}
-                placeholder={tr('search')}
-                value={words}
+      {!initialChange && (
+        <div className="pending-review-toolbar">
+          <div className="pending-review-controls">
+            <p className="review-intro">{tr('pendingNote')}</p>
+            {review.changed > 0 && (
+              <p className="form-error" role="status">
+                {tr('selectionChanged', { count: review.changed })}
+              </p>
+            )}
+            <div className="decision-filters">
+              <label className="decision-search">
+                <Search size={15} />
+                <input
+                  type="search"
+                  aria-label={tr('search')}
+                  placeholder={tr('search')}
+                  value={words}
+                  onChange={(e) => {
+                    setWords(e.target.value);
+                    setPage(0);
+                    setPointed(null);
+                  }}
+                />
+              </label>
+              <Select
+                value={family}
+                aria-label={tr('allKinds')}
                 onChange={(e) => {
-                  setWords(e.target.value);
+                  setFamily(e.target.value as ChangeFamily | '');
                   setPage(0);
                   setPointed(null);
                 }}
-              />
-            </label>
-            <Select
-              value={family}
-              aria-label={tr('allKinds')}
-              onChange={(e) => {
-                setFamily(e.target.value as ChangeFamily | '');
-                setPage(0);
-                setPointed(null);
-              }}
-            >
-              <option value="">{tr('allKinds')}</option>
-              {FAMILIES.map((f) => (
-                <option key={f} value={f}>
-                  {t(`review.family.${f}`)}
-                </option>
-              ))}
-            </Select>
-          </div>
-          {canApply && (
-            <div className="decision-tools">
-              <button type="button" onClick={() => review.chooseAll(filtered.map((s) => s.id))}>
-                {tr('chooseAll')}
-              </button>
-              <button type="button" onClick={review.chooseNone}>
-                {tr('chooseNone')}
-              </button>
-              <span>{tr('selected', { count: chosen.length })}</span>
+              >
+                <option value="">{tr('allKinds')}</option>
+                {FAMILIES.map((f) => (
+                  <option key={f} value={f}>
+                    {t(`review.family.${f}`)}
+                  </option>
+                ))}
+              </Select>
             </div>
-          )}
+            {canApply && (
+              <div className="decision-tools">
+                <button type="button" onClick={() => review.chooseAll(filtered.map((s) => s.id))}>
+                  {tr('chooseAll')}
+                </button>
+                <button type="button" onClick={review.chooseNone}>
+                  {tr('chooseNone')}
+                </button>
+                <span>{tr('selected', { count: chosen.length })}</span>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
       <ReviewWorkbench
+        detailOnly={Boolean(initialChange)}
         listRef={listRef}
         detailRef={detailRef}
         onBack={() => setReading(false)}
