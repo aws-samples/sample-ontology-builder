@@ -117,6 +117,7 @@ export function KnowledgePanel({
   onOpenPending,
   onOpenProposals,
   onOpenOverlaps,
+  onOpenReview,
 }: {
   sourceKnowledge?: SourceGraphPage;
   decisions?: {
@@ -156,8 +157,11 @@ export function KnowledgePanel({
   onOpenProposals: () => void;
   /** Opens the waiting sets that speak of the same thing, side by side. */
   onOpenOverlaps: () => void;
+  /** Opens the knowledge review inbox, where the project has review enabled. */
+  onOpenReview?: () => void;
 }) {
   const { t } = useTranslation('project');
+  const { t: reviewText } = useTranslation('review');
   const [unfolded, setUnfolded] = useState(false);
   const bodyId = useId();
   const specular = useSpecular<HTMLButtonElement>();
@@ -291,6 +295,18 @@ export function KnowledgePanel({
         <ChevronDown size={15} aria-hidden="true" />
       </button>
       <div id={bodyId} className="deck-body">
+        {onOpenReview && (
+          <button
+            type="button"
+            className="deck-review"
+            title={reviewText('registry.title')}
+            onClick={onOpenReview}
+          >
+            <ClipboardCheck size={16} aria-hidden="true" />
+            <span>{reviewText('registry.title')}</span>
+            <ChevronRight size={15} aria-hidden="true" />
+          </button>
+        )}
         {/* The knowledge opens as the graph itself: nothing to choose on the way there. */}
         <button
           type="button"
