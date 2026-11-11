@@ -81,8 +81,9 @@ for (const first of ['history', 'review'] as const) {
         await expect(slot.locator('[data-header-control="review"]')).toHaveAttribute('data-ready');
       }
       (first === 'history' ? review : history).release();
+      // The review inbox opens from the knowledge deck it reviews.
+      await expect(deck.getByRole('button', { name: '지식 검토함', exact: true })).toBeVisible();
       await page.locator('.sidebar-account-trigger:visible').click();
-      await expect(slot.getByRole('button', { name: '지식 검토함', exact: true })).toBeVisible();
       await expect(
         page.locator('.sidebar-history-item').filter({ hasText: '처음부터 표시할 대화 제목' }),
       ).toHaveAttribute('aria-current', 'true');
@@ -128,9 +129,6 @@ for (const first of ['history', 'review'] as const) {
         const drawer = await conversationHistory(page);
         await drawer.locator('.sidebar-account-trigger').click();
         await expect(settings).toBeInViewport();
-        await expect(
-          page.getByRole('button', { name: '지식 검토함', exact: true }),
-        ).toBeInViewport();
         await expect(page.getByRole('button', { name: '언어', exact: true })).toBeInViewport();
         expect(await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
           true,
