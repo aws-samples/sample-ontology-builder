@@ -2094,19 +2094,28 @@
 }
 
 .answer-footer {
-  display: grid;
-  gap: 10px;
-  margin-top: 2px;
-  padding-top: 12px;
-  border-top: 1px solid rgb(var(--glass-edge-rgb) / 11%);
-}
-
-.answer-context,
-.answer-context-links {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px 12px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(var(--glass-edge-rgb) / 11%);
+}
+
+/* The way into the answer, then its notes and terms as quiet secondary items. */
+.answer-context {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.answer-context > .answer-evidence > button {
+  color: var(--link);
+  font-size: var(--text-xs);
 }
 
 .answer-context-version {
@@ -2117,12 +2126,8 @@
   white-space: nowrap;
 }
 
-.answer-context-links > .answer-evidence:not(:first-child) {
-  padding-inline-start: 12px;
-  border-inline-start: 1px solid rgb(var(--glass-edge-rgb) / 14%);
-}
-
 .answer-notes-toggle,
+.answer-term-toggle,
 .answer-evidence > button {
   display: inline-flex;
   align-items: center;
@@ -2140,11 +2145,13 @@
 }
 
 .answer-notes-toggle:hover,
+.answer-term-toggle:hover,
 .answer-evidence > button:hover {
   color: var(--link);
 }
 
 .answer-notes-toggle:focus-visible,
+.answer-term-toggle:focus-visible,
 .answer-evidence > button:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 3px;
@@ -2718,34 +2725,11 @@ button.sources-panel-preview:hover .mini-graph circle {
   font-size: 11px;
 }
 
-.answer-term-review > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  border-radius: 4px;
-  list-style: none;
-  cursor: pointer;
-}
-
-.answer-term-review > summary::-webkit-details-marker {
-  display: none;
-}
-
-.answer-term-review > summary:hover {
-  color: var(--ink);
-}
-
-.answer-term-review > summary:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
-}
-
-.answer-term-review > summary > svg:last-child {
+.answer-term-toggle > svg:last-child {
   opacity: 0.6;
 }
 
-.answer-term-review[open] > summary > svg:last-child {
+.answer-term-toggle[aria-expanded='true'] > svg:last-child {
   transform: rotate(180deg);
 }
 
@@ -3249,6 +3233,15 @@ button.sources-panel-preview:hover .mini-graph circle {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.answer-footer > .answer-actions {
+  margin-inline-start: auto;
+}
+
+.answer-footer > .answer-actions .answer-discuss {
+  min-height: 28px;
+  padding: 3px 6px;
 }
 
 .answer-open-desk,

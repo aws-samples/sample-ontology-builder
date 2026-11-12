@@ -1,5 +1,5 @@
 import { OntopStep } from './AnswerProcess';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { answerColumns } from '../../lib/answer-columns';
 import { answerTrend } from '../../lib/answer-trend';
@@ -110,7 +110,16 @@ test('term review stays folded until opened and proposes the selected meaning', 
     <AnswerCard question={q} canReply onRemember={onRemember} onDiscuss={onDiscuss} />,
   );
   expect(screen.getByText('가입 국가', { exact: false })).not.toBeVisible();
-  await user.click(screen.getByText('용어 해석 확인 · 2개'));
+  const terms = screen.getByRole('button', { name: '용어 해석 확인 · 2개' });
+  // One compact item of the answer's secondary row, which says what it opens.
+  expect(terms).toHaveAttribute('aria-expanded', 'false');
+  expect(
+    within(screen.getByRole('group', { name: '답변 정보' })).getByRole('button', {
+      name: '용어 해석 확인 · 2개',
+    }),
+  ).toBe(terms);
+  await user.click(terms);
+  expect(terms).toHaveAttribute('aria-expanded', 'true');
   const propose = screen.getAllByRole('button', { name: '맞아요, 지식으로 제안' });
   await user.click(propose[1]);
   expect(onRemember).toHaveBeenCalledExactlyOnceWith(1);
@@ -126,7 +135,7 @@ test('term review stays folded until opened and proposes the selected meaning', 
   expect(screen.getAllByRole('button', { name: '맞아요, 지식으로 제안' })).toHaveLength(1);
   await user.click(screen.getByRole('button', { name: '다르게 봐야 해요' }));
   expect(onDiscuss).toHaveBeenCalledWith("'기타'은(는) 이렇게 봐야 해요: ");
-  await user.click(screen.getByText('용어 해석 확인 · 2개'));
+  await user.click(screen.getByRole('button', { name: '용어 해석 확인 · 2개' }));
   expect(screen.getByText('지식 제안됨')).not.toBeVisible();
 });
 
@@ -834,8 +843,15 @@ test('answer tools stay compact while the evidence window keeps the processing d
     />,
   );
   const information = within(screen.getByRole('group', { name: '답변 정보' }));
+  // One row: the way into the explorer first, then the notes as a compact item.
+  expect(
+    information
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label') ?? button.textContent),
+  ).toEqual(['자세히 보기', '해석 노트 1']);
   expect(information.getByRole('button', { name: '해석 노트 1' })).toBeVisible();
-  expect(information.getByText('지식 v3')).toBeVisible();
+  // The explorer shows the version beside the answer; the card says it to a screen reader.
+  expect(information.getByText('지식 v3')).toHaveClass('visually-hidden');
   expect(screen.queryByText('4.8초')).not.toBeInTheDocument();
 
   // Details open in the answer explorer, the card's one way to them.
@@ -844,6 +860,12 @@ test('answer tools stay compact while the evidence window keeps the processing d
   await userEvent.click(tools.getByRole('button', { name: 'Knoria AI' }));
   expect(opened).toEqual(['details', 'discuss']);
   unmount();
+
+  // With no explorer to open, the version is said on the card itself.
+  render(<AnswerCard question={asked} />);
+  expect(screen.getByText('지식 v3')).toHaveClass('answer-context-version');
+  expect(screen.queryByRole('button', { name: '자세히 보기' })).toBeNull();
+  cleanup();
 
   // There, how it was made keeps the processing details.
   render(<AnswerExplorer open initialTab="process" question={asked} onClose={() => {}} />);
@@ -1455,3 +1477,22 @@ test.each(['records.source_required', 'records.population_unverified'])(
     expect(screen.queryByText(noDataNote.text)).toBeNull();
   },
 );
+
+test("the card's reason is left out only when the prose under it already says it", () => {
+  const reason = '2023년 6월에 접수된 결제를 매장 ID별로 셌습니다.';
+  const asked = question({ answer: { ...answer, reason_shown: reason } });
+  const { rerender } = render(<AnswerCard question={asked} />);
+  expect(screen.getByText(reason)).toBeInTheDocument();
+  rerender(
+    <AnswerCard
+      question={asked}
+      proseBelow={`2023년 6월에 접수된 결제를 **매장 ID별로** 셌습니다. 매장 1은 2,311건입니다.`}
+    />,
+  );
+  expect(screen.queryByText(reason)).toBeNull();
+  // Said differently, it is the card's own and stays.
+  rerender(
+    <AnswerCard question={asked} proseBelow="6월 결제를 매장마다 셌고, 매장 1은 2,311건입니다." />,
+  );
+  expect(screen.getByText(reason)).toBeInTheDocument();
+});
