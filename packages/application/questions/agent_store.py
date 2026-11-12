@@ -7,15 +7,20 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
+from application.analysis.deadlines import START_FAILED
 from application.questions.agent_models import ENDED, AgentTurn, TurnStatus
 from application.refusals import Refused
 
-# How long a taken-in turn may wait for a runner to start it (AgentService.claim) before
-# the person's next question may take their slot from it. The web opens the turn's run
-# right after taking it in; a runtime that is unreachable then never starts it, and the
-# turn would otherwise hold the slot to its deadline (15 minutes) with nothing running.
+# How long a taken-in turn may wait for a runner to start it (AgentService.claim). The
+# web opens the turn's run right after taking it in, and a runtime waking for a new
+# session starts it within seconds to tens of seconds; one unreachable then (the tab
+# closed, the network dropped) never starts it, and nothing else will. Past this, the
+# turn has failed to start (START_FAILED): every read of it says so and writes that end
+# (AgentService.current), so the person is shown it failed and may ask again, and their
+# next question takes the slot. Well within the turn's own deadline (AgentLimits.seconds,
+# 15 minutes) and the question's (deadlines.QUESTION_DEADLINE), which bound a run, not
+# a wait for one to begin.
 CLAIM_SECONDS = 90
-UNSTARTED = "응답 서버가 이 질문을 시작하지 못해 다음 질문으로 넘어갔습니다."
 # How long past its lease a claimed turn's runner may stay silent before the next
 # question may take the slot: a live runner renews its lease (two minutes, from each
 # checkpoint) well within it, so a turn past it has no runner (an observer would
@@ -88,19 +93,43 @@ def read_guard(
     return TurnGuard.of(full) if full is not None else None
 
 
+def unstarted(turn: AgentTurn, now: datetime) -> bool:
+    """No runner claimed `turn` within the claim window: a claim sets its lease and its
+    running status, and a turn never returns to queued, so one still queued with no lease
+    has never had a runner and has none."""
+    return (
+        turn.status == "queued"
+        and turn.lease_until is None
+        and turn.created_at + timedelta(seconds=CLAIM_SECONDS) <= now
+    )
+
+
 def stalled(turn: AgentTurn, now: datetime) -> str:
     """Why `turn` holds its person's slot with nothing running it, or "" if it may yet run:
-    no runner claimed it within the claim window (a claim sets its lease and running
-    status, and a turn never returns to queued), or the runner that claimed it renewed
-    its lease (every checkpoint does) last more than the grace before now (it died: a
-    runtime restart, a lost host)."""
+    it was never started (`unstarted`), or the runner that claimed it renewed its lease
+    (every checkpoint does) last more than the grace before now (it died: a runtime
+    restart, a lost host)."""
     if turn.status in ENDED:
         return ""
     if turn.lease_until is None:
-        unclaimed = turn.status == "queued"
-        late = turn.created_at + timedelta(seconds=CLAIM_SECONDS) <= now
-        return UNSTARTED if unclaimed and late else ""
+        return START_FAILED if unstarted(turn, now) else ""
     return UNFINISHED if turn.lease_until + timedelta(seconds=LEASE_GRACE_SECONDS) <= now else ""
+
+
+def end_stalled(turns: TurnRepository, turn: AgentTurn, reason: str, now: datetime) -> bool:
+    """Write `turn`'s end as failed with `reason`, its cleanup still to do
+    (AgentService.settle), guarded by the revision read: a runner that claimed or renewed
+    it since moved that on, so this write is refused (TurnChanged) and the live turn is
+    left as it is. Taking the lease away refuses a runner that was alive after all, since
+    a runner writes by its lease (AgentService.save). Whether written."""
+    turn.status, turn.finished_at, turn.error = "failed", now, reason
+    turn.cleanup_pending = True
+    turn.lease = ""
+    try:
+        turns.save(turn)
+    except TurnChanged:
+        return False
+    return True
 
 
 def supersede_stalled(turns: TurnRepository, user: str, now: datetime) -> AgentTurn | None:
@@ -118,16 +147,7 @@ def supersede_stalled(turns: TurnRepository, user: str, now: datetime) -> AgentT
     reason = stalled(held, now) if held is not None else ""
     if held is None or not reason:
         return None
-    held.status, held.finished_at, held.error = "failed", now, reason
-    held.cleanup_pending = True
-    # A runner writes by its lease (AgentService.save), not by the revision it read:
-    # taking the lease away is what refuses a runner that was alive after all.
-    held.lease = ""
-    try:
-        turns.save(held)
-    except TurnChanged:
-        return None
-    return held
+    return held if end_stalled(turns, held, reason, now) else None
 
 
 class InMemoryTurnRepository:

@@ -680,3 +680,17 @@ describe('a progress index belongs to one immutable snapshot', () => {
     ]);
   });
 });
+
+test('a turn failed to start is not in progress, even before its question reads failed', () => {
+  // The server ended it past its claim window (job.start_failed). A question projection
+  // read just before that end still says running; the turn's end is what counts.
+  const asked = q('asked');
+  const queued = turn('asked', { status: 'queued', finished_at: null });
+  expect(conversationProgress([asked], [queued])).toMatchObject({ preparing: true });
+  const ended = turn('asked', { status: 'failed', finished_at: at(2) });
+  for (const question of [asked, q('asked', { status: 'failed', error: 'job.start_failed' })]) {
+    const progress = conversationProgress([question], [ended]);
+    expect(progress?.preparing ?? false).toBe(false);
+    expect(progress?.running ?? []).toEqual([]);
+  }
+});

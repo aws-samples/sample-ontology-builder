@@ -7,12 +7,12 @@ import pytest
 from moto import mock_aws
 
 from adapters.persistence.agent_store import DynamoTurnRepository
+from application.analysis.deadlines import START_FAILED
 from application.questions.agent_models import AgentTurn
 from application.questions.agent_store import (
     CLAIM_SECONDS,
     LEASE_GRACE_SECONDS,
     UNFINISHED,
-    UNSTARTED,
     InMemoryTurnRepository,
     TurnChanged,
     supersede_stalled,
@@ -163,7 +163,7 @@ def test_a_turn_no_runner_started_gives_up_the_slot_after_the_claim_window(repo)
     ended = supersede_stalled(repo, "alice", datetime.now(UTC))
     assert ended is not None and ended.id == "t1"
     assert repo.get("p", "t1").status == "failed"
-    assert repo.get("p", "t1").error == UNSTARTED
+    assert repo.get("p", "t1").error == START_FAILED
     # Ended, its cleanup still to do (AgentService.settle): it holds the slot till then,
     # and the next supersede hands it back for that cleanup.
     assert repo.active("alice").id == "t1"
