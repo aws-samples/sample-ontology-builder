@@ -96,6 +96,7 @@ export default {
     saved: 'ナレッジに提案済み',
     remember: 'はい、ナレッジとして提案',
     termReview: '用語の解釈を確認 · {{count}}件',
+    termReviewShort: '用語の解釈 {{count}}',
     termReviewHelp:
       '今回の回答で使った解釈です。ナレッジとして提案し、レビューで適用するとプロジェクト全体で利用できます。',
     seeDifferently: '別の意味です',
@@ -589,6 +590,7 @@ export default {
       fit: 'ボード全体を表示',
       selectValue: '{{label}} · {{value}} を選択',
       scale: '高さ = 値・同じ尺度',
+      flatScale: 'バーの長さ = 値・同じ尺度',
       exact: '返された値を表示',
       previous: '前の結果',
       next: '次の結果',

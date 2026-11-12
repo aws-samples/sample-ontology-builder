@@ -100,6 +100,7 @@ export default {
     saved: 'Proposed as knowledge',
     remember: 'Yes, propose as knowledge',
     termReview: 'Review term meanings · {{count}}',
+    termReviewShort: 'Terms {{count}}',
     termReviewHelp:
       'These meanings were used for this answer. Propose them as knowledge, then apply them in review to use them across the project.',
     seeDifferently: 'It means something else',
@@ -616,6 +617,7 @@ export default {
       fit: 'Fit board',
       selectValue: 'Select {{label}} · {{value}}',
       scale: 'Height = value · shared scale',
+      flatScale: 'Bar length = value · shared scale',
       exact: 'Values as returned',
       previous: 'Previous results',
       next: 'Next results',

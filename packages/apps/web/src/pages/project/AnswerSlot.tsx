@@ -64,6 +64,7 @@ export const AnswerSlot = memo(function AnswerSlot({
   hideAnswer = false,
   hostNote,
   hostRefusal,
+  proseBelow,
 }: {
   question: Question;
   picked: boolean;
@@ -90,6 +91,8 @@ export const AnswerSlot = memo(function AnswerSlot({
   /** A child result's host notice exactly repeated by the completed parent. */
   hostNote?: Note;
   hostRefusal?: HostRefusal;
+  /** The agent's final prose shown under this result card. */
+  proseBelow?: string;
 }) {
   const answered = question.status === 'answered' && Boolean(question.answer);
   return (
@@ -108,6 +111,7 @@ export const AnswerSlot = memo(function AnswerSlot({
         question={question}
         hostNote={hostNote}
         hostRefusal={hostRefusal}
+        proseBelow={proseBelow}
         onContentReady={onContentReady}
         embedded={embedded}
         finishing={turn?.status === 'completed' && !turn.withheld && !turn.cancel_requested}
