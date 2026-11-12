@@ -7,7 +7,7 @@ import type { Question } from '../../lib/questions';
 import type { LiveTurn } from '../../lib/agentProgress';
 import type { Exchange } from './agent-thread';
 import { AnswerSlot } from './AnswerSlot';
-import { AnswerDetailsDialog, hasAnswerDetails } from './AnswerDetailsDialog';
+import { hasAnswerDetails } from './answer-details';
 import { AgentTurnPanel } from './AgentTurnPanel';
 import { ClarificationGroup } from './ClarificationGroup';
 import { clarificationOffer, isPendingClarification } from './clarification-batch';
@@ -67,7 +67,6 @@ export function AgentExchange({
   const { t } = useTranslation('project');
   const { t: agentText } = useTranslation('agent');
   const [groupedIds, setGroupedIds] = useState<string[]>([]);
-  const [evidenceId, setEvidenceId] = useState<string | null>(null);
   // Resolve the selected ID from current stored answers, never a cached result-ready event.
   const evidence =
     !holdResults && !question.withheld && !turn?.withheld
@@ -75,8 +74,6 @@ export function AgentExchange({
           hasAnswerDetails,
         )
       : [];
-  const selectedEvidence = evidence.find((item) => item.id === evidenceId);
-  if (evidenceId && !selectedEvidence) setEvidenceId(null);
   const timingRef = useResponseTiming(
     question.id,
     question.status === 'running',
@@ -313,7 +310,8 @@ export function AgentExchange({
               id: item.id,
               label: questionLabels(item.question, shared.snapshot),
             }))}
-            onEvidence={setEvidenceId}
+            // The calculation's evidence opens in the answer explorer, on how it was made.
+            onEvidence={(id) => shared.act.openDesk(id, 'process')}
           />
         )}
     </>
@@ -449,19 +447,6 @@ export function AgentExchange({
       {responseHost === undefined
         ? response
         : responseHost && createPortal(response, responseHost, question.id)}
-      {selectedEvidence && (
-        <AnswerDetailsDialog
-          question={selectedEvidence}
-          snapshot={shared.snapshot}
-          initialTab="process"
-          onAsk={shared.act.ask}
-          onOpenKnowledge={shared.act.openKnowledge}
-          onVerify={shared.canEdit ? () => shared.act.verify(selectedEvidence.id) : undefined}
-          open
-          onClose={() => setEvidenceId(null)}
-          onCompare={() => shared.act.compare(selectedEvidence.id)}
-        />
-      )}
     </div>
   );
 }

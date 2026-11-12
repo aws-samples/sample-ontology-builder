@@ -1,6 +1,6 @@
 import { CalculationAvailability, recountNote } from './CalculationAvailability';
 import { Fallthroughs } from './AnswerFallthroughs';
-import { AnswerDetailsDialog, hasAnswerDetails } from './AnswerDetailsDialog';
+import { hasAnswerDetails } from './answer-details';
 import { relatedRecordsPopulation } from '../../lib/answer-population';
 import { AnswerPopulation } from './AnswerPopulation';
 import { AnswerWordingProject, useAnswerWording } from './AnswerWording';
@@ -236,46 +236,16 @@ export function CalculationResult({
   );
 }
 
-function DetailsButton({
-  question,
-  onOpen,
-  snapshot,
-  onAsk,
-  onCompare,
-  onVerify,
-  onOpenKnowledge,
-}: {
-  question: Question;
-  onOpen?: () => void;
-  snapshot?: KnowledgeSnapshot;
-  onAsk?: (text: string) => void;
-  onCompare?: () => void;
-  onVerify?: () => void;
-  onOpenKnowledge?: () => void;
-}) {
+function DetailsButton({ question, onOpen }: { question: Question; onOpen?: () => void }) {
   const { t } = useTranslation('project');
-  const [open, setOpen] = useState(false);
-  if (!hasAnswerDetails(question)) return null;
+  // The answer explorer is the one place an answer's details open.
+  if (!onOpen || !hasAnswerDetails(question)) return null;
   return (
     <div className="answer-evidence">
-      <button
-        type="button"
-        aria-haspopup={onOpen ? undefined : 'dialog'}
-        onClick={() => (onOpen ? onOpen() : setOpen(true))}
-      >
+      <button type="button" onClick={onOpen}>
         <ListTree size={14} aria-hidden="true" />
         <strong className="answer-evidence-label">{t('details.open')}</strong>
       </button>
-      <AnswerDetailsDialog
-        question={question}
-        snapshot={snapshot}
-        open={open}
-        onClose={() => setOpen(false)}
-        onAsk={onAsk}
-        onCompare={onCompare}
-        onVerify={onVerify}
-        onOpenKnowledge={onOpenKnowledge}
-      />
     </div>
   );
 }
@@ -405,7 +375,6 @@ function AnswerCardContent({
   replyFailed = false,
   onReply,
   onRemember,
-  onCompare,
   onVerify,
   onOpenKnowledge,
   onDiscuss,
@@ -432,7 +401,6 @@ function AnswerCardContent({
   replying?: boolean;
   onReply?: (reply: ClarifyReply) => void;
   onRemember?: (assumption: number) => void;
-  onCompare?: () => void;
   /** An editor confirms an answer a later path gave: it becomes an example. */
   onVerify?: () => void;
   onOpenKnowledge?: () => void;
@@ -737,15 +705,7 @@ function AnswerCardContent({
                 <div className="answer-context" role="group" aria-label={t('answer.information')}>
                   <div className="answer-context-links">
                     <AnswerNotes notes={answer.notes ?? []} />
-                    <DetailsButton
-                      question={question}
-                      onOpen={onOpenDesk}
-                      snapshot={snapshot}
-                      onAsk={onAsk}
-                      onCompare={onCompare}
-                      onVerify={onVerify}
-                      onOpenKnowledge={onOpenKnowledge}
-                    />
+                    <DetailsButton question={question} onOpen={onOpenDesk} />
                   </div>
                   <span className="answer-context-version">
                     {t('evidence.version', { version: answer.knowledge_version })}

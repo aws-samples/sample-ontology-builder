@@ -257,7 +257,11 @@ export function Conversation({
       !heldRequestIds.has(q.id) &&
       (q.status === 'answered' || Boolean(documentAnswers.get(q.id)?.length)),
   );
-  const { onDesk, deskOpen, closeDesk, openDesk } = useAnswerDesk(answered, follow, unfollow);
+  const { onDesk, deskOpen, deskTab, deskOpening, closeDesk, openDesk } = useAnswerDesk(
+    answered,
+    follow,
+    unfollow,
+  );
   const answerVersion = onDesk?.answer?.knowledge_version;
   const needsAnswerKnowledge =
     deskOpen &&
@@ -424,11 +428,10 @@ export function Conversation({
     () => ({
       trace: (question) => latest.current.trace(question),
       untrace: () => onTrace(null),
-      openDesk: (id) => latest.current.openDesk(id),
+      openDesk: (id, tab) => latest.current.openDesk(id, tab),
       reply: (id, answer) => latest.current.reply(id, answer),
       replyBatch: (items) => latest.current.replyBatch(items),
       remember: (id, index) => remember.mutate({ id, index }),
-      compare: (id) => compare.mutate(id),
       verify: (id) => verify.mutate(id),
       openKnowledge: (trace) => latest.current.onOpenKnowledge(trace),
       ask: (question) => latest.current.send(question),
@@ -681,7 +684,7 @@ export function Conversation({
               !unread && !readUnavailable ? (
                 <ConversationProgress
                   progress={progress}
-                  onViewAnswer={openDesk}
+                  onViewAnswer={(id) => openDesk(id)}
                   canChoose={routeReady && !clarificationBusy}
                   showingResults={showingResults}
                 />
@@ -721,6 +724,8 @@ export function Conversation({
           onCompare={() => compare.mutate(onDesk.id)}
           onVerify={canEdit ? () => verify.mutate(onDesk.id) : undefined}
           open={deskOpen}
+          initialTab={deskTab}
+          opening={deskOpening}
           onClose={closeDesk}
         />
       )}

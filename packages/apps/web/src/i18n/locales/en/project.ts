@@ -682,8 +682,7 @@ export default {
   },
   details: {
     open: 'View details',
-    title: 'Answer details',
-    tabs: { data: 'Data', process: 'How this answer was made', basis: 'Evidence flow' },
+    tabs: { process: 'How this answer was made', basis: 'Evidence flow' },
     next: 'Ask next',
     noProcess: 'A detailed process was not recorded for this answer.',
   },

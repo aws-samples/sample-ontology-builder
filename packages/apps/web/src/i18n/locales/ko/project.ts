@@ -649,8 +649,7 @@ export default {
   },
   details: {
     open: '자세히 보기',
-    title: '답변 자세히 보기',
-    tabs: { data: '데이터', process: '이 답을 만든 과정', basis: '근거 흐름' },
+    tabs: { process: '이 답을 만든 과정', basis: '근거 흐름' },
     next: '이어서 물어보기',
     noProcess: '이 답변에는 상세한 처리 과정이 기록되어 있지 않습니다.',
   },
