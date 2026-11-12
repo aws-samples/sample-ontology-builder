@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Question } from '../../lib/questions';
+import type { AnswerExplorerTab } from './AnswerExplorer';
 import { onDeskOf } from './question-thread';
 
 // What the screen holds about the thread, beside the questions themselves: which answer is
@@ -14,16 +15,30 @@ import { onDeskOf } from './question-thread';
 export function useAnswerDesk(answered: Question[], follow: string | null, unfollow: () => void) {
   const [picked, setPicked] = useState<string | null>(null);
   const [deskOpen, setDeskOpen] = useState(false);
+  // Where it opens and how many times: each opening starts on its own tab, never the last one.
+  const [desk, setDesk] = useState<{ tab: AnswerExplorerTab; opening: number }>({
+    tab: 'explore',
+    opening: 0,
+  });
   const onDesk = onDeskOf(answered, follow, picked);
   const pick = (id: string) => {
     setPicked(id);
     unfollow();
   };
-  const openDesk = (id: string) => {
+  const openDesk = (id: string, tab: AnswerExplorerTab = 'explore') => {
     pick(id);
+    setDesk((current) => ({ tab, opening: current.opening + 1 }));
     setDeskOpen(true);
   };
-  return { onDesk, deskOpen, closeDesk: () => setDeskOpen(false), pick, openDesk };
+  return {
+    onDesk,
+    deskOpen,
+    deskTab: desk.tab,
+    deskOpening: desk.opening,
+    closeDesk: () => setDeskOpen(false),
+    pick,
+    openDesk,
+  };
 }
 
 /**

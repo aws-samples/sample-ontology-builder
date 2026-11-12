@@ -1956,9 +1956,10 @@ test('server availability protects another conversation and a racing rejection p
   }
 });
 
-test('progress opens the existing calculation evidence without stacking dialogs', async ({
+test('progress opens the calculation in the answer explorer, on how it was made, with nothing stacked', async ({
   page,
-}) => {
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   const c = await conversation(page);
   try {
     const calculation = {
@@ -1972,19 +1973,31 @@ test('progress opens the existing calculation evidence without stacking dialogs'
     const history = await openProcessHistory(page);
     await expect(history).not.toContainText('SELECT 12 AS count');
     await history.getByRole('button', { name: /계산 근거 보기/ }).click();
-    const evidence = page.getByRole('dialog', { name: '답변 자세히 보기', exact: true });
-    await expect(evidence).toBeVisible();
+    // One surface: the explorer beside the conversation, no window of its own on top.
+    const explorer = answerExplorer(page);
+    await expect(explorer).toBeVisible();
     await expect(history).not.toBeVisible();
-    await expect(page.locator('dialog[open]')).toHaveCount(1);
-    await expect(evidence).toHaveClass(/answer-details-dialog/);
-    await expect(evidence.locator('pre')).toContainText('SELECT 12 AS count');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    await expect(explorer.getByRole('heading', { level: 2 })).toBeFocused();
+    await expect(explorer.getByRole('tab', { name: '이 답을 만든 과정' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(explorer.locator('pre')).toContainText('SELECT 12 AS count');
+    if (process.env.KNORIA_EXPLORER_SHOT) {
+      await page.screenshot({ path: process.env.KNORIA_EXPLORER_SHOT, animations: 'disabled' });
+    }
+    await page.screenshot({ path: info.outputPath('explorer-from-progress.png') });
     await page.keyboard.press('Escape');
-    await expect(evidence).not.toBeVisible();
+    await expect(explorer).toHaveCount(0);
     await expect(trigger).toBeFocused();
-    // The answer itself opens in the explorer beside the conversation, its SQL a tool there.
+    // Opened from the answer, the explorer starts on its overview, not the tab left before.
     await page.locator('.answer-evidence > button').first().click();
-    await expect(answerExplorer(page)).toBeVisible();
-    await answerExplorer(page)
+    await expect(explorer.getByRole('tab', { name: '한눈에 보기' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await explorer
       .locator('.answer-explorer-tools')
       .getByRole('button', { name: 'SQL 보기', exact: true })
       .click();

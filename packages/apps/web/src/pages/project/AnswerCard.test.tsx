@@ -7,6 +7,7 @@ import { trendGeometry } from '../../lib/trend';
 import type { Answer, Measure, Question } from '../../lib/questions';
 import i18n from '../../i18n';
 import { AnswerCard, inCard } from './AnswerCard';
+import { AnswerExplorer } from './AnswerExplorer';
 
 const answer: Answer = {
   question: '대상별 소요일 중앙값',
@@ -163,7 +164,9 @@ test('an empty retained result with a current SQL doubt cannot claim no matching
       { engine: 'direct', kind: 'failed', reason: 'No alternative result.' },
     ],
   };
-  const { container } = render(<AnswerCard question={question({ answer: held })} />);
+  const { container } = render(
+    <AnswerCard question={question({ answer: held })} onOpenDesk={() => {}} />,
+  );
   expect(screen.getByText(unconfirmedEmpty)).toBeVisible();
   expect(screen.queryByText(confirmedEmpty)).toBeNull();
   expect(container.querySelector('.answer-empty')).toHaveAttribute('data-quality', 'unconfirmed');
@@ -307,6 +310,7 @@ test('a zero over unloaded days is shown as unavailable data, with its evidence 
           ],
         },
       })}
+      onOpenDesk={() => {}}
     />,
   );
   expect(container.querySelector('.answer-availability')).toHaveTextContent('2026-07-29');
@@ -814,16 +818,18 @@ test('how an answer was computed is said in the reader language, from its code',
 test('answer tools stay compact while the evidence window keeps the processing details', async () => {
   const { default: userEvent } = await import('@testing-library/user-event');
   const opened: string[] = [];
-  render(
+  const asked = question({
+    answer: {
+      ...answer,
+      elapsed_ms: { intent: 4800, query: 900 },
+      scanned_bytes: 27 * 1024,
+      notes: [{ code: 'text.reading', params: {}, text: '오류 이벤트를 세었습니다.' }],
+    },
+  });
+  const { unmount } = render(
     <AnswerCard
-      question={question({
-        answer: {
-          ...answer,
-          elapsed_ms: { intent: 4800, query: 900 },
-          scanned_bytes: 27 * 1024,
-          notes: [{ code: 'text.reading', params: {}, text: '오류 이벤트를 세었습니다.' }],
-        },
-      })}
+      question={asked}
+      onOpenDesk={() => opened.push('details')}
       onDiscuss={() => opened.push('discuss')}
     />,
   );
@@ -832,19 +838,21 @@ test('answer tools stay compact while the evidence window keeps the processing d
   expect(information.getByText('지식 v3')).toBeVisible();
   expect(screen.queryByText('4.8초')).not.toBeInTheDocument();
 
+  // Details open in the answer explorer, the card's one way to them.
   await userEvent.click(information.getByRole('button', { name: '자세히 보기' }));
-  await userEvent.click(screen.getByRole('tab', { name: '이 답을 만든 과정' }));
-  const evidence = within(screen.getByRole('dialog', { name: '답변 자세히 보기' }));
+  const tools = within(screen.getByRole('group', { name: '답변 도구' }));
+  await userEvent.click(tools.getByRole('button', { name: 'Knoria AI' }));
+  expect(opened).toEqual(['details', 'discuss']);
+  unmount();
+
+  // There, how it was made keeps the processing details.
+  render(<AnswerExplorer open initialTab="process" question={asked} onClose={() => {}} />);
+  const evidence = within(screen.getByRole('tabpanel'));
   expect(evidence.getByText('해석 시간')).toBeVisible();
   expect(evidence.getByText('4.8초')).toBeVisible();
   expect(evidence.getByText('조회 시간')).toBeVisible();
   expect(evidence.getByText('0.9초')).toBeVisible();
   expect(evidence.getByText('27 KB')).toBeVisible();
-  await userEvent.click(evidence.getByRole('button', { name: '닫기' }));
-
-  const tools = within(screen.getByRole('group', { name: '답변 도구' }));
-  await userEvent.click(tools.getByRole('button', { name: 'Knoria AI' }));
-  expect(opened).toEqual(['discuss']);
 });
 
 test('a question that stopped is said so in the reader language and can be asked again', async () => {
@@ -1310,7 +1318,10 @@ test("an earlier attempt a later path's SQL contradicts is shown by its neutral 
   // 없습니다" beside an answer whose SQL divides by 60,000.
   const contradicted = '60,000으로 나누기 계산은 이 스펙의 필드로 표현할 수 없습니다.';
   render(
-    <AnswerCard
+    <AnswerExplorer
+      open
+      initialTab="process"
+      onClose={() => {}}
       question={question({
         answer: {
           ...answer,
@@ -1331,8 +1342,6 @@ test("an earlier attempt a later path's SQL contradicts is shown by its neutral 
       })}
     />,
   );
-  await userEvent.click(screen.getByRole('button', { name: '자세히 보기' }));
-  await userEvent.click(screen.getByRole('tab', { name: '이 답을 만든 과정' }));
   expect(
     screen.getByText('구조화 질의로는 이 계산을 표현하지 못해 다른 경로로 계산했습니다.'),
   ).toBeInTheDocument();
@@ -1342,7 +1351,10 @@ test("an earlier attempt a later path's SQL contradicts is shown by its neutral 
 test('the process opens with readable interpretation and result while exact SQL and identifiers stay expandable', async () => {
   const sql = "SELECT count(*) FROM events WHERE happened_at >= DATE '2026-09-01'";
   render(
-    <AnswerCard
+    <AnswerExplorer
+      open
+      initialTab="process"
+      onClose={() => {}}
       question={question({
         answer: {
           ...answer,
@@ -1367,9 +1379,7 @@ test('the process opens with readable interpretation and result while exact SQL 
       })}
     />,
   );
-  await userEvent.click(screen.getByRole('button', { name: '자세히 보기' }));
-  await userEvent.click(screen.getByRole('tab', { name: '이 답을 만든 과정' }));
-  const dialog = screen.getByRole('dialog', { name: '답변 자세히 보기' });
+  const dialog = screen.getByRole('tabpanel');
   const stages = dialog.querySelectorAll('.process-step');
   expect(stages[0]).toHaveAttribute('open');
   expect(stages[1]).not.toHaveAttribute('open');

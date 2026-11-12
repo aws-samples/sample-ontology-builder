@@ -653,8 +653,7 @@ export default {
   },
   details: {
     open: '詳しく見る',
-    title: '回答の詳細',
-    tabs: { data: 'データ', process: 'この回答ができるまで', basis: '根拠の流れ' },
+    tabs: { process: 'この回答ができるまで', basis: '根拠の流れ' },
     next: '続けて質問',
     noProcess: 'この回答には詳しい処理過程が記録されていません。',
   },
