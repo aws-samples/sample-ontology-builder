@@ -1,3 +1,4 @@
+import { openKnowledgeReview } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import {
   showcase,
@@ -62,15 +63,11 @@ for (const width of [1440, 390]) {
         metricDecision({ id: 'shop.sessions:visitors', label: 'Visitors', table: 'shop.sessions' }),
       ]);
       const openReview = async () => {
-        if (width < 640) await page.locator('.deck-fold').click();
-        await page
-          .getByRole('region', { name: '확인할 것' })
-          .getByRole('button', { name: /^우선 결정/ })
-          .click();
-        await page
-          .getByRole('dialog', { name: '전체 결정' })
-          .getByRole('button', { name: '변경 내용과 영향 검토' })
-          .click();
+        // The deck lives in the conversation sidebar (its drawer on a narrow screen).
+        const review = await openKnowledgeReview(page);
+        // The analysis's proposals, all of them, from the review workspace's tools.
+        await review.locator('summary').filter({ hasText: '검토 도구' }).click();
+        await review.getByRole('button', { name: /^분석이 제안한 변경/ }).click();
       };
       await page.route(`**/api/projects/${id}/knowledge/pages`, (route) =>
         route.fulfill(
@@ -122,7 +119,11 @@ for (const width of [1440, 390]) {
       await page.screenshot({ path: `../../../docs/local/review-values/batch-${width}.png` });
       await page.keyboard.press('Escape');
       await expect(dialog).not.toBeVisible();
-      await expect(page.getByRole('dialog', { name: '분석이 제안한 변경' })).toBeVisible();
+      await expect(
+        page
+          .getByRole('dialog', { name: '지식 검토함', exact: true })
+          .locator('.review-workspace-detail'),
+      ).toBeVisible();
       // A stored draft outlives the page, but its old evidence no longer locks the
       // group when a later version changes the source definition.
       version = 13;

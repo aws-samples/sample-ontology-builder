@@ -1,4 +1,4 @@
-import { conversationHistory } from './conversation-navigation';
+import { conversationHistory, answerExplorer } from './conversation-navigation';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { showcase, showcaseQuestions, knowledgePage } from './showcase';
@@ -117,10 +117,11 @@ test('an answer steps from what it read to its rows, its bars as high as its val
     .first()
     .click();
   await page.getByRole('button', { name: '자세히 보기' }).first().click();
-  const desk = page.getByRole('dialog', { name: '답변 자세히 보기' });
+  // The explorer shows the answer's model in its basis tab, beside the conversation.
+  const desk = answerExplorer(page);
   await desk.getByRole('tab', { name: '근거 흐름' }).click();
-  const dialog = page.getByRole('dialog').last();
-  await dialog.getByRole('button', { name: '모형으로 보기' }).click();
+  const dialog = desk;
+  await dialog.getByRole('button', { name: '모형으로 보기' }).first().click();
   const steps = dialog.getByRole('navigation', { name: '답이 만들어진 단계' });
   await expect(steps).toBeVisible({ timeout: 20_000 });
   const shots = process.env.DIORAMA_SHOTS;

@@ -1,3 +1,4 @@
+import { answerExplorer } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
@@ -200,7 +201,7 @@ test('background errors retain the live choice; access denial hides every old pr
   await expect(radio).toHaveAttribute('aria-checked', 'true');
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole('button', { name: '자세히 보기', exact: true }).click();
-  await expect(page.locator('.answer-details-dialog')).toBeVisible();
+  await expect(answerExplorer(page)).toBeVisible();
   status = 403;
   await backgroundRead();
   await expect(page.getByRole('alert')).toContainText('Access denied');

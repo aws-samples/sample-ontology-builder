@@ -1,3 +1,4 @@
+import { openKnowledgeReview } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { routeDecisions, showcase, type ShowcaseDecision } from './showcase';
 
@@ -22,8 +23,8 @@ test('decision list and detail scroll independently and keep controls reachable'
     await showcase(page, id);
     await routeDecisions(page, id, decisions);
     await page.goto(`/projects/${id}`);
-    await page.getByRole('button', { name: /우선 결정/ }).click();
-    const dialog = page.getByRole('dialog', { name: '전체 결정' });
+    // The decisions are the review workspace's first tab, opened from the deck.
+    const dialog = await openKnowledgeReview(page);
     const list = dialog.getByRole('navigation', { name: '결정 목록', exact: true });
     const detail = dialog.getByRole('article', { name: '선택한 결정' });
     await expect(list.getByRole('button')).toHaveCount(20);
@@ -126,8 +127,8 @@ test('inline groups keep the detail stable and remain usable on a small screen',
       });
     });
     await page.goto(`/projects/${id}`);
-    await page.getByRole('button', { name: /우선 결정/ }).click();
-    const dialog = page.getByRole('dialog', { name: '전체 결정' });
+    // The decisions are the review workspace's first tab, opened from the deck.
+    const dialog = await openKnowledgeReview(page);
     await expect(dialog.getByText('1개 묶음 · 결정 45건')).toBeVisible();
     const group = dialog.locator('.decision-group').first();
     const toggle = group.locator('.decision-group-toggle');

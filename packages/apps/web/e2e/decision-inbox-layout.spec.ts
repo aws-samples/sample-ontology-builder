@@ -1,3 +1,4 @@
+import { openKnowledgeReview } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { routeDecisions, showcase } from './showcase';
 
@@ -24,11 +25,11 @@ for (const count of [1, 6]) {
         })),
       );
       await page.goto(`/projects/${id}`);
-      const card = page.getByRole('region', { name: '확인할 것' });
-      await expect(page.locator('.deck-check')).toHaveCount(1);
-      await expect(card.getByText('Decision 1', { exact: true })).toHaveCount(0);
-      await card.getByRole('button', { name: new RegExp(`^우선 결정.*${count}`) }).click();
-      const dialog = page.getByRole('dialog', { name: '전체 결정' });
+      // The deck names no decision itself: they are listed in the review workspace.
+      await expect(
+        page.locator('.knowledge-deck').getByText('Decision 1', { exact: true }),
+      ).toHaveCount(0);
+      const dialog = await openKnowledgeReview(page);
       await expect(dialog.getByText(`독립 결정 ${count}건`)).toBeVisible();
       const list = dialog.getByRole('navigation', { name: '결정 목록' });
       await expect(list.getByRole('button')).toHaveCount(count);
@@ -36,11 +37,12 @@ for (const count of [1, 6]) {
       await expect(dialog.getByRole('article').getByRole('heading')).toHaveText(
         `Decision ${count}`,
       );
-      // One size whatever the count (decision-inbox.css: 820px, less in a shorter window):
-      // the list and the open decision scroll inside it, the dialog never grows or jumps.
-      expect((await dialog.boundingBox())!.height).toBe(820);
+      // One size whatever the count (knowledge-review-workspace.css: 880px, less in a
+      // shorter window): the list and the open decision scroll inside it, the dialog never
+      // grows or jumps.
+      expect((await dialog.boundingBox())!.height).toBe(880);
       await page.setViewportSize({ width: 1440, height: 700 });
-      expect((await dialog.boundingBox())!.height).toBe(700 - 48);
+      expect((await dialog.boundingBox())!.height).toBe(700 - 40);
       await page.setViewportSize({ width: 1440, height: 1000 });
       await page.screenshot({ path: `/tmp/knoria-decisions-${count}.png` });
       await page.setViewportSize({ width: 390, height: 844 });
@@ -52,29 +54,28 @@ for (const count of [1, 6]) {
   });
 }
 
-test('the desktop deck scrolls by itself and the conversation stays available', async ({
+test('a short desktop window keeps the whole deck reachable and the conversation in place', async ({
   page,
   request,
 }) => {
   const name = 'Page-scrolling deck';
   const { id } = await (await request.post('/api/projects', { data: { name } })).json();
   try {
-    // A window too short for the deck. 640 px was until cf10cdfbe tightened short desktop
-    // windows (deck.css, height < 800px) so that all four cards fit there: no scroll.
+    // A window too short for the sidebar's deck and history together.
     await page.setViewportSize({ width: 1440, height: 480 });
     await showcase(page, id, { review: true });
     await page.goto(`/projects/${id}`);
+    // The deck sits in the conversation sidebar since e7467aa8b; its last card, the
+    // sources, is reached by scrolling the sidebar, never the page.
     const deck = page.locator('.knowledge-deck');
-    await expect(deck.getByRole('button', { name: '지식의 흐름', exact: true })).toBeVisible();
-    // Since the sidebar workspace (9373fc0c5) the deck is its own scrolling column; the page
-    // itself stays put so the conversation and its composer never move.
-    expect(await deck.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto');
-    expect(await deck.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(1);
-    const last = deck.getByRole('button', { name: '지식의 흐름', exact: true });
+    const last = deck.getByRole('button', { name: '소스 보기', exact: true });
+    await expect(deck.getByRole('button', { name: '지식 검토함', exact: true })).toBeVisible();
     await last.scrollIntoViewIfNeeded();
     await expect(last).toBeInViewport();
-    expect(await deck.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     expect(await page.evaluate(() => scrollY)).toBe(0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollHeight - innerHeight),
+    ).toBeLessThanOrEqual(1);
     await expect(page.getByRole('textbox', { name: '질문', exact: true })).toBeInViewport();
     await page.screenshot({ path: '/tmp/knoria-deck-page-scroll.png' });
   } finally {

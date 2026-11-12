@@ -1,3 +1,4 @@
+import { openKnowledgeReview } from './conversation-navigation';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import {
@@ -61,18 +62,22 @@ test('187 proposals are navigable as decisions, with a single readable detail an
   // Each a changed calculation of a metric in use: 187 decisions, as the API counts them.
   await routeDecisions(page, projectId, metrics.map(metricDecision));
   await page.goto(`/projects/${projectId}`);
-  await page
-    .getByRole('region', { name: '확인할 것' })
-    .getByRole('button', { name: /^우선 결정/ })
-    .click();
-  const inbox = page.getByRole('dialog', { name: '전체 결정' });
+  const inbox = await openKnowledgeReview(page);
   await expect(inbox.getByText('독립 결정 187건')).toBeVisible();
+  // One decision's review opens in the workspace, on that decision alone.
   await inbox
     .getByRole('article')
     .first()
     .getByRole('button', { name: '변경 내용과 영향 검토' })
     .click();
-  const dialog = page.getByRole('dialog', { name: '분석이 제안한 변경' });
+  const back = inbox.getByRole('button', { name: '판단 목록으로' });
+  await expect(back).toBeFocused();
+  await expect(inbox.locator('.decision-detail li.proposal')).toHaveCount(1);
+  // All the analysis's proposals together, from the workspace's tools.
+  await back.click();
+  await inbox.locator('summary').filter({ hasText: '검토 도구' }).click();
+  await inbox.getByRole('button', { name: /^분석이 제안한 변경/ }).click();
+  const dialog = inbox.locator('.review-workspace-detail');
   await expect(dialog).toBeVisible();
   // One group of all 187, read 25 more at a time (0fc38277: no pages).
   const items = dialog.getByRole('button', { name: /^방문 사용자 \d+ 검토$/ });

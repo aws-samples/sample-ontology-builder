@@ -1,3 +1,4 @@
+import { expectQuietDeck } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
@@ -72,9 +73,8 @@ test('initial loading reveals the settled empty deck once without pointer input'
     await page.goto(`/projects/${id}`);
     await page.mouse.move(1430, 990);
     const card = page.getByRole('button', { name: '지식 그래프 보기', exact: true });
-    await expect(page.locator('.knowledge-deck')).toHaveAttribute('aria-busy', 'true');
-    await expect(page.locator('.knowledge-deck')).toBeEmpty();
-    await expect(card).toHaveCount(0);
+    await expectQuietDeck(page.locator('.knowledge-deck'));
+    await expect(card).not.toContainText('분석이 끝나면');
     release();
     await expect(card).toContainText('분석이 끝나면 지식 그래프가 여기에 나타납니다.');
     for (const width of [1180, 1600, 1440]) {
@@ -202,14 +202,13 @@ test('refresh reveals the deck after realtime authority and keeps it during back
     await expect.poll(() => subscribed).toBe(true);
     expect(reads).toBe(0);
     await expect(page.getByLabel('질문', { exact: true })).toBeDisabled();
-    await expect(deck).toHaveAttribute('aria-busy', 'true');
-    await expect(deck.locator('.drill-card')).toHaveCount(0);
+    await expectQuietDeck(deck);
     await expect(title).toHaveText('');
     const before = reads;
     holdRead = new Promise<void>((resolve) => {
       releaseRead = resolve;
     });
-    await expect(deck).toBeEmpty();
+    await expectQuietDeck(deck);
     holdProject = new Promise<void>((resolve) => {
       releaseProject = resolve;
     });
@@ -217,7 +216,7 @@ test('refresh reveals the deck after realtime authority and keeps it during back
     await expect.poll(() => checkingProject).toBe(true);
     await expect(page.locator('.glass-workspace')).toHaveAttribute('data-arriving', 'true');
     // The one authoritative initial read leaves this space quiet until complete.
-    await expect(deck).toBeEmpty();
+    await expectQuietDeck(deck);
     await expect(page.getByText('지식 요약을 불러오는 중', { exact: true })).toHaveCount(0);
     releaseProject();
     holdProject = undefined;
@@ -227,8 +226,8 @@ test('refresh reveals the deck after realtime authority and keeps it during back
     releaseRead();
     holdRead = undefined;
     await expect(graph).toHaveAttribute('data-laid', '');
-    await expect(deck.locator('.deck-check')).toBeVisible();
-    await expect(page.getByRole('button', { name: '지식의 흐름', exact: true })).toBeVisible();
+    await expect(deck.getByRole('button', { name: '지식 검토함', exact: true })).toBeVisible();
+    await expect(deck).not.toHaveAttribute('aria-busy', 'true');
     await expect(title).toHaveText(name);
     const canvas = await graph.elementHandle();
     await expect(deck).toHaveCSS('opacity', '1');

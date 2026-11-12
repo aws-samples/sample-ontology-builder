@@ -39,7 +39,8 @@ test('a fitting three-item review lets the conversation scroll and contains over
     status: 'chat',
     answer: {
       ...blank,
-      // Keep enough prior content for 120px wheel gestures above the compact card.
+      // Keep enough prior content for 120px wheel gestures above the compact card, in the
+      // wider conversation column the sidebar deck leaves (e7467aa8b).
       message: [
         '주문 기록에는 접수 시점과 상품, 고객, 결제 금액이 포함됩니다.',
         '주문을 비교할 때는 조회 기간과 취소된 주문의 포함 여부를 확인합니다.',
@@ -49,7 +50,7 @@ test('a fitting three-item review lets the conversation scroll and contains over
         '각 조회에서 사용한 기준과 기록의 범위를 결과와 함께 확인할 수 있습니다.',
       ]
         .join('\n\n')
-        .repeat(5),
+        .repeat(8),
     },
   };
   const parts = [

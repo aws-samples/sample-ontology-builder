@@ -1,3 +1,4 @@
+import { knowledgeDeck } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
@@ -94,7 +95,8 @@ for (const width of [1440, 390]) {
       });
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/projects/${projectId}`);
-      if (width <= 1100) await page.locator('.deck-fold').click();
+      // The deck lives in the conversation sidebar (its drawer on a narrow screen).
+      await knowledgeDeck(page);
       await page.getByRole('button', { name: '지식 그래프 보기', exact: true }).click();
       await page
         .getByRole('dialog', { name: '지식 그래프', exact: true })

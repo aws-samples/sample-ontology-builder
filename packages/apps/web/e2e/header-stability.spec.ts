@@ -1,4 +1,4 @@
-import { conversationHistory } from './conversation-navigation';
+import { conversationHistory, expectQuietDeck } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
@@ -62,7 +62,7 @@ for (const first of ['history', 'review'] as const) {
       await page.goto(`/projects/${id}?conversation=c1`);
       const deck = page.locator('.knowledge-deck');
       const slot = page.locator('.workspace-project-controls');
-      await expect(deck).toBeEmpty();
+      await expectQuietDeck(deck);
       await expect(page.locator('.glass-workspace')).toHaveAttribute('data-arriving', 'true');
       await expect(page.locator('.global-header')).toHaveCount(0);
       // The whole supplementary set is still blocked; core knowledge is enough to enter.
