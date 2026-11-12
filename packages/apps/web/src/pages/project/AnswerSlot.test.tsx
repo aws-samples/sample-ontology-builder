@@ -13,7 +13,6 @@ const act: SlotActions = {
   openDesk: nothing,
   reply: nothing,
   remember: nothing,
-  compare: nothing,
   verify: nothing,
   openKnowledge: nothing,
   ask: nothing,

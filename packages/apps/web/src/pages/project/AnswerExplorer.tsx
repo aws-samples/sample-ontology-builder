@@ -27,15 +27,22 @@ import { AnswerPopulation } from './AnswerPopulation';
 import { answerMap } from './answer-map';
 import { AnswerProcess } from './AnswerProcess';
 import { AnswerBasisContent } from './AnswerBasisDialog';
-import { hasAnswerDetails } from './AnswerDetailsDialog';
+import { hasAnswerDetails } from './answer-details';
 import { VerifyAnswer } from './AnswerVerification';
 import { SqlDialog } from './SqlDialog';
 import { ReviewLoading } from './ReviewLoading';
 import { AnswerDocumentEvidence } from './AnswerDocumentEvidence';
 import './answer-explorer.css';
 
+export const ANSWER_EXPLORER_TABS = ['explore', 'process', 'basis'] as const;
+export type AnswerExplorerTab = (typeof ANSWER_EXPLORER_TABS)[number];
+
 type Props = {
   question: Question;
+  /** The tab it opens on; each opening (see `opening`) starts there again. */
+  initialTab?: AnswerExplorerTab;
+  /** Counts the openings, so opening it again while open starts over and takes the focus. */
+  opening?: number;
   projectId?: string;
   documentPassages?: DocumentPassage[];
   snapshot?: KnowledgeSnapshot;
@@ -93,13 +100,19 @@ function Explorer(props: Props) {
     const { min, max } = bounds();
     setWidth(Math.round(Math.min(max, Math.max(min, value))));
   };
+  // Each opening takes the focus and remembers what to give it back to when put away.
+  const opener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !host.current?.contains(active)) opener.current = active;
     heading.current?.focus({ preventScroll: true });
-    return () => {
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, []);
+  }, [props.opening]);
+  useLayoutEffect(
+    () => () => {
+      if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+    },
+    [],
+  );
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (
@@ -212,16 +225,18 @@ function Explorer(props: Props) {
           projectId={props.projectId}
         />
       ) : (
-        <ExplorerContent key={props.question.id} {...props} />
+        <ExplorerContent
+          key={`${props.question.id}:${props.initialTab ?? 'explore'}:${props.opening ?? 0}`}
+          {...props}
+        />
       )}
     </aside>
   );
 }
 
-const TABS = ['explore', 'process', 'basis'] as const;
-
 function ExplorerContent({
   question,
+  initialTab = 'explore',
   snapshot,
   onAsk,
   onCompare,
@@ -232,7 +247,7 @@ function ExplorerContent({
   onRetryKnowledge,
 }: Props) {
   const { t } = useTranslation('project');
-  const [tab, setTab] = useState<(typeof TABS)[number]>('explore');
+  const [tab, setTab] = useState<AnswerExplorerTab>(initialTab);
   const [selected, setSelected] = useState<MapSelection>(null);
   const [row, setRow] = useState<number | null>(null);
   const [pickedValue, setPickedValue] = useState<BoardValue | null>(null);
@@ -277,7 +292,7 @@ function ExplorerContent({
         className="answer-explorer-tabs"
         label={t('explorer.title')}
         idBase={ids}
-        tabs={TABS}
+        tabs={ANSWER_EXPLORER_TABS}
         value={tab}
         onChange={setTab}
         render={(key) => t(key === 'explore' ? 'explorer.explore' : `details.tabs.${key}`)}

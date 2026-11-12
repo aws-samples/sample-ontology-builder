@@ -125,7 +125,6 @@ const actions: SlotActions = {
   openDesk: vi.fn(),
   reply: vi.fn(),
   remember: vi.fn(),
-  compare: vi.fn(),
   verify: vi.fn(),
   openKnowledge: vi.fn(),
   ask: vi.fn(),

@@ -1,10 +1,13 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
-import { AnswerDetailsDialog } from './AnswerDetailsDialog';
+import { AnswerExplorer } from './AnswerExplorer';
 import { waitUntil } from '../../test-wait';
+
+/** The explorer's data is a step away from its board, behind the table view. */
+const openTable = () => userEvent.click(screen.getByRole('button', { name: '표로 보기' }));
 
 const snapshot = {
   version: 4,
@@ -77,7 +80,7 @@ const question = {
 test('an answer on the desk sorts, suggests what to ask next from the knowledge, and says its basis', async () => {
   const asked = vi.fn();
   render(
-    <AnswerDetailsDialog
+    <AnswerExplorer
       question={question}
       snapshot={snapshot}
       onAsk={asked}
@@ -86,15 +89,17 @@ test('an answer on the desk sorts, suggests what to ask next from the knowledge,
       onClose={() => {}}
     />,
   );
+  await openTable();
   const cells = () =>
     within(screen.getByRole('table'))
       .getAllByRole('row')
       .slice(1)
-      .map((r) => r.textContent);
+      .map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent).join(''));
   await userEvent.click(screen.getByRole('button', { name: '매출로 정렬' }));
   expect(cells()).toEqual(['organic200', 'store35', 'ads10']);
 
   // A code the answer did not break down by; the rule column too is a code.
+  await userEvent.click(screen.getByText('이어서 물어보기'));
   await userEvent.click(screen.getByRole('button', { name: /국가별로 나눠서 보여줘/ }));
   expect(asked).toHaveBeenCalledWith('국가별로 나눠서 보여줘');
   expect(screen.getByRole('button', { name: /직전 같은 기간과 비교해줘/ })).toBeInTheDocument();
@@ -104,33 +109,9 @@ test('an answer on the desk sorts, suggests what to ask next from the knowledge,
   expect(screen.getByText('구매 · 테스트 여부 = Y')).toBeInTheDocument();
 });
 
-test('the desk is there only when opened, takes the focus, and gives it back when put away', async () => {
-  const opener = document.createElement('button');
-  document.body.append(opener);
-  opener.focus();
-  const closed = vi.fn();
-  const props = {
-    question: question,
-    snapshot,
-    onAsk: () => {},
-    onOpenKnowledge: () => {},
-    onClose: closed,
-  };
-  const { rerender } = render(<AnswerDetailsDialog {...props} open={false} />);
-  expect(screen.queryByRole('dialog')).toBeNull();
-  rerender(<AnswerDetailsDialog {...props} open />);
-  const desk = screen.getByRole('dialog', { name: '답변 자세히 보기' });
-  expect(within(desk).getByText('채널별 매출')).toBeVisible();
-  act(() => desk.dispatchEvent(new Event('cancel', { cancelable: true })));
-  expect(closed).toHaveBeenCalledTimes(1);
-  rerender(<AnswerDetailsDialog {...props} open={false} />);
-  expect(opener).toHaveFocus();
-  opener.remove();
-});
-
-test("the desk's tabs are one Tab stop, the arrows move between them, and each names its panel", async () => {
+test("the explorer's tabs are one Tab stop, the arrows move between them, and each names its panel", async () => {
   render(
-    <AnswerDetailsDialog
+    <AnswerExplorer
       question={question}
       snapshot={snapshot}
       onAsk={() => {}}
@@ -140,8 +121,8 @@ test("the desk's tabs are one Tab stop, the arrows move between them, and each n
     />,
   );
   const tabs = screen.getAllByRole('tab');
-  // Its data, then what it was counted from, then what to ask next.
-  expect(tabs.map((t) => t.textContent)).toEqual(['데이터', '이 답을 만든 과정', '근거 흐름']);
+  // The answer at a glance, then how it was made, then the flow of its evidence.
+  expect(tabs.map((t) => t.textContent)).toEqual(['한눈에 보기', '이 답을 만든 과정', '근거 흐름']);
   expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1]);
   tabs[0].focus();
   await userEvent.keyboard('{ArrowRight}');
@@ -185,7 +166,7 @@ test('the desk writes keys as they came, sorts them as words, and exports what n
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   render(
-    <AnswerDetailsDialog
+    <AnswerExplorer
       question={keyed}
       snapshot={snapshot}
       onAsk={() => {}}
@@ -194,6 +175,7 @@ test('the desk writes keys as they came, sorts them as words, and exports what n
       onClose={() => {}}
     />,
   );
+  await openTable();
   const table = screen.getByRole('table');
   const cells = () =>
     within(table)
@@ -216,7 +198,7 @@ test('the desk writes keys as they came, sorts them as words, and exports what n
   await userEvent.click(screen.getByRole('button', { name: '매출로 정렬' }));
   expect(cells().map((r) => r[2])).toEqual(['-5', '1,234,567', '—']);
 
-  await userEvent.click(screen.getByRole('button', { name: /CSV/ }));
+  await userEvent.click(screen.getByRole('button', { name: 'CSV 받기 (Excel)' }));
   await waitUntil(() => expect(exported).not.toBe(''));
   expect(exported.split('\n')).toEqual([
     '﻿월,매장,매출',
@@ -231,7 +213,7 @@ test('copying the SQL says it was copied only once it was, and says so when it w
   const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   render(
-    <AnswerDetailsDialog
+    <AnswerExplorer
       question={question}
       snapshot={snapshot}
       onAsk={() => {}}
@@ -255,7 +237,7 @@ test('copying the SQL says it was copied only once it was, and says so when it w
 
 test('the basis is one strand from what was asked to what came out, only the steps the answer has', async () => {
   render(
-    <AnswerDetailsDialog
+    <AnswerExplorer
       question={question}
       snapshot={snapshot}
       onAsk={() => {}}
@@ -265,6 +247,7 @@ test('the basis is one strand from what was asked to what came out, only the ste
     />,
   );
   // Its table scrolls, so it is a stop of its own.
+  await openTable();
   expect(screen.getByRole('region', { name: '결과 표' })).toHaveAttribute('tabindex', '0');
   await userEvent.click(screen.getByRole('tab', { name: '근거 흐름' }));
   const flow = screen.getByRole('tabpanel');
@@ -280,7 +263,7 @@ test('an answer with no record of what it read says so, and guesses nothing', as
     answer: { ...question.answer!, read: null },
   } as Question;
   render(
-    <AnswerDetailsDialog
+    <AnswerExplorer
       question={unrecorded}
       snapshot={snapshot}
       onAsk={() => {}}
@@ -306,7 +289,7 @@ const deskWith = (columns: string[], rows: (string | null)[][], measures?: strin
     : answer.spec;
   const asked = { ...question, answer: { ...answer, columns, rows, spec } } as Question;
   render(
-    <AnswerDetailsDialog
+    <AnswerExplorer
       question={asked}
       snapshot={snapshot}
       onAsk={() => {}}
@@ -316,9 +299,13 @@ const deskWith = (columns: string[], rows: (string | null)[][], measures?: strin
     />,
   );
 };
+const tableWith = async (...args: Parameters<typeof deskWith>) => {
+  deskWith(...args);
+  await openTable();
+};
 
-test('one row of figures is said as figures, each with its name, not as a table to sort', () => {
-  deskWith(['매출', '결제 유저 수'], [['93622443', '2343']], ['매출', '결제 유저 수']);
+test('one row of figures is said as figures, each with its name, not as a table to sort', async () => {
+  await tableWith(['매출', '결제 유저 수'], [['93622443', '2343']], ['매출', '결제 유저 수']);
   expect(document.querySelector('.desk-figures')).toBeInTheDocument();
   expect(document.querySelector('.desk-record')).not.toBeInTheDocument();
   expect(screen.queryByRole('table')).toBeNull();
@@ -332,7 +319,7 @@ test('one row of figures is said as figures, each with its name, not as a table 
 });
 
 test('a few rows are not offered a search; many are, and its figures are drawn as shares', async () => {
-  deskWith(
+  await tableWith(
     ['채널', '매출'],
     [
       ['ads', '10'],
@@ -340,13 +327,13 @@ test('a few rows are not offered a search; many are, and its figures are drawn a
     ],
   );
   expect(screen.queryByLabelText('값으로 찾기')).toBeNull();
-  expect(screen.getByText('2행')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: '결과' })).toHaveTextContent('2행');
   const bars = document.querySelectorAll<HTMLElement>('.result-bar');
   expect([...bars].map((b) => b.style.getPropertyValue('--share'))).toEqual(['0.0500', '1.0000']);
   expect([...bars].every((b) => b.getAttribute('aria-hidden') === 'true')).toBe(true);
   cleanup();
 
-  deskWith(
+  await tableWith(
     ['채널', '매출'],
     Array.from({ length: 12 }, (_, i) => [`c${i}`, String(i)]),
   );
@@ -354,7 +341,7 @@ test('a few rows are not offered a search; many are, and its figures are drawn a
   expect(screen.getByText('3 / 12행')).toBeInTheDocument();
 });
 
-test('one record keeps identifiers and timestamps intact in compact labeled rows', () => {
+test('one record keeps identifiers and timestamps intact in compact labeled rows', async () => {
   const columns = ['기기 ID', '숫자형 식별자', '모델명', '생성 일시', '이름', '등록된 서비스 수'];
   const values = [
     '0002995a-bc40-465c-b0a7-3833f9d72836',
@@ -364,7 +351,7 @@ test('one record keeps identifiers and timestamps intact in compact labeled rows
     null,
     '1',
   ];
-  deskWith(columns, [values], ['등록된 서비스 수']);
+  await tableWith(columns, [values], ['등록된 서비스 수']);
   const record = document.querySelector<HTMLElement>('.desk-record');
   expect(record).toBeInTheDocument();
   expect(document.querySelector('.desk-figures')).not.toBeInTheDocument();
@@ -380,13 +367,13 @@ test('one record keeps identifiers and timestamps intact in compact labeled rows
       .getAllByRole('definition')
       .map((value) => value.textContent),
   ).toEqual(values.map((value) => value ?? '—'));
-  expect(screen.getByRole('button', { name: /CSV/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'CSV 받기 (Excel)' })).toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: 'SQL' })).toBeNull();
   expect(screen.getByRole('button', { name: 'SQL 보기' })).toBeInTheDocument();
 });
 
-test('numeric-looking identifiers without measures remain record fields', () => {
-  deskWith(['고객 코드', '기기 코드'], [['0000764', '20260925']], []);
+test('numeric-looking identifiers without measures remain record fields', async () => {
+  await tableWith(['고객 코드', '기기 코드'], [['0000764', '20260925']], []);
   expect(document.querySelector('.desk-record')).toBeInTheDocument();
   expect(document.querySelector('.desk-figures')).not.toBeInTheDocument();
   expect(screen.getAllByRole('definition').map((value) => value.textContent)).toEqual([
@@ -395,20 +382,17 @@ test('numeric-looking identifiers without measures remain record fields', () => 
   ]);
 });
 
-test('details stays on the answer opened from the conversation, without an answer selector', () => {
-  render(<AnswerDetailsDialog question={question} snapshot={snapshot} open onClose={() => {}} />);
-  expect(screen.getByText(question.question)).toBeVisible();
+test('the explorer stays on the answer opened from the conversation, without an answer selector', () => {
+  render(<AnswerExplorer question={question} snapshot={snapshot} open onClose={() => {}} />);
+  expect(screen.getByRole('heading', { level: 2, name: question.question })).toBeVisible();
   expect(screen.queryByRole('combobox')).toBeNull();
 });
 
-test('closing SQL keeps the details tab open', async () => {
+test('closing SQL keeps the explorer on its tab', async () => {
   const close = vi.fn();
-  render(<AnswerDetailsDialog question={question} snapshot={snapshot} open onClose={close} />);
+  render(<AnswerExplorer question={question} snapshot={snapshot} open onClose={close} />);
   await userEvent.click(screen.getByRole('tab', { name: '근거 흐름' }));
-  const opener = document.querySelector<HTMLButtonElement>(
-    '.answer-details-tools button:last-child',
-  )!;
-  await userEvent.click(opener);
+  await userEvent.click(screen.getByRole('button', { name: 'SQL 보기' }));
   const sql = screen.getByRole('dialog', { name: 'SQL' });
   await userEvent.click(within(sql).getByRole('button', { name: '닫기' }));
   expect(screen.queryByRole('dialog', { name: 'SQL' })).toBeNull();
@@ -416,14 +400,33 @@ test('closing SQL keeps the details tab open', async () => {
   expect(close).not.toHaveBeenCalled();
 });
 
-test('verification remains available inside details only for an editor', async () => {
+test('verification remains available inside the explorer only for an editor', async () => {
   const direct = { ...question, answer: { ...question.answer!, engine: 'direct' as const } };
   const verify = vi.fn();
-  const { rerender } = render(<AnswerDetailsDialog question={direct} open onClose={() => {}} />);
+  const { rerender } = render(<AnswerExplorer question={direct} open onClose={() => {}} />);
   expect(screen.queryByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' })).toBeNull();
-  rerender(<AnswerDetailsDialog question={direct} open onClose={() => {}} onVerify={verify} />);
+  rerender(<AnswerExplorer question={direct} open onClose={() => {}} onVerify={verify} />);
   await userEvent.click(screen.getByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' }));
   expect(verify).toHaveBeenCalledOnce();
-  rerender(<AnswerDetailsDialog question={direct} open onClose={() => {}} />);
+  rerender(<AnswerExplorer question={direct} open onClose={() => {}} />);
   expect(screen.queryByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' })).toBeNull();
+});
+
+test('the explorer opens on the tab asked for, and every opening starts there again', async () => {
+  const props = { question, snapshot, open: true, onClose: () => {} };
+  const { rerender } = render(<AnswerExplorer {...props} initialTab="process" opening={1} />);
+  expect(screen.getByRole('tab', { name: '이 답을 만든 과정' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(screen.getByRole('heading', { level: 2, name: question.question })).toHaveFocus();
+  await userEvent.click(screen.getByRole('tab', { name: '근거 흐름' }));
+  // Opened again on the same answer and tab, it is not left where it was moved to.
+  rerender(<AnswerExplorer {...props} initialTab="process" opening={2} />);
+  expect(screen.getByRole('tab', { name: '이 답을 만든 과정' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  rerender(<AnswerExplorer {...props} initialTab="explore" opening={3} />);
+  expect(screen.getByRole('tab', { name: '한눈에 보기' })).toHaveAttribute('aria-selected', 'true');
 });
