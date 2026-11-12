@@ -166,6 +166,14 @@
   min-height: 0;
 }
 
+/* The pending review keeps its toolbar in place and scrolls its list and detail itself,
+   as it did in its own window: the drill gives it a bounded height, not a page scroll. */
+.review-workspace-detail:has(> .pending-review-workspace) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .review-workspace .proposal-workspace[data-single-decision] {
   padding: 0;
 }

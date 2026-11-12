@@ -629,3 +629,17 @@
     display: none;
   }
 }
+
+/* A short window: the sidebar, with the knowledge deck in it, scrolls as one column instead
+   of spilling past its own height and giving the page a scroll. Its conversations keep
+   their own height, so the history stays usable rather than being squeezed out. */
+@media (max-height: 600px) {
+  .conversation-sidebar-content {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .sidebar-conversations {
+    flex: 1 0 auto;
+  }
+}

@@ -165,6 +165,7 @@ export function KnowledgePanel({
     <aside
       className="knowledge-deck knowledge-deck-ready"
       aria-label={t('panel.knowledge')}
+      aria-busy={loading || undefined}
       data-folded={!unfolded || undefined}
     >
       {/* A phone: the deck is one line, what it holds in brief, opened on asking, so the
