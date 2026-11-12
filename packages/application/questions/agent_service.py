@@ -1,5 +1,6 @@
 """Turn intake, leases, cancellation and the existing readers' Question projection."""
 
+import builtins
 import hashlib
 import logging
 from collections.abc import Callable
@@ -7,6 +8,7 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from application.analysis.deadlines import START_FAILED
 from application.knowledge.change_store import ChangeRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, same_knowledge
 from application.projects.access import Role, require
@@ -17,9 +19,11 @@ from application.questions.agent_store import (
     TurnChanged,
     TurnGuard,
     TurnRepository,
+    end_stalled,
     read_guard,
     stalled,
     supersede_stalled,
+    unstarted,
 )
 from application.questions.answer_scope import Relations, within_scope
 from application.questions.question_intake import conversation_or_404
@@ -115,6 +119,28 @@ class AgentService:
         turn = self.turns.get(project, turn_id)
         if turn is None or turn.user != user:
             raise Refused(404, "턴을 찾을 수 없습니다.")
+        return self.current(turn)
+
+    def list(self, project: str, conversation_id: str, user: str) -> builtins.list[AgentTurn]:
+        """The person's turns of a conversation, each as `get` reads it. The caller has
+        checked their membership and the conversation."""
+        return [self.current(turn) for turn in self.turns.list(project, conversation_id, user)]
+
+    def current(self, turn: AgentTurn) -> AgentTurn:
+        """`turn` as it is now: one never started within its claim window failed to start
+        (START_FAILED), that end written as it is read, as a question past its deadline is
+        (deadlines.Overdue keep), so its person's slot is freed and its cleanup runs; an
+        ended one with its cleanup finished (`settle`). A turn a runner claimed is left to
+        it: only its lease says when it has none (`stalled`, at the next intake)."""
+        now = datetime.now(UTC)
+        if unstarted(turn, now):
+            ended = turn.model_copy(deep=True)
+            if end_stalled(self.turns, ended, START_FAILED, now):
+                log.warning("agent.turn_unstarted turn=%s", turn.id)
+                turn = ended
+            else:
+                # A runner claimed it, or another reader ended it, since it was read.
+                turn = self.turns.get(turn.project_id, turn.id) or turn
         return self.settle(turn)
 
     def readable(
