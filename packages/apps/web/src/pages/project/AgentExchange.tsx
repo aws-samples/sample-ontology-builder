@@ -261,10 +261,16 @@ export function AgentExchange({
       : [];
   const compact = empties.length > 1;
   const emptyIds = new Set(compact ? empties.map((item) => item.question.id) : []);
+  // The final prose the reply shows under its results, once it is settled.
+  const proseBelow =
+    responseBelow && !holdReply && turn?.status === 'completed' && question.status === 'chat'
+      ? (question.answer?.message ?? '')
+      : '';
   const resultSlot = (result: Question) => (
     <AnswerSlot
       {...shared}
       question={result}
+      proseBelow={proseBelow}
       choiceHost={choiceHost}
       showAppliedAnswer={!applied.size && !consolidated?.conditionIds.has(result.id)}
       canReply={canSubmitChoice}

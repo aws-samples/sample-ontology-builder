@@ -242,3 +242,39 @@ test('derived values show their recorded operands instead of inventing a source 
   expect(derivation).toHaveTextContent('→ 비율 →');
   expect(derivation).toHaveTextContent('응답 비율');
 });
+
+test('a small result read from one table opens flat, with the model one tool away', () => {
+  const { container } = render(
+    <AnswerExplorer open question={question} snapshot={snapshot} onClose={() => {}} />,
+  );
+  const flat = container.querySelector('.answer-flat');
+  expect(flat).toHaveAttribute('data-layout', 'bars');
+  expect(container.querySelector('.answer-board-viewport')).toBeNull();
+  expect(
+    within(flat as HTMLElement)
+      .getAllByRole('button', { name: /선택$/ })
+      .map((button) => button.getAttribute('aria-label')),
+  ).toEqual(['1 · 398 선택', '2 · 316 선택']);
+  expect(screen.getByRole('button', { name: '표로 보기' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '모형으로 보기' })).toBeInTheDocument();
+});
+
+test('more than three values keep the board', () => {
+  const many = {
+    ...question,
+    answer: {
+      ...question.answer!,
+      rows: [
+        ['1', '398'],
+        ['2', '316'],
+        ['3', '120'],
+        ['4', '90'],
+      ],
+    },
+  } as Question;
+  const { container } = render(
+    <AnswerExplorer open question={many} snapshot={snapshot} onClose={() => {}} />,
+  );
+  expect(container.querySelector('.answer-flat')).toBeNull();
+  expect(container.querySelector('.answer-board-viewport')).not.toBeNull();
+});

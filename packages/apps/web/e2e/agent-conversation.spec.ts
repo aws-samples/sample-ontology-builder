@@ -2008,3 +2008,101 @@ test('progress opens the calculation in the answer explorer, on how it was made,
     await c.clean();
   }
 });
+
+test('a small grouped answer reads plainly: one footer row, no repeated reason, a flat explorer', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const c = await conversation(page, '2023년 6월 결제 건수를 매장 ID별로 보여줘');
+  try {
+    const reason = '2023년 6월에 접수된 결제를 매장 ID별로 셌습니다.';
+    const grouped = {
+      ...c.child,
+      question: '2023년 6월 매장 ID별 결제 건수',
+      answer: {
+        ...c.child.answer,
+        question: '2023년 6월 매장 ID별 결제 건수',
+        columns: ['매장 ID', '결제 건수'],
+        column_types: ['int', 'bigint'],
+        rows: [
+          ['1', '2311'],
+          ['2', '2320'],
+        ],
+        engine: 'queryspec',
+        sql: "SELECT store_id, COUNT(*) FROM payment WHERE payment_date >= DATE '2023-06-01' GROUP BY store_id",
+        knowledge_version: 9,
+        reason_shown: reason,
+        notes: [
+          { code: 'text.reading', params: {}, text: '결제일 기준으로 셌습니다.' },
+          { code: 'text.reading', params: {}, text: '환불도 결제 건수에 포함했습니다.' },
+        ],
+        spec: {
+          measures: [{ metric: null, label: '결제 건수', aggregation: 'count', divide_by: null }],
+          dimensions: [
+            { table: 'shop.orders', column: 'channel', label: '매장 ID', time_grain: null },
+          ],
+          period: { start: '2023-06-01', end: '2023-06-30' },
+          reason: '',
+          assumed_terms: [{ term: '결제 건수', meaning: '결제 기록의 수', refers: [] }],
+        },
+        read: {
+          knowledge_version: 9,
+          tables: [{ id: 'shop.orders', label: '결제' }],
+          joins: [],
+          joins_complete: true,
+          rules: [],
+          filters: [],
+          periods: [
+            {
+              table: 'shop.orders',
+              key: 'payment_date',
+              start: '2023-06-01',
+              end: '2023-06-30',
+              how: '',
+            },
+          ],
+        },
+      },
+    };
+    await c.progress({ question_ids: [grouped.id] }, false);
+    c.setQuestions([c.root, grouped]);
+    await c.finish([grouped], `${reason} 매장 1은 **2,311건**, 매장 2는 **2,320건**입니다.`);
+    const card = page.locator(`.answer-slot[data-question-id="${grouped.id}"]`);
+    await expect(card.getByRole('table')).toBeVisible();
+    // The prose under the card already says the reason: the card does not say it again.
+    await expect(page.locator('.agent-answer-tail')).toContainText(reason);
+    await expect(card.locator('.answer-reason')).toHaveCount(0);
+    // One footer row: the explorer first, the notes and terms beside it, Knoria AI at the end.
+    const information = card.getByRole('group', { name: '답변 정보' });
+    const row = (await card.locator('.answer-footer').boundingBox())!;
+    expect(row.height).toBeLessThan(48);
+    await expect(information.getByRole('button').first()).toHaveText('자세히 보기');
+    await expect(information.getByRole('button', { name: '해석 노트 2' })).toBeVisible();
+    const terms = information.getByRole('button', { name: '용어 해석 확인 · 1개' });
+    await terms.click();
+    await expect(card.getByText('결제 기록의 수', { exact: false })).toBeVisible();
+    await terms.click();
+    await expect(
+      card.getByRole('group', { name: '답변 도구' }).getByRole('button', { name: 'Knoria AI' }),
+    ).toBeVisible();
+    // The version is the explorer's to show; the card says it to a screen reader only.
+    await expect(information.getByText('지식 v9')).toHaveClass('visually-hidden');
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(
+      900,
+    );
+    await page.screenshot({ path: info.outputPath('declutter-card.png') });
+    await information.getByRole('button', { name: '자세히 보기' }).click();
+    const explorer = answerExplorer(page);
+    await expect(explorer.getByText('지식 v9')).toBeVisible();
+    // Two values over one table: flat bars, the board and its model a tool away.
+    await expect(explorer.locator('.answer-flat')).toHaveAttribute('data-layout', 'bars');
+    await expect(explorer.locator('.answer-board-viewport')).toHaveCount(0);
+    await expect(explorer.getByRole('button', { name: '1 · 2,311 선택' })).toBeVisible();
+    await expect(explorer.getByRole('button', { name: '모형으로 보기' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(
+      900,
+    );
+  } finally {
+    await c.clean();
+  }
+});

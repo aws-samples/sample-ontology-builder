@@ -13,7 +13,7 @@ import { useId, useMemo, useState, useLayoutEffect, useRef, type KeyboardEvent }
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Answer } from '../../lib/questions';
-import { boardValues, type BoardValue } from './answer-board';
+import { boardValues, prefersFlatView, type BoardValue } from './answer-board';
 import { mapNeighborhood, type AnswerMapEdge, type AnswerMapNode } from './answer-map';
 import type { MapSelection } from './AnswerMap';
 import { AnswerSingleResult } from './AnswerSingleResult';
@@ -167,6 +167,17 @@ export function AnswerBoard({
       />
     );
   }
+  // A few values read simply are shown flat; the model stays in the explorer's tools.
+  if ((data.single || data.measured.length <= 1) && prefersFlatView(answer, data.values.length))
+    return (
+      <AnswerFlatValues
+        data={data}
+        selectedRow={selectedRow}
+        selectedValue={selectedValue}
+        onSelectValue={onSelectValue}
+        onOpenData={onOpenData}
+      />
+    );
   return (
     <section className="answer-board" aria-label={t('explorer.board.title')}>
       <div className="answer-board-toolbar">
@@ -681,6 +692,80 @@ export function AnswerBoard({
       {answer.read && !answer.read.joins_complete && (
         <p className="answer-map-note">{t('basis.joinsIncomplete')}</p>
       )}
+    </section>
+  );
+}
+
+/** A small result, flat: figure tiles for one row of measures, else one bar per value. */
+function AnswerFlatValues({
+  data,
+  selectedRow,
+  selectedValue,
+  onSelectValue,
+  onOpenData,
+}: {
+  data: ReturnType<typeof boardValues>;
+  selectedRow: number | null;
+  selectedValue: string | null;
+  onSelectValue: (value: BoardValue) => void;
+  onOpenData: () => void;
+}) {
+  const { t } = useTranslation('project');
+  const tiles = data.single;
+  return (
+    <section
+      className="answer-board answer-flat"
+      aria-label={t('explorer.board.title')}
+      data-layout={tiles ? 'tiles' : 'bars'}
+    >
+      <header className="answer-flat-heading">
+        <span>
+          <strong>{data.metricLabel || t('explorer.board.results')}</strong>
+          {data.groupLabel && <small>{data.groupLabel}</small>}
+        </span>
+        <button type="button" className="board-open-data" onClick={onOpenData}>
+          <Table2 size={13} />
+          {t('explorer.board.table')}
+        </button>
+      </header>
+      <ul className="answer-flat-values">
+        {data.values.map((value) => {
+          const share =
+            data.comparable && data.max > 0 && value.number !== null
+              ? value.number / data.max
+              : null;
+          return (
+            <li key={value.id}>
+              <button
+                type="button"
+                className="answer-flat-value"
+                aria-label={t('explorer.board.selectValue', {
+                  label: value.label,
+                  value: value.exact,
+                })}
+                aria-pressed={selectedValue === value.id || (!tiles && selectedRow === value.row)}
+                onClick={() => onSelectValue(value)}
+              >
+                <span className="answer-flat-label">{value.label}</span>
+                <strong>{value.exact}</strong>
+                {!tiles && share !== null && (
+                  <span
+                    className="answer-flat-bar"
+                    aria-hidden="true"
+                    style={{ ['--share' as string]: share.toFixed(4) }}
+                  />
+                )}
+                {value.detail && <small>{value.detail}</small>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <footer className="answer-board-footer">
+        <span>
+          {t(data.comparable && !tiles ? 'explorer.board.flatScale' : 'explorer.board.exact')}
+        </span>
+      </footer>
     </section>
   );
 }

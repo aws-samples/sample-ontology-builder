@@ -56,7 +56,8 @@ const ICON: Record<NoteFamily, LucideIcon> = {
  * grow or scroll for them), each marked by what it is about. The window closes on
  * Escape or its close button, and the focus goes back to the button.
  */
-export function AnswerNotes({ notes }: { notes: Note[] }) {
+/** `compact`: the icon and count only, as one item of an answer's secondary row. */
+export function AnswerNotes({ notes, compact = false }: { notes: Note[]; compact?: boolean }) {
   const { t } = useTranslation('project');
   const { t: tn } = useTranslation('notes');
   const [open, setOpen] = useState(false);
@@ -68,10 +69,12 @@ export function AnswerNotes({ notes }: { notes: Note[] }) {
         className="answer-notes-toggle"
         aria-label={t('answer.notes', { count: notes.length })}
         aria-haspopup="dialog"
+        title={compact ? t('answer.notes', { count: notes.length }) : undefined}
+        data-compact={compact || undefined}
         onClick={() => setOpen(true)}
       >
         <Info size={14} aria-hidden="true" />
-        <span>{t('answer.notesLabel')}</span>
+        {!compact && <span>{t('answer.notesLabel')}</span>}
         <span className="answer-notes-count" aria-hidden="true">
           {notes.length}
         </span>

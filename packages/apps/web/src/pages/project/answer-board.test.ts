@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Answer } from '../../lib/questions';
-import { boardValues } from './answer-board';
+import { boardValues, prefersFlatView } from './answer-board';
 
 const answer = {
   columns: ['분류', '수치'],
@@ -91,4 +91,35 @@ test('negative values remain exact without a misleading positive-height encoding
   expect(data.comparable).toBe(false);
   expect(data.values[0].number).toBe(-12);
   expect(data.values[0].exact).toContain('-12');
+});
+
+const read = (tables: number, joins: number) =>
+  ({
+    ...answer,
+    read: {
+      knowledge_version: 1,
+      tables: Array.from({ length: tables }, (_, i) => ({ id: `t${i}`, label: `T${i}` })),
+      joins: Array.from({ length: joins }, (_, i) => ({
+        child: `t0.c${i}`,
+        parent: `t1.id`,
+        join: `j${i}`,
+      })),
+      joins_complete: true,
+      rules: [],
+      filters: [],
+      periods: [],
+    },
+  }) as unknown as Answer;
+
+test('up to three values over one table or one join are shown flat', () => {
+  for (const count of [1, 2, 3]) expect(prefersFlatView(read(1, 0), count)).toBe(true);
+  expect(prefersFlatView(read(2, 1), 3)).toBe(true);
+});
+
+test('more values, a wider read, or no record of the read keep the board', () => {
+  expect(prefersFlatView(read(1, 0), 4)).toBe(false);
+  expect(prefersFlatView(read(1, 0), 0)).toBe(false);
+  expect(prefersFlatView(read(2, 2), 2)).toBe(false);
+  expect(prefersFlatView(read(3, 2), 2)).toBe(false);
+  expect(prefersFlatView({ ...answer, read: null } as unknown as Answer, 2)).toBe(false);
 });

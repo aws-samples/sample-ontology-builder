@@ -351,3 +351,111 @@
   margin-bottom: 12px;
   font-size: 11px;
 }
+
+/* A small result, flat: its values side by side as tiles, or one bar each. */
+.answer-flat-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 17px 4px;
+}
+.answer-flat-heading > span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.answer-flat-heading strong {
+  font-size: 14px;
+  font-weight: 550;
+}
+.answer-flat-heading small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.answer-flat-heading .board-open-data {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 27px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.answer-flat-heading .board-open-data:hover {
+  color: var(--ink);
+  background: rgb(var(--metal-rgb) / 10%);
+}
+.answer-flat-values {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 17px 6px;
+  list-style: none;
+}
+.answer-flat[data-layout='tiles'] .answer-flat-values {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+.answer-flat-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 6px 12px;
+  width: 100%;
+  padding: 11px 13px;
+  border: 1px solid rgb(var(--metal-rgb) / 16%);
+  border-radius: 11px;
+  background: rgb(var(--surface-rgb) / 30%);
+  color: var(--ink);
+  text-align: start;
+}
+.answer-flat[data-layout='tiles'] .answer-flat-value {
+  grid-template-columns: minmax(0, 1fr);
+}
+.answer-flat-value:hover,
+.answer-flat-value[aria-pressed='true'] {
+  border-color: rgb(var(--teal-rgb) / 45%);
+  background: rgb(var(--teal-rgb) / 10%);
+}
+.answer-flat-value:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.answer-flat-label {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.answer-flat-value strong {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.answer-flat[data-layout='tiles'] .answer-flat-value strong {
+  font-size: 22px;
+}
+.answer-flat-bar {
+  grid-column: 1 / -1;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    rgb(var(--teal-rgb) / 70%) calc(var(--share) * 100%),
+    rgb(var(--metal-rgb) / 12%) 0
+  );
+}
+.answer-flat-value small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11px;
+}
+@media (forced-colors: active) {
+  .answer-flat-bar {
+    background: Highlight;
+    width: calc(var(--share) * 100%);
+  }
+}
