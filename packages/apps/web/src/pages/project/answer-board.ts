@@ -165,3 +165,17 @@ export function boardValues(answer: Answer, snapshot?: KnowledgeSnapshot, picked
         : '',
   };
 }
+
+/** At most this many values read better as flat tiles or bars than as a board. */
+export const FLAT_VALUES = 3;
+
+/**
+ * A small result read simply (one table, or two joined once) is shown flat; its board and
+ * model stay one tool away. More values, or a wider read, keep the board.
+ */
+export function prefersFlatView(answer: Answer, valueCount: number): boolean {
+  const read = answer.read;
+  if (!read || valueCount < 1 || valueCount > FLAT_VALUES) return false;
+  const tables = read.tables.length;
+  return tables === 1 || (tables === 2 && read.joins.length <= 1);
+}

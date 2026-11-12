@@ -93,6 +93,7 @@ export default {
     saved: '지식 제안됨',
     remember: '맞아요, 지식으로 제안',
     termReview: '용어 해석 확인 · {{count}}개',
+    termReviewShort: '용어 해석 {{count}}',
     termReviewHelp:
       '이번 답변에서 해석한 뜻입니다. 지식으로 제안하고 검토에서 적용하면 프로젝트에서 함께 사용합니다.',
     seeDifferently: '다르게 봐야 해요',
@@ -586,6 +587,7 @@ export default {
       fit: '보드 전체 보기',
       selectValue: '{{label}} · {{value}} 선택',
       scale: '높이 = 값 · 같은 척도',
+      flatScale: '막대 길이 = 값 · 같은 척도',
       exact: '반환된 값 그대로',
       previous: '이전 결과',
       next: '다음 결과',

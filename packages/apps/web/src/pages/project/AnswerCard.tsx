@@ -44,6 +44,7 @@ import {
 } from '../../lib/knowledge';
 import { AnswerNotes } from './AnswerNotes';
 import { AnswerReason } from './AnswerReason';
+import { proseRepeats } from './reason-in-prose';
 import type { Answer, ClarifyReply, DocumentEvidence, Question } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
 import { ChoiceLocation } from './ChoiceLocation';
@@ -393,6 +394,7 @@ function AnswerCardContent({
   showProgress = true,
   hideAnswer = false,
   hostReply,
+  proseBelow,
 }: {
   question: Question;
   canReply?: boolean;
@@ -436,11 +438,15 @@ function AnswerCardContent({
   hideAnswer?: boolean;
   /** The completed reply is an exact host notice, already localized for display. */
   hostReply?: string;
+  /** The agent's final prose shown under this result; a reason it already says is not repeated. */
+  proseBelow?: string;
 }) {
   const { t } = useTranslation('project');
   const { t: tn } = useTranslation('notes');
   const { t: tr } = useTranslation('refusals');
   const documentDialogId = useId();
+  const termsId = useId();
+  const [termsOpen, setTermsOpen] = useState(false);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [lastDraft, setLastDraft] = useState(draft);
   if (draft && draft !== lastDraft) setLastDraft(draft);
@@ -648,17 +654,58 @@ function AnswerCardContent({
               <CalculationResult answer={answer} snapshot={snapshot} />
             </div>
             <ReviewDetails active={unconfirmed}>
-              <AnswerReason text={answer.reason_shown ?? ''} />
+              <AnswerReason
+                text={
+                  proseRepeats(proseBelow, answer.reason_shown ?? '')
+                    ? ''
+                    : (answer.reason_shown ?? '')
+                }
+              />
               {/* What to heed and how it was read come after the answer, not before it. */}
               <AnsweredBy answer={answer} />
               <DocumentsSay evidence={answer.evidence ?? []} />
+              {/* One row: the way into the answer first, then what to read beside it. */}
+              <footer className="answer-footer">
+                <div className="answer-context" role="group" aria-label={t('answer.information')}>
+                  <DetailsButton question={question} onOpen={onOpenDesk} />
+                  <AnswerNotes notes={answer.notes ?? []} compact />
+                  {assumed.length > 0 && (
+                    <button
+                      type="button"
+                      className="answer-term-toggle"
+                      aria-expanded={termsOpen}
+                      aria-controls={termsId}
+                      aria-label={t('answer.termReview', { count: assumed.length })}
+                      title={t('answer.termReview', { count: assumed.length })}
+                      onClick={() => setTermsOpen((open) => !open)}
+                    >
+                      <BookPlus size={13} aria-hidden="true" />
+                      <span aria-hidden="true">
+                        {t('answer.termReviewShort', { count: assumed.length })}
+                      </span>
+                      <ChevronDown size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                  {/* The explorer says the version beside the answer it opens; here it is
+                      said only to a screen reader, unless there is no explorer to open. */}
+                  <span
+                    className={
+                      onOpenDesk && hasAnswerDetails(question)
+                        ? 'visually-hidden'
+                        : 'answer-context-version'
+                    }
+                  >
+                    {t('evidence.version', { version: answer.knowledge_version })}
+                  </span>
+                </div>
+                {onDiscuss && (
+                  <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
+                    <DiscussButton onDiscuss={onDiscuss} />
+                  </div>
+                )}
+              </footer>
               {assumed.length > 0 && (
-                <details className="answer-term-review">
-                  <summary>
-                    <BookPlus size={13} aria-hidden="true" />
-                    <span>{t('answer.termReview', { count: assumed.length })}</span>
-                    <ChevronDown size={12} aria-hidden="true" />
-                  </summary>
+                <div id={termsId} className="answer-term-review" hidden={!termsOpen}>
                   <p className="answer-term-review-help">{t('answer.termReviewHelp')}</p>
                   <ul className="answer-assumed">
                     {assumed.map((item, index) => {
@@ -699,24 +746,8 @@ function AnswerCardContent({
                       );
                     })}
                   </ul>
-                </details>
-              )}
-              <footer className="answer-footer">
-                <div className="answer-context" role="group" aria-label={t('answer.information')}>
-                  <div className="answer-context-links">
-                    <AnswerNotes notes={answer.notes ?? []} />
-                    <DetailsButton question={question} onOpen={onOpenDesk} />
-                  </div>
-                  <span className="answer-context-version">
-                    {t('evidence.version', { version: answer.knowledge_version })}
-                  </span>
                 </div>
-                {onDiscuss && (
-                  <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
-                    <DiscussButton onDiscuss={onDiscuss} />
-                  </div>
-                )}
-              </footer>
+              )}
             </ReviewDetails>
           </>
         ) : question.status === 'cancelled' ? (
