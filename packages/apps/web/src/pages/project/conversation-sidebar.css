@@ -466,9 +466,7 @@
 }
 
 .sidebar-knowledge .knowledge-deck {
-  /* A glance at the graph, not a canvas: the history below gets the room (at 900px tall,
-     132px instead of 256px). The counts, review row and open action are unchanged. */
-  --deck-graph-slot-height: clamp(72px, calc(100dvh - 768px), 132px);
+  --deck-graph-slot-height: clamp(112px, calc(100dvh - 600px), 256px);
   margin: 0;
   padding: 0;
   gap: 6px;
