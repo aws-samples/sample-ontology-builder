@@ -1,3 +1,4 @@
+import type { AnswerExplorerTab } from './AnswerExplorer';
 import { memo } from 'react';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
@@ -14,11 +15,11 @@ import type { HostRefusal } from '../../lib/refusals';
 export type SlotActions = {
   trace: (question: Question) => void;
   untrace: () => void;
-  openDesk: (id: string) => void;
+  /** Opens the answer explorer on a question, on the given tab (its overview by default). */
+  openDesk: (id: string, tab?: AnswerExplorerTab) => void;
   reply: (id: string, answer: ClarifyReply) => void;
   replyBatch?: (items: ClarificationBatchItem[]) => void;
   remember: (id: string, index: number) => void;
-  compare: (id: string) => void;
   verify: (id: string) => void;
   openKnowledge: (trace?: AnswerTrace) => void;
   ask: (question: string) => void;
@@ -137,7 +138,6 @@ export const AnswerSlot = memo(function AnswerSlot({
         replyFailed={replyFailed}
         onReply={(answer) => act.reply(question.id, answer)}
         onRemember={(index) => act.remember(question.id, index)}
-        onCompare={() => act.compare(question.id)}
         onVerify={canEdit ? () => act.verify(question.id) : undefined}
         onOpenKnowledge={act.openKnowledge}
         onOpenDesk={

@@ -31,7 +31,6 @@ const actions: SlotActions = {
   openDesk: nothing,
   reply: nothing,
   remember: nothing,
-  compare: nothing,
   verify: nothing,
   openKnowledge: nothing,
   ask: nothing,
@@ -100,6 +99,7 @@ const view = (
   agent: AgentTurn | undefined = turn,
   results = [result],
   live?: LiveTurn,
+  act: SlotActions = actions,
 ) => (
   <AgentExchange
     exchange={{ question, turn: agent, results }}
@@ -108,7 +108,7 @@ const view = (
     canEdit={false}
     suggestions={[]}
     snapshot={undefined}
-    act={actions}
+    act={act}
   />
 );
 afterEach(async () => {
@@ -1378,67 +1378,60 @@ const evidenceResult = (id: string): Question => ({
   answer: { ...result.answer!, engine: 'direct', sql: `SELECT '${id}' AS result` },
 });
 
-test('progress links to the existing evidence popup without copying calculation details', async () => {
+test('progress opens the answer explorer on how the calculation was made, with no popup of its own', async () => {
   const calculation = evidenceResult('A');
-  const { container } = render(view(parent, turn, [calculation]));
+  const openDesk = vi.fn();
+  const { container } = render(
+    view(parent, turn, [calculation], undefined, { ...actions, openDesk }),
+  );
   const history = await openProcessHistory(container);
   expect(history).not.toHaveTextContent(calculation.answer!.sql);
   await userEvent.click(
     within(history).getByRole('button', { name: 'Calculation A 계산 근거 보기' }),
   );
   expect(screen.queryByRole('dialog', { name: '진행 기록' })).toBeNull();
-  const evidence = screen.getByRole('dialog', { name: '답변 자세히 보기' });
-  expect(screen.getAllByRole('dialog')).toHaveLength(1);
-  expect(evidence).toHaveTextContent(calculation.answer!.sql);
-  await userEvent.click(within(evidence).getByRole('button', { name: '닫기' }));
   expect(screen.queryByRole('dialog')).toBeNull();
+  expect(openDesk).toHaveBeenCalledExactlyOnceWith('A', 'process');
 });
 
-test('multiple calculations keep distinct evidence targets and use the latest readable answer', async () => {
+test('multiple calculations keep distinct evidence targets', async () => {
   const first = evidenceResult('A');
   const second = evidenceResult('B');
-  const { container, rerender } = render(view(parent, turn, [first, second]));
+  const openDesk = vi.fn();
+  const { container } = render(
+    view(parent, turn, [first, second], undefined, { ...actions, openDesk }),
+  );
   const history = await openProcessHistory(container);
   const links = within(history).getByRole('group', { name: '계산 결과의 근거' });
   expect(within(links).getAllByRole('button')).toHaveLength(2);
   await userEvent.click(
     within(links).getByRole('button', { name: 'Calculation B 계산 근거 보기' }),
   );
-  const evidence = screen.getByRole('dialog', { name: '답변 자세히 보기' });
-  expect(evidence).toHaveTextContent(second.answer!.sql);
-  expect(evidence).not.toHaveTextContent(first.answer!.sql);
-  const refreshed = { ...second, answer: { ...second.answer!, sql: 'SELECT 2 AS updated' } };
-  rerender(view(parent, turn, [first, refreshed]));
-  expect(evidence).toHaveTextContent(refreshed.answer.sql);
-  expect(evidence).not.toHaveTextContent(second.answer!.sql);
+  expect(openDesk).toHaveBeenCalledExactlyOnceWith('B', 'process');
 });
 
-test.each(['child', 'turn', 'removed'] as const)(
-  'losing access to the %s closes evidence and does not reuse a cached ready result',
+test.each(['child', 'turn'] as const)(
+  'losing access to the %s withdraws its evidence link and reuses no cached ready result',
   async (kind) => {
     const calculation = evidenceResult('A');
     const cached = part(calculation.id, '999', 0);
     const { container, rerender } = render(view(parent, turn, [calculation], ready(cached)));
     const history = await openProcessHistory(container);
-    await userEvent.click(
-      within(history).getByRole('button', { name: 'Calculation A 계산 근거 보기' }),
-    );
-    expect(screen.getByRole('dialog', { name: '답변 자세히 보기' })).toBeVisible();
+    expect(within(history).getByRole('group', { name: '계산 결과의 근거' })).toBeVisible();
+    await userEvent.keyboard('{Escape}');
     rerender(
       view(
         parent,
         kind === 'turn' ? { ...turn, withheld: 'access.narrowed' } : turn,
-        kind === 'removed'
-          ? []
-          : kind === 'child'
-            ? [{ ...calculation, withheld: 'access.narrowed' }]
-            : [calculation],
+        kind === 'child' ? [{ ...calculation, withheld: 'access.narrowed' }] : [calculation],
         ready(cached),
       ),
     );
-    expect(screen.queryByRole('dialog', { name: '답변 자세히 보기' })).toBeNull();
-    rerender(view(parent, turn, [calculation]));
-    expect(screen.queryByRole('dialog', { name: '답변 자세히 보기' })).toBeNull();
+    expect(screen.queryByText('999', { exact: true })).toBeNull();
+    if (kind === 'child') {
+      const again = await openProcessHistory(container);
+      expect(within(again).queryByRole('group', { name: '계산 결과의 근거' })).toBeNull();
+    }
   },
 );
 

@@ -839,3 +839,8 @@
   cursor: pointer;
   color: var(--muted);
 }
+
+.details-empty {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
