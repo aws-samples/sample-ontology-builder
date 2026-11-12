@@ -223,3 +223,29 @@ test('shows only the current real target beside the status and keeps elapsed tim
   expect(container.querySelector('.thinking-elapsed')).toHaveAttribute('aria-hidden', 'true');
   expect(container.querySelector('.thinking-elapsed')).toHaveTextContent(/12초/);
 });
+
+test('a turn that never started reads as failed history, its time stopped where it ended', () => {
+  // Asked long ago, never started by the runtime: the server ended it past its claim
+  // window (job.start_failed), so its seconds stop at that end and no longer tick.
+  vi.useFakeTimers();
+  try {
+    const asked = Date.now() - 69_574_000;
+    const unstarted: AgentTurn = {
+      ...turn,
+      status: 'failed',
+      created_at: new Date(asked).toISOString(),
+      finished_at: new Date(asked + 91_000).toISOString(),
+    };
+    const { container } = render(<AgentTurnPanel turn={unstarted} onResume={vi.fn()} />);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(container.querySelector('[data-active]')).toBeNull();
+    expect(container.querySelector('.thinking-elapsed')).toBeNull();
+    expect(screen.queryByRole('button', { name: '이어서 보기' })).toBeNull();
+    expect(container).toHaveTextContent('91초');
+    act(() => vi.advanceTimersByTime(5000));
+    expect(container).toHaveTextContent('91초');
+    expect(container).not.toHaveTextContent('69574초');
+  } finally {
+    vi.useRealTimers();
+  }
+});
