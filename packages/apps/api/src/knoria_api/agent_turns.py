@@ -105,7 +105,7 @@ def create_turn(
     require(projects, project_id, principal.sub, Role.VIEWER)
     if not project_agent_enabled(request.app, project_id, principal.sub):
         raise HTTPException(409, "에이전트 챗봇은 아직 기본 경로로 켜지지 않았습니다.")
-    turn = agent.settle(agent.create(project_id, principal.sub, body))
+    turn = agent.current(agent.create(project_id, principal.sub, body))
     return _turn_response(turn, principal, agent, projects, questions, runner)
 
 
@@ -118,7 +118,7 @@ def list_turns(
 ) -> TurnsResponse:
     require(agent.projects, project_id, principal.sub, Role.VIEWER)
     conversation_or_404(agent.conversations, project_id, conversation_id, principal.sub)
-    held = agent.turns.list(project_id, conversation_id, principal.sub)
+    held = agent.list(project_id, conversation_id, principal.sub)
 
     def presented(turn: AgentTurn) -> TurnView:
         return view(
