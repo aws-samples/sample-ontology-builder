@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
-import { conversationHistory } from './conversation-navigation';
+import { conversationHistory, answerExplorer } from './conversation-navigation';
 
 test('conversation sidebar and unified answer details work on desktop and mobile', async ({
   page,
@@ -29,9 +29,10 @@ test('conversation sidebar and unified answer details work on desktop and mobile
       sidebar.locator('.sidebar-history-item').filter({ hasText: '최근 매출 분석' }),
     ).toHaveAttribute('aria-current', 'true');
     await expect(page.locator('.global-header')).toHaveCount(0);
-    // The rail's 288px column holds the aside with a 12px outer margin (border box 276).
+    // The rail's column (clamp(304px, 22vw, 340px): 340 here) holds the aside with a 12px
+    // outer margin, so its border box is 328.
     const left = (await sidebar.boundingBox())!;
-    expect(left.width).toBe(276);
+    expect(left.width).toBe(328);
     const historyToggle = sidebar.getByRole('button', { name: '대화 이력', exact: true });
     await historyToggle.click();
     await expect(sidebar.locator('.sidebar-history-list')).toBeHidden();
@@ -49,11 +50,13 @@ test('conversation sidebar and unified answer details work on desktop and mobile
     expect((await sidebar.boundingBox())!.width).toBe(60);
     await expect(sidebar.getByRole('link', { name: 'Knoria', exact: true })).toBeVisible();
     await sidebar.getByRole('button', { name: '사이드바 펼치기', exact: true }).click();
-    expect((await sidebar.boundingBox())!.width).toBe(276);
+    expect((await sidebar.boundingBox())!.width).toBe(328);
+    // Two columns: the sidebar, which also holds the knowledge deck, and the conversation.
     const middle = (await page.locator('.question-main').boundingBox())!;
-    const right = (await page.locator('.knowledge-deck').boundingBox())!;
+    const deck = (await sidebar.locator('.knowledge-deck').boundingBox())!;
     expect(left.x + left.width).toBeLessThanOrEqual(middle.x);
-    expect(middle.x + middle.width).toBeLessThanOrEqual(right.x + 10);
+    expect(deck.x).toBeGreaterThanOrEqual(left.x);
+    expect(deck.x + deck.width).toBeLessThanOrEqual(left.x + left.width);
     await expect(page.locator('.question-composer')).toBeInViewport();
     await expect(page.locator('.answer-desk')).toHaveCount(0);
     const list = sidebar.locator('.sidebar-history-list');
@@ -71,9 +74,15 @@ test('conversation sidebar and unified answer details work on desktop and mobile
     await expect(opener).toHaveText('자세히 보기');
     await expect(page.locator('.answer-actions .answer-open-desk')).toHaveCount(0);
     await opener.click();
-    const details = page.getByRole('dialog', { name: '답변 자세히 보기', exact: true });
+    // The answer explorer opens beside the conversation (nonmodal on a wide screen).
+    const details = answerExplorer(page);
     await expect(details).toBeVisible();
-    await expect(details.getByRole('tab')).toHaveText(['데이터', '이 답을 만든 과정', '근거 흐름']);
+    await expect(details.getByRole('heading', { level: 2 })).toBeFocused();
+    await expect(details.getByRole('tab')).toHaveText([
+      '한눈에 보기',
+      '이 답을 만든 과정',
+      '근거 흐름',
+    ]);
     const fixedBox = await details.boundingBox();
     await expect(details.getByRole('combobox')).toHaveCount(0);
     await expect(details.getByRole('button', { name: /CSV 받기/ })).toBeVisible();
@@ -87,24 +96,25 @@ test('conversation sidebar and unified answer details work on desktop and mobile
     await expect(stages.first()).toHaveAttribute('open', '');
     await stages.nth(2).locator('summary').click();
     await expect(stages.nth(2).locator('pre')).toBeVisible();
-    const tabsBefore = await details.locator('.answer-details-tabs').boundingBox();
-    const body = details.locator('.answer-details-body');
+    const tabsBefore = await details.locator('.answer-explorer-tabs').boundingBox();
+    const body = details.locator('.answer-explorer-body');
     await body.hover();
     await page.mouse.wheel(0, 600);
     await expect.poll(() => body.evaluate((n) => n.scrollTop)).toBeGreaterThan(0);
-    expect(await details.locator('.answer-details-tabs').boundingBox()).toEqual(tabsBefore);
+    expect(await details.locator('.answer-explorer-tabs').boundingBox()).toEqual(tabsBefore);
     await expect(details.getByRole('button', { name: '닫기', exact: true })).toBeInViewport();
 
     await details.getByRole('tab', { name: '근거 흐름', exact: true }).click();
     await expect(details.locator('.basis-flow')).toBeVisible();
     expect(await details.boundingBox()).toEqual(fixedBox);
     await details
-      .locator('.answer-details-tools')
+      .locator('.answer-explorer-tools')
       .getByRole('button', { name: 'SQL 보기', exact: true })
       .click();
     const sqlDialog = page.getByRole('dialog', { name: 'SQL', exact: true });
     await expect(sqlDialog.locator('.sql-view')).toContainText('SELECT');
-    await expect(page.locator('dialog[open]')).toHaveCount(2);
+    // The SQL window is the one modal; the explorer stays beside it.
+    await expect(page.locator('dialog[open]')).toHaveCount(1);
     await page.evaluate(() =>
       Object.defineProperty(navigator, 'clipboard', {
         configurable: true,
@@ -126,7 +136,7 @@ test('conversation sidebar and unified answer details work on desktop and mobile
     await expect(sqlDialog).toBeHidden();
     await expect(
       details
-        .locator('.answer-details-tools')
+        .locator('.answer-explorer-tools')
         .getByRole('button', { name: 'SQL 보기', exact: true }),
     ).toBeFocused();
     await expect(details).toBeVisible();
@@ -135,8 +145,14 @@ test('conversation sidebar and unified answer details work on desktop and mobile
       'true',
     );
     expect(await details.boundingBox()).toEqual(fixedBox);
-    // The flow's existing SQL entry opens the same window.
-    await details.locator('.basis').getByRole('button', { name: 'SQL 보기', exact: true }).click();
+    // The explorer has one SQL entry, its tool row: the flow inside it does not repeat it.
+    await expect(
+      details.locator('.basis').getByRole('button', { name: 'SQL 보기', exact: true }),
+    ).toHaveCount(0);
+    await details
+      .locator('.answer-explorer-tools')
+      .getByRole('button', { name: 'SQL 보기', exact: true })
+      .click();
     await expect(sqlDialog).toBeVisible();
     await sqlDialog.getByRole('button', { name: '닫기', exact: true }).click();
     await expect(sqlDialog).toBeHidden();

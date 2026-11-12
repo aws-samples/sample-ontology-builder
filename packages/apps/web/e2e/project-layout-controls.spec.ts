@@ -1,3 +1,4 @@
+import { openKnowledgeReview } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 
 for (const width of [1920, 390]) {
@@ -33,11 +34,9 @@ test('review filters share the toolbar row and leave more room for the workspace
       route.fulfill({ json: { enabled: true, mode: 'review' } }),
     );
     await page.goto(`/projects/${id}`);
-    // The review inbox opens from the knowledge deck.
-    await page
-      .locator('.knowledge-deck')
-      .getByRole('button', { name: '지식 검토함', exact: true })
-      .click();
+    // The review inbox opens from the knowledge deck; registered definitions are its own tab.
+    const review = await openKnowledgeReview(page);
+    await review.getByRole('tab', { name: '정의·근거', exact: true }).click();
     const resolved = page.getByRole('checkbox', { name: '처리한 판단도 보기' });
     const observations = page.getByRole('checkbox', { name: '자료 등록 내역도 보기' });
     await expect(resolved).toBeVisible();

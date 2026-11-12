@@ -1,3 +1,4 @@
+import { knowledgeDeck } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { agentChatOn } from './showcase';
 
@@ -129,7 +130,8 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole('textbox', { name: '질문', exact: true })).toBeEnabled();
       await expect(page.locator('.deck-check')).toHaveCount(0);
       expect(evidenceReads).toBe(0);
-      if (width < 700) await page.locator('.deck-fold').click();
+      // The deck lives in the conversation sidebar (its drawer on a narrow screen).
+      await knowledgeDeck(page);
       await page.getByRole('button', { name: '지식 그래프 보기', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '지식 그래프' });
       await expect(dialog.getByRole('button', { name: /제품 A/ })).toBeVisible();

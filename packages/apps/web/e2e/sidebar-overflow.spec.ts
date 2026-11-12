@@ -1,3 +1,4 @@
+import { knowledgeDeck } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
@@ -27,11 +28,12 @@ for (const language of ['ko', 'en', 'ja']) {
       await page.setViewportSize({ width, height: 900 });
       await page.addInitScript((l) => localStorage.setItem('knoria.language', l), language);
       await page.goto(`/projects/${id}`);
-      const deck = page.locator('.knowledge-deck');
-      // At 1100px and narrower the deck is folded to one line until asked.
-      if (width <= 1100) await deck.locator('.deck-fold').click();
-      await expect(deck.locator('.deck-check-list button').first()).toBeVisible();
-      await expect(deck.locator('.growth-strands')).toBeVisible();
+      // The deck lives in the conversation sidebar, its drawer on a narrow screen; every
+      // card is drawn: the knowledge with its figures and review inbox, and the sources.
+      const deck = await knowledgeDeck(page);
+      await expect(deck.locator('.deck-figures')).toBeVisible();
+      await expect(deck.locator('.deck-review')).toBeVisible();
+      await expect(deck.locator('.deck-sources')).toBeVisible();
       await expect(page.locator('html')).toHaveAttribute('lang', language);
       if (shot) {
         await page.screenshot({

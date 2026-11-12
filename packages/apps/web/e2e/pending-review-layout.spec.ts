@@ -1,3 +1,4 @@
+import { openKnowledgeReview } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import {
   changeDecision,
@@ -79,16 +80,12 @@ for (const width of [1440, 390]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`/projects/${id}`);
-    if (width <= 1100) await page.locator('.deck-fold').click();
-    await page
-      .getByRole('region', { name: '확인할 것' })
-      .getByRole('button', { name: /^우선 결정/ })
-      .click();
-    await page
-      .getByRole('dialog', { name: '전체 결정' })
-      .getByRole('button', { name: '변경 내용과 영향 검토' })
-      .click();
-    const dialog = page.getByRole('dialog', { name: '검토 대기 제안', exact: true });
+    // The deck lives in the conversation sidebar (its drawer on a narrow screen).
+    const review = await openKnowledgeReview(page);
+    // Every waiting set, from the review workspace's tools.
+    await review.locator('summary').filter({ hasText: '검토 도구' }).click();
+    await review.getByRole('button', { name: /^검토 대기 제안/ }).click();
+    const dialog = review.locator('.review-workspace-detail');
     await expect(dialog.getByRole('combobox', { name: '모든 변경' })).toBeVisible();
     const toolbar = dialog.locator('.pending-review-toolbar');
     const top = (await toolbar.boundingBox())!.y;
@@ -98,8 +95,8 @@ for (const width of [1440, 390]) {
     await page.mouse.wheel(0, 1800);
     await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     expect((await toolbar.boundingBox())!.y).toBe(top);
-    expect(await dialog.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
-    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(await review.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect(dialog.getByRole('region', { name: '현재 지식과의 연결' })).toHaveCount(0);
     await dialog.getByRole('button', { name: /Document term 25/ }).click();
     await expect(dialog.getByRole('combobox', { name: '모든 변경' })).toBeVisible();

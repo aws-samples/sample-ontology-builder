@@ -30,7 +30,11 @@ async function tabTo(page: Page, target: ReturnType<Page['getByRole']>) {
   throw new Error('never reached by Tab');
 }
 
-const growthCard = (page: Page) => page.getByRole('button', { name: '지식의 흐름', exact: true });
+// The review inbox opens from the deck as one workspace: decisions, definitions, questions.
+const reviewButton = (page: Page) =>
+  page.locator('.knowledge-deck').getByRole('button', { name: '지식 검토함', exact: true });
+const reviewWorkspace = (page: Page) =>
+  page.getByRole('dialog', { name: '지식 검토함', exact: true });
 
 test('the knowledge card opens the knowledge graph itself, with nothing on the way', async ({
   page,
@@ -42,31 +46,24 @@ test('the knowledge card opens the knowledge graph itself, with nothing on the w
   await expect(page).toHaveURL(/open=knowledge/);
 });
 
-test('how the knowledge grew opens the graph on its newest version', async ({ page }) => {
-  await page.goto(`/projects/${id}`);
-  await tabTo(page, growthCard(page));
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog', { name: '지식 그래프' })).toBeVisible();
-  await expect(page).toHaveURL(/version=12/);
-});
-
-// The sidebar summarizes independent decisions; the popup lists and opens each one.
-const topDecisions = (page: Page) => page.getByRole('region', { name: '확인할 것' });
-// Informational checks share the card, with their own counts.
-const otherChecks = (page: Page) => page.getByRole('region', { name: '확인할 것' });
-
-test('what waits for a person is listed in its card, each opened from there', async ({ page }) => {
+test('what waits for a person is listed in the review workspace, each opened from there', async ({
+  page,
+}) => {
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
-  const top = topDecisions(page);
-  await expect(page.locator('.deck-check')).toHaveCount(1);
-  await expect(top.getByRole('button', { name: /^우선 결정/ })).toBeVisible();
-  const first = top.getByRole('button', { name: /^우선 결정/ });
-  await tabTo(page, first);
+  const open = reviewButton(page);
+  await tabTo(page, open);
   await page.keyboard.press('Enter');
-  const inbox = page.getByRole('dialog', { name: '전체 결정' });
-  await expect(inbox.getByText('독립 결정 10건')).toBeVisible();
-  await expect(inbox.getByRole('heading', { name: 'Repeat buyer' })).toBeVisible();
+  const review = reviewWorkspace(page);
+  await expect(review.getByRole('tab', { name: '판단할 항목' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(review.getByText('독립 결정 10건')).toBeVisible();
+  await expect(review.getByRole('heading', { name: 'Repeat buyer' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(review).toBeHidden();
+  await expect(open).toBeFocused();
 });
 
 test('with less motion the backdrop is still', async ({ page }) => {
@@ -141,38 +138,42 @@ const seriousIn = async (page: Page, selector: string) =>
     .filter((v) => v.impact === 'serious' || v.impact === 'critical')
     .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
 
-test('the change sets waiting open in their own window, each opened there to read', async ({
+test('the change sets waiting open in the review workspace, each opened there to read', async ({
   page,
 }) => {
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
-  const item = topDecisions(page).getByRole('button', {
-    name: /^우선 결정/,
-  });
-  await tabTo(page, item);
+  const open = reviewButton(page);
+  await tabTo(page, open);
   await page.keyboard.press('Enter');
-  await page
-    .getByRole('dialog', { name: '전체 결정' })
-    .getByRole('button', { name: /^Revenue as the finance team counts it/ })
-    .click();
-  await page
-    .getByRole('dialog', { name: '전체 결정' })
-    .getByRole('button', { name: '변경 내용과 영향 검토' })
-    .click();
-  const dialog = page.getByRole('dialog', { name: '검토 대기 제안' });
-  await expect(dialog.getByText('Revenue as the finance team counts it')).toBeVisible();
-  await expect(dialog.getByText('다른 제안과 겹침')).toHaveCount(4);
-  // A set is read in the window's own detail; the review has no graph of the knowledge
-  // around it since 4e6d1958 (pending-review-layout.spec.ts holds it to none).
-  await dialog
+  const review = reviewWorkspace(page);
+  // A decision's review opens in the workspace itself, with a way back to the queue.
+  await review.getByRole('button', { name: /^Revenue as the finance team counts it/ }).click();
+  await review.getByRole('button', { name: '변경 내용과 영향 검토' }).click();
+  const back = review.getByRole('button', { name: '판단 목록으로' });
+  await expect(back).toBeFocused();
+  await expect(
+    review
+      .getByRole('region', { name: '선택한 결정' })
+      .getByRole('heading', { name: 'Revenue as the finance team counts it' }),
+  ).toBeVisible();
+  await back.click();
+  await expect(review.getByRole('navigation', { name: '결정 목록', exact: true })).toBeVisible();
+  // Every waiting set is read from the workspace's tools, one at a time in its own detail.
+  await review.locator('summary').filter({ hasText: '검토 도구' }).click();
+  await review.getByRole('button', { name: /^검토 대기 제안/ }).click();
+  const pending = review.locator('.review-workspace-detail');
+  await expect(pending.getByText('Revenue as the finance team counts it').first()).toBeVisible();
+  await expect(pending.getByText('다른 제안과 겹침')).toHaveCount(4);
+  await pending
     .getByRole('region', { name: '검토할 결정' })
     .getByRole('button', { name: /^Repeat buyer/ })
     .click();
-  await expect(dialog.locator('.decision-detail h3')).toHaveText(/^Repeat buyer/);
-  expect(await seriousIn(page, '.knowledge-review-dialog')).toEqual([]);
+  await expect(pending.locator('.decision-detail h3')).toHaveText(/^Repeat buyer/);
+  expect(await seriousIn(page, '.project-review-dialog')).toEqual([]);
   await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
-  await expect(item).toBeFocused();
+  await expect(review).toBeHidden();
+  await expect(open).toBeFocused();
 });
 
 test('analysis proposals have a filtered decision list, explicit choices and contextual connections', async ({
@@ -180,20 +181,24 @@ test('analysis proposals have a filtered decision list, explicit choices and con
 }) => {
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
-  await topDecisions(page)
-    .getByRole('button', { name: /^우선 결정/ })
-    .click();
-  const inbox = page.getByRole('dialog', { name: '전체 결정' });
+  await reviewButton(page).click();
+  const inbox = reviewWorkspace(page);
   await expect(inbox.getByText('독립 결정 10건')).toBeVisible();
   // Whether a fraud mark leaves out the account's other rows changes what is counted: a
-  // decision, opened in the analysis's window.
+  // decision, opened in the analysis's review inside the workspace.
   await inbox.getByRole('button', { name: /^Reason: 제외할 범위/ }).click();
   await inbox
     .getByRole('article')
     .filter({ has: page.getByRole('heading', { name: 'Reason: 제외할 범위' }) })
     .getByRole('button', { name: '변경 내용과 영향 검토' })
     .click();
-  const dialog = page.getByRole('dialog', { name: '분석이 제안한 변경' });
+  await expect(inbox.getByRole('button', { name: '판단 목록으로' })).toBeFocused();
+  await expect(inbox.getByRole('heading', { name: 'Reason', exact: true }).first()).toBeVisible();
+  // All of the analysis's proposals, filtered, from the workspace's tools.
+  await inbox.getByRole('button', { name: '판단 목록으로' }).click();
+  await inbox.locator('summary').filter({ hasText: '검토 도구' }).click();
+  await inbox.getByRole('button', { name: /^분석이 제안한 변경/ }).click();
+  const dialog = inbox;
   // The five the API counts as decisions (showcaseReviewDecisions' proposals): the region's
   // UNKNOWN marker is an observation, listed under 전체, not one more to decide.
   await expect(dialog.getByRole('button', { name: /판단 필요.*5/ })).toBeVisible();
@@ -209,7 +214,7 @@ test('analysis proposals have a filtered decision list, explicit choices and con
   await expect(dialog.getByRole('status')).toContainText('1건 선택');
   await expect(detail.locator('li.proposal')).toHaveAttribute('data-answer', 'accept');
   await expect(detail.getByRole('region', { name: '현재 지식과의 연결' })).toBeVisible();
-  expect(await seriousIn(page, '.knowledge-review-dialog')).toEqual([]);
+  expect(await seriousIn(page, '.project-review-dialog')).toEqual([]);
 });
 
 test('what the QuerySpec passed on opens as where the questions went and what it should learn next', async ({
@@ -217,11 +222,12 @@ test('what the QuerySpec passed on opens as where the questions went and what it
 }) => {
   await showcase(page, id, { review: true });
   await page.goto(`/projects/${id}`);
-  // Not a decision: worth a look, under the decisions with its own count.
-  const item = otherChecks(page).getByRole('button', { name: /^QuerySpec이 못 한 질문/ });
+  // Not a decision: the review workspace's own tab for improving answers.
+  const item = reviewButton(page);
   await tabTo(page, item);
   await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'QuerySpec이 못 한 질문' });
+  const dialog = reviewWorkspace(page);
+  await dialog.getByRole('tab', { name: '답변 개선' }).click();
   await expect(dialog.getByText('34%')).toBeVisible();
   const shapes = dialog.getByRole('button', { expanded: true });
   await expect(shapes).toHaveCount(1);
@@ -230,7 +236,7 @@ test('what the QuerySpec passed on opens as where the questions went and what it
   await running.focus();
   await page.keyboard.press('Enter');
   await expect(dialog.getByText('Cumulative orders through September')).toBeVisible();
-  expect(await seriousIn(page, '.passed-on-dialog')).toEqual([]);
+  expect(await seriousIn(page, '.project-review-dialog')).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(item).toBeFocused();
 });
@@ -252,10 +258,8 @@ test('a window opened while Knoria AI is open does not bring it over the window,
   await page.mouse.down();
   await page.mouse.move(300, 140, { steps: 12 });
   await page.mouse.up();
-  await topDecisions(page)
-    .getByRole('button', { name: /^우선 결정/ })
-    .click();
-  const dialog = page.getByRole('dialog', { name: '전체 결정' });
+  await reviewButton(page).click();
+  const dialog = reviewWorkspace(page);
   await expect(dialog).toBeVisible();
   // Neither the steward nor its mark over the window, nothing of it to move out of the way.
   await expect(box).toBeHidden();
@@ -281,10 +285,10 @@ test('waiting proposals that speak of the same thing are laid side by side, and 
     return r.fulfill({ json: {} });
   });
   await page.goto(`/projects/${id}`);
-  await otherChecks(page)
-    .getByRole('button', { name: /^겹치는 검토 대기 제안/ })
-    .click();
-  const dialog = page.getByRole('dialog', { name: '겹치는 검토 대기 제안' });
+  await reviewButton(page).click();
+  const dialog = reviewWorkspace(page);
+  await dialog.locator('summary').filter({ hasText: '검토 도구' }).click();
+  await dialog.getByRole('button', { name: /^겹치는 검토 대기 제안/ }).click();
   const group = dialog.getByRole('listitem').filter({ hasText: '2건이 같은 내용' });
   await expect(group).toContainText('Orders · Channel');
   // Withdrawing a set that changes more says so first.
@@ -293,7 +297,7 @@ test('waiting proposals that speak of the same thing are laid side by side, and 
   await expect(dialog.getByRole('listitem').filter({ hasText: '2건이 서로 다름' })).toContainText(
     '용어 VIP',
   );
-  expect(await seriousIn(page, '.review-dialog')).toEqual([]);
+  expect(await seriousIn(page, '.project-review-dialog')).toEqual([]);
   await group.getByRole('button', { name: 'Leave test orders out 제안 취소' }).click();
   await expect
     .poll(() => withdrawn)

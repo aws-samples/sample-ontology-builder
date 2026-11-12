@@ -1,4 +1,4 @@
-import { conversationHistory } from './conversation-navigation';
+import { conversationHistory, knowledgeDeck, answerExplorer } from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { agentChatOn, showcase } from './showcase';
 import type { CurrentCalculation, PublishedAnswerSection } from '../src/lib/agentChat';
@@ -279,7 +279,7 @@ test('one user message owns its progress, streamed words and data results', asyn
       animations: 'disabled',
     });
     await thread.locator('.answer-evidence > button').click();
-    await expect(page.locator('.answer-details-dialog')).toBeVisible();
+    await expect(answerExplorer(page)).toBeVisible();
   } finally {
     await c.clean();
   }
@@ -450,7 +450,8 @@ test('a broken connection offers recovery without resubmitting, including on a n
       animations: 'disabled',
     });
     await page.setViewportSize({ width: 900, height: 700 });
-    await page.locator('.deck-fold').click();
+    // The deck lives in the conversation sidebar (its drawer on a narrow screen).
+    await knowledgeDeck(page);
     await expect(page.locator('.question-composer .send-button')).toBeInViewport();
     const tabletComposer = await page.locator('.question-composer').boundingBox();
     expect(tabletComposer!.y + tabletComposer!.height).toBeLessThanOrEqual(700);
@@ -1980,10 +1981,11 @@ test('progress opens the existing calculation evidence without stacking dialogs'
     await page.keyboard.press('Escape');
     await expect(evidence).not.toBeVisible();
     await expect(trigger).toBeFocused();
+    // The answer itself opens in the explorer beside the conversation, its SQL a tool there.
     await page.locator('.answer-evidence > button').first().click();
-    await expect(evidence).toBeVisible();
-    await evidence
-      .locator('.answer-details-tools')
+    await expect(answerExplorer(page)).toBeVisible();
+    await answerExplorer(page)
+      .locator('.answer-explorer-tools')
       .getByRole('button', { name: 'SQL 보기', exact: true })
       .click();
     await expect(

@@ -1,4 +1,4 @@
-import { conversationHistory } from './conversation-navigation';
+import { conversationHistory, answerExplorer } from './conversation-navigation';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { showcase, showcaseQuestions, showcaseSnapshot, knowledgePage } from './showcase';
 
@@ -168,10 +168,11 @@ test("an answer's model fits its frame and is centred, a tall table too", async 
     .first()
     .click();
   await page.getByRole('button', { name: '자세히 보기' }).first().click();
-  const desk = page.getByRole('dialog', { name: '답변 자세히 보기' });
+  // The explorer shows the answer's model in its basis tab, beside the conversation.
+  const desk = answerExplorer(page);
   await desk.getByRole('tab', { name: '근거 흐름' }).click();
-  const dialog = page.getByRole('dialog').last();
-  await dialog.getByRole('button', { name: '모형으로 보기' }).click();
+  const dialog = desk;
+  await dialog.getByRole('button', { name: '모형으로 보기' }).first().click();
   const steps = dialog.getByRole('navigation', { name: '답이 만들어진 단계' });
   await expect(steps).toBeVisible({ timeout: 20_000 });
   await page.waitForTimeout(2200);
@@ -194,7 +195,12 @@ test("an answer's model fits its frame and is centred, a tall table too", async 
   const sieves = dialog.locator('[data-anchor^="sieve:"]');
   const last = (await sieves.nth((await sieves.count()) - 1).boundingBox())!;
   const middle = (left.x + last.x + last.width) / 2;
-  const free = caption.x + caption.width;
-  const centre = (free + frame.x + frame.width) / 2;
-  expect(Math.abs(middle - centre)).toBeLessThan((frame.x + frame.width - free) * 0.12);
+  // Beside the model on a wide frame, the caption leaves what is right of it; under the
+  // model (the answer explorer's narrow column), it leaves the model's whole width.
+  const stage = (await dialog.locator('.diorama-answer canvas').first().boundingBox())!;
+  const below = caption.y >= stage.y + stage.height - 1;
+  const free = below ? stage.x : caption.x + caption.width;
+  const end = below ? stage.x + stage.width : frame.x + frame.width;
+  const centre = (free + end) / 2;
+  expect(Math.abs(middle - centre)).toBeLessThan((end - free) * 0.12);
 });
