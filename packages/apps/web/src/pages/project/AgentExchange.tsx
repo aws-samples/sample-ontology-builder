@@ -46,6 +46,7 @@ export function AgentExchange({
   requestHeader,
   requestProgress,
   ownsRequestProgress = false,
+  requestChoosing = false,
   requestWork,
   responseHost,
   consolidated,
@@ -64,6 +65,8 @@ export function AgentExchange({
   requestHeader?: ReactNode;
   requestProgress?: ReactNode;
   ownsRequestProgress?: boolean;
+  /** The request this exchange owns waits on the person's choice, not on results. */
+  requestChoosing?: boolean;
   requestWork?: {
     turn?: AgentTurn;
     question?: Question;
@@ -120,7 +123,12 @@ export function AgentExchange({
     turn?.status === 'completed' ||
     (question.status !== 'running' && turn?.status !== 'running' && turn?.status !== 'queued');
   const awaitingResults =
-    holdResults && settled && turn?.status !== 'waiting' && !needsChoice && !requestWork;
+    holdResults &&
+    settled &&
+    turn?.status !== 'waiting' &&
+    !needsChoice &&
+    !requestChoosing &&
+    !requestWork;
   // The parent still holds the orchestration slot until completion; reveal a
   // choice now but wait to accept its continuation. Waiting turns keep prior behavior.
   const canSubmitChoice = settled && !['queued', 'running'].includes(turn?.status ?? '');
@@ -371,7 +379,10 @@ export function AgentExchange({
               turn={
                 question.cancel_requested
                   ? { ...(requestWork?.turn ?? turn), cancel_requested: true }
-                  : (requestWork?.turn ?? turn)
+                  : requestChoosing && !requestWork && turn.status === 'completed'
+                    ? // Said as waiting for the choice, never as loading or done.
+                      { ...turn, status: 'waiting' }
+                    : (requestWork?.turn ?? turn)
               }
               forceActive={
                 awaitingResults ||

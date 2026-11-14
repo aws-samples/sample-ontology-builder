@@ -1470,3 +1470,26 @@ test('a request holding its results cannot expose their evidence through progres
   const history = await openProcessHistory(container);
   expect(within(history).queryByRole('group', { name: '계산 결과의 근거' })).toBeNull();
 });
+
+test('a held request waiting on the person says it waits for the choice, not that results load', () => {
+  const draw = (requestChoosing: boolean) => (
+    <AgentExchange
+      exchange={{ question: { ...parent, status: 'chat' }, turn, results: [] }}
+      holdResults
+      ownsRequestProgress
+      requestChoosing={requestChoosing}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={actions}
+    />
+  );
+  const { container, rerender } = render(draw(false));
+  const workspace = screen.getByRole('region', { name: '답변 진행' });
+  expect(within(workspace).getByRole('status')).toHaveTextContent('결과 불러오는 중');
+  rerender(draw(true));
+  expect(within(workspace).getByRole('status')).toHaveTextContent('선택을 기다리는 중');
+  expect(within(workspace).getByRole('status')).not.toHaveTextContent('결과 불러오는 중');
+  expect(container.querySelector('.agent-workspace[data-active]')).toBeNull();
+});
