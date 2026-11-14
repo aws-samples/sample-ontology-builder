@@ -627,6 +627,7 @@ export function Conversation({
                     exchange={exchange}
                     holdResults={heldRequestIds.has(exchange.question.id)}
                     ownsRequestProgress={ownsFamily}
+                    requestChoosing={ownsFamily && Boolean(family?.progress?.pending.length)}
                     requestWork={
                       ownsFamily &&
                       family === activeFamily &&
