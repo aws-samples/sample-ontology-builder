@@ -335,6 +335,58 @@
     }
    }
   },
+  "/projects/{project_id}/mcp-connections": {
+   "post": {
+    "tags": [
+     "mcp"
+    ],
+    "summary": "Create Connection",
+    "operationId": "create_connection_projects__project_id__mcp_connections_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConnectionScope"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ScopedConnection"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/sources/athena-glue/trust": {
    "get": {
     "tags": [
@@ -3355,6 +3407,65 @@
    }
   },
   "/projects/{project_id}/conversations/{conversation_id}": {
+   "patch": {
+    "tags": [
+     "questions"
+    ],
+    "summary": "Rename Conversation Route",
+    "operationId": "rename_conversation_route_projects__project_id__conversations__conversation_id__patch",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "conversation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Conversation Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConversationRename"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Conversation"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
    "delete": {
     "tags": [
      "questions"
@@ -17046,6 +17157,30 @@
     ],
     "title": "Condition"
    },
+   "ConnectionScope": {
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "current",
+       "selected",
+       "all"
+      ],
+      "title": "Mode",
+      "default": "current"
+     },
+     "project_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 100,
+      "title": "Project Ids"
+     }
+    },
+    "type": "object",
+    "title": "ConnectionScope"
+   },
    "ContextReview": {
     "properties": {
      "draft": {
@@ -17314,6 +17449,21 @@
      "conversations"
     ],
     "title": "ConversationList"
+   },
+   "ConversationRename": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Title"
+     }
+    },
+    "type": "object",
+    "required": [
+     "title"
+    ],
+    "title": "ConversationRename"
    },
    "CreateContext": {
     "properties": {
@@ -30556,6 +30706,39 @@
     "title": "ScopeValue",
     "description": "What a table's rows are of, measured: a value of another table's code column whose\nentities it holds (a game's user master and the game code its users' payments\ncarry), its containment (the share of that value's entities this table holds), the\nmargin over the next table of its family, and the entities it was measured on\n(knowledge/discriminator.py)."
    },
+   "ScopedConnection": {
+    "properties": {
+     "client_id": {
+      "type": "string",
+      "title": "Client Id"
+     },
+     "project_ids": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Project Ids"
+     },
+     "subject": {
+      "type": "string",
+      "title": "Subject"
+     }
+    },
+    "type": "object",
+    "required": [
+     "client_id",
+     "project_ids",
+     "subject"
+    ],
+    "title": "ScopedConnection"
+   },
    "Segment": {
     "properties": {
      "document_context": {
@@ -33464,6 +33647,18 @@
       "type": "array",
       "title": "Progress",
       "default": []
+     },
+     "progress_detail": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Progress Detail"
      },
      "withheld": {
       "type": "string",

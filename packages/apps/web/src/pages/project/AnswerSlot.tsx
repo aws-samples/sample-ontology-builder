@@ -1,5 +1,5 @@
 import type { AnswerExplorerTab } from './AnswerExplorer';
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
 import type { AnswerTrace } from '../source/knowledge-search';
@@ -16,7 +16,7 @@ export type SlotActions = {
   trace: (question: Question) => void;
   untrace: () => void;
   /** Opens the answer explorer on a question, on the given tab (its overview by default). */
-  openDesk: (id: string, tab?: AnswerExplorerTab) => void;
+  openDesk: (id: string, tab?: AnswerExplorerTab, row?: number) => void;
   reply: (id: string, answer: ClarifyReply) => void;
   replyBatch?: (items: ClarificationBatchItem[]) => void;
   remember: (id: string, index: number) => void;
@@ -65,6 +65,7 @@ export const AnswerSlot = memo(function AnswerSlot({
   hostNote,
   hostRefusal,
   proseBelow,
+  beforeResponse,
 }: {
   question: Question;
   picked: boolean;
@@ -93,6 +94,8 @@ export const AnswerSlot = memo(function AnswerSlot({
   hostRefusal?: HostRefusal;
   /** The agent's final prose shown under this result card. */
   proseBelow?: string;
+  /** Progress between the person's question and the assistant's response. */
+  beforeResponse?: ReactNode;
 }) {
   const answered = question.status === 'answered' && Boolean(question.answer);
   return (
@@ -112,6 +115,7 @@ export const AnswerSlot = memo(function AnswerSlot({
         hostNote={hostNote}
         hostRefusal={hostRefusal}
         proseBelow={proseBelow}
+        beforeResponse={beforeResponse}
         onContentReady={onContentReady}
         embedded={embedded}
         finishing={turn?.status === 'completed' && !turn.withheld && !turn.cancel_requested}
@@ -147,7 +151,8 @@ export const AnswerSlot = memo(function AnswerSlot({
         onOpenDesk={
           answered ||
           (responseMode !== 'preface' && documentAnswerPassages(question, turn).length > 0)
-            ? () => act.openDesk(question.id)
+            ? (row) =>
+                row == null ? act.openDesk(question.id) : act.openDesk(question.id, 'explore', row)
             : undefined
         }
         suggestions={embedded ? NONE : offered(suggestions, turn, question)}

@@ -1,3 +1,4 @@
+import { agentWorking } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import type { Question, Answer } from '../src/lib/questions';
@@ -389,7 +390,9 @@ for (const order of permutations)
     };
     const visibleResults = async (rows: string[]) => {
       await expect(page.getByRole('cell', { name: /^CURRENT-/ })).toHaveText(rows);
-      await expect(page.getByRole('cell', { name: 'PREVIOUS-KEPT', exact: true })).toHaveCount(1);
+      await expect(page.getByRole('cell', { name: /^PREVIOUS-KEPT(?: 결과 선택)?$/ })).toHaveCount(
+        1,
+      );
       await expect(page.locator('.request-selection-summary')).toHaveCount(1);
     };
     const held = () => visibleResults([]);
@@ -479,7 +482,7 @@ for (const order of permutations)
           inputs: [...document.querySelectorAll('.conversation-choices .scope-selection')].filter(
             visible,
           ).length,
-          busy: [...document.querySelectorAll('.request-work')].some(visible),
+          busy: [...document.querySelectorAll('.agent-workspace[data-active]')].some(visible),
           choose: [...document.querySelectorAll('.conversation-progress-choose')].filter(visible)
             .length,
           missingReceipts,
@@ -539,7 +542,7 @@ for (const order of permutations)
       };
       turns.set(active.id, active);
       await emit(active.id, { type: 'agent_turn', turn: active });
-      await expect(page.locator('.request-work')).toHaveCount(1);
+      await expect(agentWorking(page)).toHaveCount(1);
       await held();
       // Start from children the browser has read as running, then let their ordinary
       // polling read answered receipts before granting any result_ready permission.
@@ -588,7 +591,7 @@ for (const order of permutations)
         await twoFrames();
         // Replayed ready events and old revisions cannot duplicate or withdraw a result.
         await visibleResults(certified);
-        await expect(page.locator('.request-work')).toHaveCount(1);
+        await expect(agentWorking(page)).toHaveCount(1);
       }
       await page.screenshot({ path: info.outputPath('certified-children-before-final.png') });
       await page.evaluate(
@@ -597,10 +600,22 @@ for (const order of permutations)
       );
       await publish(3, leaves);
       await expect(page.getByRole('cell', { name: /^CURRENT-/ })).toHaveCount(5);
-      await expect(page.locator('.request-work')).toHaveCount(0);
-      const finalOrder = await page.locator('.request-results td').allTextContents();
-      expect(finalOrder.filter((x) => x.startsWith('CURRENT-'))).toEqual(expected);
-      await expect(page.getByRole('cell', { name: 'PREVIOUS-KEPT', exact: true })).toHaveCount(1);
+      await expect(agentWorking(page)).toHaveCount(0);
+      // Results seen live keep their place and order (fa96af1e3: no move into a separate
+      // consolidated block): every result once, the live ones as they were certified, and
+      // the held ledger with its own step.
+      const finalOrder = (
+        await page.getByRole('cell', { name: /^CURRENT-/ }).allTextContents()
+      ).map((x) => x.trim());
+      expect([...finalOrder].sort()).toEqual([...expected].sort());
+      const live = page.locator(`[data-turn="step-3"]`).getByRole('cell', { name: /^CURRENT-/ });
+      expect((await live.allTextContents()).map((x) => x.trim())).toEqual(certified);
+      await expect(
+        page.locator(`[data-turn="step-2"]`).getByRole('cell', { name: /^CURRENT-LEDGER/ }),
+      ).toHaveCount(1);
+      await expect(page.getByRole('cell', { name: /^PREVIOUS-KEPT(?: 결과 선택)?$/ })).toHaveCount(
+        1,
+      );
       await expect(page.locator('.request-selection-summary')).toHaveCount(1);
       await expect(page.locator('.request-selection-entry')).toHaveCount(6);
       await expectTargetOverview();

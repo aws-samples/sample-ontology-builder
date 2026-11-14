@@ -2,7 +2,7 @@ import i18n, { locale } from '../i18n';
 import { request } from './api';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import type { AnswerEvent, Following } from './answerStream';
-import type { LiveEvent } from './agentProgress';
+import type { LiveEvent, ProgressEvent } from './agentProgress';
 import type { components } from './api/schema.gen';
 import type { ClarificationBatchItem, ClarifyReply, Question } from './questions';
 import { beginResponseTiming } from './responseTiming';
@@ -66,6 +66,8 @@ export type AgentTurn = {
     stage: string;
     step: string;
   }[];
+  /** Stored, scoped detailed history for completed turns opened again later. */
+  progress_detail?: ProgressEvent | null;
   withheld: string;
   /** What the turn told the person as it worked, kept after it ends (narration lines). */
   narration?: { sequence: number; source: 'agent' | 'host'; kind: string; text: string }[];

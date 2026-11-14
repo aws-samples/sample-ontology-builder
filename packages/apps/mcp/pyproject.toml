@@ -22,6 +22,7 @@ knoria-mcp-contract = { workspace = true }
 
 [project.scripts]
 knoria-mcp = "knoria_mcp.cli:main"
+knoria-mcp-connect = "knoria_mcp.connect:main"
 
 [build-system]
 requires = ["uv_build>=0.12.0,<0.13.0"]

@@ -97,6 +97,13 @@ export function AgentResponse({
   const { t } = useTranslation('agent');
   const language = locale();
   const sameLanguage = !question.response_language || question.response_language === language;
+  // Data drafts can still be revised during answer review. Only the public
+  // narration, published sections and final Question belong in the answer.
+  const dataReply = Boolean(
+    question.parts?.length ||
+    turn.question_ids.length ||
+    turn.calls.some((call) => ['ask', 'reply', 'get_question'].includes(call.name)),
+  );
   const running = question.status === 'running';
   const blocked = Boolean(
     question.withheld ||
@@ -118,6 +125,7 @@ export function AgentResponse({
     text: draft,
     before,
     placement: mode,
+    dataReply,
   });
   const [animated, setAnimated] = useState(running);
   if (running && !animated) setAnimated(true);
@@ -132,6 +140,7 @@ export function AgentResponse({
       text: draft,
       before: newResponse ? before : held.before,
       placement: newResponse ? mode : held.placement,
+      dataReply: newResponse ? dataReply : held.dataReply,
     });
   }
   useEffect(() => {
@@ -151,7 +160,13 @@ export function AgentResponse({
   // that fragment, but never a later model response that happens to start the same way.
   const consumed = draftIsConsumed(prefaces, pending, held.before);
   const pendingVisible =
-    sameLanguage && Boolean(pending.trim()) && !consumed && !seen.has(normalized(pending));
+    sameLanguage &&
+    Boolean(pending.trim()) &&
+    !consumed &&
+    !seen.has(normalized(pending)) &&
+    // Preserve a pre-tool introduction already shown in this same model call,
+    // but never put a later calculation draft into that introduction's surface.
+    (!dataReply || (!held.dataReply && held.call === turn.model_calls));
   const current = sections.length
     ? ''
     : question.status === 'chat'
@@ -198,7 +213,13 @@ export function AgentResponse({
       className={`answer-chat-text agent-prose${mode !== 'preface' && running && (pendingVisible || sections.length) ? ' agent-response' : ''}`}
       aria-busy={running || undefined}
     >
-      {text && <ModelMarkdown key="prose" text={text} animate={animated} />}
+      {text && (
+        <ModelMarkdown
+          key="prose"
+          text={text}
+          animate={animated && !(dataReply && mode === 'answer')}
+        />
+      )}
       {sections.map((section, index) => {
         const basis = section.kinds.join(':');
         const previous = sections[index - 1]?.kinds.join(':');

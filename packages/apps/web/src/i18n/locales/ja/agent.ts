@@ -1,11 +1,23 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/agent';
 export default {
+  work: {
+    loadingResults: '結果を読み込み中',
+    title: '回答の進行',
+    stages: '回答の段階',
+    basis: '基準確認',
+    data: '資料確認',
+    answer: '回答整理',
+    waiting: '選択を待っています',
+  },
   preview: {
     title: '計算結果',
     waiting: '計算と結果の検証は完了しました。併せて示す文書の根拠を確認しています。',
   },
   calculation: {
+    updating: '計算基準を確認しています。',
+    unavailable: '保存された計算基準はありません。',
+    completedTitle: '計算基準',
     title: '現在の計算基準',
     measures: '指標',
     groups: '分類',
@@ -14,6 +26,16 @@ export default {
     period: '期間',
   },
   activity: {
+    understanding: '質問の指標と期間を確認しています。',
+    checking_definition: '登録された指標の定義を確認しています。',
+    choosing_service: '照会範囲の選択肢を整理しています。',
+    reading_documents: '関連文書から根拠を探しています。',
+    waiting_for_data: '前の照会の完了を待っています。',
+    reviewing_results: '照会した値と依頼条件を照合しています。',
+    composing: '確認した結果を回答にまとめています。',
+    checking_answer: '依頼内容や説明に漏れがないか確認しています。',
+    coverage_repair: '確認が必要な部分を補っています。',
+    retrying_model: '接続の復旧を試みています。',
     preparing_knowledge: '質問に必要なプロジェクトの知識と定義を読み込んでいます。',
     searching_schema: '質問に関連する指標とテーブルを探しています。',
     interpreting_question: '定義と関係に基づいて計算基準を整理しています。',
@@ -33,9 +55,11 @@ export default {
   seconds: '{{count}}秒',
   disconnected: '処理は続いています。再接続すると続きが表示されます。',
   moreParts: '確認中の部分がまだあります',
+  foldedSteps: '省略された{{count}}ステップ',
   moreSteps: '前の{{count}}ステップ',
   stepNow: '{{label}}中…',
   steps: {
+    retrying_model: { plain: 'AI接続を再試行' },
     preparing_knowledge: { plain: '知識を準備' },
     searching_schema: { plain: '関連知識を検索' },
     interpreting_question: { plain: '計算基準を整理' },

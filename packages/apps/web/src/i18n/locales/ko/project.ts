@@ -1,4 +1,92 @@
 export default {
+  mcp: {
+    access: {
+      title: '연결의 접근 범위',
+      limit: '제한된 연결 범위가 너무 많습니다. 관리자에게 사용하지 않는 연결 정리를 요청하세요.',
+      current: '현재 프로젝트만',
+      selected: '여러 프로젝트 선택',
+      all: '전체 프로젝트',
+      allHint: '이 계정이 접근할 수 있는 모든 프로젝트를 사용할 수 있습니다.',
+      limitedHint:
+        '선택한 프로젝트만 조회·질문할 수 있습니다. 원래 계정의 권한도 그대로 적용됩니다.',
+      prepare: '이 범위로 연결 준비',
+      preparing: '접근 범위를 설정하는 중…',
+      ready: '접근 범위가 적용되었습니다',
+      reconnect: '외부 앱의 기존 연결도 새로 복사한 정보로 갱신하세요.',
+      loading: '프로젝트 목록을 불러오는 중…',
+      failed: '접근 범위를 설정하지 못했습니다. 프로젝트 권한을 확인하고 다시 시도하세요.',
+      unavailable:
+        '프로젝트별 MCP 접근 제한이 아직 활성화되지 않았습니다. 서버 업데이트가 필요합니다.',
+    },
+    open: '앱에 연결',
+    title: '다른 앱에서 Knoria 사용',
+    intro:
+      '사용할 앱을 선택하고 연결 정보를 복사하세요. 같은 프로젝트의 지식과 데이터를 질문할 수 있습니다.',
+    choose: '연결할 앱',
+    copy: '복사',
+    copyField: '{{field}} 복사',
+    copyConfig: '설정 복사',
+    url: 'MCP 서버 URL',
+    advanced: '로그인 설정 자세히',
+    callback: '등록할 콜백 URL',
+    publicClient:
+      '공개 OAuth 클라이언트이며 Client Secret은 없습니다. Secret이 필수인 연결 방식은 사용할 수 없습니다.',
+    signin: '앱에서 Knoria 계정으로 로그인하면 현재 계정의 프로젝트 접근 권한이 적용됩니다.',
+    unavailable:
+      '이 배포에 외부 MCP 연결 정보가 아직 설정되지 않았습니다. 관리자에게 원격 MCP 활성화를 요청하세요.',
+    start: '연결한 뒤 시작하기',
+    prompt:
+      'Knoria에서 프로젝트 {{projectId}}를 선택하고, 이 프로젝트에서 질문할 수 있는 지표와 데이터를 알려줘.',
+    copyPrompt: '시작 문구 복사',
+    claude: {
+      codeInstruction:
+        'Claude Code가 설치된 터미널에 아래 명령어를 붙여넣으세요. Knoria를 추가한 뒤 브라우저에서 로그인합니다.',
+      codeSetup:
+        'Claude Code가 받을 로컬 로그인 콜백이 아직 등록되지 않았습니다. 관리자에게 localhost 콜백 등록을 요청하세요.',
+      copyCommand: '연결 명령어 복사',
+      webTitle: 'Claude 웹·데스크톱에서 연결',
+      instruction:
+        'Claude의 설정 → 커넥터 → 사용자 지정 커넥터 추가에서 서버 URL을 붙여넣으세요. 고급 설정에 OAuth Client ID를 입력합니다.',
+      setup:
+        'Claude의 로그인 콜백이 아직 등록되지 않았습니다. 아래 로그인 설정의 콜백 URL을 관리자가 등록한 뒤 연결할 수 있습니다.',
+    },
+    quick: {
+      instruction: '아래 버튼으로 Knoria에 로그인하면 Quick에 붙여넣을 JSON이 복사됩니다.',
+      signInCopy: '로그인하고 JSON 복사',
+      signingIn: '로그인 기다리는 중…',
+      copyJson: 'Quick JSON 다시 복사',
+      jsonCopied: 'Quick용 JSON을 복사했습니다',
+      jsonReady: '로그인 완료 · JSON 복사 버튼을 눌러주세요',
+      pasteJson: 'Quick의 Add MCP → Remote → Paste JSON에 붙여넣고 Apply를 누르세요.',
+      validUntil: '{{time}}까지 유효 · 만료되면 다시 로그인해 복사하세요.',
+      loginFailed: '로그인을 완료하지 못했습니다. 팝업 허용 여부를 확인하고 다시 시도하세요.',
+      finishingLogin: '로그인을 마무리하고 있습니다. 원래 창으로 돌아가세요.',
+      webSetup: '웹 로그인 복귀 주소가 아직 등록되지 않았습니다. 관리자 설정이 필요합니다.',
+      terminalAlternative: '터미널로 연결하기',
+      setup:
+        '로그인 도구가 받을 localhost 콜백이 아직 등록되지 않았습니다. 관리자에게 콜백 등록을 요청하세요.',
+      copyCommand: '터미널 명령어 복사',
+      commandCopied: '터미널용 명령어를 복사했습니다',
+      login: '1. 터미널에서 실행하고 로그인',
+      runInTerminal:
+        '터미널 앱을 열고 아래 명령어를 붙여넣은 뒤 Enter를 누르세요. 열리는 브라우저에서 Knoria에 로그인합니다.',
+      showCommand: '명령어 보기',
+      pasteTitle: '2. Quick에 생성된 JSON 붙여넣기',
+      pasteAfterLogin:
+        '터미널에 “인증된 Quick JSON을 클립보드에 복사했습니다”가 나오면 준비 완료입니다. Quick의 Add MCP → Remote → Paste JSON에 붙여넣고 Apply를 누르세요. 붙여넣는 내용은 { 로 시작하는 JSON입니다.',
+      expiry: '토큰이 만료되면 이 창에서 다시 로그인해 JSON을 복사하고 Quick 설정을 갱신하세요.',
+      callback:
+        '이 붙여넣기 형식에는 OAuth Client ID 항목이 없습니다. 인증이 실패하면 Quick의 OAuth 지원 방식과 서버의 Client ID·콜백 설정을 확인해야 합니다.',
+    },
+    codex: {
+      instruction:
+        'Codex가 설치된 터미널에 아래 명령어를 붙여넣으세요. Knoria 연결 설정을 자동으로 저장한 뒤 로그인을 시작합니다.',
+      setup:
+        '처음 연결할 때 명령어가 출력하는 OAuth callback URL을 관리자에게 전달해 등록하세요. 등록 후 아래 로그인 설정에서 로그인 명령을 다시 실행할 수 있습니다.',
+      copyCommand: '연결 명령어 복사',
+      login: '로그인 다시 실행',
+    },
+  },
   requestSelection: {
     scopeCount: '세부 조회 {{count}}개',
     history: '선택 이력',
@@ -439,10 +527,10 @@ export default {
     resultsTogether: '모든 항목의 처리가 끝나면 결과를 함께 표시합니다.',
     resultsArriving: '확인된 계산 결과부터 표시하고 있습니다. 나머지 항목은 계속 처리합니다.',
     label: '이 요청의 진행 상황',
-    working: '선택한 항목을 확인하고 있습니다',
+    working: '요청한 항목을 확인하고 있습니다',
     waiting: '선택을 기다리고 있습니다',
     settled: '항목별 결과를 확인해 주세요',
-    complete: '선택한 조회가 종료되었습니다',
+    complete: '요청한 조회가 완료되었습니다',
     needsReview: '일부 결과를 확정하지 못했습니다',
     empty: '결과 없음 {{count}}개',
     unconfirmed: '확인 필요 {{count}}개',
@@ -541,6 +629,24 @@ export default {
     open: '사이드바 열기',
   },
   conversations: {
+    rename: {
+      action: '{{title}} 이름 바꾸기',
+      title: '이름 바꾸기',
+      label: '대화 이름',
+      save: '저장',
+      saving: '저장하는 중…',
+      forbidden: '대화를 시작한 사람이나 프로젝트 소유자만 이름을 바꿀 수 있습니다.',
+      failed: '이름을 바꾸지 못했습니다. 다시 시도하세요.',
+    },
+    clear: {
+      title: '대화 이력 전체 삭제',
+      confirm: '대화 {{count}}개를 모두 삭제할까요?',
+      what: '현재 프로젝트의 내 대화 이력과 그 안의 질문·답변이 모두 지워집니다. 되돌릴 수 없습니다.',
+      submit: '전체 삭제',
+      progress: '{{total}}개 중 {{count}}개 삭제됨',
+      failed: '대화 {{count}}개를 삭제하지 못했습니다. 아래 대화는 이력에 남아 있습니다.',
+      retry: '남은 대화 다시 삭제',
+    },
     more: '{{title}} 더보기',
     active: '현재 대화',
     history: '대화 이력',
@@ -565,6 +671,26 @@ export default {
     },
   },
   explorer: {
+    visual: {
+      source: '원본 자료',
+      fields: '자료의 항목',
+      target: '집계 대상',
+      identity: '식별 항목',
+      keep: '이 조건만 포함',
+      rows: '자료의 행',
+      unique: '중복 제거 후 세기',
+      group: '이 항목으로 나눔',
+      moreFields: '다른 항목 {{count}}개',
+      reference: '원문 설명',
+      unrecorded: '항목 구조가 기록되지 않았습니다.',
+      openResult: '결과 확인',
+    },
+    origins: {
+      title: '각 지표의 집계 기준',
+      intro: '지표를 누르면 계산 기준과 세부 정보를 확인할 수 있습니다.',
+      unrecorded: '출처 연결 기록 없음',
+      inspect: '{{label}} 집계 기준 보기',
+    },
     tools: { model: '모형', flow: '흐름', graph: '지식', save: '저장' },
     board: {
       resultBasis: '이 결과의 기준',
@@ -588,6 +714,11 @@ export default {
       selectValue: '{{label}} · {{value}} 선택',
       scale: '높이 = 값 · 같은 척도',
       flatScale: '막대 길이 = 값 · 같은 척도',
+      visualReading: '자료에서 결과까지',
+      readSources: '사용한 자료',
+      splitBy: '나눈 기준',
+      areaScale: '원의 면적은 값에 비례합니다',
+      inspectBranch: '결과를 눌러 자세히 보기',
       exact: '반환된 값 그대로',
       previous: '이전 결과',
       next: '다음 결과',
@@ -641,6 +772,7 @@ export default {
     versionUnavailable: '답변 당시의 정의를 확인할 수 없어 저장된 읽기 기록만 표시합니다.',
     conditions: '적용한 조건과 제외 기준',
     selectedResult: '선택한 결과',
+    drill: { navigation: '답변 상세 탐색', back: '돌아가기 · {{page}}' },
     clearSelection: '결과 선택 해제',
     rowHint: '이 선택은 반환된 결과 한 행입니다. 세부 내역은 이어서 질문해 조회할 수 있습니다.',
     askRow: '이전 질문: {{question}}\n선택한 결과: {{row}}\n이 결과의 세부 내역을 조회해서 보여줘.',

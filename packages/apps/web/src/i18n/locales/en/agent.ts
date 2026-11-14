@@ -1,12 +1,24 @@
 import type { Messages } from '../../messages';
 import type ko from '../ko/agent';
 export default {
+  work: {
+    loadingResults: 'Loading results',
+    title: 'Answer progress',
+    stages: 'Answer stages',
+    basis: 'Criteria',
+    data: 'Sources',
+    answer: 'Answer',
+    waiting: 'Waiting for your choice',
+  },
   preview: {
     title: 'Calculation result',
     waiting:
       'The calculation and result checks are complete. Supporting document evidence is still being checked.',
   },
   calculation: {
+    updating: 'Checking the calculation basis.',
+    unavailable: 'No calculation basis was recorded.',
+    completedTitle: 'Calculation basis',
     title: 'Current calculation criteria',
     measures: 'Measures',
     groups: 'Groups',
@@ -15,6 +27,16 @@ export default {
     period: 'Period',
   },
   activity: {
+    understanding: 'Checking the measures and time period in your question.',
+    checking_definition: 'Checking the recorded measure definitions.',
+    choosing_service: 'Preparing the scope choices for the query.',
+    reading_documents: 'Finding supporting evidence in the documents.',
+    waiting_for_data: 'Waiting for the earlier query to finish.',
+    reviewing_results: 'Comparing the returned values with your request.',
+    composing: 'Putting the checked results into an answer.',
+    checking_answer: 'Checking that the answer covers the full request.',
+    coverage_repair: 'Completing the remaining checks.',
+    retrying_model: 'Trying to restore the connection.',
     preparing_knowledge: 'Loading the project knowledge and definitions needed for this question.',
     searching_schema: 'Finding measures and tables relevant to the question.',
     interpreting_question:
@@ -36,9 +58,11 @@ export default {
   seconds: '{{count}}s',
   disconnected: 'The work continues. Reconnect to follow the answer.',
   moreParts: 'More parts are still being checked',
+  foldedSteps: '{{count}} hidden steps',
   moreSteps: '{{count}} earlier steps',
   stepNow: '{{label}}…',
   steps: {
+    retrying_model: { plain: 'Retrying AI connection' },
     preparing_knowledge: { plain: 'Preparing project knowledge' },
     searching_schema: { plain: 'Finding relevant knowledge' },
     interpreting_question: { plain: 'Establishing calculation criteria' },

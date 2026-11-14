@@ -41,6 +41,7 @@ class TurnProgress(BaseModel):
 # sentence made from fixed templates (agent_steps.TEMPLATES).
 StepCode = Literal[
     "understanding",
+    "retrying_model",
     "checking_definition",
     "choosing_service",
     "reading_documents",
@@ -551,6 +552,8 @@ class TurnView(BaseModel):
     revision: int = 0
     draft: str = ""
     progress: list[TurnProgress] = []
+    # The same scoped step history served by SSE, available when reopening a finished turn.
+    progress_detail: dict[str, Any] | None = None
     withheld: str = ""
     # What the turn told the person as it worked, kept after it ends (agent_steps).
     narration: list[NarrationView] = []
@@ -566,6 +569,8 @@ def view(
 ) -> TurnView:
     """`readable_documents`: the documents its reader may see now (AgentService
     .documents_readable); None shows no document passage."""
+    from application.questions.agent_steps import progress_event
+
     return TurnView(
         **turn.model_dump(
             include={
@@ -592,6 +597,13 @@ def view(
         question_ids=[] if withheld else turn.result_ids(),
         draft="" if withheld or turn.cancel_requested or turn.status in ENDED else turn.draft,
         progress=[] if withheld else turn.progress,
+        progress_detail=(
+            progress_event(
+                turn, now=turn.finished_at, readable_documents=readable_documents or set()
+            )
+            if not withheld and turn.status in ENDED
+            else None
+        ),
         withheld=withheld,
         narration=[] if withheld else narration_views(turn),
         current_plans=(

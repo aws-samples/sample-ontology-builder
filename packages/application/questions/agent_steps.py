@@ -43,6 +43,11 @@ MAX_WORD = 80
 # Each step's sentence: (with its words, without). A sentence with words is used only when
 # every slot it names is filled.
 TEMPLATES: dict[StepCode, dict[str, tuple[tuple[str, str], ...]]] = {
+    "retrying_model": {
+        "ko": (("", "AI 연결을 다시 시도하고 있습니다"),),
+        "en": (("", "Retrying the connection to the AI service"),),
+        "ja": (("", "AIサービスへの接続を再試行しています"),),
+    },
     "preparing_knowledge": {
         "ko": (("", "접근 가능한 프로젝트 지식과 정의를 준비하고 있습니다"),),
         "en": (("", "Preparing the project knowledge and definitions you can access"),),

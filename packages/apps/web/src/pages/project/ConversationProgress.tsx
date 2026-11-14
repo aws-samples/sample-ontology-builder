@@ -29,7 +29,9 @@ export function ConversationProgress({
     failed.length +
     cancelled.length +
     unavailable.length;
-  if (total < 2 && !pending.length && !unconfirmed.length && !progress.preparing) return null;
+  // A single question's work is already shown in its answer. This summary is for
+  // real choices, multiple result items, or a result that still needs review.
+  if (total < 2 && !pending.length && !unconfirmed.length) return null;
   const working = requestInProgress(progress);
   const choosing = pending.length > 0 && canChoose;
   const viewing = results.length > 0 && !working;
@@ -112,7 +114,7 @@ export function ConversationProgress({
         <div>
           <strong>{t(`progress.${title}`)}</strong>
           <p>{counts.join(' · ')}</p>
-          {working && (
+          {working && total > 1 && (
             <p className="conversation-progress-results-note">
               {t(showingResults ? 'progress.resultsArriving' : 'progress.resultsTogether')}
             </p>

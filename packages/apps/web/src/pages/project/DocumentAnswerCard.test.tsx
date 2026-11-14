@@ -217,7 +217,7 @@ test('opening the original uses the authorized endpoint and reports errors witho
 });
 
 test('an editor may still keep the document answer as an evaluation reference', () => {
-  const snapshot = { project_id: 'p' } as unknown as KnowledgeSnapshot;
+  const snapshot = { project_id: 'p', tables: [], metrics: [] } as unknown as KnowledgeSnapshot;
   render(
     <QueryClientProvider client={new QueryClient()}>
       <AnswerCard

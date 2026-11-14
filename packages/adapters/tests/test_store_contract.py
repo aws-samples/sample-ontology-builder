@@ -71,6 +71,44 @@ def store(kind, memory, dynamo):
     return memory() if kind == "memory" else dynamo(TABLE)
 
 
+def test_mcp_grants_are_bound_to_owner_and_project_set(kind):
+    from adapters.persistence.mcp_connections import DynamoMcpGrantStore
+    from application.mcp_connections import InMemoryMcpGrantStore, McpConnectionGrant
+
+    grants = store(kind, InMemoryMcpGrantStore, DynamoMcpGrantStore)
+    first = McpConnectionGrant(
+        client_id="client-a", owner="alice", project_ids=["a", "b"], created_at=AT
+    )
+    assert grants.put_if_absent(first)
+    assert grants.find("alice", ["b", "a"]) == first
+    assert grants.find("bob", ["a", "b"]) is None
+    assert grants.find("alice", ["a"]) is None
+    assert not grants.put_if_absent(first.model_copy(update={"client_id": "client-duplicate"}))
+    assert grants.get("client-duplicate") is None
+    assert grants.get("client-a") == first
+
+
+def test_mcp_grant_capacity_is_atomic_and_existing_scopes_remain_reusable(kind, monkeypatch):
+    from adapters.persistence import mcp_connections as dynamo
+    from application import mcp_connections as memory
+    from application.refusals import Refused
+
+    monkeypatch.setattr(memory, "MAX_SCOPED_CONNECTIONS", 1)
+    monkeypatch.setattr(dynamo, "MAX_SCOPED_CONNECTIONS", 1)
+    grants = store(kind, memory.InMemoryMcpGrantStore, dynamo.DynamoMcpGrantStore)
+    first = memory.McpConnectionGrant(
+        client_id="first", owner="alice", project_ids=["a"], created_at=AT
+    )
+    assert grants.put_if_absent(first)
+    assert not grants.put_if_absent(first.model_copy(update={"client_id": "duplicate"}))
+    with pytest.raises(Refused):
+        grants.put_if_absent(first.model_copy(update={"client_id": "second", "project_ids": ["b"]}))
+    assert grants.get("second") is None
+    assert grants.find("alice", ["b"]) is None
+    assert grants.find("alice", ["a"]) == first
+    assert grants.put_if_absent(first.model_copy(update={"client_id": "bob", "owner": "bob"}))
+
+
 def later(minutes: int) -> datetime:
     return AT + timedelta(minutes=minutes)
 
@@ -423,6 +461,27 @@ def test_conversations_read_back_by_their_user_most_recently_updated_first(kind)
     ]
 
 
+def test_renamed_conversation_survives_stale_activity_writes(kind):
+    conversations = store(kind, InMemoryConversationRepository, DynamoConversationRepository)
+    original = Conversation(
+        id="c",
+        project_id="p",
+        title="Original",
+        created_by="alice",
+        created_at=AT,
+        updated_at=AT,
+    )
+    conversations.put(original)
+    renamed = conversations.rename("p", "c", "Chosen name")
+    assert renamed.title == "Chosen name"
+    assert renamed.updated_at == AT
+    conversations.put(original.model_copy(update={"updated_at": later(9)}))
+    assert conversations.get("p", "c").title == "Chosen name"
+    assert conversations.of_user("p", "alice")[0].title == "Chosen name"
+    assert conversations.rename("p", "missing", "No recreation") is None
+    assert conversations.get("p", "missing") is None
+
+
 def test_documents_read_back_newest_first_and_count_their_extraction(kind):
     documents = store(kind, InMemoryDocumentRepository, DynamoDocumentRepository)
 
@@ -746,7 +805,8 @@ def deletion_stores(kind):
     return conversations, questions, turns, deletions, erased
 
 
-def test_a_conversation_hidden_is_listed_nowhere_and_its_records_go_once(kind):
+@pytest.mark.parametrize("renamed", [False, True])
+def test_a_conversation_hidden_is_listed_nowhere_and_its_records_go_once(kind, renamed):
     from application.questions.agent_models import AgentTurn
     from application.questions.conversation_deletion import (
         ConversationChanged,
@@ -765,6 +825,8 @@ def test_a_conversation_hidden_is_listed_nowhere_and_its_records_go_once(kind):
         updated_at=AT,
     )
     conversations.put(held)
+    if renamed:
+        held = conversations.rename("p", held.id, "Renamed conversation")
 
     def question(i: int, conversation_id: str = held.id) -> Question:
         return Question(
@@ -815,6 +877,7 @@ def test_a_conversation_hidden_is_listed_nowhere_and_its_records_go_once(kind):
     # The question ids the record held are the tombstone's too.
     assert set(hidden.question_ids) >= {"question-1"}
     assert conversations.get("p", held.id) is None
+    assert conversations.rename("p", held.id, "Cannot restore") is None
     assert conversations.of_user("p", "alice") == []
     assert deletions.deleted("p", held.id) == hidden
     assert deletions.hide(tombstone) == hidden  # hidden already: as it is

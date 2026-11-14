@@ -47,6 +47,7 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 | `step` | 언제 | `words` | ko 문장 (en / ja는 `TEMPLATES`) |
 |---|---|---|---|
 | `understanding` | 첫 모델 응답 | – | 질문을 이해하고 있습니다 |
+| `retrying_model` | 응답 내용이 도착하기 전의 일시적 AI 연결 실패를 재시도함 | – | AI 연결을 다시 시도하고 있습니다 |
 | `checking_definition` | `list_metrics`·`get_metric`·`describe_knowledge`·`explore_project_knowledge`·`get_source_context`, 용어 되묻기 준비 | `metric` 또는 `table` (있을 때) | '{metric}' 정의를 확인하고 있습니다 / '{table}' 정보를 확인하고 있습니다 / 프로젝트 정의를 확인하고 있습니다 |
 | `choosing_service` | 서비스·항목 선택지(`clarify` kind choice) 준비 | – | 어느 서비스나 항목인지 고를 선택지를 준비하고 있습니다 |
 | `reading_documents` | 문서·자료 묶음 도구 | `document` (있을 때) | '{document}' 자료를 읽고 있습니다 / 자료를 읽고 있습니다 |
@@ -63,6 +64,13 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 | `running_query` | 검증한 계획의 SQL 실행 | – | 확인한 조건으로 데이터를 계산하고 있습니다 |
 | `verifying_result` | 질문과 계산 결과를 검토 | – | 계산 결과가 질문의 의미와 맞는지 검토하고 있습니다 |
 | `finding_evidence` | 계산 뒤 함께 보여 줄 문서 근거를 확인 | – | 계산 결과와 함께 보여 드릴 문서 근거를 확인하고 있습니다 |
+
+일시적인 AI 오류는 해당 모델 응답에 한해 0.75초 뒤 한 번 재시도한다. 텍스트·도구 입력·
+추론 내용·사용량이 도착한 호출은 재시도하지 않는다. SDK의 자동 재시도는 꺼져 있으며,
+호스트가 취소·권한·실행 기한을 다시 확인하고 호출 한도 안에서 lease를 갱신한 뒤 요청한다.
+이미 실행한 데이터 도구는 다시 실행하지 않는다. 첫 실패의 사용량이 없으면 턴의 총 비용은
+미확인으로 유지한다. `agent.model_retry`와 `model_stream.transport`·`phase`는 요청 내용을
+기록하지 않고 재시도와 연결 실패 위치를 추적한다.
 
 모르는 `step`은 `text`를 그대로 보여 주면 된다. 화면이 자체 번역을 쓰려면 `step` + `words`로
 만든다. `words`에는 사람이 이미 화면에서 보는 말만 들어간다: 카탈로그의 지표·테이블 라벨,

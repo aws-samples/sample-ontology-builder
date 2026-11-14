@@ -94,6 +94,7 @@ export class McpEndpoint extends Construct {
   readonly resourceUrl: string;
   readonly issuerUrl: string;
   readonly scope: string;
+  readonly callbackUrls: string[];
   readonly role: Role;
 
   constructor(scope: Construct, id: string, props: McpEndpointProps) {
@@ -113,6 +114,7 @@ export class McpEndpoint extends Construct {
     });
     this.scope = `${this.resourceUrl}/access`;
     const redirects = callbacks(props.callbackUrls);
+    this.callbackUrls = [...new Set([...redirects, `${props.appUrl}/mcp/callback`])];
     const allowedOrigins = origins(props.allowedOrigins);
     this.client = new UserPoolClient(this, 'Client', {
       userPool: props.userPool,
@@ -125,7 +127,7 @@ export class McpEndpoint extends Construct {
       oAuth: {
         flows: { authorizationCodeGrant: true },
         scopes: [OAuthScope.OPENID, OAuthScope.resourceServer(resource, access)],
-        callbackUrls: redirects,
+        callbackUrls: this.callbackUrls,
       },
     });
     new CfnManagedLoginBranding(this, 'LoginBranding', {

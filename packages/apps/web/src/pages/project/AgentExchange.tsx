@@ -5,10 +5,11 @@ import { locale } from '../../i18n';
 import { ChevronDown, MessageSquareReply } from 'lucide-react';
 import type { Question } from '../../lib/questions';
 import type { LiveTurn } from '../../lib/agentProgress';
+import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import type { Exchange } from './agent-thread';
 import { AnswerSlot } from './AnswerSlot';
 import { hasAnswerDetails } from './answer-details';
-import { AgentTurnPanel } from './AgentTurnPanel';
+import { AgentCalculationContext, AgentTurnPanel } from './AgentTurnPanel';
 import { ClarificationGroup } from './ClarificationGroup';
 import { clarificationOffer, isPendingClarification } from './clarification-batch';
 import { questionLabels } from './question-labels';
@@ -21,6 +22,7 @@ import { calculationPreviews } from './calculation-previews';
 import { CalculationPreview } from './CalculationPreview';
 import { usePreviewClock } from './usePreviewClock';
 import { draftIsConsumed, isCompletedResultUpdate, publicNarration } from './AgentResponse';
+import { CompletedCalculation } from './CurrentCalculation';
 
 type Shared = Pick<
   ComponentProps<typeof AnswerSlot>,
@@ -28,8 +30,8 @@ type Shared = Pick<
 >;
 
 /**
- * Once a result arrives, new prose and progress follow it. Earlier narration keeps
- * its place, so explaining a visible number cannot push that number down the page.
+ * Progress and earlier narration keep their places. New prose follows results,
+ * so explaining a visible number cannot push that number down the page.
  */
 export function AgentExchange({
   exchange: { question, turn, results },
@@ -43,6 +45,9 @@ export function AgentExchange({
   choicesHidden = false,
   requestHeader,
   requestProgress,
+  ownsRequestProgress = false,
+  requestChoosing = false,
+  requestWork,
   responseHost,
   consolidated,
   questionOrder,
@@ -59,6 +64,15 @@ export function AgentExchange({
   choicesHidden?: boolean;
   requestHeader?: ReactNode;
   requestProgress?: ReactNode;
+  ownsRequestProgress?: boolean;
+  /** The request this exchange owns waits on the person's choice, not on results. */
+  requestChoosing?: boolean;
+  requestWork?: {
+    turn?: AgentTurn;
+    question?: Question;
+    live?: LiveTurn;
+    connection?: AgentConnection;
+  };
   /** Consolidated requests place each reply after the shared result cards. */
   responseHost?: HTMLElement | null;
   consolidated?: Pick<RequestResultsPlan, 'resultIds' | 'conditionIds'>;
@@ -67,6 +81,16 @@ export function AgentExchange({
   const { t } = useTranslation('project');
   const { t: agentText } = useTranslation('agent');
   const [groupedIds, setGroupedIds] = useState<string[]>([]);
+  const runningTurn =
+    turn &&
+    (requestWork || question.status === 'running' || ['queued', 'running'].includes(turn.status))
+      ? turn.id
+      : null;
+  const [observedTurn, setObservedTurn] = useState(runningTurn);
+  if (runningTurn && runningTurn !== observedTurn) setObservedTurn(runningTurn);
+  const persistentProgress = Boolean(
+    turn && (!holdResults || ownsRequestProgress) && !question.withheld && !turn.withheld,
+  );
   // Resolve the selected ID from current stored answers, never a cached result-ready event.
   const evidence =
     !holdResults && !question.withheld && !turn?.withheld
@@ -98,6 +122,13 @@ export function AgentExchange({
     turn?.status === 'waiting' ||
     turn?.status === 'completed' ||
     (question.status !== 'running' && turn?.status !== 'running' && turn?.status !== 'queued');
+  const awaitingResults =
+    holdResults &&
+    settled &&
+    turn?.status !== 'waiting' &&
+    !needsChoice &&
+    !requestChoosing &&
+    !requestWork;
   // The parent still holds the orchestration slot until completion; reveal a
   // choice now but wait to accept its continuation. Waiting turns keep prior behavior.
   const canSubmitChoice = settled && !['queued', 'running'].includes(turn?.status ?? '');
@@ -185,11 +216,9 @@ export function AgentExchange({
       ? [...early, ...later]
       : early;
   const hasResult =
-    previews.length > 0 ||
     shown.some(
       (result) => result.answer && ['answered', 'not_answerable'].includes(result.status),
-    ) ||
-    responseHost !== undefined;
+    ) || responseHost !== undefined;
   // Keep the existing request barrier when moving the reply below its results.
   const holdReply = Boolean(
     holdResults && (question.status === 'chat' || results.length > 1 || question.term_answer),
@@ -201,11 +230,17 @@ export function AgentExchange({
     (hasResult || question.parts?.length || turn.question_ids.length),
   );
   const [prefaceThrough, setPrefaceThrough] = useState<number>();
-  // A restored completed reply has no observed pre-result boundary. Put its
-  // explicit prefaces in history instead of inventing their original placement.
+  // Only a restored reply lacks an observed pre-result boundary. A turn watched
+  // live keeps its preface even when the first result arrives with completion.
   const boundary =
     prefaceThrough ??
-    (completedDataReply && !holdReply ? 0 : hasResult ? latestPreface : undefined);
+    (completedDataReply && !holdReply
+      ? observedTurn === turn?.id
+        ? latestPreface
+        : 0
+      : hasResult
+        ? latestPreface
+        : undefined);
   if (boundary !== undefined && prefaceThrough === undefined && !(completedDataReply && holdReply))
     setPrefaceThrough(boundary);
   const responseBelow =
@@ -259,7 +294,7 @@ export function AgentExchange({
           shared.snapshot,
         )
       : [];
-  const compact = empties.length > 1;
+  const compact = empties.length > 1 && early.length === 0;
   const emptyIds = new Set(compact ? empties.map((item) => item.question.id) : []);
   // The final prose the reply shows under its results, once it is settled.
   const proseBelow =
@@ -294,13 +329,16 @@ export function AgentExchange({
           prefaceThrough={boundary}
           showAppliedAnswer={false}
           showHistory={false}
-          showProgress={!holdResults && !(turn?.status === 'completed' && needsChoice)}
+          showProgress={
+            !persistentProgress && !holdResults && !(turn?.status === 'completed' && needsChoice)
+          }
           canReply={canSubmitChoice}
           picked={question.id === pickedId}
           replyFailed={replyFailedFor === question.id}
         />
       )}
       {settled &&
+        !persistentProgress &&
         turn &&
         !(holdResults && ['queued', 'running', 'waiting'].includes(turn.status)) &&
         !question.withheld &&
@@ -333,6 +371,46 @@ export function AgentExchange({
         choiceHost={choiceHost}
         turn={turn}
         showHistory={false}
+        beforeResponse={
+          persistentProgress &&
+          turn && (
+            <AgentTurnPanel
+              persistent
+              turn={
+                question.cancel_requested
+                  ? { ...(requestWork?.turn ?? turn), cancel_requested: true }
+                  : requestChoosing && !requestWork && turn.status === 'completed'
+                    ? // Said as waiting for the choice, never as loading or done.
+                      { ...turn, status: 'waiting' }
+                    : (requestWork?.turn ?? turn)
+              }
+              forceActive={
+                awaitingResults ||
+                Boolean(requestWork) ||
+                (question.status === 'running' && turn.status === 'completed' && !needsChoice)
+              }
+              awaitingResults={awaitingResults}
+              completedUpdates={completedUpdates}
+              workQuestion={requestWork?.question}
+              previewContent={previews.map((preview) => (
+                <CalculationPreview
+                  key={`${preview.id}:${preview.calculation_preview!.id}`}
+                  question={preview}
+                  snapshot={shared.snapshot}
+                />
+              ))}
+              subject={questionLabels(question.question, shared.snapshot)}
+              live={requestWork ? requestWork.live : live}
+              connection={requestWork ? requestWork.connection : shared.connection}
+              onResume={() => shared.act.resume(requestWork?.turn?.id ?? question.id)}
+              evidence={evidence.map((item) => ({
+                id: item.id,
+                label: questionLabels(item.question, shared.snapshot),
+              }))}
+              onEvidence={(id) => shared.act.openDesk(id, 'process')}
+            />
+          )
+        }
         hideAnswer={
           (responseBelow && !turn) ||
           consolidated?.resultIds.has(question.id) ||
@@ -343,21 +421,29 @@ export function AgentExchange({
         prefaceThrough={boundary}
         canReply={canSubmitChoice}
         showProgress={
-          !responseBelow && !holdResults && !(turn?.status === 'completed' && needsChoice)
+          !persistentProgress &&
+          !responseBelow &&
+          !holdResults &&
+          !(turn?.status === 'completed' && needsChoice)
         }
         picked={question.id === pickedId}
         replyFailed={replyFailedFor === question.id}
         live={turn?.withheld ? undefined : live}
       />
-      {requestHeader}
-      {!responseBelow && requestProgress}
-      {previews.map((preview) => (
-        <CalculationPreview
-          key={`${preview.id}:${preview.calculation_preview!.id}`}
-          question={preview}
+
+      {persistentProgress && turn && readable && (
+        <AgentCalculationContext
+          turn={requestWork?.turn ?? turn}
+          active={awaitingResults || Boolean(requestWork) || question.status === 'running'}
+          results={shown}
           snapshot={shared.snapshot}
         />
-      ))}
+      )}
+      {!persistentProgress && turn?.status === 'completed' && readable && !holdResults && (
+        <CompletedCalculation questions={shown} snapshot={shared.snapshot} />
+      )}
+      {requestHeader}
+      {!persistentProgress && !responseBelow && requestProgress}
       {choiceHostRef && (
         <div
           className="conversation-choices"
@@ -449,7 +535,7 @@ export function AgentExchange({
           )}
         </div>
       )}
-      {responseBelow && requestProgress}
+      {!persistentProgress && responseBelow && requestProgress}
       {responseHost === undefined
         ? response
         : responseHost && createPortal(response, responseHost, question.id)}

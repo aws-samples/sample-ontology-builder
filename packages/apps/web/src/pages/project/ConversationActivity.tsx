@@ -10,6 +10,7 @@ type RecordProps = {
   label?: string;
   detail?: string;
   active?: boolean;
+  compact?: boolean;
   children: ReactNode;
   actions?: (close: () => void) => ReactNode;
 };
@@ -23,16 +24,30 @@ export function HistoryRecord({ active = true, ...record }: RecordProps) {
   );
 }
 
-function RecordDialog({ kind, id, label, detail, children, actions }: Omit<RecordProps, 'active'>) {
+function RecordDialog({
+  kind,
+  id,
+  label,
+  detail,
+  children,
+  actions,
+  compact,
+}: Omit<RecordProps, 'active'>) {
   const { t } = useTranslation('project');
   const dialogId = useId();
   const [open, setOpen] = useState(false);
   const title = t(kind === 'process' ? 'progress.history' : 'activity.selection');
   return (
-    <div className="conversation-activity-entry" data-kind={kind} data-record-id={id}>
+    <div
+      className="conversation-activity-entry"
+      data-kind={kind}
+      data-record-id={id}
+      data-compact={compact || undefined}
+    >
       <button
         type="button"
         className="conversation-activity-trigger"
+        title={compact ? title : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={dialogId}
@@ -43,9 +58,9 @@ function RecordDialog({ kind, id, label, detail, children, actions }: Omit<Recor
         ) : (
           <MessageSquareReply size={14} aria-hidden="true" />
         )}
-        <span>{title}</span>
+        <span className={compact ? 'visually-hidden' : undefined}>{title}</span>
         {detail && <small>{detail}</small>}
-        <SquareArrowOutUpRight size={12} aria-hidden="true" />
+        {!compact && <SquareArrowOutUpRight size={12} aria-hidden="true" />}
       </button>
       <Dialog
         id={dialogId}

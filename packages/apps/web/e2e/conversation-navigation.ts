@@ -45,3 +45,16 @@ export async function expectQuietDeck(deck: Locator) {
   await expect(deck.getByRole('button', { name: '지식 그래프 보기', exact: true })).toBeDisabled();
   expect(await deck.evaluate((node) => Boolean(node.closest('[inert]')))).toBe(true);
 }
+
+/**
+ * The agent's work in progress, said as a status: the running line of the answer's
+ * persistent progress surface. Gone once the turn has finished.
+ */
+export function agentWorking(scope: Page | Locator): Locator {
+  return scope.locator('.agent-workspace[data-active] .agent-workspace-running[role="status"]');
+}
+
+/** The step the agent is on now: the timeline chip that carries the one moving mark. */
+export function agentCurrentStep(scope: Page | Locator): Locator {
+  return scope.locator('.agent-workspace[data-active] .progress-chips [aria-current="step"]');
+}

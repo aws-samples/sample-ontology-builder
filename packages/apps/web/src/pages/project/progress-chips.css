@@ -6,6 +6,7 @@
 }
 
 .progress-chips {
+  --progress-link-width: 24px;
   display: flex;
   align-items: center;
   height: 40px;
@@ -15,7 +16,23 @@
   white-space: nowrap;
   list-style: none;
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
+}
+
+.progress-chip-measure-clip {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.progress-chip-measure {
+  display: flex;
+  width: max-content;
+}
+.progress-chip-measure > * {
+  flex: none;
 }
 
 .progress-chip-step {
@@ -25,19 +42,35 @@
   align-items: center;
   min-width: 0;
 }
+.progress-chips > .progress-chip-step,
+.progress-step-list > li {
+  animation: progress-item-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes progress-item-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 
 .progress-chip-step + .progress-chip-step::before {
   flex: none;
-  width: 18px;
+  width: calc(var(--progress-link-width) / 2);
   height: 1px;
-  margin-inline: 9px;
+  margin-inline: calc(var(--progress-link-width) / 4);
   background: linear-gradient(90deg, rgb(var(--teal-rgb) / 25%), rgb(var(--teal-rgb) / 10%));
   content: '';
 }
 
 .progress-chip-step[data-current] {
   flex: 0 1 auto;
-  animation: progress-chip-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.progress-chips > .progress-chip-step:first-child:not([data-current]) {
+  flex: 0 1 auto;
+  max-width: 38%;
 }
 
 .progress-chip {
@@ -59,6 +92,7 @@
   height: 13px;
   flex: none;
   color: rgb(var(--teal-rgb) / 75%);
+  animation: progress-item-in 180ms ease-out both;
 }
 
 .progress-step-list li > svg {
@@ -113,10 +147,40 @@ button.progress-chip-fold {
 }
 
 .progress-fold-mark {
-  width: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid rgb(var(--teal-rgb) / 24%);
+  border-radius: 999px;
+  background: rgb(var(--teal-rgb) / 7%);
+  box-shadow: inset 0 1px 0 rgb(var(--pearl-rgb) / 7%);
   text-align: center;
-  font-size: 16px;
+  font-size: var(--text-2xs);
   line-height: 1;
+  transition:
+    background 160ms,
+    border-color 160ms;
+}
+.progress-fold-mark svg {
+  flex: none;
+}
+.progress-fold-count {
+  min-width: 2ch;
+  font-variant-numeric: tabular-nums;
+}
+.progress-fold-chevron {
+  opacity: 0.7;
+  transition: transform 160ms;
+}
+button.progress-chip-fold:hover .progress-fold-mark,
+button.progress-chip-fold[aria-expanded='true'] .progress-fold-mark {
+  background: rgb(var(--teal-rgb) / 14%);
+  border-color: rgb(var(--teal-rgb) / 48%);
+}
+button.progress-chip-fold[aria-expanded='true'] .progress-fold-chevron {
+  transform: rotate(180deg);
 }
 
 button.progress-chip-fold:hover,
@@ -125,7 +189,7 @@ button.progress-chip-fold[aria-expanded='true'] {
 }
 
 button.progress-chip-fold:focus-visible {
-  border-radius: 6px;
+  border-radius: 999px;
   outline: 1px solid var(--brand);
   outline-offset: 2px;
 }
@@ -167,32 +231,11 @@ button.progress-chip-fold:focus-visible {
   text-align: end;
 }
 
-.progress-chip-dot {
+.thinking-mark.progress-chip-mark {
   position: relative;
   flex: none;
   width: 20px;
   height: 20px;
-}
-
-.progress-chip-dot::before {
-  position: absolute;
-  inset: 1px;
-  border: 1px solid rgb(var(--teal-rgb) / 18%);
-  border-top-color: var(--brand);
-  border-right-color: rgb(var(--teal-rgb) / 55%);
-  border-radius: 50%;
-  content: '';
-  animation: progress-chip-orbit 2.8s linear infinite;
-}
-
-.progress-chip-dot::after {
-  position: absolute;
-  inset: 8px;
-  border-radius: 1px;
-  background: var(--brand);
-  box-shadow: 0 0 9px rgb(var(--teal-rgb) / 60%);
-  rotate: 45deg;
-  content: '';
 }
 
 /* Steps one per row on glass, spaced and set as the app's menus are (the model list). */
@@ -242,21 +285,24 @@ button.progress-chip-fold:focus-visible {
   z-index: 40;
   top: calc(100% + 6px);
   left: 0;
-  min-width: 200px;
+  min-width: min(240px, 100%);
+  max-width: 100%;
+  max-height: min(360px, 50dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: linear-gradient(145deg, rgb(var(--pearl-rgb) / 6%), transparent 65%), var(--surface);
   animation: progress-popover-in var(--dur-quick) var(--ease-out) both;
 }
 
-@keyframes progress-chip-in {
-  from {
-    opacity: 0;
-    translate: -6px 0;
+@media (max-width: 420px) {
+  .progress-chips {
+    --progress-link-width: 12px;
   }
 }
 
 @keyframes progress-popover-in {
   from {
     opacity: 0;
-    translate: 0 -4px;
   }
 }
 
@@ -275,15 +321,11 @@ button.progress-chip-fold:focus-visible {
   }
 }
 
-@keyframes progress-chip-orbit {
-  to {
-    rotate: 360deg;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
+  .progress-chip > svg,
+  .progress-chips > .progress-chip-step,
+  .progress-step-list > li,
   .progress-chip-step[data-current],
-  .progress-chip-dot::before,
   .progress-chip[data-state='now']::after,
   .glass.progress-step-popover {
     animation: none;

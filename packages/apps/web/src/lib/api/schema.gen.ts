@@ -104,6 +104,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/mcp-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Connection */
+        post: operations["create_connection_projects__project_id__mcp_connections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/sources/athena-glue/trust": {
         parameters: {
             query?: never;
@@ -973,7 +990,8 @@ export interface paths {
         delete: operations["delete_conversation_route_projects__project_id__conversations__conversation_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename Conversation Route */
+        patch: operations["rename_conversation_route_projects__project_id__conversations__conversation_id__patch"];
         trace?: never;
     };
     "/projects/{project_id}/conversations/{conversation_id}/questions": {
@@ -5321,6 +5339,17 @@ export interface components {
              */
             reading?: ("entries" | "holders") | null;
         };
+        /** ConnectionScope */
+        ConnectionScope: {
+            /**
+             * Mode
+             * @default current
+             * @enum {string}
+             */
+            mode: "current" | "selected" | "all";
+            /** Project Ids */
+            project_ids?: string[];
+        };
         /** ContextReview */
         ContextReview: {
             draft: components["schemas"]["SourceContextDraftView"];
@@ -5476,6 +5505,11 @@ export interface components {
         ConversationList: {
             /** Conversations */
             conversations: components["schemas"]["Conversation"][];
+        };
+        /** ConversationRename */
+        ConversationRename: {
+            /** Title */
+            title: string;
         };
         /** CreateContext */
         CreateContext: {
@@ -11599,6 +11633,15 @@ export interface components {
             /** Entities */
             entities: number;
         };
+        /** ScopedConnection */
+        ScopedConnection: {
+            /** Client Id */
+            client_id: string;
+            /** Project Ids */
+            project_ids: string[] | null;
+            /** Subject */
+            subject: string;
+        };
         /** Segment */
         Segment: {
             /**
@@ -12876,6 +12919,10 @@ export interface components {
              * @default []
              */
             progress: components["schemas"]["TurnProgress"][];
+            /** Progress Detail */
+            progress_detail?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Withheld
              * @default
@@ -13927,6 +13974,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemberOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_connection_projects__project_id__mcp_connections_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionScope"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopedConnection"];
                 };
             };
             /** @description Validation Error */
@@ -15748,6 +15830,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationDeleted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_conversation_route_projects__project_id__conversations__conversation_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationRename"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
                 };
             };
             /** @description Validation Error */
