@@ -4,6 +4,7 @@ import { Button } from '../../components/Button';
 import { ApiError, request } from '../../lib/api';
 import type { McpConnection } from '../../lib/mcp-connection';
 import { projectsApi, type Project } from '../../lib/projects';
+import { ScopedConnections } from './ScopedConnections';
 
 type Mode = 'current' | 'selected' | 'all';
 
@@ -25,6 +26,9 @@ export function McpAccessScope({
   const [pending, setPending] = useState(false);
   const [prepared, setPrepared] = useState(false);
   const [error, setError] = useState('');
+  const [made, setMade] = useState(0);
+  const [listOpen, setListOpen] = useState(false);
+  const [preparedClient, setPreparedClient] = useState('');
   const revision = useRef(0);
   useEffect(() => {
     if (mode !== 'selected') return;
@@ -54,6 +58,7 @@ export function McpAccessScope({
   const reset = () => {
     revision.current++;
     setPrepared(false);
+    setPreparedClient('');
     setPending(false);
     setError('');
     onPrepared(null);
@@ -85,17 +90,20 @@ export function McpAccessScope({
         subject: result.subject,
       });
       setPrepared(true);
+      setPreparedClient(result.client_id);
+      setMade((value) => value + 1);
     } catch (failure) {
-      if (at === revision.current)
-        setError(
-          t(
-            failure instanceof ApiError && failure.status === 503
-              ? 'mcp.access.unavailable'
-              : failure instanceof ApiError && failure.status === 429
-                ? 'mcp.access.limit'
-                : 'mcp.access.failed',
-          ),
-        );
+      if (at !== revision.current) return;
+      if (failure instanceof ApiError && failure.status === 429) setListOpen(true);
+      setError(
+        t(
+          failure instanceof ApiError && failure.status === 503
+            ? 'mcp.access.unavailable'
+            : failure instanceof ApiError && failure.status === 429
+              ? 'mcp.access.limit'
+              : 'mcp.access.failed',
+        ),
+      );
     } finally {
       if (at === revision.current) setPending(false);
     }
@@ -163,6 +171,16 @@ export function McpAccessScope({
           <p className="field-hint">{t('mcp.access.reconnect')}</p>
         </>
       )}
+      <ScopedConnections
+        projectId={projectId}
+        revision={made}
+        open={listOpen}
+        onToggle={setListOpen}
+        onRevoked={(clientId) => {
+          // The copied settings of a revoked connection can no longer sign in.
+          if (clientId === preparedClient) reset();
+        }}
+      />
     </fieldset>
   );
 }

@@ -109,3 +109,28 @@ def test_only_clients_it_named_are_ever_created_or_removed(monkeypatch):
     with pytest.raises(ValueError):
         create.delete("web-client")
     assert client.deleted == []
+
+
+def test_a_client_already_gone_counts_as_deleted_and_other_failures_still_raise(monkeypatch):
+    from botocore.exceptions import ClientError
+
+    def missing(code):
+        def call(**_):
+            raise ClientError({"Error": {"Code": code, "Message": "x"}}, "DescribeUserPoolClient")
+
+        return call
+
+    client = Cognito()
+    create = issuer(monkeypatch, client)
+    client.describe_user_pool_client = missing("ResourceNotFoundException")
+    create.delete("knoria-projects-gone")
+    # Gone between the check and the deletion (a concurrent revoke): deleted as well.
+    client = Cognito()
+    client.others["raced"] = "knoria-projects-raced"
+    client.delete_user_pool_client = missing("ResourceNotFoundException")
+    issuer(monkeypatch, client).delete("raced")
+    client = Cognito()
+    client.describe_user_pool_client = missing("AccessDeniedException")
+    with pytest.raises(ClientError):
+        issuer(monkeypatch, client).delete("knoria-projects-denied")
+    assert client.deleted == []
