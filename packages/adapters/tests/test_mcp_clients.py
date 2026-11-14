@@ -63,13 +63,7 @@ class Cognito:
 
 def issuer(monkeypatch, client, supported=True):
     monkeypatch.setattr("adapters.mcp_clients.boto3.client", lambda *a, **kw: client)
-    monkeypatch.setattr(
-        "adapters.mcp_clients.httpx.get",
-        lambda *a, **kw: SimpleNamespace(
-            status_code=200,
-            json=lambda: {"knoria_project_scopes": supported},
-        ),
-    )
+    monkeypatch.setattr("adapters.mcp_clients.project_scopes_advertised", lambda url: supported)
     return CognitoMcpClientIssuer("pool", "template", "region", "https://knoria.example/api/mcp")
 
 
