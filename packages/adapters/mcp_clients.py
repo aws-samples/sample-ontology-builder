@@ -9,6 +9,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 import boto3
+from botocore.exceptions import ClientError
 
 RUNS_AS = {"CognitoMcpClientIssuer": ("api",)}
 
@@ -77,11 +78,19 @@ class CognitoMcpClientIssuer:
         return made
 
     def delete(self, client_id: str) -> None:
+        """A client already gone (ResourceNotFound) is deleted: a revoke asked again after
+        it stopped past this step finishes the rest."""
         from application.mcp_connections import CLIENT_NAME_PREFIX
 
         if client_id == self.template:
             raise ValueError("The shared MCP client cannot be removed.")
-        found = self.client.describe_user_pool_client(UserPoolId=self.pool, ClientId=client_id)
-        if not str(found["UserPoolClient"].get("ClientName", "")).startswith(CLIENT_NAME_PREFIX):
-            raise ValueError("Only project MCP clients made here can be removed.")
-        self.client.delete_user_pool_client(UserPoolId=self.pool, ClientId=client_id)
+        try:
+            found = self.client.describe_user_pool_client(UserPoolId=self.pool, ClientId=client_id)
+            if not str(found["UserPoolClient"].get("ClientName", "")).startswith(
+                CLIENT_NAME_PREFIX
+            ):
+                raise ValueError("Only project MCP clients made here can be removed.")
+            self.client.delete_user_pool_client(UserPoolId=self.pool, ClientId=client_id)
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ResourceNotFoundException":
+                raise
