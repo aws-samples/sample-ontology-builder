@@ -30,7 +30,13 @@ export default defineConfig({
     {
       command: `uv run uvicorn knoria_api.app:create_app --factory --port ${API}`,
       cwd: '../../..',
-      env: { KNORIA_AUTH_MODE: 'dev', KNORIA_TABLE_NAME: '' },
+      // An MCP client ID gives the in-memory API its offline issuer of project-limited
+      // connections (knoria_api.app), so the connection screens run against it.
+      env: {
+        KNORIA_AUTH_MODE: 'dev',
+        KNORIA_TABLE_NAME: '',
+        KNORIA_MCP_CLIENT_ID: 'all-projects-client',
+      },
       url: `http://localhost:${API}/health`,
       reuseExistingServer: false,
       timeout: 60_000,

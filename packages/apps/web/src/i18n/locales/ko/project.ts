@@ -2,7 +2,8 @@ export default {
   mcp: {
     access: {
       title: '연결의 접근 범위',
-      limit: '제한된 연결 범위가 너무 많습니다. 관리자에게 사용하지 않는 연결 정리를 요청하세요.',
+      limit:
+        '프로젝트 제한 연결을 모두 사용했습니다. 아래 목록에서 사용하지 않는 연결을 철회하세요.',
       current: '현재 프로젝트만',
       selected: '여러 프로젝트 선택',
       all: '전체 프로젝트',
@@ -17,6 +18,25 @@ export default {
       failed: '접근 범위를 설정하지 못했습니다. 프로젝트 권한을 확인하고 다시 시도하세요.',
       unavailable:
         '프로젝트별 MCP 접근 제한이 아직 활성화되지 않았습니다. 서버 업데이트가 필요합니다.',
+    },
+    connections: {
+      title: '프로젝트 제한 연결',
+      usage: '{{count}}/{{limit}}',
+      loading: '연결 목록을 불러오는 중…',
+      failed: '연결 목록을 불러오지 못했습니다.',
+      empty: '아직 만든 프로젝트 제한 연결이 없습니다.',
+      created: '{{date}} 생성',
+      unfinished: '철회를 마치지 못했습니다. 다시 철회하세요.',
+      hidden: '볼 수 없는 프로젝트',
+      revoke: '연결 철회',
+      revokeNamed: '{{projects}} 연결 철회',
+      confirmLabel: '{{projects}} 연결 철회 확인',
+      confirm: '이 연결로 로그인한 외부 앱은 즉시 Knoria에 접근할 수 없습니다.',
+      confirmRevoke: '철회',
+      working: '철회하는 중…',
+      cancel: '취소',
+      revoked: '연결을 철회했습니다.',
+      revokeFailed: '연결을 철회하지 못했습니다. 다시 시도하세요.',
     },
     open: '앱에 연결',
     title: '다른 앱에서 Knoria 사용',

@@ -33,6 +33,7 @@
     uv run python scripts/knoria_ops.py cost [--days 7]   # read-only: questions' spend by day
     uv run python scripts/knoria_ops.py hold-conversations [--apply]  # counts; --apply writes
     uv run python scripts/knoria_ops.py index-pending [--apply]       # counts; --apply writes
+    uv run python scripts/knoria_ops.py mcp-owner-index [--apply]     # likewise
     uv run python scripts/knoria_ops.py vectors-backfill [--project <id>] [--apply]  # likewise
     uv run python scripts/knoria_ops.py vectors-smoke   # writes and deletes a synthetic two
     uv run python scripts/knoria_ops.py texts-backfill [--project <id>] [--apply]  # counts;

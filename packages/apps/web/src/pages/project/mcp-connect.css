@@ -67,6 +67,74 @@
 .mcp-access-ready {
   color: var(--link);
 }
+.mcp-scoped {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.mcp-scoped summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.mcp-scoped-usage {
+  float: right;
+  margin-left: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.mcp-scoped p {
+  margin: 8px 0 0;
+}
+.mcp-scoped ul {
+  display: grid;
+  gap: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+  margin: 10px 0 0;
+  padding: 0 2px;
+  list-style: none;
+}
+.mcp-scoped li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.mcp-scoped-item {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.mcp-scoped-projects {
+  overflow-wrap: anywhere;
+}
+.mcp-scoped-item .field-hint {
+  font-size: 11px;
+}
+.mcp-scoped li > .button {
+  min-height: 30px;
+  font-size: 12px;
+}
+.mcp-scoped-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 100%;
+}
+.mcp-scoped-confirm p {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--muted);
+}
+.mcp-scoped-confirm .button {
+  min-height: 30px;
+  font-size: 12px;
+}
 .mcp-app-tabs {
   display: flex;
   gap: 6px;

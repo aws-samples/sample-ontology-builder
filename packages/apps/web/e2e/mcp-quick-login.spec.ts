@@ -30,6 +30,8 @@ for (const width of [1440, 390]) {
         }),
       );
       await context.route(`**/api/projects/${ids[0]}/mcp-connections`, (route) => {
+        // The list of the person's own connections is the in-memory API's.
+        if (route.request().method() !== 'POST') return route.fallback();
         const body = route.request().postDataJSON();
         expect(body).toEqual({ mode: 'selected', project_ids: ids });
         return route.fulfill({
@@ -67,6 +69,88 @@ for (const width of [1440, 390]) {
         await page.request.delete(`/api/projects/${id}`, {
           data: { confirm: index === 0 ? 'Scope first' : 'Scope second' },
         });
+    }
+  });
+
+  test(`own project-limited connections are listed and revoked at ${width}px`, async ({
+    page,
+    context,
+  }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const ids: string[] = [];
+    const names = ['Revoke first', 'Revoke second'];
+    try {
+      for (const name of names) {
+        const made = await page.request.post('/api/projects', { data: { name } });
+        ids.push((await made.json()).id);
+      }
+      await showcase(page, ids[0]);
+      await context.route('**/config.json', (route) =>
+        route.fulfill({
+          json: {
+            auth: 'dev',
+            mcp: {
+              url: 'https://knoria.example/api/mcp',
+              issuer: 'https://login.example',
+              clientId: 'all-projects-client',
+              scope: 'knoria/access',
+              callbackUrls: ['http://localhost:8765/callback'],
+            },
+          },
+        }),
+      );
+      // Made through the in-memory API itself (its offline client issuer), not mocked.
+      const url = `/api/projects/${ids[0]}/mcp-connections`;
+      const before = (await (await page.request.get(url)).json()).count;
+      const both = await page.request.post(url, {
+        data: { mode: 'selected', project_ids: ids },
+      });
+      expect(both.ok()).toBe(true);
+      const bothClient = (await both.json()).client_id;
+      await page.goto(`/projects/${ids[0]}`);
+      if (width < 800) await page.locator('.conversation-menu-toggle').click();
+      await page.locator('.sidebar-account-trigger:visible').click();
+      await page.getByRole('button', { name: '앱에 연결', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: '다른 앱에서 Knoria 사용' });
+      await dialog.getByRole('button', { name: '이 범위로 연결 준비' }).click();
+      await expect(dialog.getByText('접근 범위가 적용되었습니다')).toBeVisible();
+      await dialog.getByText('프로젝트 제한 연결', { exact: true }).click();
+      await expect(dialog.locator('.mcp-scoped-usage')).toHaveText(`${before + 2}/20`);
+      const current = dialog.getByRole('button', { name: `${names[0]} 연결 철회`, exact: true });
+      // Listed in the grant's order of project IDs.
+      const pairNames = [...ids]
+        .sort()
+        .map((id) => names[ids.indexOf(id)])
+        .join(', ');
+      const pair = dialog.getByRole('button', { name: `${pairNames} 연결 철회` });
+      await expect(pair).toBeVisible();
+      await current.scrollIntoViewIfNeeded();
+      await current.click();
+      const confirm = dialog.getByRole('group', { name: `${names[0]} 연결 철회 확인` });
+      await expect(confirm).toContainText('즉시 Knoria에 접근할 수 없습니다');
+      await page.screenshot({ path: info.outputPath('mcp-revoke.png'), animations: 'disabled' });
+      expect(
+        await page.evaluate(() => ({
+          width: document.documentElement.scrollWidth > innerWidth,
+          height: document.documentElement.scrollHeight > innerHeight,
+        })),
+      ).toEqual({ width: false, height: false });
+      await confirm.getByRole('button', { name: '철회', exact: true }).click();
+      await expect(dialog.getByText('연결을 철회했습니다.')).toBeVisible();
+      await expect(dialog.locator('.mcp-scoped-usage')).toHaveText(`${before + 1}/20`);
+      await expect(current).toHaveCount(0);
+      // The connection prepared for the revoked client is withdrawn, not left to copy.
+      await expect(dialog.getByRole('button', { name: '이 범위로 연결 준비' })).toBeVisible();
+      const listed = await (await page.request.get(url)).json();
+      expect(listed.connections.map((c: { client_id: string }) => c.client_id)).toContain(
+        bothClient,
+      );
+      expect(listed.count).toBe(before + 1);
+      expect((await page.request.delete(`${url}/${bothClient}`)).status()).toBe(204);
+      expect((await page.request.delete(`${url}/${bothClient}`)).status()).toBe(404);
+    } finally {
+      for (const [index, id] of ids.entries())
+        await page.request.delete(`/api/projects/${id}`, { data: { confirm: names[index] } });
     }
   });
 
@@ -118,6 +202,7 @@ for (const width of [1440, 390]) {
         });
       });
       await context.route(`**/api/projects/${id}/mcp-connections`, (route) => {
+        if (route.request().method() !== 'POST') return route.fallback();
         expect(route.request().postDataJSON().mode).toBe('current');
         return route.fulfill({
           json: { client_id: mcp.clientId, project_ids: [id], subject: 'test-user' },

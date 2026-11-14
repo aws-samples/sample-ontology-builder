@@ -105,7 +105,7 @@ from application.knowledge.translation import (
     TranslationStarter,
     after_publish,
 )
-from application.mcp_connections import InMemoryMcpGrantStore
+from application.mcp_connections import InMemoryMcpClientIssuer, InMemoryMcpGrantStore
 from application.projects import current_account
 from application.projects.csv_import import (
     CsvImportPipeline,
@@ -225,6 +225,9 @@ def create_app(
             settings.mcp_resource_url,
         )
         if settings.mcp_client_id and settings.cognito_user_pool_id and settings.mcp_resource_url
+        # The local in-memory API (dev sign-in, no table): offline client IDs for its screens.
+        else InMemoryMcpClientIssuer()
+        if settings.mcp_client_id and settings.auth_mode == "dev" and not settings.table_name
         else None
     )
     if settings.table_name:
