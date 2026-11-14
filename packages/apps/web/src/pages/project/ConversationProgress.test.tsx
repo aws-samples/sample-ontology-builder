@@ -33,6 +33,32 @@ const settled: Progress = {
   empty: [{ ...result, id: 'empty' }],
 };
 
+test.each([false, true])(
+  'a plain question does not show a selection summary (query started: %s)',
+  (started) => {
+    const { container } = render(
+      <ConversationProgress
+        onViewAnswer={vi.fn()}
+        progress={{
+          ...base,
+          answered: [],
+          pending: [],
+          running: started ? [{ ...result, status: 'running' }] : [],
+          preparing: !started,
+        }}
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  },
+);
+
+test('one actual choice shows its action without promising a group of results', () => {
+  render(<ConversationProgress onViewAnswer={vi.fn()} progress={{ ...base, answered: [] }} />);
+  expect(screen.getByRole('status')).toHaveTextContent('선택을 기다리고 있습니다');
+  expect(screen.getByRole('button', { name: '선택하기' })).toBeVisible();
+  expect(screen.queryByText('모든 항목의 처리가 끝나면 결과를 함께 표시합니다.')).toBeNull();
+});
+
 test('waiting choices withhold completed results and have no working animation', () => {
   const { container } = render(<ConversationProgress onViewAnswer={vi.fn()} progress={base} />);
   expect(screen.getByRole('status')).toHaveTextContent('선택을 기다리고 있습니다');
@@ -165,7 +191,7 @@ test('actions follow the input lock and reveal results only after the request se
   const { container, rerender } = render(
     <ConversationProgress onViewAnswer={vi.fn()} progress={unfinished} canChoose={false} />,
   );
-  expect(screen.getByRole('status')).toHaveTextContent('선택한 항목을 확인하고 있습니다');
+  expect(screen.getByRole('status')).toHaveTextContent('요청한 항목을 확인하고 있습니다');
   expect(screen.getByRole('status')).toHaveTextContent(
     '처리 종료 6개 · 처리 후 선택 1개 · 처리 중 1개',
   );
@@ -202,7 +228,7 @@ test('actions follow the input lock and reveal results only after the request se
   expect(container.querySelector('.conversation-progress-dot')).toBeNull();
 });
 
-test('preparing the next query keeps completed results withheld', () => {
+test('a single result needs no group banner while its explanation is being prepared', () => {
   const { rerender } = render(
     <ConversationProgress
       onViewAnswer={vi.fn()}
@@ -210,8 +236,7 @@ test('preparing the next query keeps completed results withheld', () => {
       canChoose={false}
     />,
   );
-  expect(screen.getByRole('status')).toHaveTextContent('선택한 항목을 확인하고 있습니다');
-  expect(screen.getByRole('status')).toHaveTextContent('처리 종료 1개');
+  expect(screen.queryByRole('status')).toBeNull();
   expect(screen.queryByRole('button', { name: '결과 보기' })).toBeNull();
   rerender(<ConversationProgress onViewAnswer={vi.fn()} progress={settled} />);
   expect(screen.getByRole('button', { name: '결과 보기' })).toBeEnabled();
@@ -254,7 +279,7 @@ test('normal empty results still have a result viewer and a neutral completion m
       progress={{ ...base, answered: [], pending: [], empty: [result, result] }}
     />,
   );
-  expect(screen.getByRole('status')).toHaveTextContent('선택한 조회가 종료되었습니다');
+  expect(screen.getByRole('status')).toHaveTextContent('요청한 조회가 완료되었습니다');
   expect(screen.getByRole('status')).toHaveTextContent('결과 없음 2개');
   expect(screen.getByRole('button', { name: '결과 보기' })).toBeEnabled();
 });

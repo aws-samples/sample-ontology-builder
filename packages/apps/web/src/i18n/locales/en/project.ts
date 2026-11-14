@@ -2,6 +2,94 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/project';
 
 export default {
+  mcp: {
+    access: {
+      title: 'Connection access',
+      limit: 'Too many restricted connections. Ask an administrator to remove unused connections.',
+      current: 'This project only',
+      selected: 'Select projects',
+      all: 'All projects',
+      allHint: 'Use every project this account can access.',
+      limitedHint:
+        'Only the selected projects can be read or queried. Your existing account permissions still apply.',
+      prepare: 'Prepare this connection',
+      preparing: 'Setting access…',
+      ready: 'Access scope applied',
+      reconnect: 'Update existing connections in the external app with the newly copied settings.',
+      loading: 'Loading projects…',
+      failed: 'Could not set access. Check your project permissions and try again.',
+      unavailable: 'Project-limited MCP access is not enabled yet. A server update is required.',
+    },
+    open: 'Connect an app',
+    title: 'Use Knoria in another app',
+    intro:
+      'Choose an app and copy its connection settings to ask about this project’s knowledge and data.',
+    choose: 'App to connect',
+    copy: 'Copy',
+    copyField: 'Copy {{field}}',
+    copyConfig: 'Copy settings',
+    url: 'MCP server URL',
+    advanced: 'Sign-in settings',
+    callback: 'Callback URL to register',
+    publicClient:
+      'This is a public OAuth client with no client secret. Connections that require a secret are not supported.',
+    signin: 'Sign in with your Knoria account in the app. Your existing project permissions apply.',
+    unavailable:
+      'Remote MCP connection details are not configured for this deployment. Ask an administrator to enable remote MCP.',
+    start: 'Start after connecting',
+    prompt:
+      'In Knoria, select project {{projectId}} and show me the measures and data I can ask about in this project.',
+    copyPrompt: 'Copy starter prompt',
+    claude: {
+      codeInstruction:
+        'Paste this command into a terminal with Claude Code installed. It adds Knoria, then opens browser sign-in.',
+      codeSetup:
+        'A local sign-in callback for Claude Code is not registered yet. Ask an administrator to register a localhost callback.',
+      copyCommand: 'Copy connection command',
+      webTitle: 'Connect in Claude web or desktop',
+      instruction:
+        'In Claude, open Settings → Connectors → Add custom connector and paste the server URL. Enter the OAuth Client ID in Advanced settings.',
+      setup:
+        'The Claude sign-in callback is not registered yet. An administrator must register the callback URL shown below before you connect.',
+    },
+    quick: {
+      instruction: 'Sign in to Knoria with the button below to copy the JSON for Quick.',
+      signInCopy: 'Sign in and copy JSON',
+      signingIn: 'Waiting for sign-in…',
+      copyJson: 'Copy Quick JSON again',
+      jsonCopied: 'Quick JSON copied',
+      jsonReady: 'Signed in · press the JSON copy button',
+      pasteJson: 'Paste into Quick’s Add MCP → Remote → Paste JSON, then choose Apply.',
+      validUntil: 'Valid until {{time}} · sign in and copy again after it expires.',
+      loginFailed: 'Sign-in could not be completed. Check that popups are allowed and try again.',
+      finishingLogin: 'Completing sign-in. Return to the original window.',
+      webSetup: 'The web sign-in callback is not registered yet. Administrator setup is required.',
+      terminalAlternative: 'Connect from a terminal',
+      setup:
+        'The login helper’s localhost callback is not registered yet. Ask an administrator to register it.',
+      copyCommand: 'Copy terminal command',
+      commandCopied: 'Terminal command copied',
+      login: '1. Run in your terminal and sign in',
+      runInTerminal:
+        'Open Terminal, paste the command below, and press Enter. Sign in to Knoria in the browser that opens.',
+      showCommand: 'View command',
+      pasteTitle: '2. Paste the generated JSON into Quick',
+      pasteAfterLogin:
+        'Wait for the terminal to confirm that the authenticated Quick JSON was copied to the clipboard. Then paste into Quick’s Add MCP → Remote → Paste JSON and choose Apply. The pasted content is JSON starting with {.',
+      expiry:
+        'When the token expires, sign in here again, copy the JSON, and update Quick’s settings.',
+      callback:
+        'This paste format has no OAuth Client ID field. If authentication fails, check Quick’s OAuth support and the server’s client ID and callback configuration.',
+    },
+    codex: {
+      instruction:
+        'Paste this command into a terminal with Codex installed. It saves the Knoria connection settings automatically, then starts sign-in.',
+      setup:
+        'For the first connection, send the printed OAuth callback URL to your administrator for registration. Then rerun the login command under Sign-in settings below.',
+      copyCommand: 'Copy connection command',
+      login: 'Run sign-in again',
+    },
+  },
   requestSelection: {
     scopeCount: '{{count}} detailed queries',
     scopeCount_one: '{{count}} detailed query',
@@ -464,10 +552,10 @@ export default {
     resultsArriving:
       'Verified calculations are shown as they finish. The remaining work continues.',
     label: 'Progress for this request',
-    working: 'Checking the selected items',
+    working: 'Checking the requested items',
     waiting: 'Waiting for your choices',
     settled: 'Review the results for each item',
-    complete: 'The selected queries have finished',
+    complete: 'The requested queries have finished',
     needsReview: 'Some results could not be confirmed',
     empty: '{{count}} with no matches',
     unconfirmed: '{{count}} need review',
@@ -570,6 +658,25 @@ export default {
     open: 'Open sidebar',
   },
   conversations: {
+    rename: {
+      action: 'Rename {{title}}',
+      title: 'Rename',
+      label: 'Conversation name',
+      save: 'Save',
+      saving: 'Saving…',
+      forbidden: 'Only the person who started the conversation or a project owner can rename it.',
+      failed: 'Could not rename the conversation. Please try again.',
+    },
+    clear: {
+      title: 'Delete all conversation history',
+      confirm: 'Delete all {{count}} conversations?',
+      what: 'This deletes your conversation history and its questions and answers in this project. This cannot be undone.',
+      submit: 'Delete all',
+      progress: '{{count}} of {{total}} deleted',
+      failed:
+        '{{count}} conversations could not be deleted. The conversations below remain in your history.',
+      retry: 'Retry remaining conversations',
+    },
     more: 'More actions for {{title}}',
     active: 'Current',
     history: 'Conversations',
@@ -595,6 +702,26 @@ export default {
     },
   },
   explorer: {
+    visual: {
+      source: 'Source data',
+      fields: 'Source fields',
+      target: 'Measured',
+      identity: 'Identity',
+      keep: 'Include only',
+      rows: 'Data rows',
+      unique: 'Remove duplicates, then count',
+      group: 'Group by this field',
+      moreFields: '{{count}} other fields',
+      reference: 'Original description',
+      unrecorded: 'Field structure was not recorded.',
+      openResult: 'View result',
+    },
+    origins: {
+      title: 'How each measure was calculated',
+      intro: 'Select a measure to inspect its calculation and details.',
+      unrecorded: 'Source mapping not recorded',
+      inspect: 'Inspect how {{label}} was calculated',
+    },
     tools: { model: 'Model', flow: 'Flow', graph: 'Graph', save: 'Save' },
     board: {
       resultBasis: 'What this result covers',
@@ -618,6 +745,11 @@ export default {
       selectValue: 'Select {{label}} · {{value}}',
       scale: 'Height = value · shared scale',
       flatScale: 'Bar length = value · shared scale',
+      visualReading: 'From sources to results',
+      readSources: 'Sources used',
+      splitBy: 'Grouped by',
+      areaScale: 'Circle area is proportional to the value',
+      inspectBranch: 'Select a result to explore',
       exact: 'Values as returned',
       previous: 'Previous results',
       next: 'Next results',
@@ -673,6 +805,7 @@ export default {
       'Definitions from the answer’s knowledge version are unavailable. Only saved read records are shown.',
     conditions: 'Applied conditions & exclusions',
     selectedResult: 'Selected result',
+    drill: { navigation: 'Answer detail navigation', back: 'Back to {{page}}' },
     clearSelection: 'Clear result selection',
     rowHint: 'This is one returned result row. Ask a follow-up to query its underlying details.',
     askRow:

@@ -16,7 +16,9 @@ import {
   Plus,
   Search,
   ChevronDown,
+  Trash2,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
@@ -24,8 +26,11 @@ import { WorkspaceChromeContext } from '../../app/HeaderSlot';
 import { locale } from '../../i18n';
 import { sinceWhen } from '../../lib/format';
 import type { Conversation, ConversationDeleted } from '../../lib/questions';
+import { keys } from '../../lib/query-keys';
 import { ConversationActions } from './ConversationActions';
 import { DeleteConversationDialog } from './DeleteConversationDialog';
+import { DeleteConversationsDialog } from './DeleteConversationsDialog';
+import { RenameConversationDialog } from './RenameConversationDialog';
 import './conversation-sidebar.css';
 
 function LastSpoken({ iso }: { iso: string }) {
@@ -64,9 +69,12 @@ export function ConversationMenu({
   onDeleted: (deleted: ConversationDeleted) => void;
 }) {
   const { t } = useTranslation('project');
+  const queryClient = useQueryClient();
   const chrome = useContext(WorkspaceChromeContext);
   const [collapsed, setCollapsed] = useState(false);
   const [asked, setAsked] = useState<Conversation | null>(null);
+  const [renaming, setRenaming] = useState<Conversation | null>(null);
+  const [clearing, setClearing] = useState<Conversation[] | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [historyOpen, setHistoryOpen] = useState(true);
@@ -196,6 +204,18 @@ export function ConversationMenu({
               <h2>{t('conversations.history')}</h2>
               <ChevronDown size={15} aria-hidden="true" />
             </button>
+            {!(collapsed && !inDrawer) && (
+              <button
+                type="button"
+                className="sidebar-history-clear"
+                aria-label={t('conversations.clear.title')}
+                title={t('conversations.clear.title')}
+                disabled={!ready || !conversations.length}
+                onClick={() => setClearing([...conversations])}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+              </button>
+            )}
           </div>
           <div
             className="sidebar-history-content"
@@ -239,7 +259,11 @@ export function ConversationMenu({
                       <LastSpoken iso={item.updated_at} />
                     </span>
                   </button>
-                  <ConversationActions title={item.title} onDelete={() => setAsked(item)} />
+                  <ConversationActions
+                    title={item.title}
+                    onRename={() => setRenaming(item)}
+                    onDelete={() => setAsked(item)}
+                  />
                 </li>
               ))}
             </ul>
@@ -296,6 +320,39 @@ export function ConversationMenu({
           onDeleted(deleted);
         }}
       />
+      {renaming && (
+        <RenameConversationDialog
+          key={renaming.id}
+          projectId={projectId}
+          conversation={renaming}
+          onClose={() => setRenaming(null)}
+          onRenamed={(renamed) => {
+            queryClient.setQueryData<{ conversations: Conversation[] }>(
+              keys.conversations(projectId),
+              (data) =>
+                data && {
+                  ...data,
+                  conversations: data.conversations.map((item) =>
+                    item.id === renamed.id ? renamed : item,
+                  ),
+                },
+            );
+            void queryClient.invalidateQueries({
+              queryKey: keys.conversations(projectId),
+              exact: true,
+            });
+            setRenaming(null);
+          }}
+        />
+      )}
+      {clearing && (
+        <DeleteConversationsDialog
+          projectId={projectId}
+          conversations={clearing}
+          onClose={() => setClearing(null)}
+          onDeleted={onDeleted}
+        />
+      )}
     </>
   );
 }

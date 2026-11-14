@@ -10,6 +10,8 @@ import { setStewardRuntime } from './lib/knowledgeChat';
 import { setEvaluatorRuntime } from './lib/evaluation-imports';
 import { setFileUploads } from './lib/sources';
 import { setRealtimeEnabled } from './lib/realtime';
+import { setMcpConnection } from './lib/mcp-connection';
+import { completeMcpLogin, MCP_CALLBACK_PATH } from './lib/mcp-browser-login';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/glass.css';
@@ -21,6 +23,31 @@ const root = createRoot(document.getElementById('root')!);
 
 Promise.all([loadConfig(), ready]).then(
   ([config]) => {
+    if (window.location.pathname === MCP_CALLBACK_PATH) {
+      root.render(
+        <p className="auth-status" role="status">
+          {i18n.t('project:mcp.quick.finishingLogin')}
+        </p>,
+      );
+      if (config.mcp) {
+        void completeMcpLogin(config.mcp).catch(() => {
+          root.render(
+            <p className="auth-status" role="alert">
+              {i18n.t('project:mcp.quick.loginFailed')}
+            </p>,
+          );
+        });
+      } else {
+        window.history.replaceState({}, '', MCP_CALLBACK_PATH);
+        root.render(
+          <p className="auth-status" role="alert">
+            {i18n.t('project:mcp.quick.webSetup')}
+          </p>,
+        );
+      }
+      return;
+    }
+    setMcpConnection(config.mcp);
     setAnswerTranslation(config.answerTranslation);
     setFileUploads(config.fileUploads ?? config.auth === 'dev');
     setRealtimeEnabled(config.realtime === true);

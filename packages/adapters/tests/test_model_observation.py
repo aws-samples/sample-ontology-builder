@@ -2,12 +2,48 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
+from botocore.config import Config
+from botocore.exceptions import ReadTimeoutError
 
 from adapters.models.observed import ObservedStreamingClient
 from adapters.models.prompt_cache import request_with_ttl
 from core.query.execution_policy import ExecutionPolicy, using_policy
 from core.query.execution_trace import Trace, in_context, span, tracing
 from core.stopping import Cancelled, StoppedClient
+
+
+@pytest.mark.parametrize("opened", [False, True])
+def test_stream_timeout_records_transport_settings_and_failure_phase_without_private_text(opened):
+    class Stream:
+        def __iter__(self):
+            raise ReadTimeoutError(endpoint_url="https://private.example", error="private input")
+            yield  # pragma: no cover
+
+        def close(self):
+            pass
+
+    class Client:
+        meta = SimpleNamespace(
+            config=Config(connect_timeout=5, read_timeout=90, retries={"total_max_attempts": 1})
+        )
+
+        def converse_stream(self, **request):
+            if not opened:
+                raise ReadTimeoutError(endpoint_url="https://private.example")
+            return {"stream": Stream()}
+
+    trace = Trace({"question_id": "q"})
+    with tracing(trace), pytest.raises(ReadTimeoutError):
+        list(ObservedStreamingClient(Client()).converse_stream(modelId="model")["stream"])
+    record = trace.spans[-1]
+    assert record["transport"] == {
+        "connect_timeout": 5,
+        "read_timeout": 90,
+        "total_max_attempts": 1,
+    }
+    assert record["phase"] == ("streaming" if opened else "opening")
+    assert record["error_type"] == "ReadTimeoutError"
+    assert "private" not in str(trace.payload())
 
 
 def test_stream_records_connect_failure_and_usage_and_can_close_from_another_thread():

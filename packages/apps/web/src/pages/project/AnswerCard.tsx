@@ -23,6 +23,7 @@ import {
   useContext,
   useId,
   useLayoutEffect,
+  useMemo,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -32,11 +33,11 @@ import { pickText, textForms } from '../../lib/display-text';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { AgentResponse } from './AgentResponse';
 import { locale } from '../../i18n';
+import { answerKnowledgeLanguage, answerLanguage } from '../../lib/answer-language';
 import type { AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
 import { answerTrend } from '../../lib/answer-trend';
 import { answerColumns, cellText, figure, type ColumnFormat } from '../../lib/answer-columns';
-import { compactKo } from '../../lib/format';
 import {
   KNOWLEDGE_LANGUAGES,
   type KnowledgeLanguage,
@@ -78,26 +79,11 @@ import { questionLabels } from './question-labels';
 /** Rows few enough that the table is the answer even under a chart. */
 const SMALL_TABLE_ROWS = 12;
 
-/**
- * A few measures of one row, as figures side by side. Read the same way (all counts or
- * amounts, or all shares), they share one scale: a bar under each says how big it is
- * beside the others, and two are said as one of the other.
- */
+/** A few measures share a row, but that alone establishes neither a scale nor a part–whole relation. */
 function Figures({ answer, formats }: { answer: Answer; formats: ColumnFormat[] }) {
-  const { t } = useTranslation('project');
   const values = answer.rows[0].map((value, i) => figure(value, formats[i]));
   const short = answer.rows[0].map((value, i) => cellText(value, formats[i]));
   const full = answer.rows[0].map((value, i) => cellText(value, formats[i], true));
-  const alike = formats.every((f) => f.reading === formats[0].reading);
-  const most = Math.max(0, ...values.map((v) => v ?? 0));
-  const scaled = alike && most > 0 && values.every((v) => v !== null && v >= 0);
-  const [a, b] = values;
-  const pair =
-    scaled && values.length === 2 && a !== null && b !== null && a > 0 && b > 0
-      ? a >= b
-        ? { part: answer.columns[1], whole: answer.columns[0], share: b / a }
-        : { part: answer.columns[0], whole: answer.columns[1], share: a / b }
-      : null;
   return (
     <div className="answer-figures-box">
       <div className="answer-figures" data-count={values.length}>
@@ -106,23 +92,9 @@ function Figures({ answer, formats }: { answer: Answer; formats: ColumnFormat[] 
             <span className="answer-figure-label">{column}</span>
             <strong>{short[i]}</strong>
             {values[i] !== null && full[i] !== short[i] && <small>{full[i]}</small>}
-            {scaled && (
-              <span className="answer-figure-scale" aria-hidden="true">
-                <span style={{ width: `${((values[i] ?? 0) / most) * 100}%` }} />
-              </span>
-            )}
           </div>
         ))}
       </div>
-      {pair && (
-        <p className="answer-figures-relation">
-          {t('answer.shareOf', {
-            part: pair.part,
-            whole: pair.whole,
-            share: compactKo(pair.share, 'percent'),
-          })}
-        </p>
-      )}
     </div>
   );
 }
@@ -146,9 +118,11 @@ function ReviewDetails({ active, children }: { active: boolean; children: ReactN
 export function CalculationResult({
   answer,
   snapshot,
+  onSelectRow,
 }: {
   answer: Answer;
   snapshot?: KnowledgeSnapshot;
+  onSelectRow?: (row: number) => void;
 }) {
   const { t } = useTranslation('project');
   // What each column is, from the spec, the knowledge and the engine: never from its values.
@@ -231,6 +205,7 @@ export function CalculationResult({
           full={false}
           bars={!chart}
           grown={grown}
+          onSelectRow={onSelectRow}
         />
       )}
     </>
@@ -243,7 +218,7 @@ function DetailsButton({ question, onOpen }: { question: Question; onOpen?: () =
   if (!onOpen || !hasAnswerDetails(question)) return null;
   return (
     <div className="answer-evidence">
-      <button type="button" onClick={onOpen}>
+      <button type="button" onClick={() => onOpen()}>
         <ListTree size={14} aria-hidden="true" />
         <strong className="answer-evidence-label">{t('details.open')}</strong>
       </button>
@@ -370,7 +345,7 @@ export function inCard(question: Question): boolean {
 }
 
 function AnswerCardContent({
-  question,
+  question: recordedQuestion,
   canReply = false,
   replying = false,
   replyFailed = false,
@@ -382,7 +357,7 @@ function AnswerCardContent({
   onOpenDesk,
   suggestions = [],
   onAsk,
-  snapshot,
+  snapshot: recordedSnapshot,
   progress,
   agent,
   markdown = false,
@@ -395,6 +370,7 @@ function AnswerCardContent({
   hideAnswer = false,
   hostReply,
   proseBelow,
+  beforeResponse,
 }: {
   question: Question;
   canReply?: boolean;
@@ -409,7 +385,7 @@ function AnswerCardContent({
   /** Opens the knowledge steward on this answer, with words to start from. */
   onDiscuss?: (seed?: string) => void;
   /** Opens the answer on the desk: its data, what to ask next, what it was counted from. */
-  onOpenDesk?: () => void;
+  onOpenDesk?: (row?: number) => void;
   /** Questions the knowledge can answer, offered under a reply to a greeting. */
   suggestions?: string[];
   /** Asks one of them. */
@@ -440,10 +416,26 @@ function AnswerCardContent({
   hostReply?: string;
   /** The agent's final prose shown under this result; a reason it already says is not repeated. */
   proseBelow?: string;
+  beforeResponse?: ReactNode;
 }) {
   const { t } = useTranslation('project');
   const { t: tn } = useTranslation('notes');
   const { t: tr } = useTranslation('refusals');
+  const language = locale();
+  const snapshot = useMemo(
+    () => answerKnowledgeLanguage(recordedSnapshot, language),
+    [recordedSnapshot, language],
+  );
+  const question = useMemo(
+    () =>
+      recordedQuestion.answer && !recordedQuestion.withheld
+        ? {
+            ...recordedQuestion,
+            answer: answerLanguage(recordedQuestion.answer, recordedSnapshot, language),
+          }
+        : recordedQuestion,
+    [recordedQuestion, recordedSnapshot, language],
+  );
   const documentDialogId = useId();
   const termsId = useId();
   const [termsOpen, setTermsOpen] = useState(false);
@@ -507,14 +499,16 @@ function AnswerCardContent({
           ? (answer?.clarification?.question ?? '')
           : problem;
   if (hideAnswer)
-    return !repeated && !embedded ? (
+    return beforeResponse || (!repeated && !embedded) ? (
       <article className="qa" aria-label={question.question}>
-        <p className="qa-question">{question.question}</p>
+        {!repeated && !embedded && <p className="qa-question">{question.question}</p>}
+        {!question.withheld && beforeResponse}
       </article>
     ) : null;
   return (
     <article className="qa" aria-label={question.question}>
       {!repeated && !embedded && <p className="qa-question">{question.question}</p>}
+      {!question.withheld && beforeResponse}
       {question.knowledge_added && agent?.mode !== 'answer' && (
         <button type="button" className="knowledge-added" onClick={onOpenKnowledge}>
           <BookPlus size={15} aria-hidden="true" />
@@ -546,6 +540,14 @@ function AnswerCardContent({
       )}
       <div
         className={card ? 'qa-answer qa-card' : 'qa-answer'}
+        data-compact={
+          (question.status === 'answered' &&
+            answer &&
+            answer.rows.length > 0 &&
+            answer.rows.length <= 3 &&
+            answer.columns.length <= 3) ||
+          undefined
+        }
         data-status={question.status}
         data-arrived={arrived || undefined}
         data-agent-prose={Boolean(agent) || undefined}
@@ -642,7 +644,7 @@ function AnswerCardContent({
                 onOpenDesk
                   ? (event) => {
                       if (
-                        (event.target as HTMLElement).closest('button, a, input') ||
+                        (event.target as HTMLElement).closest('button, a, input, tbody tr') ||
                         window.getSelection()?.toString()
                       )
                         return;
@@ -651,11 +653,12 @@ function AnswerCardContent({
                   : undefined
               }
             >
-              <CalculationResult answer={answer} snapshot={snapshot} />
+              <CalculationResult answer={answer} snapshot={snapshot} onSelectRow={onOpenDesk} />
             </div>
             <ReviewDetails active={unconfirmed}>
               <AnswerReason
                 text={
+                  (!unconfirmed && onOpenDesk && proseBelow?.trim()) ||
                   proseRepeats(proseBelow, answer.reason_shown ?? '')
                     ? ''
                     : (answer.reason_shown ?? '')
@@ -851,7 +854,7 @@ function AnswerCardContent({
             projectId={snapshot?.project_id}
             canSave={Boolean(onVerify)}
             selection={documentSelection}
-            onExplore={onOpenDesk}
+            onExplore={onOpenDesk ? () => onOpenDesk() : undefined}
           />
         )}
         {onDiscuss &&

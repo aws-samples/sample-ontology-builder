@@ -64,6 +64,14 @@ class ObservedStreamingClient(ObservedClient):
             return self.client.converse_stream(**request)
         started = time.monotonic()
         record, finish = start_span("model_stream", **model_input(request))
+        config = getattr(getattr(self.client, "meta", None), "config", None)
+        if config is not None:
+            record["transport"] = {
+                "connect_timeout": config.connect_timeout,
+                "read_timeout": config.read_timeout,
+                "total_max_attempts": (config.retries or {}).get("total_max_attempts"),
+            }
+        record["phase"] = "opening"
         try:
             with provider_call(self.client, request) as paid:
                 response = self.client.converse_stream(**request)
@@ -72,6 +80,7 @@ class ObservedStreamingClient(ObservedClient):
             raise
         source = response["stream"]
         record["connect_ms"] = round((time.monotonic() - started) * 1000, 3)
+        record["phase"] = "streaming"
 
         class Events:
             def __iter__(self) -> Any:

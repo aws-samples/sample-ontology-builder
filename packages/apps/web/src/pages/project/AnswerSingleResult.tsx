@@ -1,4 +1,4 @@
-import { ArrowDown, CalendarRange, Database, Filter, Sigma, Table2 } from 'lucide-react';
+import { ArrowDown, CalendarRange, ChevronRight, Database, Filter, Table2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { answerBasis } from '../../lib/answer-basis';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
@@ -7,6 +7,7 @@ import type { BoardValue } from './answer-board';
 import type { AnswerMapNode } from './answer-map';
 import type { MapSelection } from './AnswerMap';
 import { CalculationAvailability, recountNote } from './CalculationAvailability';
+import { AnswerMeasureCalculation } from './AnswerMeasureCalculation';
 import './answer-single-result.css';
 
 /** A single result needs its actual scope, not an empty comparison board. */
@@ -44,11 +45,6 @@ export function AnswerSingleResult({
     ? [{ start: String(recount.params.start), end: String(recount.params.end) }]
     : (answer.read?.periods.filter((period) => period.start || period.end) ?? []);
   const measure = answer.spec?.measures.find((item) => item.label === answer.columns[value.column]);
-  const metric = snapshot?.metrics.find((item) => item.id === measure?.metric);
-  const aggregation =
-    measure?.derive || measure?.divide_by || metric?.divide_by
-      ? undefined
-      : (metric?.aggregation ?? measure?.aggregation);
   const sources = nodes.filter((node) => !node.field);
   const conditions = basis.read?.conditions ?? [];
   const rules = basis.read?.rules ?? [];
@@ -62,6 +58,7 @@ export function AnswerSingleResult({
           {t('explorer.board.table')}
         </button>
       </header>
+      <h3 className="answer-single-title">{value.label}</h3>
       {recount && absent && (
         <div className="answer-single-request">
           <CalendarRange size={16} aria-hidden="true" />
@@ -76,7 +73,7 @@ export function AnswerSingleResult({
       )}
       <div className="answer-single-flow">
         <div className="answer-single-sources">
-          <span className="answer-single-label">{t('basis.tables')}</span>
+          <span className="answer-single-label">{t('explorer.visual.source')}</span>
           <div>
             {sources.map((node) => (
               <button
@@ -90,7 +87,6 @@ export function AnswerSingleResult({
                 <Database size={22} aria-hidden="true" />
                 <span>
                   <strong>{node.label}</strong>
-                  {node.sourceLabel !== node.label && <small>{node.sourceLabel}</small>}
                 </span>
               </button>
             ))}
@@ -121,21 +117,17 @@ export function AnswerSingleResult({
                   </div>
                 </div>
               ))}
-              {conditions.length > 0 &&
-                (periods.length ? (
-                  <details className="answer-single-conditions">
-                    <summary>{t('explorer.conditions')}</summary>
-                    {conditions.map((condition, index) => (
-                      <p key={index}>{condition}</p>
-                    ))}
-                  </details>
-                ) : (
-                  <div className="answer-single-conditions">
-                    {conditions.map((condition, index) => (
-                      <p key={index}>{condition}</p>
-                    ))}
-                  </div>
-                ))}
+              {conditions.length > 0 && (
+                <div className="answer-single-conditions">
+                  {answer.read?.filters.map((filter, index) => (
+                    <div className="measure-filter" key={index}>
+                      <span>{filter.column_label || filter.column}</span>
+                      <b>{filter.op}</b>
+                      <strong>{filter.values.join(', ')}</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
               {rules.length > 0 && (
                 <details className="answer-single-conditions">
                   <summary>{t('basis.leftOut')}</summary>
@@ -148,14 +140,15 @@ export function AnswerSingleResult({
           </>
         )}
         {(sources.length > 0 || hasScope) && (
+          <ArrowDown className="answer-single-arrow" size={18} aria-hidden="true" />
+        )}
+        {measure && (
           <div className="answer-single-operation">
-            <ArrowDown size={22} aria-hidden="true" />
-            {aggregation && (
-              <span>
-                <Sigma size={15} aria-hidden="true" />
-                {t(`basis.aggregation.${aggregation}`, { defaultValue: aggregation })}
-              </span>
-            )}
+            <AnswerMeasureCalculation
+              measure={measure}
+              measures={answer.spec?.measures}
+              snapshot={snapshot}
+            />
           </div>
         )}
         <button
@@ -165,9 +158,8 @@ export function AnswerSingleResult({
           aria-pressed={selectedValue}
           onClick={() => onSelectValue(value)}
         >
-          <span>{value.label}</span>
-          <strong>{value.exact}</strong>
-          {value.detail && <small>{value.detail}</small>}
+          <span>{t('explorer.visual.openResult')}</span>
+          <ChevronRight size={15} aria-hidden="true" />
         </button>
       </div>
       {answer.notes.some((note) => note.code.startsWith('period.')) && (

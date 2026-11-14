@@ -1,0 +1,108 @@
+.measure-calculation {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  text-align: start;
+}
+.measure-calculation-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.measure-calculation-filters {
+  display: grid;
+  gap: 8px;
+}
+.measure-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 23%);
+  border-radius: 9px;
+  background: rgb(var(--teal-rgb) / 5%);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.measure-filter b {
+  color: var(--muted);
+  font-weight: 400;
+}
+.measure-filter strong {
+  font-weight: 550;
+}
+.measure-filter > svg {
+  margin-left: auto;
+  color: var(--link);
+}
+.measure-calculation-equation {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.measure-calculation-input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid rgb(var(--workspace-glass-rgb) / 16%);
+  border-radius: 9px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.measure-calculation-equation > svg {
+  flex: none;
+  color: var(--link);
+}
+.measure-calculation-operation {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 26%);
+  border-radius: 9px;
+  background: rgb(var(--teal-rgb) / 7%);
+}
+.measure-calculation-operation > svg {
+  flex: none;
+  color: var(--link);
+}
+.measure-calculation-operation > span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.measure-calculation-operation strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+.measure-calculation-operation small {
+  font-size: 10px;
+  color: var(--muted);
+}
+.measure-calculation-denominator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@container answer-explorer (max-width: 420px) {
+  .measure-calculation-equation {
+    gap: 7px;
+  }
+  .measure-calculation-input,
+  .measure-calculation-operation {
+    padding: 10px 8px;
+    gap: 6px;
+  }
+}

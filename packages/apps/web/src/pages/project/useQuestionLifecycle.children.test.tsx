@@ -50,16 +50,16 @@ const completed: AgentTurn = {
   revision: 1,
   withheld: '',
 };
-function setup() {
+function setup(initial: Question[] = [parent, done, choice, pending]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(keys.conversations('p'), { conversations: [] });
-  client.setQueryData(keys.conversation('p', 'c'), { questions: [parent, done, choice, pending] });
+  client.setQueryData(keys.conversation('p', 'c'), { questions: initial });
   client.setQueryData(keys.agentTurns('p', 'c'), { turns: [completed] });
   vi.spyOn(questionsApi, 'conversations').mockResolvedValue({ conversations: [] });
   vi.spyOn(questionsApi, 'inConversation').mockResolvedValue({
-    questions: [parent, done, choice, pending],
+    questions: initial,
   });
   vi.spyOn(agentChat.agentTurns, 'list').mockResolvedValue({ turns: [completed] });
   const fetch = vi.fn(() => Promise.reject(new Error('Unexpected network request')));
@@ -87,6 +87,21 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+test('a completed turn reconciles missing results without another realtime notification', async () => {
+  const readChild = vi.spyOn(questionsApi, 'question');
+  const { result, client } = setup([parent]);
+  const list = vi.mocked(questionsApi.inConversation);
+  await waitFor(() => expect(list).toHaveBeenCalled(), { timeout: 4000 });
+  expect(result.current.thread.map((q) => q.id)).toEqual([parent.id]);
+  list.mockResolvedValue({
+    questions: [parent, done, choice, { ...pending, status: 'not_answerable' }],
+  });
+  await waitFor(() => expect(result.current.thread).toHaveLength(4), { timeout: 4000 });
+  expect(result.current.thread.find((q) => q.id === pending.id)?.status).toBe('not_answerable');
+  expect(readChild).not.toHaveBeenCalled();
+  client.clear();
 });
 
 test('a completed parent does not stop polling its running sibling or restart orchestration', async () => {

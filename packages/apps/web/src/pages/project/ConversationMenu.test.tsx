@@ -272,3 +272,97 @@ test('desktop navigation shows existing history and new chat without a popup or 
   await userEvent.click(within(sidebar).getByRole('button', { name: '새 대화' }));
   expect(onNew).toHaveBeenCalledOnce();
 });
+
+test('rename submits a trimmed name and preserves the selected conversation', async () => {
+  const fetch = vi.fn(async () => Response.json({ ...two[0], title: '월별 매출' }));
+  vi.stubGlobal('fetch', fetch);
+  const onPick = vi.fn();
+  render(<Top onPick={onPick} />);
+  await userEvent.click(screen.getByRole('button', { name: '첫 대화 더보기' }));
+  const rename = screen.getByRole('menuitem', { name: '첫 대화 이름 바꾸기' });
+  expect(rename).toHaveFocus();
+  await userEvent.keyboard('{ArrowDown}');
+  expect(screen.getByRole('menuitem', { name: '첫 대화 삭제' })).toHaveFocus();
+  await userEvent.keyboard('{Home}{Enter}');
+  const dialog = screen.getByRole('dialog', { name: '이름 바꾸기' });
+  const input = within(dialog).getByRole('textbox', { name: '대화 이름' });
+  expect(input).toHaveValue('첫 대화');
+  await userEvent.clear(input);
+  await userEvent.type(input, '   ');
+  expect(within(dialog).getByRole('button', { name: '저장' })).toBeDisabled();
+  await userEvent.clear(input);
+  await userEvent.type(input, ' 월별 매출 ');
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 });
+  expect(fetch).not.toHaveBeenCalled();
+  await userEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  await waitUntil(() => expect(screen.queryByRole('dialog', { name: '이름 바꾸기' })).toBeNull());
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/projects/p1/conversations/c1',
+    expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ title: '월별 매출' }) }),
+  );
+  expect(onPick).not.toHaveBeenCalled();
+});
+
+test('rename failure keeps the entered name available for retry', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ detail: 'denied' }, { status: 403 })),
+  );
+  render(<Top />);
+  await userEvent.click(screen.getByRole('button', { name: '첫 대화 더보기' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: '첫 대화 이름 바꾸기' }));
+  const dialog = screen.getByRole('dialog', { name: '이름 바꾸기' });
+  const input = within(dialog).getByRole('textbox', { name: '대화 이름' });
+  await userEvent.clear(input);
+  await userEvent.type(input, '바꾼 이름');
+  await userEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('프로젝트 소유자만');
+  expect(input).toHaveValue('바꾼 이름');
+});
+
+test('clear all confirms the full history even when search shows one item, and cancel does nothing', async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  render(<Top />);
+  await userEvent.type(screen.getByRole('searchbox', { name: '대화 찾기' }), '첫');
+  await userEvent.click(screen.getByRole('button', { name: '대화 이력 전체 삭제' }));
+  const dialog = screen.getByRole('dialog', { name: '대화 이력 전체 삭제' });
+  expect(within(dialog).getByText('대화 2개를 모두 삭제할까요?')).toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('clear all reports each success and retries only the conversations that failed', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ...deleted, id: 'c1' }))
+    .mockResolvedValueOnce(Response.json({ detail: 'running' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...deleted, id: 'c2' }));
+  vi.stubGlobal('fetch', fetch);
+  const onDeleted = vi.fn();
+  render(<Top onDeleted={onDeleted} />);
+  await userEvent.click(screen.getByRole('button', { name: '대화 이력 전체 삭제' }));
+  const dialog = screen.getByRole('dialog', { name: '대화 이력 전체 삭제' });
+  await userEvent.click(within(dialog).getByRole('button', { name: '전체 삭제' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    '대화 1개를 삭제하지 못했습니다',
+  );
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('답을 만드는 중');
+  expect(onDeleted).toHaveBeenCalledTimes(1);
+  expect(onDeleted).toHaveBeenCalledWith({ ...deleted, id: 'c1' });
+  await userEvent.click(within(dialog).getByRole('button', { name: '남은 대화 다시 삭제' }));
+  await waitUntil(() =>
+    expect(screen.queryByRole('dialog', { name: '대화 이력 전체 삭제' })).toBeNull(),
+  );
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/projects/p1/conversations/c1',
+    '/api/projects/p1/conversations/c2',
+    '/api/projects/p1/conversations/c2',
+  ]);
+  expect(onDeleted).toHaveBeenCalledTimes(2);
+});
+
+test('empty history disables clear all', () => {
+  render(<Top conversations={[]} />);
+  expect(screen.getByRole('button', { name: '대화 이력 전체 삭제' })).toBeDisabled();
+});

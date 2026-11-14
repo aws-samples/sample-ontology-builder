@@ -14,11 +14,16 @@ import './request-results.css';
 function RequestResultsContent({
   plan,
   pickedId,
+  proseByResult,
   ...shared
 }: Pick<
   ComponentProps<typeof AnswerSlot>,
   'replying' | 'canEdit' | 'suggestions' | 'snapshot' | 'act'
-> & { plan: RequestResultsPlan; pickedId?: string }) {
+> & {
+  plan: RequestResultsPlan;
+  pickedId?: string;
+  proseByResult?: ReadonlyMap<string, string>;
+}) {
   const { t } = useTranslation('project');
   const empty = new Map(
     emptyResultItems(plan.questions, shared.snapshot).map((item) => [item.question.id, item]),
@@ -27,6 +32,7 @@ function RequestResultsContent({
     <AnswerSlot
       {...shared}
       question={question}
+      proseBelow={proseByResult?.get(question.id)}
       embedded
       picked={question.id === pickedId}
       replyFailed={false}
@@ -102,6 +108,7 @@ export const RequestResults = memo(
   (before, after) => {
     if (
       before.pickedId !== after.pickedId ||
+      before.proseByResult !== after.proseByResult ||
       before.replying !== after.replying ||
       before.canEdit !== after.canEdit ||
       before.suggestions !== after.suggestions ||

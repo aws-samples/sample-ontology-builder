@@ -190,4 +190,6 @@ class ClaudeAgentModel:
             classified = provider_error(error)
             if classified is error:
                 raise
+            if isinstance(classified, ModelUnavailable):
+                classified.before_response = True
             raise classified from None

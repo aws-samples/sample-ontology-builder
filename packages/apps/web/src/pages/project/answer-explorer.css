@@ -16,12 +16,8 @@
   width: var(--answer-explorer-width, 560px);
   max-width: calc(100vw - var(--conversation-sidebar-width) - 412px);
   margin-block: var(--workspace-top-gap) 8px;
-  border: 1px solid rgb(var(--metal-rgb) / 23%);
+  border: 1px solid rgb(var(--workspace-glass-rgb) / 17%);
   border-radius: 22px;
-  /* Keep the rail's teal light behind this surface, including over the conversation on mobile. */
-  --workspace-surface-backdrop:
-    radial-gradient(ellipse 140% 80% at 55% 78%, rgb(var(--teal-rgb) / 19%), transparent 72%),
-    var(--bg);
   container-type: inline-size;
   container-name: answer-explorer;
   transition: none;
@@ -157,6 +153,22 @@
 .answer-explorer-knowledge,
 .answer-explorer-result {
   min-width: 0;
+}
+.answer-explorer-reading {
+  margin: 22px 4px 16px;
+  padding-left: 14px;
+  border-left: 2px solid rgb(var(--teal-rgb) / 45%);
+}
+.answer-explorer-reading h3 {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+}
+.answer-explorer-reading .answer-reason {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.8;
 }
 .answer-map {
   container-type: inline-size;
@@ -409,30 +421,6 @@
 }
 .answer-explorer-result tbody tr {
   cursor: pointer;
-}
-.answer-explorer-row {
-  margin-top: 12px;
-  padding: 14px;
-  border: 1px solid rgb(var(--teal-rgb) / 25%);
-  border-radius: 12px;
-  background: rgb(var(--teal-rgb) / 5%);
-}
-.answer-explorer-row > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 11px;
-}
-.answer-explorer-row p {
-  font-size: 12px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-}
-.answer-explorer-row small {
-  display: block;
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.6;
 }
 .answer-explorer-link {
   display: inline-flex;

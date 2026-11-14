@@ -27,6 +27,7 @@ SOURCES = [
     ROOT / "packages/apps/evaluation-worker/src",
 ]
 SERVICES = [
+    "cognito-idp",
     "bedrock-runtime",
     "athena",
     "dynamodb",

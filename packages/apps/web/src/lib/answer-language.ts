@@ -1,0 +1,136 @@
+import { locale } from '../i18n';
+import { shown, type KnowledgeSnapshot, type Worded } from './knowledge';
+import type { Answer } from './questions';
+import type { AnswerRead } from './answer-basis';
+
+/** Display copies only: identifiers, filter literals and the saved calculation stay intact. */
+export function answerKnowledgeLanguage(
+  snapshot: KnowledgeSnapshot | undefined,
+  language = locale(),
+): KnowledgeSnapshot | undefined {
+  if (!snapshot) return undefined;
+  const words = <T extends Worded>(item: T): T => ({ ...item, ...shown(item, language) });
+  return {
+    ...snapshot,
+    tables: snapshot.tables.map((table) => ({
+      ...words(table),
+      columns: table.columns.map(words),
+    })),
+    metrics: snapshot.metrics.map(words),
+    concepts: snapshot.concepts?.map(words),
+    concept_relations: snapshot.concept_relations?.map(words),
+    relation_types: snapshot.relation_types?.map(words),
+  };
+}
+
+/** Resolve names only against the exact knowledge version which produced the answer. */
+export function answerLanguage(
+  answer: Answer,
+  snapshot: KnowledgeSnapshot | undefined,
+  language = locale(),
+): Answer {
+  if (
+    !snapshot ||
+    snapshot.version !== answer.knowledge_version ||
+    (answer.read && answer.read.knowledge_version !== snapshot.version)
+  )
+    return answer;
+  const table = (id: string) => snapshot.tables.find((item) => item.id === id);
+  const column = (tableId: string, name: string) =>
+    table(tableId)?.columns.find((item) => item.name === name);
+  const label = (item: Worded | undefined, fallback: string) =>
+    item ? shown(item, language).label || fallback : fallback;
+  const namedTable = <T extends { id: string; label: string }>(item: T): T => ({
+    ...item,
+    label: label(table(item.id), item.label),
+  });
+  // Custom result titles are not silently replaced by a metric's generic name.
+  const namedResult = (original: string, item: Worded | undefined) =>
+    item &&
+    [item.label, ...Object.values(item.i18n ?? {}).map((form) => form.label)].includes(original)
+      ? label(item, original)
+      : original;
+  const spec = answer.spec && {
+    ...answer.spec,
+    measures: answer.spec.measures.map((measure) => ({
+      ...measure,
+      label: namedResult(
+        measure.label,
+        snapshot.metrics.find((metric) => metric.id === measure.metric),
+      ),
+    })),
+    dimensions: answer.spec.dimensions.map((dimension) => ({
+      ...dimension,
+      label: namedResult(dimension.label, column(dimension.table, dimension.column ?? '')),
+    })),
+  };
+  const resultLabels = new Map<string, string>();
+  answer.spec?.measures.forEach((item, i) => resultLabels.set(item.label, spec!.measures[i].label));
+  answer.spec?.dimensions.forEach((item, i) =>
+    resultLabels.set(item.label, spec!.dimensions[i].label),
+  );
+  const counted = (item: AnswerRead['ratios'][number]['numerator']) => {
+    const matches = item.tables.flatMap((t) => {
+      const found = column(t.id, item.column);
+      return found ? [found] : [];
+    });
+    return {
+      ...item,
+      column_label: matches.length === 1 ? label(matches[0], item.column_label) : item.column_label,
+      tables: item.tables.map(namedTable),
+      rows_from: item.rows_from && namedTable(item.rows_from),
+    };
+  };
+  const read = answer.read && {
+    ...answer.read,
+    tables: answer.read.tables.map(namedTable),
+    filters: answer.read.filters.map((filter) => ({
+      ...filter,
+      column_label: label(column(filter.table, filter.column), filter.column_label),
+    })),
+    rules:
+      answer.read.rules?.map((rule) =>
+        rule.how === 'hidden'
+          ? rule
+          : {
+              ...rule,
+              table_label: label(table(rule.table), rule.table_label),
+              column_label: label(column(rule.table, rule.column), rule.column_label),
+            },
+      ) ?? answer.read.rules,
+    ratios: answer.read.ratios?.map((ratio) => ({
+      ...ratio,
+      numerator: counted(ratio.numerator),
+      denominator: counted(ratio.denominator),
+    })),
+    population: answer.read.population && {
+      ...answer.read.population,
+      rows_from: namedTable(answer.read.population.rows_from),
+      containing_records: namedTable(answer.read.population.containing_records),
+    },
+  };
+  return {
+    ...answer,
+    spec,
+    read,
+    columns: answer.columns.map((name) => resultLabels.get(name) ?? name),
+    notes: answer.notes.map((note) => {
+      if (note.code !== 'period.counted_to_data' || typeof note.params.column !== 'string')
+        return note;
+      // The note names a date field but has no table ID. Only an unambiguous field
+      // among the tables actually read may supply its translated name.
+      const names = new Set(
+        (answer.read?.tables ?? []).flatMap((used) =>
+          (table(used.id)?.columns ?? [])
+            .filter(
+              (field) => field.label === note.params.column || field.name === note.params.column,
+            )
+            .map((field) => label(field, String(note.params.column))),
+        ),
+      );
+      return names.size === 1
+        ? { ...note, params: { ...note.params, column: [...names][0] } }
+        : note;
+    }),
+  };
+}

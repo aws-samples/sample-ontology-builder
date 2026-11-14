@@ -133,6 +133,47 @@ def test_model_chooses_mcp_and_original_results_and_turn_survive_reconnection(
     assert phases[0] == "understand" and "knowledge" in phases and "query" in phases
 
 
+def test_final_answer_keeps_measured_dates_after_tool_results_move_to_transcript(
+    app, client, as_user, connected, model, enabled, monkeypatch
+):
+    from mcp_contract.agent import ModelTools
+
+    model.spec = COUNTED
+    execute = ModelTools.execute
+
+    async def with_date_evidence(self, turn, call):
+        result = await execute(self, turn, call)
+        if call.name == "ask":
+            result = {
+                **result,
+                "notes": [
+                    *result.get("notes", []),
+                    {"code": "period.covered_until", "params": {"newest": "2013-12-22"}},
+                ],
+            }
+        return result
+
+    monkeypatch.setattr(ModelTools, "execute", with_date_evidence)
+    explanation = (
+        "등록된 결제 건수 정의로 조회했습니다.\n\n"
+        "최신 데이터는 2013-12-22까지입니다. 이후 기간의 매출이 0이라는 뜻은 아닙니다.\n\n"
+        "데이터가 있는 기간을 선택해 주세요."
+    )
+    routing = Model(tool("ask", {"question": "결제 건수"}), ModelReply([{"text": explanation}]))
+    receipt = create(client, as_user, connected)
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    assert events[-1]["type"] == "done"
+    root = events[-2]["question"]
+    assert root["status"] == "chat"
+    assert root["answer"]["message"] == explanation
+    turn = enabled.get(connected, root["id"], "alice")
+    assert all(call.result is None for call in turn.calls)
+    # The persisted answer and the reconnect event preserve the same complete text.
+    assert (
+        run(app, routing, connected, root["id"])[-2]["question"]["answer"]["message"] == explanation
+    )
+
+
 def test_response_text_is_observable_while_model_is_still_running_and_reconnect_is_durable(
     app, client, as_user, connected, enabled
 ):

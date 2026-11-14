@@ -717,7 +717,9 @@ describe('app', () => {
     const client = clients[mcpClientId].Properties;
     expect(client.AllowedOAuthFlows).toEqual(['code']);
     expect(client.GenerateSecret).toBe(false);
-    expect(client.CallbackURLs).toEqual(['https://agent.example/oauth/callback']);
+    expect(client.CallbackURLs).toHaveLength(2);
+    expect(client.CallbackURLs[0]).toBe('https://agent.example/oauth/callback');
+    expect(JSON.stringify(client.CallbackURLs[1])).toContain('/mcp/callback');
     expect(variables.KNORIA_MCP_ALLOWED_ORIGINS).toBe('https://browser.example');
     expect(variables.KNORIA_SOURCE_FUNCTION_NAME).toBeUndefined();
     expect(variables.KNORIA_GRAPH_READER_FUNCTION_NAME).toBeUndefined();
@@ -1045,6 +1047,9 @@ describe('app', () => {
     const [answerer] = runtimeNamed('knoria_answerer');
     expect(JSON.stringify(deployment.Properties.SourceMarkers)).toContain(
       JSON.stringify({ 'Fn::GetAtt': [answerer, 'AgentRuntimeArn'] }),
+    );
+    expect(JSON.stringify(deployment.Properties.SourceMarkers)).toContain(
+      JSON.stringify(app.toJSON().Outputs.McpClientId.Value),
     );
     expect(deployment.DependsOn).toEqual(
       expect.arrayContaining([

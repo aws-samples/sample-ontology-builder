@@ -1,0 +1,179 @@
+.answer-explorer-body[data-drilldown] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.answer-drilldown {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.answer-drill-nav {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 30px;
+  margin-bottom: 14px;
+}
+.answer-drill-nav > button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  min-height: 30px;
+  color: var(--link);
+  font-size: 12px;
+}
+.answer-explorer .answer-drill-nav h3 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.answer-drill-nav h3:focus {
+  outline: none;
+}
+.answer-drill-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.answer-drill-page {
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: var(--workspace-scrollbar-width, thin);
+}
+.answer-drill-page[hidden] {
+  display: none;
+}
+.answer-drill-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(var(--workspace-glass-rgb) / 12%);
+}
+.answer-drill-actions > button,
+.answer-drill-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  color: var(--link);
+  font-size: 11px;
+}
+.answer-drill-actions > button[aria-current='page'] {
+  color: var(--ink);
+}
+.answer-drill-result {
+  padding: 4px 2px;
+}
+.answer-drill-figure {
+  display: grid;
+  gap: 10px;
+  padding: 24px 16px;
+  margin-bottom: 20px;
+  border: 1px solid rgb(var(--workspace-glass-rgb) / 16%);
+  border-radius: 16px;
+  background: linear-gradient(140deg, rgb(var(--workspace-glass-rgb) / 6%), transparent);
+}
+.answer-drill-figure span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.answer-drill-figure strong {
+  color: var(--ink);
+  font-size: clamp(28px, 8cqi, 44px);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.answer-drill-fields {
+  margin: 0 0 18px;
+}
+.answer-drill-fields > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 11px 2px;
+  border-bottom: 1px solid rgb(var(--workspace-glass-rgb) / 10%);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.answer-drill-fields dt {
+  color: var(--muted);
+}
+.answer-drill-fields dd {
+  margin: 0;
+  color: var(--ink);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.answer-drill-page .answer-map-inspector {
+  margin: 0;
+}
+.answer-drill-page .answer-explorer-reading {
+  margin-top: 4px;
+}
+.answer-drill-context-list {
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.answer-drill-overview .infographic-story {
+  margin-top: 12px;
+  padding: 12px 8px;
+}
+.answer-drill-overview .infographic-sources > .infographic-caption {
+  display: none;
+}
+.answer-drill-overview .infographic-grouping[data-connected] {
+  padding-top: 20px;
+}
+.answer-drill-overview .infographic-grouping[data-connected]::before {
+  height: 13px;
+}
+.answer-drill-overview .infographic-group {
+  padding: 8px 14px;
+}
+.answer-drill-overview .infographic-orb {
+  max-width: 128px;
+}
+.answer-drill-overview .infographic-branches {
+  height: 44px;
+}
+.answer-drill-overview .infographic-orb > strong {
+  font-size: clamp(19px, 5.5cqi, 29px);
+}
+.answer-drill-overview .infographic-footer {
+  padding-top: 10px;
+}
+.answer-drill-overview .answer-single-heading {
+  margin-bottom: 12px;
+}
+@media (max-height: 850px) {
+  .answer-drill-overview .infographic-orb {
+    max-width: 112px;
+  }
+  .answer-drill-overview .infographic-heading > div > span,
+  .answer-drill-overview .infographic-grouping > .infographic-caption {
+    display: none;
+  }
+  .answer-drill-overview .answer-infographic .infographic-heading h3 {
+    margin-top: 0;
+  }
+}

@@ -1,0 +1,142 @@
+.answer-map-inspector:has(.source-diagram) {
+  padding: 2px;
+  border: 0;
+}
+.source-diagram {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.source-diagram svg {
+  flex: none;
+  color: var(--link);
+}
+.source-diagram-location {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.source-diagram-entity {
+  border: 1px solid rgb(var(--teal-rgb) / 32%);
+  border-radius: 14px;
+  overflow: hidden;
+  background: linear-gradient(150deg, rgb(var(--teal-rgb) / 9%), transparent);
+}
+.source-diagram-entity > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+}
+.source-diagram-entity h3 {
+  overflow-wrap: anywhere;
+}
+.source-diagram-fields {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.source-diagram-fields li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 9px 14px;
+  border-top: 1px solid rgb(var(--workspace-glass-rgb) / 10%);
+  font-size: 12px;
+}
+.source-diagram-fields li > span:not(.source-diagram-port) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.source-diagram-fields li[data-used] {
+  background: rgb(var(--teal-rgb) / 7%);
+}
+.source-diagram-fields small {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.source-diagram-port {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: 4px;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+}
+.source-diagram-more > summary {
+  padding: 10px 14px;
+}
+.source-diagram-arrow {
+  justify-self: center;
+}
+.source-diagram-measure {
+  padding: 14px;
+  border: 1px solid rgb(var(--workspace-glass-rgb) / 16%);
+  border-radius: 12px;
+}
+.source-diagram-measure > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.source-diagram-measure h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.source-diagram-group,
+.source-diagram-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid rgb(var(--workspace-glass-rgb) / 20%);
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.source-diagram-group small {
+  margin-left: auto;
+}
+.source-diagram-link:hover {
+  background: rgb(var(--teal-rgb) / 8%);
+  border-color: var(--brand);
+}
+.source-diagram-connection,
+.source-diagram-edge {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.source-diagram-edge > div {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.source-diagram-join-key {
+  padding: 12px;
+  border: 1px dashed rgb(var(--teal-rgb) / 35%);
+  border-radius: 8px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.source-diagram-reference {
+  padding-top: 10px;
+  border-top: 1px solid rgb(var(--workspace-glass-rgb) / 12%);
+}

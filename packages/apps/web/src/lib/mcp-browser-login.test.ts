@@ -1,0 +1,77 @@
+import { generateKeyPairSync, sign, webcrypto } from 'node:crypto';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
+import { browserMcpCallback, verifiedQuickConnection } from './mcp-browser-login';
+
+const config = {
+  url: 'https://knoria.example/api/mcp',
+  issuer: 'https://issuer.example/pool',
+  clientId: 'mcp-client',
+  scope: 'knoria/access',
+  callbackUrls: ['https://app.example/mcp/callback'],
+};
+const now = Date.now();
+const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const jwk = { ...pair.publicKey.export({ format: 'jwk' }), kid: 'test-key' };
+const claims = {
+  iss: config.issuer,
+  aud: config.url,
+  sub: 'user-a',
+  client_id: config.clientId,
+  scope: `openid ${config.scope}`,
+  token_use: 'access',
+  exp: Math.floor(now / 1000) + 300,
+};
+const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+function token(patch = {}) {
+  const input = `${encoded({ alg: 'RS256', kid: 'test-key' })}.${encoded({ ...claims, ...patch })}`;
+  return `${input}.${sign('RSA-SHA256', Buffer.from(input), pair.privateKey).toString('base64url')}`;
+}
+beforeAll(() => vi.stubGlobal('crypto', webcrypto));
+afterAll(() => vi.unstubAllGlobals());
+
+test('only a signed token for this MCP resource, client and user becomes Quick JSON', async () => {
+  const access = token();
+  const result = await verifiedQuickConnection(access, config, [jwk], 'user-a', now);
+  expect(JSON.parse(result.json)).toEqual({
+    mcpServers: { Knoria: { url: config.url, headers: { Authorization: `Bearer ${access}` } } },
+  });
+  expect(result.expiresAt).toBe(claims.exp * 1000);
+});
+
+test.each([
+  { aud: 'https://another.example/mcp' },
+  { iss: 'https://another.example' },
+  { client_id: 'web-client' },
+  { sub: 'user-b' },
+  { token_use: 'id' },
+  { scope: 'openid' },
+  { exp: 1 },
+])('rejects a token with an invalid binding: %j', async (patch) => {
+  await expect(verifiedQuickConnection(token(patch), config, [jwk], 'user-a', now)).rejects.toThrow(
+    'Invalid MCP access token',
+  );
+});
+
+test('tampered signatures and unknown signing keys are rejected', async () => {
+  const parts = token().split('.');
+  parts[2] = (parts[2][0] === 'A' ? 'B' : 'A') + parts[2].slice(1);
+  await expect(
+    verifiedQuickConnection(parts.join('.'), config, [jwk], 'user-a', now),
+  ).rejects.toThrow();
+  await expect(
+    verifiedQuickConnection(token(), config, [{ ...jwk, kid: 'other' }], 'user-a', now),
+  ).rejects.toThrow();
+});
+
+test('a scoped connection cannot copy another signed-in account’s token', async () => {
+  await expect(
+    verifiedQuickConnection(token(), { ...config, subject: 'another-owner' }, [jwk], 'user-a', now),
+  ).rejects.toThrow();
+});
+
+test('web redirects must match the current origin and exact registered callback', () => {
+  expect(browserMcpCallback(config, 'https://app.example')).toBe(
+    'https://app.example/mcp/callback',
+  );
+  expect(browserMcpCallback(config, 'https://other.example')).toBeUndefined();
+});

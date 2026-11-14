@@ -57,6 +57,125 @@ const question = {
   },
 } as unknown as Question;
 
+test('independent measures explain their own sources and drill into only the chosen measure', async () => {
+  const independent = {
+    ...question,
+    answer: {
+      ...question.answer!,
+      columns: ['전체 고객사 수', '전체 사용자 수'],
+      rows: [['15', '762']],
+      spec: {
+        ...question.answer!.spec!,
+        dimensions: [],
+        measures: [
+          {
+            metric: null,
+            table: 'db.customer',
+            column: 'id',
+            label: '전체 고객사 수',
+            aggregation: 'count_distinct',
+            divide_by: null,
+          },
+          {
+            metric: null,
+            table: 'db.user',
+            column: 'id',
+            label: '전체 사용자 수',
+            aggregation: 'count_distinct',
+            divide_by: null,
+          },
+        ],
+      },
+      read: {
+        ...question.answer!.read!,
+        tables: [
+          { id: 'db.customer', label: '고객사' },
+          { id: 'db.user', label: '사용자' },
+        ],
+      },
+    },
+  };
+  const knowledge = {
+    ...snapshot,
+    tables: [
+      {
+        ...snapshot.tables[0],
+        id: 'db.customer',
+        label: '고객사',
+        columns: [{ name: 'id', label: '고객사 ID' }],
+      },
+      {
+        ...snapshot.tables[0],
+        id: 'db.user',
+        label: '사용자',
+        columns: [{ name: 'id', label: '사용자 ID' }],
+      },
+    ],
+  } as KnowledgeSnapshot;
+  render(<AnswerExplorer open question={independent} snapshot={knowledge} onClose={() => {}} />);
+  const customer = screen.getByRole('region', { name: '전체 고객사 수' });
+  const users = screen.getByRole('region', { name: '전체 사용자 수' });
+  expect(within(customer).getByRole('button', { name: '고객사 · 고객사' })).toBeVisible();
+  expect(customer).toHaveTextContent('고객사 ID');
+  expect(within(customer).queryByText('15')).toBeNull();
+  expect(within(users).getByRole('button', { name: '사용자 · 사용자' })).toBeVisible();
+  expect(users).toHaveTextContent('사용자 ID');
+  expect(within(users).queryByText('762')).toBeNull();
+  await userEvent.click(within(users).getByRole('button', { name: '전체 사용자 수 · 762 선택' }));
+  const detail = screen.getByLabelText('선택한 결과');
+  expect(detail).toHaveTextContent('전체 사용자 수: 762');
+  expect(detail).not.toHaveTextContent('전체 고객사 수');
+  expect(within(detail).queryByText('15')).toBeNull();
+});
+
+test('the infographic connects recorded grouping to proportional results and their explanation', async () => {
+  const reason = '결제 고객의 소속 매장을 기준으로 집계했습니다.';
+  const { container } = render(
+    <AnswerExplorer
+      open
+      question={{ ...question, answer: { ...question.answer!, reason_shown: reason } }}
+      snapshot={snapshot}
+      onClose={() => {}}
+    />,
+  );
+  const radii = [...container.querySelectorAll('.infographic-value-area')].map((circle) =>
+    Number(circle.getAttribute('r')),
+  );
+  expect((radii[1] / radii[0]) ** 2).toBeCloseTo(316 / 398);
+  await userEvent.click(screen.getByRole('button', { name: '1 · 398 선택' }));
+  await userEvent.click(screen.getByRole('button', { name: '돌아가기 · 한눈에 보기' }));
+  await userEvent.click(screen.getByRole('button', { name: '고객 · 매장 ID' }));
+  expect(screen.queryByLabelText('선택한 결과')).toBeNull();
+  expect(screen.getByLabelText('선택한 지식')).toHaveTextContent('고객의 등록 매장');
+  await userEvent.click(screen.getByRole('button', { name: '이 결과의 기준' }));
+  expect(screen.getByText(reason)).toBeVisible();
+});
+
+test.each([
+  [
+    ['1', '398'],
+    ['2', null],
+  ],
+  [
+    ['1', '-398'],
+    ['2', '316'],
+  ],
+])(
+  'missing or negative values keep an exact presentation without area encoding (%j)',
+  (...rows) => {
+    const { container } = render(
+      <AnswerExplorer
+        open
+        question={{ ...question, answer: { ...question.answer!, rows } }}
+        snapshot={snapshot}
+        onClose={() => {}}
+      />,
+    );
+    expect(container.querySelector('.infographic-value-area')).toBeNull();
+    expect(container.querySelectorAll('.answer-flat-value')).toHaveLength(2);
+  },
+);
+
 test('the panel opens without a modal, restores focus, and supports keyboard resizing', async () => {
   const opener = document.createElement('button');
   document.body.append(opener);
@@ -91,10 +210,28 @@ test('selecting a sorted result preserves its identity and reveals its grouping 
   await userEvent.click(screen.getByRole('button', { name: '2 결과 선택' }));
   const selected = screen.getByLabelText('선택한 결과');
   expect(selected).toHaveTextContent('매장 ID: 2 · 결제 건수: 316');
+  await userEvent.click(screen.getByRole('button', { name: '정의와 기준' }));
   expect(screen.getByLabelText('선택한 지식')).toHaveTextContent('고객의 등록 매장');
+  await userEvent.click(screen.getByRole('button', { name: '돌아가기 · 선택한 결과' }));
   expect(ask).not.toHaveBeenCalled();
   await userEvent.click(within(selected).getByRole('button', { name: '이 결과 자세히 질문하기' }));
   expect(ask).toHaveBeenCalledWith(expect.stringContaining('매장 ID: 2 · 결제 건수: 316'));
+});
+
+test('opening another row of the same answer updates the selected result, and overview clears it', () => {
+  const props = { open: true, question, snapshot, onClose: () => {} };
+  const { rerender } = render(<AnswerExplorer {...props} initialRow={1} opening={1} />);
+  expect(screen.getByLabelText('선택한 결과')).toHaveTextContent('매장 ID: 2 · 결제 건수: 316');
+  expect(screen.getByRole('button', { name: '2 · 316 선택', hidden: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  rerender(<AnswerExplorer {...props} initialRow={0} opening={2} />);
+  expect(screen.getByLabelText('선택한 결과')).toHaveTextContent('매장 ID: 1 · 결제 건수: 398');
+  rerender(<AnswerExplorer {...props} opening={3} />);
+  expect(screen.queryByLabelText('선택한 결과')).toBeNull();
+  rerender(<AnswerExplorer {...props} initialRow={99} opening={4} />);
+  expect(screen.queryByLabelText('선택한 결과')).toBeNull();
 });
 
 test('changing answers clears the selection and access withdrawal removes the panel', async () => {
@@ -185,6 +322,7 @@ test('historical definitions can load while the actual result and its selection 
   rerender(<AnswerExplorer open question={question} snapshot={snapshot} onClose={() => {}} />);
   expect(screen.queryByRole('status')).toBeNull();
   expect(screen.getByLabelText('선택한 결과')).toHaveTextContent('316');
+  await userEvent.click(screen.getByRole('button', { name: '정의와 기준' }));
   expect(screen.getByLabelText('선택한 지식')).toHaveTextContent('고객의 등록 매장');
 });
 
@@ -243,15 +381,15 @@ test('derived values show their recorded operands instead of inventing a source 
   expect(derivation).toHaveTextContent('응답 비율');
 });
 
-test('a small result read from one table opens flat, with the model one tool away', () => {
+test('a small grouped result explains the recorded source and keeps the model one tool away', () => {
   const { container } = render(
     <AnswerExplorer open question={question} snapshot={snapshot} onClose={() => {}} />,
   );
-  const flat = container.querySelector('.answer-flat');
-  expect(flat).toHaveAttribute('data-layout', 'bars');
+  const graphic = container.querySelector('.answer-infographic');
+  expect(graphic).toBeInTheDocument();
   expect(container.querySelector('.answer-board-viewport')).toBeNull();
   expect(
-    within(flat as HTMLElement)
+    within(graphic as HTMLElement)
       .getAllByRole('button', { name: /선택$/ })
       .map((button) => button.getAttribute('aria-label')),
   ).toEqual(['1 · 398 선택', '2 · 316 선택']);

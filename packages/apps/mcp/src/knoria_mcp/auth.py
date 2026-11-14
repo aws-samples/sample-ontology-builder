@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 import jwt
 from mcp.server.auth.provider import AccessToken
 
+from application.mcp_connections import McpGrantStore
+
 
 def _url(value: str, name: str, *, local: bool = False) -> str:
     value = value.rstrip("/")
@@ -92,8 +94,11 @@ class AuthConfig:
 
 
 class CognitoTokenVerifier:
-    def __init__(self, config: AuthConfig, keys: Any = None) -> None:
+    def __init__(
+        self, config: AuthConfig, keys: Any = None, grants: McpGrantStore | None = None
+    ) -> None:
         self.config = config
+        self.grants = grants
         self.keys = keys or jwt.PyJWKClient(
             f"{config.issuer}/.well-known/jwks.json",
             cache_keys=False,
@@ -121,13 +126,24 @@ class CognitoTokenVerifier:
             )
             if (
                 claims["token_use"] != "access"
-                or claims["client_id"] != self.config.client_id
+                or not isinstance(claims["client_id"], str)
                 or claims["aud"] != self.config.resource_url
                 or not isinstance(claims["sub"], str)
                 or not 1 <= len(claims["sub"]) <= 240
                 or not isinstance(claims.get("scope", ""), str)
             ):
                 return None
+            project_ids = None
+            if claims["client_id"] != self.config.client_id:
+                grant = self.grants.get(claims["client_id"]) if self.grants else None
+                if (
+                    grant is None
+                    or grant.client_id != claims["client_id"]
+                    or grant.owner != claims["sub"]
+                    or not grant.project_ids
+                ):
+                    return None
+                project_ids = grant.project_ids
             return AccessToken(
                 token=token,
                 client_id=claims["client_id"],
@@ -135,7 +151,11 @@ class CognitoTokenVerifier:
                 scopes=claims.get("scope", "").split(),
                 expires_at=int(claims["exp"]),
                 resource=self.config.resource_url,
-                claims={"iss": claims["iss"], "username": claims.get("username", claims["sub"])},
+                claims={
+                    "iss": claims["iss"],
+                    "username": claims.get("username", claims["sub"]),
+                    **({"project_ids": project_ids} if project_ids is not None else {}),
+                },
             )
         except jwt.PyJWTError, jwt.PyJWKClientError, ValueError, KeyError, TypeError:
             # Neither the token nor provider diagnostics enter a tool result or the log.

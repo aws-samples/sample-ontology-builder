@@ -13,7 +13,7 @@ from adapters.execution import logs
 from application.settings import get_settings
 from knoria_api.mcp_backend import backend
 from knoria_mcp.auth import AuthConfig, CognitoTokenVerifier
-from knoria_mcp.remote import create_app
+from knoria_mcp.remote import connection_grants, create_app
 
 logs.configure()
 log = logging.getLogger(__name__)
@@ -27,7 +27,7 @@ def services() -> FastAPI:
 
 @cache
 def verifier() -> CognitoTokenVerifier:
-    return CognitoTokenVerifier(AuthConfig.from_env())
+    return CognitoTokenVerifier(AuthConfig.from_env(), grants=connection_grants(services()))
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:

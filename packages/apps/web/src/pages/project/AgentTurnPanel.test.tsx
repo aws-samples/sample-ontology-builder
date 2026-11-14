@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest';
 import i18n from '../../i18n';
 import type { AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn, ProgressEvent, ProgressStep } from '../../lib/agentProgress';
-import { AgentTurnPanel } from './AgentTurnPanel';
+import { AgentCalculationContext, AgentTurnPanel } from './AgentTurnPanel';
 
 const turn: AgentTurn = {
   id: 'turn',
@@ -76,6 +76,97 @@ const done = (sequence: number, step: string, words = {}): ProgressStep => ({
   words,
 });
 
+test('the actual retry step appears at the end of the horizontal history', () => {
+  const history = [
+    earlier,
+    done(2, 'reading_data'),
+    done(3, 'reviewing_results'),
+    { ...reading, sequence: 4, step: 'retrying_model', text: 'AI 연결을 다시 시도하고 있습니다' },
+  ];
+  const { container } = render(
+    <AgentTurnPanel
+      persistent
+      turn={turn}
+      onResume={vi.fn()}
+      live={told(4, '재시도', history, { step: 'retrying_model' })}
+    />,
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('연결 복구를 시도합니다.');
+  expect(container.querySelector('[aria-current="step"]')).toHaveTextContent('AI 연결 재시도');
+  expect(screen.queryByText('완료하지 못한 확인이 있습니다')).toBeNull();
+});
+
+test('the current step has one loader and a distinct explanation beneath it', () => {
+  const view = (step: string) => (
+    <AgentTurnPanel
+      persistent
+      turn={turn}
+      onResume={vi.fn()}
+      live={told(1, step, [{ ...reading, sequence: 1, step }], { step })}
+    />
+  );
+  const { container, rerender } = render(view('understanding'));
+  expect(container.querySelector('.progress-chips [aria-current="step"]')).toHaveTextContent(
+    '질문 이해',
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('질문의 지표와 기간을 확인합니다.');
+  expect(container.querySelector('.agent-workspace-status .thinking-mark')).toBeNull();
+  expect(container.querySelectorAll('.progress-chips .progress-chip-mark')).toHaveLength(1);
+  expect(container.querySelector('.progress-chips .progress-chip-mark img')).toHaveAttribute(
+    'src',
+    '/brand-mark.svg',
+  );
+  rerender(view('verifying_result'));
+  expect(container.querySelector('.progress-chips [aria-current="step"]')).toHaveTextContent(
+    '결과 검증',
+  );
+  expect(screen.getByRole('status')).toHaveTextContent(
+    '조회 결과가 질문의 조건과 맞는지 확인하고 있습니다.',
+  );
+});
+
+test('a reopened completed turn shows its stored detailed stages and durations', async () => {
+  const saved = told(
+    3,
+    '완료',
+    [
+      earlier,
+      { ...done(2, 'reviewing_results'), elapsed_ms: 2100 },
+      { ...done(3, 'checking_answer'), elapsed_ms: 2500 },
+    ],
+    { finished: true, finished_at: new Date().toISOString() },
+  ).progress!;
+  render(
+    <AgentTurnPanel
+      persistent
+      turn={{ ...turn, status: 'completed', progress_detail: saved }}
+      onResume={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('list', { name: '답변 단계' })).toHaveTextContent('답변 점검');
+  await userEvent.click(screen.getByRole('button', { name: /진행 기록/ }));
+  const dialog = screen.getByRole('dialog', { name: '진행 기록' });
+  expect(within(dialog).getAllByRole('listitem')).toHaveLength(3);
+  expect(dialog).toHaveTextContent('결과 검토');
+  expect(dialog).toHaveTextContent('2.1초');
+  expect(dialog).toHaveTextContent('2.5초');
+});
+
+test('a reopened failed turn keeps the last recorded stage interrupted', () => {
+  const saved = told(1, '실패', [done(1, 'checking_answer')], { finished: true }).progress!;
+  const { container } = render(
+    <AgentTurnPanel
+      persistent
+      turn={{ ...turn, status: 'failed', progress_detail: saved }}
+      onResume={vi.fn()}
+    />,
+  );
+  expect(container.querySelector('.progress-chips [data-current]')).toHaveAttribute(
+    'data-state',
+    'failed',
+  );
+});
+
 test('observed query substeps explain the current work, not an elapsed-time guess', () => {
   const { container, rerender } = render(
     <AgentTurnPanel
@@ -122,6 +213,63 @@ test('current plans replace on retry and clear on a new empty snapshot or revoke
   expect(screen.queryByRole('region', { name: '현재 계산 기준' })).toBeNull();
   rerender(draw({ current_plans: [plan], withheld: 'access.narrowed' }));
   expect(container).toBeEmptyDOMElement();
+});
+
+test('persistent progress keeps its surface and history control through plan changes and completion', async () => {
+  const plan = {
+    question_id: 'calculation',
+    revision: 4,
+    attempt: 1,
+    stage: 'queryspec',
+    step: 'query',
+    measures: ['총 매출'],
+    groups: ['일자'],
+    filters: [],
+    relationships: [],
+    period: '2026-11-06 ~ 2026-11-12',
+  };
+  const draw = (patch: Partial<AgentTurn>) => (
+    <>
+      <AgentTurnPanel persistent turn={{ ...turn, ...patch }} onResume={vi.fn()} />
+      <AgentCalculationContext
+        turn={{ ...turn, ...patch }}
+        active={patch.status !== 'completed'}
+        results={[]}
+      />
+    </>
+  );
+  const { rerender } = render(draw({}));
+  const workspace = screen.getByRole('region', { name: '답변 진행' });
+  const history = screen.getByRole('button', { name: /진행 기록/ });
+  const stages = screen.getByRole('list', { name: '답변 단계' });
+  rerender(draw({ current_plans: [plan] }));
+  expect(screen.getByRole('region', { name: '답변 진행' })).toBe(workspace);
+  expect(screen.getByRole('region', { name: '현재 계산 기준' })).toHaveTextContent('총 매출');
+  await userEvent.click(history);
+  expect(
+    within(screen.getByRole('dialog')).queryByRole('region', { name: '현재 계산 기준' }),
+  ).toBeNull();
+  await userEvent.keyboard('{Escape}');
+  rerender(draw({ current_plans: [] }));
+  expect(screen.getByRole('region', { name: '현재 계산 기준' })).toHaveTextContent(
+    '계산 기준을 확인하고 있습니다.',
+  );
+  expect(screen.getByRole('region', { name: '현재 계산 기준' })).not.toHaveTextContent('총 매출');
+  rerender(draw({ current_plans: [{ ...plan, attempt: 2, revision: 6, measures: ['순 매출'] }] }));
+  expect(screen.getByRole('region', { name: '현재 계산 기준' })).toHaveTextContent('순 매출');
+  expect(screen.getByRole('region', { name: '현재 계산 기준' })).not.toHaveTextContent('총 매출');
+  rerender(draw({ status: 'completed', finished_at: new Date().toISOString(), current_plans: [] }));
+  expect(screen.getByRole('region', { name: '답변 진행' })).toBe(workspace);
+  expect(screen.getByRole('list', { name: '답변 단계' })).toBeVisible();
+  expect(stages).toBeInTheDocument();
+  expect(within(stages).getAllByRole('listitem', { hidden: true }).at(-1)).toHaveAttribute(
+    'data-state',
+    'done',
+  );
+  expect(screen.getByRole('button', { name: /진행 기록/ })).toBe(history);
+  expect(within(workspace).getByRole('status')).toHaveTextContent('확인 완료');
+  rerender(draw({ withheld: 'access.narrowed' }));
+  expect(screen.queryByRole('region', { name: '답변 진행' })).toBeNull();
 });
 
 test('one fixed Knoria indicator updates its actual activity without rebuilding the mark', () => {

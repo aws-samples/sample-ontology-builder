@@ -2,6 +2,95 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/project';
 
 export default {
+  mcp: {
+    access: {
+      title: '接続のアクセス範囲',
+      limit: '制限付き接続が多すぎます。未使用の接続の削除を管理者に依頼してください。',
+      current: 'このプロジェクトのみ',
+      selected: 'プロジェクトを選択',
+      all: 'すべてのプロジェクト',
+      allHint: 'このアカウントがアクセスできるすべてのプロジェクトを利用できます。',
+      limitedHint: '選択したプロジェクトのみ参照・質問できます。元のアカウント権限も適用されます。',
+      prepare: 'この範囲で接続を準備',
+      preparing: 'アクセス範囲を設定中…',
+      ready: 'アクセス範囲を適用しました',
+      reconnect: '外部アプリの既存接続も、新しくコピーした設定で更新してください。',
+      loading: 'プロジェクトを読み込み中…',
+      failed: 'アクセス範囲を設定できませんでした。権限を確認して再試行してください。',
+      unavailable:
+        'プロジェクト別のMCPアクセス制限はまだ有効ではありません。サーバーの更新が必要です。',
+    },
+    open: 'アプリに接続',
+    title: '他のアプリでKnoriaを使う',
+    intro:
+      'アプリを選んで接続情報をコピーすると、このプロジェクトのナレッジとデータについて質問できます。',
+    choose: '接続するアプリ',
+    copy: 'コピー',
+    copyField: '{{field}}をコピー',
+    copyConfig: '設定をコピー',
+    url: 'MCPサーバーURL',
+    advanced: 'ログイン設定の詳細',
+    callback: '登録するコールバックURL',
+    publicClient:
+      'Client Secretのない公開OAuthクライアントです。Secretが必須の接続方式には対応していません。',
+    signin:
+      'アプリからKnoriaアカウントでログインすると、現在のプロジェクトアクセス権限が適用されます。',
+    unavailable:
+      'この環境には外部MCPの接続情報が設定されていません。管理者にリモートMCPの有効化を依頼してください。',
+    start: '接続後に始める',
+    prompt:
+      'Knoriaでプロジェクト{{projectId}}を選択し、このプロジェクトで質問できる指標とデータを教えてください。',
+    copyPrompt: '開始文をコピー',
+    claude: {
+      codeInstruction:
+        'Claude Codeをインストールしたターミナルに以下のコマンドを貼り付けてください。Knoriaを追加し、ブラウザーでログインします。',
+      codeSetup:
+        'Claude Code用のローカルログインコールバックは未登録です。管理者にlocalhostコールバックの登録を依頼してください。',
+      copyCommand: '接続コマンドをコピー',
+      webTitle: 'ClaudeのWeb・デスクトップで接続',
+      instruction:
+        'Claudeの設定 → コネクタ → カスタムコネクタの追加でサーバーURLを貼り付け、詳細設定にOAuth Client IDを入力してください。',
+      setup:
+        'Claudeのログインコールバックは未登録です。接続前に、管理者が以下のコールバックURLを登録する必要があります。',
+    },
+    quick: {
+      instruction: '下のボタンからKnoriaにログインすると、Quickに貼り付けるJSONがコピーされます。',
+      signInCopy: 'ログインしてJSONをコピー',
+      signingIn: 'ログインを待っています…',
+      copyJson: 'Quick JSONを再コピー',
+      jsonCopied: 'Quick用JSONをコピーしました',
+      jsonReady: 'ログイン完了 · JSONコピーボタンを押してください',
+      pasteJson: 'QuickのAdd MCP → Remote → Paste JSONに貼り付けてApplyを押してください。',
+      validUntil: '{{time}}まで有効 · 期限切れ後は再ログインしてコピーしてください。',
+      loginFailed:
+        'ログインを完了できませんでした。ポップアップの許可を確認し、再度お試しください。',
+      finishingLogin: 'ログインを完了しています。元のウィンドウに戻ってください。',
+      webSetup: 'Webログインのコールバックは未登録です。管理者による設定が必要です。',
+      terminalAlternative: 'ターミナルから接続',
+      setup: 'ログインツールのlocalhostコールバックは未登録です。管理者に登録を依頼してください。',
+      copyCommand: 'ターミナル用コマンドをコピー',
+      commandCopied: 'ターミナル用コマンドをコピーしました',
+      login: '1. ターミナルで実行してログイン',
+      runInTerminal:
+        'ターミナルを開き、以下のコマンドを貼り付けてEnterを押してください。開いたブラウザーでKnoriaにログインします。',
+      showCommand: 'コマンドを表示',
+      pasteTitle: '2. 生成されたJSONをQuickに貼り付け',
+      pasteAfterLogin:
+        '認証済みQuick JSONがクリップボードにコピーされたという表示を確認してください。QuickのAdd MCP → Remote → Paste JSONに貼り付けてApplyを押します。貼り付ける内容は { で始まるJSONです。',
+      expiry:
+        'トークンの期限が切れたら、ここで再ログインしてJSONをコピーし、Quickの設定を更新してください。',
+      callback:
+        'この貼り付け形式にはOAuth Client ID項目がありません。認証に失敗した場合は、QuickのOAuth対応とサーバーのClient ID・コールバック設定を確認してください。',
+    },
+    codex: {
+      instruction:
+        'Codexをインストールしたターミナルに以下のコマンドを貼り付けてください。Knoriaの接続設定を自動で保存し、ログインを開始します。',
+      setup:
+        '初回接続時に表示されるOAuth callback URLを管理者に伝えて登録してください。その後、以下のログイン設定からログインコマンドを再実行できます。',
+      copyCommand: '接続コマンドをコピー',
+      login: 'ログインを再実行',
+    },
+  },
   requestSelection: {
     scopeCount: '詳細照会 {{count}}件',
     history: '選択履歴',
@@ -441,10 +530,10 @@ export default {
     resultsTogether: 'すべての項目の処理が終わると、結果をまとめて表示します。',
     resultsArriving: '確認できた計算結果から表示しています。残りの項目は引き続き処理します。',
     label: 'このリクエストの進行状況',
-    working: '選択した項目を確認しています',
+    working: '依頼された項目を確認しています',
     waiting: '選択をお待ちしています',
     settled: '項目ごとの結果を確認してください',
-    complete: '選択した検索が終了しました',
+    complete: '依頼された検索が完了しました',
     needsReview: '一部の結果を確定できませんでした',
     empty: '一致なし {{count}}件',
     unconfirmed: '確認が必要 {{count}}件',
@@ -544,6 +633,24 @@ export default {
     open: 'サイドバーを開く',
   },
   conversations: {
+    rename: {
+      action: '{{title}}の名前を変更',
+      title: '名前を変更',
+      label: '会話名',
+      save: '保存',
+      saving: '保存しています…',
+      forbidden: '会話を始めた人かプロジェクトのオーナーだけが名前を変更できます。',
+      failed: '名前を変更できませんでした。もう一度お試しください。',
+    },
+    clear: {
+      title: '会話履歴をすべて削除',
+      confirm: '{{count}}件の会話をすべて削除しますか？',
+      what: 'このプロジェクトの自分の会話履歴と、その中の質問・回答がすべて削除されます。元に戻せません。',
+      submit: 'すべて削除',
+      progress: '{{total}}件中{{count}}件を削除しました',
+      failed: '{{count}}件の会話を削除できませんでした。以下の会話は履歴に残っています。',
+      retry: '残りの会話を再度削除',
+    },
     more: '{{title}} のその他の操作',
     active: '現在の会話',
     history: '会話履歴',
@@ -568,6 +675,26 @@ export default {
     },
   },
   explorer: {
+    visual: {
+      source: '元の資料',
+      fields: '資料の項目',
+      target: '集計対象',
+      identity: '識別項目',
+      keep: 'この条件のみ含める',
+      rows: '資料の行',
+      unique: '重複を除いて数える',
+      group: 'この項目で分類',
+      moreFields: 'その他の項目 {{count}}件',
+      reference: '元の説明',
+      unrecorded: '項目の構造は記録されていません。',
+      openResult: '結果を確認',
+    },
+    origins: {
+      title: '各指標の集計基準',
+      intro: '指標を選択すると、計算基準と詳細を確認できます。',
+      unrecorded: '資料との対応記録なし',
+      inspect: '{{label}}の集計基準を見る',
+    },
     tools: { model: '模型', flow: '流れ', graph: '知識', save: '保存' },
     board: {
       resultBasis: 'この結果の対象',
@@ -591,6 +718,11 @@ export default {
       selectValue: '{{label}} · {{value}} を選択',
       scale: '高さ = 値・同じ尺度',
       flatScale: 'バーの長さ = 値・同じ尺度',
+      visualReading: '資料から結果まで',
+      readSources: '使用した資料',
+      splitBy: '分類基準',
+      areaScale: '円の面積は値に比例します',
+      inspectBranch: '結果を選択して詳細を見る',
       exact: '返された値を表示',
       previous: '前の結果',
       next: '次の結果',
@@ -644,6 +776,7 @@ export default {
     versionUnavailable: '回答時点の定義を確認できないため、保存された読み取り記録のみ表示します。',
     conditions: '適用した条件と除外基準',
     selectedResult: '選択した結果',
+    drill: { navigation: '回答の詳細ナビゲーション', back: '{{page}}に戻る' },
     clearSelection: '結果の選択を解除',
     rowHint: '返された結果の1行を選択しています。詳細は追加の質問で取得できます。',
     askRow:
