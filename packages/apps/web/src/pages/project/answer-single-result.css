@@ -1,5 +1,8 @@
-.answer-single {
-  padding: 20px;
+.answer-board.answer-single {
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 0;
+  background: none;
 }
 .answer-single-heading {
   display: flex;
@@ -8,6 +11,11 @@
   gap: 12px;
   margin-bottom: 20px;
   font-size: 13px;
+}
+.answer-single .answer-single-title {
+  margin: 0 0 20px;
+  font-size: 18px;
+  font-weight: 550;
 }
 .answer-single-heading button {
   display: inline-flex;
@@ -148,6 +156,8 @@
   right: 0;
 }
 .answer-single-conditions {
+  display: grid;
+  gap: 8px;
   margin-top: 12px;
   font-size: 11px;
   overflow-wrap: anywhere;
@@ -157,40 +167,22 @@
   line-height: 1.6;
 }
 .answer-single-operation {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-}
-.answer-single-operation span {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
+  width: 100%;
 }
 .answer-single-value {
-  display: grid;
-  justify-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
   width: 100%;
-  padding: 22px 16px;
-  border: 1px solid rgb(var(--teal-rgb) / 35%);
-  border-radius: 14px;
-  background: radial-gradient(ellipse at 50% 0%, rgb(var(--teal-rgb) / 16%), transparent 85%);
+  padding: 12px 2px;
+  margin-top: 4px;
+  border-top: 1px solid rgb(var(--workspace-glass-rgb) / 14%);
+  color: var(--link);
   overflow-wrap: anywhere;
 }
 .answer-single-value > span {
   color: var(--link);
-  font-size: 13px;
-}
-.answer-single-value > strong {
-  color: var(--ink);
-  font-size: clamp(28px, 7cqi, 46px);
-  font-weight: 550;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-}
-.answer-single-value small {
-  color: var(--muted);
   font-size: 12px;
 }
 .answer-single-value:hover,
@@ -207,9 +199,6 @@
   margin-top: 12px;
 }
 @container answer-explorer (max-width: 420px) {
-  .answer-single {
-    padding: 14px;
-  }
   .answer-single-period > div {
     gap: 8px;
     font-size: 12px;

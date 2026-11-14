@@ -62,6 +62,40 @@ type Observation = {
   following: Following;
 };
 
+/** Completion can precede the list projection and its child-result notifications. */
+function awaitingCompletedResults(questions: Question[], turns: AgentTurn[]): boolean {
+  const byId = new Map(questions.map((question) => [question.id, question]));
+  const pending = questions
+    .filter(
+      (question) => question.status === 'chat' && !question.withheld && !question.cancel_requested,
+    )
+    .flatMap((question) => question.parts ?? []);
+  for (const turn of turns) {
+    if (turn.status !== 'completed' || turn.withheld || turn.cancel_requested) continue;
+    const parent = byId.get(turn.id);
+    if (parent?.withheld || parent?.cancel_requested) continue;
+    if (!parent || isRunning(parent)) return true;
+    pending.push(...turn.question_ids);
+  }
+  const seen = new Set<string>();
+  while (pending.length) {
+    const id = pending.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const question = byId.get(id);
+    if (!question) return true;
+    if (
+      question.withheld ||
+      question.cancel_requested ||
+      ['failed', 'cancelled'].includes(question.status)
+    )
+      continue;
+    if (isRunning(question)) return true;
+    pending.push(...(question.parts ?? []));
+  }
+  return false;
+}
+
 /**
  * The questions of the conversation open, from asked to settled: the conversations and
  * the open one read; a question asked streamed from the answerer, or asked of the API and
@@ -198,6 +232,16 @@ export function useQuestionLifecycle({
       };
     },
     enabled: enabled && current !== null,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data || data.blockedRead) return false;
+      const heldTurns = queryClient.getQueryData<{ turns: AgentTurn[] }>(
+        keys.agentTurns(projectId, current),
+      );
+      // A live connection does not prove that the final child snapshot arrived.
+      // Reconcile this handoff even when no further realtime event is delivered.
+      return awaitingCompletedResults(data.questions, heldTurns?.turns ?? []) ? 2000 : false;
+    },
   });
   const turns = useQuery({
     queryKey: keys.agentTurns(projectId, current),

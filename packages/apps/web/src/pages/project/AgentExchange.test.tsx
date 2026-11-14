@@ -296,7 +296,9 @@ test('results are available before the final explanation finishes translating', 
       <AnswerWordingProject.Provider value="p">{view(original)}</AnswerWordingProject.Provider>
     </QueryClientProvider>,
   );
-  expect(screen.getByRole('status')).toHaveTextContent('Translating');
+  expect(
+    within(container.querySelector<HTMLElement>('.agent-answer-tail')!).getByRole('status'),
+  ).toHaveTextContent('Translating');
   expect(container.querySelector('.agent-results')).toBeInTheDocument();
   await flush(async () =>
     finish(
@@ -380,7 +382,7 @@ const calculation = (): CalculationReadyEvent => ({
   },
 });
 
-test('a checked calculation is visible while evidence waits, without final-answer actions', () => {
+test('a checked calculation is available in progress history without becoming a temporary answer card', async () => {
   const event = calculation();
   const active = {
     ...turn,
@@ -403,6 +405,7 @@ test('a checked calculation is visible while evidence waits, without final-answe
       }}
       live={advanceLive(undefined, event, 0)}
       holdResults
+      ownsRequestProgress
       replying={false}
       canEdit={false}
       suggestions={[]}
@@ -410,14 +413,16 @@ test('a checked calculation is visible while evidence waits, without final-answe
       act={actions}
     />,
   );
-  expect(container.querySelector('.calculation-preview')).toHaveTextContent('12');
-  expect(container).toHaveTextContent('문서 근거를 확인하고 있습니다.');
-  expect(container.querySelector('.calculation-preview .answer-open-desk')).toBeNull();
-  expect(container.querySelector('.calculation-preview .save-reference')).toBeNull();
+  expect(container.querySelector('.calculation-preview')).toBeNull();
+  const history = await openProcessHistory(container);
+  expect(history.querySelector('.calculation-preview')).toHaveTextContent('12');
+  expect(history).toHaveTextContent('문서 근거를 확인하고 있습니다.');
+  expect(history.querySelector('.calculation-preview .answer-open-desk')).toBeNull();
+  expect(history.querySelector('.calculation-preview .save-reference')).toBeNull();
   expect(container.querySelector('[data-certified-result]')).toBeNull();
 });
 
-test('preview revocation, reclaim, expiry and final replacement override a replayed event', () => {
+test('preview revocation, reclaim, expiry and final replacement override a replayed event', async () => {
   const event = calculation();
   const reference = {
     part_id: result.id,
@@ -429,7 +434,8 @@ test('preview revocation, reclaim, expiry and final replacement override a repla
   const running = { ...parent, status: 'running' as const, answer: null };
   const live = advanceLive(undefined, event, 0);
   const { container, rerender } = render(view(running, active, [], live));
-  expect(container.querySelector('[data-calculation-preview]')).not.toBeNull();
+  const history = await openProcessHistory(container);
+  expect(history.querySelector('[data-calculation-preview]')).not.toBeNull();
   for (const current of [
     { ...event.question, revision: 3, calculation_preview: null },
     { ...event.question, revision: 3, withheld: 'access.narrowed' },
@@ -451,12 +457,13 @@ test('preview revocation, reclaim, expiry and final replacement override a repla
     },
   ]) {
     rerender(view(running, active, [current], live));
-    expect(container.querySelector('[data-calculation-preview]')).toBeNull();
+    expect(history.querySelector('[data-calculation-preview]')).toBeNull();
   }
   rerender(view(running, { ...active, calculation_previews: [] }, [], live));
-  expect(container.querySelector('[data-calculation-preview]')).toBeNull();
+  expect(history.querySelector('[data-calculation-preview]')).toBeNull();
   rerender(view(running, { ...active, cancel_requested: true }, [], live));
-  expect(container.querySelector('[data-calculation-preview]')).toBeNull();
+  expect(history.querySelector('[data-calculation-preview]')).toBeNull();
+  await userEvent.keyboard('{Escape}');
   const completed = { ...parent, status: 'chat' as const };
   const final = advanceLive(
     live,
@@ -487,6 +494,7 @@ test('certified results appear before the final reply and retain arrival order',
   const first = part('east', '7', 1);
   const second = part('west', '5', 0);
   const { container, rerender } = render(view(running, active, [], ready(first)));
+  const workspace = screen.getByRole('region', { name: '답변 진행' });
   expect(screen.getByText('Shops east')).toBeVisible();
   expect(container.querySelectorAll('[data-certified-result]')).toHaveLength(1);
   rerender(view(running, active, [], ready(first, second)));
@@ -515,8 +523,9 @@ test('certified results appear before the final reply and retain arrival order',
       .querySelector('.agent-results')!
       .compareDocumentPosition(
         container.querySelector('.conversation-activity-entry[data-kind="process"]')!,
-      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ) & Node.DOCUMENT_POSITION_PRECEDING,
   ).toBeTruthy();
+  expect(screen.getByRole('region', { name: '답변 진행' })).toBe(workspace);
 });
 
 test('a visible result keeps earlier narration above and new narration and prose below', async () => {
@@ -550,7 +559,8 @@ test('a visible result keeps earlier narration above and new narration and prose
   expect(
     introduction.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  for (const words of [next.text, later.draft]) {
+  expect(container).not.toHaveTextContent(later.draft);
+  for (const words of [next.text]) {
     const prose = await screen.findByText(paragraph(words));
     expect(prose.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   }
@@ -573,23 +583,19 @@ test('a visible result keeps earlier narration above and new narration and prose
   expect(container.querySelector('[data-result-id]')).toBeNull();
 });
 
-test('a result preceding accepted narration places its pending draft below the result only', async () => {
+test('a result preceding accepted narration stays visible while its draft is withheld', async () => {
   await i18n.changeLanguage('en');
   const running = { ...parent, status: 'running' as const, answer: null };
   const active = { ...turn, status: 'running' as const, draft: 'I am checking' };
   const { container, rerender } = render(view(running, active, []));
-  await waitFor(() =>
-    expect(container.querySelector('.agent-prose')).toHaveTextContent(active.draft),
-  );
+  expect(container.querySelector('.agent-prose')).toBeNull();
   const event = part('east', '7', 0, 1);
   rerender(view(running, active, [], ready(event)));
   const card = container.querySelector('[data-result-id="east"]')!;
   for (const draft of [active.draft, 'I am checking the seven matching shops.']) {
     rerender(view(running, { ...active, draft }, [], ready(event)));
     const prose = container.querySelectorAll('.agent-prose');
-    expect(prose).toHaveLength(1);
-    expect(prose[0]).toHaveTextContent(draft);
-    expect(prose[0].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(prose).toHaveLength(0);
     expect(container.querySelector('[data-result-id="east"]')).toBe(card);
   }
 });
@@ -662,18 +668,21 @@ test.each([false, true])(
   },
 );
 
-test('completion keeps the current public draft below results until the final question arrives', async () => {
+test('private completion does not expose a data draft before the final question arrives', async () => {
   await i18n.changeLanguage('en');
   const running = { ...parent, status: 'running' as const, answer: null };
   const draft = 'The confirmed count is twelve demo shops.';
   const active = { ...turn, status: 'running' as const, model_calls: 2, draft };
   const { container, rerender } = render(view(running, active));
-  await waitFor(() => expect(container).toHaveTextContent(draft));
+  expect(container).not.toHaveTextContent(draft);
   const completed = { ...active, status: 'completed' as const, draft: '' };
   rerender(view(running, completed));
+  expect(container).not.toHaveTextContent(draft);
+  rerender(view(parent, completed));
   await waitFor(() =>
-    expect(container.querySelector('.agent-answer-tail')).toHaveTextContent(draft),
+    expect(container.querySelector('.agent-answer-tail')).toHaveTextContent(parent.answer!.message),
   );
+  expect(container.querySelector('.agent-answer-tail .model-word')).toBeNull();
   rerender(view(running, { ...completed, withheld: 'access.narrowed' }));
   expect(container).not.toHaveTextContent(draft);
   rerender(view(running, completed));
@@ -681,7 +690,7 @@ test('completion keeps the current public draft below results until the final qu
 });
 
 test.each([false, true])(
-  'completion consumes a preface fragment, but retains a later call with the same prefix (%s)',
+  'completion preserves the public preface without exposing a calculation draft with the same prefix (%s)',
   async (laterCall) => {
     await i18n.changeLanguage('en');
     const running = { ...parent, status: 'running' as const, answer: null };
@@ -711,8 +720,8 @@ test.each([false, true])(
       }),
     );
     const tail = container.querySelector('.agent-answer-tail .agent-prose');
-    if (laterCall) await waitFor(() => expect(tail).toHaveTextContent(fragment));
-    else expect(tail).toBeNull();
+    expect(tail).toBeNull();
+    expect(container).toHaveTextContent(preface.text);
   },
 );
 

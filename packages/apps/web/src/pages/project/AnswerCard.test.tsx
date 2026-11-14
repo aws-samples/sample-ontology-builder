@@ -1189,7 +1189,7 @@ test('the peak named is the highest value, never a gap', () => {
   expect(screen.getByText('최고 90')).toBeInTheDocument();
 });
 
-test('a few measures of one row are figures side by side on one scale, not a table of full bars', () => {
+test('measures displayed together do not imply a shared scale or a part–whole relationship', () => {
   const figures = question({
     answer: {
       ...answer,
@@ -1211,9 +1211,9 @@ test('a few measures of one row are figures side by side on one scale, not a tab
   expect(screen.queryByRole('table')).toBeNull();
   expect(screen.getByText('표준 AU')).toBeInTheDocument();
   expect(screen.getByText('306,899')).toBeInTheDocument();
-  const bars = [...container.querySelectorAll<HTMLElement>('.answer-figure-scale > span')];
-  expect(bars.map((b) => b.style.width)).toEqual(['100%', `${(245634 / 306899) * 100}%`]);
-  expect(screen.getByText('사업 AU = 표준 AU의 80%')).toBeInTheDocument();
+  expect(container.querySelector('.answer-figure-scale')).toBeNull();
+  expect(container.querySelector('.answer-figures-relation')).toBeNull();
+  expect(screen.queryByText('사업 AU = 표준 AU의 80%')).toBeNull();
 });
 
 test('a table of two keys and three figures keeps its names whole, each figure with its share under it', () => {
@@ -1495,4 +1495,50 @@ test("the card's reason is left out only when the prose under it already says it
     <AnswerCard question={asked} proseBelow="6월 결제를 매장마다 셌고, 매장 1은 2,311건입니다." />,
   );
   expect(screen.getByText(reason)).toBeInTheDocument();
+});
+
+test('an explained grouped result keeps its labeled table when full details can be opened', async () => {
+  const user = (await import('@testing-library/user-event')).default;
+  const onOpenDesk = vi.fn();
+  const reason = '결제 고객의 소속 매장을 기준으로 집계했습니다.';
+  const asked = answered({
+    columns: ['매장 ID', '결제 건수'],
+    column_types: ['int', 'int'],
+    rows: [
+      ['1', '398'],
+      ['2', '316'],
+    ],
+    spec: {
+      measures: [{ metric: null, label: '결제 건수', aggregation: 'count', divide_by: null }],
+      dimensions: [
+        { table: 'db.customer', column: 'store_id', label: '매장 ID', time_grain: null },
+      ],
+      period: null,
+      reason: '',
+    },
+    reason_shown: reason,
+  });
+  const { rerender } = render(
+    <AnswerCard question={asked} proseBelow="매장별 집계 결과입니다." onOpenDesk={onOpenDesk} />,
+  );
+  const table = within(screen.getByRole('table'));
+  expect(table.getByRole('columnheader', { name: '매장 ID' })).toBeVisible();
+  expect(table.getByRole('columnheader', { name: '결제 건수' })).toBeVisible();
+  expect(table.getAllByRole('row').map((row) => row.textContent)).toEqual([
+    '매장 ID결제 건수',
+    '1398',
+    '2316',
+  ]);
+  expect(screen.queryByText(reason)).toBeNull();
+  await user.click(table.getByText('316'));
+  expect(onOpenDesk).toHaveBeenCalledExactlyOnceWith(1);
+  onOpenDesk.mockClear();
+  await user.click(table.getByRole('button', { name: '1 결과 선택' }));
+  expect(onOpenDesk).toHaveBeenCalledExactlyOnceWith(0);
+  onOpenDesk.mockClear();
+  await user.click(screen.getByRole('button', { name: /자세히 보기/ }));
+  expect(onOpenDesk).toHaveBeenCalledExactlyOnceWith();
+  rerender(<AnswerCard question={asked} proseBelow="매장별 집계 결과입니다." />);
+  expect(screen.getByRole('table')).toBeVisible();
+  expect(screen.getByText(reason)).toBeVisible();
 });

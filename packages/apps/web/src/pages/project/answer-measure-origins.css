@@ -1,0 +1,123 @@
+.answer-board.answer-measure-origins {
+  border: 0;
+  border-radius: 0;
+  padding: 4px 2px;
+  background: none;
+}
+.measure-origins-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.answer-measure-origins .measure-origins-heading h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 550;
+}
+.measure-origins-heading > button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-height: 30px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.measure-origins-intro {
+  margin: 8px 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.measure-origin {
+  padding: 16px 0 20px;
+  border-top: 1px solid rgb(var(--workspace-glass-rgb) / 13%);
+}
+.measure-origin-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 30px;
+  color: var(--ink);
+  text-align: start;
+}
+.measure-origin-title strong {
+  font-size: 14px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.measure-origin-title > svg {
+  flex: none;
+  color: var(--muted);
+}
+.measure-origin-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+.measure-origin-sources {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.measure-origin-sources > button,
+.measure-origin-sources > span,
+.measure-origin-operation {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--workspace-glass-rgb) / 15%);
+  border-radius: 10px;
+  background: rgb(var(--workspace-glass-rgb) / 3%);
+  color: var(--ink);
+  font-size: 12px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.measure-origin-flow svg {
+  flex: none;
+  color: var(--link);
+}
+.measure-origin-operation > span {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.measure-origin-operation strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+.measure-origin-operation small,
+.measure-origin-sources > .measure-origin-unknown {
+  color: var(--muted);
+  font-size: 11px;
+}
+.measure-origin-filters {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.measure-origin-sources > button:hover,
+.measure-origin-operation:hover {
+  border-color: var(--brand);
+  background: rgb(var(--workspace-glass-rgb) / 7%);
+}
+@container answer-explorer (max-width: 420px) {
+  .measure-origin-flow {
+    gap: 8px;
+  }
+  .measure-origin-sources > button,
+  .measure-origin-sources > span,
+  .measure-origin-operation {
+    padding: 9px 8px;
+    gap: 6px;
+  }
+}

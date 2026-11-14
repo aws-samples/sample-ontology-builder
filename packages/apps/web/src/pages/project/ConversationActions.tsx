@@ -1,9 +1,17 @@
-import { MoreHorizontal, Trash2 } from 'lucide-react';
+import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 /** Row actions stay outside the scrolling list's clipping area. */
-export function ConversationActions({ title, onDelete }: { title: string; onDelete: () => void }) {
+export function ConversationActions({
+  title,
+  onRename,
+  onDelete,
+}: {
+  title: string;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
   const { t } = useTranslation('project');
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -34,6 +42,21 @@ export function ConversationActions({ title, onDelete }: { title: string; onDele
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setAt(null);
       }}
       onKeyDown={(event) => {
+        if (at && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+          const items = [
+            ...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+          ];
+          const index = items.indexOf(document.activeElement as HTMLButtonElement);
+          const next =
+            event.key === 'Home'
+              ? 0
+              : event.key === 'End'
+                ? items.length - 1
+                : (index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+          items[next]?.focus();
+        }
         if (event.key === 'Escape' && at) {
           event.preventDefault();
           event.stopPropagation();
@@ -59,7 +82,7 @@ export function ConversationActions({ title, onDelete }: { title: string; onDele
           const box = trigger.current!.getBoundingClientRect();
           setAt({
             left: Math.max(8, Math.min(box.right - 160, window.innerWidth - 168)),
-            top: box.bottom + 66 <= window.innerHeight ? box.bottom + 4 : box.top - 62,
+            top: box.bottom + 100 <= window.innerHeight ? box.bottom + 4 : box.top - 96,
           });
         }}
       >
@@ -71,6 +94,20 @@ export function ConversationActions({ title, onDelete }: { title: string; onDele
             ref={action}
             type="button"
             role="menuitem"
+            aria-label={t('conversations.rename.action', { title })}
+            onClick={() => {
+              setAt(null);
+              trigger.current?.focus();
+              onRename();
+            }}
+          >
+            <Pencil size={15} aria-hidden="true" />
+            <span>{t('conversations.rename.title')}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-danger
             aria-label={t('conversations.delete', { title })}
             onClick={() => {
               setAt(null);

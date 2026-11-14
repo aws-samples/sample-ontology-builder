@@ -22,6 +22,21 @@ test('dev config', async () => {
   expect(await loadConfig()).toEqual({ auth: 'dev' });
 });
 
+test.each(['dev', 'cognito'])('public MCP metadata is available in %s mode', async (auth) => {
+  const mcp = {
+    url: 'https://knoria.example/api/mcp',
+    clientId: 'public-client',
+    issuer: 'https://issuer.example/pool',
+    scope: 'knoria/access',
+    callbackUrls: ['http://localhost:8765/callback'],
+  };
+  serve({
+    ...(auth === 'cognito' ? cognito : { auth }),
+    mcp: { ...mcp, clientSecret: 'must-not-copy' },
+  });
+  expect((await loadConfig()).mcp).toEqual(mcp);
+});
+
 test('complete cognito config', async () => {
   serve(cognito);
   expect(await loadConfig()).toEqual(cognito);

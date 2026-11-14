@@ -20,6 +20,45 @@ test.afterEach(async ({ request }) => {
 
 const shot = process.env.KNORIA_SIDEBAR_SHOTS;
 
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 720],
+  [390, 844],
+]) {
+  test(`a read failure keeps the workspace and composer inside ${width}x${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    let failed = true;
+    await page.route(`**/api/projects/${id}/knowledge/changes**`, (route) =>
+      failed
+        ? route.fulfill({ status: 503, json: { detail: 'Temporary read failure' } })
+        : route.fallback(),
+    );
+    await page.goto(`/projects/${id}`);
+    const notice = page.locator('.project-load-error');
+    await expect(notice).toBeVisible();
+    const fits = async () => {
+      const geometry = await page.evaluate(() => ({
+        height: document.documentElement.scrollHeight,
+        width: document.documentElement.scrollWidth,
+        viewportHeight: innerHeight,
+        viewportWidth: innerWidth,
+        composerBottom: document.querySelector('.question-composer')!.getBoundingClientRect()
+          .bottom,
+      }));
+      expect(geometry.height).toBeLessThanOrEqual(geometry.viewportHeight);
+      expect(geometry.width).toBeLessThanOrEqual(geometry.viewportWidth);
+      expect(geometry.composerBottom).toBeLessThanOrEqual(geometry.viewportHeight);
+    };
+    await fits();
+    failed = false;
+    await notice.getByRole('button').click();
+    await expect(notice).not.toBeVisible();
+    await fits();
+  });
+}
+
 for (const language of ['ko', 'en', 'ja']) {
   for (const width of [1440, 1280, 1024, 390]) {
     test(`the knowledge deck does not scroll sideways in ${language} at ${width}px`, async ({

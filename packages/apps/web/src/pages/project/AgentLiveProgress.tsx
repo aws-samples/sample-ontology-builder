@@ -13,6 +13,7 @@ import { ThinkingIndicator } from '../../components/ThinkingIndicator';
 // (application/questions/agent_steps.py TEMPLATES); none: the step has no target.
 const FILLED: Record<string, readonly string[]> = {
   understanding: [],
+  retrying_model: [],
   checking_definition: ['metric', 'table'],
   choosing_service: [],
   reading_documents: ['document'],

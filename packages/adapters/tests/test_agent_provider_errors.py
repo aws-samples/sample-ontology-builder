@@ -118,6 +118,7 @@ def test_pre_response_provider_error_is_sanitized_without_retry(error, reason, s
         else:
             asyncio.run(ClaudeAgentModel((MODEL,), client).complete(MODEL, [], [], 128))
     assert caught.value.reason == reason
+    assert caught.value.before_response
     assert PRIVATE not in str(caught.value)
     assert client.calls == 1
 
@@ -132,6 +133,7 @@ def test_partial_stream_timeout_closes_one_request_without_repeating_text():
     with pytest.raises(ModelUnavailable) as caught:
         stream(client, emitted)
     assert caught.value.reason == "timeout"
+    assert not caught.value.before_response
     assert emitted == ["partial"] and client.calls == 1 and source.closed
 
 
@@ -208,6 +210,7 @@ def test_lowercase_stream_errors_are_classified_without_leaking_provider_text(
     with pytest.raises(ModelUnavailable) as caught:
         stream(Client(source=source), [])
     assert caught.value.reason == reason
+    assert caught.value.before_response
     assert caught.value.usage is None
     assert PRIVATE not in str(caught.value) and source.closed
 
@@ -232,6 +235,7 @@ def test_a_failed_stream_counts_received_usage_once_or_explicitly_marks_it_unkno
     with pytest.raises(ModelUnavailable) as caught:
         stream(Client(source=source), [])
     if known:
+        assert not caught.value.before_response
         assert len(counted) == 1 and unknown == []
         tokens, model, engine = counted[0]
         assert (tokens["input"], tokens["output"], model, engine) == (11, 7, MODEL, "agent_chat")
@@ -239,8 +243,44 @@ def test_a_failed_stream_counts_received_usage_once_or_explicitly_marks_it_unkno
         assert usage is not None and (usage.input_tokens, usage.output_tokens) == (11, 7)
         assert usage.usd is not None and usage.usd > 0
     else:
+        assert caught.value.before_response
         assert counted == [] and unknown == [(MODEL, "agent_chat")]
         assert caught.value.usage is None
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"contentBlockStart": {"contentBlockIndex": 0, "start": {}}},
+        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": ""}}},
+        {
+            "contentBlockDelta": {
+                "contentBlockIndex": 0,
+                "delta": {"reasoningContent": {"text": "private"}},
+            }
+        },
+        {"messageStop": {"stopReason": "end_turn"}},
+        {"metadata": {"usage": {"inputTokens": 10, "outputTokens": 1}}},
+    ],
+)
+def test_any_started_content_or_usage_prevents_retry_even_without_public_text(event):
+    def events():
+        yield event
+        raise ReadTimeoutError(endpoint_url=PRIVATE)
+
+    with pytest.raises(ModelUnavailable) as caught:
+        stream(Client(source=Source(events())), [])
+    assert not caught.value.before_response
+
+
+def test_message_start_alone_does_not_prevent_recovering_an_empty_response():
+    def events():
+        yield {"messageStart": {"role": "assistant"}}
+        raise ReadTimeoutError(endpoint_url=PRIVATE)
+
+    with pytest.raises(ModelUnavailable) as caught:
+        stream(Client(source=Source(events())), [])
+    assert caught.value.before_response
 
 
 @pytest.mark.parametrize("known", [False, True])

@@ -1,4 +1,13 @@
 export default {
+  work: {
+    loadingResults: '결과 불러오는 중',
+    title: '답변 진행',
+    stages: '답변 단계',
+    basis: '기준 확인',
+    data: '자료 확인',
+    answer: '답변 정리',
+    waiting: '선택을 기다리는 중',
+  },
   preview: {
     title: '계산 결과',
     waiting: '계산과 결과 검증은 끝났습니다. 함께 보여 드릴 문서 근거를 확인하고 있습니다.',
@@ -14,9 +23,13 @@ export default {
   disconnected: '실행은 계속됩니다. 연결을 복구하면 이어서 볼 수 있습니다.',
   moreParts: '확인 중인 부분이 더 있습니다',
   readyResults: '계산이 끝난 결과부터 보여 드립니다. 나머지 확인과 설명을 준비하고 있습니다.',
+  foldedSteps: '접힌 {{count}}단계',
   moreSteps: '앞선 {{count}}단계',
   stepNow: '{{label}} 중…',
   calculation: {
+    updating: '계산 기준을 확인하고 있습니다.',
+    unavailable: '저장된 계산 기준이 없습니다.',
+    completedTitle: '계산 기준',
     title: '현재 계산 기준',
     measures: '지표',
     groups: '분류',
@@ -25,6 +38,16 @@ export default {
     period: '기간',
   },
   activity: {
+    understanding: '질문의 지표와 기간을 확인합니다.',
+    checking_definition: '등록된 지표 정의를 확인합니다.',
+    choosing_service: '조회할 범위를 정리합니다.',
+    reading_documents: '관련 문서에서 근거를 찾습니다.',
+    waiting_for_data: '앞선 조회가 끝나기를 기다립니다.',
+    reviewing_results: '조회한 값과 요청 조건을 대조합니다.',
+    composing: '확인된 결과를 답변으로 정리합니다.',
+    checking_answer: '빠진 요청이나 설명이 없는지 점검합니다.',
+    coverage_repair: '확인이 필요한 부분을 보완합니다.',
+    retrying_model: '연결 복구를 시도합니다.',
     preparing_knowledge: '질문에 사용할 프로젝트 지식과 정의를 불러오고 있습니다.',
     searching_schema: '질문과 관련된 지표와 테이블을 찾고 있습니다.',
     interpreting_question: '지표의 정의와 관계를 바탕으로 계산 기준을 정리하고 있습니다.',
@@ -34,6 +57,7 @@ export default {
     finding_evidence: '답변에 함께 제시할 문서 근거를 확인하고 있습니다.',
   },
   steps: {
+    retrying_model: { plain: 'AI 연결 재시도' },
     preparing_knowledge: { plain: '프로젝트 지식 준비' },
     searching_schema: { plain: '관련 지식 검색' },
     interpreting_question: { plain: '계산 기준 정리' },

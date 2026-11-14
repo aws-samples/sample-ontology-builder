@@ -428,7 +428,31 @@ class DynamoConversationRepository:
             Key={"PK": f"PROJECT#{project_id}", "SK": f"CONVERSATION#{conversation_id}"},
             ConsistentRead=True,
         ).get("Item")
-        return Conversation.model_validate_json(item["conversation"]) if item else None
+        return self._read(item) if item else None
+
+    @staticmethod
+    def _read(item: dict[str, Any]) -> Conversation:
+        conversation = Conversation.model_validate_json(item["conversation"])
+        return conversation.model_copy(
+            update={"title": item.get("display_title", conversation.title)}
+        )
+
+    def rename(self, project_id: str, conversation_id: str, title: str) -> Conversation | None:
+        # Keep the chosen title separate from activity writes, which may hold an older
+        # conversation. The condition prevents recreating a deleted conversation.
+        try:
+            result = self._table.update_item(
+                Key={"PK": f"PROJECT#{project_id}", "SK": f"CONVERSATION#{conversation_id}"},
+                UpdateExpression="SET display_title = :title",
+                ConditionExpression="attribute_exists(conversation)",
+                ExpressionAttributeValues={":title": title},
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return None
+            raise
+        return self._read(result["Attributes"])
 
     def of_user(self, project_id: str, user: str) -> list[Conversation]:
         query: dict[str, Any] = {
@@ -440,7 +464,7 @@ class DynamoConversationRepository:
         found: list[Conversation] = []
         while True:
             page = self._table.query(**query)
-            found += [Conversation.model_validate_json(i["conversation"]) for i in page["Items"]]
+            found += [self._read(i) for i in page["Items"]]
             if "LastEvaluatedKey" not in page:
                 return sorted(found, key=lambda c: c.updated_at, reverse=True)
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]

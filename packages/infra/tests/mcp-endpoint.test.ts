@@ -108,7 +108,7 @@ test('MCP has a dedicated HTTP function, a resource-bound public OAuth client an
     GenerateSecret: false,
     AllowedOAuthFlows: ['code'],
     AllowedOAuthScopes: ['openid', { 'Fn::Join': ['', [{ Ref: resourceId }, '/access']] }],
-    CallbackURLs: ['https://agent.example/oauth/callback'],
+    CallbackURLs: ['https://agent.example/oauth/callback', 'https://knoria.example/mcp/callback'],
     AccessTokenValidity: 15,
     EnableTokenRevocation: true,
   });

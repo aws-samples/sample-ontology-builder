@@ -316,7 +316,7 @@ export function KnowledgePanel({
 
         <button
           type="button"
-          className="glass glass-card drill-card"
+          className="glass glass-card drill-card deck-source-card"
           data-refract=""
           aria-label={t('panel.openSources')}
           aria-describedby="deck-sources-gist"
@@ -332,7 +332,11 @@ export function KnowledgePanel({
           </span>
           <span id="deck-sources-gist" className="deck-sources">
             {sources.map((s) => (
-              <span key={s.kind} data-none={s.value === null || s.value === 0 || undefined}>
+              <span
+                key={s.kind}
+                data-source-kind={s.kind}
+                data-none={s.value === null || s.value === 0 || undefined}
+              >
                 <s.icon size={14} aria-hidden="true" />
                 <span>{s.title}</span>
                 <strong>{displayValue(s.value)}</strong>

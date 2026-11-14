@@ -16,18 +16,21 @@ export function useAnswerDesk(answered: Question[], follow: string | null, unfol
   const [picked, setPicked] = useState<string | null>(null);
   const [deskOpen, setDeskOpen] = useState(false);
   // Where it opens and how many times: each opening starts on its own tab, never the last one.
-  const [desk, setDesk] = useState<{ tab: AnswerExplorerTab; opening: number }>({
-    tab: 'explore',
-    opening: 0,
-  });
+  const [desk, setDesk] = useState<{ tab: AnswerExplorerTab; opening: number; row: number | null }>(
+    {
+      tab: 'explore',
+      opening: 0,
+      row: null,
+    },
+  );
   const onDesk = onDeskOf(answered, follow, picked);
   const pick = (id: string) => {
     setPicked(id);
     unfollow();
   };
-  const openDesk = (id: string, tab: AnswerExplorerTab = 'explore') => {
+  const openDesk = (id: string, tab: AnswerExplorerTab = 'explore', row: number | null = null) => {
     pick(id);
-    setDesk((current) => ({ tab, opening: current.opening + 1 }));
+    setDesk((current) => ({ tab, opening: current.opening + 1, row }));
     setDeskOpen(true);
   };
   return {
@@ -35,6 +38,7 @@ export function useAnswerDesk(answered: Question[], follow: string | null, unfol
     deskOpen,
     deskTab: desk.tab,
     deskOpening: desk.opening,
+    deskRow: desk.row,
     closeDesk: () => setDeskOpen(false),
     pick,
     openDesk,

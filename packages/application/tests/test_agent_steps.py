@@ -320,6 +320,19 @@ def test_a_steps_words_naming_an_unreadable_document_are_left_out():
     assert [s["words"] for s in event["history"]] == [{"document": "공개.pdf"}, {}]
     assert event["words"] == {} and "비공개" not in str(event)
 
+    assert view(turn, readable_documents={"doc-a"}).progress_detail is None
+    turn.status = "completed"
+    turn.finished_at = datetime.now(UTC)
+    close(turn, turn.finished_at)
+    restored = view(turn, readable_documents={"doc-a"}).progress_detail
+    assert restored == progress_event(turn, now=turn.finished_at, readable_documents={"doc-a"})
+    assert restored["finished"]
+    assert len(restored["history"]) == 2
+    assert all(step["finished_at"] for step in restored["history"])
+    assert "비공개" not in str(restored)
+    assert "공개.pdf" not in str(view(turn).progress_detail)
+    assert view(turn, withheld="access.narrowed").progress_detail is None
+
 
 def listed_calls(turn: AgentTurn) -> None:
     """The turn's tool results listed one metric, with its label and its table's."""
