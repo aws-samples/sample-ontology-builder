@@ -9,7 +9,12 @@ from pydantic import BaseModel
 
 from application.refusals import Refused
 
-MAX_SCOPED_CONNECTIONS = 100
+# Each scope is its own Cognito app client, and the user pool's app clients are shared by
+# every account: kept well within the pool's quota (1,000 by default). There is no revoke
+# path yet, so the limit is enough for one client per project of a typical account.
+MAX_SCOPED_CONNECTIONS = 20
+# Every client this service makes is named so; only those may ever be removed by it.
+CLIENT_NAME_PREFIX = "knoria-projects-"
 
 
 class McpConnectionGrant(BaseModel):
@@ -63,7 +68,9 @@ class InMemoryMcpGrantStore:
     def ensure_capacity(self, owner: str) -> None:
         if sum(grant.owner == owner for grant in self.clients.values()) >= MAX_SCOPED_CONNECTIONS:
             raise Refused(
-                429, "제한된 MCP 연결 범위가 너무 많습니다. 사용하지 않는 연결을 정리하세요."
+                429,
+                f"프로젝트별 MCP 연결은 계정당 {MAX_SCOPED_CONNECTIONS}개까지 만들 수 있습니다. "
+                "전체 프로젝트 연결을 사용하거나 관리자에게 문의하세요.",
             )
 
 
@@ -76,7 +83,7 @@ def scoped_client(
     if found := store.find(owner, projects):
         return found
     store.ensure_capacity(owner)
-    client_id = issuer.create(f"knoria-projects-{scope_key(owner, projects)[:32]}")
+    client_id = issuer.create(f"{CLIENT_NAME_PREFIX}{scope_key(owner, projects)[:32]}")
     grant = McpConnectionGrant(
         client_id=client_id, owner=owner, project_ids=projects, created_at=datetime.now(UTC)
     )
