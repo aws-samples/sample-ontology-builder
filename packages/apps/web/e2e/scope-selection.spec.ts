@@ -1,3 +1,4 @@
+import { agentWorking } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 import { expectChoiceThreadScroll } from './choice-scroll';
@@ -318,7 +319,7 @@ test('four planned queries remain unstarted until one scope submission', async (
   await expect.poll(() => runtimeCalls.length).toBe(1);
   await expect(page.locator('[data-result-id]')).toHaveCount(0);
   await expect(page.locator('.agent-results .question-progress')).toHaveCount(0);
-  await expect(page.locator('.request-work .thinking-indicator')).toHaveCount(1);
+  await expect(agentWorking(page)).toHaveCount(1);
   await expect(currentChoices).toHaveCount(1);
   await expect(currentChoices).toBeHidden();
   await expect(page.getByText('어떤 구매 유형을 확인할까요?', { exact: true })).not.toBeVisible();
@@ -401,7 +402,7 @@ test('four planned queries remain unstarted until one scope submission', async (
   ).toHaveCount(0);
   await expect(page.locator('[data-result-id]')).toHaveCount(0);
   await expect(page.locator('.agent-results .question-progress')).toHaveCount(0);
-  await expect(page.locator('.request-work .thinking-indicator')).toHaveCount(1);
+  await expect(agentWorking(page)).toHaveCount(1);
   expect(posted).toHaveLength(1);
   expect(runtimeCalls).toHaveLength(1);
   await page.screenshot({ path: info.outputPath('scope-current-after-reload.png') });

@@ -1,3 +1,4 @@
+import { agentWorking } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import type { AgentTurn } from '../src/lib/agentChat';
 import type { Answer, Question } from '../src/lib/questions';
@@ -290,7 +291,7 @@ test('one request reveals all results together after its choices, children and f
     .locator('.conversation-choices')
     .getByRole('region', { name: '조회할 대상을 확인해 주세요' });
   const currentRows = page.getByRole('cell', { name: /^CURRENT-/ });
-  const requestWork = page.locator('.request-work .thinking-indicator');
+  const requestWork = agentWorking(page);
   const selection = page.locator('.request-selection-summary');
   const assertSelection = async () => {
     await expect(selection).toHaveCount(1);
@@ -302,7 +303,7 @@ test('one request reveals all results together after its choices, children and f
     await expect(currentRows).toHaveCount(0);
     await expect(page.locator(`[data-result-id="${ledger.id}"]`)).toHaveCount(0);
     await expect(progress.getByRole('button', { name: '결과 보기', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('cell', { name: 'PREVIOUS-ORDER', exact: true })).toBeVisible();
+    await expect(page.getByRole('cell', { name: /^PREVIOUS-ORDER(?: 결과 선택)?$/ })).toBeVisible();
   };
 
   await expect(choices).toBeVisible();
@@ -430,10 +431,12 @@ test('one request reveals all results together after its choices, children and f
   await expect(requestWork).toHaveCount(0);
   await assertSelection();
   for (const value of ['CURRENT-LEDGER', 'CURRENT-EUROPE', 'CURRENT-AMERICA'])
-    await expect(page.getByRole('cell', { name: value, exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('cell', { name: new RegExp(`^${value}(?: 결과 선택)?$`) }),
+    ).toBeVisible();
   await expect(progress.getByRole('button', { name: '결과 보기', exact: true })).toBeVisible();
   await expect(progress.getByRole('button', { name: '선택하기', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('cell', { name: 'PREVIOUS-ORDER', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: /^PREVIOUS-ORDER(?: 결과 선택)?$/ })).toBeVisible();
   await page.screenshot({ path: info.outputPath('all-results-completed.png') });
   const frames = await page.evaluate(() => {
     const trace = (window as unknown as ResultChannel).resultTrace;

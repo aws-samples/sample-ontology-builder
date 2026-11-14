@@ -1,4 +1,10 @@
-import { conversationHistory, knowledgeDeck, answerExplorer } from './conversation-navigation';
+import {
+  agentCurrentStep,
+  agentWorking,
+  answerExplorer,
+  conversationHistory,
+  knowledgeDeck,
+} from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { agentChatOn, showcase } from './showcase';
 import type { CurrentCalculation, PublishedAnswerSection } from '../src/lib/agentChat';
@@ -237,9 +243,9 @@ test('one user message owns its progress, streamed words and data results', asyn
   const c = await conversation(page);
   try {
     const thread = page.locator('.question-thread');
-    const names = thread.locator('.thinking-indicator');
-    // Before the stream tells a step: the one row of chips, from the work observed.
-    await expect(names).toHaveAttribute('aria-label', '생각 중');
+    // The answer's progress says the work is under way, before the stream tells a step.
+    const names = agentWorking(thread);
+    await expect(names).toBeVisible();
     await expect(thread.locator('.question-progress-steps')).toHaveCount(0);
     await expect(thread.getByText('도구 0회')).toHaveCount(0);
     await expect(thread.getByRole('button', { name: '이어서 보기' })).toHaveCount(0);
@@ -264,7 +270,7 @@ test('one user message owns its progress, streamed words and data results', asyn
       },
       true,
     );
-    await expect(names).toHaveAttribute('aria-label', '생각 중');
+    await expect(names).toBeVisible();
     await expect(thread.locator('.qa-question')).toHaveText([c.root.question]);
     await expect(thread.locator('.agent-results')).toHaveCount(0);
     await page.screenshot({
@@ -736,16 +742,19 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
   await page.setViewportSize({ width: 1440, height: 1000 });
   const c = await conversation(page);
   try {
-    const indicator = page.locator('.thinking-indicator');
-    // The turn's own indicator: until the question has its turn, the question's stands in
-    // for it (QuestionProgress), and the steps below are the turn's. On CI's slower
-    // runner the turn came after the mark was taken, and the hand-over read as the mark
-    // changing (2026-10-28).
-    await expect(page.locator('.agent-turn[data-active] .thinking-indicator')).toBeVisible();
-    await expect(indicator).toHaveAttribute('aria-label', '생각 중');
-    const mark = await indicator.locator('img').elementHandle();
-    const before = await indicator.boundingBox();
-    const light = indicator.locator('.thinking-flow line').first();
+    // The turn's persistent progress: one moving Knoria mark, on the step it is on now,
+    // and a status line beside the timeline that keeps its place as the steps change.
+    const work = page.locator('.agent-workspace[data-active]');
+    const status = work.locator('.agent-workspace-status');
+    const marks = work.locator('.progress-chips .progress-chip-mark');
+    await expect(agentWorking(page)).toBeVisible();
+    await expect(marks).toHaveCount(1);
+    await expect(agentCurrentStep(page).locator('.progress-chip-mark img')).toHaveAttribute(
+      'src',
+      '/brand-mark.svg',
+    );
+    const before = await status.boundingBox();
+    const light = marks.locator('.thinking-flow line').first();
     await expect(light).toHaveCSS('animation-name', 'thinking-flow');
     // The light rests from 42% to 100% of each cycle. Two arbitrary wall-clock
     // samples can both land in that rest even while the animation is running.
@@ -771,7 +780,7 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
       }
     });
     expect(offsets[1]).not.toBe(offsets[0]);
-    expect(await indicator.boundingBox()).toEqual(before);
+    expect(await status.boundingBox()).toEqual(before);
     const progress = Array.from({ length: 9 }, (_, i) => ({
       sequence: i + 1,
       phase: i === 0 ? 'understand' : i % 2 ? 'knowledge' : 'documents',
@@ -781,18 +790,23 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
     }));
     for (const count of [3, 6, 9]) {
       await c.progress({ progress: progress.slice(0, count) });
-      await expect(indicator).toHaveAttribute('aria-label', '생각 중');
-      expect(await indicator.boundingBox()).toEqual(before);
-      expect(await mark!.evaluate((node) => node.isConnected)).toBe(true);
+      await expect(agentWorking(page)).toBeVisible();
+      // The status line keeps its row and right edge; only its words' width may change.
+      const now = (await status.boundingBox())!;
+      expect(now.y).toBe(before!.y);
+      expect(now.height).toBe(before!.height);
+      expect(now.x + now.width).toBeCloseTo(before!.x + before!.width, 0);
+      await expect(marks).toHaveCount(1);
     }
-    await expect(indicator).toContainText('문서 확인');
+    await expect(agentCurrentStep(page)).toContainText('문서 확인');
     await page.screenshot({ path: '/tmp/knoria-chat-live-activity.png' });
     await expect(page.locator('.progress-chips')).toHaveCount(1);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await expect(indicator.locator('.thinking-light')).toBeHidden();
+    await expect(marks.locator('.thinking-light')).toBeHidden();
     await expect(light).toHaveCSS('animation-name', 'none');
     await c.finish();
-    await expect(indicator).toHaveCount(0);
+    await expect(agentWorking(page)).toHaveCount(0);
+    await expect(page.locator('.progress-chips .progress-chip-mark')).toHaveCount(0);
     const trigger = page
       .locator('.conversation-activity-entry[data-kind=process] > button')
       .first();
@@ -882,11 +896,11 @@ test('certified results appear below persistent progress and before the final re
     await say(4, 'composing');
     await c.progress({ draft: '확인한 **사업 AU는 12명**입니다.' });
     await expect(page.locator('.agent-response')).toHaveCount(0);
-    await expect(page.locator('.thinking-indicator')).toHaveAttribute('aria-label', '생각 중');
+    await expect(agentWorking(page)).toBeVisible();
     await expect(page.locator('.agent-results [data-certified-result]')).toHaveCount(2);
     await page.screenshot({ path: '/tmp/knoria-thinking-logo.png', animations: 'disabled' });
     await c.finish([standard, c.child]);
-    await expect(page.locator('.thinking-indicator')).toHaveCount(0);
+    await expect(agentWorking(page)).toHaveCount(0);
     // Cards already read keep their arrival order and their original DOM.
     await expect(page.locator('.agent-results .answer-figure strong')).toHaveText(['12', '30']);
     for (const figure of retainedFigures)
@@ -1028,7 +1042,7 @@ for (const width of [1440, 390]) {
         animations: 'disabled',
       });
       await c.finish([result], explanation);
-      await expect(page.locator('.thinking-indicator')).toHaveCount(0);
+      await expect(agentWorking(page)).toHaveCount(0);
       await expect(response).toContainText(`기록된 참고 기간 ${recordedPeriod}의 결제 건수는 12건`);
       await expect(response).not.toContainText(lateProgress);
       const initialProse = page.locator(
@@ -1146,9 +1160,9 @@ test('leaving a running turn for the project list and coming back shows its step
       elapsed_ms: 2500,
       question: c.child,
     });
-    const line = thread.locator('.thinking-indicator');
+    const line = agentWorking(thread);
     const results = thread.locator('.agent-results');
-    await expect(line).toHaveAttribute('aria-label', '생각 중');
+    await expect(line).toBeVisible();
     await expect(results.locator('[data-certified-result]')).toHaveCount(1);
 
     // Away to the project list and back, inside the app: no reload, no second stream.
@@ -1162,13 +1176,13 @@ test('leaving a running turn for the project list and coming back shows its step
     await page.goBack();
     await expect(page).toHaveURL(/conversation=agent-conversation/);
     expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
-    await expect(line).toHaveAttribute('aria-label', '생각 중');
+    await expect(line).toBeVisible();
     await expect(results.locator('[data-certified-result]')).toHaveCount(1);
     expect(await page.evaluate(() => (window as unknown as Channel).agentConnections)).toBe(1);
 
     // What the stream says next reaches the screen that came back.
     await c.emit(step(2, '확인한 내용을 살펴보고 있습니다', 'reviewing_results'));
-    await expect(line).toHaveAttribute('aria-label', '생각 중');
+    await expect(line).toBeVisible();
     await c.finish();
     await expect(thread.locator('.answer-chat-text strong')).toHaveText('사업 AU는 12명');
     await expect(results.locator('.answer-slot')).toHaveCount(1);
@@ -1203,7 +1217,7 @@ test('observed work and replaceable criteria precede a certified visible result 
         history: [],
       });
     await step(1, 'searching_schema');
-    await expect(page.locator('.thinking-indicator')).toContainText('관련 지식 검색');
+    await expect(agentCurrentStep(page)).toContainText('관련 지식 검색');
     const workspace = page.getByRole('region', { name: '답변 진행' });
     const workspaceHandle = await workspace.elementHandle();
     const before = await workspace.boundingBox();
@@ -1221,22 +1235,26 @@ test('observed work and replaceable criteria precede a certified visible result 
     };
     await c.progress({ current_plans: [plan], question_ids: [c.child.id] }, true);
     await step(2, 'running_query');
+    // The current criteria sit under the progress surface (AgentCalculationContext), not in
+    // the process history, and the surface itself keeps its place.
     const criteria = page.getByRole('region', { name: '현재 계산 기준' });
-    await expect(criteria).toHaveCount(0);
-    expect(await workspace.boundingBox()).toEqual(before);
-    await openProcessHistory(page);
     await expect(criteria).toContainText('소유 관계');
+    expect(await workspace.boundingBox()).toEqual(before);
+    const history = await openProcessHistory(page);
+    await expect(history.getByRole('region', { name: '현재 계산 기준' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(page.locator('[data-certified-result]')).toHaveCount(0);
+    // Replaced criteria are withdrawn: while none is current it says so, never the old one.
     await c.progress({ current_plans: [] });
     await step(3, 'interpreting_question');
-    await expect(criteria).toHaveCount(0);
+    await expect(criteria).toContainText('계산 기준을 확인하고 있습니다.');
+    await expect(criteria).not.toContainText('소유 관계');
     await c.progress({
       current_plans: [{ ...plan, attempt: 2, revision: 4, relationships: ['대표 조직 관계'] }],
     });
     await expect(criteria).toContainText('대표 조직 관계');
     await expect(criteria).not.toContainText('소유 관계');
     await c.progress({ current_plans: [] });
-    await page.keyboard.press('Escape');
     await c.emit({
       type: 'result_ready',
       turn_id: c.root.id,
@@ -1253,10 +1271,10 @@ test('observed work and replaceable criteria precede a certified visible result 
       'opacity',
       '1',
     );
-    await expect(page.locator('.thinking-indicator')).toBeVisible();
-    await expect(page.locator('.conversation-progress-results-note')).toContainText(
-      '계산 결과부터',
-    );
+    // The result shows while the work goes on; one question's progress is its answer's
+    // own (fa96af1e3), so the composer adds no request summary for it.
+    await expect(agentWorking(page)).toBeVisible();
+    await expect(page.getByRole('complementary', { name: '이 요청의 진행 상황' })).toHaveCount(0);
     const samples = () =>
       page.evaluate(() =>
         performance
@@ -1482,9 +1500,12 @@ test('the preface stays in place and final prose follows results across completi
   const c = await conversation(page);
   try {
     const prose = page.locator('.agent-prose');
-    const thinking = page.locator('.thinking-indicator');
+    const thinking = agentWorking(page);
     const explanation = '어제 요청하신 두 활성 사용자 지표의 기준을 확인하고 각각 조회하겠습니다.';
-    await expect(thinking.locator('img')).toHaveAttribute('src', '/brand-mark.svg');
+    await expect(agentCurrentStep(page).locator('.progress-chip-mark img')).toHaveAttribute(
+      'src',
+      '/brand-mark.svg',
+    );
     await c.progress({ draft: explanation.slice(0, 18) });
     await expect(prose).toContainText(explanation.slice(0, 18));
     const first = await prose.locator('.model-word').first().elementHandle();
@@ -1608,7 +1629,7 @@ test('document sections stream into stable paragraphs before completion', async 
     );
     await revealedWords.first().evaluate((node) => node.setAttribute('data-retained-word', 'yes'));
     await expect(thread.locator('.agent-prose')).toHaveAttribute('aria-busy', 'true');
-    await expect(thread.locator('.thinking-indicator')).toContainText('답변 작성');
+    await expect(agentCurrentStep(thread)).toContainText('답변 작성');
     await sections.first().evaluate((node) => {
       node.setAttribute('data-retained-section', 'yes');
       node.querySelector('p')?.setAttribute('data-retained-paragraph', 'yes');
@@ -1625,9 +1646,11 @@ test('document sections stream into stable paragraphs before completion', async 
     await expect(revealedWords.first()).toHaveAttribute('data-retained-word', 'yes');
     expect((await sections.first().boundingBox())?.height).toBe(firstBefore?.height);
     await expect(thread.locator('.agent-answer-basis')).toHaveCount(1);
-    const status = await thread.locator('.thinking-indicator').boundingBox();
-    const second = await sections.nth(1).boundingBox();
-    expect(status!.y).toBeGreaterThanOrEqual(second!.y + second!.height);
+    // The progress surface stays above what streams in (since fa96af1e3 it leads the
+    // reply) and never overlaps the sections as they grow.
+    const status = (await thread.locator('.agent-workspace[data-active]').boundingBox())!;
+    const first = (await sections.first().boundingBox())!;
+    expect(status.y + status.height).toBeLessThanOrEqual(first.y);
     await c.finish([], `**자료 기준**\n${one.text}\n\n**자료 기준**\n${two.text}`);
     await expect(thread.locator('.agent-prose')).not.toHaveAttribute('aria-busy');
     await expect(sections).toHaveCount(2);
@@ -1757,9 +1780,7 @@ test('split choices hold results while independent work runs and failed replies 
       name: '확인할 사항',
       includeHidden: true,
     });
-    const requestWork = page.locator(
-      '.agent-workspace .thinking-indicator, .request-work .thinking-indicator',
-    );
+    const requestWork = agentWorking(page);
     const pendingCard = oldExchange.locator(`[data-result-id="${pending.id}"]`);
     await expect(currentChoices).toHaveCount(1);
     await expect(currentChoices).toBeHidden();
@@ -2172,8 +2193,9 @@ test('a small grouped answer reads plainly: one footer row, no repeated reason, 
     await information.getByRole('button', { name: '자세히 보기' }).click();
     const explorer = answerExplorer(page);
     await expect(explorer.getByText('지식 v9')).toBeVisible();
-    // Two values over one table: flat bars, the board and its model a tool away.
-    await expect(explorer.locator('.answer-flat')).toHaveAttribute('data-layout', 'bars');
+    // Two comparable values over one table: a flat infographic of the grouping and its
+    // results (since fa96af1e3), not the 3D board; the model stays a tool away.
+    await expect(explorer.locator('.answer-infographic')).toBeVisible();
     await expect(explorer.locator('.answer-board-viewport')).toHaveCount(0);
     await expect(explorer.getByRole('button', { name: '1 · 2,311 선택' })).toBeVisible();
     await expect(explorer.getByRole('button', { name: '모형으로 보기' })).toBeVisible();
