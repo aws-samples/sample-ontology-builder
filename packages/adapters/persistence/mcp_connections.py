@@ -86,5 +86,7 @@ class DynamoMcpGrantStore:
         )
         if item.get("count", 0) >= MAX_SCOPED_CONNECTIONS:
             raise Refused(
-                429, "제한된 MCP 연결 범위가 너무 많습니다. 사용하지 않는 연결을 정리하세요."
+                429,
+                f"프로젝트별 MCP 연결은 계정당 {MAX_SCOPED_CONNECTIONS}개까지 만들 수 있습니다. "
+                "전체 프로젝트 연결을 사용하거나 관리자에게 문의하세요.",
             )
