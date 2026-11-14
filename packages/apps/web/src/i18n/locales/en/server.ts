@@ -875,8 +875,8 @@ export default {
     'Candidate v{{version}} was created from an unknown base, before the current knowledge v{{active}} was applied. It lacks the intervening changes and cannot be applied. Run analysis again to create a candidate on the current knowledge, or discard this candidate.',
   '프로젝트별 MCP 접근 제한이 아직 배포되지 않았습니다.':
     'Project-limited MCP access is not deployed yet.',
-  '프로젝트별 MCP 연결은 계정당 {{value0}}개까지 만들 수 있습니다. 전체 프로젝트 연결을 사용하거나 관리자에게 문의하세요.':
-    'Each account can have up to {{value0}} project-limited MCP connections. Use an all-projects connection or contact your administrator.',
+  '프로젝트별 MCP 연결은 계정당 {{value0}}개까지 만들 수 있습니다. 사용하지 않는 연결을 철회하거나 전체 프로젝트 연결을 사용하세요.':
+    'Each account can have up to {{value0}} project-limited MCP connections. Revoke one you no longer use, or use an all-projects connection.',
   '대화를 시작한 사람이나 프로젝트 소유자만 이름을 바꿀 수 있습니다.':
     'Only the person who started the conversation or the project owner can rename it.',
 } satisfies Record<keyof typeof ko, string>;

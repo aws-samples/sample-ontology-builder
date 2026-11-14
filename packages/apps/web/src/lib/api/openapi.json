@@ -385,6 +385,92 @@
       }
      }
     }
+   },
+   "get": {
+    "tags": [
+     "mcp"
+    ],
+    "summary": "List Connections",
+    "description": "The caller's own project-limited connections, never another person's.",
+    "operationId": "list_connections_projects__project_id__mcp_connections_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OwnedConnections"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/mcp-connections/{client_id}": {
+   "delete": {
+    "tags": [
+     "mcp"
+    ],
+    "summary": "Delete Connection",
+    "description": "Revokes the caller's connection: 404 alike for another person's and for none.",
+    "operationId": "delete_connection_projects__project_id__mcp_connections__client_id__delete",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Client Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/projects/{project_id}/sources/athena-glue/trust": {
@@ -17157,6 +17243,31 @@
     ],
     "title": "Condition"
    },
+   "ConnectionProject": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name"
+    ],
+    "title": "ConnectionProject"
+   },
    "ConnectionScope": {
     "properties": {
      "mode": {
@@ -25937,6 +26048,64 @@
     ],
     "title": "OutlineItem",
     "description": "One segment, light: enough to list pages, pick one, and see where evidence is."
+   },
+   "OwnedConnectionOut": {
+    "properties": {
+     "client_id": {
+      "type": "string",
+      "title": "Client Id"
+     },
+     "projects": {
+      "items": {
+       "$ref": "#/components/schemas/ConnectionProject"
+      },
+      "type": "array",
+      "title": "Projects"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "revoking": {
+      "type": "boolean",
+      "title": "Revoking"
+     }
+    },
+    "type": "object",
+    "required": [
+     "client_id",
+     "projects",
+     "created_at",
+     "revoking"
+    ],
+    "title": "OwnedConnectionOut"
+   },
+   "OwnedConnections": {
+    "properties": {
+     "connections": {
+      "items": {
+       "$ref": "#/components/schemas/OwnedConnectionOut"
+      },
+      "type": "array",
+      "title": "Connections"
+     },
+     "count": {
+      "type": "integer",
+      "title": "Count"
+     },
+     "limit": {
+      "type": "integer",
+      "title": "Limit"
+     }
+    },
+    "type": "object",
+    "required": [
+     "connections",
+     "count",
+     "limit"
+    ],
+    "title": "OwnedConnections"
    },
    "PageAnalysis": {
     "properties": {

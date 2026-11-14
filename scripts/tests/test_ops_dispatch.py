@@ -48,6 +48,7 @@ RUNS = {
     "cost": ("stack", "question_cost"),
     "csp-reports": ("stack", "csp_reports"),
     "index-pending": ("stack", "index_pending_changes"),
+    "mcp-owner-index": ("stack", "mcp_owner_index"),
     "hold-conversations": ("stack", "hold_conversations"),
     "vectors-backfill": ("stack", "vectors_backfill"),
     "vectors-smoke": ("stack", "vectors_smoke"),

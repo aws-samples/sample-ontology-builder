@@ -142,3 +142,49 @@ def test_scoped_client_rejects_another_user_and_unknown_clients(api_app, auth_co
             algorithm="RS256",
         )
         assert asyncio.run(check.verify_token(encoded)) is None
+
+
+def test_a_revoked_connection_refuses_its_unexpired_token_at_once(api_app, auth_config):
+    from application.mcp_connections import revoke_connection, scoped_client
+
+    class Issuer:
+        def __init__(self):
+            self.deleted = []
+
+        def create(self, name):
+            return "revocable"
+
+        def delete(self, client_id):
+            self.deleted.append(client_id)
+
+    issuer = Issuer()
+    grant = scoped_client(api_app.state.mcp_grants, issuer, "alice", ["alpha"])
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    check = CognitoTokenVerifier(
+        auth_config,
+        keys=SimpleNamespace(
+            get_signing_key_from_jwt=lambda _: SimpleNamespace(key=key.public_key()),
+        ),
+        grants=api_app.state.mcp_grants,
+    )
+    token = jwt.encode(
+        {
+            "iss": auth_config.issuer,
+            "aud": auth_config.resource_url,
+            "sub": "alice",
+            "client_id": grant.client_id,
+            "token_use": "access",
+            "scope": auth_config.scope,
+            "exp": int(time.time()) + 900,
+        },
+        key,
+        algorithm="RS256",
+    )
+    accepted = asyncio.run(check.verify_token(token))
+    assert accepted is not None and accepted.claims["project_ids"] == ["alpha"]
+    assert not revoke_connection(api_app.state.mcp_grants, issuer, "bob", grant.client_id)
+    assert asyncio.run(check.verify_token(token)) is not None
+    assert revoke_connection(api_app.state.mcp_grants, issuer, "alice", grant.client_id)
+    assert issuer.deleted == [grant.client_id]
+    # The same token, still within its lifetime: refused by the very next request.
+    assert asyncio.run(check.verify_token(token)) is None
