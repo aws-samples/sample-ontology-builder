@@ -28,6 +28,9 @@
       }
     },
     "not_made": {
+      "adapters.persistence.mcp_connections:DynamoMcpGrantStore": [
+        "dynamodb TransactWriteItems"
+      ],
       "adapters.persistence.repository:DynamoProjectRepository": [
         "dynamodb DeleteItem",
         "dynamodb PutItem",

@@ -22,6 +22,15 @@ from core.response_language import ResponseLanguage, StreamingResponseLanguageCl
 RUNS_AS = {"StreamingClaudeAgentModel": ("answerer",)}
 
 
+def stream_error(event: dict[str, Any]) -> Exception | None:
+    for code in event:
+        if code.endswith("Exception"):
+            error = ClientError({"Error": {"Code": code}}, "ConverseStream")
+            classified = provider_error(error)
+            return RuntimeError(code) if classified is error else classified
+    return None
+
+
 class ResponseBlocks:
     """Reassemble ConverseStream blocks without confusing reasoning with response text."""
 
@@ -66,12 +75,8 @@ class ResponseBlocks:
             self.stop = stopped["stopReason"]
         if metadata := event.get("metadata"):
             self.usage = metadata.get("usage", {})
-        if any(key.endswith("Exception") for key in event):
-            # Provider errors can echo inputs. Only the error type leaves this adapter.
-            code = next(key for key in event if key.endswith("Exception"))
-            error = ClientError({"Error": {"Code": code}}, "ConverseStream")
-            classified = provider_error(error)
-            raise RuntimeError(code) if classified is error else classified
+        if error := stream_error(event):
+            raise error
         return None
 
     @property
@@ -426,6 +431,7 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
         opened: list[Any] = []
 
         def receive() -> None:
+            started = False
             try:
                 response = self._open(request)
                 source = response["stream"]
@@ -434,12 +440,29 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
                     for event in source:
                         if stopped.is_set():
                             break
+                        if error := stream_error(event):
+                            raise error
+                        # Even private reasoning or a partial tool input prevents
+                        # replay. messageStart alone carries no generated content.
+                        started |= any(
+                            key in event
+                            for key in (
+                                "contentBlockStart",
+                                "contentBlockDelta",
+                                "contentBlockStop",
+                                "messageStop",
+                                "metadata",
+                            )
+                        )
                         loop.call_soon_threadsafe(events.put_nowait, event)
                 finally:
                     source.close()
             except Exception as error:
                 if not stopped.is_set():
-                    loop.call_soon_threadsafe(events.put_nowait, provider_error(error))
+                    classified = provider_error(error)
+                    if isinstance(classified, ModelUnavailable):
+                        classified.before_response = not started
+                    loop.call_soon_threadsafe(events.put_nowait, classified)
             finally:
                 if not stopped.is_set():
                     loop.call_soon_threadsafe(events.put_nowait, None)

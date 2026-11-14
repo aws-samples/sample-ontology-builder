@@ -49,7 +49,7 @@ from application.questions.agent_steps import (
     writing_answer,
 )
 from application.questions.agent_store import TurnChanged, TurnGuard
-from application.questions.agent_words import leaks, names_read, untrusted
+from application.questions.agent_words import leaks, names_read, tool_results, untrusted
 from application.questions.answer_grounding import AnswerSection, references, rendered, resolve
 from application.questions.emf import say
 from application.questions.outside_parts import found_values, settled_against
@@ -388,6 +388,10 @@ def measured_in(turn: AgentTurn) -> set[str]:
 
     for call in turn.calls:
         walk(call.result)
+    # Completed calls move their results into the transcript and clear the
+    # temporary slots before the final response is checked.
+    for result in tool_results(turn.messages):
+        walk(result)
     return days(found)
 
 
@@ -850,7 +854,12 @@ class AgentLoop:
             await self.changed(turn)
 
     async def response(
-        self, turn: AgentTurn, schemas: list[dict[str, Any]], forced: str | None = None
+        self,
+        turn: AgentTurn,
+        schemas: list[dict[str, Any]],
+        forced: str | None = None,
+        *,
+        retrying: bool = False,
     ) -> ModelReply:
         turn.draft = ""
         if not turn.calls:
@@ -864,6 +873,8 @@ class AgentLoop:
             step_to(turn, "composing")
         else:
             thinking(turn)
+        if retrying:
+            step_to(turn, "retrying_model")
         await self.checkpoint(turn)
         if turn.cancel_requested:
             # Its save read the cancel: no model call is started after it.
@@ -926,6 +937,38 @@ class AgentLoop:
             if isinstance(model, StreamingAgentModel):
                 return await model.stream(turn.model_id, messages, shown, budget, text)
             return await model.complete(turn.model_id, messages, shown, budget)
+
+    async def _response_with_retry(
+        self, turn: AgentTurn, schemas: list[dict[str, Any]], forced: str | None
+    ) -> ModelReply:
+        """Retry one empty provider failure within the turn's existing call budget."""
+        from core.query.execution_trace import span
+
+        try:
+            return await self.response(turn, schemas, forced)
+        except ModelUnavailable as error:
+            if (
+                not error.before_response
+                or error.usage is not None
+                or turn.draft
+                or turn.published_sections
+                or turn.model_calls
+                >= turn.limits.model_calls - (0 if forced else reserved(schemas))
+            ):
+                raise
+            # A lost provider reply may have been billed. Save this before waiting,
+            # and never report only the successful retry's cost as the full cost.
+            turn.model_usd = None
+            await self.check(turn)
+            step_to(turn, "retrying_model")
+            await self.checkpoint(turn)
+            with span("agent.model_retry", failed_call=turn.model_calls, reason=error.reason):
+                await asyncio.sleep(0.75)
+                # Cancellation, authority and deadline may change during the wait.
+                await self.check(turn)
+                turn.model_calls += 1
+                # response checkpoints the new attempt and renews its lease.
+                return await self.response(turn, schemas, forced, retrying=True)
 
     async def _stream_composition(
         self, turn: AgentTurn, model: StreamingComposingAgentModel, schemas: list[dict[str, Any]]
@@ -1288,7 +1331,7 @@ class AgentLoop:
                     turn.final_compose = "sent"
                 # Survives a lost model response: response() checkpoints it before its call.
                 turn.model_calls += 1
-                reply = await self.response(turn, schemas, forced)
+                reply = await self._response_with_retry(turn, schemas, forced)
                 await self.check(turn)
                 turn.input_tokens += reply.input_tokens
                 turn.output_tokens += reply.output_tokens

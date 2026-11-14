@@ -96,6 +96,42 @@ MCP 클라이언트의 명령 설정 예:
 
 ## 원격 Streamable HTTP
 
+### 연결별 프로젝트 접근 범위
+
+연결 화면에서 현재 프로젝트만(기본값), 선택한 여러 프로젝트, 계정이 접근할 수 있는
+전체 프로젝트 중 하나를 선택한다. 기존 외부 앱 연결은 새 설정으로 갱신해야 한다.
+제한된 연결은 웹 로그인 사용자의 프로젝트 권한을 확인한 뒤 별도의 공개 OAuth client ID를
+발급하며, 사용자와 고정된 프로젝트 목록을 서버에 저장한다. 같은 사용자·같은 목록은 재사용한다.
+MCP 서버는 서명된 토큰의 client ID와 사용자를 이 기록에 대조하고, 프로젝트 목록을
+필터링하며 범위 밖 도구 호출·리소스 읽기·질문을 403으로 거절한다. 토큰을 갱신해도
+client ID가 바뀌지 않으므로 제한이 유지된다. 프로젝트의 기존 역할·자료 범위 검사도 적용된다.
+
+`POST /projects/{project_id}/mcp-connections`는 인증된 웹 세션에서만 호출할 수 있다.
+MCP 도구로 이 경로를 호출하거나 범위를 넓힐 수 없다. 전체 모드는 기존 MCP client를
+사용하며, 다른 사용자의 프로젝트 권한을 새로 부여하지 않는다.
+배포가 섞인 상태에서 제한이 없는 인증 정보를 발급하지 않도록, 발급 전에 원격 metadata의
+`knoria_project_scopes` 지원 표시를 확인한다.
+
+프로젝트 사이드바 아래 계정 메뉴의 **앱에 연결**에서 Claude, Amazon Quick, Codex별 연결 정보를
+복사한다. URL, 공개 Client ID, scope와 등록된 callback은 배포의 `config.json.mcp`에서
+읽으며, 웹 로그인 토큰이나 client secret은 복사하지 않는다.
+Claude 탭은 `claude mcp add`와 `claude mcp login`을 이어 실행하는 터미널 명령어를
+먼저 제공하며, 웹·데스크톱 수동 연결 안내는 접어서 제공한다.
+Codex도 `codex mcp add --oauth-client-id`와 `codex mcp login --scopes` 명령어를 복사한다.
+설정 파일은 Codex CLI가 저장한다. Codex가 출력하는 OAuth callback URL은 별도로 등록해야 한다.
+Quick에는 URL만 붙여넣으면 인증이 없어 401이 발생한다. 웹의 Quick 탭에서
+**로그인하고 JSON 복사**를 누르면 전용 OAuth 클라이언트로 팝업 로그인·PKCE를 수행한다.
+반환된 액세스 토큰의 서명, issuer, client ID, 사용자, MCP resource, scope와 만료를
+검증한 뒤 `Authorization: Bearer …`가 포함된 JSON을 클립보드에 복사한다.
+Quick의 **Add MCP → Remote → Paste JSON → Apply → Test connection**으로 연결한다.
+브라우저가 자동 복사를 막으면 로그인 완료 후 복사 버튼을 한 번 더 누른다.
+액세스 토큰과 refresh token은 영구 저장소에 남기지 않는다. 복사용 JSON은 연결창을
+닫거나 만료되면 버리며, 토큰 만료 후 다시 로그인해 Quick 설정을 갱신해야 한다.
+로그인 설정 자세히에는 `knoria-mcp-connect --copy-quick-config` 방식도 남겨 둔다.
+Claude Code는 등록된 localhost callback 포트를 사용한다. Claude 웹의 callback이
+등록되지 않았거나 Quick의 callback·공개 OAuth 지원 확인이 필요한 경우 화면에 안내한다.
+설정을 복사하는 것만으로 callback을 등록하거나 외부 앱에 로그인하지는 않는다.
+
 앱 스택을 배포하면 다음 출력이 생긴다. URL만 준비된 상태와 실제 배포된 상태는 다르므로,
 새 버전을 배포한 뒤 이 값을 확인한다.
 
@@ -111,6 +147,33 @@ MCP 클라이언트의 명령 설정 예:
 client ID, scope와 **정확한 `aud = McpUrl`**을 검사한다. 기존 웹 클라이언트의 토큰이나
 다른 서버용 토큰은 원격 MCP 인증에 사용할 수 없다.
 
+### 연결별 프로젝트 접근 범위
+
+프로젝트의 **앱에 연결**에서 다음 범위를 선택한다.
+
+- **현재 프로젝트만**: 기본값. 지금 열린 프로젝트만 접근한다.
+- **여러 프로젝트 선택**: 목록에서 체크한 프로젝트만 접근한다.
+- **전체 프로젝트**: 로그인한 계정이 접근 권한을 가진 모든 프로젝트에 접근한다.
+
+제한된 범위는 인증된 웹 API `POST /projects/{project_id}/mcp-connections`에서
+모든 선택 프로젝트의 멤버십을 확인한 뒤 준비한다. 소유자와 프로젝트 집합에 묶인
+별도 공개 OAuth 클라이언트를 발급하고 같은 범위는 재사용한다. 서버가 검증한
+토큰의 `client_id`로 저장된 범위를 조회하므로, 토큰 갱신이나 도구 인자의
+`project_id` 변경으로 범위를 넓힐 수 없다. 프로젝트 목록, 도구, 리소스 읽기에
+동일한 제한을 적용하며 기존 역할·테이블·컬럼 권한도 그대로 검사한다.
+Quick 브라우저 로그인은 연결을 준비한 계정과 로그인 계정이 같은지도 확인한다.
+
+기존 외부 앱 연결은 자동 변경되지 않는다. 범위를 바꾸려면 새 연결 정보를 복사해
+외부 앱 연결을 갱신하고 다시 로그인한다. 기존 공용 클라이언트는 전체 접근 모드로
+유지된다. 소유자별 서로 다른 제한 범위는 최대 20개이며(사용자 풀의 앱 클라이언트 한도 보호, 아직 철회 기능 없음) 기존 범위 재사용은 가능하다. API는 `knoria-projects-` 이름의 클라이언트만 만들고 지운다.
+
+배포 순서는 원격 MCP의 범위 검증 지원을 먼저 반영하고, 웹 API의 클라이언트 발급
+및 화면을 반영한다. 원격 metadata의 `knoria_project_scopes: true`를 확인하기 전에는
+새 제한 클라이언트를 발급하지 않고 503을 반환한다. 전체 접근으로 자동 전환하지 않는다.
+API에는 MCP 클라이언트 환경 설정과 해당 Cognito 사용자 풀의 클라이언트
+생성·조회·삭제 및 기본 로그인 화면 생성 권한이 필요하다. 원격 MCP는 범위 레코드를
+읽기만 하며 클라이언트 생성 권한을 갖지 않는다.
+
 공개된 protected-resource metadata:
 
 ```text
@@ -122,8 +185,11 @@ authorization server와 필요한 scope는 여기에서 발견한다.
 
 ### 클라이언트 등록
 
-callback과 CORS는 **기본 허용값이 없다**. 배포 설정에 두 목록을 각각 명시한다.
+외부 클라이언트 callback과 CORS는 **기본 허용값이 없다**. 배포 설정에 두 목록을 각각 명시한다.
 callback은 로그인 완료 후 돌아갈 URL이고, CORS는 브라우저가 MCP를 직접 호출할 때의 origin이다.
+원격 MCP를 활성화한 배포는 같은 앱의 웹 로그인 주소 `<AppUrl>/mcp/callback`도
+자동 등록한다. 로컬 미리보기에서 웹 로그인을 쓰려면 사용하는 origin의
+`http://localhost:4402/mcp/callback` 또는 `http://127.0.0.1:4402/mcp/callback`을 별도로 등록한다.
 
 ```sh
 KNORIA_MCP_CALLBACK_URLS='https://agent.example/oauth/callback'

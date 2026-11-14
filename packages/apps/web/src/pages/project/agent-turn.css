@@ -17,6 +17,32 @@
 .agent-result {
   min-width: 0;
 }
+.agent-result,
+.agent-workspace-description,
+.agent-workspace-finished,
+.agent-answer-tail .agent-prose,
+.current-calculation,
+.current-calculation dl {
+  animation: agent-content-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes agent-content-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-result,
+  .agent-workspace-description,
+  .agent-workspace-finished,
+  .agent-answer-tail .agent-prose,
+  .current-calculation,
+  .current-calculation dl {
+    animation: none;
+  }
+}
 
 /* A certified result is useful immediately, including its number. */
 .agent-result[data-certified-result] .qa-card[data-arrived] > *,
@@ -148,6 +174,223 @@
 .agent-turn-history {
   color: var(--muted);
   font-size: var(--text-2xs);
+}
+.agent-workspace {
+  container: agent-progress / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.agent-workspace-status {
+  grid-area: 1 / 2;
+  min-width: 0;
+  max-width: min(220px, 30cqw);
+  height: 32px;
+}
+.agent-workspace-finished {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  color: var(--link);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.agent-workspace-running {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  height: 32px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.agent-workspace-description {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-workspace-running small {
+  flex: none;
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+.agent-workspace-finished svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.agent-workspace-finished > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-workspace-finished small {
+  flex: none;
+  margin-left: 2px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+.agent-workspace-stage-track {
+  display: grid;
+  grid-area: 1 / 1;
+  grid-template-rows: 1fr;
+  min-width: 0;
+}
+.agent-workspace-stage-track > div {
+  min-height: 0;
+}
+.agent-workspace-stages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-height: 24px;
+}
+.agent-workspace-stages li {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.agent-workspace-stages li:not(:last-child)::after {
+  content: '';
+  flex: 1;
+  min-width: 6px;
+  height: 1px;
+  margin-left: 4px;
+  background: var(--line);
+}
+.agent-workspace-stages li:last-child {
+  flex: none;
+}
+.agent-workspace-stages li > svg {
+  flex: none;
+}
+.agent-workspace-stages li > span {
+  white-space: nowrap;
+}
+.agent-workspace-stages li[data-state='pending'] {
+  opacity: 0.5;
+}
+.agent-workspace-stages li[data-state='now'],
+.agent-workspace-stages li[data-state='done'] {
+  color: var(--link);
+}
+.agent-workspace-stages li[data-state='now'] > svg {
+  fill: currentColor;
+}
+.agent-workspace-stages li[data-state='failed'] {
+  color: var(--warning-ink);
+}
+.agent-workspace > .conversation-activity-entry {
+  grid-area: 1 / 3;
+  align-self: center;
+  min-height: 26px;
+}
+@container agent-progress (max-width: 480px) {
+  .agent-workspace-status {
+    max-width: none;
+  }
+  .agent-workspace-finished > span,
+  .agent-workspace-description {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .agent-workspace-running {
+    gap: 0;
+  }
+}
+.agent-workspace > .agent-connection {
+  grid-column: 1 / -1;
+}
+.agent-workspace-context {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.agent-workspace-context:empty {
+  display: none;
+}
+.agent-workspace-context .agent-work-note {
+  margin: 6px 0 0;
+}
+.agent-workspace-context .current-calculation {
+  margin-top: 0;
+}
+.agent-workspace-context .current-calculation dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 32px;
+}
+.agent-workspace-context .current-calculation dl > div {
+  min-width: 0;
+  max-width: 100%;
+}
+.agent-workspace-context [data-calculation-field='period'],
+.agent-workspace-context [data-calculation-field='filters'],
+.agent-workspace-context [data-calculation-field='relationships'] {
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+}
+.current-calculation-content > div {
+  display: flow-root;
+}
+.current-calculation-empty {
+  margin: 0;
+}
+.current-calculation > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  cursor: pointer;
+  list-style: none;
+}
+.current-calculation > summary::-webkit-details-marker {
+  display: none;
+}
+.current-calculation[open] > summary {
+  margin-bottom: 10px;
+}
+.current-calculation[open] > summary svg {
+  transform: rotate(180deg);
+}
+@media (max-width: 600px) {
+  .agent-workspace-context .current-calculation dl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 420px) {
+  .agent-workspace {
+    column-gap: 10px;
+  }
+  .agent-workspace-stages {
+    gap: 6px;
+  }
+  .agent-workspace-stages li {
+    gap: 4px;
+    font-size: 10px;
+  }
 }
 
 .agent-turn-history .progress-step-list {

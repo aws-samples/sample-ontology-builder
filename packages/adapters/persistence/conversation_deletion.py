@@ -12,13 +12,12 @@ import boto3
 from botocore.exceptions import ClientError
 
 from adapters.persistence.agent_store import request_key
-from adapters.persistence.question_store import question_folder
+from adapters.persistence.question_store import DynamoConversationRepository, question_folder
 from application.questions.agent_models import AgentTurn
 from application.questions.conversation_deletion import (
     ConversationChanged,
     DeletedConversation,
 )
-from application.questions.question_store import Conversation
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {"DynamoConversationDeletions": ("api",)}
@@ -56,9 +55,7 @@ class DynamoConversationDeletions:
         project_id, conversation_id = deleted.conversation.project_id, deleted.conversation.id
         key = self._key(project_id, f"CONVERSATION#{conversation_id}")
         item = self._table.get_item(Key=key, ConsistentRead=True).get("Item")
-        if item is None or Conversation.model_validate_json(item["conversation"]) != (
-            deleted.conversation
-        ):
+        if item is None or DynamoConversationRepository._read(item) != (deleted.conversation):
             if (hidden := self.deleted(project_id, conversation_id)) is not None:
                 return hidden
             raise ConversationChanged()
@@ -74,8 +71,20 @@ class DynamoConversationDeletions:
                             "TableName": self._table.name,
                             "Key": key,
                             # As read: a question asked since writes the conversation.
-                            "ConditionExpression": "conversation = :read",
-                            "ExpressionAttributeValues": {":read": item["conversation"]},
+                            "ConditionExpression": "conversation = :read AND "
+                            + (
+                                "display_title = :title"
+                                if "display_title" in item
+                                else "attribute_not_exists(display_title)"
+                            ),
+                            "ExpressionAttributeValues": {
+                                ":read": item["conversation"],
+                                **(
+                                    {":title": item["display_title"]}
+                                    if "display_title" in item
+                                    else {}
+                                ),
+                            },
                         }
                     },
                     {

@@ -260,6 +260,8 @@ def test_old_events_are_unchanged_by_the_new_ones(app, client, as_user, connecte
         "revision",
         "draft",
         "progress",
+        # Completed readers receive the same scoped detailed history as SSE.
+        "progress_detail",
         "withheld",
         # Added: the turn's narration kept after it ends, ignored by an old reader.
         "narration",
@@ -271,6 +273,11 @@ def test_old_events_are_unchanged_by_the_new_ones(app, client, as_user, connecte
         # Additive, cumulative paragraphs available before final completion.
         "published_sections",
     }
+    restored = client.get(
+        f"/projects/{connected}/chat/turns/{receipt['turn']['id']}",
+        headers=as_user("alice"),
+    ).json()["turn"]["progress_detail"]
+    assert restored["history"] == [e for e in events if e["type"] == "progress"][-1]["history"]
     for event in old:
         if event["type"] == "agent_turn":
             assert set(event["turn"]) == fields

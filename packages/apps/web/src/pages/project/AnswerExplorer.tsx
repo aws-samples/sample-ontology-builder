@@ -13,6 +13,8 @@ import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { TabList, panelId, tabId } from '../../components/Tabs';
 import { answerBasis } from '../../lib/answer-basis';
 import { answerColumns, cellText } from '../../lib/answer-columns';
+import { answerKnowledgeLanguage, answerLanguage } from '../../lib/answer-language';
+import { locale } from '../../i18n';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 import type { DocumentPassage } from '../../lib/agentChat';
@@ -21,6 +23,9 @@ import { SaveReference } from '../evaluation/SaveReference';
 import { AnswerData, AnswerNextQuestions, downloadAnswerCsv } from './AnswerData';
 import type { MapSelection } from './AnswerMap';
 import { AnswerBoard } from './AnswerBoard';
+import { AnswerSourceDiagram } from './AnswerSourceDiagram';
+import { AnswerReason } from './AnswerReason';
+import { AnswerDrilldown, type ExploreView } from './AnswerDrilldown';
 import { boardValues, type BoardValue } from './answer-board';
 import { CalculationAvailability, recountNote } from './CalculationAvailability';
 import { AnswerPopulation } from './AnswerPopulation';
@@ -43,6 +48,8 @@ type Props = {
   initialTab?: AnswerExplorerTab;
   /** Counts the openings, so opening it again while open starts over and takes the focus. */
   opening?: number;
+  /** The original returned row selected in the conversation. */
+  initialRow?: number | null;
   projectId?: string;
   documentPassages?: DocumentPassage[];
   snapshot?: KnowledgeSnapshot;
@@ -225,19 +232,18 @@ function Explorer(props: Props) {
           projectId={props.projectId}
         />
       ) : (
-        <ExplorerContent
-          key={`${props.question.id}:${props.initialTab ?? 'explore'}:${props.opening ?? 0}`}
-          {...props}
-        />
+        <ExplorerContent key={props.question.id} {...props} />
       )}
     </aside>
   );
 }
 
 function ExplorerContent({
-  question,
+  question: recordedQuestion,
   initialTab = 'explore',
-  snapshot,
+  initialRow,
+  opening = 0,
+  snapshot: recordedSnapshot,
   onAsk,
   onCompare,
   onVerify,
@@ -247,13 +253,78 @@ function ExplorerContent({
   onRetryKnowledge,
 }: Props) {
   const { t } = useTranslation('project');
+  const language = locale();
+  const snapshot = useMemo(
+    () => answerKnowledgeLanguage(recordedSnapshot, language),
+    [recordedSnapshot, language],
+  );
+  const question = useMemo(
+    () => ({
+      ...recordedQuestion,
+      answer: answerLanguage(recordedQuestion.answer!, recordedSnapshot, language),
+    }),
+    [recordedQuestion, recordedSnapshot, language],
+  );
   const [tab, setTab] = useState<AnswerExplorerTab>(initialTab);
   const [selected, setSelected] = useState<MapSelection>(null);
-  const [row, setRow] = useState<number | null>(null);
+  const [row, setRow] = useState<number | null>(() =>
+    initialRow != null &&
+    Number.isInteger(initialRow) &&
+    initialRow >= 0 &&
+    initialRow < question.answer!.rows.length
+      ? initialRow
+      : null,
+  );
   const [pickedValue, setPickedValue] = useState<BoardValue | null>(null);
-  const [dataOpen, setDataOpen] = useState(false);
+  const validInitialRow =
+    initialRow != null &&
+    Number.isInteger(initialRow) &&
+    initialRow >= 0 &&
+    initialRow < question.answer!.rows.length;
+  const [trail, setTrail] = useState<ExploreView[]>(() =>
+    validInitialRow ? ['overview', 'result'] : ['overview'],
+  );
+  const [direction, setDirection] = useState(1);
+  const openers = useRef<(HTMLElement | null)[]>([]);
+  useLayoutEffect(() => {
+    openers.current = [];
+  }, [initialTab, opening]);
+  const view = trail.at(-1)!;
+  const openView = (next: ExploreView) => {
+    if (next === view) return;
+    openers.current.push(
+      document.activeElement instanceof HTMLElement ? document.activeElement : null,
+    );
+    setDirection(1);
+    setTrail((current) => [...current, next]);
+  };
+  const back = () => {
+    const opener = openers.current.pop();
+    setDirection(-1);
+    setTrail((current) => (current.length > 1 ? current.slice(0, -1) : ['overview']));
+    requestAnimationFrame(() => opener?.isConnected && opener.focus({ preventScroll: true }));
+  };
   const [sqlOpen, setSqlOpen] = useState(false);
   const [basisModel, setBasisModel] = useState(false);
+  const [lastOpening, setLastOpening] = useState(`${initialTab}:${opening}`);
+  if (lastOpening !== `${initialTab}:${opening}`) {
+    setLastOpening(`${initialTab}:${opening}`);
+    setTab(initialTab);
+    setRow(
+      initialRow != null &&
+        Number.isInteger(initialRow) &&
+        initialRow >= 0 &&
+        initialRow < question.answer!.rows.length
+        ? initialRow
+        : null,
+    );
+    setPickedValue(null);
+    setSelected(null);
+    setTrail(validInitialRow ? ['overview', 'result'] : ['overview']);
+    if (initialRow == null) {
+      setBasisModel(false);
+    }
+  }
   const showingModel = tab === 'basis' && basisModel;
   const ids = useId();
   const answer = question.answer!;
@@ -262,11 +333,22 @@ function ExplorerContent({
   const singleResult = boardValues(recordedAnswer, map.snapshot).values.length === 1;
   const basis = answerBasis(recordedAnswer, map.snapshot);
   const formats = answerColumns(recordedAnswer, map.snapshot);
-  const node = selected?.kind === 'node' ? map.nodes.find((n) => n.id === selected.id) : undefined;
+  const rowTargets = map.nodes.filter((item) => item.field && item.dimensionIndex === 0);
+  const node =
+    selected?.kind === 'node'
+      ? map.nodes.find((n) => n.id === selected.id)
+      : row !== null && rowTargets.length === 1
+        ? rowTargets[0]
+        : undefined;
   const edge = selected?.kind === 'edge' ? map.edges.find((e) => e.id === selected.id) : undefined;
   const selectedCells = row !== null ? answer.rows[row] : undefined;
+  const isMeasureSelection = pickedValue?.id.startsWith('measure:');
   const rowText = selectedCells
-    ?.map((value, index) => `${answer.columns[index]}: ${cellText(value, formats[index], true)}`)
+    ?.flatMap((value, index) =>
+      isMeasureSelection && index !== pickedValue?.column
+        ? []
+        : [`${answer.columns[index]}: ${cellText(value, formats[index], true)}`],
+    )
     .join(' · ');
   const periods = [
     ...new Set(
@@ -280,6 +362,44 @@ function ExplorerContent({
       tables: node ? [node.table] : (basis.read?.tables.map((table) => table.id) ?? []),
       terms: basis.terms.map((term) => term.term),
     });
+  const inspector =
+    node || edge ? (
+      <section className="answer-map-inspector" aria-label={t('explorer.selection')}>
+        <div className="board-selection-detail">
+          <AnswerSourceDiagram
+            node={node}
+            edge={edge}
+            nodes={map.nodes}
+            edges={map.edges}
+            answer={recordedAnswer}
+            snapshot={map.snapshot}
+            onSelect={(id) => setSelected({ kind: 'node', id })}
+          />
+          <details>
+            <summary>{t('explorer.record')}</summary>
+            <code>{node ? [node.table, node.field].filter(Boolean).join('.') : edge?.record}</code>
+          </details>
+          {onOpenKnowledge && (
+            <button type="button" className="answer-explorer-link" onClick={openGraph}>
+              {t('desk.basis.openGraph')}
+            </button>
+          )}
+        </div>
+      </section>
+    ) : null;
+  const selectedFigure =
+    pickedValue ??
+    boardValues(recordedAnswer, map.snapshot).values.find((value) => value.row === row);
+  const viewTitles: Record<ExploreView, string> = {
+    overview: t('explorer.explore'),
+    result: t('explorer.selectedResult'),
+    knowledge: t('explorer.definition'),
+    data: t('basis.result'),
+    context: t('explorer.board.resultBasis'),
+    evidence: t('explorer.evidence'),
+    derived: t('explorer.derived'),
+    next: t('details.next'),
+  };
   return (
     <>
       <div className="answer-explorer-meta">
@@ -294,11 +414,18 @@ function ExplorerContent({
         idBase={ids}
         tabs={ANSWER_EXPLORER_TABS}
         value={tab}
-        onChange={setTab}
+        onChange={(next) => {
+          setTab(next);
+          if (next === 'explore') {
+            setTrail(['overview']);
+            openers.current = [];
+          }
+        }}
         render={(key) => t(key === 'explore' ? 'explorer.explore' : `details.tabs.${key}`)}
       />
       <div
         className="answer-explorer-body"
+        data-drilldown={tab === 'explore' || undefined}
         role="tabpanel"
         id={panelId(ids, tab)}
         aria-labelledby={tabId(ids, tab)}
@@ -314,252 +441,336 @@ function ExplorerContent({
                 </button>
               </p>
             )}
-            {map.spec?.measures.some((measure) => measure.derive) && (
-              <details className="answer-explorer-derived" aria-label={t('explorer.derived')}>
-                <summary>{t('explorer.derived')}</summary>
-                {map.spec.measures.map(
-                  (measure, index) =>
-                    measure.derive && (
-                      <div key={index}>
-                        <span>
-                          {[
-                            map.spec?.measures[measure.derive.of]?.label,
-                            measure.derive.other != null
-                              ? map.spec?.measures[measure.derive.other]?.label
-                              : undefined,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                        <small>→ {t(`explorer.operations.${measure.derive.op}`)} →</small>
-                        <strong>{measure.label}</strong>
-                      </div>
-                    ),
-                )}
-              </details>
-            )}
-            <div className="answer-explorer-work">
-              <div className="answer-explorer-knowledge">
-                {(!singleResult || !recountNote(answer)) && (
-                  <CalculationAvailability answer={answer} />
-                )}
-                <AnswerPopulation answer={answer} snapshot={map.snapshot} />
-                <AnswerBoard
-                  answer={recordedAnswer}
-                  snapshot={map.snapshot}
-                  nodes={map.nodes}
-                  edges={map.edges}
-                  selected={selected}
-                  selectedRow={row}
-                  selectedValue={pickedValue?.id ?? null}
-                  onSelect={(next) =>
-                    setSelected((current) =>
-                      current?.id === next?.id && current?.kind === next?.kind ? null : next,
-                    )
-                  }
-                  onSelectValue={(value) => {
-                    setRow(value.row);
-                    setPickedValue(value);
-                    const index = map.spec?.dimensions.findIndex((dimension) =>
-                      answer.columns.includes(dimension.label),
-                    );
-                    const targets = map.nodes.filter((n) => n.field && n.dimensionIndex === index);
-                    const sources = map.nodes.filter((n) =>
-                      n.measures.includes(answer.columns[value.column]),
-                    );
-                    const target =
-                      targets.length === 1
-                        ? targets[0]
-                        : sources.length === 1
-                          ? sources[0]
-                          : undefined;
-                    setSelected(target ? { kind: 'node', id: target.id } : null);
-                  }}
-                  onOpenData={() => {
-                    setDataOpen((open) => !open);
-                  }}
-                  onClearValue={() => {
-                    setRow(null);
-                    setPickedValue(null);
-                    setSelected(null);
-                  }}
-                />
-                {node || edge ? (
-                  <section className="answer-map-inspector" aria-label={t('explorer.selection')}>
-                    <span className="answer-explorer-eyebrow">
-                      {t(node ? 'explorer.definition' : 'explorer.connection')}
-                    </span>
-                    <h3>
-                      {node?.label ||
-                        edge?.label ||
-                        t(
-                          edge?.kind === 'dimension' ? 'explorer.dimension' : 'explorer.connection',
-                        )}
-                    </h3>
-                    <details className="board-selection-detail">
-                      <summary>{t('explorer.definition')}</summary>
-                      {node && <p>{node.description || t('explorer.noDefinition')}</p>}
-                      {node?.measures.map((label) => (
-                        <p key={label}>
-                          {t('explorer.measure')}: {label}
-                        </p>
-                      ))}
-                      {node?.dimensions.map((label) => (
-                        <p key={label}>
-                          {t('explorer.dimension')}: {label}
-                        </p>
-                      ))}
-                      {edge && (
-                        <>
-                          <p>
-                            {map.nodes.find((n) => n.id === edge.from)?.label} →{' '}
-                            {map.nodes.find((n) => n.id === edge.to)?.label}
-                          </p>
-                          <p>{edge.columns}</p>
-                          <small>
-                            {t(
-                              edge.kind === 'dimension'
-                                ? 'explorer.savedDimension'
-                                : 'explorer.savedConnection',
-                            )}
-                          </small>
-                        </>
+            <AnswerDrilldown
+              view={view}
+              direction={direction}
+              backLabel={viewTitles[trail.at(-2) ?? 'overview']}
+              onBack={back}
+              actions={
+                <>
+                  <button
+                    type="button"
+                    aria-current={view === 'context' ? 'page' : undefined}
+                    onClick={() => openView('context')}
+                  >
+                    {t('explorer.board.resultBasis')}
+                  </button>
+                  {answer.evidence?.length ? (
+                    <button
+                      type="button"
+                      aria-current={view === 'evidence' ? 'page' : undefined}
+                      onClick={() => openView('evidence')}
+                    >
+                      {t('explorer.evidence')}
+                    </button>
+                  ) : null}
+                  {map.spec?.measures.some((measure) => measure.derive) && (
+                    <button
+                      type="button"
+                      aria-current={view === 'derived' ? 'page' : undefined}
+                      onClick={() => openView('derived')}
+                    >
+                      {t('explorer.derived')}
+                    </button>
+                  )}
+                  {onAsk && (
+                    <button
+                      type="button"
+                      aria-current={view === 'next' ? 'page' : undefined}
+                      onClick={() => openView('next')}
+                    >
+                      {t('details.next')}
+                    </button>
+                  )}
+                </>
+              }
+              pages={[
+                {
+                  id: 'overview',
+                  title: viewTitles.overview,
+                  content: (
+                    <div className="answer-drill-overview">
+                      {(!singleResult || !recountNote(answer)) && (
+                        <CalculationAvailability answer={answer} />
                       )}
-                      <details>
-                        <summary>{t('explorer.record')}</summary>
-                        <code>
-                          {node ? [node.table, node.field].filter(Boolean).join('.') : edge?.record}
-                        </code>
-                      </details>
-                      {onOpenKnowledge && (
-                        <button type="button" className="answer-explorer-link" onClick={openGraph}>
-                          {t('desk.basis.openGraph')}
-                        </button>
-                      )}
-                    </details>
-                  </section>
-                ) : null}
-                {!map.snapshot && snapshot && !knowledgeLoading && !knowledgeFailed && (
-                  <p className="answer-map-note">{t('explorer.versionUnavailable')}</p>
-                )}
-                {!singleResult && (basis.read?.conditions.length || basis.read?.rules?.length) ? (
-                  <details className="answer-explorer-conditions">
-                    <summary>{t('explorer.conditions')}</summary>
-                    <ul>
-                      {basis.read.conditions.map((text, i) => (
-                        <li key={`filter:${i}`}>{text}</li>
-                      ))}
-                      {basis.read.rules?.map((text, i) => (
-                        <li key={`rule:${i}`}>
-                          {t('basis.leftOut')}: {text}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                ) : null}
-              </div>
-              <section className="answer-explorer-result" aria-label={t('basis.result')}>
-                {dataOpen && (
-                  <header>
-                    <h3>{t('basis.result')}</h3>
-                    <span>{t('desk.rowsAll', { count: answer.rows.length })}</span>
-                  </header>
-                )}
-                {dataOpen &&
-                  (answer.columns.length > 0 ? (
-                    <AnswerData
-                      answer={recordedAnswer}
-                      snapshot={map.snapshot}
-                      selectedRow={row}
-                      onSelectRow={(at) => {
-                        setRow(at);
-                        setPickedValue(null);
-                        const index = map.spec?.dimensions.findIndex((d) =>
-                          answer.columns.includes(d.label),
-                        );
-                        const targets = map.nodes.filter(
-                          (n) => n.field && n.dimensionIndex === index,
-                        );
-                        if (targets.length === 1) setSelected({ kind: 'node', id: targets[0].id });
-                      }}
-                    />
-                  ) : answer.message ? (
-                    <ModelMarkdown text={answer.message} />
-                  ) : (
-                    <p className="details-empty">{t('answer.empty')}</p>
-                  ))}
-                {selectedCells && (
-                  <div className="answer-explorer-row" aria-label={t('explorer.selectedResult')}>
-                    <div>
-                      <strong>{t('explorer.selectedResult')}</strong>
-                      <button
-                        type="button"
-                        onClick={() => {
+                      <AnswerPopulation answer={answer} snapshot={map.snapshot} />
+                      <AnswerBoard
+                        answer={recordedAnswer}
+                        snapshot={map.snapshot}
+                        nodes={map.nodes}
+                        edges={map.edges}
+                        selected={selected}
+                        selectedRow={row}
+                        selectedValue={pickedValue?.id ?? null}
+                        onSelect={(next) => {
                           setRow(null);
                           setPickedValue(null);
+                          setSelected(next);
+                          if (next) openView('knowledge');
                         }}
-                        aria-label={t('explorer.clearSelection')}
-                      >
-                        <X size={14} />
-                      </button>
+                        onSelectValue={(value) => {
+                          setRow(value.row);
+                          setPickedValue(value);
+                          const index = map.spec?.dimensions.findIndex((dimension) =>
+                            answer.columns.includes(dimension.label),
+                          );
+                          const targets = map.nodes.filter(
+                            (n) => n.field && n.dimensionIndex === index,
+                          );
+                          const sources = map.nodes.filter((n) =>
+                            n.measures.includes(answer.columns[value.column]),
+                          );
+                          const target =
+                            targets.length === 1
+                              ? targets[0]
+                              : sources.length === 1
+                                ? sources[0]
+                                : undefined;
+                          setSelected(target ? { kind: 'node', id: target.id } : null);
+                          openView('result');
+                        }}
+                        onOpenData={() => openView('data')}
+                        onClearValue={() => {
+                          setRow(null);
+                          setPickedValue(null);
+                          setSelected(null);
+                        }}
+                      />
+                      {!map.snapshot && snapshot && !knowledgeLoading && !knowledgeFailed && (
+                        <p className="answer-map-note">{t('explorer.versionUnavailable')}</p>
+                      )}
+                      <VerifyAnswer
+                        answer={answer}
+                        verified={Boolean(question.verified_id)}
+                        onVerify={onVerify}
+                      />
                     </div>
-                    <p>{pickedValue ? `${pickedValue.label} · ${pickedValue.exact}` : rowText}</p>
-                    {onAsk && (
-                      <button
-                        type="button"
-                        className="answer-explorer-link"
-                        onClick={() =>
-                          onAsk(
-                            t('explorer.askRow', {
-                              question: question.question,
-                              row: rowText ?? '',
-                            }),
-                          )
-                        }
-                      >
-                        {t('explorer.askSelected')}
-                      </button>
-                    )}
-                  </div>
-                )}
-                <VerifyAnswer
-                  answer={answer}
-                  verified={Boolean(question.verified_id)}
-                  onVerify={onVerify}
-                />
-              </section>
-            </div>
-            {Boolean(answer.evidence?.length) && (
-              <details className="answer-explorer-evidence">
-                <summary>{t('explorer.evidence')}</summary>
-                {answer.evidence!.map((evidence, index) => (
-                  <details key={`${evidence.document_id}:${index}`}>
-                    <summary>
-                      <span>{evidence.about || evidence.document}</span>
-                      <small>{evidence.document}</small>
-                    </summary>
-                    {evidence.text && <p>{evidence.text}</p>}
-                    {evidence.quote && <blockquote>{evidence.quote}</blockquote>}
-                    <small>
-                      {t('answer.documentAt', {
-                        document: evidence.document,
-                        segment: evidence.segment + 1,
-                      })}
-                    </small>
-                  </details>
-                ))}
-              </details>
-            )}
-            {onAsk && (
-              <details className="answer-explorer-next">
-                <summary>{t('details.next')}</summary>
-                <AnswerNextQuestions
-                  answer={recordedAnswer}
-                  snapshot={map.snapshot}
-                  onAsk={onAsk}
-                />
-              </details>
-            )}
+                  ),
+                },
+                {
+                  id: 'result',
+                  title: viewTitles.result,
+                  content: selectedCells && (
+                    <section
+                      className="answer-drill-result"
+                      aria-label={t('explorer.selectedResult')}
+                    >
+                      {selectedFigure && (
+                        <div className="answer-drill-figure">
+                          <span>{answer.columns[selectedFigure.column]}</span>
+                          <strong>{selectedFigure.exact}</strong>
+                        </div>
+                      )}
+                      <p className="visually-hidden">{rowText}</p>
+                      <dl className="answer-drill-fields">
+                        {selectedCells.map((value, index) =>
+                          isMeasureSelection && index !== pickedValue?.column ? null : (
+                            <div key={index}>
+                              <dt>{answer.columns[index]}</dt>
+                              <dd>{cellText(value, formats[index], true)}</dd>
+                            </div>
+                          ),
+                        )}
+                      </dl>
+                      {inspector && (
+                        <button
+                          type="button"
+                          className="answer-drill-link"
+                          onClick={() => openView('knowledge')}
+                        >
+                          {t('explorer.definition')}
+                        </button>
+                      )}
+                      {onAsk && (
+                        <button
+                          type="button"
+                          className="answer-drill-link"
+                          onClick={() =>
+                            onAsk(
+                              t('explorer.askRow', {
+                                question: question.question,
+                                row: rowText ?? '',
+                              }),
+                            )
+                          }
+                        >
+                          {t('explorer.askSelected')}
+                        </button>
+                      )}
+                    </section>
+                  ),
+                },
+                { id: 'knowledge', title: viewTitles.knowledge, content: inspector },
+                {
+                  id: 'data',
+                  title: viewTitles.data,
+                  content:
+                    answer.columns.length > 0 ? (
+                      <section aria-label={t('basis.result')}>
+                        <p className="answer-map-note">
+                          {t('desk.rowsAll', { count: answer.rows.length })}
+                        </p>
+                        <AnswerData
+                          answer={recordedAnswer}
+                          snapshot={map.snapshot}
+                          selectedRow={row}
+                          onSelectRow={(at) => {
+                            setRow(at);
+                            setPickedValue(null);
+                            const index = map.spec?.dimensions.findIndex((d) =>
+                              answer.columns.includes(d.label),
+                            );
+                            const targets = map.nodes.filter(
+                              (n) => n.field && n.dimensionIndex === index,
+                            );
+                            setSelected(
+                              targets.length === 1 ? { kind: 'node', id: targets[0].id } : null,
+                            );
+                            openView('result');
+                          }}
+                        />
+                      </section>
+                    ) : answer.message ? (
+                      <ModelMarkdown text={answer.message} />
+                    ) : (
+                      <p className="details-empty">{t('answer.empty')}</p>
+                    ),
+                },
+                {
+                  id: 'context',
+                  title: viewTitles.context,
+                  content: (
+                    <div>
+                      {!answer.reason_shown && !answer.read && (
+                        <p className="details-empty">{t('basis.notRecorded')}</p>
+                      )}
+                      {answer.reason_shown && (
+                        <section className="answer-explorer-reading">
+                          <h3>{t('explorer.board.resultBasis')}</h3>
+                          <AnswerReason text={answer.reason_shown} />
+                        </section>
+                      )}
+                      <CalculationAvailability answer={answer} />
+                      {periods.length > 0 && (
+                        <>
+                          <h3>{t('explorer.board.appliedPeriod')}</h3>
+                          <ul className="answer-drill-context-list">
+                            {periods.map((period) => (
+                              <li key={period}>{period}</li>
+                            ))}
+                          </ul>
+                        </>
+                      )}
+                      {basis.read?.conditions.length || basis.read?.rules?.length ? (
+                        <>
+                          <h3>{t('explorer.conditions')}</h3>
+                          <ul className="answer-drill-context-list">
+                            {basis.read.conditions.map((text, i) => (
+                              <li key={`filter:${i}`}>{text}</li>
+                            ))}
+                            {basis.read.rules?.map((text, i) => (
+                              <li key={`rule:${i}`}>
+                                {t('basis.leftOut')}: {text}
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      ) : null}
+                      {map.nodes
+                        .filter((item) => !item.field)
+                        .map((item) => (
+                          <button
+                            type="button"
+                            className="answer-drill-link"
+                            key={item.id}
+                            onClick={() => {
+                              setSelected({ kind: 'node', id: item.id });
+                              openView('knowledge');
+                            }}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                    </div>
+                  ),
+                },
+                {
+                  id: 'evidence',
+                  title: viewTitles.evidence,
+                  content: (
+                    <>
+                      {Boolean(answer.evidence?.length) && (
+                        <section className="answer-explorer-evidence">
+                          <h3>{t('explorer.evidence')}</h3>
+                          {answer.evidence!.map((evidence, index) => (
+                            <details key={`${evidence.document_id}:${index}`}>
+                              <summary>
+                                <span>{evidence.about || evidence.document}</span>
+                                <small>{evidence.document}</small>
+                              </summary>
+                              {evidence.text && <p>{evidence.text}</p>}
+                              {evidence.quote && <blockquote>{evidence.quote}</blockquote>}
+                              <small>
+                                {t('answer.documentAt', {
+                                  document: evidence.document,
+                                  segment: evidence.segment + 1,
+                                })}
+                              </small>
+                            </details>
+                          ))}
+                        </section>
+                      )}
+                    </>
+                  ),
+                },
+                {
+                  id: 'derived',
+                  title: viewTitles.derived,
+                  content: (
+                    <>
+                      {map.spec?.measures.some((measure) => measure.derive) && (
+                        <section
+                          className="answer-explorer-derived"
+                          aria-label={t('explorer.derived')}
+                        >
+                          <h3>{t('explorer.derived')}</h3>
+                          {map.spec.measures.map(
+                            (measure, index) =>
+                              measure.derive && (
+                                <div key={index}>
+                                  <span>
+                                    {[
+                                      map.spec?.measures[measure.derive.of]?.label,
+                                      measure.derive.other != null
+                                        ? map.spec?.measures[measure.derive.other]?.label
+                                        : undefined,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </span>
+                                  <small>→ {t(`explorer.operations.${measure.derive.op}`)} →</small>
+                                  <strong>{measure.label}</strong>
+                                </div>
+                              ),
+                          )}
+                        </section>
+                      )}
+                    </>
+                  ),
+                },
+                {
+                  id: 'next',
+                  title: viewTitles.next,
+                  content: onAsk && (
+                    <AnswerNextQuestions
+                      answer={recordedAnswer}
+                      snapshot={map.snapshot}
+                      onAsk={onAsk}
+                    />
+                  ),
+                },
+              ]}
+            />
           </>
         )}
         {tab === 'process' &&

@@ -1,3 +1,5 @@
+import { parseMcpConnection, type McpConnection } from './mcp-connection';
+
 /** Where questions are answered: the answerer's AgentCore Runtime, streamed (/answerer/*). */
 type Answering = {
   answererRuntimeArn?: string;
@@ -8,6 +10,7 @@ type Answering = {
   answerTranslation?: boolean;
   fileUploads?: boolean;
   realtime?: boolean;
+  mcp?: McpConnection;
 };
 
 /** Runtime configuration served at /config.json: the local dev file, or written by the deployment. */
@@ -35,6 +38,8 @@ function answering(config: Record<string, unknown>): Answering {
   if (config.answerTranslation === true) found.answerTranslation = true;
   if (typeof config.fileUploads === 'boolean') found.fileUploads = config.fileUploads;
   if (typeof config.realtime === 'boolean') found.realtime = config.realtime;
+  const mcp = parseMcpConnection(config.mcp);
+  if (mcp) found.mcp = mcp;
   return found;
 }
 
@@ -57,6 +62,7 @@ export async function loadConfig(): Promise<RuntimeConfig> {
   delete settings.answerTranslation;
   delete settings.evaluatorRuntimeArn;
   delete settings.realtime;
+  delete settings.mcp;
   return { ...(settings as RuntimeConfig), ...answering(config) };
 }
 

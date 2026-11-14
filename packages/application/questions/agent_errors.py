@@ -42,8 +42,11 @@ class ModelUsage:
 class ModelUnavailable(RuntimeError):
     """A recognized transient provider failure, with usage only when received."""
 
-    def __init__(self, reason: FailureReason) -> None:
+    def __init__(self, reason: FailureReason, *, before_response: bool = False) -> None:
         self.reason = reason
+        # Only the provider adapter can confirm that no content or usage arrived.
+        # The host owns retry limits, cancellation checks and lease renewal.
+        self.before_response = before_response
         self.usage: ModelUsage | None = None
         super().__init__(f"agent.model_{reason}")
 

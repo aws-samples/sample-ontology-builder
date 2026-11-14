@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     document_reextract_generation: str = ""
 
     auth_mode: Literal["cognito", "dev"] = "cognito"
+    mcp_client_id: str = ""
+    mcp_resource_url: str = ""
+    mcp_scope: str = ""
     # The secret CloudFront's API origin requests carry, checked by the Lambda entry point
     # (lambda_handler): enforce refuses a request without it, report logs it, off neither.
     origin_secret: str = ""

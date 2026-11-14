@@ -1,5 +1,21 @@
 {
   "auth": "dev",
   "realtime": true,
-  "answerTranslation": true
+  "answerTranslation": true,
+  "mcp": {
+    "url": "https://d379tiaw4tpjw0.cloudfront.net/api/mcp",
+    "clientId": "7ed2koppf54faf92akmgi3ac9n",
+    "issuer": "https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_v4ziYLyTw",
+    "scope": "https://d379tiaw4tpjw0.cloudfront.net/api/mcp/access",
+    "callbackUrls": [
+      "http://127.0.0.1:4402/mcp/callback",
+      "http://localhost:4402/mcp/callback",
+      "http://localhost:8765/callback"
+    ],
+    "quickLoginCommand": [
+      "/Users/yunwoong/PrototypingProjects/knoria/docs/local/ui-workspace/.venv/bin/python",
+      "-m",
+      "knoria_mcp.connect"
+    ]
+  }
 }

@@ -4,13 +4,14 @@
 .conversation-sidebar,
 .dialog.conversation-sidebar-dialog,
 .answer-explorer {
+  --workspace-glass-rgb: 232 235 240;
   isolation: isolate;
-  background: var(--workspace-surface-backdrop, transparent);
+  background: transparent;
   box-shadow:
-    inset 0 1px 1px rgb(var(--shine-rgb) / 38%),
-    inset 1px 0 0 rgb(var(--shine-rgb) / 12%),
-    inset 0 -1px 1px rgb(var(--metal-rgb) / 14%),
-    0 18px 48px -24px rgb(var(--shadow-rgb) / 40%);
+    inset 0 1px 1px rgb(var(--workspace-glass-rgb) / 42%),
+    inset 1px 0 0 rgb(var(--workspace-glass-rgb) / 14%),
+    inset 0 -1px 1px rgb(var(--workspace-glass-rgb) / 8%),
+    0 12px 36px -24px rgb(var(--shadow-rgb) / 20%);
 }
 /* Blur only the surface so fixed menus keep their viewport positioning. */
 .conversation-sidebar::before,
@@ -23,10 +24,60 @@
   border-radius: inherit;
   pointer-events: none;
   background:
-    linear-gradient(145deg, rgb(var(--shine-rgb) / 9%), transparent 38%, rgb(var(--teal-rgb) / 3%)),
-    rgb(var(--surface-rgb) / 10%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%) brightness(1.14);
-  backdrop-filter: blur(18px) saturate(160%) brightness(1.14);
+    radial-gradient(ellipse at 0 0, rgb(var(--workspace-glass-rgb) / 6%), transparent 54%),
+    linear-gradient(
+      125deg,
+      rgb(var(--workspace-glass-rgb) / 2%),
+      transparent 28%,
+      rgb(var(--workspace-glass-rgb) / 3%) 42%,
+      transparent 54%,
+      transparent 78%,
+      rgb(var(--workspace-glass-rgb) / 2%)
+    ),
+    rgb(8 17 22 / 3%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%) brightness(1.08);
+  backdrop-filter: blur(18px) saturate(145%) brightness(1.08);
+}
+/* The rail sits over the teal background pool; tint it toward the blue answer panel. */
+.conversation-sidebar::before,
+.conversation-sidebar-dialog::before {
+  background:
+    radial-gradient(ellipse at 0 0, rgb(var(--workspace-glass-rgb) / 6%), transparent 54%),
+    linear-gradient(
+      125deg,
+      rgb(var(--workspace-glass-rgb) / 2%),
+      transparent 28%,
+      rgb(var(--workspace-glass-rgb) / 3%) 42%,
+      transparent 54%,
+      transparent 78%,
+      rgb(var(--workspace-glass-rgb) / 2%)
+    ),
+    linear-gradient(180deg, rgb(36 86 125 / 26%), rgb(4 12 22 / 40%));
+  -webkit-backdrop-filter: blur(18px) saturate(75%) brightness(1.08);
+  backdrop-filter: blur(18px) saturate(75%) brightness(1.08);
+}
+/* A thin reflected edge defines the glass without adding an opaque frame. */
+.conversation-sidebar::after,
+.conversation-sidebar-dialog::after,
+.answer-explorer::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    145deg,
+    rgb(var(--workspace-glass-rgb) / 35%),
+    rgb(var(--workspace-glass-rgb) / 4%) 30%,
+    transparent 55%,
+    rgb(var(--workspace-glass-rgb) / 18%)
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .conversation-sidebar,
@@ -36,7 +87,10 @@
   }
   .conversation-sidebar::before,
   .conversation-sidebar-dialog::before,
-  .answer-explorer::before {
+  .answer-explorer::before,
+  .conversation-sidebar::after,
+  .conversation-sidebar-dialog::after,
+  .answer-explorer::after {
     display: none;
   }
 }

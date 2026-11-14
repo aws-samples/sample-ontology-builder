@@ -31,6 +31,7 @@ import { StewardDock } from './StewardDock';
 import { useProjectReads } from './useProjectReads';
 import { useProjectWindows } from './useProjectWindows';
 import { ProjectSettingsControl } from './ProjectSettingsControl';
+import { McpConnect } from './McpConnect';
 import './project.css';
 import { isAccessError } from '../../lib/query-access';
 
@@ -156,6 +157,7 @@ export function ProjectPage() {
           {project.data && canImprove && (
             <ProjectSettingsControl key={projectId} project={project.data} />
           )}
+          {project.data && <McpConnect key={`mcp-${projectId}`} projectId={projectId} />}
         </HeaderPortal>
         <div className="project-canvas">
           {failed.length > 0 && (

@@ -103,6 +103,46 @@ def listed(client, project_id: str, headers) -> list[str]:
     return [c["id"] for c in said["conversations"]]
 
 
+def test_rename_persists_without_changing_activity_and_can_be_deleted(
+    app, client, project_id, as_user
+):
+    held = conversation(app, project_id)
+    question = asked(app, held)
+    url = f"/projects/{project_id}/conversations/{held.id}"
+    result = client.patch(url, json={"title": "  월별 매출 분석  "}, headers=as_user("mia"))
+    assert result.status_code == 200, result.text
+    assert result.json()["title"] == "월별 매출 분석"
+    # A worker finishing an earlier request must not overwrite the chosen name.
+    app.state.conversations.put(held.model_copy(update={"updated_at": now()}))
+    read = client.get(f"/projects/{project_id}/conversations", headers=as_user("mia")).json()
+    assert read["conversations"][0]["title"] == "월별 매출 분석"
+    assert app.state.questions.get(project_id, question.id) == question
+    assert delete(client, project_id, held.id, as_user("mia")).status_code == 200
+    assert client.patch(url, json={"title": "삭제 후"}, headers=as_user("mia")).status_code == 404
+
+
+@pytest.mark.parametrize("title", ["", "   ", "a" * 121, None])
+def test_rename_rejects_invalid_names(app, client, project_id, as_user, title):
+    held = conversation(app, project_id)
+    result = client.patch(
+        f"/projects/{project_id}/conversations/{held.id}",
+        json={"title": title},
+        headers=as_user("mia"),
+    )
+    assert result.status_code == 422
+    assert app.state.conversations.get(project_id, held.id).title == held.title
+
+
+def test_rename_requires_starter_or_owner(app, client, project_id, as_user):
+    held = conversation(app, project_id)
+    url = f"/projects/{project_id}/conversations/{held.id}"
+    for user, status in [("stranger", 404), ("vera", 403), ("owner", 200)]:
+        assert (
+            client.patch(url, json={"title": "이름 변경"}, headers=as_user(user)).status_code
+            == status
+        )
+
+
 def test_its_starter_deletes_it_with_its_answers_and_turns(app, client, project_id, as_user):
     held = conversation(app, project_id)
     other = conversation(app, project_id)

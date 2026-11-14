@@ -1,0 +1,271 @@
+.answer-board.answer-infographic {
+  overflow: visible;
+  padding: 6px 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.infographic-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 4px;
+}
+.infographic-heading > div > span {
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.answer-infographic .infographic-heading h3 {
+  margin: 7px 0 0;
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 550;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.infographic-heading > button {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-height: 32px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.infographic-heading > button:hover {
+  color: var(--ink);
+}
+.infographic-story {
+  margin-top: 30px;
+  padding: 22px 12px 24px;
+  border-radius: 18px;
+  background: linear-gradient(160deg, rgb(var(--workspace-glass-rgb) / 3%), transparent 70%);
+}
+.infographic-caption {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+.infographic-sources {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.infographic-sources > div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+}
+.infographic-source-pair {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.infographic-source-pair > svg {
+  flex: none;
+  color: var(--muted);
+}
+.infographic-source {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  min-width: 0;
+  padding: 9px 13px;
+  border: 1px solid rgb(var(--workspace-glass-rgb) / 17%);
+  border-radius: 9px;
+  background: rgb(var(--workspace-glass-rgb) / 3%);
+  color: var(--ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.infographic-source > svg {
+  flex: none;
+  color: var(--link);
+}
+.infographic-grouping {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+}
+.infographic-grouping[data-connected] {
+  padding-top: 39px;
+}
+.infographic-grouping[data-connected]::before {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  height: 24px;
+  border-left: 1px dashed rgb(var(--metal-rgb) / 50%);
+  content: '';
+}
+.infographic-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+  padding: 11px 20px;
+  border: 1px solid rgb(var(--workspace-glass-rgb) / 24%);
+  border-radius: 12px;
+  background: rgb(var(--workspace-glass-rgb) / 5%);
+  color: var(--link);
+  text-align: start;
+}
+.infographic-group > svg {
+  flex: none;
+}
+.infographic-group > span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.infographic-group small {
+  color: var(--muted);
+  font-size: 10px;
+}
+.infographic-group strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 550;
+}
+.infographic-source:hover,
+.infographic-source[aria-pressed='true'],
+button.infographic-group:hover,
+button.infographic-group[aria-pressed='true'] {
+  border-color: var(--brand);
+  background: rgb(var(--workspace-glass-rgb) / 8%);
+}
+.infographic-branches {
+  display: block;
+  width: 100%;
+  height: auto;
+  opacity: 0.65;
+}
+.infographic-results {
+  display: grid;
+  grid-template-columns: repeat(var(--result-count), minmax(0, 1fr));
+  gap: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.infographic-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  border-radius: 12px;
+  color: var(--ink);
+}
+.infographic-orb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  max-width: 190px;
+  aspect-ratio: 1;
+}
+.infographic-orb > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.infographic-orb > strong {
+  position: relative;
+  max-width: 92%;
+  font-size: clamp(19px, 6cqi, 34px);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.infographic-selection-ring {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.infographic-result:is(:hover, :focus-visible, [aria-pressed='true']) .infographic-selection-ring {
+  opacity: 0.7;
+}
+.infographic-result-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 4px 8px;
+  color: rgb(var(--result-rgb));
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.infographic-result-label > i {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.infographic-exact {
+  max-width: 100%;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.infographic-footer {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 7px 16px;
+  padding: 14px 4px 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+@container answer-explorer (max-width: 420px) {
+  .infographic-story {
+    padding-inline: 6px;
+  }
+  .infographic-source {
+    padding-inline: 9px;
+    font-size: 11px;
+  }
+  .infographic-source-pair,
+  .infographic-sources > div {
+    gap: 6px;
+  }
+  .infographic-result-label {
+    font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .infographic-selection-ring {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .infographic-value-area {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+  .infographic-branches path,
+  .infographic-selection-ring {
+    stroke: Highlight;
+  }
+  .infographic-result-label {
+    color: CanvasText;
+  }
+}

@@ -17,6 +17,8 @@ import { boardValues, prefersFlatView, type BoardValue } from './answer-board';
 import { mapNeighborhood, type AnswerMapEdge, type AnswerMapNode } from './answer-map';
 import type { MapSelection } from './AnswerMap';
 import { AnswerSingleResult } from './AnswerSingleResult';
+import { AnswerInfographic } from './AnswerInfographic';
+import { AnswerMeasureOrigins } from './AnswerMeasureOrigins';
 import './answer-board.css';
 
 const short = (text: string, length = 26) =>
@@ -167,7 +169,42 @@ export function AnswerBoard({
       />
     );
   }
-  // A few values read simply are shown flat; the model stays in the explorer's tools.
+  if (data.single && prefersFlatView(answer, data.values.length))
+    return (
+      <AnswerMeasureOrigins
+        answer={answer}
+        snapshot={snapshot}
+        values={data.values}
+        nodes={nodes}
+        onSelect={onSelect}
+        onSelectValue={onSelectValue}
+        onOpenData={onOpenData}
+      />
+    );
+  if (
+    !data.single &&
+    !data.timeline &&
+    data.measured.length === 1 &&
+    data.groupLabel &&
+    data.comparable &&
+    data.max > 0 &&
+    data.values.every((value) => value.number !== null) &&
+    prefersFlatView(answer, data.values.length)
+  )
+    return (
+      <AnswerInfographic
+        data={data}
+        nodes={nodes}
+        edges={edges}
+        selected={selected}
+        selectedRow={selectedRow}
+        selectedValue={selectedValue}
+        onSelect={onSelect}
+        onSelectValue={onSelectValue}
+        onOpenData={onOpenData}
+      />
+    );
+  // Values without a comparable scale stay exact; the model remains in the tools.
   if ((data.single || data.measured.length <= 1) && prefersFlatView(answer, data.values.length))
     return (
       <AnswerFlatValues

@@ -428,6 +428,9 @@ class QuestionRepository(Protocol):
 class ConversationRepository(Protocol):
     def put(self, conversation: Conversation) -> None: ...
     def get(self, project_id: str, conversation_id: str) -> Conversation | None: ...
+    def rename(self, project_id: str, conversation_id: str, title: str) -> Conversation | None:
+        """Change only the displayed title; later activity must preserve it."""
+
     def of_user(self, project_id: str, user: str) -> list[Conversation]:
         """Most recently active first."""
 
@@ -508,12 +511,25 @@ class InMemoryConversationRepository:
 
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], Conversation] = {}
+        self._titles: dict[tuple[str, str], str] = {}
 
     def put(self, conversation: Conversation) -> None:
-        self._items[(conversation.project_id, conversation.id)] = conversation
+        key = (conversation.project_id, conversation.id)
+        title = self._titles.get(key, conversation.title)
+        self._items[key] = conversation.model_copy(update={"title": title})
 
     def get(self, project_id: str, conversation_id: str) -> Conversation | None:
         return self._items.get((project_id, conversation_id))
+
+    def rename(self, project_id: str, conversation_id: str, title: str) -> Conversation | None:
+        key = (project_id, conversation_id)
+        conversation = self._items.get(key)
+        if conversation is None:
+            return None
+        self._titles[key] = title
+        renamed = conversation.model_copy(update={"title": title})
+        self._items[key] = renamed
+        return renamed
 
     def of_user(self, project_id: str, user: str) -> list[Conversation]:
         mine = [c for (p, _), c in self._items.items() if p == project_id and c.created_by == user]
@@ -522,6 +538,7 @@ class InMemoryConversationRepository:
     def remove(self, project_id: str, conversation_id: str) -> None:
         """Test stand-in only: a conversation's deletion (conversation_deletion)."""
         self._items.pop((project_id, conversation_id), None)
+        self._titles.pop((project_id, conversation_id), None)
 
 
 def settle_if_unchanged(questions: QuestionRepository, read: Question, settled: Question) -> bool:

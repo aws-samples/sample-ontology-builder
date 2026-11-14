@@ -2479,7 +2479,34 @@ export class AppStack extends Stack {
       ],
     });
 
+    if (mcp) {
+      apiFunction.addEnvironment('KNORIA_MCP_CLIENT_ID', mcp.client.userPoolClientId);
+      apiFunction.addEnvironment('KNORIA_MCP_RESOURCE_URL', mcp.resourceUrl);
+      apiFunction.addEnvironment('KNORIA_MCP_SCOPE', mcp.scope);
+      apiRole.addToPrincipalPolicy(
+        new PolicyStatement({
+          actions: [
+            'cognito-idp:DescribeUserPoolClient',
+            'cognito-idp:CreateUserPoolClient',
+            'cognito-idp:DeleteUserPoolClient',
+            'cognito-idp:CreateManagedLoginBranding',
+          ],
+          resources: [userPool.userPoolArn],
+        }),
+      );
+    }
     const runtimeConfig = {
+      ...(mcp
+        ? {
+            mcp: {
+              url: mcp.resourceUrl,
+              clientId: mcp.client.userPoolClientId,
+              issuer: mcp.issuerUrl,
+              scope: mcp.scope,
+              callbackUrls: mcp.callbackUrls,
+            },
+          }
+        : {}),
       auth: 'cognito',
       region: this.region,
       userPoolId: userPool.userPoolId,

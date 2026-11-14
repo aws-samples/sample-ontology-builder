@@ -7,17 +7,22 @@
 
 .project-canvas {
   position: relative;
-  min-height: calc(100dvh - var(--header-height));
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--header-height));
+  min-height: 0;
   padding: 0 24px 0 0;
   background: radial-gradient(ellipse at 49% 34%, rgb(var(--pearl-rgb) / 9%), transparent 61%);
 }
 
 .glass-workspace {
+  flex: 1;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: var(--conversation-sidebar-width) minmax(0, 1fr);
   gap: clamp(18px, 2vw, 32px);
   max-width: none;
+  width: 100%;
   height: calc(100dvh - var(--header-height) - var(--workspace-top, 0px));
   min-height: 0;
   margin-inline: auto;
@@ -1706,6 +1711,32 @@
   padding: 18px 20px;
 }
 
+.qa-card[data-compact] {
+  justify-self: start;
+  box-sizing: border-box;
+  width: min(100%, 480px);
+  min-width: 0;
+  gap: 8px;
+  padding: 12px 14px;
+}
+.qa-card[data-compact] .answer-table-wrap,
+.qa-card[data-compact] .result-table {
+  width: 100%;
+}
+.qa-card[data-compact] .result-table th {
+  min-width: 0;
+}
+.qa-card[data-compact] .answer-footer {
+  margin-top: 0;
+  padding-top: 8px;
+}
+.answer-result-open .result-table tbody tr {
+  cursor: pointer;
+}
+.answer-result-open .result-table tbody tr:hover {
+  background: rgb(var(--teal-rgb) / 10%);
+}
+
 .qa-card::before {
   opacity: 1;
   backdrop-filter: blur(18px);
@@ -3222,6 +3253,7 @@ button.sources-panel-preview:hover .mini-graph circle {
 
 /* A read of the project that failed, above its workspace */
 .project-load-error {
+  flex: none;
   position: relative;
   z-index: 2;
   margin: 0 0 12px;

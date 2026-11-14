@@ -47,8 +47,6 @@ import { clarificationOffer, isPendingClarification } from './clarification-batc
 import { createConversationProgressIndex } from './conversation-progress';
 import { requestFamilies } from './request-families';
 import { certifiedResults } from './certified-results';
-import { calculationPreviews } from './calculation-previews';
-import { usePreviewClock } from './usePreviewClock';
 import { useRequestHosts } from './useRequestHosts';
 import { ChoiceDrafts } from './ChoiceDrafts';
 import { ConversationProgress } from './ConversationProgress';
@@ -209,10 +207,38 @@ export function Conversation({
     reply.isPending,
   );
   const clarificationBusy = readUnavailable || availability.busy || requestWorking;
+  // Placement is retained, never answer bytes. Current access/revision checks still
+  // decide which cards exist; a result seen live must not move to a new React tree.
+  const [placedFamilies, setPlacedFamilies] = useState({
+    scope: selectionBucket,
+    ids: new Set<string>(),
+  });
+  const inlineFamilies = new Set(
+    placedFamilies.scope === selectionBucket ? placedFamilies.ids : [],
+  );
+  for (const { question, turn, results } of exchanges) {
+    if (!certifiedResults(question, turn, results, live[question.id]).length) continue;
+    const family = progressIndex.familyKey(question);
+    if (family) inlineFamilies.add(family);
+  }
+  if (placedFamilies.scope !== selectionBucket || inlineFamilies.size !== placedFamilies.ids.size)
+    setPlacedFamilies({ scope: selectionBucket, ids: inlineFamilies });
+  const placementKey = [...inlineFamilies].sort().join('\0');
   const resultGroups = useMemo(
     () =>
-      requestResultGroups(shownThread, turns, exchanges, progress, requestWorking, progressIndex),
-    [shownThread, turns, exchanges, progress, requestWorking, progressIndex],
+      requestResultGroups(
+        shownThread,
+        turns,
+        exchanges,
+        progress,
+        requestWorking,
+        progressIndex,
+      ).filter(
+        (group) => !inlineFamilies.has(progressIndex.familyKey(group.plan.questions[0]) ?? ''),
+      ),
+    // The key changes only when another family receives a visible certified result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shownThread, turns, exchanges, progress, requestWorking, progressIndex, placementKey],
   );
   const consolidated = useMemo(
     () => ({
@@ -221,6 +247,23 @@ export function Conversation({
     }),
     [resultGroups],
   );
+  const resultProse = useMemo(() => {
+    const prose = new Map<string, string>();
+    for (const { question, turn, results } of exchanges) {
+      if (
+        question.status !== 'chat' ||
+        turn?.status !== 'completed' ||
+        question.withheld ||
+        question.cancel_requested ||
+        turn.withheld ||
+        turn.cancel_requested ||
+        !question.answer?.message
+      )
+        continue;
+      for (const result of results) prose.set(result.id, question.answer.message);
+    }
+    return prose;
+  }, [exchanges]);
   const responseGroups = useMemo(() => {
     const byId = new Map(exchanges.map((exchange) => [exchange.question.id, exchange.question]));
     const groups = new Map<string, string>();
@@ -235,16 +278,10 @@ export function Conversation({
     (turn) => progress?.requestIds?.includes(turn.id) && turnActive(turn),
   );
   const activeProgressQuestion = progress?.running[0];
-  const previewNow = usePreviewClock(
-    JSON.stringify(turns.map((turn) => turn.calculation_previews)),
-    turns.some((turn) => Boolean(turn.calculation_previews?.length)),
-  );
   const showingResults = exchanges.some(
     ({ question, turn, results }) =>
       progress?.requestIds?.includes(question.id) &&
-      (certifiedResults(question, turn, results, live[question.id]).length > 0 ||
-        (previewNow !== null &&
-          calculationPreviews(question, turn, results, live[question.id], previewNow).length > 0)),
+      certifiedResults(question, turn, results, live[question.id]).length > 0,
   );
   const documentAnswers = new Map(
     exchanges.map(
@@ -257,7 +294,7 @@ export function Conversation({
       !heldRequestIds.has(q.id) &&
       (q.status === 'answered' || Boolean(documentAnswers.get(q.id)?.length)),
   );
-  const { onDesk, deskOpen, deskTab, deskOpening, closeDesk, openDesk } = useAnswerDesk(
+  const { onDesk, deskOpen, deskTab, deskOpening, deskRow, closeDesk, openDesk } = useAnswerDesk(
     answered,
     follow,
     unfollow,
@@ -428,7 +465,7 @@ export function Conversation({
     () => ({
       trace: (question) => latest.current.trace(question),
       untrace: () => onTrace(null),
-      openDesk: (id, tab) => latest.current.openDesk(id, tab),
+      openDesk: (id, tab, row) => latest.current.openDesk(id, tab, row),
       reply: (id, answer) => latest.current.reply(id, answer),
       replyBatch: (items) => latest.current.replyBatch(items),
       remember: (id, index) => remember.mutate({ id, index }),
@@ -497,6 +534,14 @@ export function Conversation({
           }
           queryClient.removeQueries({ queryKey: keys.conversation(projectId, id) });
           queryClient.removeQueries({ queryKey: keys.agentTurns(projectId, id) });
+          queryClient.setQueryData<typeof conversations.data>(
+            keys.conversations(projectId),
+            (data) =>
+              data && {
+                ...data,
+                conversations: data.conversations.filter((item) => item.id !== id),
+              },
+          );
           void queryClient.invalidateQueries({
             queryKey: keys.conversations(projectId),
             exact: true,
@@ -581,6 +626,23 @@ export function Conversation({
                   <AgentExchange
                     exchange={exchange}
                     holdResults={heldRequestIds.has(exchange.question.id)}
+                    ownsRequestProgress={ownsFamily}
+                    requestChoosing={ownsFamily && Boolean(family?.progress?.pending.length)}
+                    requestWork={
+                      ownsFamily &&
+                      family === activeFamily &&
+                      requestWorking &&
+                      (activeProgressTurn || activeProgressQuestion)
+                        ? {
+                            turn: activeProgressTurn,
+                            question: activeProgressTurn ? undefined : activeProgressQuestion,
+                            live: activeProgressTurn ? live[activeProgressTurn.id] : undefined,
+                            connection: activeProgressTurn
+                              ? connections[activeProgressTurn.id]
+                              : undefined,
+                          }
+                        : undefined
+                    }
                     consolidated={consolidated}
                     questionOrder={questionOrder}
                     choiceHost={family ? (choiceHosts.get(family.owner.id) ?? null) : null}
@@ -643,6 +705,7 @@ export function Conversation({
                       <Fragment key={group.id}>
                         <RequestResults
                           plan={group.plan}
+                          proseByResult={resultProse}
                           pickedId={onDesk?.id}
                           replying={clarificationBusy}
                           canEdit={canEdit}
@@ -726,6 +789,7 @@ export function Conversation({
           open={deskOpen}
           initialTab={deskTab}
           opening={deskOpening}
+          initialRow={deskRow}
           onClose={closeDesk}
         />
       )}

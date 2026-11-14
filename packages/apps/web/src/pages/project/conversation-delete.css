@@ -37,3 +37,26 @@
   gap: 8px;
   margin-top: 6px;
 }
+
+.conversation-rename-field {
+  display: grid;
+  gap: 8px;
+}
+
+.conversation-rename-field input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.conversation-delete-failures {
+  max-height: 160px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding-left: 20px;
+}

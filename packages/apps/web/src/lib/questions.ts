@@ -375,6 +375,11 @@ const chat = (projectId: string) => `${base(projectId)}/chat`;
 export const questionsApi = {
   conversations: (projectId: string) =>
     request<{ conversations: Conversation[] }>(`${chat(projectId)}/conversations`),
+  renameConversation: (projectId: string, conversationId: string, title: string) =>
+    request<Conversation>(
+      `${base(projectId)}/conversations/${encodeURIComponent(conversationId)}`,
+      { method: 'PATCH', body: JSON.stringify({ title }) },
+    ),
   /** Delete a conversation and its answers (its starter, or an owner); kept knowledge is said. */
   deleteConversation: (projectId: string, conversationId: string) =>
     request<ConversationDeleted>(

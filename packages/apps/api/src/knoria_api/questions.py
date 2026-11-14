@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from application.analysis.deadlines import START_FAILED
 from application.projects.access import Role, require
@@ -68,6 +68,15 @@ class QuestionList(BaseModel):
 
 class ConversationList(BaseModel):
     conversations: list[Conversation]
+
+
+class ConversationRename(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def trim_title(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 def _questions(request: Request) -> QuestionRepository:
@@ -177,6 +186,29 @@ def list_conversations(
 ) -> ConversationList:
     require(projects, project_id, principal.sub, Role.VIEWER)
     return ConversationList(conversations=conversations.of_user(project_id, principal.sub))
+
+
+@router.patch("/conversations/{conversation_id}")
+def rename_conversation_route(
+    project_id: str,
+    conversation_id: str,
+    body: ConversationRename,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    conversations: Conversations,
+) -> Conversation:
+    _, role = require(projects, project_id, principal.sub, Role.VIEWER)
+    conversation = conversations.get(project_id, conversation_id)
+    if conversation is None:
+        raise HTTPException(404, "대화를 찾을 수 없습니다.")
+    if conversation.created_by != principal.sub and not role.allows(Role.OWNER):
+        raise HTTPException(
+            403, "대화를 시작한 사람이나 프로젝트 소유자만 이름을 바꿀 수 있습니다."
+        )
+    renamed = conversations.rename(project_id, conversation_id, body.title)
+    if renamed is None:
+        raise HTTPException(404, "대화를 찾을 수 없습니다.")
+    return renamed
 
 
 @router.delete("/conversations/{conversation_id}")

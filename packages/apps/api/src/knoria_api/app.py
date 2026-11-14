@@ -21,6 +21,7 @@ from adapters.execution.republish import PublicationStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.execution.table_samples import worker_samples
 from adapters.execution.translation import translation_starter
+from adapters.mcp_clients import CognitoMcpClientIssuer
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.bedrock import question_client
 from adapters.models.document_embeddings import DIMENSIONS, DocumentEmbeddings
@@ -45,6 +46,7 @@ from adapters.persistence.evaluation_store import DynamoEvaluationRepository
 from adapters.persistence.expansion_store import DynamoExpansionRepository
 from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from adapters.persistence.mcp_connections import DynamoMcpGrantStore
 from adapters.persistence.project_deletion import S3Prefixes
 from adapters.persistence.publication_jobs import DynamoPublicationJobs
 from adapters.persistence.question_store import (
@@ -103,6 +105,7 @@ from application.knowledge.translation import (
     TranslationStarter,
     after_publish,
 )
+from application.mcp_connections import InMemoryMcpGrantStore
 from application.projects import current_account
 from application.projects.csv_import import (
     CsvImportPipeline,
@@ -152,6 +155,7 @@ from knoria_api import (
     knowledge_chat,
     knowledge_evidence,
     knowledge_impact,
+    mcp_connections,
     projects,
     question_progress,
     questions,
@@ -208,6 +212,20 @@ def create_app(
         DynamoProgressRepository(settings.table_name)
         if settings.table_name
         else InMemoryProgressRepository()
+    )
+    app.state.mcp_grants = (
+        DynamoMcpGrantStore(settings.table_name) if settings.table_name else InMemoryMcpGrantStore()
+    )
+    app.state.mcp_template_client_id = settings.mcp_client_id
+    app.state.mcp_client_issuer = (
+        CognitoMcpClientIssuer(
+            settings.cognito_user_pool_id,
+            settings.mcp_client_id,
+            settings.cognito_region,
+            settings.mcp_resource_url,
+        )
+        if settings.mcp_client_id and settings.cognito_user_pool_id and settings.mcp_resource_url
+        else None
     )
     if settings.table_name:
         app.state.projects = project_repository or DynamoProjectRepository(settings.table_name)
@@ -740,6 +758,7 @@ def create_app(
         return {"status": "ok"}
 
     app.include_router(projects.router)
+    app.include_router(mcp_connections.router)
     app.include_router(sources.router)
     app.include_router(analyses.router)
     app.include_router(analysis_progress.router)

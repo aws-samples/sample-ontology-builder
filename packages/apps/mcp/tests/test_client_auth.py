@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hashlib
+import json
 import runpy
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ from mcp.client.auth import AuthorizationCodeResult
 from mcp.client.streamable_http import streamable_http_client
 
 from knoria_mcp.auth import CognitoTokenVerifier
+from knoria_mcp.connect import quick_config
 from knoria_mcp.remote import create_app
 
 EXAMPLE = runpy.run_path(str(Path(__file__).parents[1] / "examples/connect.py"))
@@ -134,6 +136,25 @@ def test_documented_client_signs_in_with_pkce_and_uses_a_resource_bound_token(ap
             projects = await client.call_tool("list_projects", {})
             assert not projects.is_error
             assert [p["id"] for p in projects.structured_content["projects"]] == ["alpha"]
+            assert len(authorizations) == len(exchanges) == 1
+            # Quick supplies only the copied HTTP header, not an OAuth provider.
+            token = await auth.context.storage.get_tokens()
+            copied = json.loads(quick_config(auth_config.resource_url, token))["mcpServers"][
+                "Knoria"
+            ]
+            async with (
+                httpx2.AsyncClient(
+                    transport=httpx2.MockTransport(route),
+                    headers=copied["headers"],
+                    follow_redirects=False,
+                ) as quick_http,
+                streamable_http_client(copied["url"], http_client=quick_http) as (qr, qw),
+                ClientSession(qr, qw) as quick_client,
+            ):
+                await quick_client.initialize()
+                quick_projects = await quick_client.call_tool("list_projects", {})
+                assert not quick_projects.is_error
+                assert [p["id"] for p in quick_projects.structured_content["projects"]] == ["alpha"]
             assert len(authorizations) == len(exchanges) == 1
 
     asyncio.run(scenario())

@@ -1,7 +1,7 @@
-import { ArrowDownRight, Check, X } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowDownRight, Check, ChevronDown, Ellipsis, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ThinkingMark } from '../../components/ThinkingIndicator';
 import './progress-chips.css';
 
 /**
@@ -20,11 +20,8 @@ export type ChipStep = {
   seconds?: string;
 };
 
-/** Keep three recent completed steps beside the current step; fold older history. */
-export const KEPT_DONE = 3;
-
 function Mark({ state }: { state: ChipStep['state'] }) {
-  if (state === 'now') return <span className="progress-chip-dot" aria-hidden="true" />;
+  if (state === 'now') return <ThinkingMark className="progress-chip-mark" />;
   const Icon = state === 'passed' ? ArrowDownRight : state === 'failed' ? X : Check;
   return <Icon size={12} aria-hidden="true" />;
 }
@@ -37,21 +34,27 @@ export function StepList({
   steps,
   label,
   className = '',
+  id,
+  tabIndex,
 }: {
   steps: ChipStep[];
   label: string;
   className?: string;
+  id?: string;
+  tabIndex?: number;
 }) {
   return (
     <ol
       className={`glass progress-step-list ${className}`.trim()}
       data-strength="strong"
+      id={id}
+      tabIndex={tabIndex}
       aria-label={label}
     >
       {steps.map((step) => (
         <li key={step.key} data-state={step.state}>
           <Mark state={step.state} />
-          <span>{step.name}</span>
+          <span className="progress-step-name">{step.name}</span>
           {step.note && <small>{step.note}</small>}
           {step.seconds && <small className="progress-step-seconds">{step.seconds}</small>}
         </li>
@@ -60,10 +63,7 @@ export function StepList({
   );
 }
 
-/**
- * A compact horizontal timeline. Earlier steps fold into an ellipsis when they exceed
- * the available width. The active step stays visible; ticking seconds never restart motion.
- */
+/** Actual steps in order. Preserve the first and latest; fold only the middle to fit. */
 export function ProgressChips({
   steps,
   label,
@@ -71,50 +71,62 @@ export function ProgressChips({
 }: {
   steps: ChipStep[];
   label: string;
-  /** What a screen reader is told when the step changes (the ticking seconds are not). */
   said?: string;
 }) {
   const { t } = useTranslation('agent');
-  const still = useReducedMotion();
-  const current = steps.at(-1)!;
-  const done = steps.slice(0, -1);
+  const popupId = useId();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLOListElement>(null);
+  const measurements = useRef<HTMLDivElement>(null);
   const fold = useRef<HTMLButtonElement>(null);
-  const [width, setWidth] = useState(0);
-  const signature = JSON.stringify([
-    width,
-    steps.map(({ key, state, name, working, target }) => [key, state, name, working, target]),
-  ]);
-  const [fitted, setFitted] = useState({ signature, count: KEPT_DONE });
-  // New content or a resized row gets a fresh chance to fit. Clock ticks do not.
-  const fit = fitted.signature === signature ? fitted.count : KEPT_DONE;
-  const shown = done.slice(Math.max(0, done.length - fit));
-  const folded = done.slice(0, done.length - shown.length);
-  const visible = [...shown, current];
-  const layoutKey = visible
-    .map((step) => `${step.key}:${step.state}:${step.name}:${step.target ?? ''}`)
-    .join('|');
-  useEffect(() => {
-    const el = row.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  const [fit, setFit] = useState(0);
+  const signature = JSON.stringify(steps.map(({ key, name, state }) => [key, name, state]));
+  const current = steps.at(-1);
+  const middle = steps.slice(1, -1);
+  const shown = Math.min(fit, middle.length);
+  const folded = middle.slice(0, middle.length - shown);
+  const visible =
+    steps.length > 1 ? [steps[0], ...middle.slice(middle.length - shown), current!] : steps;
+
   useLayoutEffect(() => {
     const el = row.current;
-    if (!el || fit === 0) return;
-    // Fold earlier steps before clipping the active name or its target.
-    const clipped = [
-      ...el.querySelectorAll<HTMLElement>(
-        '[data-current] .progress-chip-name, [data-current] .progress-chip-target',
-      ),
-    ].some((part) => part.scrollWidth > part.clientWidth + 1);
-    if (clipped || el.scrollWidth > el.clientWidth + 1) setFitted({ signature, count: fit - 1 });
-  }, [signature, fit, current.seconds]);
-  // The list closes on Escape or a press outside it, as the app's other popovers do.
+    const measure = measurements.current;
+    if (!el || !measure) return;
+    const update = () => {
+      const widths = [...measure.querySelectorAll<HTMLElement>('[data-step-measure]')].map(
+        (node) => node.getBoundingClientRect().width,
+      );
+      if (widths.length < 3) {
+        setFit(0);
+        return;
+      }
+      const gap = parseFloat(getComputedStyle(el).getPropertyValue('--progress-link-width')) || 24;
+      const available = el.clientWidth;
+      if (widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1) <= available) {
+        setFit(widths.length - 2);
+        return;
+      }
+      const ellipsis = measure
+        .querySelector<HTMLElement>('[data-fold-measure]')!
+        .getBoundingClientRect().width;
+      let used = widths[0] + widths.at(-1)! + ellipsis + gap * 2;
+      let count = 0;
+      for (let index = widths.length - 2; index > 0; index--) {
+        if (used + widths[index] + gap > available) break;
+        used += widths[index] + gap;
+        count++;
+      }
+      setFit(count);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    for (const node of measure.children) observer.observe(node);
+    return () => observer.disconnect();
+  }, [signature]);
+
   useEffect(() => {
     if (!open) return;
     const close = (event: MouseEvent | KeyboardEvent) => {
@@ -134,69 +146,88 @@ export function ProgressChips({
       document.removeEventListener('keydown', close);
     };
   }, [open]);
+
+  if (!current) return null;
+  const chip = (step: ChipStep) => (
+    <>
+      <Mark state={step.state} />
+      <span className="progress-chip-name">{step.name}</span>
+    </>
+  );
+  const foldedMark = (count: number) => (
+    <span className="progress-fold-mark" aria-hidden="true">
+      <Ellipsis size={14} />
+      <span className="progress-fold-count">{count}</span>
+      <ChevronDown size={10} className="progress-fold-chevron" />
+    </span>
+  );
   return (
     <div ref={box} className="progress-chips-box">
-      <span className="visually-hidden" role="status" aria-live="polite">
-        {said ?? (current.target ? `${current.name} ${current.target}` : current.name)}
+      <span className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {said ?? current.name}
       </span>
-      <ol ref={row} className="progress-chips" aria-label={label}>
-        {folded.length > 0 && (
-          <li className="progress-chip-step">
-            <button
-              ref={fold}
-              type="button"
-              className="progress-chip progress-chip-fold"
-              aria-expanded={open}
-              aria-label={t('moreSteps', { count: folded.length })}
-              onClick={() => setOpen(!open)}
-            >
-              <span className="progress-fold-mark" aria-hidden="true">
-                …
-              </span>
-            </button>
-          </li>
-        )}
-        {visible.map((step, index) => {
-          const active = index === visible.length - 1;
-          return (
-            <motion.li
+      <div className="progress-chip-measure-clip" aria-hidden="true" inert>
+        <div className="progress-chip-measure" ref={measurements}>
+          {steps.map((step) => (
+            <span
               key={step.key}
-              layout={still ? false : 'position'}
-              layoutDependency={layoutKey}
-              initial={false}
-              transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+              className="progress-chip"
+              data-state={step.state}
+              data-step-measure
+            >
+              {chip(step)}
+            </span>
+          ))}
+          <span data-fold-measure>{foldedMark(middle.length)}</span>
+        </div>
+      </div>
+      <ol ref={row} className="progress-chips" aria-label={label}>
+        {visible.flatMap((step, index) => {
+          const latest = index === visible.length - 1;
+          const item = (
+            <li
+              key={step.key}
               className="progress-chip-step"
-              data-current={active ? '' : undefined}
-              aria-current={active ? 'step' : undefined}
+              data-state={step.state}
+              data-step-key={step.key}
+              data-current={latest ? '' : undefined}
+              aria-current={latest && step.state === 'now' ? 'step' : undefined}
             >
               <span
                 className="progress-chip"
                 data-state={step.state}
-                title={
-                  active ? (step.target ? `${step.name} ${step.target}` : step.name) : step.seconds
-                }
+                title={[step.name, step.target, step.seconds].filter(Boolean).join(' · ')}
               >
-                <Mark state={step.state} />
-                <span className="progress-chip-name">
-                  {active && step.state === 'now'
-                    ? (step.working ?? t('stepNow', { label: step.name }))
-                    : step.name}
-                </span>
-                {active && step.target && (
-                  <span className="progress-chip-target">{step.target}</span>
-                )}
-                {active && step.seconds && (
-                  <small className="progress-chip-seconds">{step.seconds}</small>
-                )}
+                {chip(step)}
               </span>
-            </motion.li>
+            </li>
           );
+          return index === 0 && folded.length
+            ? [
+                item,
+                <li key="folded" className="progress-chip-step">
+                  <button
+                    ref={fold}
+                    type="button"
+                    className="progress-chip progress-chip-fold"
+                    aria-expanded={open}
+                    aria-controls={popupId}
+                    aria-label={t('foldedSteps', { count: folded.length })}
+                    onClick={() => setOpen(!open)}
+                  >
+                    {foldedMark(folded.length)}
+                  </button>
+                </li>,
+              ]
+            : [item];
         })}
       </ol>
       {open && folded.length > 0 && (
         <StepList
+          id={popupId}
+          tabIndex={0}
           steps={folded}
-          label={t('moreSteps', { count: folded.length })}
+          label={t('foldedSteps', { count: folded.length })}
           className="progress-step-popover"
         />
       )}

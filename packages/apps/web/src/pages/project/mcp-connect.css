@@ -1,0 +1,222 @@
+.header-mcp-connect {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mcp-connect-dialog {
+  width: min(580px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+.mcp-connect-content {
+  padding: 0 22px 22px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.mcp-connect-intro,
+.mcp-signin-note {
+  color: var(--muted);
+}
+.mcp-access {
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.mcp-access legend {
+  padding-inline: 6px;
+  font-weight: 600;
+}
+.mcp-access-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.mcp-access label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.mcp-access input {
+  flex: none;
+  accent-color: var(--brand);
+}
+.mcp-access > p {
+  margin: 10px 0;
+  font-size: 12px;
+}
+.mcp-access > .button {
+  margin-top: 6px;
+  width: 100%;
+  min-height: 36px;
+}
+.mcp-access-projects {
+  display: grid;
+  gap: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin-top: 12px;
+  padding: 6px 2px;
+}
+.mcp-access-projects span {
+  overflow-wrap: anywhere;
+}
+.mcp-access-ready {
+  color: var(--link);
+}
+.mcp-app-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 18px 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.mcp-app-tabs button {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.mcp-app-tabs button[aria-selected='true'] {
+  color: var(--ink);
+  background: rgb(var(--pearl-rgb) / 10%);
+}
+.mcp-app-panel {
+  display: grid;
+  gap: 12px;
+}
+.mcp-app-panel p {
+  margin: 0;
+}
+.mcp-quick-connect {
+  display: grid;
+  gap: 12px;
+}
+.mcp-quick-connect > .button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 46px;
+}
+.mcp-quick-ready {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid rgb(var(--teal-rgb) / 28%);
+  border-radius: 10px;
+  background: rgb(var(--teal-rgb) / 6%);
+}
+.mcp-quick-ready strong {
+  color: var(--link);
+}
+.mcp-quick-ready small {
+  color: var(--muted);
+}
+.mcp-quick-steps {
+  display: grid;
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mcp-quick-steps > li {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.mcp-quick-steps h3 {
+  margin: 0;
+  color: var(--link);
+  font-size: 14px;
+  font-weight: 600;
+}
+.mcp-quick-steps > li + li {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.mcp-copy-field {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  background: rgb(var(--shadow-rgb) / 12%);
+}
+.mcp-copy-field > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.mcp-copy-field > div > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.mcp-copy-field code,
+.mcp-copy-field pre {
+  display: block;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.mcp-command-preview summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+.mcp-command-preview pre {
+  padding-top: 10px;
+}
+.mcp-copy-field button,
+.mcp-project-prompt button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  color: var(--link);
+  font-size: 11px;
+}
+.mcp-setup-note {
+  padding: 10px 12px;
+  border-left: 2px solid var(--brand);
+  background: rgb(var(--pearl-rgb) / 4%);
+  border-radius: 0 8px 8px 0;
+  color: var(--muted);
+}
+.mcp-advanced summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.mcp-advanced[open] > * + * {
+  margin-top: 10px;
+}
+.mcp-project-prompt {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.mcp-project-prompt > span {
+  font-weight: 600;
+}
+.mcp-project-prompt p {
+  overflow-wrap: anywhere;
+  margin: 8px 0;
+  color: var(--muted);
+}
+@media (max-width: 420px) {
+  .mcp-connect-content {
+    padding-inline: 16px;
+  }
+  .mcp-copy-field > div {
+    flex-wrap: wrap;
+  }
+}

@@ -26,6 +26,15 @@
 .conversation-activity-trigger svg {
   flex: none;
 }
+.conversation-activity-entry[data-compact] > .conversation-activity-trigger {
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+  border-radius: 8px;
+}
+.conversation-activity-entry[data-compact] > .conversation-activity-trigger:hover {
+  background: var(--hover);
+}
 .conversation-activity-trigger small,
 .conversation-activity-context small {
   font-size: inherit;
@@ -142,8 +151,13 @@
   border-radius: 50%;
   background: rgb(var(--teal-rgb) / 6%);
 }
-.conversation-activity-body .progress-step-list li > span {
+.conversation-activity-body .progress-step-list .progress-step-name {
   flex: 1;
+}
+.conversation-activity-body .progress-step-list .progress-chip-mark {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
 }
 .conversation-activity-body .agent-update-history {
   margin-top: 14px;
