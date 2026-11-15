@@ -1,6 +1,7 @@
 """A stateless MCP endpoint on Lambda; each invocation gets its own HTTP session manager."""
 
 import asyncio
+import hashlib
 import hmac
 import logging
 from functools import cache
@@ -12,8 +13,9 @@ from mangum import Mangum
 from adapters.execution import logs
 from application.settings import get_settings
 from knoria_api.mcp_backend import backend
-from knoria_mcp.auth import AuthConfig, CognitoTokenVerifier
-from knoria_mcp.remote import connection_grants, create_app
+from knoria_mcp.auth import AuthConfig
+from knoria_mcp.oauth_verifier import KnoriaTokenVerifier
+from knoria_mcp.remote import build_token_verifier, create_app
 
 logs.configure()
 log = logging.getLogger(__name__)
@@ -26,8 +28,8 @@ def services() -> FastAPI:
 
 
 @cache
-def verifier() -> CognitoTokenVerifier:
-    return CognitoTokenVerifier(AuthConfig.from_env(), grants=connection_grants(services()))
+def verifier() -> KnoriaTokenVerifier:
+    return build_token_verifier(services(), AuthConfig.from_env())
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -36,8 +38,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         (value for key, value in (event.get("headers") or {}).items() if key.lower() == HEADER),
         "",
     )
-    verified = bool(settings.origin_secret) and hmac.compare_digest(
-        str(sent).encode(), settings.origin_secret.encode()
+    verified = bool(settings.origin_digest) and hmac.compare_digest(
+        hashlib.sha256(str(sent).encode()).hexdigest(), settings.origin_digest
     )
     if not verified and settings.origin_check != "off":
         log.warning("mcp.origin_unverified", extra={"check": settings.origin_check})

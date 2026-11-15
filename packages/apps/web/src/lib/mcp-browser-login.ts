@@ -1,5 +1,6 @@
 import { InMemoryWebStorage, UserManager, WebStorageStateStore } from 'oidc-client-ts';
 import type { McpConnection } from './mcp-connection';
+import { locale } from '../i18n';
 
 export const MCP_CALLBACK_PATH = '/mcp/callback';
 export type QuickConnection = { json: string; expiresAt: number };
@@ -15,13 +16,15 @@ function manager(config: McpConnection) {
   if (!callback) throw new Error('Web MCP callback is not registered');
   return new UserManager({
     authority: config.issuer,
+    metadataUrl: `${config.issuer}/.well-known/oauth-authorization-server`,
     client_id: config.clientId,
     redirect_uri: callback,
     popup_redirect_uri: callback,
     response_type: 'code',
-    scope: `openid ${config.scope}`,
+    scope: config.scope,
     resource: config.url,
     extraTokenParams: { resource: config.url },
+    extraQueryParams: { ui_locales: locale() },
     loadUserInfo: false,
     automaticSilentRenew: false,
     monitorSession: false,
@@ -37,12 +40,12 @@ function bytes(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(decoded, (character) => character.charCodeAt(0));
 }
 
-/** Verify Cognito's signature and the same resource/client/scope binding as the MCP server. */
+/** Verify Knoria's signature and connection/resource binding before copying a bearer token. */
 export async function verifiedQuickConnection(
   token: string,
   config: McpConnection,
   keys: SigningKey[],
-  subject: string,
+  subject?: string,
   now = Date.now(),
 ): Promise<QuickConnection> {
   const invalid = () => new Error('Invalid MCP access token');
@@ -54,19 +57,28 @@ export async function verifiedQuickConnection(
     const claims = JSON.parse(new TextDecoder().decode(bytes(parts[1])));
     if (
       header.alg !== 'RS256' ||
+      header.typ !== 'at+jwt' ||
       typeof header.kid !== 'string' ||
       claims.iss !== config.issuer ||
       claims.aud !== config.url ||
       claims.client_id !== config.clientId ||
-      claims.token_use !== 'access' ||
-      !subject ||
-      (config.subject !== undefined && config.subject !== subject) ||
-      claims.sub !== subject ||
+      typeof claims.sub !== 'string' ||
+      !claims.sub ||
+      (subject !== undefined && subject !== '' && claims.sub !== subject) ||
+      typeof claims.connection_id !== 'string' ||
+      !claims.connection_id ||
+      !Number.isSafeInteger(claims.connection_version) ||
+      claims.connection_version < 1 ||
+      !Number.isSafeInteger(claims.owner_epoch) ||
+      claims.owner_epoch < 1 ||
       typeof claims.exp !== 'number' ||
       !Number.isSafeInteger(claims.exp) ||
       claims.exp * 1000 <= now ||
       typeof claims.scope !== 'string' ||
-      !claims.scope.split(/\s+/).includes(config.scope) ||
+      claims.scope !== config.scope ||
+      !Number.isSafeInteger(claims.iat) ||
+      claims.exp - claims.iat > 600 ||
+      claims.exp <= claims.iat ||
       (typeof claims.nbf === 'number' && claims.nbf * 1000 > now)
     )
       throw invalid();
@@ -121,7 +133,7 @@ export async function loginForQuick(config: McpConnection, signal: AbortSignal) 
       user.access_token,
       config,
       keys ?? [],
-      user.profile.sub,
+      user.profile?.sub,
     );
     if (signal.aborted) throw new Error('Sign-in cancelled');
     return result;

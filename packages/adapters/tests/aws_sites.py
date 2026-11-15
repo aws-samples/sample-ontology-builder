@@ -27,6 +27,8 @@ SOURCES = [
     ROOT / "packages/apps/evaluation-worker/src",
 ]
 SERVICES = [
+    "kms",
+    "secretsmanager",
     "cognito-idp",
     "bedrock-runtime",
     "athena",
@@ -42,6 +44,10 @@ SERVICES = [
 # operator: code in the packages an operator's script runs with their own profile
 # (knoria_ops), no role of ours; its lines in aws-calls.txt say it, not checked.
 ROLES = {
+    "mcp_auth",
+    "mcp_audit",
+    "mcp_identity_sync",
+    "mcp_management",
     "worker",
     "api",
     "steward",
@@ -55,6 +61,10 @@ ROLES = {
 }
 # What each role runs first: the API's function (its app, its routes), the worker's.
 ENTRY = {
+    "mcp_management": ("knoria_mcp/oauth_management.py",),
+    "mcp_auth": ("knoria_mcp/oauth_lambda.py",),
+    "mcp_audit": ("knoria_mcp/oauth_audit.py",),
+    "mcp_identity_sync": ("knoria_mcp/oauth_identity_sync.py",),
     "api": (
         "knoria_api/app.py",
         "knoria_api/lambda_handler.py",

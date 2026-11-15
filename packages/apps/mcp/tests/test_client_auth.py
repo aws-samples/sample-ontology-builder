@@ -1,129 +1,91 @@
 """The documented client completes MCP discovery, PKCE and a real signed-token exchange."""
 
 import asyncio
-import base64
-import hashlib
 import json
 import runpy
-import time
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import httpx2
-import jwt
-from cryptography.hazmat.primitives.asymmetric import rsa
 from mcp import ClientSession
 from mcp.client.auth import AuthorizationCodeResult
 from mcp.client.streamable_http import streamable_http_client
 
-from knoria_mcp.auth import CognitoTokenVerifier
 from knoria_mcp.connect import quick_config
 from knoria_mcp.remote import create_app
+
+from .test_oauth_http import csrf, start_nonce
+from .test_oauth_http import setup as setup
 
 EXAMPLE = runpy.run_path(str(Path(__file__).parents[1] / "examples/connect.py"))
 
 
-def test_documented_client_signs_in_with_pkce_and_uses_a_resource_bound_token(api_app, auth_config):
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    verifier = CognitoTokenVerifier(
-        auth_config,
-        keys=SimpleNamespace(
-            get_signing_key_from_jwt=lambda _: SimpleNamespace(key=key.public_key())
-        ),
-    )
+def test_documented_client_signs_in_with_pkce_and_uses_a_resource_bound_token(
+    api_app, auth_config, setup
+):
+    browser, authority, _ = setup
+    authority.logins.projects = api_app.state.projects
+    api_app.state.mcp_connections = authority.tokens.connections
     authorizations = []
-    exchanges = []
 
     class Login:
-        redirect_uri = "http://localhost:8765/callback"
+        redirect_uri = "http://127.0.0.1:8765/callback"
+        result = None
 
         async def redirect(self, url):
-            assert urlsplit(url).hostname == "issuer.example"
-            request = parse_qs(urlsplit(url).query)
-            assert request["client_id"] == [auth_config.client_id]
-            assert request["resource"] == [auth_config.resource_url]
-            assert request["code_challenge_method"] == ["S256"]
-            assert request["redirect_uri"] == [self.redirect_uri]
-            assert auth_config.scope in request["scope"][0].split()
-            authorizations.append(request)
+            response = browser.get(url)
+            assert response.status_code == 302, response.text
+            flow = parse_qs(urlsplit(response.headers["location"]).query)["flow"][0]
+            page = browser.get(response.headers["location"])
+            before = browser.post(
+                "/oauth/mcp/consent",
+                headers={"Origin": auth_config.issuer},
+                data={
+                    "flow": flow,
+                    "csrf": csrf(page),
+                    "start_nonce": start_nonce(page),
+                    "action": "login",
+                },
+            )
+            state = parse_qs(urlsplit(before.headers["location"]).query)["state"][0]
+            callback = browser.get(
+                "/oauth/mcp/callback", params={"code": "upstream-code", "state": state}
+            )
+            page = browser.get(callback.headers["location"])
+            allowed = browser.post(
+                "/oauth/mcp/consent",
+                headers={"Origin": auth_config.issuer},
+                data={
+                    "flow": flow,
+                    "csrf": csrf(page),
+                    "action": "approve",
+                    "mode": "current",
+                    "current_project": "alpha",
+                },
+            )
+            assert allowed.status_code == 303, allowed.text
+            reply = parse_qs(urlsplit(allowed.headers["location"]).query)
+            self.result = AuthorizationCodeResult(
+                code=reply["code"][0], state=reply["state"][0], iss=reply["iss"][0]
+            )
+            authorizations.append(url)
 
         async def receive(self):
-            return AuthorizationCodeResult(
-                code="synthetic-code",
-                state=authorizations[-1]["state"][0],
-                iss=auth_config.issuer,
-            )
+            return self.result
 
     async def scenario():
-        app = create_app(api=api_app, config=auth_config, token_verifier=verifier)
+        app = create_app(api=api_app, config=auth_config, token_verifier=authority.verifier)
         api_transport = httpx2.ASGITransport(app=app)
+        auth_transport = httpx2.ASGITransport(app=browser.app)
 
         async def route(request):
-            if request.url.host == "knoria.example":
+            assert request.url.host == "knoria.example"
+            if request.url.path == "/api/mcp" or "oauth-protected-resource" in request.url.path:
                 return await api_transport.handle_async_request(request)
-            assert request.url.host == "issuer.example"
-            assert "authorization" not in request.headers
-            if "/.well-known/" in request.url.path:
-                return httpx2.Response(
-                    200,
-                    json={
-                        "issuer": auth_config.issuer,
-                        "authorization_endpoint": "https://issuer.example/oauth2/authorize",
-                        "token_endpoint": "https://issuer.example/oauth2/token",
-                        "response_types_supported": ["code"],
-                        # Cognito's OIDC document omits the PKCE/grant fields even though
-                        # its documented code flow supports S256 and public clients.
-                        "token_endpoint_auth_methods_supported": [
-                            "client_secret_basic",
-                            "client_secret_post",
-                        ],
-                    },
-                )
-            assert request.url.path == "/oauth2/token"
-            form = parse_qs(request.content.decode())
-            assert form["code"] == ["synthetic-code"]
-            assert form["resource"] == [auth_config.resource_url]
-            assert form["client_id"] == [auth_config.client_id]
-            challenge = (
-                base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"][0].encode()).digest())
-                .decode()
-                .rstrip("=")
-            )
-            assert challenge == authorizations[-1]["code_challenge"][0]
-            exchanges.append(form)
-            access = jwt.encode(
-                {
-                    "iss": auth_config.issuer,
-                    "aud": auth_config.resource_url,
-                    "sub": "alice",
-                    "client_id": auth_config.client_id,
-                    "scope": auth_config.scope,
-                    "token_use": "access",
-                    "exp": int(time.time()) + 300,
-                },
-                key,
-                algorithm="RS256",
-                headers={"kid": "test"},
-            )
-            return httpx2.Response(
-                200,
-                json={
-                    "access_token": access,
-                    "token_type": "Bearer",
-                    "expires_in": 300,
-                    "scope": f"openid {auth_config.scope}",
-                },
-            )
+            return await auth_transport.handle_async_request(request)
 
-        auth = EXAMPLE["provider"](
-            auth_config.resource_url,
-            auth_config.client_id,
-            auth_config.issuer,
-            auth_config.scope,
-            Login(),
-        )
+        auth = EXAMPLE["provider"](auth_config.resource_url, "", "", auth_config.scope, Login())
         async with (
             app.router.lifespan_context(app),
             httpx2.AsyncClient(
@@ -133,29 +95,24 @@ def test_documented_client_signs_in_with_pkce_and_uses_a_resource_bound_token(ap
             ClientSession(read, write) as client,
         ):
             await client.initialize()
-            projects = await client.call_tool("list_projects", {})
-            assert not projects.is_error
-            assert [p["id"] for p in projects.structured_content["projects"]] == ["alpha"]
-            assert len(authorizations) == len(exchanges) == 1
-            # Quick supplies only the copied HTTP header, not an OAuth provider.
-            token = await auth.context.storage.get_tokens()
-            copied = json.loads(quick_config(auth_config.resource_url, token))["mcpServers"][
+            result = await client.call_tool("list_projects", {})
+            assert not result.is_error
+            assert [p["id"] for p in result.structured_content["projects"]] == ["alpha"]
+            assert len(authorizations) == 1
+            tokens = await auth.context.storage.get_tokens()
+            copied = json.loads(quick_config(auth_config.resource_url, tokens))["mcpServers"][
                 "Knoria"
             ]
-            async with (
-                httpx2.AsyncClient(
-                    transport=httpx2.MockTransport(route),
-                    headers=copied["headers"],
-                    follow_redirects=False,
-                ) as quick_http,
-                streamable_http_client(copied["url"], http_client=quick_http) as (qr, qw),
-                ClientSession(qr, qw) as quick_client,
-            ):
-                await quick_client.initialize()
-                quick_projects = await quick_client.call_tool("list_projects", {})
-                assert not quick_projects.is_error
-                assert [p["id"] for p in quick_projects.structured_content["projects"]] == ["alpha"]
-            assert len(authorizations) == len(exchanges) == 1
+            assert tokens.refresh_token not in json.dumps(copied)
+            async with httpx2.AsyncClient(
+                transport=httpx2.MockTransport(route), headers=copied["headers"]
+            ) as quick:
+                response = await quick.post(
+                    auth_config.resource_url,
+                    headers={"Accept": "application/json, text/event-stream"},
+                    json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                )
+                assert response.status_code == 200
 
     asyncio.run(scenario())
 

@@ -21,7 +21,8 @@ from adapters.execution.republish import PublicationStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.execution.table_samples import worker_samples
 from adapters.execution.translation import translation_starter
-from adapters.mcp_clients import CognitoMcpClientIssuer
+from adapters.mcp_management import McpManagement
+from adapters.mcp_management_admission import DynamoManagementAdmission, MemoryManagementAdmission
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.bedrock import question_client
 from adapters.models.document_embeddings import DIMENSIONS, DocumentEmbeddings
@@ -46,7 +47,6 @@ from adapters.persistence.evaluation_store import DynamoEvaluationRepository
 from adapters.persistence.expansion_store import DynamoExpansionRepository
 from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
-from adapters.persistence.mcp_connections import DynamoMcpGrantStore
 from adapters.persistence.project_deletion import S3Prefixes
 from adapters.persistence.publication_jobs import DynamoPublicationJobs
 from adapters.persistence.question_store import (
@@ -105,7 +105,8 @@ from application.knowledge.translation import (
     TranslationStarter,
     after_publish,
 )
-from application.mcp_connections import InMemoryMcpClientIssuer, InMemoryMcpGrantStore
+from application.mcp_oauth.connections import Connections
+from application.mcp_oauth.state import MemoryStateStore
 from application.projects import current_account
 from application.projects.csv_import import (
     CsvImportPipeline,
@@ -213,21 +214,19 @@ def create_app(
         if settings.table_name
         else InMemoryProgressRepository()
     )
-    app.state.mcp_grants = (
-        DynamoMcpGrantStore(settings.table_name) if settings.table_name else InMemoryMcpGrantStore()
+    app.state.mcp_management_admission = (
+        DynamoManagementAdmission(settings.table_name)
+        if settings.table_name
+        else MemoryManagementAdmission()
     )
-    app.state.mcp_template_client_id = settings.mcp_client_id
-    app.state.mcp_client_issuer = (
-        CognitoMcpClientIssuer(
-            settings.cognito_user_pool_id,
-            settings.mcp_client_id,
-            settings.cognito_region,
-            settings.mcp_resource_url,
-        )
-        if settings.mcp_client_id and settings.cognito_user_pool_id and settings.mcp_resource_url
-        # The local in-memory API (dev sign-in, no table): offline client IDs for its screens.
-        else InMemoryMcpClientIssuer()
-        if settings.mcp_client_id and settings.auth_mode == "dev" and not settings.table_name
+    oauth_state = (
+        MemoryStateStore() if settings.auth_mode == "dev" and not settings.table_name else None
+    )
+    app.state.mcp_connections = (
+        McpManagement(settings.mcp_management_function_name)
+        if settings.mcp_management_function_name
+        else Connections(oauth_state, lambda: int(time.time()))
+        if oauth_state is not None
         else None
     )
     if settings.table_name:

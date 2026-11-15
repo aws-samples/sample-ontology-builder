@@ -6,14 +6,16 @@ import { useSession } from './auth';
 
 export function AccountMenu() {
   const { t } = useTranslation();
+  const { t: projectText } = useTranslation('project');
   const { name, signOut } = useSession();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const first = useRef<HTMLButtonElement>(null);
+  const management = useRef<HTMLAnchorElement>(null);
   const panelId = useId();
   // Opened, its one action has the focus; Escape gives it back to the avatar.
   useEffect(() => {
-    if (open) first.current?.focus();
+    if (open) (first.current ?? management.current)?.focus();
   }, [open]);
   const initial = Array.from(name.trim())[0]?.toLocaleUpperCase(locale()) ?? '?';
 
@@ -49,6 +51,9 @@ export function AccountMenu() {
               {t('account.signOut')}
             </button>
           )}
+          <a ref={management} href="/connections">
+            {projectText('mcp.oauth.manage')}
+          </a>
         </div>
       )}
     </div>

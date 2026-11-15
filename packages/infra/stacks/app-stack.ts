@@ -1,3 +1,9 @@
+import { Provider } from 'aws-cdk-lib/custom-resources';
+import {
+  Function as LambdaFunctionResource,
+  Code as LambdaCode,
+  Runtime as LambdaRuntime,
+} from 'aws-cdk-lib/aws-lambda';
 import { createHash } from 'node:crypto';
 import { connectionSettings } from '../constructs/connection-settings.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -5,6 +11,7 @@ import path from 'node:path';
 import {
   ArnFormat,
   CfnOutput,
+  CustomResource,
   Duration,
   RemovalPolicy,
   SecretValue,
@@ -92,8 +99,11 @@ import { type ISecret, Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
 import { McpEndpoint } from '../constructs/mcp-endpoint.js';
+import { McpAuthorization } from '../constructs/mcp-authorization.js';
+import { SnsAction } from 'aws-cdk-lib/aws-cloudwatch-actions';
 import { Monitoring } from '../constructs/monitoring.js';
 import { PythonFunction } from '../constructs/python-function.js';
+import type { IKey } from 'aws-cdk-lib/aws-kms';
 import { Realtime } from '../constructs/realtime.js';
 import { webSecurityHeaders } from '../constructs/web-security.js';
 import { loginBrandingSettings } from './login-branding.js';
@@ -102,6 +112,12 @@ import type { InstallNames } from './install-names.js';
 export interface AppStackProps extends StackProps {
   repoRoot: string;
   table: ITableV2;
+  mcpAuthorization: ITableV2;
+  mcpCimdHosts?: string[];
+  mcpCimdDocuments?: string[];
+  mcpSigningKey: IKey;
+  mcpPublishedSigningKeys?: IKey[];
+  mcpLoginKey: IKey;
   artifacts: IBucket;
   datalake: IBucket;
   documents: IBucket;
@@ -1850,8 +1866,29 @@ export class AppStack extends Stack {
         'Knoria: the header CloudFront sends the API, proving the request came through it',
       generateSecretString: { passwordLength: 48, excludePunctuation: true },
     });
-    const originValue = originSecret(originVerify, props.originSecretVersion);
-    apiFunction.addEnvironment('KNORIA_ORIGIN_SECRET', originValue);
+    const originDigestFunction = new LambdaFunctionResource(this, 'OriginDigestFunction', {
+      runtime: LambdaRuntime.PYTHON_3_14,
+      handler: 'index.handler',
+      code: LambdaCode.fromAsset(path.join(props.repoRoot, 'packages/infra/assets/origin-digest')),
+      timeout: Duration.seconds(20),
+      memorySize: 128,
+      description: 'Deployment-only origin digest and immutable version; never returns plaintext',
+    });
+    originDigestFunction.addToRolePolicy(
+      new PolicyStatement({
+        actions: ['secretsmanager:GetSecretValue'],
+        resources: [originVerify.secretArn],
+      }),
+    );
+    const originDigestProvider = new Provider(this, 'OriginDigestProvider', {
+      onEventHandler: originDigestFunction,
+    });
+    const originDigest = new CustomResource(this, 'OriginDigest', {
+      serviceToken: originDigestProvider.serviceToken,
+      properties: { SecretArn: originVerify.secretArn, VersionId: props.originSecretVersion ?? '' },
+    });
+    const originValue = originSecret(originVerify, originDigest.getAttString('VersionId'));
+    apiFunction.addEnvironment('KNORIA_ORIGIN_DIGEST', originDigest.getAttString('Digest'));
     apiFunction.addEnvironment('KNORIA_ORIGIN_CHECK', props.originCheck ?? 'enforce');
 
     const httpApi = new HttpApi(this, 'HttpApi', {
@@ -2376,23 +2413,54 @@ export class AppStack extends Stack {
     // needs a callback the agent receives the sign-in at; an install made without one
     // (CloudShell's deploy.sh, by default) has no remote endpoint until one is configured.
     const remoteMcp = !names.id || props.mcpCallbackUrls.length > 0;
+    const mcpAuthorization = remoteMcp
+      ? new McpAuthorization(this, 'McpAuthorization', {
+          repoRoot: props.repoRoot,
+          httpApi,
+          apiOrigin,
+          distribution,
+          userPool,
+          loginDomain: domain.baseUrl(),
+          projects: props.table,
+          state: props.mcpAuthorization,
+          signingKey: props.mcpSigningKey,
+          publishedSigningKeys: props.mcpPublishedSigningKeys,
+          roleName: `${names.appStack}-McpAuth-${this.region}`,
+          cimdHosts: props.mcpCimdHosts,
+          cimdDocuments: props.mcpCimdDocuments,
+          loginKey: props.mcpLoginKey,
+          appUrl,
+          originDigest: originDigest.getAttString('Digest'),
+          originCheck: props.originCheck ?? 'enforce',
+          responseHeadersPolicy,
+          loginBrandingSettings,
+          quickCallbacks: props.localOrigins.map((origin) => `${origin}/mcp/callback`),
+          environment: {
+            KNORIA_AUTH_MODE: 'cognito',
+            KNORIA_COGNITO_REGION: this.region,
+            KNORIA_COGNITO_USER_POOL_ID: userPool.userPoolId,
+            KNORIA_COMMIT: environment.KNORIA_COMMIT,
+          },
+        })
+      : undefined;
     const mcp = remoteMcp
       ? new McpEndpoint(this, 'Mcp', {
           repoRoot: props.repoRoot,
           httpApi,
           apiOrigin,
           distribution,
-          userPool,
+          authorizationTable: props.mcpAuthorization,
+          publishedSigningKeys: props.mcpPublishedSigningKeys ?? [props.mcpSigningKey],
           table: props.table,
           artifacts: props.artifacts,
           documents: props.documents,
           questionWorker: mcpQuestionWorker,
           appUrl,
-          originSecret: originValue,
+          originDigest: originDigest.getAttString('Digest'),
           originCheck: props.originCheck ?? 'enforce',
           responseHeadersPolicy,
           loginBrandingSettings,
-          callbackUrls: props.mcpCallbackUrls,
+          callbackUrls: mcpAuthorization!.callbackUrls,
           allowedOrigins: props.mcpAllowedOrigins,
           environment: {
             KNORIA_AUTH_MODE: environment.KNORIA_AUTH_MODE,
@@ -2480,27 +2548,20 @@ export class AppStack extends Stack {
     });
 
     if (mcp) {
-      apiFunction.addEnvironment('KNORIA_MCP_CLIENT_ID', mcp.client.userPoolClientId);
       apiFunction.addEnvironment('KNORIA_MCP_RESOURCE_URL', mcp.resourceUrl);
       apiFunction.addEnvironment('KNORIA_MCP_SCOPE', mcp.scope);
-      apiRole.addToPrincipalPolicy(
-        new PolicyStatement({
-          actions: [
-            'cognito-idp:DescribeUserPoolClient',
-            'cognito-idp:CreateUserPoolClient',
-            'cognito-idp:DeleteUserPoolClient',
-            'cognito-idp:CreateManagedLoginBranding',
-          ],
-          resources: [userPool.userPoolArn],
-        }),
+      apiFunction.addEnvironment(
+        'KNORIA_MCP_MANAGEMENT_FUNCTION_NAME',
+        mcpAuthorization!.managementFunction.functionName,
       );
+      mcpAuthorization!.managementFunction.grantInvoke(apiRole);
     }
     const runtimeConfig = {
       ...(mcp
         ? {
             mcp: {
               url: mcp.resourceUrl,
-              clientId: mcp.client.userPoolClientId,
+              clientId: mcpAuthorization!.clientId,
               issuer: mcp.issuerUrl,
               scope: mcp.scope,
               callbackUrls: mcp.callbackUrls,
@@ -2540,6 +2601,14 @@ export class AppStack extends Stack {
       chatQuestionWorker,
       mcpQuestionWorker,
       ...(mcp ? [mcp.function] : []),
+      ...(mcpAuthorization
+        ? [
+            mcpAuthorization.function,
+            mcpAuthorization.managementFunction,
+            mcpAuthorization.auditFunction,
+            mcpAuthorization.identitySyncFunction,
+          ]
+        : []),
     );
 
     const monitoring = new Monitoring(this, 'Monitoring', {
@@ -2548,6 +2617,14 @@ export class AppStack extends Stack {
       metricNamespace: names.metricNamespace,
     });
     monitoring.watchFunction('Api', apiFunction);
+    monitoring.watchOrigin(props.originCheck ?? 'enforce', apiFunction);
+    if (mcpAuthorization) {
+      mcpAuthorization.auditAlarm.addAlarmAction(new SnsAction(monitoring.topic));
+      monitoring.watchFunction('McpAuthorization', mcpAuthorization.function);
+      monitoring.watchFunction('McpManagement', mcpAuthorization.managementFunction);
+      monitoring.watchFunction('McpAudit', mcpAuthorization.auditFunction);
+      monitoring.watchFunction('McpIdentitySync', mcpAuthorization.identitySyncFunction);
+    }
     monitoring.watchFunction('RealtimeRouter', realtime.router);
     monitoring.watchFunction('RealtimeFanout', realtime.fanout);
     monitoring.watchStream('RealtimeFanout', realtime.fanout);
@@ -2585,7 +2662,7 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'CognitoDomain', { value: domain.baseUrl() });
     if (mcp) {
       new CfnOutput(this, 'McpUrl', { value: mcp.resourceUrl });
-      new CfnOutput(this, 'McpClientId', { value: mcp.client.userPoolClientId });
+      new CfnOutput(this, 'McpClientId', { value: mcpAuthorization!.clientId });
       new CfnOutput(this, 'McpIssuer', { value: mcp.issuerUrl });
       new CfnOutput(this, 'McpScope', { value: mcp.scope });
     }

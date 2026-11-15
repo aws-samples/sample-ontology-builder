@@ -30,7 +30,7 @@ from starlette.responses import PlainTextResponse
 class SessionTokens:
     """Credentials live only until this process exits."""
 
-    def __init__(self, client: OAuthClientInformationFull):
+    def __init__(self, client: OAuthClientInformationFull | None = None):
         self.client = client
         self.tokens: OAuthToken | None = None
 
@@ -40,7 +40,7 @@ class SessionTokens:
     async def set_tokens(self, tokens: OAuthToken) -> None:
         self.tokens = tokens
 
-    async def get_client_info(self) -> OAuthClientInformationFull:
+    async def get_client_info(self) -> OAuthClientInformationFull | None:
         return self.client
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
@@ -88,7 +88,7 @@ def copy_private_config(text: str) -> None:
 class BrowserLogin:
     def __init__(self, port: int):
         self.port = port
-        self.redirect_uri = f"http://localhost:{port}/callback"
+        self.redirect_uri = f"http://127.0.0.1:{port}/callback"
         self.state = ""
         self.result: asyncio.Future[AuthorizationCodeResult] = (
             asyncio.get_running_loop().create_future()
@@ -170,9 +170,14 @@ def provider(
         token_endpoint_auth_method="none",
         grant_types=["authorization_code", "refresh_token"],
         response_types=["code"],
-        scope=f"openid {scope}",
+        scope=scope,
+        client_name="Command-line MCP client",
     )
-    client = OAuthClientInformationFull(**metadata.model_dump(), client_id=client_id, issuer=issuer)
+    client = (
+        OAuthClientInformationFull(**metadata.model_dump(), client_id=client_id, issuer=issuer)
+        if client_id
+        else None
+    )
     return OAuthClientProvider(
         server_url=url,
         client_metadata=metadata,
@@ -229,7 +234,7 @@ def main() -> None:
     parser.add_argument("--url", default=os.environ.get("KNORIA_MCP_URL", ""))
     parser.add_argument("--client-id", default=os.environ.get("KNORIA_MCP_CLIENT_ID", ""))
     parser.add_argument("--issuer", default=os.environ.get("KNORIA_MCP_ISSUER", ""))
-    parser.add_argument("--scope", default=os.environ.get("KNORIA_MCP_SCOPE", ""))
+    parser.add_argument("--scope", default=os.environ.get("KNORIA_MCP_SCOPE", "mcp:access"))
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--project")
     parser.add_argument("--question")
@@ -239,17 +244,19 @@ def main() -> None:
         help="Sign in, verify MCP access, and copy an authenticated Quick JSON to the clipboard",
     )
     args = parser.parse_args()
-    if not all((args.url, args.client_id, args.issuer)):
-        parser.error("Set --url, --client-id and --issuer from the deployment's MCP outputs.")
-    if urlsplit(args.url).scheme != "https" or urlsplit(args.issuer).scheme != "https":
+    if not args.url:
+        parser.error("Set --url to the remote MCP endpoint.")
+    if urlsplit(args.url).scheme != "https" or (
+        args.issuer and urlsplit(args.issuer).scheme != "https"
+    ):
         parser.error("The remote MCP endpoint and issuer must use HTTPS.")
     if args.question and not args.project:
         parser.error("--question requires --project.")
     if args.copy_quick_config and args.question:
         parser.error("--copy-quick-config cannot be combined with --question.")
     if not 1024 <= args.port <= 65535:
-        parser.error("--port must be between 1024 and 65535 and registered as an OAuth callback.")
-    args.scope = args.scope or f"{args.url}/access"
+        parser.error("--port must be between 1024 and 65535.")
+    args.scope = args.scope or "mcp:access"
     asyncio.run(connect(args))
 
 

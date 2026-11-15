@@ -2,76 +2,63 @@ import { Cable } from 'lucide-react';
 import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { CopyButton } from '../../components/CopyButton';
+import { locale } from '../../i18n';
 import { Button } from '../../components/Button';
+import { CopyButton } from '../../components/CopyButton';
 import { Dialog } from '../../components/Dialog';
 import { TabList, panelId, tabId } from '../../components/Tabs';
-import {
-  claudeMcpCommand,
-  mcpCallbackPort,
-  codexMcpCommand,
-  codexMcpLoginCommand,
-  quickMcpLoginCommand,
-  mcpConnection,
-  type McpConnection,
-} from '../../lib/mcp-connection';
-import './mcp-connect.css';
+import { claudeMcpCommand, codexMcpCommand, mcpConnection } from '../../lib/mcp-connection';
 import { QuickConnect } from './QuickConnect';
-import { McpAccessScope } from './McpAccessScope';
+import { ScopedConnections } from './ScopedConnections';
+import './mcp-connect.css';
 
 const APPS = ['claude', 'quick', 'codex'] as const;
 const NAMES = { claude: 'Claude', quick: 'Amazon Quick', codex: 'Codex' };
-const CLAUDE_CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
 
 export function McpConnect({ projectId }: { projectId: string }) {
   const { t } = useTranslation('project');
   const [open, setOpen] = useState(false);
   const [app, setApp] = useState<(typeof APPS)[number]>('claude');
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [quickRevision, setQuickRevision] = useState(0);
   const id = useId();
-  const baseConfig = mcpConnection();
-  const [config, setConfig] = useState<McpConnection | null>(null);
-  const close = () => {
-    setOpen(false);
-    setConfig(null);
-  };
-  const copy = (text: string, label: string = t('mcp.copy'), copied: string = t('desk.copied')) => (
+  const configured = mcpConnection();
+  const config = configured?.scope === 'mcp:access' ? configured : undefined;
+  const copy = (text: string, label: string) => (
     <CopyButton
       key={text}
       text={text}
-      said={{ copy: label, copied, failed: t('desk.copyFailed') }}
+      said={{ copy: label, copied: t('desk.copied'), failed: t('desk.copyFailed') }}
     />
   );
-  const field = (label: string, value: string) => (
-    <div className="mcp-copy-field">
-      <div>
-        <span>{label}</span>
-        {copy(value, t('mcp.copyField', { field: label }))}
-      </div>
-      <code>{value}</code>
-    </div>
-  );
-  const callbackReady = config && app !== 'codex' && Boolean(mcpCallbackPort(config));
   return (
     <>
       <Button
         variant="secondary"
         className="header-mcp-connect"
-        title={t('mcp.open')}
         aria-label={t('mcp.open')}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          // A hint only; the authorization server rechecks membership and asks for consent.
+          document.cookie = `__Host-knoria-project-context=${encodeURIComponent(projectId)}; Path=/; Secure; SameSite=Lax; Max-Age=600`;
+          document.cookie = `__Host-knoria-language=${locale()}; Path=/; Secure; SameSite=Lax; Max-Age=600`;
+          setOpen(true);
+        }}
       >
         <Cable size={17} aria-hidden="true" />
         <span>{t('mcp.open')}</span>
       </Button>
       {createPortal(
-        <Dialog open={open} onClose={close} title={t('mcp.title')} className="mcp-connect-dialog">
+        <Dialog
+          open={open}
+          onClose={() => setOpen(false)}
+          title={t('mcp.title')}
+          className="mcp-connect-dialog"
+        >
           <div className="mcp-connect-content" onKeyDown={(event) => event.stopPropagation()}>
-            <p className="mcp-connect-intro">{t('mcp.intro')}</p>
-            {baseConfig && (
-              <McpAccessScope projectId={projectId} config={baseConfig} onPrepared={setConfig} />
-            )}
+            <p className="mcp-connect-intro">{t('mcp.oauth.intro')}</p>
             <TabList
               tabs={APPS}
               value={app}
@@ -87,86 +74,52 @@ export function McpConnect({ projectId }: { projectId: string }) {
               aria-labelledby={tabId(id, app)}
               className="mcp-app-panel"
             >
-              {!baseConfig ? (
-                <p className="mcp-setup-note" role="status">
-                  {t('mcp.unavailable')}
-                </p>
-              ) : config ? (
+              {!config ? (
+                <p role="status">{t('mcp.unavailable')}</p>
+              ) : app === 'quick' ? (
                 <>
-                  <p>
-                    {t(app === 'claude' ? 'mcp.claude.codeInstruction' : `mcp.${app}.instruction`)}
-                  </p>
-                  {!callbackReady && app !== 'quick' && (
-                    <p className="mcp-setup-note" role="status">
-                      {t(app === 'claude' ? 'mcp.claude.codeSetup' : `mcp.${app}.setup`)}
-                    </p>
-                  )}
-                  {app === 'claude' ? (
-                    <>
-                      <div className="mcp-copy-field">
-                        <div>
-                          <span>Claude Code</span>
-                          {copy(claudeMcpCommand(config), t('mcp.claude.copyCommand'))}
-                        </div>
-                        <pre>{claudeMcpCommand(config)}</pre>
-                      </div>
-                      <details className="mcp-advanced">
-                        <summary>{t('mcp.claude.webTitle')}</summary>
-                        <p>{t('mcp.claude.instruction')}</p>
-                        {!config.callbackUrls.includes(CLAUDE_CALLBACK) && (
-                          <p className="mcp-setup-note" role="status">
-                            {t('mcp.claude.setup')}
-                          </p>
-                        )}
-                        {field(t('mcp.url'), config.url)}
-                        {field('OAuth Client ID', config.clientId)}
-                        {field(t('mcp.callback'), CLAUDE_CALLBACK)}
-                      </details>
-                    </>
-                  ) : app === 'codex' ? (
-                    <>
-                      <div className="mcp-copy-field">
-                        <div>
-                          <span>Codex</span>
-                          {copy(codexMcpCommand(config), t('mcp.codex.copyCommand'))}
-                        </div>
-                        <pre>{codexMcpCommand(config)}</pre>
-                      </div>
-                    </>
-                  ) : (
-                    <QuickConnect key={config.clientId} config={config} />
-                  )}
-                  {app === 'quick' && <p className="mcp-setup-note">{t('mcp.quick.expiry')}</p>}
-                  <details className="mcp-advanced">
-                    <summary>{t('mcp.advanced')}</summary>
-                    {field('Authorization server', config.issuer)}
-                    {field('OAuth scope', config.scope)}
-                    {app === 'quick' && field(t('mcp.url'), config.url)}
-                    {app === 'quick' && field('OAuth Client ID', config.clientId)}
-                    {app === 'codex' && field(t('mcp.codex.login'), codexMcpLoginCommand(config))}
-                    {app === 'claude' &&
-                      mcpCallbackPort(config) &&
-                      field(
-                        t('mcp.callback'),
-                        `http://localhost:${mcpCallbackPort(config)}/callback`,
-                      )}
-                    {app === 'quick' && <p>{t('mcp.quick.callback')}</p>}
-                    {app === 'quick' &&
-                      field(t('mcp.quick.terminalAlternative'), quickMcpLoginCommand(config))}
-                    <p>{t('mcp.publicClient')}</p>
-                  </details>
-                  <p className="mcp-signin-note">{t('mcp.signin')}</p>
+                  <QuickConnect
+                    key={quickRevision}
+                    config={config}
+                    onConnected={() => setRevision((value) => value + 1)}
+                  />
+                  <p className="mcp-setup-note">{t('mcp.oauth.quickLimit')}</p>
                 </>
-              ) : null}
-            </section>
-            <div className="mcp-project-prompt">
-              <span>{t('mcp.start')}</span>
-              <p>{t('mcp.prompt', { projectId: config?.projectIds?.[0] ?? projectId })}</p>
-              {copy(
-                t('mcp.prompt', { projectId: config?.projectIds?.[0] ?? projectId }),
-                t('mcp.copyPrompt'),
+              ) : (
+                <>
+                  <p>{t('mcp.oauth.command')}</p>
+                  <div className="mcp-copy-field">
+                    <div>
+                      <span>{NAMES[app]}</span>
+                      {copy(
+                        app === 'claude' ? claudeMcpCommand(config) : codexMcpCommand(config),
+                        t(`mcp.${app}.copyCommand`),
+                      )}
+                    </div>
+                    <pre>
+                      {app === 'claude' ? claudeMcpCommand(config) : codexMcpCommand(config)}
+                    </pre>
+                  </div>
+                  <details className="mcp-advanced">
+                    <summary>{t('mcp.oauth.otherApps')}</summary>
+                    <p>{t('mcp.oauth.urlInstruction')}</p>
+                    <div className="mcp-copy-field">
+                      <code>{config.url}</code>
+                      {copy(config.url, t('mcp.copy'))}
+                    </div>
+                  </details>
+                </>
               )}
-            </div>
+            </section>
+            {config && (
+              <ScopedConnections
+                revision={revision}
+                open={connectionsOpen}
+                onToggle={setConnectionsOpen}
+                onRevoked={() => setQuickRevision((value) => value + 1)}
+              />
+            )}
+            <a href="/connections">{t('mcp.oauth.manage')}</a>
           </div>
         </Dialog>,
         document.body,

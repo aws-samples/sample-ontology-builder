@@ -29,11 +29,31 @@ const tags = names.tags;
 const app = new App();
 // CloudFront takes its web ACL from us-east-1; the app stack reads the ARN across regions.
 const edge = new EdgeStack(app, names.edgeStack, {
+  mcpAuthenticationMaintenance: process.env.KNORIA_MCP_AUTH_MAINTENANCE === '1',
   env: { account, region: 'us-east-1' },
   crossRegionReferences: true,
   tags,
 });
-const data = new DataStack(app, names.dataStack, { env, tags });
+const signingGenerations: string[] = JSON.parse(
+  process.env.KNORIA_MCP_SIGNING_GENERATIONS ?? '["1"]',
+);
+const signingGeneration = process.env.KNORIA_MCP_ACTIVE_SIGNING_GENERATION ?? '1';
+const publishedGenerations: string[] = JSON.parse(
+  process.env.KNORIA_MCP_PUBLISHED_SIGNING_GENERATIONS ?? JSON.stringify([signingGeneration]),
+);
+if (
+  !Array.isArray(signingGenerations) ||
+  !Array.isArray(publishedGenerations) ||
+  publishedGenerations.some((generation) => !signingGenerations.includes(generation))
+)
+  throw new Error('Published MCP keys must be declared in the Data stack.');
+const data = new DataStack(app, names.dataStack, {
+  env,
+  tags,
+  mcpSigningGenerations: signingGenerations,
+  mcpActiveSigningGeneration: signingGeneration,
+  mcpAuthorizationRoleName: `${names.appStack}-McpAuth-${region}`,
+});
 const graph = new GraphStack(app, names.graphStack, { env, tags });
 // Ontop (SPARQL to SQL, the path after the QuerySpec) serves every project; it is deployed
 // when local.env turns it on (KNORIA_ONTOP, or the older KNORIA_ONTOP_PROJECT).
@@ -56,6 +76,14 @@ new AppStack(app, names.appStack, {
   crossRegionReferences: true,
   repoRoot,
   table: data.table,
+  mcpAuthorization: data.mcpAuthorization,
+  mcpCimdHosts: JSON.parse(process.env.KNORIA_MCP_CIMD_HOSTS ?? '[]'),
+  mcpCimdDocuments: JSON.parse(process.env.KNORIA_MCP_CIMD_DOCUMENTS ?? '[]'),
+  mcpSigningKey: data.mcpSigningKey,
+  mcpPublishedSigningKeys: publishedGenerations.map(
+    (generation) => data.mcpSigningKeys[generation],
+  ),
+  mcpLoginKey: data.mcpLoginKey,
   artifacts: data.artifacts,
   datalake: data.datalake,
   documents: data.documents,

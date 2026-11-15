@@ -113,9 +113,8 @@ def api_app():
 @pytest.fixture
 def auth_config():
     return AuthConfig(
-        issuer="https://issuer.example/pool",
+        issuer="https://knoria.example",
         resource_url="https://knoria.example/api/mcp",
-        client_id="mcp-client",
-        scope="knoria/mcp",
+        allowed_key_ids=("test",),
         allowed_origins=("http://localhost:6274",),
     )
