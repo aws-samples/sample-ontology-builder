@@ -123,3 +123,27 @@ def test_a_cold_start_imports_none_of_the_api_the_tools_call():
         env={**__import__("os").environ, "KNORIA_AUTH_MODE": "dev"},
     ).stdout.strip()
     assert loaded == "[]"
+
+
+def test_a_request_is_logged_by_its_method_names_only():
+    import base64
+    import json
+
+    from knoria_mcp.lambda_handler import request_shape
+
+    body = json.dumps(
+        [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"secret": "x"}}]
+    )
+    shape = request_shape(
+        {
+            "requestContext": {"http": {"method": "POST"}},
+            "body": base64.b64encode(body.encode()).decode(),
+            "isBase64Encoded": True,
+        }
+    )
+    assert shape == {"http_method": "POST", "rpc_methods": ["tools/call"]}
+    assert request_shape({"requestContext": {"http": {"method": "GET"}}}) == {
+        "http_method": "GET",
+        "rpc_methods": [],
+    }
+    assert request_shape({"body": "{not json"})["rpc_methods"] == ["unparsed"]
