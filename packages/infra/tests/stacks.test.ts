@@ -793,6 +793,11 @@ describe('app', () => {
     ).toBe(true);
   });
 
+  test('the MCP endpoint has the CPU a cold start needs within a client tool-listing timeout', () => {
+    const [, mcp] = lambdaNamed('McpFunction');
+    expect(mcp.Properties.MemorySize).toBe(2048);
+  });
+
   test('every MCP authorization process that reads settings gets the Cognito settings they require', () => {
     // application.settings refuses to start in cognito mode without region, pool and client
     // (2026-11-15: the first cutover deploy returned 500 from all three for want of the client).
