@@ -36,15 +36,26 @@ def verifier() -> KnoriaTokenVerifier:
     return build_token_verifier(None, AuthConfig.from_env())
 
 
+LISTEN = "subscriptions/listen"
+
+
+def body_text(event: dict[str, Any]) -> str:
+    body = event.get("body") or ""
+    return base64.b64decode(body).decode() if event.get("isBase64Encoded") else body
+
+
+def request_id(event: dict[str, Any]) -> Any:
+    message = json.loads(body_text(event))
+    return message.get("id") if isinstance(message, dict) else None
+
+
 def request_shape(event: dict[str, Any]) -> dict[str, Any]:
     """What a request asks, by name only: no parameter, header value or body text is logged.
     A request held to the function timeout logs no response line; this names it."""
     http = (event.get("requestContext") or {}).get("http") or {}
     methods: list[str] = []
-    body = event.get("body") or ""
     try:
-        if event.get("isBase64Encoded"):
-            body = base64.b64decode(body).decode()
+        body = body_text(event)
         parsed = json.loads(body) if body else []
         for message in parsed if isinstance(parsed, list) else [parsed]:
             if isinstance(message, dict):
@@ -75,7 +86,23 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     headers = {
         key: value for key, value in (event.get("headers") or {}).items() if key.lower() != HEADER
     }
-    log.info("mcp.request", extra=request_shape(event))
+    shape = request_shape(event)
+    log.info("mcp.request", extra=shape)
+    if shape["rpc_methods"] == [LISTEN]:
+        # Lambda cannot stream: a listen held open ran to the function timeout (28 s) and the
+        # client waited on it before listing tools. Answered at once as unsupported, it
+        # carries on without server notifications, which this stateless server never sends.
+        return {
+            "statusCode": 200,
+            "headers": {"content-type": "application/json", "cache-control": "no-store"},
+            "body": json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id(event),
+                    "error": {"code": -32601, "message": f"{LISTEN} is not supported"},
+                }
+            ),
+        }
     # A Lambda may be warm while its prior event loop is gone. MCP's session manager
     # and AsyncClient belong to this invocation, not to a cached event loop.
     app = create_app(api=services, config=AuthConfig.from_env(), token_verifier=verifier())
