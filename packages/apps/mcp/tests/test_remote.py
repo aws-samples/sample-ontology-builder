@@ -378,3 +378,31 @@ def test_permission_narrowing_hides_a_previously_read_answer_in_tools_and_resour
             assert "access.narrowed" in resource.text and "private-marker-123" not in resource.text
 
     asyncio.run(scenario())
+
+
+def test_get_on_the_endpoint_is_405_at_once_and_unauthenticated_get_still_challenges(
+    api_app, auth_config
+):
+    """Lambda cannot stream: an SSE stream held open on GET ran to the function timeout."""
+
+    async def scenario():
+        app = create_app(api=api_app, config=auth_config, token_verifier=Tokens(auth_config))
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://knoria.example"
+            ) as client,
+        ):
+            stream = await asyncio.wait_for(
+                client.get(
+                    "/api/mcp",
+                    headers={"Authorization": "Bearer alice", "Accept": "text/event-stream"},
+                ),
+                timeout=5,
+            )
+            assert stream.status_code == 405 and stream.headers["allow"] == "POST"
+            anonymous = await client.get("/api/mcp", headers={"Accept": "text/event-stream"})
+            assert anonymous.status_code == 401
+            assert "resource_metadata" in anonymous.headers["www-authenticate"]
+
+    asyncio.run(scenario())
