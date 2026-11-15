@@ -100,6 +100,9 @@ def test_login_is_explicit_and_captures_the_upstream_account_revision():
     service, _ = identity()
     parameters = parse_qs(urlsplit(service.authorize_url("state", "nonce", "challenge")).query)
     assert parameters["prompt"] == ["login"]
+    assert parameters["lang"] == ["en"]
+    chosen = service.authorize_url("state", "nonce", "challenge", language="ja")
+    assert parse_qs(urlsplit(chosen).query)["lang"] == ["ja"]
     service.status = lambda _: AccountStatus(
         subject="alice",
         username="canonical-alice",
