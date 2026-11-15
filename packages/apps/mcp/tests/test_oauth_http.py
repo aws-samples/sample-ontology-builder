@@ -943,3 +943,35 @@ def test_the_language_chosen_on_the_page_carries_to_cognito_and_the_scope_step(s
     )
     scope = client.get(callback.headers["location"])
     assert '<html lang="ja">' in scope.text and "許可して接続" in scope.text
+
+
+def test_a_language_chosen_on_the_page_is_remembered_for_the_next_connection(setup):
+    client, _, _ = setup
+    started = client.get("/oauth/mcp/authorize", params=authorize_parameters())
+    flow = parse_qs(urlsplit(started.headers["location"]).query)["flow"][0]
+    chosen = client.get("/oauth/mcp/consent", params={"flow": flow, "lang": "ja"})
+    cookie = chosen.headers["set-cookie"]
+    assert cookie.startswith("__Host-knoria-language=ja;") and "Max-Age=31536000" in cookie
+    assert "Path=/" in cookie and "Secure" in cookie and "SameSite=lax" in cookie
+    # A page opened without a choice writes nothing.
+    assert "set-cookie" not in client.get(started.headers["location"]).headers
+    # The next connection opens in it, before the app's hint and the browser's language.
+    client.cookies.set("__Host-knoria-language", "ja")
+    again = client.get(
+        "/oauth/mcp/authorize",
+        params=authorize_parameters(ui_locales="en"),
+        headers={"Accept-Language": "ko-KR"},
+    )
+    assert '<html lang="ja">' in client.get(again.headers["location"]).text
+
+
+def test_without_a_choice_the_browser_language_decides_and_other_languages_are_english(setup):
+    client, _, _ = setup
+    for header, shown in (("ko-KR,ko;q=0.9", "ko"), ("ja", "ja"), ("fr-FR", "en"), ("", "en")):
+        client.cookies.clear()
+        started = client.get(
+            "/oauth/mcp/authorize",
+            params=authorize_parameters(),
+            headers={"Accept-Language": header} if header else {},
+        )
+        assert f'<html lang="{shown}">' in client.get(started.headers["location"]).text, header

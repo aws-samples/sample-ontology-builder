@@ -107,11 +107,16 @@ PUBLIC_CORS = {
 }
 
 
+LANGUAGE_COOKIE = "__Host-knoria-language"
+
+
 def language(request: Request) -> Literal["ko", "en", "ja"]:
+    # Chosen on this page, then the person's choice kept in this browser (here or in the
+    # web app, LANGUAGE_COOKIE), then the app's hint, then the browser's own language.
     preference = (
         request.query_params.get("lang")
+        or request.cookies.get(LANGUAGE_COOKIE)
         or request.query_params.get("ui_locales")
-        or request.cookies.get("__Host-knoria-language")
         or request.headers.get("accept-language", "en")
     )
     value = preference.lower().split(",", 1)[0].split(" ", 1)[0].split("-", 1)[0]
@@ -304,6 +309,12 @@ def create_http_app(
         )
         # Consent GETs do not set or replace the browser binding created by authorize.
         # A preview can read an independent form, but cannot submit it without that cookie.
+        chosen = request.query_params.get("lang")
+        if chosen in {"ko", "en", "ja"}:
+            # One fixed name, read by the web app too: remembered for the next connection.
+            response.set_cookie(
+                LANGUAGE_COOKIE, chosen, max_age=31536000, path="/", secure=True, samesite="lax"
+            )
         return response
 
     async def consent(request: Request) -> Response:
