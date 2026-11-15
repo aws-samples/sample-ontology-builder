@@ -147,3 +147,35 @@ def test_a_request_is_logged_by_its_method_names_only():
         "rpc_methods": [],
     }
     assert request_shape({"body": "{not json"})["rpc_methods"] == ["unparsed"]
+
+
+def test_a_listen_is_answered_at_once_as_unsupported(monkeypatch):
+    """Lambda cannot stream: a held listen ran 28 s and the client waited on it."""
+    from knoria_mcp import lambda_handler
+
+    monkeypatch.setattr(
+        lambda_handler,
+        "get_settings",
+        lambda: SimpleNamespace(
+            origin_check="enforce", origin_digest=hashlib.sha256(("s" * 48).encode()).hexdigest()
+        ),
+    )
+    monkeypatch.setattr(
+        lambda_handler,
+        "create_app",
+        lambda **_: (_ for _ in ()).throw(AssertionError("answered before the app")),
+    )
+    listen = event(id=7) | {
+        "body": json.dumps({"jsonrpc": "2.0", "id": 7, "method": "subscriptions/listen"})
+    }
+    started = time.monotonic()
+    response = lambda_handler.handler(listen, None)
+    assert time.monotonic() - started < 1
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "error": {"code": -32601, "message": "subscriptions/listen is not supported"},
+    }
+    # Origin is still checked first.
+    assert lambda_handler.handler(listen | event(secret="wrong", id=7), None)["statusCode"] == 403
