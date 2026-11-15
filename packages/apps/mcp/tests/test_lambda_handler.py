@@ -103,3 +103,23 @@ def test_origin_verification_happens_before_any_backend_is_built(monkeypatch):
 
     monkeypatch.setattr(lambda_handler, "services", forbidden)
     assert lambda_handler.handler(event(secret="wrong"), None)["statusCode"] == 403
+
+
+def test_a_cold_start_imports_none_of_the_api_the_tools_call():
+    """initialize and tools/list need none of it; it loads on the first tool call."""
+    import subprocess
+    import sys
+
+    probe = (
+        "import sys, knoria_mcp.lambda_handler; "
+        "print(sorted(m for m in ('knoria_api.mcp_backend', 'knoria_api.mcp_bridge', "
+        "'knoria_api.auth', 'knoria_api.app') if m in sys.modules))"
+    )
+    loaded = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**__import__("os").environ, "KNORIA_AUTH_MODE": "dev"},
+    ).stdout.strip()
+    assert loaded == "[]"

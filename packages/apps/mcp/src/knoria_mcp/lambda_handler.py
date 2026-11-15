@@ -12,7 +12,6 @@ from mangum import Mangum
 
 from adapters.execution import logs
 from application.settings import get_settings
-from knoria_api.mcp_backend import backend
 from knoria_mcp.auth import AuthConfig
 from knoria_mcp.oauth_verifier import KnoriaTokenVerifier
 from knoria_mcp.remote import build_token_verifier, create_app
@@ -24,12 +23,15 @@ HEADER = "x-knoria-origin"
 
 @cache
 def services() -> FastAPI:
+    # Imported and built on the first tool call only (remote.Deferred), not at cold start.
+    from knoria_api.mcp_backend import backend
+
     return backend()
 
 
 @cache
 def verifier() -> KnoriaTokenVerifier:
-    return build_token_verifier(services(), AuthConfig.from_env())
+    return build_token_verifier(None, AuthConfig.from_env())
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -54,7 +56,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     }
     # A Lambda may be warm while its prior event loop is gone. MCP's session manager
     # and AsyncClient belong to this invocation, not to a cached event loop.
-    app = create_app(api=services(), config=AuthConfig.from_env(), token_verifier=verifier())
+    app = create_app(api=services, config=AuthConfig.from_env(), token_verifier=verifier())
     # Python 3.14 no longer supplies a default loop to Mangum's synchronous adapter.
     try:
         loop = asyncio.get_event_loop()
