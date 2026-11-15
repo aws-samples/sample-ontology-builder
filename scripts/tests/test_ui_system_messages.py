@@ -123,7 +123,7 @@ def test_static_service_refusals_and_their_templates_have_ui_translations():
     ).splitlines()
     missing: list[str] = []
     for name in files:
-        if not name.endswith(".py") or "/tests/" in name:
+        if not name.endswith(".py") or "/tests/" in name or not (ROOT / name).is_file():
             continue
         for line, text in _messages(ast.parse((ROOT / name).read_text())):
             if text not in keys:

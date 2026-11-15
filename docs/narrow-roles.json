@@ -17,7 +17,8 @@
       "s3:DeleteObject",
       "lambda:InvokeFunction",
       "s3vectors:QueryVectors",
-      "s3vectors:GetVectors"
+      "s3vectors:GetVectors",
+      "kms:GetPublicKey"
     ],
     "call_actions": {
       "adapters.persistence.question_store:DynamoQuestionRepository": {
@@ -28,10 +29,6 @@
       }
     },
     "not_made": {
-      "adapters.persistence.mcp_connections:DynamoMcpGrantStore": [
-        "dynamodb DeleteItem",
-        "dynamodb TransactWriteItems"
-      ],
       "adapters.persistence.repository:DynamoProjectRepository": [
         "dynamodb DeleteItem",
         "dynamodb PutItem",
@@ -56,12 +53,8 @@
         "s3 DeleteObjects",
         "s3 ListObjectVersions"
       ],
-      "core.query.context:converse_within": [
-        "bedrock-runtime Converse"
-      ],
-      "core.query.review:review": [
-        "bedrock-runtime Converse"
-      ],
+      "core.query.context:converse_within": ["bedrock-runtime Converse"],
+      "core.query.review:review": ["bedrock-runtime Converse"],
       "adapters.persistence.project_graph:DynamoGraphRepository": [
         "dynamodb TransactWriteItems"
       ],
@@ -69,6 +62,9 @@
         "bedrock-runtime ConverseStream"
       ],
       "adapters.persistence.change_store:DynamoChangeRepository": [
+        "dynamodb TransactWriteItems"
+      ],
+      "adapters.persistence.mcp_oauth:DynamoOAuthState": [
         "dynamodb TransactWriteItems"
       ]
     },
@@ -132,10 +128,7 @@
         "dynamodb TransactWriteItems"
       ]
     },
-    "own": [
-      "xray:PutTraceSegments",
-      "xray:PutTelemetryRecords"
-    ]
+    "own": ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
   },
   "steward": {
     "role": "StewardExecutionRole",
@@ -158,9 +151,7 @@
       "adapters.persistence.change_store:DynamoChangeRepository": [
         "dynamodb TransactWriteItems"
       ],
-      "adapters.persistence.artifacts:S3ArtifactStore": [
-        "s3 DeleteObject"
-      ],
+      "adapters.persistence.artifacts:S3ArtifactStore": ["s3 DeleteObject"],
       "adapters.persistence.document_store:DynamoDocumentRepository": [
         "dynamodb UpdateItem",
         "dynamodb DeleteItem",
@@ -176,18 +167,10 @@
       "adapters.persistence.repository:DynamoProjectRepository": [
         "dynamodb TransactWriteItems"
       ],
-      "adapters.warehouse.source_access:_as_csv_reader": [
-        "sts AssumeRole"
-      ],
-      "adapters.warehouse.source_access:_as_copy_reader": [
-        "sts AssumeRole"
-      ],
-      "adapters.warehouse.source_access:_as_current_reader": [
-        "sts AssumeRole"
-      ],
-      "adapters.warehouse.athena_glue:assume": [
-        "sts AssumeRole"
-      ],
+      "adapters.warehouse.source_access:_as_csv_reader": ["sts AssumeRole"],
+      "adapters.warehouse.source_access:_as_copy_reader": ["sts AssumeRole"],
+      "adapters.warehouse.source_access:_as_current_reader": ["sts AssumeRole"],
+      "adapters.warehouse.athena_glue:assume": ["sts AssumeRole"],
       "adapters.warehouse.athena:run_query": [
         "athena GetQueryExecution",
         "athena GetQueryResults",
@@ -270,12 +253,8 @@
         "s3 DeleteObjects",
         "s3 ListObjectVersions"
       ],
-      "core.query.context:converse_within": [
-        "bedrock-runtime Converse"
-      ],
-      "core.query.review:review": [
-        "bedrock-runtime Converse"
-      ],
+      "core.query.context:converse_within": ["bedrock-runtime Converse"],
+      "core.query.review:review": ["bedrock-runtime Converse"],
       "adapters.persistence.change_store:DynamoChangeRepository": [
         "dynamodb TransactWriteItems"
       ],
@@ -331,12 +310,8 @@
       "bedrock:InvokeModelWithResponseStream"
     ],
     "not_made": {
-      "adapters.persistence.artifacts:S3ArtifactStore": [
-        "s3 DeleteObject"
-      ],
-      "adapters.persistence.document_store:S3DocumentFiles": [
-        "s3 PutObject"
-      ],
+      "adapters.persistence.artifacts:S3ArtifactStore": ["s3 DeleteObject"],
+      "adapters.persistence.document_store:S3DocumentFiles": ["s3 PutObject"],
       "adapters.persistence.project_deletion:S3Prefixes": [
         "s3 DeleteObjects",
         "s3 ListObjectVersions"
@@ -369,5 +344,81 @@
       "xray:PutTelemetryRecords",
       "xray:PutTraceSegments"
     ]
+  },
+  "mcp_auth": {
+    "_": "Independent OAuth authority; no model, customer-role or project-data writes.",
+    "role": "McpAuthorizationExecutionRole",
+    "entry": "knoria_mcp/oauth_lambda.py",
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:DeleteItem",
+      "dynamodb:ConditionCheckItem",
+      "dynamodb:Query",
+      "dynamodb:BatchGetItem",
+      "kms:Sign",
+      "kms:GetPublicKey",
+      "kms:Encrypt",
+      "kms:Decrypt",
+      "secretsmanager:GetSecretValue",
+      "cognito-idp:AdminGetUser"
+    ],
+    "not_made": {
+      "adapters.persistence.repository:DynamoProjectRepository": [
+        "dynamodb DeleteItem",
+        "dynamodb PutItem",
+        "dynamodb UpdateItem",
+        "dynamodb TransactWriteItems"
+      ]
+    },
+    "own": ["logs:CreateLogStream", "logs:PutLogEvents"]
+  },
+  "mcp_identity_sync": {
+    "_": "Cognito status only, revoking through owner epochs.",
+    "role": "McpAuthorizationIdentitySyncRole",
+    "entry": "knoria_mcp/oauth_identity_sync.py",
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:DeleteItem",
+      "dynamodb:ConditionCheckItem",
+      "dynamodb:Query",
+      "cognito-idp:AdminGetUser"
+    ],
+    "not_made": {},
+    "own": ["logs:CreateLogStream", "logs:PutLogEvents"]
+  },
+  "mcp_audit": {
+    "_": "Stream delivery into the dedicated audit log; no signing or state writes.",
+    "role": "McpAuthorizationAuditRole",
+    "entry": "knoria_mcp/oauth_audit.py",
+    "actions": [],
+    "not_made": {},
+    "own": [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
+      "dynamodb:DescribeStream",
+      "dynamodb:GetRecords",
+      "dynamodb:GetShardIterator",
+      "dynamodb:ListStreams",
+      "sqs:SendMessage",
+      "sqs:GetQueueAttributes",
+      "sqs:GetQueueUrl"
+    ]
+  },
+  "mcp_management": {
+    "_": "Private list/revoke commands only, isolated from HTTP OAuth. These paths only GetItem and conditional Put transactions (owner epoch, connection status, audit); no Delete, Update or standalone ConditionCheck operations.",
+    "role": "ManagementRole",
+    "entry": "knoria_mcp/oauth_management.py",
+    "actions": ["dynamodb:GetItem", "dynamodb:PutItem"],
+    "call_actions": {
+      "adapters.persistence.mcp_oauth:DynamoOAuthState": {
+        "dynamodb TransactWriteItems": ["dynamodb:PutItem"]
+      }
+    },
+    "not_made": {},
+    "own": ["logs:CreateLogStream", "logs:PutLogEvents"]
   }
 }

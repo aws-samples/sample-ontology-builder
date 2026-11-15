@@ -46,9 +46,11 @@ class Settings(BaseSettings):
     mcp_client_id: str = ""
     mcp_resource_url: str = ""
     mcp_scope: str = ""
+    mcp_auth_table_name: str = ""
+    mcp_management_function_name: str = ""
     # The secret CloudFront's API origin requests carry, checked by the Lambda entry point
     # (lambda_handler): enforce refuses a request without it, report logs it, off neither.
-    origin_secret: str = ""
+    origin_digest: str = ""
     origin_check: Literal["off", "report", "enforce"] = "enforce"
     dev_sub: str = "dev-user"
     cognito_region: str = ""

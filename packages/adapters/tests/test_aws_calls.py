@@ -12,6 +12,8 @@ from botocore import xform_name
 
 ROOT = Path(__file__).parents[3]
 SERVICES = [
+    "kms",
+    "secretsmanager",
     "cognito-idp",
     "bedrock-runtime",
     "athena",

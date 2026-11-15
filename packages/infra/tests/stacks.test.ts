@@ -34,7 +34,7 @@ let data: Template;
 let graph: Template;
 let app: Template;
 let configuredApp: Template;
-let legacyWithoutCallback: string | undefined;
+let rotatingApp: Template;
 let edge: Template;
 let savedMembershipWrites: string | undefined;
 
@@ -64,6 +64,9 @@ beforeAll(() => {
     crossRegionReferences: true,
     repoRoot,
     table: dataStack.table,
+    mcpAuthorization: dataStack.mcpAuthorization,
+    mcpSigningKey: dataStack.mcpSigningKey,
+    mcpLoginKey: dataStack.mcpLoginKey,
     artifacts: dataStack.artifacts,
     datalake: dataStack.datalake,
     documents: dataStack.documents,
@@ -94,6 +97,7 @@ beforeAll(() => {
     localOrigins: [],
     mcpCallbackUrls: [],
     commit: 'evaluation-smoke-commit',
+    originCheck: 'report',
     specEngine: 'plan',
     splitQuestions: true,
     fileUploads: true,
@@ -101,18 +105,9 @@ beforeAll(() => {
     realtime: true,
     ontopTranslator: Lambda.fromFunctionName(graphStack, 'SmokeTranslator', 'smoke-translator'),
   });
-  // Refused while constructing, so it never reaches the synthesis below. Its App skips
-  // bundling as the others do: the refusal comes after the functions are made, and an App
-  // that bundles them built the API's whole asset first (minutes on CI, past the hook's
-  // time).
-  try {
-    new AppStack(new App({ context: { 'aws:cdk:bundling-stacks': [] } }), 'NoCallback', {
-      ...props,
-      mcpCallbackUrls: [],
-    });
-  } catch (error) {
-    legacyWithoutCallback = (error as Error).message;
-  }
+  rotatingApp = Template.fromStack(
+    new AppStack(cdk, 'Rotating', { ...props, originCheck: 'report' }),
+  );
   data = Template.fromStack(dataStack);
   graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
@@ -128,6 +123,22 @@ afterAll(() => {
 });
 
 describe('data', () => {
+  test('MCP signing keys deny Sign to every principal except the authorization role', () => {
+    const keys = Object.values(data.findResources('AWS::KMS::Key')).filter(
+      (key) => key.Properties.KeyUsage === 'SIGN_VERIFY',
+    );
+    expect(keys.length).toBeGreaterThan(0);
+    for (const key of keys) {
+      const denial = key.Properties.KeyPolicy.Statement.find(
+        (statement: { Effect: string; Action: string | string[] }) =>
+          statement.Effect === 'Deny' && [statement.Action].flat().includes('kms:Sign'),
+      );
+      expect(denial).toBeDefined();
+      expect(JSON.stringify(denial.Condition.ArnNotEquals['aws:PrincipalArn'])).toContain(
+        `Knoria-App-McpAuth-${env.region}`,
+      );
+    }
+  });
   test('document vectors are kept in one retained, S3-encrypted index of 1024 cosine dimensions', () => {
     data.hasResource('AWS::S3Vectors::VectorBucket', {
       DeletionPolicy: 'Retain',
@@ -618,8 +629,8 @@ describe('app', () => {
       (f) => f.Properties.ReservedConcurrentExecutions ?? 0,
     );
     // API 50, chatbot questions 20, MCP 5, MCP questions 4, evaluation 2, JSON 2,
-    // Office rendering 4: the account needs a concurrency limit of at least 187.
-    expect(reserved.reduce((a, b) => a + b, 0)).toBe(87);
+    // Office rendering 4: the account needs a concurrency limit of at least 200, including the isolated MCP authority and management functions.
+    expect(reserved.reduce((a, b) => a + b, 0)).toBe(100);
   });
 
   test('the user pool cannot be deleted with the stack by mistake', () => {
@@ -702,24 +713,24 @@ describe('app', () => {
       'KNORIA_ARTIFACT_BUCKET',
       'KNORIA_DOCUMENT_BUCKET',
       'KNORIA_STOP_QUESTIONS',
-      'KNORIA_ORIGIN_SECRET',
       'KNORIA_ORIGIN_CHECK',
     ]) {
       expect(variables[name], name).toEqual(api.Properties.Environment.Variables[name]);
     }
     const clients = app.findResources('AWS::Cognito::UserPoolClient');
     expect(Object.keys(clients)).toHaveLength(2);
-    const mcpClientId = Object.keys(clients).find((id) => id.startsWith('McpClient'))!;
-    expect(variables.KNORIA_MCP_CLIENT_ID).toEqual({ Ref: mcpClientId });
-    expect(variables.KNORIA_MCP_CLIENT_ID).not.toEqual(
-      api.Properties.Environment.Variables.KNORIA_COGNITO_CLIENT_ID,
-    );
+    const mcpClientId = Object.keys(clients).find((id) =>
+      id.startsWith('McpAuthorizationLoginClient'),
+    )!;
+    expect(variables.KNORIA_MCP_CLIENT_ID).toBeUndefined();
+    expect(JSON.stringify(variables.KNORIA_MCP_SIGNING_KIDS)).toContain('McpSigningKey');
+    expect(variables.KNORIA_MCP_SCOPE).toBe('mcp:access');
     const client = clients[mcpClientId].Properties;
     expect(client.AllowedOAuthFlows).toEqual(['code']);
-    expect(client.GenerateSecret).toBe(false);
-    expect(client.CallbackURLs).toHaveLength(2);
-    expect(client.CallbackURLs[0]).toBe('https://agent.example/oauth/callback');
-    expect(JSON.stringify(client.CallbackURLs[1])).toContain('/mcp/callback');
+    expect(client.AllowedOAuthScopes).toEqual(['openid']);
+    expect(client.GenerateSecret).toBe(true);
+    expect(client.CallbackURLs).toHaveLength(1);
+    expect(JSON.stringify(client.CallbackURLs[0])).toContain('/oauth/mcp/callback');
     expect(variables.KNORIA_MCP_ALLOWED_ORIGINS).toBe('https://browser.example');
     expect(variables.KNORIA_SOURCE_FUNCTION_NAME).toBeUndefined();
     expect(variables.KNORIA_GRAPH_READER_FUNCTION_NAME).toBeUndefined();
@@ -743,6 +754,43 @@ describe('app', () => {
     for (const name of ['McpUrl', 'McpClientId', 'McpIssuer', 'McpScope']) {
       expect(app.toJSON().Outputs[name]).toBeDefined();
     }
+  });
+
+  test('the web API has no OAuth state writes and invokes only explicit management commands', () => {
+    const statements = Object.values(app.findResources('AWS::IAM::Policy'))
+      .filter((policy) =>
+        JSON.stringify(policy.Properties.Roles).includes('ApiFunctionServiceRole'),
+      )
+      .flatMap((policy) => policy.Properties.PolicyDocument.Statement);
+    const state = statements.filter((statement: { Action: string | string[] }) =>
+      [statement.Action].flat().some((action) => action.startsWith('dynamodb:')),
+    );
+    expect(JSON.stringify(state)).not.toContain('McpAuthorization');
+    const [, api] = lambdaNamed('ApiFunction');
+    expect(
+      JSON.stringify(api.Properties.Environment.Variables.KNORIA_MCP_MANAGEMENT_FUNCTION_NAME),
+    ).toContain('McpAuthorizationManagement');
+    expect(api.Properties.Environment.Variables.KNORIA_MCP_AUTH_TABLE_NAME).toBeUndefined();
+    expect(
+      JSON.stringify(
+        statements.filter((statement: { Action: string | string[] }) =>
+          [statement.Action].flat().includes('lambda:InvokeFunction'),
+        ),
+      ),
+    ).not.toContain('McpAuthorizationFunction');
+    const [, management] = lambdaNamed('McpAuthorizationManagement');
+    expect(management.Properties.Handler).toBe('knoria_mcp.oauth_management.handler');
+    expect(management.Properties.ReservedConcurrentExecutions).toBe(2);
+    expect(management.Properties.Environment.Variables.KNORIA_ORIGIN_SECRET).toBeUndefined();
+    const [, authority] = lambdaNamed('McpAuthorizationFunction');
+    expect(authority.Properties.Environment.Variables.KNORIA_MCP_CIMD_HOSTS).toBe('[]');
+    expect(
+      statements.some(
+        (statement: { Action: string | string[]; Resource: unknown }) =>
+          [statement.Action].flat().includes('lambda:InvokeFunction') &&
+          JSON.stringify(statement.Resource).includes('McpAuthorizationManagement'),
+      ),
+    ).toBe(true);
   });
 
   test('users are created by administrators and sign in with a username or email', () => {
@@ -876,7 +924,23 @@ describe('app', () => {
     const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
     const config = distribution.Properties.DistributionConfig;
     expect(config.CustomErrorResponses).toBeUndefined();
-    expect(config.CacheBehaviors).toEqual([
+    const oauthPaths = ['/oauth/mcp/*', '/.well-known/oauth-authorization-server'];
+    const oauth = config.CacheBehaviors.filter((b: { PathPattern: string }) =>
+      oauthPaths.includes(b.PathPattern),
+    );
+    expect(oauth).toHaveLength(2);
+    for (const behavior of oauth) {
+      expect(behavior.CachePolicyId).toBe('4135ea2d-6df8-44a3-9df3-4b5a84be39ad');
+      expect(behavior.FunctionAssociations).toBeUndefined();
+      expect(JSON.stringify(behavior.OriginRequestPolicyId)).toContain(
+        'McpAuthorizationOriginRequest',
+      );
+    }
+    expect(
+      config.CacheBehaviors.filter(
+        (b: { PathPattern: string }) => !oauthPaths.includes(b.PathPattern),
+      ),
+    ).toEqual([
       expect.objectContaining({
         PathPattern: '/api/*',
         AllowedMethods: expect.arrayContaining(['POST', 'DELETE']),
@@ -1048,9 +1112,7 @@ describe('app', () => {
     expect(JSON.stringify(deployment.Properties.SourceMarkers)).toContain(
       JSON.stringify({ 'Fn::GetAtt': [answerer, 'AgentRuntimeArn'] }),
     );
-    expect(JSON.stringify(deployment.Properties.SourceMarkers)).toContain(
-      JSON.stringify(app.toJSON().Outputs.McpClientId.Value),
-    );
+    expect(app.toJSON().Outputs.McpClientId.Value).toBe('knoria-quick');
     expect(deployment.DependsOn).toEqual(
       expect.arrayContaining([
         lambdaNamed('ApiFunction')[0],
@@ -1416,9 +1478,6 @@ describe('app', () => {
   test('only CloudFront reaches the API: its origin carries a secret the API checks, and the API has a concurrency of its own', () => {
     const [secretId] = Object.keys(app.findResources('AWS::SecretsManager::Secret'));
     expect(secretId).toMatch(/^OriginVerify/);
-    const resolved = {
-      'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: secretId }, Match.anyValue()]],
-    };
     const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
     const origins = distribution.Properties.DistributionConfig.Origins;
     const api = origins.filter((o: { OriginCustomHeaders?: unknown[] }) => o.OriginCustomHeaders);
@@ -1431,7 +1490,8 @@ describe('app', () => {
       ReservedConcurrentExecutions: 50,
       Environment: {
         Variables: Match.objectLike({
-          KNORIA_ORIGIN_SECRET: Match.objectLike(resolved),
+          KNORIA_ORIGIN_DIGEST: Match.anyValue(),
+          KNORIA_ORIGIN_SECRET: Match.absent(),
           KNORIA_ORIGIN_CHECK: 'enforce',
         }),
       },
@@ -1440,6 +1500,56 @@ describe('app', () => {
     expect(Object.keys(worker.Properties.Environment.Variables)).not.toContain(
       'KNORIA_ORIGIN_SECRET',
     );
+  });
+
+  test('the API receives only a digest of the exact origin secret version used by CloudFront', () => {
+    const [digestId] = Object.entries(app.toJSON().Resources).find(([, value]) => {
+      const resource = value as { Properties?: { SecretArn?: unknown } };
+      return resource.Properties?.SecretArn !== undefined;
+    })!;
+    const [, api] = lambdaNamed('ApiFunction');
+    expect(api.Properties.Environment.Variables.KNORIA_ORIGIN_SECRET).toBeUndefined();
+    expect(JSON.stringify(api.Properties.Environment.Variables.KNORIA_ORIGIN_DIGEST)).toContain(
+      digestId,
+    );
+    expect(JSON.stringify(api.Properties.Environment.Variables.KNORIA_ORIGIN_DIGEST)).toContain(
+      'Digest',
+    );
+    const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
+    const origin = distribution.Properties.DistributionConfig.Origins.find(
+      (item: { OriginCustomHeaders?: unknown }) => item.OriginCustomHeaders,
+    );
+    expect(JSON.stringify(origin.OriginCustomHeaders)).toContain(digestId);
+    expect(JSON.stringify(origin.OriginCustomHeaders)).toContain('VersionId');
+    for (const prefix of ['McpFunction', 'McpAuthorizationFunction']) {
+      const [, receiver] = lambdaNamed(prefix);
+      expect(receiver.Properties.Environment.Variables.KNORIA_ORIGIN_SECRET).toBeUndefined();
+      expect(receiver.Properties.Environment.Variables.KNORIA_ORIGIN_DIGEST).toEqual(
+        api.Properties.Environment.Variables.KNORIA_ORIGIN_DIGEST,
+      );
+      expect(receiver.Properties.Environment.Variables.KNORIA_ORIGIN_CHECK).toBe('enforce');
+    }
+    const [, generator] = lambdaNamed('OriginDigestFunction');
+    const roleId = generator.Properties.Role['Fn::GetAtt'][0];
+    const statements = Object.values(app.findResources('AWS::IAM::Policy'))
+      .filter((policy) =>
+        policy.Properties.Roles.some((role: { Ref?: string }) => role.Ref === roleId),
+      )
+      .flatMap((policy) => policy.Properties.PolicyDocument.Statement);
+    const reads = statements.filter((statement: { Action: string | string[] }) =>
+      [statement.Action].flat().some((action) => action.startsWith('secretsmanager:')),
+    );
+    expect(reads).toHaveLength(1);
+    expect(reads[0].Action).toBe('secretsmanager:GetSecretValue');
+    expect(JSON.stringify(reads[0].Resource)).toContain('OriginVerify');
+  });
+
+  test('all origin-checked receivers support the configured rotation report window', () => {
+    for (const prefix of ['ApiFunction', 'McpFunction', 'McpAuthorizationFunction']) {
+      const [, receiver] = lambdaNamed(prefix, rotatingApp);
+      expect(receiver.Properties.Environment.Variables.KNORIA_ORIGIN_CHECK).toBe('report');
+      expect(receiver.Properties.Environment.Variables.KNORIA_ORIGIN_SECRET).toBeUndefined();
+    }
   });
 
   test('a flood the stage lets through cannot take every API execution', () => {
@@ -1458,6 +1568,29 @@ describe('app', () => {
     expect(burst).toBeLessThanOrEqual(reserved);
     expect(rate).toBeLessThanOrEqual(reserved);
     expect(reserved).toBeGreaterThanOrEqual(3 * 14);
+  });
+
+  test('report mode alarms even without traffic and enforce clears the configured warning', () => {
+    for (const [template, state] of [
+      [rotatingApp, 1],
+      [app, 0],
+    ] as const) {
+      const alarms = template.findResources('AWS::CloudWatch::Alarm');
+      const alarm = Object.entries(alarms).find(([id]) =>
+        id.includes('OriginVerificationDisabled'),
+      )![1];
+      expect(
+        alarm.Properties.Metrics.find((entry: { Expression?: string }) => entry.Expression)
+          ?.Expression,
+      ).toBe(`FILL(requests, 0) * 0 + ${state}`);
+      expect(alarm.Properties.Threshold).toBe(1);
+      expect(alarm.Properties.EvaluationPeriods).toBe(1);
+      expect(alarm.Properties.AlarmActions).toHaveLength(1);
+      expect(
+        alarm.Properties.Metrics.find((entry: { MetricStat?: unknown }) => entry.MetricStat)
+          ?.MetricStat.Period,
+      ).toBe(60);
+    }
   });
 
   test('a rotated origin secret is taken by CloudFront and the API together, by its version', () => {
@@ -1695,7 +1828,8 @@ describe('app', () => {
     // async invocations, seven kinds of run, the API's 5xx, and the answers' failed share,
     // latency and model cost, the progress stream's lag, and the analysis queue's dead
     // letters.
-    expect(alarms).toHaveLength(12 * 2 + 3 + 7 + 1 + 3 + 1 + 1);
+    // Also warn while origin verification is disabled for rotation.
+    expect(alarms).toHaveLength(16 * 2 + 3 + 7 + 1 + 3 + 1 + 1 + 1 + 1);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );
@@ -1760,7 +1894,18 @@ describe('app', () => {
     expect(JSON.stringify(config.WebACLId)).toContain('ExportsReader');
     const [policyId] = Object.keys(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
     for (const behavior of [config.DefaultCacheBehavior, ...config.CacheBehaviors]) {
-      expect(behavior.ResponseHeadersPolicyId).toEqual({ Ref: policyId });
+      if (
+        ['/oauth/mcp/*', '/.well-known/oauth-authorization-server'].includes(behavior.PathPattern)
+      ) {
+        expect(JSON.stringify(behavior.ResponseHeadersPolicyId)).toContain(
+          'McpAuthorizationHeaders',
+        );
+        const policy =
+          app.toJSON().Resources[behavior.ResponseHeadersPolicyId.Ref].Properties
+            .ResponseHeadersPolicyConfig;
+        expect(policy.SecurityHeadersConfig.ContentSecurityPolicy.Override).toBe(false);
+        expect(policy.SecurityHeadersConfig.ReferrerPolicy.ReferrerPolicy).toBe('same-origin');
+      } else expect(behavior.ResponseHeadersPolicyId).toEqual({ Ref: policyId });
     }
     app.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
       ResponseHeadersPolicyConfig: Match.objectLike({
@@ -1832,10 +1977,6 @@ describe('app', () => {
     expect(routes.map((r) => r.Properties.RouteKey)).not.toContain('ANY /api/mcp');
   });
 
-  test('the legacy install must name an MCP callback', () => {
-    expect(legacyWithoutCallback).toBe('MCP needs an explicit list of 1–20 OAuth callbacks');
-  });
-
   test('the API names the worker role a customer role trusts, as the install names it', () => {
     for (const [template, role] of [
       [app, 'text2sql-api-role'],
@@ -1899,6 +2040,7 @@ describe('edge', () => {
       [0, 'AWSManagedRulesAmazonIpReputationList'],
       [1, 'RequestsPerIp'],
       [2, 'AWSManagedRulesKnownBadInputsRuleSet'],
+      [4, 'McpAuthorizationPerIp'],
       [3, 'AWSManagedRulesCommonRuleSet'],
     ]);
     expect(rules[1].Statement.RateBasedStatement).toEqual({
@@ -1907,7 +2049,7 @@ describe('edge', () => {
       AggregateKeyType: 'IP',
     });
     expect(rules[1].Action).toEqual({ Block: { CustomResponse: { ResponseCode: 429 } } });
-    for (const rule of [rules[0], rules[2], rules[3]]) {
+    for (const rule of rules.filter((r) => r.Statement.ManagedRuleGroupStatement)) {
       expect(rule.OverrideAction).toEqual({ None: {} });
       expect(rule.Statement.ManagedRuleGroupStatement.VendorName).toBe('AWS');
     }
@@ -2079,27 +2221,35 @@ test('realtime observes retained data and keeps ephemeral subscriptions in its o
 });
 
 const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
-test.each(['graph', 'steward', 'answerer', 'evaluator', 'mcp', 'realtime'])(
-  'the %s role is granted what it does and nothing else',
-  (who) => {
-    const spec = narrow[who] as { role: string; actions: string[]; own: string[] };
-    const granted = new Set<string>();
-    for (const resource of Object.values(app.toJSON().Resources) as {
-      Type: string;
-      Properties: {
-        Roles?: unknown[];
-        PolicyDocument: { Statement: { Action: string | string[] }[] };
-      };
-    }[]) {
-      if (resource.Type !== 'AWS::IAM::Policy') continue;
-      if (!(resource.Properties.Roles ?? []).some((r) => JSON.stringify(r).includes(spec.role)))
-        continue;
-      for (const s of resource.Properties.PolicyDocument.Statement)
-        for (const a of [s.Action].flat()) granted.add(a);
-    }
-    expect([...granted].sort()).toEqual([...new Set([...spec.actions, ...spec.own])].sort());
-  },
-);
+test.each([
+  'graph',
+  'steward',
+  'answerer',
+  'evaluator',
+  'mcp',
+  'realtime',
+  'mcp_auth',
+  'mcp_audit',
+  'mcp_identity_sync',
+  'mcp_management',
+])('the %s role is granted what it does and nothing else', (who) => {
+  const spec = narrow[who] as { role: string; actions: string[]; own: string[] };
+  const granted = new Set<string>();
+  for (const resource of Object.values(app.toJSON().Resources) as {
+    Type: string;
+    Properties: {
+      Roles?: unknown[];
+      PolicyDocument: { Statement: { Action: string | string[] }[] };
+    };
+  }[]) {
+    if (resource.Type !== 'AWS::IAM::Policy') continue;
+    if (!(resource.Properties.Roles ?? []).some((r) => JSON.stringify(r).includes(spec.role)))
+      continue;
+    for (const s of resource.Properties.PolicyDocument.Statement)
+      for (const a of [s.Action].flat()) granted.add(a);
+  }
+  expect([...granted].sort()).toEqual([...new Set([...spec.actions, ...spec.own])].sort());
+});
 
 test('the CSV scoped reader reads CSV data alone, and only the worker may assume it', () => {
   const roles = app.findResources('AWS::IAM::Role');

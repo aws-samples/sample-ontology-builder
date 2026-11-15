@@ -9,10 +9,22 @@ import {
 } from 'aws-cdk-lib/aws-s3';
 import { CfnIndex, CfnVectorBucket } from 'aws-cdk-lib/aws-s3vectors';
 import type { Construct } from 'constructs';
+import { Key, KeySpec, KeyUsage } from 'aws-cdk-lib/aws-kms';
+import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 
 /** Stateful resources. Retained on stack deletion so the app stack can be rebuilt freely. */
+export interface DataStackProps extends StackProps {
+  mcpSigningGenerations?: string[];
+  mcpActiveSigningGeneration?: string;
+  mcpAuthorizationRoleName?: string;
+}
+
 export class DataStack extends Stack {
   readonly table: TableV2;
+  readonly mcpAuthorization: TableV2;
+  readonly mcpSigningKey: Key;
+  readonly mcpSigningKeys: Record<string, Key> = {};
+  readonly mcpLoginKey: Key;
   /** Captured catalogs and, later, knowledge snapshots. Objects are never overwritten. */
   readonly artifacts: Bucket;
   /** Uploaded CSV files and the Parquet tables made from them. */
@@ -35,8 +47,90 @@ export class DataStack extends Stack {
    */
   readonly documentVectors: CfnIndex;
 
-  constructor(scope: Construct, id: string, props?: StackProps) {
+  constructor(scope: Construct, id: string, props?: DataStackProps) {
     super(scope, id, props);
+    this.mcpAuthorization = new TableV2(this, 'McpAuthorization', {
+      partitionKey: { name: 'PK', type: AttributeType.STRING },
+      sortKey: { name: 'SK', type: AttributeType.STRING },
+      billing: Billing.onDemand(),
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      deletionProtection: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+      timeToLiveAttribute: 'expires_at',
+      dynamoStream: StreamViewType.NEW_IMAGE,
+      globalSecondaryIndexes: [
+        {
+          indexName: 'Owners',
+          partitionKey: { name: 'GSI1PK', type: AttributeType.STRING },
+          sortKey: { name: 'GSI1SK', type: AttributeType.STRING },
+        },
+        {
+          indexName: 'Usernames',
+          partitionKey: { name: 'GSI2PK', type: AttributeType.STRING },
+          sortKey: { name: 'GSI2SK', type: AttributeType.STRING },
+        },
+      ],
+    });
+    const generations = props?.mcpSigningGenerations ?? ['1'];
+    const active = props?.mcpActiveSigningGeneration ?? '1';
+    if (
+      !generations.includes(active) ||
+      generations.some((generation) => !/^[A-Za-z0-9-]{1,24}$/.test(generation))
+    )
+      throw new Error('MCP signing generations must include the active generation.');
+    for (const generation of new Set(generations)) {
+      this.mcpSigningKeys[generation] = new Key(
+        this,
+        generation === '1' ? 'McpSigningKey' : `McpSigningKey${generation}`,
+        {
+          description: 'Knoria MCP access-token signing; retained during explicit key rotation',
+          keySpec: KeySpec.RSA_3072,
+          keyUsage: KeyUsage.SIGN_VERIFY,
+          enableKeyRotation: false,
+          removalPolicy: RemovalPolicy.RETAIN,
+        },
+      );
+    }
+    const authorityRole = props?.mcpAuthorizationRoleName ?? `Knoria-App-McpAuth-${this.region}`;
+    for (const key of Object.values(this.mcpSigningKeys)) {
+      key.addToResourcePolicy(
+        new PolicyStatement({
+          effect: Effect.DENY,
+          principals: [new AnyPrincipal()],
+          actions: ['kms:Sign'],
+          resources: ['*'],
+          conditions: {
+            ArnNotEquals: {
+              'aws:PrincipalArn': `arn:${this.partition}:iam::${this.account}:role/${authorityRole}`,
+            },
+          },
+        }),
+      );
+    }
+    this.mcpSigningKey = this.mcpSigningKeys[active];
+    this.mcpLoginKey = new Key(this, 'McpLoginKey', {
+      description: 'Knoria MCP transient login state, upstream secret and audit encryption',
+      enableKeyRotation: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    this.mcpLoginKey.addToResourcePolicy(
+      new PolicyStatement({
+        principals: [new ServicePrincipal(`logs.${this.region}.amazonaws.com`)],
+        actions: [
+          'kms:Encrypt',
+          'kms:Decrypt',
+          'kms:ReEncrypt*',
+          'kms:GenerateDataKey*',
+          'kms:DescribeKey',
+        ],
+        resources: ['*'],
+        conditions: {
+          ArnLike: {
+            'kms:EncryptionContext:aws:logs:arn': `arn:${this.partition}:logs:${this.region}:${this.account}:log-group:/knoria/*/mcp-audit`,
+          },
+        },
+      }),
+    );
     this.table = new TableV2(this, 'Table', {
       partitionKey: { name: 'PK', type: AttributeType.STRING },
       sortKey: { name: 'SK', type: AttributeType.STRING },

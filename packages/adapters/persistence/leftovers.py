@@ -14,6 +14,7 @@ since the listing is refused.
 
 import contextlib
 import json
+import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
@@ -100,7 +101,11 @@ def discover(
         for item in page["Items"]:
             # An erased project's tombstone is no leftover: the sweep keeps it while a
             # late write may still land (project_deletion.ERASED), then forgets it.
-            if item["SK"] != ERASED:
+            admission = item["SK"] == "ADMISSION" and re.fullmatch(
+                r"MCP_MANAGEMENT#[a-f0-9]{64}", item["PK"]
+            )
+            # Global admission leases belong to the API, not to a deleted project.
+            if item["SK"] != ERASED and not admission:
                 items[item["PK"]].append(item)
         if "LastEvaluatedKey" not in page:
             break

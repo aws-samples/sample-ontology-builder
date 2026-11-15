@@ -1,15 +1,10 @@
-"""Cognito access tokens explicitly bound to this MCP resource, not API token passthrough."""
+"""Configuration for Knoria-issued, connection-bound MCP access tokens."""
 
-import asyncio
 import os
 from dataclasses import dataclass
-from typing import Any
 from urllib.parse import urlsplit
 
-import jwt
-from mcp.server.auth.provider import AccessToken
-
-from application.mcp_connections import McpGrantStore
+from application.mcp_oauth.tokens import SCOPE
 
 
 def _url(value: str, name: str, *, local: bool = False) -> str:
@@ -38,8 +33,8 @@ def _url(value: str, name: str, *, local: bool = False) -> str:
 class AuthConfig:
     issuer: str
     resource_url: str
-    client_id: str
-    scope: str
+    allowed_key_ids: tuple[str, ...]
+    scope: str = SCOPE
     allowed_hosts: tuple[str, ...] = ()
     allowed_origins: tuple[str, ...] = ()
 
@@ -49,8 +44,8 @@ class AuthConfig:
                 "The MCP issuer must use its exact canonical URL without a trailing slash."
             )
         _url(self.resource_url, "MCP resource", local=True)
-        if not self.client_id or not self.scope or any(c.isspace() for c in self.scope):
-            raise ValueError("MCP client ID and one required OAuth scope must be configured.")
+        if not self.allowed_key_ids or self.scope != SCOPE or urlsplit(self.issuer).path:
+            raise ValueError("Knoria issuer, signing keys and MCP scope must be configured.")
         if self.resource_url.endswith("/") or not urlsplit(self.resource_url).path:
             raise ValueError(
                 "The MCP resource must name its endpoint path without a trailing slash."
@@ -70,8 +65,10 @@ class AuthConfig:
         return cls(
             issuer=os.environ.get("KNORIA_MCP_ISSUER", ""),
             resource_url=os.environ.get("KNORIA_MCP_RESOURCE_URL", ""),
-            client_id=os.environ.get("KNORIA_MCP_CLIENT_ID", ""),
-            scope=os.environ.get("KNORIA_MCP_SCOPE", ""),
+            allowed_key_ids=tuple(
+                filter(None, os.environ.get("KNORIA_MCP_SIGNING_KIDS", "").split(","))
+            ),
+            scope=os.environ.get("KNORIA_MCP_SCOPE", SCOPE),
             allowed_hosts=tuple(
                 filter(None, os.environ.get("KNORIA_MCP_ALLOWED_HOSTS", "").split(","))
             ),
@@ -91,72 +88,3 @@ class AuthConfig:
     @property
     def origins(self) -> list[str]:
         return list(dict.fromkeys(self.allowed_origins))
-
-
-class CognitoTokenVerifier:
-    def __init__(
-        self, config: AuthConfig, keys: Any = None, grants: McpGrantStore | None = None
-    ) -> None:
-        self.config = config
-        self.grants = grants
-        self.keys = keys or jwt.PyJWKClient(
-            f"{config.issuer}/.well-known/jwks.json",
-            cache_keys=False,
-            cache_jwk_set=True,
-            lifespan=300,
-            timeout=5,
-        )
-
-    async def verify_token(self, token: str) -> AccessToken | None:
-        # JWT key discovery is blocking; it must not hold other authenticated requests.
-        return await asyncio.to_thread(self._verify, token)
-
-    def _verify(self, token: str) -> AccessToken | None:
-        if not token or len(token) > 16_000:
-            return None
-        try:
-            key = self.keys.get_signing_key_from_jwt(token)
-            claims = jwt.decode(
-                token,
-                key.key,
-                algorithms=["RS256"],
-                issuer=self.config.issuer,
-                audience=self.config.resource_url,
-                options={"require": ["exp", "iss", "sub", "aud", "token_use", "client_id"]},
-            )
-            if (
-                claims["token_use"] != "access"
-                or not isinstance(claims["client_id"], str)
-                or claims["aud"] != self.config.resource_url
-                or not isinstance(claims["sub"], str)
-                or not 1 <= len(claims["sub"]) <= 240
-                or not isinstance(claims.get("scope", ""), str)
-            ):
-                return None
-            project_ids = None
-            if claims["client_id"] != self.config.client_id:
-                grant = self.grants.get(claims["client_id"]) if self.grants else None
-                if (
-                    grant is None
-                    or grant.client_id != claims["client_id"]
-                    or grant.owner != claims["sub"]
-                    or not grant.project_ids
-                ):
-                    return None
-                project_ids = grant.project_ids
-            return AccessToken(
-                token=token,
-                client_id=claims["client_id"],
-                subject=claims["sub"],
-                scopes=claims.get("scope", "").split(),
-                expires_at=int(claims["exp"]),
-                resource=self.config.resource_url,
-                claims={
-                    "iss": claims["iss"],
-                    "username": claims.get("username", claims["sub"]),
-                    **({"project_ids": project_ids} if project_ids is not None else {}),
-                },
-            )
-        except jwt.PyJWTError, jwt.PyJWKClientError, ValueError, KeyError, TypeError:
-            # Neither the token nor provider diagnostics enter a tool result or the log.
-            return None

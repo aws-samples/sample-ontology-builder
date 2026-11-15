@@ -16,7 +16,15 @@ from core.query.firewall import EVERYTHING, DataScope
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
-    "DynamoProjectRepository": ("answerer", "api", "evaluator", "steward", "worker", "mcp"),
+    "DynamoProjectRepository": (
+        "answerer",
+        "api",
+        "evaluator",
+        "steward",
+        "worker",
+        "mcp",
+        "mcp_auth",
+    ),
 }
 
 

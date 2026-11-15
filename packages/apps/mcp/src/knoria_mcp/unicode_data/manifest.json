@@ -1,0 +1,23 @@
+{
+  "sources": {
+    "scripts": {
+      "filename": "Scripts.txt",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/Scripts.txt",
+      "sha256": "9f5e50d3abaee7d6ce09480f325c706f485ae3240912527e651954d2d6b035bf",
+      "version": "17.0.0"
+    },
+    "confusables": {
+      "filename": "confusables.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/security/confusables.txt",
+      "sha256": "6ed3ee967c9dfdf6677d563c9985182fbc50a2efb7d6059cd57b2e2ce18f5b92",
+      "version": "18.0.0"
+    },
+    "derived": {
+      "filename": "DerivedCoreProperties.txt",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt",
+      "sha256": "24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08",
+      "version": "17.0.0"
+    }
+  },
+  "output_sha256": "4ec000b14c0163bf62f408c9b705e8e8c3c53b9fa4b5f241e914b51d115b8707"
+}

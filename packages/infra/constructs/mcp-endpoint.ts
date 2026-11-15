@@ -10,16 +10,9 @@ import {
   type IOrigin,
   type IResponseHeadersPolicy,
 } from 'aws-cdk-lib/aws-cloudfront';
-import {
-  CfnManagedLoginBranding,
-  OAuthScope,
-  UserPoolClient,
-  UserPoolResourceServer,
-  ResourceServerScope,
-  type IUserPool,
-} from 'aws-cdk-lib/aws-cognito';
 import { PolicyStatement, Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
+import type { IKey } from 'aws-cdk-lib/aws-kms';
 import type { IBucket } from 'aws-cdk-lib/aws-s3';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
 import { Tracing, type IFunction } from 'aws-cdk-lib/aws-lambda';
@@ -31,7 +24,8 @@ export interface McpEndpointProps {
   httpApi: HttpApi;
   apiOrigin: IOrigin;
   distribution: Distribution;
-  userPool: IUserPool;
+  authorizationTable: ITableV2;
+  publishedSigningKeys: IKey[];
   table: ITableV2;
   artifacts: IBucket;
   documents: IBucket;
@@ -39,7 +33,7 @@ export interface McpEndpointProps {
   questionWorker: IFunction;
   environment: Record<string, string>;
   appUrl: string;
-  originSecret: string;
+  originDigest: string;
   originCheck: 'off' | 'report' | 'enforce';
   responseHeadersPolicy: IResponseHeadersPolicy;
   callbackUrls: string[];
@@ -53,23 +47,6 @@ function configuredUrl(value: string): URL {
   } catch {
     throw new Error('MCP callback and CORS entries must be valid absolute URLs');
   }
-}
-
-function callbacks(urls: string[]): string[] {
-  if (!urls?.length || urls.length > 20)
-    throw new Error('MCP needs an explicit list of 1–20 OAuth callbacks');
-  for (const value of urls) {
-    const url = configuredUrl(value);
-    if (
-      url.username ||
-      url.password ||
-      url.hash ||
-      value.includes('*') ||
-      (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === 'localhost'))
-    )
-      throw new Error('MCP OAuth callbacks must use HTTPS, or localhost HTTP for development');
-  }
-  return [...new Set(urls)];
 }
 
 function origins(values: string[]): string[] {
@@ -90,7 +67,6 @@ function origins(values: string[]): string[] {
 /** Stateless JSON Streamable HTTP: data questions are durable jobs polled by get_question. */
 export class McpEndpoint extends Construct {
   readonly function: PythonFunction;
-  readonly client: UserPoolClient;
   readonly resourceUrl: string;
   readonly issuerUrl: string;
   readonly scope: string;
@@ -101,41 +77,10 @@ export class McpEndpoint extends Construct {
     super(scope, id);
     const stack = Stack.of(this);
     this.resourceUrl = `${props.appUrl}/api/mcp`;
-    this.issuerUrl = `https://cognito-idp.${stack.region}.${stack.urlSuffix}/${props.userPool.userPoolId}`;
-    const access = new ResourceServerScope({
-      scopeName: 'access',
-      scopeDescription: 'Use Knoria MCP with the signed-in user’s project permissions',
-    });
-    const resource = new UserPoolResourceServer(this, 'Resource', {
-      userPool: props.userPool,
-      identifier: this.resourceUrl,
-      userPoolResourceServerName: 'Knoria MCP',
-      scopes: [access],
-    });
-    this.scope = `${this.resourceUrl}/access`;
-    const redirects = callbacks(props.callbackUrls);
-    this.callbackUrls = [...new Set([...redirects, `${props.appUrl}/mcp/callback`])];
+    this.issuerUrl = props.appUrl;
+    this.scope = 'mcp:access';
+    this.callbackUrls = [...new Set([...props.callbackUrls, `${props.appUrl}/mcp/callback`])];
     const allowedOrigins = origins(props.allowedOrigins);
-    this.client = new UserPoolClient(this, 'Client', {
-      userPool: props.userPool,
-      generateSecret: false,
-      authFlows: {},
-      preventUserExistenceErrors: true,
-      enableTokenRevocation: true,
-      accessTokenValidity: Duration.minutes(15),
-      refreshTokenValidity: Duration.days(7),
-      oAuth: {
-        flows: { authorizationCodeGrant: true },
-        scopes: [OAuthScope.OPENID, OAuthScope.resourceServer(resource, access)],
-        callbackUrls: this.callbackUrls,
-      },
-    });
-    new CfnManagedLoginBranding(this, 'LoginBranding', {
-      userPoolId: props.userPool.userPoolId,
-      clientId: this.client.userPoolClientId,
-      useCognitoProvidedValues: !props.loginBrandingSettings,
-      ...(props.loginBrandingSettings ? { settings: props.loginBrandingSettings } : {}),
-    });
     const logs = new LogGroup(this, 'Logs', {
       retention: RetentionDays.ONE_MONTH,
       removalPolicy: RemovalPolicy.DESTROY,
@@ -145,6 +90,23 @@ export class McpEndpoint extends Construct {
       description: 'Knoria MCP: scoped knowledge reads and question intake only',
     });
     logs.grantWrite(this.role);
+    this.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['kms:GetPublicKey'],
+        resources: props.publishedSigningKeys.map((key) => key.keyArn),
+      }),
+    );
+    this.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['dynamodb:GetItem'],
+        resources: [props.authorizationTable.tableArn],
+        conditions: {
+          'ForAllValues:StringLike': {
+            'dynamodb:LeadingKeys': ['CONNECTION#*', 'OWNER#*', 'KEY_POLICY'],
+          },
+        },
+      }),
+    );
     this.role.addToPrincipalPolicy(
       new PolicyStatement({
         actions: ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query'],
@@ -223,11 +185,15 @@ export class McpEndpoint extends Construct {
       environment: {
         ...props.environment,
         KNORIA_QUESTION_FUNCTION_NAME: props.questionWorker.functionName,
-        KNORIA_ORIGIN_SECRET: props.originSecret,
+        KNORIA_ORIGIN_DIGEST: props.originDigest,
         KNORIA_ORIGIN_CHECK: props.originCheck,
         KNORIA_MCP_ISSUER: this.issuerUrl,
         KNORIA_MCP_RESOURCE_URL: this.resourceUrl,
-        KNORIA_MCP_CLIENT_ID: this.client.userPoolClientId,
+        KNORIA_MCP_AUTH_TABLE_NAME: props.authorizationTable.tableName,
+        KNORIA_MCP_SIGNING_KIDS: props.publishedSigningKeys.map((key) => key.keyId).join(','),
+        KNORIA_MCP_PUBLIC_KEYS: JSON.stringify(
+          Object.fromEntries(props.publishedSigningKeys.map((key) => [key.keyId, key.keyArn])),
+        ),
         KNORIA_MCP_SCOPE: this.scope,
         KNORIA_MCP_ALLOWED_HOSTS: apiHost,
         KNORIA_MCP_ALLOWED_ORIGINS: allowedOrigins.join(','),

@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import time
 from types import SimpleNamespace
@@ -50,18 +51,24 @@ def test_warm_lambda_invocations_have_fresh_session_managers_and_independent_use
         async def verify_token(self, user):
             return AccessToken(
                 token=user,
-                client_id=auth_config.client_id,
+                client_id="app",
                 subject=user,
                 resource=auth_config.resource_url,
                 scopes=[auth_config.scope],
                 expires_at=int(time.time()) + 300,
-                claims={"iss": auth_config.issuer},
+                claims={
+                    "iss": auth_config.issuer,
+                    "connection_id": "test-connection",
+                    "project_ids": None,
+                },
             )
 
     monkeypatch.setattr(
         lambda_handler,
         "get_settings",
-        lambda: SimpleNamespace(origin_check="enforce", origin_secret="s" * 48),
+        lambda: SimpleNamespace(
+            origin_check="enforce", origin_digest=hashlib.sha256(("s" * 48).encode()).hexdigest()
+        ),
     )
     monkeypatch.setattr(lambda_handler, "services", lambda: api_app)
     monkeypatch.setattr(lambda_handler, "verifier", lambda: Tokens())
@@ -86,7 +93,9 @@ def test_origin_verification_happens_before_any_backend_is_built(monkeypatch):
     monkeypatch.setattr(
         lambda_handler,
         "get_settings",
-        lambda: SimpleNamespace(origin_check="enforce", origin_secret="s" * 48),
+        lambda: SimpleNamespace(
+            origin_check="enforce", origin_digest=hashlib.sha256(("s" * 48).encode()).hexdigest()
+        ),
     )
 
     def forbidden():

@@ -31,6 +31,13 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, lazy: projectsPage },
           { path: 'projects/:projectId', lazy: projectPage },
+          {
+            path: 'connections',
+            lazy: () =>
+              import('../pages/project/McpConnectionsPage').then((m) => ({
+                Component: m.McpConnectionsPage,
+              })),
+          },
           { path: '*', element: <NotFound /> },
         ],
       },

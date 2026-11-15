@@ -26,6 +26,8 @@ CONSISTENT_ALWAYS = {"transact_get_items"}
 # moment late at worst (the screen holds the turn it accepted from its receipt and its
 # stream; a turn not listed yet is stopped through its question, which the turn reads).
 INDEXED = {
+    # Background identity reconciliation enumerates GSIs, then strongly reads each owner.
+    ("adapters/mcp_oauth_accounts.py", "page"),
     ("adapters/persistence/agent_store.py", "list"),
     ("adapters/persistence/change_store.py", "_pending"),
     ("adapters/persistence/repository.py", "list_for"),
