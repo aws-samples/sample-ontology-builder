@@ -17,13 +17,11 @@ const day = (value: string) =>
  * `revision` changes when the dialog made one, so the list and its usage follow.
  */
 export function ScopedConnections({
-  projectId,
   revision,
   open,
   onToggle,
   onRevoked,
 }: {
-  projectId: string;
   revision: number;
   open: boolean;
   onToggle: (open: boolean) => void;
@@ -38,7 +36,7 @@ export function ScopedConnections({
   const [said, setSaid] = useState<{ text: string; alert: boolean } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    scopedConnectionsApi.list(projectId, controller.signal).then(
+    scopedConnectionsApi.list(controller.signal).then(
       (value) => {
         if (controller.signal.aborted) return;
         setListed(value);
@@ -49,14 +47,19 @@ export function ScopedConnections({
       },
     );
     return () => controller.abort();
-  }, [projectId, revision, reload]);
+  }, [revision, reload]);
   const names = (connection: OwnedMcpConnection) =>
-    connection.projects.map((project) => project.name ?? t('mcp.connections.hidden')).join(', ');
+    connection.mode === 'all'
+      ? t('mcp.access.all')
+      : connection.projects
+          .map((project) => project.name ?? t('mcp.connections.hidden'))
+          .join(', ');
   const revoke = async (clientId: string) => {
     setPending(clientId);
     setSaid(null);
     try {
-      await scopedConnectionsApi.revoke(projectId, clientId);
+      if (clientId === '*') await scopedConnectionsApi.revokeAll();
+      else await scopedConnectionsApi.revoke(clientId);
       setSaid({ text: t('mcp.connections.revoked'), alert: false });
       onRevoked(clientId);
     } catch (failure) {
@@ -92,58 +95,92 @@ export function ScopedConnections({
         </p>
       )}
       {listed && listed.connections.length > 0 && (
-        <ul>
-          {listed.connections.map((connection) => (
-            <li key={connection.client_id}>
-              <div className="mcp-scoped-item">
-                <span className="mcp-scoped-projects">{names(connection)}</span>
-                <span className="field-hint">
-                  {t('mcp.connections.created', { date: day(connection.created_at) })}
-                  {connection.revoking && ` · ${t('mcp.connections.unfinished')}`}
-                </span>
-              </div>
-              {confirming === connection.client_id ? (
-                <div
-                  className="mcp-scoped-confirm"
-                  role="group"
-                  aria-label={t('mcp.connections.confirmLabel', { projects: names(connection) })}
-                >
-                  <p>{t('mcp.connections.confirm')}</p>
-                  <Button
-                    variant="danger"
-                    disabled={pending === connection.client_id}
-                    onClick={() => void revoke(connection.client_id)}
-                  >
-                    {t(
-                      pending === connection.client_id
-                        ? 'mcp.connections.working'
-                        : 'mcp.connections.confirmRevoke',
+        <>
+          {confirming === '*' ? (
+            <div role="group" aria-label={t('mcp.oauth.revokeAll')}>
+              <p>{t('mcp.oauth.confirmAll')}</p>
+              <Button variant="danger" disabled={Boolean(pending)} onClick={() => void revoke('*')}>
+                {t('mcp.connections.confirmRevoke')}
+              </Button>
+              <Button variant="ghost" disabled={Boolean(pending)} onClick={() => setConfirming('')}>
+                {t('mcp.connections.cancel')}
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="secondary"
+              disabled={Boolean(pending)}
+              onClick={() => setConfirming('*')}
+            >
+              {t('mcp.oauth.revokeAll')}
+            </Button>
+          )}
+          <ul>
+            {listed.connections.map((connection) => (
+              <li key={connection.id}>
+                <div className="mcp-scoped-item">
+                  <strong>
+                    {connection.status === 'reauthorization_required' ? (
+                      t('mcp.oauth.previous')
+                    ) : (
+                      <bdi>{connection.client_name}</bdi>
                     )}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    disabled={pending === connection.client_id}
-                    onClick={() => setConfirming('')}
-                  >
-                    {t('mcp.connections.cancel')}
-                  </Button>
+                  </strong>
+                  {connection.client_source !== 'first_party' && (
+                    <span className="field-hint">{t('mcp.oauth.unverified')}</span>
+                  )}
+                  <span className="mcp-scoped-projects">{names(connection)}</span>
+                  <span className="field-hint">
+                    {t('mcp.connections.created', { date: day(connection.created_at) })}
+                    {` · ${t('mcp.oauth.expires', { date: day(connection.expires_at) })}`}
+                    {connection.status === 'pending' && ` · ${t('mcp.oauth.pending')}`}
+                    {connection.status === 'reauthorization_required' &&
+                      ` · ${t('mcp.oauth.reconnect')}`}
+                  </span>
                 </div>
-              ) : (
-                <Button
-                  variant="secondary"
-                  aria-label={t('mcp.connections.revokeNamed', { projects: names(connection) })}
-                  disabled={Boolean(pending)}
-                  onClick={() => {
-                    setSaid(null);
-                    setConfirming(connection.client_id);
-                  }}
-                >
-                  {t('mcp.connections.revoke')}
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
+                {confirming === connection.id ? (
+                  <div
+                    className="mcp-scoped-confirm"
+                    role="group"
+                    aria-label={t('mcp.connections.confirmLabel', { projects: names(connection) })}
+                  >
+                    <p>{t('mcp.connections.confirm')}</p>
+                    <Button
+                      variant="danger"
+                      disabled={pending === connection.id}
+                      onClick={() => void revoke(connection.id)}
+                    >
+                      {t(
+                        pending === connection.id
+                          ? 'mcp.connections.working'
+                          : 'mcp.connections.confirmRevoke',
+                      )}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      disabled={pending === connection.id}
+                      onClick={() => setConfirming('')}
+                    >
+                      {t('mcp.connections.cancel')}
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    aria-label={t('mcp.connections.revokeNamed', { projects: names(connection) })}
+                    disabled={Boolean(pending)}
+                    onClick={() => {
+                      setSaid(null);
+                      setConfirming(connection.id);
+                    }}
+                  >
+                    {t('mcp.connections.revoke')}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </details>
   );

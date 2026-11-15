@@ -44,21 +44,17 @@ athena StopQueryExecution | athena:StopQueryExecution | worker api customer
 bedrock-runtime Converse | bedrock:InvokeModel | worker api steward answerer
 bedrock-runtime ConverseStream | bedrock:InvokeModelWithResponseStream | answerer
 bedrock-runtime InvokeModel | bedrock:InvokeModel | api worker mcp answerer
-cognito-idp DescribeUserPoolClient | cognito-idp:DescribeUserPoolClient | api
-cognito-idp CreateUserPoolClient | cognito-idp:CreateUserPoolClient | api
-cognito-idp DeleteUserPoolClient | cognito-idp:DeleteUserPoolClient | api
-cognito-idp CreateManagedLoginBranding | cognito-idp:CreateManagedLoginBranding | api
-dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer evaluator mcp
+dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer evaluator mcp mcp_auth
 dynamodb BatchWriteItem | dynamodb:BatchWriteItem | worker api
-dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator mcp realtime
+dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator mcp realtime mcp_auth
 dynamodb DeleteTable | - | none
-dynamodb GetItem | dynamodb:GetItem | worker api steward answerer evaluator mcp realtime
+dynamodb GetItem | dynamodb:GetItem | worker api steward answerer evaluator mcp realtime mcp_auth mcp_identity_sync mcp_management
 dynamodb ImportTable | - | none
-dynamodb PutItem | dynamodb:PutItem | worker api steward answerer evaluator mcp realtime
-dynamodb Query | dynamodb:Query | worker api steward answerer operator evaluator mcp realtime
+dynamodb PutItem | dynamodb:PutItem | worker api steward answerer evaluator mcp realtime mcp_auth
+dynamodb Query | dynamodb:Query | worker api steward answerer operator evaluator mcp realtime mcp_auth mcp_identity_sync
 dynamodb Scan | dynamodb:Scan | worker operator
-dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward answerer evaluator mcp realtime
-dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward answerer operator evaluator mcp
+dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward answerer evaluator mcp realtime mcp_auth mcp_identity_sync mcp_management
+dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward answerer operator evaluator mcp mcp_auth
 glue BatchCreatePartition | glue:BatchCreatePartition | worker
 glue CreateDatabase | glue:CreateDatabase | worker api
 glue CreateTable | glue:CreateTable | worker
@@ -93,3 +89,9 @@ s3 CompleteMultipartUpload | s3:PutObject | worker
 s3 CreateMultipartUpload | s3:PutObject | worker
 s3 UploadPart | s3:PutObject | worker
 s3 UploadPartCopy | s3:GetObject s3:PutObject | worker
+kms Sign | kms:Sign | mcp_auth
+kms GetPublicKey | kms:GetPublicKey | mcp mcp_auth
+kms Encrypt | kms:Encrypt | mcp_auth
+kms Decrypt | kms:Decrypt | mcp_auth
+secretsmanager GetSecretValue | secretsmanager:GetSecretValue | mcp_auth
+cognito-idp AdminGetUser | cognito-idp:AdminGetUser | mcp_auth mcp_identity_sync

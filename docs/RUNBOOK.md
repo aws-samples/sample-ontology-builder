@@ -127,14 +127,16 @@ narrow-roles의 `kept_one_release`, 그 infra 검사를 지웠다. 배포 뒤 an
   MCP·질문 전용 Lambda의 AccessDenied와 오류도 확인한다. 되돌릴 때는 원격 MCP 연결을
   중지한다. 이전 릴리스는 질문 상한·전용 역할을 제공하지 않는다.
 
-## API 원점 비밀 (OriginVerify)
+## API·MCP 원점 비밀 (OriginVerify)
 
-CloudFront는 `/api/*` 원점 요청에 `x-knoria-origin` 헤더를 붙인다. API Lambda 진입점(`packages/apps/api/src/knoria_api/lambda_handler.py`)은 이 헤더가 없거나 다른 요청을 403으로 거절한다. 두 쪽 모두 배포할 때 Secrets Manager의 `OriginVerify`를 동적 참조로 받는다.
+CloudFront는 `/api/*` 원점 요청에 `x-knoria-origin` 헤더를 붙인다. API Lambda 진입점(`packages/apps/api/src/knoria_api/lambda_handler.py`)은 이 헤더가 없거나 다른 요청을 403으로 거절한다. CloudFront는 `OriginVerify`의 지정 버전을 동적 참조로 받는다. API·MCP·인가 Lambda 환경에는 원문 대신
+`KNORIA_ORIGIN_DIGEST`가 들어간다. 배포용 함수가 같은 버전의 SHA-256 digest와 VersionId만
+반환하고 CloudFront와 세 수신 함수를 같은 버전에 묶는다. 런타임에 원점 비밀을 읽는 권한은 추가하지 않는다.
 
 ### 처음 켤 때
 
-1. `KNORIA_ORIGIN_CHECK=report mise run deploy-app`: 거절하지 않고 `origin.unverified`만 로그로 남긴다. CloudFront와 Lambda가 비밀을 받는 순서는 정해져 있지 않으므로, 그 사이 실제 사용자가 403을 받지 않게 한다.
-2. 화면을 몇 번 쓴 뒤, ApiLogs에서 `origin.unverified`가 0인지 확인한다. 이것으로 CloudFront 경로가 헤더를 싣고 있음이 확인된다.
+1. `KNORIA_ORIGIN_CHECK=report mise run deploy-app`: 원점 불일치로 거절하지 않고 API는 `origin.unverified`, MCP는 `mcp.origin_unverified`, 인가는 `oauth.origin_unverified`를 로그로 남긴다. CloudFront와 Lambda가 비밀을 받는 순서는 정해져 있지 않으므로, 그 사이 실제 사용자가 403을 받지 않게 한다.
+2. 화면과 MCP 로그인·호출·철회를 실행한 뒤 각 Lambda 로그에서 위 불일치 이벤트가 0인지 확인한다. 이것으로 CloudFront 경로가 헤더를 싣고 있음이 확인된다.
 3. `mise run deploy-app`(기본값 enforce).
 4. 확인:
    - execute-api 주소로 직접 보낸 요청은 403이어야 한다(`curl -s -o /dev/null -w '%{http_code}' https://<api-id>.execute-api.ap-northeast-2.amazonaws.com/api/health`).
@@ -142,18 +144,35 @@ CloudFront는 `/api/*` 원점 요청에 `x-knoria-origin` 헤더를 붙인다. A
 
 ### 교체 (rotation)
 
+배포가 고정한 VersionId의 staging label을 유지하고 배포·회전 확인 전에는 제거하지 않는다.
+고정한 버전이 없어지면 배포는 실패하며 다른 버전으로 자동 전환하지 않는다.
 CloudFormation은 동적 참조를 자기가 갱신하는 리소스에서만 다시 해석한다. 그래서 비밀 값만 바꾸면 아무것도 바뀌지 않는다. 새 버전을 이름으로 넘겨 CloudFront와 Lambda가 함께 갱신되게 한다.
 
 1. `aws secretsmanager put-secret-value --secret-id <OriginVerify ARN> --secret-string "$(openssl rand -hex 24)"`를 실행한다. 출력의 `VersionId`를 적어 둔다.
-2. `KNORIA_ORIGIN_CHECK=report KNORIA_ORIGIN_SECRET_VERSION=<VersionId> mise run deploy-app`: 두 쪽이 새 값을 받는 동안에는 거절하지 않는다.
-3. `origin.unverified`가 0인지 확인한 뒤 `KNORIA_ORIGIN_SECRET_VERSION=<VersionId> mise run deploy-app`으로 enforce로 돌린다.
+2. MCP 인가 서버가 함께 배포돼 있으면 MCP maintenance를 먼저 켠다.
+   `KNORIA_ORIGIN_CHECK=report KNORIA_ORIGIN_SECRET_VERSION=<VersionId> mise run deploy-app`: CloudFront와
+   API·MCP·인가 Lambda가 새 버전의 원문/digest를 받는 동안 원점 불일치로 거절하지 않는다.
+   세 Lambda에서 원점 불일치는 기록하며 OAuth·JWT·CSRF 검사는 유지한다.
+3. 세 Lambda의 위 불일치 이벤트가 0인지 확인한 뒤 `KNORIA_ORIGIN_SECRET_VERSION=<VersionId> mise run deploy-app`으로 enforce로 돌린다.
+   MCP 인증·철회를 확인한 뒤 maintenance를 해제한다.
    - 다음 배포에서 버전을 빼도 된다. 버전을 빼면 AWSCURRENT를 가리키는데, 그것이 곧 새 값이다.
-4. 새어 나간 것이 의심될 때는 1–3을 곧바로 한다. report 동안(보통 몇 분)에는 원점 우회가 거절되지 않는다. 그동안은 스테이지 한도(초당 50, 버스트 50)만 막는다.
+4. 새어 나간 것이 의심될 때는 1–3을 곧바로 한다. report 동안(보통 몇 분)에는 원점 우회가 거절되지 않는다. 앱 인증·권한 검사와 스테이지 한도는 유지되지만 CloudFront의 보호를 우회할 수 있으므로 이 창을 짧게 유지한다.
+
+배포 설정이 report 또는 off이면 `OriginVerificationDisabled` 경보가 기존 SNS 경보 토픽에
+연결된다. 요청이 없어도 설정을 알리도록 API 호출 지표를 0으로 채운 수식에 설정값 1을 더한다.
+enforce 배포는 같은 수식을 0으로 바꾼다. 회전 완료 후 경보의 OK 복귀도 확인한다.
+이는 경보 상태 변경 시의 알림이며 반복 알림이나 자동 enforce 전환은 아니다.
+이메일 알림은 기존 `alarmEmail` 구독이 설정돼 있어야 한다.
+
+report/off에서 원점 비밀을 검증하지 못한 인가 요청은 `CloudFront-Viewer-Address`를 신뢰하지
+않고 공유 지문 하나로 IP·네트워크 제한을 적용한다. execute-api로 직접 접속해 IPv4/IPv6
+헤더를 바꿔도 새 제한을 얻지 못한다. 배포 중 불일치한 정상 요청도 이 제한을 공유하므로
+일시적인 429가 가능하다. 원점 검증이 된 요청은 실제 CloudFront IP별 제한을 유지한다.
+공유 제한이 CloudFront WAF를 대신하지는 않으므로 위의 점검·회전 창은 짧게 유지한다.
 
 ### 남는 위험
 
 HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 요청은 Lambda가 몇 ms 안에 403으로 끝낸다. 그래서 예약 실행 50개를 거의 쓰지 않는다. 다만 스테이지의 요청 한도는 실제 사용자와 함께 쓴다. 위조 요청이 한도를 채우면 실제 사용자도 429를 받을 수 있다.
-
 
 ## 대화가 담는 질문 (conversation-read 배포)
 
@@ -200,16 +219,26 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 `--apply`는 운영 데이터를 쓴다(기다리는 묶음마다 GSI1PK, GSI1SK). 배포 요청에는 이것을 데이터 옮겨 담기로 적고, 1의 건수를 함께 적는다.
 
-## 프로젝트 제한 MCP 연결의 목록과 철회 (mcp-owner-index 배포)
+## MCP 인증 전환과 연결 철회
 
-연결 대화상자는 그 사람의 프로젝트 제한 연결을 소유자별 목록 항목(`MCP_OWNER#<sub>` / `CLIENT#<client_id>`, `docs/MCP.md`)에서 읽고 철회한다. 이 항목은 연결을 만들 때 같은 트랜잭션에서 쓰인다. 이 배포 전에 만든 연결에는 없어서, 한 번 넣어야 목록에 보인다(철회는 항목 없이도 된다). 새 IAM은 없다(DeleteUserPoolClient는 이미 API에 있다).
+`docs/MCP.md`와 `docs/MCP-AUTHORIZATION-DESIGN.md`의 새 인가 서버 절차를 따른다.
+`feat/mcp-connection-revoke`는 참고용이며 중간 배포하지 않는다. 옛 mcp-owner-index 명령은
+제거했다. 새 목록/철회는 계정 단위이며 Cognito 클라이언트 삭제를 호출하지 않는다.
 
-1. `mise run deploy-app`.
-2. 배포가 끝나면 `uv run python scripts/knoria_ops.py mcp-owner-index`(건수만 센다)를 돌리고, 이어서 `--apply`를 돌린다. 배포 전에는 옛 릴리스가 항목 없이 연결을 만들므로 배포 **뒤에** 돌린다. 항목은 그 연결의 범위 레코드가 읽은 그대로 남아 있을 때만 쓰인다(그 사이 철회된 연결은 다시 나타나지 않는다). 다시 돌려도 더해지는 것은 없다.
-3. 배포 뒤 점검: 임시 프로젝트에서 "현재 프로젝트만"으로 연결을 준비하고, 목록의 N/20이 하나 늘었는지, "연결 철회" 뒤 줄었는지, 그 Client ID가 Cognito에 없는지(`describe-user-pool-client`가 ResourceNotFound) 본다. 임시 프로젝트는 지운다.
-4. 되돌린 뒤 다시 배포할 때도 2를 한 번 돌린다. 옛 릴리스는 목록 항목을 읽지도 쓰지도 않는다. 옛 릴리스에서 만든 연결은 항목이 없고, 이 릴리스가 철회하다 멈춘 연결의 항목(`revoked_at`)은 옛 릴리스에 보이지 않는다(범위 레코드는 이미 없어 토큰은 거절된다). 그 Cognito 클라이언트는 다시 배포한 뒤 목록의 "연결 철회"로 지워진다.
+1. CI·보안 diff·복구 계획을 검토한다. Data의 새 테이블/키는 data_diff_check를 통과해야 한다.
+2. `KNORIA_MCP_AUTH_MAINTENANCE=1`로 edge를 반영하고 MCP 경로의 503/maintenance 헤더를 확인한다.
+   운영 MCP의 origin 검증이 enforce인지 확인해 edge 우회 경로가 없도록 한다.
+3. Data → App을 정상 릴리스 절차로 반영한다. 새 issuer, scope, signing kid와 실행 커밋을 확인한다.
+   App change set에서 옛 공유 Cognito MCP client·resource server·브랜딩 삭제를 확인한다.
+   이 삭제는 App 업데이트 성공 후 cleanup에서 실행된다(RETAIN 없음). 실패·롤백하면
+   옛 client와 옛 App이 남아 옛 토큰을 다시 받을 수 있으므로 점검 모드를 계속 유지한다.
+   이미 삭제된 client는 같은 ID로 복원되지 않는다. 웹 로그인 client와 새 상위 client는 보존한다.
+4. `mcp_authorization_migrate.py`의 읽기 전용 건수를 검토한 뒤 `--apply`로 이전 연결 참고 기록을 옮긴다.
+5. 새 토큰·개별/전체 철회·키·감사 전달을 검증한 후에만 maintenance를 해제하고 재로그인을 안내한다.
+6. 실패/자동 롤백 시 maintenance를 유지한다. 옛 토큰을 다시 허용하는 복구를 하지 않는다.
 
-`--apply`는 운영 데이터를 쓴다(빠진 연결마다 목록 항목 하나). 배포 요청에는 이것을 데이터 옮겨 담기로 적고, 2의 건수를 함께 적는다.
+기존 Cognito 범위 클라이언트 정리는 이 전환 후의 별도 운영 작업이다. 새 철회 API는
+연결과 owner epoch만 바꾸며, 키·Cognito 사용자·클라이언트를 삭제하지 않는다.
 
 ## 문서 의미 검색 S3 Vectors (확장 릴리스, 다음 릴리스에서 축소)
 
@@ -403,17 +432,16 @@ push가 기다리기에는 긴 두 게이트를 GitLab의 예약 파이프라인
   - mutation의 Mac 프로세스 시간: render·resolve·resolve_fields는 2026-10-10에 잰 값이다(mutmut의 변이별 시간 합, 다른 작업이 함께 돌던 12코어에서 3모듈 6,608개가 2시간 9분, 0.90개/초). 나머지는 그 측정으로 맞춘 추정이다: 살아남는 변이는 닿는 테스트를 모두 돌려 그 테스트 시간의 약 3배, 죽는 변이는 첫 실패에서 멈춰 약 3%. 모듈의 생존 수는 기준선의 것이다. 그래서 시간은 대부분 생존 변이의 것이다.
   - 2 vCPU에서 한 묶음의 시간은 Mac 프로세스 시간과 거의 같다(코어 둘, 각 절반 빠르기). vCPU가 4면 절반이다. 추정의 오차는 크다(±50%).
 
-  | job | 모듈 | Mac 프로세스 시간 | 예상(2 vCPU) |
-  |---|---|---|---|
-  | `oracle-10k` | - | 51분(한 프로세스) | 약 2시간 |
-  | `mutation: [resolve_fields]` | resolve_fields | 14.2 h(실측) | 약 14시간 |
-  | `mutation: [single]` | single | 14.2 h | 약 14시간 |
-  | `mutation: [check,derived]` | check, derived | 9.8 h | 약 10시간 |
-  | `mutation: [resolve,resolve_tables]` | resolve(실측), resolve_tables | 8.5 h | 약 8.5시간 |
-  | `mutation: [lower_nodes]` | lower_nodes | 7.8 h | 약 8시간 |
-  | `mutation: [render,lower_calendar]` | render(실측), lower_calendar | 7.8 h | 약 8시간 |
-  | `mutation: [lower,…]` | 나머지 16개 | 7.1 h | 약 7시간 |
-
+  | job                                  | 모듈                          | Mac 프로세스 시간 | 예상(2 vCPU) |
+  | ------------------------------------ | ----------------------------- | ----------------- | ------------ |
+  | `oracle-10k`                         | -                             | 51분(한 프로세스) | 약 2시간     |
+  | `mutation: [resolve_fields]`         | resolve_fields                | 14.2 h(실측)      | 약 14시간    |
+  | `mutation: [single]`                 | single                        | 14.2 h            | 약 14시간    |
+  | `mutation: [check,derived]`          | check, derived                | 9.8 h             | 약 10시간    |
+  | `mutation: [resolve,resolve_tables]` | resolve(실측), resolve_tables | 8.5 h             | 약 8.5시간   |
+  | `mutation: [lower_nodes]`            | lower_nodes                   | 7.8 h             | 약 8시간     |
+  | `mutation: [render,lower_calendar]`  | render(실측), lower_calendar  | 7.8 h             | 약 8시간     |
+  | `mutation: [lower,…]`                | 나머지 16개                   | 7.1 h             | 약 7시간     |
   - job 시간 상한은 oracle 4h, mutation 16h다(`timeout`). job의 상한은 프로젝트 상한보다 길 수 있지만 러너의 상한은 넘지 못한다. 첫 밤에 job 페이지의 Timeout이 "(from runner)"로 이보다 짧게 나오면 러너가 job을 자른다. 한 모듈은 한 묶음 안에서만 잴 수 있어(점수가 모듈별이다) 묶음을 더 쪼개도 resolve_fields·single 한 job은 줄지 않는다. 그때는 더 큰 러너(태그)를 받거나, 상한 안에 드는 묶음만 밤마다 돌리고 큰 둘은 주말에 돌린다(사용자 결정).
   - 하룻밤에 러너 시간 약 70시간을 쓴다(7개 job, 2 vCPU 가정). 공유 러너의 동시 실행 수가 작으면 job이 줄을 서서 다음 날까지 이어진다.
   - 첫 밤 뒤 각 `mutation.log`의 끝("mutations/second")과 job 시간으로 위 표를 실측으로 바꾸고, 묶음을 다시 맞춘다.
@@ -442,3 +470,13 @@ push가 기다리기에는 긴 두 게이트를 GitLab의 예약 파이프라인
 턴은 기존 Question 표시 기록과 별도 AGENTTURN checkpoint를 갖는다. 이전 릴리스도
 질문·최종 설명·데이터 결과 참조를 읽을 수 있고, 재저장은 checkpoint를 건드리지 않는다.
 롤백 전 활성 턴을 중지/완료하고, rollback_check에 agent turn + result refs가 통과했는지 본다.
+
+## MCP 서명 키 교체
+
+`MCP-AUTHORIZATION-DESIGN.md`의 키 세대 절차를 따른다. 새 Data 키를 먼저 만들고,
+기존+신규 공개 키를 게시한 뒤 서명 키를 전환한다. 이전 토큰 수명/시계/캐시 여유가
+지난 후에만 이전 kid를 제거한다. `scripts/mcp_retire_signing_key.py --table AUTH_TABLE
+--retire OLD_KID --active-kid CURRENT_KID`는 읽기 전용 계획이며, 검토 후 `--apply`한다.
+이는 검증 차단 표식과 감사를 원자적으로 쓰며 KMS 키를 삭제하지 않는다. 앱 롤백으로
+키 목록이 되돌아가도 폐기 표식은 존중된다. 테이블 백업 복구는 maintenance 아래서
+키 정책·owner epoch를 함께 검토하고, 필요하면 새 키로 재로그인을 요구한다.

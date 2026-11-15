@@ -10,7 +10,13 @@ import {
   type QuickConnection,
 } from '../../lib/mcp-browser-login';
 
-export function QuickConnect({ config }: { config: McpConnection }) {
+export function QuickConnect({
+  config,
+  onConnected,
+}: {
+  config: McpConnection;
+  onConnected?: () => void;
+}) {
   const { t } = useTranslation('project');
   const [ready, setReady] = useState<QuickConnection | null>(null);
   const [pending, setPending] = useState(false);
@@ -63,6 +69,7 @@ export function QuickConnect({ config }: { config: McpConnection }) {
       const value = await loginForQuick(config, controller.signal);
       if (attempt.current !== controller) return;
       setReady(value);
+      onConnected?.();
       window.focus();
       await copy(value);
     } catch {

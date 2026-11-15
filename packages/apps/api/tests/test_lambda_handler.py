@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -46,7 +47,9 @@ SECRET = "s" * 48
 def checked(monkeypatch):
     def made(check="enforce", secret=SECRET):
         monkeypatch.setenv("KNORIA_ORIGIN_CHECK", check)
-        monkeypatch.setenv("KNORIA_ORIGIN_SECRET", secret)
+        monkeypatch.setenv(
+            "KNORIA_ORIGIN_DIGEST", hashlib.sha256(secret.encode()).hexdigest() if secret else ""
+        )
         from application.settings import get_settings
 
         get_settings.cache_clear()

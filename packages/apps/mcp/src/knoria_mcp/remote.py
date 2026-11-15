@@ -1,5 +1,7 @@
 """Authenticated remote MCP with an in-process API bridge and no forwarded bearer token."""
 
+import json
+import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,26 +18,48 @@ from mcp_contract.api import ApiError, KnoriaApi
 from mcp_contract.server import build_server
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from adapters.persistence.mcp_connections import DynamoMcpGrantStore
-from application.mcp_connections import InMemoryMcpGrantStore, McpGrantStore
+from adapters.persistence.mcp_oauth import DynamoOAuthState
+from application.mcp_oauth.connections import Connections
 from application.settings import get_settings
 from knoria_api.auth import Principal
 from knoria_api.mcp_backend import backend
 from knoria_api.mcp_bridge import private_api as scoped_api
-from knoria_mcp.auth import AuthConfig, CognitoTokenVerifier
+from knoria_mcp.auth import AuthConfig
+from knoria_mcp.oauth_public_keys import KeyUnavailable, PublicKeys
+from knoria_mcp.oauth_verifier import KnoriaTokenVerifier
 
 
-def connection_grants(api: FastAPI) -> McpGrantStore:
-    """Also supports an API bundle built before the connection-creation route."""
-    if not hasattr(api.state, "mcp_grants"):
-        table = get_settings().table_name
-        api.state.mcp_grants = DynamoMcpGrantStore(table) if table else InMemoryMcpGrantStore()
-    return cast(McpGrantStore, api.state.mcp_grants)
+def connections(api: FastAPI) -> Connections:
+    if getattr(api.state, "mcp_connections", None) is None:
+        table = get_settings().mcp_auth_table_name
+        if not table:
+            raise ValueError("The MCP authorization state table is required.")
+        api.state.mcp_connections = Connections(DynamoOAuthState(table), lambda: int(time.time()))
+    return cast(Connections, api.state.mcp_connections)
+
+
+def build_token_verifier(api: FastAPI, config: AuthConfig) -> KnoriaTokenVerifier:
+    key_arns = json.loads(os.environ["KNORIA_MCP_PUBLIC_KEYS"])
+    if (
+        not isinstance(key_arns, dict)
+        or set(key_arns) != set(config.allowed_key_ids)
+        or not all(isinstance(arn, str) and arn for arn in key_arns.values())
+    ):
+        raise ValueError("The verification key ring must match the published keys.")
+    return KnoriaTokenVerifier(
+        config.issuer,
+        config.resource_url,
+        set(config.allowed_key_ids),
+        connections(api),
+        keys=PublicKeys(key_arns),
+        now=lambda: int(time.time()),
+    )
 
 
 class ProjectScopedApi(KnoriaApi):
@@ -46,7 +70,17 @@ class ProjectScopedApi(KnoriaApi):
         token = get_access_token()
         if token is None:
             raise ApiError(401, "MCP authentication is required.")
-        return (token.claims or {}).get("project_ids")
+        claims = token.claims or {}
+        if "project_ids" not in claims:
+            raise ApiError(401, "A verified connection scope is required.")
+        projects = claims["project_ids"]
+        if projects is not None and (
+            not isinstance(projects, list)
+            or not projects
+            or any(not isinstance(project, str) or not project for project in projects)
+        ):
+            raise ApiError(401, "Invalid connection scope.")
+        return projects
 
     def check_project(self, path: str) -> None:
         allowed = self.allowed()
@@ -77,7 +111,9 @@ def private_api(api: FastAPI, config: AuthConfig) -> FastAPI:
         if (
             token is None
             or not token.subject
-            or (token.client_id != config.client_id and not (token.claims or {}).get("project_ids"))
+            or not token.client_id
+            or not isinstance((token.claims or {}).get("connection_id"), str)
+            or not (token.claims or {}).get("connection_id")
             or token.resource != config.resource_url
             or (token.claims or {}).get("iss") != config.issuer
             or config.scope not in token.scopes
@@ -111,11 +147,7 @@ def create_app(
     server = build_server(
         ProjectScopedApi(client),
         wait_s=0,
-        token_verifier=token_verifier
-        or CognitoTokenVerifier(
-            config,
-            grants=connection_grants(api),
-        ),
+        token_verifier=token_verifier or build_token_verifier(api, config),
         auth=AuthSettings(
             issuer_url=AnyHttpUrl(config.issuer),
             resource_server_url=AnyHttpUrl(config.resource_url),
@@ -142,7 +174,6 @@ def create_app(
                 "authorization_servers": [config.issuer],
                 "scopes_supported": [config.scope],
                 "bearer_methods_supported": ["header"],
-                "knoria_project_scopes": True,
             },
             headers={"Cache-Control": "no-store"},
         )
@@ -162,6 +193,18 @@ def create_app(
             yield state
 
     app.router.lifespan_context = lifespan
+
+    async def unavailable_key(request: Request, call_next: Any) -> Any:
+        try:
+            return await call_next(request)
+        except KeyUnavailable:
+            return JSONResponse(
+                {"error": "temporarily_unavailable"},
+                status_code=503,
+                headers={"Cache-Control": "no-store", "Retry-After": "2"},
+            )
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=unavailable_key)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.origins,

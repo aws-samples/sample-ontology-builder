@@ -1,48 +1,61 @@
-"""Create, list and revoke a person's project-limited OAuth clients, only from an
-authenticated web session."""
+"""A signed-in person manages their own MCP connections, even after leaving every project."""
 
-from datetime import datetime
-from typing import Literal
+import secrets
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Literal, cast
 
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 
-from application.mcp_connections import (
-    MAX_SCOPED_CONNECTIONS,
-    McpGrantStore,
-    revoke_connection,
-    scoped_client,
+from application.mcp_oauth.connections import ACTIVE_LIMIT, AuditContext, Connections
+from application.mcp_oauth.management import (
+    MANAGEMENT_LEASE_SECONDS,
+    ManagementBusy,
+    ManagementUnavailable,
 )
-from application.projects.access import Role, require
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository
 
-router = APIRouter(prefix="/projects/{project_id}/mcp-connections", tags=["mcp"])
+
+def admitted(request: Request, principal: CurrentPrincipal) -> Iterator[None]:
+    try:
+        with request.app.state.mcp_management_admission.hold(principal.sub):
+            yield
+    except ManagementBusy as error:
+        raise HTTPException(
+            429,
+            "MCP connection management is busy.",
+            headers={"Retry-After": str(error.retry_after)},
+        ) from error
+    except ManagementUnavailable as error:
+        raise HTTPException(
+            503,
+            "MCP connection management is temporarily unavailable.",
+            headers={"Retry-After": str(MANAGEMENT_LEASE_SECONDS) if error.uncertain else "2"},
+        ) from error
 
 
-class ConnectionScope(BaseModel):
-    mode: Literal["current", "selected", "all"] = "current"
-    project_ids: list[str] = Field(default_factory=list, max_length=100)
-
-
-class ScopedConnection(BaseModel):
-    client_id: str
-    project_ids: list[str] | None
-    subject: str
+router = APIRouter(
+    prefix="/me/mcp-connections", tags=["mcp"], dependencies=[Depends(admitted, scope="function")]
+)
 
 
 class ConnectionProject(BaseModel):
     id: str
-    # None for a project the caller can no longer see (left, removed or deleted).
     name: str | None
 
 
 class OwnedConnectionOut(BaseModel):
+    id: str
     client_id: str
+    client_name: str
+    client_source: Literal["first_party", "cimd", "dcr"]
+    mode: Literal["selected", "all"]
     projects: list[ConnectionProject]
     created_at: datetime
-    # Its grant is gone (no token is accepted); revoking again removes its OAuth client.
-    revoking: bool
+    expires_at: datetime
+    status: Literal["pending", "active", "reauthorization_required"]
 
 
 class OwnedConnections(BaseModel):
@@ -51,70 +64,55 @@ class OwnedConnections(BaseModel):
     limit: int
 
 
-@router.post("")
-def create_connection(
-    project_id: str,
-    body: ConnectionScope,
-    request: Request,
-    principal: CurrentPrincipal,
-    projects: Repository,
-) -> ScopedConnection:
-    require(projects, project_id, principal.sub, Role.VIEWER)
-    template = request.app.state.mcp_template_client_id
-    issuer = request.app.state.mcp_client_issuer
-    if not template or issuer is None:
-        raise HTTPException(503, "Project-limited MCP connections are not enabled.")
-    if body.mode == "all":
-        return ScopedConnection(client_id=template, project_ids=None, subject=principal.sub)
-    selected = [project_id] if body.mode == "current" else sorted(set(body.project_ids))
-    if not selected:
-        raise HTTPException(422, "Select at least one project.")
-    for selected_id in selected:
-        require(projects, selected_id, principal.sub, Role.VIEWER)
-    grant = scoped_client(request.app.state.mcp_grants, issuer, principal.sub, selected)
-    return ScopedConnection(
-        client_id=grant.client_id, project_ids=grant.project_ids, subject=principal.sub
-    )
+def service(request: Request) -> Connections:
+    found = request.app.state.mcp_connections
+    if found is None:
+        raise HTTPException(503, "MCP connections are not configured.")
+    return cast(Connections, found)
+
+
+def audit(subject: str) -> AuditContext:
+    return AuditContext(actor_type="user", actor_id=subject, request_id=secrets.token_hex(16))
 
 
 @router.get("")
 def list_connections(
-    project_id: str, request: Request, principal: CurrentPrincipal, projects: Repository
+    request: Request, principal: CurrentPrincipal, projects: Repository
 ) -> OwnedConnections:
-    """The caller's own project-limited connections, never another person's."""
-    require(projects, project_id, principal.sub, Role.VIEWER)
-    grants: McpGrantStore = request.app.state.mcp_grants
+    connections = service(request).listed(principal.sub, audit(principal.sub))
+    previous = service(request).previous(principal.sub)
     names = {project.id: project.name for project, _ in projects.list_for(principal.sub)}
     return OwnedConnections(
         connections=[
             OwnedConnectionOut(
-                client_id=owned.grant.client_id,
+                id=connection.id,
+                client_id=connection.client_id,
+                client_name=connection.client_name,
+                client_source=connection.client_source,
+                mode=connection.scope.mode,
                 projects=[
-                    ConnectionProject(id=project, name=names.get(project))
-                    for project in owned.grant.project_ids
+                    ConnectionProject(id=id, name=names.get(id))
+                    for id in connection.scope.project_ids
                 ],
-                created_at=owned.grant.created_at,
-                revoking=owned.revoked_at is not None,
+                created_at=datetime.fromtimestamp(connection.created_at, UTC),
+                expires_at=datetime.fromtimestamp(connection.expires_at, UTC),
+                status=cast(
+                    Literal["pending", "active", "reauthorization_required"], connection.status
+                ),
             )
-            for owned in grants.owned(principal.sub)
+            for connection in [*connections, *previous]
         ],
-        count=grants.used(principal.sub),
-        limit=MAX_SCOPED_CONNECTIONS,
+        count=len(connections),
+        limit=ACTIVE_LIMIT,
     )
 
 
-@router.delete("/{client_id}", status_code=204)
-def delete_connection(
-    project_id: str,
-    client_id: str,
-    request: Request,
-    principal: CurrentPrincipal,
-    projects: Repository,
-) -> None:
-    """Revokes the caller's connection: 404 alike for another person's and for none."""
-    require(projects, project_id, principal.sub, Role.VIEWER)
-    issuer = request.app.state.mcp_client_issuer
-    if issuer is None:
-        raise HTTPException(503, "Project-limited MCP connections are not enabled.")
-    if not revoke_connection(request.app.state.mcp_grants, issuer, principal.sub, client_id):
+@router.delete("", status_code=204)
+def revoke_all_connections(request: Request, principal: CurrentPrincipal) -> None:
+    service(request).revoke_all(principal.sub, audit(principal.sub))
+
+
+@router.delete("/{connection_id}", status_code=204)
+def revoke_connection(connection_id: str, request: Request, principal: CurrentPrincipal) -> None:
+    if not service(request).revoke(principal.sub, connection_id, audit(principal.sub)):
         raise HTTPException(404, "MCP connection not found.")

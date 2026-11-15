@@ -1,7 +1,7 @@
 """The deployed stack itself: the environment a local API runs in over its data, what
 questions cost, the CSP reports browsers sent, and the once-only migrations around a
 deploy (index-pending, hold-conversations, vectors-backfill, texts-backfill,
-mcp-owner-index): counted, written with --apply;
+texts-backfill): counted, written with --apply;
 and the check of the document vector index after a deploy (vectors-smoke)."""
 
 import argparse
@@ -39,9 +39,6 @@ def add(commands: Commands) -> None:
     texts.add_argument("--apply", action="store_true", help="write; without, only count")
     texts.add_argument("--project", help="one project; every project without it")
     texts.set_defaults(handler=texts_backfill)
-    owners = commands.add_parser("mcp-owner-index")
-    owners.add_argument("--apply", action="store_true", help="write; without, only count")
-    owners.set_defaults(handler=mcp_owner_index)
     hold = commands.add_parser("hold-conversations")
     hold.add_argument("--apply", action="store_true")
     hold.set_defaults(handler=hold_conversations)
@@ -128,21 +125,6 @@ def index_pending_changes(args: argparse.Namespace) -> None:
     for change_project in sorted(changing):
         indexed = index_pending(change_table, change_project, apply=args.apply)
         print(change_project, json.dumps(indexed), "" if args.apply else "(dry run)")
-
-
-def mcp_owner_index(args: argparse.Namespace) -> None:
-    """Once, after the deploy that lists a person's project-limited MCP connections (and
-    after any later deploy that follows a rollback past it): the grants written before are
-    given their owner's listing entry. Again is free."""
-    from boto3.dynamodb.conditions import Attr as GrantAttr
-    from knoria_ops import deployed_settings, scan_all
-
-    from adapters.persistence.mcp_connections import index_owners
-
-    grant_table = boto3.resource("dynamodb").Table(deployed_settings().table_name)
-    clients = scan_all(grant_table, FilterExpression=GrantAttr("PK").begins_with("MCP_CLIENT#"))
-    counted = index_owners(grant_table, clients, apply=args.apply)
-    print(json.dumps(counted), "" if args.apply else "(dry run)")
 
 
 def hold_conversations(args: argparse.Namespace) -> None:

@@ -1,6 +1,7 @@
 import asyncio
+import base64
+import hashlib
 import time
-from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import httpx
@@ -8,58 +9,69 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from application.mcp_connections import McpConnectionGrant
+from application.mcp_oauth.connections import AuditContext, Scope
+from application.mcp_oauth.state import Change, Key
+from application.mcp_oauth.tokens import Tokens
 from application.projects.access import Role
-from knoria_mcp.auth import CognitoTokenVerifier
+from knoria_mcp.oauth_verifier import KnoriaTokenVerifier
 from knoria_mcp.remote import create_app
 
 
 @pytest.mark.parametrize("allowed", [["alpha"], ["alpha", "beta"], None])
-def test_project_scope_filters_lists_and_refuses_other_projects_even_for_a_member(
+def test_projects_tools_and_resources_obey_the_connection_scope_and_revocation(
     api_app, auth_config, allowed
 ):
     api_app.state.projects.add_member("beta", "alice", Role.VIEWER)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    client_id = auth_config.client_id if allowed is None else "scoped-client"
-    if allowed is not None:
-        api_app.state.mcp_grants.put_if_absent(
-            McpConnectionGrant(
-                client_id=client_id,
-                owner="alice",
-                project_ids=allowed,
-                created_at=datetime.now(UTC),
+
+    class Signer:
+        def sign(self, claims):
+            return jwt.encode(
+                claims, key, algorithm="RS256", headers={"kid": "test", "typ": "at+jwt"}
             )
-        )
-    check = CognitoTokenVerifier(
-        auth_config,
+
+    def now():
+        return int(time.time())
+
+    tokens = Tokens(
+        api_app.state.mcp_connections.store,
+        Signer(),
+        now,
+        auth_config.issuer,
+        auth_config.resource_url,
+    )
+    context = AuditContext(actor_type="user", actor_id="alice", request_id="scope-test")
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(b"v" * 43).digest()).decode().rstrip("=")
+    raw = tokens.approve(
+        "alice",
+        "app",
+        "http://127.0.0.1/callback",
+        challenge,
+        Scope(mode="selected", project_ids=tuple(allowed)) if allowed else Scope(mode="all"),
+        context,
+        consent_changes=[Change(Key("CONSENT#scope"), None, {"used": True})],
+    )
+    issued = tokens.exchange_code(raw, "app", auth_config.resource_url, context)
+    verifier = KnoriaTokenVerifier(
+        auth_config.issuer,
+        auth_config.resource_url,
+        {"test"},
+        tokens.connections,
         keys=SimpleNamespace(
             get_signing_key_from_jwt=lambda _: SimpleNamespace(key=key.public_key())
         ),
-        grants=api_app.state.mcp_grants,
-    )
-    token = jwt.encode(
-        {
-            "iss": auth_config.issuer,
-            "aud": auth_config.resource_url,
-            "sub": "alice",
-            "client_id": client_id,
-            "token_use": "access",
-            "scope": auth_config.scope,
-            "exp": int(time.time()) + 300,
-        },
-        key,
-        algorithm="RS256",
+        now=now,
     )
 
     async def scenario():
-        app = create_app(api=api_app, config=auth_config, token_verifier=check)
+        app = create_app(api=api_app, config=auth_config, token_verifier=verifier)
         async with (
             app.router.lifespan_context(app),
             httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
                 base_url="https://knoria.example",
                 headers={
-                    "Authorization": f"Bearer {token}",
+                    "Authorization": f"Bearer {issued.access_token}",
                     "Accept": "application/json, text/event-stream",
                 },
             ) as client,
@@ -75,116 +87,43 @@ def test_project_scope_filters_lists_and_refuses_other_projects_even_for_a_membe
                         "params": {"name": name, "arguments": arguments},
                     },
                 )
-                assert result.status_code == 200
+                assert result.status_code == 200, result.text
                 return result.json()["result"]
 
             listed = await call("list_projects", {})
-            assert not listed["isError"]
-            ids = [p["id"] for p in listed["structuredContent"]["projects"]]
-            assert sorted(ids) == (allowed or ["alpha", "beta"])
+            assert sorted(p["id"] for p in listed["structuredContent"]["projects"]) == (
+                allowed or ["alpha", "beta"]
+            )
             for project in ["alpha", "beta"]:
                 result = await call("list_documents", {"project_id": project})
                 if allowed is None or project in allowed:
                     assert not result["isError"]
                 else:
-                    assert result["isError"]
-                    assert "403" in str(result)
+                    assert result["isError"] and "403" in str(result)
                     assert "beta-policy" not in str(result)
-                    refused_write = await call(
+                    denied = await call(
                         "ask", {"project_id": project, "question": "count invoices"}
                     )
-                    assert refused_write["isError"]
-                    assert "403" in str(refused_write)
+                    assert denied["isError"] and "403" in str(denied)
                     resource = await client.post(
                         "/api/mcp",
                         json={
                             "jsonrpc": "2.0",
                             "id": 2,
                             "method": "resources/read",
-                            "params": {"uri": f"knoria://projects/{project}/documents/policy"},
+                            "params": {"uri": f"knoria://projects/{project}/documents"},
                         },
                     )
                     assert "error" in resource.json()
                     assert "beta-policy" not in resource.text
+            connection = jwt.decode(issued.access_token, options={"verify_signature": False})[
+                "connection_id"
+            ]
+            assert not tokens.connections.revoke("bob", connection, context)
+            assert tokens.connections.revoke("alice", connection, context)
+            denied = await client.post(
+                "/api/mcp", json={"jsonrpc": "2.0", "id": 3, "method": "tools/list"}
+            )
+            assert denied.status_code == 401
 
     asyncio.run(scenario())
-
-
-def test_scoped_client_rejects_another_user_and_unknown_clients(api_app, auth_config):
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    api_app.state.mcp_grants.put_if_absent(
-        McpConnectionGrant(
-            client_id="scoped",
-            owner="alice",
-            project_ids=["alpha"],
-            created_at=datetime.now(UTC),
-        )
-    )
-    check = CognitoTokenVerifier(
-        auth_config,
-        keys=SimpleNamespace(
-            get_signing_key_from_jwt=lambda _: SimpleNamespace(key=key.public_key()),
-        ),
-        grants=api_app.state.mcp_grants,
-    )
-    for user, client_id in [("bob", "scoped"), ("alice", "unknown")]:
-        encoded = jwt.encode(
-            {
-                "iss": auth_config.issuer,
-                "aud": auth_config.resource_url,
-                "sub": user,
-                "client_id": client_id,
-                "token_use": "access",
-                "scope": auth_config.scope,
-                "exp": int(time.time()) + 300,
-            },
-            key,
-            algorithm="RS256",
-        )
-        assert asyncio.run(check.verify_token(encoded)) is None
-
-
-def test_a_revoked_connection_refuses_its_unexpired_token_at_once(api_app, auth_config):
-    from application.mcp_connections import revoke_connection, scoped_client
-
-    class Issuer:
-        def __init__(self):
-            self.deleted = []
-
-        def create(self, name):
-            return "revocable"
-
-        def delete(self, client_id):
-            self.deleted.append(client_id)
-
-    issuer = Issuer()
-    grant = scoped_client(api_app.state.mcp_grants, issuer, "alice", ["alpha"])
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    check = CognitoTokenVerifier(
-        auth_config,
-        keys=SimpleNamespace(
-            get_signing_key_from_jwt=lambda _: SimpleNamespace(key=key.public_key()),
-        ),
-        grants=api_app.state.mcp_grants,
-    )
-    token = jwt.encode(
-        {
-            "iss": auth_config.issuer,
-            "aud": auth_config.resource_url,
-            "sub": "alice",
-            "client_id": grant.client_id,
-            "token_use": "access",
-            "scope": auth_config.scope,
-            "exp": int(time.time()) + 900,
-        },
-        key,
-        algorithm="RS256",
-    )
-    accepted = asyncio.run(check.verify_token(token))
-    assert accepted is not None and accepted.claims["project_ids"] == ["alpha"]
-    assert not revoke_connection(api_app.state.mcp_grants, issuer, "bob", grant.client_id)
-    assert asyncio.run(check.verify_token(token)) is not None
-    assert revoke_connection(api_app.state.mcp_grants, issuer, "alice", grant.client_id)
-    assert issuer.deleted == [grant.client_id]
-    # The same token, still within its lifetime: refused by the very next request.
-    assert asyncio.run(check.verify_token(token)) is None

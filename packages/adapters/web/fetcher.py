@@ -184,6 +184,13 @@ class Fetcher:
         self._pools: dict[tuple[str, str, int, str], urllib3.HTTPConnectionPool] = {}
         self._lock = threading.Lock()
 
+    def close(self) -> None:
+        """Release pools when a bounded, one-off fetch is finished."""
+        with self._lock:
+            pools, self._pools = self._pools, {}
+        for pool in pools.values():
+            pool.close()
+
     # The guard.
 
     def check(self, url: str) -> tuple[str, str, int, str]:

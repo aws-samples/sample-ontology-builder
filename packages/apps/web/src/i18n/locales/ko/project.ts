@@ -1,5 +1,27 @@
 export default {
   mcp: {
+    oauth: {
+      unverified: '확인되지 않은 앱',
+      previous: '이전 연결 설정',
+      reconnect: '앱에서 이전 연결을 제거한 뒤 다시 추가하고 로그인하세요.',
+      intro:
+        '앱에서 연결을 시작하면 Knoria 로그인 화면이 열립니다. 로그인 후 현재 프로젝트·여러 프로젝트·전체 프로젝트 중 접근 범위를 선택하세요.',
+      command:
+        '터미널에 복사해 실행한 뒤, 열리는 Knoria 화면에서 로그인하고 접근 범위를 허용하세요.',
+      otherApps: 'Claude Desktop · Cursor 등 다른 앱',
+      urlInstruction:
+        '앱의 원격 MCP 연결에 아래 주소를 넣으세요. 앱이 여는 Knoria 로그인 화면에서 범위를 선택합니다.',
+      quickLimit:
+        'Quick에 복사한 JSON은 자동 갱신되지 않습니다. 표시된 유효 시간이 지나면 다시 로그인해 복사하세요.',
+      manage: '내 앱 연결 관리',
+      manageHint:
+        '내 계정으로 연결한 앱과 접근 범위를 관리합니다. 프로젝트 권한이 없어져도 연결을 철회할 수 있습니다.',
+      revokeAll: '모든 연결 철회',
+      confirmAll:
+        '이 계정의 모든 외부 앱 연결을 철회합니다. 다시 사용하려면 각 앱에서 로그인해야 합니다.',
+      expires: '{{date}} 만료',
+      pending: '로그인 마무리 중',
+    },
     access: {
       title: '연결의 접근 범위',
       limit:
@@ -20,11 +42,11 @@ export default {
         '프로젝트별 MCP 접근 제한이 아직 활성화되지 않았습니다. 서버 업데이트가 필요합니다.',
     },
     connections: {
-      title: '프로젝트 제한 연결',
+      title: '내 앱 연결',
       usage: '{{count}}/{{limit}}',
       loading: '연결 목록을 불러오는 중…',
       failed: '연결 목록을 불러오지 못했습니다.',
-      empty: '아직 만든 프로젝트 제한 연결이 없습니다.',
+      empty: '아직 연결한 앱이 없습니다.',
       created: '{{date}} 생성',
       unfinished: '철회를 마치지 못했습니다. 다시 철회하세요.',
       hidden: '볼 수 없는 프로젝트',

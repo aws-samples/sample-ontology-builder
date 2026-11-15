@@ -1,8 +1,9 @@
 """AWS Lambda entry point. CloudFront forwards /api/* to the HTTP API unchanged.
 
 Only CloudFront reaches the app: its origin request carries x-knoria-origin, a secret
-the stack makes (OriginVerify) and gives both CloudFront and this function at deploy
-time. A request without it came to the execute-api address past CloudFront and its web
+the stack makes (OriginVerify). CloudFront gets the plaintext version; this function
+gets only its deployment-time SHA-256 digest. A request without it came to the execute-api
+address past CloudFront and its web
 ACL, and is refused here before the app reads it. The header goes no further than this.
 KNORIA_ORIGIN_CHECK=report answers such a request and logs it (the first deploy, while
 CloudFront and the function take the secret in either order); off checks nothing.
@@ -15,6 +16,7 @@ project is read a page at a time (knowledge.py /pages): 2026-10-11 a project's k
 (202 tables in three languages) was 7.5 MB here, and its screen could not load it.
 """
 
+import hashlib
 import hmac
 import json
 import logging
@@ -86,14 +88,16 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     settings = get_settings()
     headers = {k: v for k, v in (event.get("headers") or {}).items() if k.lower() != HEADER}
     sent = next((v for k, v in (event.get("headers") or {}).items() if k.lower() == HEADER), "")
-    secret = settings.origin_secret
-    verified = bool(secret) and hmac.compare_digest(sent.encode(), secret.encode())
+    digest = settings.origin_digest
+    verified = bool(digest) and hmac.compare_digest(
+        hashlib.sha256(sent.encode()).hexdigest(), digest
+    )
     if not verified and settings.origin_check != "off":
         log.warning(
             "origin.unverified",
             extra={
                 "check": settings.origin_check,
-                "configured": bool(secret),
+                "configured": bool(digest),
                 "sent": bool(sent),
                 "request_id": getattr(context, "aws_request_id", ""),
             },
