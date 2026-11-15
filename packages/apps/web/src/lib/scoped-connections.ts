@@ -4,12 +4,12 @@ import type { components } from './api/schema.gen';
 export type OwnedMcpConnections = components['schemas']['OwnedConnections'];
 export type OwnedMcpConnection = components['schemas']['OwnedConnectionOut'];
 
-const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/mcp-connections`;
+const base = '/me/mcp-connections';
 
 /** The signed-in person's own project-limited MCP connections, and their part of the limit. */
 export const scopedConnectionsApi = {
-  list: (projectId: string, signal?: AbortSignal) =>
-    request<OwnedMcpConnections>(base(projectId), { signal }),
-  revoke: (projectId: string, clientId: string) =>
-    request<void>(`${base(projectId)}/${encodeURIComponent(clientId)}`, { method: 'DELETE' }),
+  list: (signal?: AbortSignal) => request<OwnedMcpConnections>(base, { signal }),
+  revoke: (connectionId: string) =>
+    request<void>(`${base}/${encodeURIComponent(connectionId)}`, { method: 'DELETE' }),
+  revokeAll: () => request<void>(base, { method: 'DELETE' }),
 };

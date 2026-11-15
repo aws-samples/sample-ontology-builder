@@ -596,3 +596,14 @@ def test_a_split_question_and_its_parts_are_held_by_their_conversation_and_erase
     table = boto3.resource("dynamodb").Table(TABLE)
     left = {i["SK"] for i in table.scan()["Items"] if i["PK"] == "PROJECT#project-1"}
     assert left == {"ERASED"}
+
+
+def test_management_admission_rows_are_not_ambiguous_project_leftovers(stores):
+    table = boto3.resource("dynamodb").Table(TABLE)
+    key = {"PK": "MCP_MANAGEMENT#" + "a" * 64, "SK": "ADMISSION"}
+    table.put_item(Item=key | {"nonce": "held", "busy_until": 1000, "expires_at": 2000})
+    before = listed()
+    assert not any(item.get("where") == "MCP_MANAGEMENT" for item in before["ambiguous"])
+    assert table.get_item(Key=key)["Item"]["nonce"] == "held"
+    table.put_item(Item={"PK": "MCP_MANAGEMENT#unknown-layout", "SK": "OTHER"})
+    assert any(item.get("where") == "MCP_MANAGEMENT" for item in listed()["ambiguous"])

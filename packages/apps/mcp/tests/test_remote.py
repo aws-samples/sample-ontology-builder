@@ -10,6 +10,34 @@ from knoria_mcp.remote import create_app
 PROTOCOL = "2025-11-25"
 
 
+def test_public_key_outage_is_503_without_a_login_challenge(api_app, auth_config):
+    from knoria_mcp.oauth_public_keys import KeyUnavailable
+
+    class Unavailable:
+        async def verify_token(self, _):
+            raise KeyUnavailable("KMS unavailable")
+
+    async def scenario():
+        app = create_app(api=api_app, config=auth_config, token_verifier=Unavailable())
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="https://knoria.example",
+            ) as client,
+        ):
+            response = await client.post(
+                "/api/mcp",
+                headers={"Authorization": "Bearer valid"},
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            )
+            assert response.status_code == 503
+            assert response.headers["retry-after"] == "2"
+            assert "www-authenticate" not in response.headers
+
+    asyncio.run(scenario())
+
+
 class Tokens:
     def __init__(self, config):
         self.config = config
@@ -19,12 +47,16 @@ class Tokens:
             return None
         return AccessToken(
             token=raw,
-            client_id=self.config.client_id,
+            client_id="app",
             subject=raw,
             scopes=[] if raw == "no-scope" else [self.config.scope],
             resource=self.config.resource_url,
             expires_at=int(time.time()) + 300,
-            claims={"iss": self.config.issuer},
+            claims={
+                "iss": self.config.issuer,
+                "connection_id": "test-connection",
+                "project_ids": None,
+            },
         )
 
 

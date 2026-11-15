@@ -104,28 +104,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/projects/{project_id}/mcp-connections": {
+    "/me/mcp-connections": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Connections
-         * @description The caller's own project-limited connections, never another person's.
-         */
-        get: operations["list_connections_projects__project_id__mcp_connections_get"];
+        /** List Connections */
+        get: operations["list_connections_me_mcp_connections_get"];
         put?: never;
-        /** Create Connection */
-        post: operations["create_connection_projects__project_id__mcp_connections_post"];
-        delete?: never;
+        post?: never;
+        /** Revoke All Connections */
+        delete: operations["revoke_all_connections_me_mcp_connections_delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/projects/{project_id}/mcp-connections/{client_id}": {
+    "/me/mcp-connections/{connection_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -135,11 +132,8 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Delete Connection
-         * @description Revokes the caller's connection: 404 alike for another person's and for none.
-         */
-        delete: operations["delete_connection_projects__project_id__mcp_connections__client_id__delete"];
+        /** Revoke Connection */
+        delete: operations["revoke_connection_me_mcp_connections__connection_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5370,17 +5364,6 @@ export interface components {
             /** Name */
             name: string | null;
         };
-        /** ConnectionScope */
-        ConnectionScope: {
-            /**
-             * Mode
-             * @default current
-             * @enum {string}
-             */
-            mode: "current" | "selected" | "all";
-            /** Project Ids */
-            project_ids?: string[];
-        };
         /** ContextReview */
         ContextReview: {
             draft: components["schemas"]["SourceContextDraftView"];
@@ -9420,8 +9403,22 @@ export interface components {
         };
         /** OwnedConnectionOut */
         OwnedConnectionOut: {
+            /** Id */
+            id: string;
             /** Client Id */
             client_id: string;
+            /** Client Name */
+            client_name: string;
+            /**
+             * Client Source
+             * @enum {string}
+             */
+            client_source: "first_party" | "cimd" | "dcr";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "selected" | "all";
             /** Projects */
             projects: components["schemas"]["ConnectionProject"][];
             /**
@@ -9429,8 +9426,16 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** Revoking */
-            revoking: boolean;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "active" | "reauthorization_required";
         };
         /** OwnedConnections */
         OwnedConnections: {
@@ -11686,15 +11691,6 @@ export interface components {
             margin: number;
             /** Entities */
             entities: number;
-        };
-        /** ScopedConnection */
-        ScopedConnection: {
-            /** Client Id */
-            client_id: string;
-            /** Project Ids */
-            project_ids: string[] | null;
-            /** Subject */
-            subject: string;
         };
         /** Segment */
         Segment: {
@@ -14041,13 +14037,11 @@ export interface operations {
             };
         };
     };
-    list_connections_projects__project_id__mcp_connections_get: {
+    list_connections_me_mcp_connections_get: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                project_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -14061,59 +14055,32 @@ export interface operations {
                     "application/json": components["schemas"]["OwnedConnections"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
-    create_connection_projects__project_id__mcp_connections_post: {
+    revoke_all_connections_me_mcp_connections_delete: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                project_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConnectionScope"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["ScopedConnection"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
+                content?: never;
             };
         };
     };
-    delete_connection_projects__project_id__mcp_connections__client_id__delete: {
+    revoke_connection_me_mcp_connections__connection_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                project_id: string;
-                client_id: string;
+                connection_id: string;
             };
             cookie?: never;
         };

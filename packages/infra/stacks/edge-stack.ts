@@ -17,16 +17,21 @@ export const REQUESTS_PER_IP_PER_5_MIN = 3000;
  * The web ACL in front of the app's CloudFront distribution. CloudFront web ACLs live in
  * us-east-1, so this stack does; the app stack reads its ARN across regions.
  */
+export interface EdgeStackProps extends StackProps {
+  mcpAuthenticationMaintenance?: boolean;
+}
+
 export class EdgeStack extends Stack {
   readonly webAclArn: string;
 
-  constructor(scope: Construct, id: string, props: StackProps) {
+  constructor(scope: Construct, id: string, props: EdgeStackProps) {
     super(scope, id, props);
 
     const visibility = (metricName: string): CfnWebACL.VisibilityConfigProperty => ({
       cloudWatchMetricsEnabled: true,
       metricName,
-      sampledRequestsEnabled: true,
+      // OAuth callbacks and token bodies must not appear in sampled-request storage.
+      sampledRequestsEnabled: false,
     });
     const managed = (
       priority: number,
@@ -45,6 +50,40 @@ export class EdgeStack extends Stack {
       defaultAction: { allow: {} },
       visibilityConfig: visibility('KnoriaWebAcl'),
       rules: [
+        ...(props.mcpAuthenticationMaintenance
+          ? [
+              {
+                name: 'McpAuthenticationTransition',
+                priority: 10,
+                action: {
+                  block: {
+                    customResponse: {
+                      responseCode: 503,
+                      responseHeaders: [{ name: 'x-knoria-mcp-maintenance', value: '1' }],
+                    },
+                  },
+                },
+                statement: {
+                  orStatement: {
+                    statements: [
+                      ['/api/mcp', 'EXACTLY'],
+                      ['/.well-known/oauth-protected-resource/api/mcp', 'EXACTLY'],
+                      ['/.well-known/oauth-authorization-server', 'EXACTLY'],
+                      ['/oauth/mcp/', 'STARTS_WITH'],
+                    ].map(([searchString, positionalConstraint]) => ({
+                      byteMatchStatement: {
+                        fieldToMatch: { uriPath: {} },
+                        searchString,
+                        positionalConstraint,
+                        textTransformations: [{ priority: 0, type: 'NONE' }],
+                      },
+                    })),
+                  },
+                },
+                visibilityConfig: visibility('McpAuthenticationTransition'),
+              },
+            ]
+          : []),
         managed(0, 'AWSManagedRulesAmazonIpReputationList'),
         {
           name: 'RequestsPerIp',
@@ -60,6 +99,27 @@ export class EdgeStack extends Stack {
           visibilityConfig: visibility('RequestsPerIp'),
         },
         managed(2, 'AWSManagedRulesKnownBadInputsRuleSet'),
+        {
+          name: 'McpAuthorizationPerIp',
+          priority: 4,
+          action: { block: { customResponse: { responseCode: 429 } } },
+          statement: {
+            rateBasedStatement: {
+              limit: 1000,
+              evaluationWindowSec: 300,
+              aggregateKeyType: 'IP',
+              scopeDownStatement: {
+                byteMatchStatement: {
+                  fieldToMatch: { uriPath: {} },
+                  positionalConstraint: 'STARTS_WITH',
+                  searchString: '/oauth/mcp/',
+                  textTransformations: [{ priority: 0, type: 'NONE' }],
+                },
+              },
+            },
+          },
+          visibilityConfig: visibility('McpAuthorizationPerIp'),
+        },
         // Counted, not blocked: bodies over 8 KB are ordinary here. Only /api/*, /answerer/*
         // and /steward/* take a body (the site takes GET and HEAD), and a CSV source's table
         // specs (up to 20 tables, their columns) or a knowledge change set (up to 100

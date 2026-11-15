@@ -7,12 +7,16 @@ Knoria의 MCP 서버는 프로젝트의 지식, 지표 정의, 문서 원문과 
 MCP를 지원하는 클라이언트나 에이전트 프레임워크에서 연결한다. 모델 자체에 URL만
 알려 주는 것으로 연결되는 것은 아니다.
 
+Knoria가 MCP 토큰을 직접 발급하는 후속 변경은
+[MCP 인증 전환 설계](MCP-AUTHORIZATION-DESIGN.md)에 정리했다.
+승인된 설계에 따라 구현 중이며, 아래의 현재 인증 방식과 구분한다.
+
 ## 연결 방식
 
-| 방식 | 실행 위치 | 인증 | 쓰임 |
-|---|---|---|---|
-| stdio | 에이전트와 같은 기기에서 `knoria-mcp` 실행 | 그 사람의 Knoria API access token | 로컬 에이전트, 개발 |
-| Streamable HTTP | Knoria 배포의 `/api/mcp` | MCP 전용 Cognito OAuth 로그인 | 여러 기기·서비스의 에이전트 |
+| 방식            | 실행 위치                                  | 인증                                 | 쓰임                        |
+| --------------- | ------------------------------------------ | ------------------------------------ | --------------------------- |
+| stdio           | 에이전트와 같은 기기에서 `knoria-mcp` 실행 | 그 사람의 Knoria API access token    | 로컬 에이전트, 개발         |
+| Streamable HTTP | Knoria 배포의 `/api/mcp`                   | Knoria OAuth (Cognito로 본인 로그인) | 여러 기기·서비스의 에이전트 |
 
 두 방식의 도구와 권한 검사는 같다. 원격 방식은 별도 Lambda에서 동작하고,
 질문은 worker가 비동기로 처리한다. SSE 연결이나 서버 세션을 유지하지 않는다.
@@ -96,177 +100,170 @@ MCP 클라이언트의 명령 설정 예:
 
 ## 원격 Streamable HTTP
 
-### 연결별 프로젝트 접근 범위
+### 연결과 프로젝트 동의
 
-연결 화면에서 현재 프로젝트만(기본값), 선택한 여러 프로젝트, 계정이 접근할 수 있는
-전체 프로젝트 중 하나를 선택한다. 기존 외부 앱 연결은 새 설정으로 갱신해야 한다.
-제한된 연결은 웹 로그인 사용자의 프로젝트 권한을 확인한 뒤 별도의 공개 OAuth client ID를
-발급하며, 사용자와 고정된 프로젝트 목록을 서버에 저장한다. 같은 사용자·같은 목록은 재사용한다.
-MCP 서버는 서명된 토큰의 client ID와 사용자를 이 기록에 대조하고, 프로젝트 목록을
-필터링하며 범위 밖 도구 호출·리소스 읽기·질문을 403으로 거절한다. 토큰을 갱신해도
-client ID가 바뀌지 않으므로 제한이 유지된다. 프로젝트의 기존 역할·자료 범위 검사도 적용된다.
+프로젝트 계정 메뉴의 **앱에 연결**에서 명령어나 원격 MCP 주소를 복사한다.
+범위를 미리 준비하거나 Cognito 클라이언트를 사용자마다 만들지 않는다. 외부 앱이 연결을
+시작하면 Knoria 인가 화면이 열리고, Cognito 로그인 후 범위를 명시적으로 허용한다.
 
-`POST /projects/{project_id}/mcp-connections`는 인증된 웹 세션에서만 호출할 수 있다.
-MCP 도구로 이 경로를 호출하거나 범위를 넓힐 수 없다. 전체 모드는 기존 MCP client를
-사용하며, 다른 사용자의 프로젝트 권한을 새로 부여하지 않는다.
-배포가 섞인 상태에서 제한이 없는 인증 정보를 발급하지 않도록, 발급 전에 원격 metadata의
-`knoria_project_scopes` 지원 표시를 확인한다.
+- 현재 프로젝트만: 현재 브라우저의 프로젝트 힌트가 유효하면 미리 선택한다. 힌트가 없으면
+  기준 프로젝트를 선택해야 진행한다.
+- 여러 프로젝트: 선택한 고정 ID 목록만 접근한다.
+- 전체 프로젝트: 현재와 앞으로 이 계정이 접근 권한을 갖는 프로젝트를 포함한다.
 
-프로젝트 사이드바 아래 계정 메뉴의 **앱에 연결**에서 Claude, Amazon Quick, Codex별 연결 정보를
-복사한다. URL, 공개 Client ID, scope와 등록된 callback은 배포의 `config.json.mcp`에서
-읽으며, 웹 로그인 토큰이나 client secret은 복사하지 않는다.
-Claude 탭은 `claude mcp add`와 `claude mcp login`을 이어 실행하는 터미널 명령어를
-먼저 제공하며, 웹·데스크톱 수동 연결 안내는 접어서 제공한다.
-Codex도 `codex mcp add --oauth-client-id`와 `codex mcp login --scopes` 명령어를 복사한다.
-설정 파일은 Codex CLI가 저장한다. Codex가 출력하는 OAuth callback URL은 별도로 등록해야 한다.
-Quick에는 URL만 붙여넣으면 인증이 없어 401이 발생한다. 웹의 Quick 탭에서
-**로그인하고 JSON 복사**를 누르면 전용 OAuth 클라이언트로 팝업 로그인·PKCE를 수행한다.
-반환된 액세스 토큰의 서명, issuer, client ID, 사용자, MCP resource, scope와 만료를
-검증한 뒤 `Authorization: Bearer …`가 포함된 JSON을 클립보드에 복사한다.
-Quick의 **Add MCP → Remote → Paste JSON → Apply → Test connection**으로 연결한다.
-브라우저가 자동 복사를 막으면 로그인 완료 후 복사 버튼을 한 번 더 누른다.
-액세스 토큰과 refresh token은 영구 저장소에 남기지 않는다. 복사용 JSON은 연결창을
-닫거나 만료되면 버리며, 토큰 만료 후 다시 로그인해 Quick 설정을 갱신해야 한다.
-로그인 설정 자세히에는 `knoria-mcp-connect --copy-quick-config` 방식도 남겨 둔다.
-Claude Code는 등록된 localhost callback 포트를 사용한다. Claude 웹의 callback이
-등록되지 않았거나 Quick의 callback·공개 OAuth 지원 확인이 필요한 경우 화면에 안내한다.
-설정을 복사하는 것만으로 callback을 등록하거나 외부 앱에 로그인하지는 않는다.
+모든 모드는 현재 프로젝트 멤버십·역할·테이블·컬럼 권한과 교집합이다. 앱마다 별도의
+연결 ID가 있고, 같은 사용자·같은 범위라도 다른 앱의 연결을 공유하지 않는다.
+프로젝트 ID나 scope를 도구 인자·헤더에서 바꿔도 권한을 넓힐 수 없다.
 
-앱 스택을 배포하면 다음 출력이 생긴다. URL만 준비된 상태와 실제 배포된 상태는 다르므로,
-새 버전을 배포한 뒤 이 값을 확인한다.
+```sh
+claude mcp add --transport http --scope user project-knowledge https://your-knoria-host/api/mcp
+claude mcp login project-knowledge
 
-| 스택 출력 | 클라이언트에서 쓰는 값 |
-|---|---|
-| `McpUrl` | `https://your-knoria-host/api/mcp` |
-| `McpClientId` | MCP 전용 공개 OAuth client ID |
-| `McpIssuer` | 기존 Cognito 사용자 풀의 issuer |
-| `McpScope` | 해당 MCP 리소스의 `/access` scope |
+codex mcp add knoria --url https://your-knoria-host/api/mcp
+codex mcp login knoria --scopes mcp:access
+```
 
-로그인 방식은 **authorization code + PKCE(S256)**다. 클라이언트는 OAuth의
-`resource`에 `McpUrl`을 넣어야 한다. 서버는 토큰의 서명, issuer, 만료, `token_use`,
-client ID, scope와 **정확한 `aud = McpUrl`**을 검사한다. 기존 웹 클라이언트의 토큰이나
-다른 서버용 토큰은 원격 MCP 인증에 사용할 수 없다.
+Claude Code는 서버 별칭을 DCR 앱 이름에 포함한다. 예약 브랜드와 충돌하지 않도록 위 별칭을
+`project-knowledge`로 사용한다. 로컬 HTTPS 시험에서 Claude Code 2.1.325와 Codex 0.169.0의
+DCR 등록·로그인·코드 교환을 확인했다. Codex 0.146.0은 콜백 `iss` 처리에 문제가 있어 이 버전의
+연결을 보장하지 않는다. 실제 운영 Cognito/GUI 앱 전체의 검증과는 구분한다.
 
-### 연결별 프로젝트 접근 범위
+기존 연결은 한 번 재로그인한다. 외부 앱이 옛 issuer/client ID를 기억하면 이전 연결을
+제거하고 다시 추가한다. Cognito MCP client ID를 새 명령어에 넣거나 config.toml을
+직접 편집하는 방식으로 안내하지 않는다.
 
-프로젝트의 **앱에 연결**에서 다음 범위를 선택한다.
+### Quick의 JSON 복사
 
-- **현재 프로젝트만**: 기본값. 지금 열린 프로젝트만 접근한다.
-- **여러 프로젝트 선택**: 목록에서 체크한 프로젝트만 접근한다.
-- **전체 프로젝트**: 로그인한 계정이 접근 권한을 가진 모든 프로젝트에 접근한다.
+Quick의 Remote/Paste JSON/Headers 형식에는 인증된 JSON을 제공한다. **로그인하고 JSON
+복사**를 누르고 열린 Knoria 화면에서 범위를 허용한다. 반환된 Knoria access token의
+서명·issuer·audience·client ID·연결 식별자·만료를 검증한 뒤 Authorization 헤더만 복사한다.
+웹 로그인 토큰, Cognito 토큰, client secret은 복사하지 않는다.
 
-제한된 범위는 인증된 웹 API `POST /projects/{project_id}/mcp-connections`에서
-모든 선택 프로젝트의 멤버십을 확인한 뒤 준비한다. 소유자와 프로젝트 집합에 묶인
-별도 공개 OAuth 클라이언트를 발급하고 같은 범위는 재사용한다. 서버가 검증한
-토큰의 `client_id`로 저장된 범위를 조회하므로, 토큰 갱신이나 도구 인자의
-`project_id` 변경으로 범위를 넓힐 수 없다. 프로젝트 목록, 도구, 리소스 읽기에
-동일한 제한을 적용하며 기존 역할·테이블·컬럼 권한도 그대로 검사한다.
-Quick 브라우저 로그인은 연결을 준비한 계정과 로그인 계정이 같은지도 확인한다.
+이 브라우저 복사 클라이언트에는 refresh token을 발급하지 않는다. JSON은 10분짜리
+access token만 사용하고 연결도 그때 만료되므로, 버려진 갱신 자격 때문에 50개 한도가
+누적되지 않는다. 연결창을 닫거나 만료되면 복사 데이터를 버린다. Quick 설정의 자동
+OAuth 갱신 지원을 확인한 것으로 안내하지 않으며, 만료 후에는 다시 로그인·복사한다.
 
-기존 외부 앱 연결은 자동 변경되지 않는다. 범위를 바꾸려면 새 연결 정보를 복사해
-외부 앱 연결을 갱신하고 다시 로그인한다. 기존 공용 클라이언트는 전체 접근 모드로
-유지된다. 소유자별 서로 다른 제한 범위는 최대 20개이며(사용자 풀의 앱 클라이언트
-한도 1,000개를 모든 계정이 나눠 쓰므로) 기존 범위 재사용은 가능하다. API는
-`knoria-projects-` 이름의 클라이언트만 만들고 지운다. 공용(전체 접근) 클라이언트와
-웹 로그인 클라이언트는 지우지 않는다.
+### 연결 목록과 철회
 
-### 제한 연결의 목록과 철회
+계정 메뉴의 **내 앱 연결 관리**(`/connections`)에서 앱 이름·범위·생성/만료·상태를 보고
+개별 또는 전체 연결을 철회한다. 마지막 프로젝트 권한을 잃어도 본인 연결을 관리할 수 있다.
+전체 프로젝트 연결도 개별 철회 대상이다.
 
-연결 대화상자의 접근 범위 아래 "프로젝트 제한 연결"에 본인이 만든 연결(프로젝트,
-생성일)과 사용량 `N/20`이 보인다. 한도에 닿으면(429) 목록이 열린다. "연결 철회"는
-확인을 한 번 더 받은 뒤 지운다. 이 연결로 준비해 둔 연결 정보도 거둔다.
+- `GET /me/mcp-connections`: 자신의 연결과 활성 수, 한도 50개. 볼 수 없는 프로젝트는 이름이 null이다.
+- `DELETE /me/mcp-connections/{connection_id}`: 소유자만 철회. 다른 소유자와 없는 ID는 동일한 404.
+- `DELETE /me/mcp-connections`: 소유자 epoch를 올려 모든 기존 연결·토큰을 무효화한다.
+- 연결 생성 POST는 없다. 생성은 인증·CSRF·프로젝트 권한 확인을 거친 OAuth 동의로만 한다.
 
-- `GET /projects/{project_id}/mcp-connections`: 호출한 사람의 연결만
-  (`client_id`, `projects[{id, name}]`, `created_at`, `revoking`)과 `count`, `limit`.
-  지금 볼 수 없는 프로젝트는 `name: null`이다.
-- `DELETE /projects/{project_id}/mcp-connections/{client_id}`: 소유자만 204.
-  다른 사람의 연결, 공용 클라이언트, 없는 ID는 모두 같은 404다(존재를 드러내지 않는다).
-  두 요청 모두 POST와 같은 인증과 프로젝트 VIEWER 확인을 거친다.
+철회·개수 변경·감사 outbox는 원자적이다. Cognito 클라이언트를 삭제하지 않는다.
+매 MCP 요청에서 연결과 소유자 상태를 강한 일관성으로 읽어, 철회 이후의 권한 검사부터
+거부한다. 이미 시작한 작업을 소급 취소하는 의미는 아니다. 저장소 오류를 전체 접근으로
+대체하지 않는다.
 
-철회 순서: (1) 한 트랜잭션으로 범위 레코드(`MCP_CLIENT#`)와 `MCP_SCOPE#`를 지우고
-소유자 개수를 하나 줄이며, 소유자 목록 항목에 `revoked_at`을 적는다. 범위 레코드가
-읽은 그대로(소유자가 호출자)일 때만 성공한다. (2) Cognito 클라이언트를 지운다(이미
-없으면 지워진 것으로 본다). (3) 목록 항목을 지운다. 원격 MCP는 요청마다 범위 레코드를
-읽으므로 (1) 직후부터 그 클라이언트의 토큰은 만료 전이라도 거절된다. Cognito
-클라이언트를 지우는 것만으로는 이미 발급된 액세스 토큰이 거절되지 않는다. 그래서
-레코드를 먼저 지운다. (2)나 (3) 전에 멈추면 토큰을 쓸 수 없는 클라이언트가 목록에
-`revoking`으로 남고, 같은 철회를 다시 하면 마저 지운다.
+인가 링크의 동의 흐름은 `/authorize`에서 쿠키를 받은 브라우저에 묶인다. 동의 화면 URL만
+다른 브라우저에 복사해서 로그인할 수 없다. 다른 브라우저를 사용하려면 앱에서 새 인가 요청을
+시작한다. 흐름 쿠키는 `/oauth/mcp`에만 보내며 8개 슬롯으로 제한한다.
 
-저장 항목(`adapters/persistence/mcp_connections.py`, 같은 테이블의 단일 테이블 설계):
+### 토큰·등록·제한
 
-| PK | SK | 값 |
-| --- | --- | --- |
-| `MCP_CLIENT#<client_id>` | `ACCESS` | grant(소유자, 프로젝트, 생성 시각) |
-| `MCP_SCOPE#<scope_key>` | `ACCESS` | `client_id` |
-| `MCP_OWNER#<sub>` | `ACCESS` | `count` |
-| `MCP_OWNER#<sub>` | `CLIENT#<client_id>` | grant, 철회 중이면 `revoked_at` |
+Cognito는 하나의 상위 로그인 클라이언트로 로그인/MFA를 담당한다. 외부 앱 등록과
+연결은 Knoria 전용 테이블의 기록이다. JWT는 별도 KMS RSA 서명 키로 발급하며
+`typ=at+jwt`, `iss=Knoria origin`, `aud=McpUrl`, client ID, connection ID, owner epoch를
+검증한다. Cognito 토큰을 원격 MCP에 직접 사용하는 경로는 없다.
 
-목록 항목이 생기기 전에 만든 연결은 `knoria_ops mcp-owner-index`로 한 번 넣는다
-(`docs/RUNBOOK.md`).
+인가 코드 60초·S256·한 번 사용, access token 10분, 일반 앱의 refresh token은 매 사용
+회전·7일 미사용/최초 연결부터 30일 절대 만료다. 소비된 코드를 검증된 binding으로
+재사용하거나 refresh token을 재사용하면 연결을 철회한다. 갱신 응답 유실도 엄격하게
+처리한다. 동시 요청의 승자가 받은 새 토큰도 함께 무효화되므로 재로그인이 필요하다.
+측정과 보안 검토 전에는 유예 재전송을 활성화하지 않는다.
 
-배포 순서는 원격 MCP의 범위 검증 지원을 먼저 반영하고, 웹 API의 클라이언트 발급
-및 화면을 반영한다. 원격 metadata의 `knoria_project_scopes: true`를 확인하기 전에는
-새 제한 클라이언트를 발급하지 않고 503을 반환한다. 전체 접근으로 자동 전환하지 않는다.
-API에는 MCP 클라이언트 환경 설정과 해당 Cognito 사용자 풀의 클라이언트
-생성·조회·삭제 및 기본 로그인 화면 생성 권한이 필요하다. 원격 MCP는 범위 레코드를
-읽기만 하며 클라이언트 생성·삭제 권한을 갖지 않는다. 로컬 메모리 API(dev 로그인,
-테이블 없음)는 `KNORIA_MCP_CLIENT_ID`가 있으면 Cognito 대신 오프라인 클라이언트 ID를
-만든다(e2e가 이 화면을 이것으로 돌린다).
+Cognito 비활성화/삭제 이벤트와 주기적 상태 확인은 소유자 epoch에 반영한다. 실제 이벤트의
+username이 가려지면 계정들을 재조정하며, 현재 활성 상태뿐 아니라 계정 수정 revision도 비교한다.
+로그인 callback에서 검증된 subject와 상태/revision을 읽고 저장한다. 빠르게 재활성화해도
+옛 연결은 복원하지 않는다. 상태 확인이 5분 이상 오래되면 새 토큰 발급·갱신은 503으로
+닫으며 refresh token을 소비하지 않는다. 이벤트를 놓친 경우 약 15분(확인 신선도 5분 +
+access token 10분, 시계 오차 별도)까지 기존 접근이 가능하다. 토큰 요청에서 Cognito 관리 API를 호출하지 않는다.
 
-공개된 protected-resource metadata:
+관리 API는 사용자별 동시 실행 1개, burst 8회·분당 30회로 보호한다. 제한 시 429, 관리 Lambda
+장애/호출 제한 시 503과 Retry-After를 반환한다. API는 인증 테이블을 직접 읽지 않는다.
+유효한 access token이나 refresh token으로 `/revoke`할 수 있으며, unknown token 응답은 200이다.
+DCR 등록이 만료되거나 TTL로 삭제돼도 기존 연결은 보관된 문서로 갱신·철회한다. 만료된 등록
+행이 남아 있으면 유효한 토큰 교환 때 연장되며, 삭제된 행은 다시 만들지 않는다.
+
+계정당 활성 연결 50개(미완료 코드 예약 포함), 빈 선택은 거부한다. 한도 초과는 동의 API의
+409 `connection_limit_reached`이고, 시간 기반 authorize/token/register 제한은 429와
+Retry-After다. 클라이언트·IP·연결별 공유 제한을 적용한다.
+
+공개 발견 주소는 아래와 같다.
 
 ```text
 https://your-knoria-host/.well-known/oauth-protected-resource/api/mcp
+https://your-knoria-host/.well-known/oauth-authorization-server
+https://your-knoria-host/oauth/mcp/jwks.json
 ```
 
-인증 없이 MCP를 부르면 401의 `WWW-Authenticate` 헤더도 이 위치를 알려 준다.
-authorization server와 필요한 scope는 여기에서 발견한다.
+기본 등록 방식은 DCR이며 Quick은 사전 등록 앱이다. `KNORIA_MCP_CIMD_HOSTS`는 기본 `[]`다.
+외부 앱의 문서 URL과 host를 검증한 뒤, 정확한 host는 `KNORIA_MCP_CIMD_HOSTS`,
+정확한 URL은 `KNORIA_MCP_CIMD_DOCUMENTS`에 함께 추가해 App을 배포한다. 두 기본값은 `[]`다.
+이름만 알려진 앱이나 임의 사용자 콘텐츠를 호스팅하는 도메인은 미리 허용하지 않는다.
+목록 밖 CIMD는 네트워크 조회 없이 표준 오류를 반환하며, discovery는 DCR endpoint를 제공한다.
+CIMD 전용 앱의 자동 DCR 전환을 보장하지는 않는다.
 
-### 클라이언트 등록
+현재 외부 앱은 public client + S256이며 secret 인증·client_credentials·기업 identity assertion은
+광고하지 않는다. 승인한 host의 metadata fetch에도 HTTPS/public DNS 고정·redirect 금지·2초
+전체 마감·크기 제한을 적용한다. 기존 연결에는 동의한 앱 문서를 보관해 캐시와 네트워크에
+의존하지 않고 갱신·철회한다. host 목록을 닫아도 기존 연결은 유지되며, 연결 차단은 철회로 처리한다.
+원격 callback은 정확히 맞추며 native literal-loopback만 포트 예외를 둔다. 잘못된 DCR/CIMD
+인가 요청은 외부 주소로 보내지 않고 오류 화면을 보여 준다. callback과 리소스 CORS는 별개다.
+다수 IP에서 유효한 등록을 보내 DCR 전역 예산을 소진할 수 있는 제한은 남으며, 새 등록에만 영향을 준다.
 
-외부 클라이언트 callback과 CORS는 **기본 허용값이 없다**. 배포 설정에 두 목록을 각각 명시한다.
-callback은 로그인 완료 후 돌아갈 URL이고, CORS는 브라우저가 MCP를 직접 호출할 때의 origin이다.
-원격 MCP를 활성화한 배포는 같은 앱의 웹 로그인 주소 `<AppUrl>/mcp/callback`도
-자동 등록한다. 로컬 미리보기에서 웹 로그인을 쓰려면 사용하는 origin의
-`http://localhost:4402/mcp/callback` 또는 `http://127.0.0.1:4402/mcp/callback`을 별도로 등록한다.
+| 스택 출력   | 값                                                               |
+| ----------- | ---------------------------------------------------------------- |
+| McpUrl      | 원격 `/api/mcp`                                                  |
+| McpIssuer   | Knoria의 정규 HTTPS origin                                       |
+| McpScope    | `mcp:access`                                                     |
+| McpClientId | Knoria의 Quick 복사용 사전 등록 ID. Cognito 클라이언트 ID가 아님 |
+
+### 운영 전환
+
+인증 전용 테이블·서명 키·암호화 키는 Data 스택 변경 가드를 거친다. 중간 철회 릴리스는
+배포하지 않는다. 승인된 새 인증 릴리스의 CI/보안 검토 후 MCP만 edge maintenance로
+닫고, Data → App 순서로 반영한다. `KNORIA_MCP_AUTH_MAINTENANCE=1`로 생성하는 WAF
+규칙은 MCP와 인가 경로에 503 및 `x-knoria-mcp-maintenance: 1`을 반환한다.
+
+`scripts/mcp_authorization_migrate.py`는 옛 grant를 **재로그인 필요 참고 기록**으로만 옮긴다.
+기본은 읽기 전용이며 `--apply`는 유지보수 응답을 확인한 뒤 조건부 쓰기를 수행한다.
+옛 토큰·refresh 자격을 옮기거나 Cognito 클라이언트를 삭제하지 않는다. 이관 표식은
+같은 기록의 재수입과 철회 기록 복원을 막는다. 활성 연결 한도에도 넣지 않는다.
 
 ```sh
-KNORIA_MCP_CALLBACK_URLS='https://agent.example/oauth/callback'
-KNORIA_MCP_ALLOWED_ORIGINS='https://browser.example'
+uv run python scripts/mcp_authorization_migrate.py \
+  --source-table OLD_PROJECT_TABLE --target-table MCP_AUTHORIZATION_TABLE \
+  --resource https://your-knoria-host/api/mcp
+# 건수와 유지보수 상태를 검토한 뒤 같은 명령에 --apply
 ```
 
-이는 **전체 callback 목록**이다. 기존 callback을 계속 쓰려면 함께 남긴다.
-HTTPS URL 또는 개발용 localhost HTTP를 받으며, 와일드카드는 쓰지 않는다.
-두 변수가 없으면 합성이 실패한다. 설치 ID가 없는 운영 설치의 callback 목록은 하나 이상이어야
-한다. 설치 ID가 있는 설치(CloudShell의 `deploy.sh`, 기본값은 빈 목록)는 빈 목록이면 원격 MCP
-엔드포인트와 OAuth client를 만들지 않는다. 웹 챗봇과 stdio는 그대로 동작한다. 켜려면 callback을
-`--env-file`에 적고 다시 배포한다([DEPLOY-CLOUDSHELL.md](DEPLOY-CLOUDSHELL.md) "원격 MCP").
-브라우저에서 직접 호출하지 않는다면 `KNORIA_MCP_ALLOWED_ORIGINS=''`로 명시해
-모든 브라우저 origin을 거절한다. callback의 origin, Knoria 자체 origin, localhost는
-CORS에 자동 추가하지 않는다.
+새 issuer·키·scope·권한·실제 연결을 검증한 뒤 maintenance를 해제한다. 실패하거나
+CloudFormation이 되돌아가도 유지보수를 먼저 해제하지 않는다. 옛 Cognito 토큰을 받는
+릴리스로 되돌아가는 복구는 하지 않는다. 옛 공유 Cognito MCP client·resource server·브랜딩은
+App 업데이트 성공 후 cleanup 단계에서 CloudFormation이 삭제한다(RETAIN 없음).
+실패·롤백하면 옛 client/앱이 남아 옛 토큰을 다시 허용할 수 있으므로 검증 전까지 점검 모드를
+계속 유지한다. 유지보수 창과 change set 검토를 먼저 마친다. 웹 로그인 client와 새 상위 로그인 client는 보존한다. 범위별로 생성했던
+`knoria-projects-` 클라이언트만 전환 후 별도 운영 정리 대상이며, 새 연결 철회에는 포함하지 않는다.
 
-이 서버는 사전 등록된 공개 OAuth 클라이언트를 사용한다. 자동 Dynamic Client
-Registration은 제공하지 않는다. 연결하는 제품에서 client ID 지정과 PKCE/resource
-전달을 지원하는지 확인한다. 무인 서비스도 사용자 권한으로 받은 토큰을 써야 하며,
-client-credentials 방식의 서비스 계정은 이번 범위에 없다.
-
-현재 Cognito의 공개 OIDC 문서에는 `code_challenge_methods_supported`가 없다.
-Cognito의 authorization code 흐름은 S256을 지원하고 아래 SDK 예제는 이를 사용하지만,
-이 필드가 반드시 있어야 진행하는 클라이언트는 자동 발견만으로 연결하지 못할 수 있다.
-그 경우 해당 클라이언트의 사전 등록·PKCE 설정 지원 여부를 확인해야 한다.
+상세 위협·키 교체·복구·검증은 [인증 설계](MCP-AUTHORIZATION-DESIGN.md)를 따른다.
 
 ### 실행 가능한 Python 예제
 
 `packages/apps/mcp/examples/connect.py`는 표준 MCP SDK로 서버를 발견하고,
 브라우저에서 로그인한 뒤 접근 가능한 프로젝트를 읽는다. OAuth 토큰은 프로세스
 메모리에만 둔다. 로그인 URL·코드·토큰을 터미널에 출력하지 않는다.
-이 예제를 쓸 때에만 `http://localhost:8765/callback`을 callback 목록에 명시적으로 추가한다.
+예제는 native loopback callback과 동적 등록을 사용하므로 Cognito callback을 추가하지 않는다.
 Python 클라이언트가 HTTP 요청을 보내므로 이 예제를 위해 localhost CORS를 열 필요는 없다.
 
 ```sh
 mise exec -- uv run python packages/apps/mcp/examples/connect.py \
   --url https://your-knoria-host/api/mcp \
-  --client-id YOUR_MCP_CLIENT_ID \
   --issuer https://cognito-idp.REGION.amazonaws.com/YOUR_POOL
 ```
 
@@ -316,23 +313,23 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
 
 ## 도구
 
-| 도구 | 하는 일 |
-|---|---|
-| `list_projects` | 접근 가능한 프로젝트와 역할 |
-| `list_conversations` | 선택 프로젝트에서 자신이 만든 대화 목록 |
-| `get_question_options` | 모델 목록·기본 모델·중지 가능 여부·기준 시간대 |
-| `list_knowledge_versions` | 프로젝트 지식 버전 |
-| `describe_knowledge` | 개념·관계·문서 관계 유형·테이블·조인, 지정한 테이블의 컬럼 |
-| `list_metrics` | 사용 가능한 지표와 배운 용어 검색 |
-| `get_metric` | 필터·계산·의존성을 포함한 지표 정의 |
-| `list_documents` | 문서 이름·요약·개념 검색, 처리 상태 |
-| `search_documents` | 의미·다국어 검색 또는 원문 단어·문구 검색, 정확한 인용 위치 |
-| `get_document_knowledge` | 문서에서 추출한 규칙·사실·개체·관계 |
-| `get_document_evidence` | 원본 페이지·시트·구간의 텍스트 |
-| `ask` | 자연어 질문 접수. `model_id`, `conversation_id` 지정 가능. 조회 비용이 생길 수 있음 |
-| `get_question` | 진행 상태, 되묻기·조회 범위 선택, 분할 질문 ID, 결과·SQL·근거 읽기. 모델은 이것으로 답한다 |
-| `reply` | 되묻기 또는 명시적으로 선택한 조회 범위에 응답. `model_id`로 모델 변경 가능. 용어 학습의 `remember=true`는 사용자 요청 시에만 |
-| `cancel_question` | 배포에서 중지가 켜져 있을 때 자신의 질문 중지 |
+| 도구                      | 하는 일                                                                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `list_projects`           | 접근 가능한 프로젝트와 역할                                                                                                   |
+| `list_conversations`      | 선택 프로젝트에서 자신이 만든 대화 목록                                                                                       |
+| `get_question_options`    | 모델 목록·기본 모델·중지 가능 여부·기준 시간대                                                                                |
+| `list_knowledge_versions` | 프로젝트 지식 버전                                                                                                            |
+| `describe_knowledge`      | 개념·관계·문서 관계 유형·테이블·조인, 지정한 테이블의 컬럼                                                                    |
+| `list_metrics`            | 사용 가능한 지표와 배운 용어 검색                                                                                             |
+| `get_metric`              | 필터·계산·의존성을 포함한 지표 정의                                                                                           |
+| `list_documents`          | 문서 이름·요약·개념 검색, 처리 상태                                                                                           |
+| `search_documents`        | 의미·다국어 검색 또는 원문 단어·문구 검색, 정확한 인용 위치                                                                   |
+| `get_document_knowledge`  | 문서에서 추출한 규칙·사실·개체·관계                                                                                           |
+| `get_document_evidence`   | 원본 페이지·시트·구간의 텍스트                                                                                                |
+| `ask`                     | 자연어 질문 접수. `model_id`, `conversation_id` 지정 가능. 조회 비용이 생길 수 있음                                           |
+| `get_question`            | 진행 상태, 되묻기·조회 범위 선택, 분할 질문 ID, 결과·SQL·근거 읽기. 모델은 이것으로 답한다                                    |
+| `reply`                   | 되묻기 또는 명시적으로 선택한 조회 범위에 응답. `model_id`로 모델 변경 가능. 용어 학습의 `remember=true`는 사용자 요청 시에만 |
+| `cancel_question`         | 배포에서 중지가 켜져 있을 때 자신의 질문 중지                                                                                 |
 
 `ask`와 `reply`의 인자는 질문 접수 모델(`QuestionInput`, `ClarificationReply`,
 `application/questions/question_intake.py`)의 필드·타입·기본값·길이 제한에서 만든다(`server.intake`).
@@ -441,17 +438,17 @@ await client.call_tool(
 쓰고 모델은 `get_question`과 범위 읽기로 답한다. 기본 챗봇(`ProjectClient.data()`)도
 이 리소스를 읽는다. 원격·stdio·기본 챗봇이 같은 서버(`build_server`)를 쓴다.
 
-| 리소스 | 내용 |
-|---|---|
+| 리소스                                                   | 내용                                                                                   |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `knoria://projects/{project_id}/questions/{question_id}` | API의 전체 공개 Question. spec/read, SQL, 모든 저장된 행·열·타입, 근거, 학습·비교 결과 |
-| `…/questions/{question_id}/progress` | 상태, 순서가 있는 단계 기록과 first_sequence |
-| `…/conversations` | 자신의 대화 목록 |
-| `…/conversations/{conversation_id}/questions` | 자신의 대화에 들어 있는 전체 공개 질문 |
-| `…/knowledge{?version}` | 전체 scoped snapshot과 버전 정보, 표시 언어. version 생략 시 적용 지식 |
-| `…/question-options` | 모델·중지·시간대 |
-| `…/documents/{document_id}` | 문서 정보 |
-| `…/documents/{document_id}/segments` | 원문 구간과 blocks·좌표 |
-| `…/documents/{document_id}/analysis` | 전체 문서 분석 결과 |
+| `…/questions/{question_id}/progress`                     | 상태, 순서가 있는 단계 기록과 first_sequence                                           |
+| `…/conversations`                                        | 자신의 대화 목록                                                                       |
+| `…/conversations/{conversation_id}/questions`            | 자신의 대화에 들어 있는 전체 공개 질문                                                 |
+| `…/knowledge{?version}`                                  | 전체 scoped snapshot과 버전 정보, 표시 언어. version 생략 시 적용 지식                 |
+| `…/question-options`                                     | 모델·중지·시간대                                                                       |
+| `…/documents/{document_id}`                              | 문서 정보                                                                              |
+| `…/documents/{document_id}/segments`                     | 원문 구간과 blocks·좌표                                                                |
+| `…/documents/{document_id}/analysis`                     | 전체 문서 분석 결과                                                                    |
 
 모든 리소스는 `{?offset,revision}`으로 다음 페이지를 읽는다(`data.TEMPLATES`).
 

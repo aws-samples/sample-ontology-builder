@@ -3,6 +3,28 @@ import type ko from '../ko/project';
 
 export default {
   mcp: {
+    oauth: {
+      unverified: 'Unverified app',
+      previous: 'Previous connection settings',
+      reconnect: 'Remove the previous connection from your app, add it again, and sign in.',
+      intro:
+        'Start connecting from your app. Sign in to Knoria, then allow the current project, selected projects, or all your projects.',
+      command:
+        'Copy this into your terminal. In the Knoria page that opens, sign in and choose the access to allow.',
+      otherApps: 'Other apps, including Claude Desktop and Cursor',
+      urlInstruction:
+        'Use this address for a remote MCP connection. Choose access on the Knoria sign-in page opened by the app.',
+      quickLimit:
+        'The JSON copied to Quick does not refresh automatically. Sign in and copy it again after the displayed expiry time.',
+      manage: 'Manage my app connections',
+      manageHint:
+        'Manage the apps and project access connected to your account. You can revoke connections even after losing project access.',
+      revokeAll: 'Revoke all connections',
+      confirmAll:
+        'Revoke every external app connection for this account. Each app will need to sign in again.',
+      expires: 'Expires {{date}}',
+      pending: 'Finishing sign-in',
+    },
     access: {
       title: 'Connection access',
       limit:
@@ -22,11 +44,11 @@ export default {
       unavailable: 'Project-limited MCP access is not enabled yet. A server update is required.',
     },
     connections: {
-      title: 'Project-limited connections',
+      title: 'My app connections',
       usage: '{{count}}/{{limit}}',
       loading: 'Loading connections…',
       failed: 'Could not load connections.',
-      empty: 'You have no project-limited connections yet.',
+      empty: 'No connected apps yet.',
       created: 'Created {{date}}',
       unfinished: 'Revoking did not finish. Revoke it again.',
       hidden: 'Project you cannot see',

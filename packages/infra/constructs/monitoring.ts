@@ -168,6 +168,22 @@ export class Monitoring extends Construct {
     });
   }
 
+  watchOrigin(mode: 'off' | 'report' | 'enforce', fn: IFunction): void {
+    this.alarm(
+      'OriginVerificationDisabled',
+      new MathExpression({
+        // FILL supplies a series even without requests. The configured mode, not a
+        // mismatching request, must trigger the warning throughout a rotation window.
+        expression: `FILL(requests, 0) * 0 + ${mode === 'enforce' ? 0 : 1}`,
+        usingMetrics: { requests: fn.metricInvocations({ period: Duration.minutes(1) }) },
+        period: Duration.minutes(1),
+        label: 'Origin verification disabled',
+      }),
+      1,
+      'Origin verification is in report/off mode. Complete rotation and redeploy with enforce.',
+    );
+  }
+
   watchFunction(name: string, fn: IFunction): void {
     const period = Duration.minutes(5);
     this.alarm(`${name}Errors`, fn.metricErrors({ period }), 1, `${name} raised an error`);

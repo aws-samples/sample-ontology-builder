@@ -7,35 +7,27 @@ import { Template, Match } from 'aws-cdk-lib/assertions';
 import { HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
 import { Distribution, ResponseHeadersPolicy } from 'aws-cdk-lib/aws-cloudfront';
 import { HttpOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
-import { UserPool } from 'aws-cdk-lib/aws-cognito';
 import { TableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { Function as Lambda } from 'aws-cdk-lib/aws-lambda';
 import { Bucket } from 'aws-cdk-lib/aws-s3';
 import { expect, test } from 'vitest';
+import { Key } from 'aws-cdk-lib/aws-kms';
 import { McpEndpoint, type McpEndpointProps } from '../constructs/mcp-endpoint.js';
 import { PythonFunction } from '../constructs/python-function.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 test.each([
-  { callbackUrls: undefined, allowedOrigins: ['https://browser.example'] },
-  { callbackUrls: [], allowedOrigins: [] },
-  { callbackUrls: ['https://agent.example/callback'], allowedOrigins: undefined },
-  { callbackUrls: ['https://*.example/callback'], allowedOrigins: [] },
-  { callbackUrls: ['https://agent.example/callback'], allowedOrigins: ['*'] },
-  {
-    callbackUrls: ['https://agent.example/callback'],
-    allowedOrigins: ['https://browser.example/path'],
-  },
+  { callbackUrls: [], allowedOrigins: undefined },
+  { callbackUrls: [], allowedOrigins: ['*'] },
+  { callbackUrls: [], allowedOrigins: ['https://browser.example/path'] },
 ])('MCP rejects missing or non-specific callback/CORS settings: %j', (lists) => {
   const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
   const stack = new Stack(app, 'Invalid', {
     env: { account: '123456789012', region: 'ap-northeast-2' },
   });
-  const userPool = new UserPool(stack, 'Users');
   // Validation runs before any endpoint/function/role needs to be constructed.
   const props = {
-    userPool,
     appUrl: 'https://knoria.example',
     ...lists,
   } as unknown as McpEndpointProps;
@@ -48,7 +40,6 @@ test('MCP has a dedicated HTTP function, a resource-bound public OAuth client an
     env: { account: '123456789012', region: 'ap-northeast-2' },
   });
   const api = new HttpApi(stack, 'Api');
-  const pool = new UserPool(stack, 'Users');
   const table = TableV2.fromTableName(stack, 'Table', 'test-table');
   const artifacts = Bucket.fromBucketName(stack, 'Artifacts', 'test-artifacts');
   const documents = Bucket.fromBucketName(stack, 'Documents', 'test-documents');
@@ -63,7 +54,10 @@ test('MCP has a dedicated HTTP function, a resource-bound public OAuth client an
       customHeaders: { 'x-knoria-origin': 'synthetic-origin' },
     }),
     distribution,
-    userPool: pool,
+    authorizationTable: TableV2.fromTableName(stack, 'Authorization', 'test-authorizations'),
+    publishedSigningKeys: [
+      Key.fromKeyArn(stack, 'PublicKey', 'arn:aws:kms:ap-northeast-2:123456789012:key/key-1'),
+    ],
     table,
     artifacts,
     documents,
@@ -78,12 +72,11 @@ test('MCP has a dedicated HTTP function, a resource-bound public OAuth client an
       KNORIA_QUESTION_FUNCTION_NAME: 'test-worker',
     },
     appUrl: 'https://knoria.example',
-    originSecret: 'synthetic-origin',
+    originDigest: 'synthetic-origin',
     originCheck: 'enforce',
     responseHeadersPolicy: ResponseHeadersPolicy.SECURITY_HEADERS,
   });
   const template = Template.fromStack(stack);
-  const [resourceId] = Object.keys(template.findResources('AWS::Cognito::UserPoolResourceServer'));
   expect(mcp.resourceUrl).toBe('https://knoria.example/api/mcp');
   template.hasResourceProperties('AWS::Lambda::Function', {
     Handler: 'knoria_mcp.lambda_handler.handler',
@@ -93,8 +86,12 @@ test('MCP has a dedicated HTTP function, a resource-bound public OAuth client an
     Environment: {
       Variables: Match.objectLike({
         KNORIA_MCP_RESOURCE_URL: mcp.resourceUrl,
-        KNORIA_MCP_SCOPE: `${mcp.resourceUrl}/access`,
-        KNORIA_MCP_CLIENT_ID: stack.resolve(mcp.client.userPoolClientId),
+        KNORIA_MCP_SCOPE: 'mcp:access',
+        KNORIA_MCP_AUTH_TABLE_NAME: 'test-authorizations',
+        KNORIA_MCP_SIGNING_KIDS: 'key-1',
+        KNORIA_MCP_PUBLIC_KEYS: JSON.stringify({
+          'key-1': 'arn:aws:kms:ap-northeast-2:123456789012:key/key-1',
+        }),
         KNORIA_QUESTION_FUNCTION_NAME: stack.resolve(questionWorker.functionName),
         KNORIA_ORIGIN_CHECK: 'enforce',
         KNORIA_MCP_ALLOWED_ORIGINS: 'https://browser.example',
@@ -104,22 +101,9 @@ test('MCP has a dedicated HTTP function, a resource-bound public OAuth client an
   template.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
     MaximumRetryAttempts: 0,
   });
-  template.hasResourceProperties('AWS::Cognito::UserPoolClient', {
-    GenerateSecret: false,
-    AllowedOAuthFlows: ['code'],
-    AllowedOAuthScopes: ['openid', { 'Fn::Join': ['', [{ Ref: resourceId }, '/access']] }],
-    CallbackURLs: ['https://agent.example/oauth/callback', 'https://knoria.example/mcp/callback'],
-    AccessTokenValidity: 15,
-    EnableTokenRevocation: true,
-  });
-  template.hasResourceProperties('AWS::Cognito::UserPoolResourceServer', {
-    Identifier: mcp.resourceUrl,
-    Scopes: [{ ScopeName: 'access', ScopeDescription: Match.anyValue() }],
-  });
-  template.hasResourceProperties('AWS::Cognito::ManagedLoginBranding', {
-    ClientId: stack.resolve(mcp.client.userPoolClientId),
-    UseCognitoProvidedValues: true,
-  });
+  template.resourceCountIs('AWS::Cognito::UserPoolClient', 0);
+  template.resourceCountIs('AWS::Cognito::UserPoolResourceServer', 0);
+  template.resourceCountIs('AWS::Cognito::ManagedLoginBranding', 0);
   template.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: 'ANY /api/mcp' });
   template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
     RouteKey: 'GET /.well-known/oauth-protected-resource/api/mcp',
@@ -139,6 +123,8 @@ test('MCP has a dedicated HTTP function, a resource-bound public OAuth client an
   );
   expect(actions.some((action: string) => /^(glue|states|sts|bedrock):/.test(action))).toBe(false);
   expect(actions).not.toContain('s3:DeleteObjects');
+  expect(actions).toContain('kms:GetPublicKey');
+  expect(actions).not.toContain('kms:Sign');
   const writes = policies.filter((s: { Action: string | string[] }) =>
     [s.Action].flat().some((action) => action === 's3:PutObject' || action === 's3:DeleteObject'),
   );

@@ -4,9 +4,9 @@ import { browserMcpCallback, verifiedQuickConnection } from './mcp-browser-login
 
 const config = {
   url: 'https://knoria.example/api/mcp',
-  issuer: 'https://issuer.example/pool',
+  issuer: 'https://knoria.example',
   clientId: 'mcp-client',
-  scope: 'knoria/access',
+  scope: 'mcp:access',
   callbackUrls: ['https://app.example/mcp/callback'],
 };
 const now = Date.now();
@@ -17,13 +17,17 @@ const claims = {
   aud: config.url,
   sub: 'user-a',
   client_id: config.clientId,
-  scope: `openid ${config.scope}`,
-  token_use: 'access',
+  scope: config.scope,
+  connection_id: 'connection-1',
+  connection_version: 1,
+  owner_epoch: 1,
+  iat: Math.floor(now / 1000),
+  nbf: Math.floor(now / 1000),
   exp: Math.floor(now / 1000) + 300,
 };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
 function token(patch = {}) {
-  const input = `${encoded({ alg: 'RS256', kid: 'test-key' })}.${encoded({ ...claims, ...patch })}`;
+  const input = `${encoded({ alg: 'RS256', typ: 'at+jwt', kid: 'test-key' })}.${encoded({ ...claims, ...patch })}`;
   return `${input}.${sign('RSA-SHA256', Buffer.from(input), pair.privateKey).toString('base64url')}`;
 }
 beforeAll(() => vi.stubGlobal('crypto', webcrypto));
@@ -43,7 +47,7 @@ test.each([
   { iss: 'https://another.example' },
   { client_id: 'web-client' },
   { sub: 'user-b' },
-  { token_use: 'id' },
+  { connection_id: '' },
   { scope: 'openid' },
   { exp: 1 },
 ])('rejects a token with an invalid binding: %j', async (patch) => {
@@ -63,9 +67,12 @@ test('tampered signatures and unknown signing keys are rejected', async () => {
   ).rejects.toThrow();
 });
 
-test('a scoped connection cannot copy another signed-in account’s token', async () => {
+test('OAuth access-only responses need no ID token but still need a signed subject', async () => {
   await expect(
-    verifiedQuickConnection(token(), { ...config, subject: 'another-owner' }, [jwk], 'user-a', now),
+    verifiedQuickConnection(token(), config, [jwk], undefined, now),
+  ).resolves.toBeDefined();
+  await expect(
+    verifiedQuickConnection(token({ sub: '' }), config, [jwk], undefined, now),
   ).rejects.toThrow();
 });
 

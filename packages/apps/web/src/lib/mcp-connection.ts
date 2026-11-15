@@ -5,10 +5,6 @@ export type McpConnection = {
   issuer: string;
   scope: string;
   callbackUrls: string[];
-  projectIds?: string[] | null;
-  subject?: string;
-  /** Optional local launcher; contains no credentials. */
-  quickLoginCommand?: string[];
 };
 
 export function parseMcpConnection(value: unknown): McpConnection | undefined {
@@ -41,11 +37,6 @@ export function parseMcpConnection(value: unknown): McpConnection | undefined {
     callbackUrls: Array.isArray(data.callbackUrls)
       ? data.callbackUrls.filter((item): item is string => typeof item === 'string')
       : [],
-    ...(Array.isArray(data.quickLoginCommand) &&
-    data.quickLoginCommand.length &&
-    data.quickLoginCommand.every((item) => typeof item === 'string' && item.trim())
-      ? { quickLoginCommand: data.quickLoginCommand as string[] }
-      : {}),
   };
 }
 
@@ -57,28 +48,6 @@ export function mcpConnection() {
   return connection;
 }
 
-export function mcpCallbackPort(config: McpConnection): number | undefined {
-  for (const callback of config.callbackUrls) {
-    try {
-      const url = new URL(callback);
-      if (
-        url.protocol === 'http:' &&
-        url.hostname === 'localhost' &&
-        url.pathname === '/callback' &&
-        !url.username &&
-        !url.password &&
-        !url.search &&
-        !url.hash &&
-        url.port
-      ) {
-        return Number(url.port);
-      }
-    } catch {
-      /* Ignore an unusable callback. */
-    }
-  }
-}
-
 /** Quote dynamic values for a terminal command; never interpolate shell substitutions. */
 function shellArgument(value: string) {
   return /^[a-zA-Z0-9_./:@%+=,-]+$/.test(value)
@@ -87,13 +56,11 @@ function shellArgument(value: string) {
 }
 
 export function claudeMcpCommand(config: McpConnection) {
-  const port = mcpCallbackPort(config);
+  // Claude embeds this alias in its DCR app name; reserved brands are rejected.
   return [
     'claude mcp add --transport http --scope user',
-    `--client-id ${shellArgument(config.clientId)}`,
-    ...(port ? [`--callback-port ${port}`] : []),
-    `knoria ${shellArgument(config.url)}`,
-    '&& claude mcp login knoria',
+    `project-knowledge ${shellArgument(config.url)}`,
+    '&& claude mcp login project-knowledge',
   ].join(' ');
 }
 
@@ -105,21 +72,6 @@ export function codexMcpCommand(config: McpConnection) {
   return [
     'codex mcp add knoria',
     `--url ${shellArgument(config.url)}`,
-    `--oauth-client-id ${shellArgument(config.clientId)}`,
     `&& ${codexMcpLoginCommand(config)}`,
-  ].join(' ');
-}
-
-/** The helper authenticates first and copies JSON containing the MCP access token. */
-export function quickMcpLoginCommand(config: McpConnection) {
-  const port = mcpCallbackPort(config);
-  return [
-    ...(config.quickLoginCommand ?? ['knoria-mcp-connect']).map(shellArgument),
-    '--copy-quick-config',
-    `--url ${shellArgument(config.url)}`,
-    `--client-id ${shellArgument(config.clientId)}`,
-    `--issuer ${shellArgument(config.issuer)}`,
-    `--scope ${shellArgument(config.scope)}`,
-    ...(port ? [`--port ${port}`] : []),
   ].join(' ');
 }

@@ -1564,3 +1564,132 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
   결함을 고쳤다.
 - 검증: lint(strict mypy 포함), 웹 단위 1,391, 변경 Python 모듈 2,063, 인프라 135, 브라우저 e2e 222 통과
   (재시도 0, 기존 skip 1).
+
+
+## 2026-11-15 — MCP 인가 서버 3차 검토 수정
+
+- 작업: `feat/mcp-authorization-server`, `docs/local/mcp-revoke-2026-11-14`. CIMD host 목록은 기본
+  빈 배열로 두고 DCR/Quick 사전 등록을 사용한다. 승인한 host만 설정에 추가한다. 전역 메타데이터
+  FIFO/디렉터리/permit/일일 예산을 없애고 연결별 앱 문서를 고정했다.
+- 목록·철회는 별도 동시성 2의 관리 Lambda로 분리하고 GetItem/PutItem만 허용했다. API의 직접
+  인증 저장소 경로와 공개 인가 Lambda invoke 권한을 제거했다.
+- GET 무쿠키, 경로 /oauth/mcp·최대 8개·완료 삭제, 예약 이름/음역/Unicode 생성·해시, auth_time,
+  DCR 수명 갱신 인증, 로컬 오류 페이지, 동기화 checkpoint를 보완했다. 실제 HTTP에서 찾은 오류
+  페이지 CSP 끝 공백도 제거했다. 동시 갱신 시 승자의 토큰도 철회됨과 상태 누락 시 약 15분의
+  접근 가능 시간을 명시했다. 분산된 유효 DCR 등록으로 새 등록 예산을 소진할 수 있는 제한은 남는다.
+- 확인: 전체 Python 4,520 통과. 마지막 수정 관련 305 + stdio 1, 이후 관리/IAM 7 통과. lint,
+  인프라 137, 웹 단위 1,385, Chromium 12 통과. 중복 검사 수는 합산하지 않는다.
+- 실제 설치된 Claude Code 2.1.325와 Codex 0.169.0의 로컬 HTTPS DCR 등록·동의·코드 교환·
+  성공 종료를 확인하고 테스트 인증을 정리했다. 사용자 설정은 그대로다. Claude가 서버 별칭을
+  등록 이름에 넣으므로 복사 별칭을 project-knowledge로 변경했다. Cognito는 로컬 가짜 계정이며
+  운영 계정/전체 GUI 앱 및 도구 호출 검증은 아니다. Codex 0.146의 iss 처리 호환성 문제도 기록했다.
+- 남은 일: 독립 재검토와 운영 릴리스 절차. 커밋·병합·배포 및 새 AWS 리소스 생성은 하지 않았다.
+  중간 철회 릴리스도 배포하지 않는다. 설계/대응표/결과는 docs/MCP-AUTHORIZATION-*.md와
+  docs/MCP-OAUTH-REVIEW-FIXES.md, 로그는 docs/local/review/mcp-oauth-fixes-3/에 있다.
+
+
+## 2026-11-15 — MCP 인가 서버 4차 검토 수정
+
+- `feat/mcp-authorization-server`, `docs/local/mcp-revoke-2026-11-14`에서 access token 철회 회귀와
+  후속 보완을 반영했다. 긴 refresh 오류는 JSON, unknown token 철회는 200이다. client ID의
+  등록 키 해시는 opaque secret 길이 제한과 분리했다.
+- 관리 API는 주 테이블의 사용자별 단일 실행 lease와 burst 8/분당 30회로 제한한다. Lambda
+  throttle/장애는 503, 사용자 제한은 429다. 불명확한 실행만 lease 60초를 유지한다.
+- CIMD는 기본 빈 host/문서 URL 목록이며 검증된 정확한 URL도 지정해야 한다. 임의 경로가
+  lease를 차지하지 않고, 동적 문서 디렉터리를 없애 TTL로 정리한다.
+- Q 닮은꼴·예약 별칭 안내, Unicode 18.0.0 URL 고정, DCR 등록 만료/삭제 후 고정 문서 동작,
+  미리보기 GET에 의한 폼 무효화와 실패 경합 분류 검사를 보완했다.
+- API 환경의 origin secret 원문을 digest로 바꿨다. 배포용 함수가 한 secret의 digest/VersionId만
+  반환하며 API와 CloudFront를 같은 버전에 묶는다. API에 secret 읽기 권한은 추가하지 않았다.
+- 실제 Cognito 관리형 로그인 v2의 같은 브라우저에서 쿠키 5개를 유지한 재로그인을 검사했다.
+  auth_time이 이전보다 47초 새 값으로 바뀌고 실제 ID 토큰 서명·nonce·issuer가 검증됐다.
+  로컬 DNS의 부정 캐시 때문에 시험 프로세스만 공개 DNS 주소로 고정했고 TLS 검증은 유지했다.
+  성공/실패 때 만든 임시 7개 풀과 client·branding·domain을 모두 삭제하고 풀/도메인 부재를 재확인했다.
+- 검사: lint, Python 전체 4,551, 마지막 변경 관련 334, 인프라 138 통과. 브라우저 13개는
+  12개 통과 후 새 미리보기 검사의 언어를 지정해 해당 1개를 재실행하여 통과했다. 중복 수는 합산하지 않는다.
+- 커밋·병합·운영 배포하지 않았다. 문서화한 분산 DCR 등록의 전역 예산 제약(C)은 유지한다.
+  상세 대응은 docs/MCP-OAUTH-REVIEW-4-FIXES.md, 로그와 실제 검증 근거는
+  docs/local/review/mcp-oauth-fixes-4/에 있다.
+
+
+## 2026-11-15 — MCP 인가 서버 5차 검토 수정
+
+- `feat/mcp-authorization-server`, `docs/local/mcp-revoke-2026-11-14`에서 5차 지적과 낮음 항목을
+  보완했다. `/authorize`가 HttpOnly 브라우저 쿠키를 발급하고 흐름에는 digest를 고정한다.
+  로그인·취소는 이 쿠키와 독립 폼 nonce를 함께 확인하여, 복사된 동의 URL로 다른 브라우저가
+  먼저 로그인·취소하는 것을 막는다. 원래 브라우저의 승인·코드 교환은 정상 완료한다.
+- 쿠키는 `/oauth/mcp` 경로의 고정 8개 슬롯이다. 동시 요청도 이름을 더 만들지 못한다.
+  슬롯 경합·교체는 재시작이 필요할 수 있지만 다른 계정 연결로 바뀌지 않는다.
+- API뿐 아니라 MCP·인가 Lambda도 origin digest만 받는다. CloudFront와 세 함수를 같은
+  버전에 묶고 인가도 report 회전 설정을 따른다. 지정한 secret 버전이 없으면 명확히 실패하며
+  자동으로 다른 버전을 쓰지 않는다. 버전 보존·maintenance·각 Lambda 로그 확인을 문서화했다.
+- 철회가 끝난 뒤 lease 해제가 실패하면 경고를 남기고 TTL로 복구하며 성공 결과를 유지한다.
+  leftovers의 정확한 관리 admission 행 분류, O 아래 결합 문자·추가 Q 닮은꼴,
+  혼합 TransactionConflict/ThrottlingError 검사를 보완했다.
+- 검사: lint, Python 전체 4,581, 마지막 변경 관련 Python 364, 인프라 139, Chromium 15 통과.
+  전체 검사 시작 뒤의 고정 쿠키 슬롯 보완은 마지막 관련 검사와 브라우저 재실행으로 확인했다.
+  중복 검사 개수는 합산하지 않는다.
+- 분산된 정상 DCR 등록으로 새 등록 예산을 소진할 수 있는 기존 제약(C)은 남는다.
+  이번 AWS 리소스 생성·변경과 커밋·병합·운영 배포는 없다. 실제 Cognito 검증·정리 근거는
+  4차 기록을 유지한다. 상세 대응은 docs/MCP-OAUTH-REVIEW-5-FIXES.md, 로그는
+  docs/local/review/mcp-oauth-fixes-5/에 있다.
+
+
+## 2026-11-15 — MCP 인가 서버 6차 검토 수정
+
+- 작업 공간·브랜치는 `docs/local/mcp-revoke-2026-11-14`, `feat/mcp-authorization-server`.
+  Q 꼬리 규칙과 원래 결합 문자를 제거한 형태를 함께 검사하여 Knọria·Knǫria·Amazọn Quick
+  회귀를 막았다. 복합 표기 Amazọn Ọuick과 고리 달린 O(Ꝍ/ꝍ)도 검사한다.
+- report/off 배포 설정에 트래픽 없이도 경고하도록 CloudWatch 수식 경보를 추가했다.
+  기존 SNS 경보 토픽을 사용하며 enforce 배포는 정상값으로 바꾼다. 실제 알림 발송은
+  시험하지 않았다. 운영 회전 절차와 경보 확인은 RUNBOOK에 적었다.
+- 원점 검증이 되지 않은 인가 요청의 viewer 헤더는 제거하고 공유 지문을 사용한다.
+  위조 IPv4/IPv6를 바꾸어도 같은 burst 제한을 적용하며 검증된 요청의 실제 주소는 유지한다.
+  회전 중 불일치한 정상 요청도 이 제한을 공유하여 일시적인 429가 가능하다.
+- 검사: 이름·원점 집중 102, 이를 포함한 MCP·호출 제한 359, 인프라 140, lint 통과.
+  이번에는 변경 영역만 확인했다. 이전 소스의 전체 Python 4,582·브라우저 15 통과는
+  6차 검토자의 결과이며 이번 실행 수에 합산하지 않는다.
+- 분산된 실제 IP의 정상 DCR 등록 예산 제약(C)은 공개 등록 정책 선택이 남았다.
+  자동 등록 유지와 관리자 승인제를 사용자에게 질문했고, 선택 전에는 기존 공개 정책과
+  예산을 유지한다. 해결 완료로 표시하지 않는다.
+- 커밋·병합·운영 배포·AWS 리소스 변경은 하지 않았다. 대응표는
+  docs/MCP-OAUTH-REVIEW-6-FIXES.md, 로그는 docs/local/review/mcp-oauth-fixes-6/에 있다.
+
+
+## 2026-11-15 — MCP 인증 전환 릴리스 (Knoria 발급 토큰, 한 번 재로그인)
+
+- 사용자 결정(2026-11-14): MCP는 Knoria가 발급한 토큰으로 바꾸고, 기존 연결은 한 번 다시 로그인한다.
+  옛 Cognito 토큰 경로와 새 경로를 함께 두지 않는다. 2026-11-15 사용자가 "상한 유지하고 배포해"로
+  공개 DCR과 등록 상한(IP 시간당 10·/48 하루 100·전체 하루 1,000)을 유지한 배포를 지시했다.
+  CIMD 허용 목록은 비어 있다(`[]`). 독립 검토 6회의 기록은 `docs/local/review/mcp-oauth-2026-11-15/`.
+- **보안 diff:** 배포된 `Knoria-Data`·`Knoria-App`과 `cdk diff --exclusively --security-only`로
+  비교했다(`docs/local/review/mcp-cutover-2026-11-15/sec-*.log`).
+  - Data: 새 인가 테이블과 KMS 키 두 개의 키 정책. 서명 키는 `Knoria-App-McpAuth-<region>` 역할을 뺀
+    모든 주체의 `kms:Sign`을 Deny한다. 로그인 상태 키는 로그 그룹 `/knoria/*/mcp-audit`과 Secrets Manager
+    경유 사용만 허용한다. 기존 테이블·버킷 변경은 없다.
+  - App: API 역할에서 `cognito-idp:CreateUserPoolClient`·`DeleteUserPoolClient`·`DescribeUserPoolClient`·
+    `CreateManagedLoginBranding`이 빠지고, 관리 Lambda `lambda:InvokeFunction` 하나가 더해진다.
+  - 새 역할은 다섯 개다(인가·관리·동기화·감사·origin digest). 권한은 다음과 같다.
+    - 인가: 인가 테이블, 서명 키 Sign·GetPublicKey, 로그인 키 암복호화(`purpose=mcp-login-state` 조건),
+      `AdminGetUser`, 주 테이블 `PROJECT#*`·`USER#*` 읽기.
+    - 관리: 인가 테이블 `OWNER#`·`CONNECTION#`·`AUDIT#` GetItem·PutItem.
+    - 동기화: `AdminGetUser`, 인가 테이블 `OWNER#`·`AUDIT#`·`SYNC#` 키.
+    - 감사: 스트림 읽기와 SQS 실패 큐.
+    - origin digest: `OriginVerify` 하나의 GetSecretValue.
+  - MCP 역할에는 인가 테이블 `CONNECTION#`·`OWNER#`·`KEY_POLICY` GetItem과 서명 키 GetPublicKey만 더해진다.
+  - 평문 origin secret은 Lambda 환경에서 사라지고 digest로 바뀐다.
+  - 고객 역할 신뢰, STS·S3·Glue·Bedrock 권한 변화는 없다.
+- **Cognito 변경:** App 업데이트가 끝난 뒤 cleanup에서 CloudFormation이 옛 공유 MCP client, resource server,
+  브랜딩을 지운다(RETAIN 없음). 새 상위 로그인 client와 브랜딩이 더해지고, 웹 로그인 client는 그대로다.
+  `knoria-projects-*` client는 배포 전에 읽어 보니 0개라 따로 정리할 것이 없다.
+- **롤백 하한:** `rollback_to.py`가 인가 서버(`oauth_lambda.py`)가 있는 운영 릴리스에서 그 이전 커밋으로
+  돌아가는 것을 거부한다. 돌아가면 Cognito MCP 토큰과 API의 Cognito IAM이 되살아나기 때문이다.
+  문제가 생기면 MCP를 점검 모드로 닫고, 새 토큰 체계를 유지한 릴리스로 고친다.
+- **전환 순서:** 순서는 RUNBOOK 「MCP 인증 전환과 연결 철회」를 따른다.
+  1. Edge(`KNORIA_MCP_AUTH_MAINTENANCE=1`, MCP 경로 503)
+  2. Data
+  3. App
+  4. 이관 스크립트
+  5. 새 토큰·철회 확인
+  6. Edge 점검 해제
+  실패하거나 롤백하면 점검 모드를 유지한다.
