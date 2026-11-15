@@ -3,8 +3,9 @@
 import json
 import os
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any, cast
 from urllib.parse import unquote
 
@@ -23,28 +24,31 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from adapters.persistence.mcp_oauth import DynamoOAuthState
 from application.mcp_oauth.connections import Connections
 from application.settings import get_settings
-from knoria_api.auth import Principal
-from knoria_api.mcp_backend import backend
-from knoria_api.mcp_bridge import private_api as scoped_api
 from knoria_mcp.auth import AuthConfig
 from knoria_mcp.oauth_public_keys import KeyUnavailable, PublicKeys
 from knoria_mcp.oauth_verifier import KnoriaTokenVerifier
 
+# Where the verifier keeps its connection store when no API app is built (Lambda): checking
+# a token needs that store, not the API's routes and services.
+_STATE = SimpleNamespace()
 
-def connections(api: FastAPI) -> Connections:
-    if getattr(api.state, "mcp_connections", None) is None:
+
+def connections(api: FastAPI | None = None) -> Connections:
+    state = api.state if api is not None else _STATE
+    if getattr(state, "mcp_connections", None) is None:
         table = get_settings().mcp_auth_table_name
         if not table:
             raise ValueError("The MCP authorization state table is required.")
-        api.state.mcp_connections = Connections(DynamoOAuthState(table), lambda: int(time.time()))
-    return cast(Connections, api.state.mcp_connections)
+        state.mcp_connections = Connections(DynamoOAuthState(table), lambda: int(time.time()))
+    return cast(Connections, state.mcp_connections)
 
 
-def build_token_verifier(api: FastAPI, config: AuthConfig) -> KnoriaTokenVerifier:
+def build_token_verifier(api: FastAPI | None, config: AuthConfig) -> KnoriaTokenVerifier:
     key_arns = json.loads(os.environ["KNORIA_MCP_PUBLIC_KEYS"])
     if (
         not isinstance(key_arns, dict)
@@ -103,8 +107,25 @@ class ProjectScopedApi(KnoriaApi):
         return await super().post(path, body)
 
 
+class Deferred:
+    """The API app the tools call, built on the first tool call. initialize and tools/list
+    use none of it, and building it (its imports, stores and clients) was most of a cold
+    start: a client's tool listing on a new instance outlasted its timeout."""
+
+    def __init__(self, build: Callable[[], ASGIApp]) -> None:
+        self.build: Callable[[], ASGIApp] = build
+        self.app: ASGIApp | None = None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self.app is None:
+            self.app = self.build()
+        await self.app(scope, receive, send)
+
+
 def private_api(api: FastAPI, config: AuthConfig) -> FastAPI:
     """Reuse API routes, stores and authorization rules without serving those routes publicly."""
+    from knoria_api.auth import Principal
+    from knoria_api.mcp_bridge import private_api as scoped_api
 
     async def principal() -> Principal:
         token = get_access_token()
@@ -129,15 +150,28 @@ def private_api(api: FastAPI, config: AuthConfig) -> FastAPI:
     return scoped_api(api, principal)
 
 
+def default_backend() -> FastAPI:
+    from knoria_api.mcp_backend import backend
+
+    return backend()
+
+
 def create_app(
     *,
-    api: FastAPI | None = None,
+    api: FastAPI | Callable[[], FastAPI] | None = None,
     config: AuthConfig | None = None,
     token_verifier: TokenVerifier | None = None,
 ) -> Starlette:
-    config = config or AuthConfig.from_env()
-    api = api if api is not None else backend()
-    internal = private_api(api, config)
+    """`api` may be a factory, called on the first tool call (Deferred)."""
+    resolved = config or AuthConfig.from_env()
+    built = api if isinstance(api, FastAPI) else None
+    factory: Callable[[], FastAPI] = default_backend
+    if built is not None:
+        factory = lambda: built  # noqa: E731 (bound to the app given)
+    elif api is not None:
+        factory = cast(Callable[[], FastAPI], api)
+    internal = Deferred(lambda: private_api(factory(), resolved))
+    config = resolved
     # ASGITransport never contacts a network address; there is no Authorization header.
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app=internal, raise_app_exceptions=False),
@@ -147,7 +181,7 @@ def create_app(
     server = build_server(
         ProjectScopedApi(client),
         wait_s=0,
-        token_verifier=token_verifier or build_token_verifier(api, config),
+        token_verifier=token_verifier or build_token_verifier(built, config),
         auth=AuthSettings(
             issuer_url=AnyHttpUrl(config.issuer),
             resource_server_url=AnyHttpUrl(config.resource_url),
