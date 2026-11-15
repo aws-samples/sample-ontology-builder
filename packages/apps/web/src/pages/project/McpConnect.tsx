@@ -2,7 +2,6 @@ import { Cable } from 'lucide-react';
 import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { locale } from '../../i18n';
 import { Button } from '../../components/Button';
 import { CopyButton } from '../../components/CopyButton';
 import { Dialog } from '../../components/Dialog';
@@ -43,7 +42,6 @@ export function McpConnect({ projectId }: { projectId: string }) {
         onClick={() => {
           // A hint only; the authorization server rechecks membership and asks for consent.
           document.cookie = `__Host-knoria-project-context=${encodeURIComponent(projectId)}; Path=/; Secure; SameSite=Lax; Max-Age=600`;
-          document.cookie = `__Host-knoria-language=${locale()}; Path=/; Secure; SameSite=Lax; Max-Age=600`;
           setOpen(true);
         }}
       >

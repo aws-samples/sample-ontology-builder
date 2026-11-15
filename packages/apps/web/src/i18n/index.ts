@@ -70,6 +70,18 @@ const setDocumentLanguage = (language: string) => {
 setDocumentLanguage(i18n.resolvedLanguage ?? 'en');
 i18n.on('languageChanged', setDocumentLanguage);
 
+/** The cookie the MCP sign-in pages open in (oauth_http.language); they cannot read
+ * localStorage, and run no script. A choice made there writes the same cookie. */
+export const LANGUAGE_COOKIE = '__Host-knoria-language';
+
+export function rememberLanguage(language: string) {
+  const code = language.split('-')[0];
+  if (!LANGUAGES.some((l) => l.code === code)) return;
+  document.cookie = `${LANGUAGE_COOKIE}=${code}; Path=/; Secure; SameSite=Lax; Max-Age=31536000`;
+}
+rememberLanguage(i18n.resolvedLanguage ?? 'en');
+i18n.on('languageChanged', rememberLanguage);
+
 /** The current language, for Intl formats (numbers, dates). */
 export function locale(): Language {
   // Stored knowledge forms use primary language codes, even when the browser
