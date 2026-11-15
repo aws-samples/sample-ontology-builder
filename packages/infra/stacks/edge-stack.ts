@@ -3,6 +3,20 @@ import { CfnWebACL } from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
 import { CSP_REPORT_PATH } from '../constructs/web-security.js';
 
+// Core rule set rules that read a loopback URL as SSRF/RFI, and the labels they set.
+const LOOPBACK_CALLBACK_RULES = [
+  'EC2MetaDataSSRF_BODY',
+  'EC2MetaDataSSRF_QUERYARGUMENTS',
+  'GenericRFI_BODY',
+  'GenericRFI_QUERYARGUMENTS',
+];
+const LOOPBACK_CALLBACK_LABELS = [
+  'EC2MetaDataSSRF_Body',
+  'EC2MetaDataSSRF_QueryArguments',
+  'GenericRFI_Body',
+  'GenericRFI_QueryArguments',
+].map((name) => `awswaf:managed:aws:core-rule-set:${name}`);
+
 /**
  * Requests one address may make in five minutes. A screen polls while something runs: a
  * running question every 2 s, each analysing source every 3 s (20 s when idle). A tab with
@@ -128,7 +142,13 @@ export class EdgeStack extends Stack {
         // be a URL on an IP address, a path with ../ or markup, what its body rules block.
         // The route keeps its own 8 KB and per-address limits, and the rules above hold.
         managed(3, 'AWSManagedRulesCommonRuleSet', {
-          ruleActionOverrides: [{ name: 'SizeRestrictions_BODY', actionToUse: { count: {} } }],
+          ruleActionOverrides: [
+            { name: 'SizeRestrictions_BODY', actionToUse: { count: {} } },
+            // Counted here and blocked again below everywhere but the MCP authorization
+            // server, whose OAuth parameters carry native apps' loopback callbacks
+            // (http://localhost:<port>/..., http://127.0.0.1:<port>/..., RFC 8252).
+            ...LOOPBACK_CALLBACK_RULES.map((name) => ({ name, actionToUse: { count: {} } })),
+          ],
           scopeDownStatement: {
             notStatement: {
               statement: {
@@ -142,6 +162,39 @@ export class EdgeStack extends Stack {
             },
           },
         }),
+        {
+          // The server never requests a redirect URI; it compares them exactly against the
+          // registration and allows http only to loopback (oauth_clients.valid_redirect).
+          name: 'LoopbackUrlsOutsideMcpAuthorization',
+          priority: 5,
+          action: { block: {} },
+          statement: {
+            andStatement: {
+              statements: [
+                {
+                  orStatement: {
+                    statements: LOOPBACK_CALLBACK_LABELS.map((key) => ({
+                      labelMatchStatement: { scope: 'LABEL', key },
+                    })),
+                  },
+                },
+                {
+                  notStatement: {
+                    statement: {
+                      byteMatchStatement: {
+                        fieldToMatch: { uriPath: {} },
+                        positionalConstraint: 'STARTS_WITH',
+                        searchString: '/oauth/mcp/',
+                        textTransformations: [{ priority: 0, type: 'NONE' }],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+          visibilityConfig: visibility('LoopbackUrlsOutsideMcpAuthorization'),
+        },
       ],
     });
     this.webAclArn = acl.attrArn;

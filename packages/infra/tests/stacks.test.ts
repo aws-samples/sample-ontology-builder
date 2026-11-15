@@ -2069,6 +2069,7 @@ describe('edge', () => {
       [2, 'AWSManagedRulesKnownBadInputsRuleSet'],
       [4, 'McpAuthorizationPerIp'],
       [3, 'AWSManagedRulesCommonRuleSet'],
+      [5, 'LoopbackUrlsOutsideMcpAuthorization'],
     ]);
     expect(rules[1].Statement.RateBasedStatement).toEqual({
       Limit: REQUESTS_PER_IP_PER_5_MIN,
@@ -2089,7 +2090,36 @@ describe('edge', () => {
     );
     expect(common?.Statement.ManagedRuleGroupStatement.RuleActionOverrides).toEqual([
       { Name: 'SizeRestrictions_BODY', ActionToUse: { Count: {} } },
+      { Name: 'EC2MetaDataSSRF_BODY', ActionToUse: { Count: {} } },
+      { Name: 'EC2MetaDataSSRF_QUERYARGUMENTS', ActionToUse: { Count: {} } },
+      { Name: 'GenericRFI_BODY', ActionToUse: { Count: {} } },
+      { Name: 'GenericRFI_QUERYARGUMENTS', ActionToUse: { Count: {} } },
     ]);
+  });
+
+  test('loopback URLs pass only to the MCP authorization server and stay blocked elsewhere', () => {
+    // 2026-11-15: EC2MetaDataSSRF_BODY/QUERYARGUMENTS refused Claude Code's DCR and
+    // authorize, whose callbacks are http://localhost:<port>/ (RFC 8252).
+    const [acl] = Object.values(edge.findResources('AWS::WAFv2::WebACL'));
+    const rule = (acl.Properties.Rules as Array<Record<string, any>>).find(
+      (r) => r.Name === 'LoopbackUrlsOutsideMcpAuthorization',
+    );
+    expect(rule?.Action).toEqual({ Block: {} });
+    const [labels, outside] = rule?.Statement.AndStatement.Statements;
+    expect(
+      labels.OrStatement.Statements.map(
+        (s: { LabelMatchStatement: { Key: string } }) => s.LabelMatchStatement.Key,
+      ),
+    ).toEqual([
+      'awswaf:managed:aws:core-rule-set:EC2MetaDataSSRF_Body',
+      'awswaf:managed:aws:core-rule-set:EC2MetaDataSSRF_QueryArguments',
+      'awswaf:managed:aws:core-rule-set:GenericRFI_Body',
+      'awswaf:managed:aws:core-rule-set:GenericRFI_QueryArguments',
+    ]);
+    expect(outside.NotStatement.Statement.ByteMatchStatement).toMatchObject({
+      PositionalConstraint: 'STARTS_WITH',
+      SearchString: '/oauth/mcp/',
+    });
   });
 
   test('CSP reports skip the common rule set, and only they do', () => {
