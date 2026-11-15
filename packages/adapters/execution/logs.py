@@ -49,6 +49,9 @@ _FIELDS = (
     "budget_ms",
     "elapsed_ms",
     "protocol",
+    # MCP request names (knoria_mcp.lambda_handler.request_shape), never their parameters.
+    "http_method",
+    "rpc_methods",
 )
 
 

@@ -1,8 +1,10 @@
 """A stateless MCP endpoint on Lambda; each invocation gets its own HTTP session manager."""
 
 import asyncio
+import base64
 import hashlib
 import hmac
+import json
 import logging
 from functools import cache
 from typing import Any
@@ -34,6 +36,25 @@ def verifier() -> KnoriaTokenVerifier:
     return build_token_verifier(None, AuthConfig.from_env())
 
 
+def request_shape(event: dict[str, Any]) -> dict[str, Any]:
+    """What a request asks, by name only: no parameter, header value or body text is logged.
+    A request held to the function timeout logs no response line; this names it."""
+    http = (event.get("requestContext") or {}).get("http") or {}
+    methods: list[str] = []
+    body = event.get("body") or ""
+    try:
+        if event.get("isBase64Encoded"):
+            body = base64.b64decode(body).decode()
+        parsed = json.loads(body) if body else []
+        for message in parsed if isinstance(parsed, list) else [parsed]:
+            if isinstance(message, dict):
+                name = message.get("method")
+                methods.append(name[:64] if isinstance(name, str) else "response")
+    except ValueError, UnicodeDecodeError:
+        methods.append("unparsed")
+    return {"http_method": http.get("method"), "rpc_methods": methods}
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     settings = get_settings()
     sent = next(
@@ -54,6 +75,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     headers = {
         key: value for key, value in (event.get("headers") or {}).items() if key.lower() != HEADER
     }
+    log.info("mcp.request", extra=request_shape(event))
     # A Lambda may be warm while its prior event loop is gone. MCP's session manager
     # and AsyncClient belong to this invocation, not to a cached event loop.
     app = create_app(api=services, config=AuthConfig.from_env(), token_verifier=verifier())
