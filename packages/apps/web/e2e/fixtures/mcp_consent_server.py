@@ -72,8 +72,8 @@ async def read_trace(request):
 client.app.router.routes.append(Route("/__test/trace", read_trace))
 
 
-def identity_url(state, nonce, challenge):
-    upstream = authorize(state, nonce, challenge)
+def identity_url(state, nonce, challenge, language="en"):
+    upstream = authorize(state, nonce, challenge, language=language)
     return f"{fixture.ORIGIN}/__test/identity?{urlsplit(upstream).query}"
 
 

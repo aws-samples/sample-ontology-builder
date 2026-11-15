@@ -39,8 +39,8 @@ class Identity:
         self.parameters = None
         self.calls = 0
 
-    def authorize_url(self, state, nonce, challenge):
-        self.parameters = {"state": state, "nonce": nonce, "challenge": challenge}
+    def authorize_url(self, state, nonce, challenge, language="en"):
+        self.parameters = {"state": state, "nonce": nonce, "challenge": challenge, "lang": language}
         return "https://cognito.example/authorize?" + urlencode(self.parameters)
 
     def identity(self, code, verifier, nonce):

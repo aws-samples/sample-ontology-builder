@@ -908,3 +908,38 @@ def test_parallel_authorize_responses_cannot_create_more_than_eight_cookie_names
     assert len(names) <= 8
     assert all(name in {f"__Secure-knoria-mcp-{i}" for i in range(8)} for name in names)
     assert len(client.cookies) <= 8
+
+
+def test_the_language_chosen_on_the_page_carries_to_cognito_and_the_scope_step(setup):
+    client, _, _ = setup
+    started = client.get("/oauth/mcp/authorize", params=authorize_parameters(ui_locales="en"))
+    flow = parse_qs(urlsplit(started.headers["location"]).query)["flow"][0]
+    english = client.get(started.headers["location"])
+    assert '<html lang="en">' in english.text
+    assert 'hreflang="ja"' in english.text and 'aria-current="true">English' in english.text
+    page = client.get("/oauth/mcp/consent", params={"flow": flow, "lang": "ja"})
+    assert '<html lang="ja">' in page.text and 'name="lang" value="ja"' in page.text
+    assert "このアプリを接続するためにログイン" in page.text
+    # A language the pages do not have falls back to the flow's.
+    assert (
+        '<html lang="en">'
+        in client.get("/oauth/mcp/consent", params={"flow": flow, "lang": "fr"}).text
+    )
+    login = client.post(
+        "/oauth/mcp/consent",
+        headers={"Origin": ORIGIN},
+        data={
+            "flow": flow,
+            "csrf": csrf(page),
+            "start_nonce": start_nonce(page),
+            "action": "login",
+            "lang": "ja",
+        },
+    )
+    upstream = parse_qs(urlsplit(login.headers["location"]).query)
+    assert upstream["lang"] == ["ja"]
+    callback = client.get(
+        "/oauth/mcp/callback", params={"state": upstream["state"][0], "code": "upstream-code"}
+    )
+    scope = client.get(callback.headers["location"])
+    assert '<html lang="ja">' in scope.text and "許可して接続" in scope.text
