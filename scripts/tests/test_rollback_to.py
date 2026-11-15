@@ -745,8 +745,9 @@ def test_the_release_deployed_is_not_rolled_back_to(table, tree):
 
 @pytest.mark.parametrize("deployed", [0, 1])
 def test_deployed_app_moves_to_the_ref_only_once_its_deploy_succeeded(table, tree, deployed):
+    other = _commit_beside(tree, "packages/other.py", "the release deployed")
     done = rollback_to.rollback(
-        "release", tree, table, deploy=lambda _: deployed, format_of=FIRST, running="other"
+        "release", tree, table, deploy=lambda _: deployed, format_of=FIRST, running=other
     )
     assert done == deployed
     assert bool(_tagged(tree)) == (deployed == 0)
@@ -771,3 +772,60 @@ def test_a_candidate_analysis_past_its_deadline_does_not_hold_the_rollback(table
         )
     )
     assert rollback_to.running_candidates(table) == []
+
+
+def _commit_beside(tree, path, message):
+    """A commit off `release` that adds `path`; the tree is left on `release`, clean."""
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", str(tree), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    target = tree / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("")
+    git("add", ".")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", message)
+    sha = git("rev-parse", "HEAD")
+    git("checkout", "-q", "--detach", "release")
+    return sha
+
+
+def test_a_target_before_the_mcp_authorization_server_is_refused_once_it_runs(table, tree):
+    running = _commit_beside(tree, rollback_to.MCP_AUTHORIZATION_SERVER, "authorization server")
+    with pytest.raises(rollback_to.Refused, match="Knoria's own MCP tokens"):
+        rollback_to.rollback(
+            "release",
+            tree,
+            table,
+            running=running,
+            format_of=FIRST,
+            deploy=lambda _: pytest.fail("must not deploy"),
+        )
+
+
+def test_the_mcp_floor_lets_an_older_running_release_roll_back(table, tree):
+    running = _commit_beside(tree, "packages/other.py", "before the authorization server")
+    seen = []
+    rollback_to.rollback(
+        "release",
+        tree,
+        table,
+        running=running,
+        format_of=FIRST,
+        deploy=lambda target: seen.append(target) or 0,
+    )
+    assert seen == [tree]
+
+
+def test_an_unknown_running_release_cannot_pass_the_mcp_floor(table, tree):
+    with pytest.raises(rollback_to.Refused, match="Cannot verify the MCP authorization floor"):
+        rollback_to.rollback(
+            "release",
+            tree,
+            table,
+            running="0" * 40,
+            format_of=FIRST,
+            deploy=lambda _: pytest.fail("must not deploy"),
+        )

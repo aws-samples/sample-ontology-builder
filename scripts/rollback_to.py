@@ -54,6 +54,33 @@ def _git(tree: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+MCP_AUTHORIZATION_SERVER = "packages/apps/mcp/src/knoria_mcp/oauth_lambda.py"
+
+
+def mcp_authorization_floor(tree: Path, running: str) -> None:
+    """Refuse a target from before Knoria issued its own MCP tokens, once the running
+    release does (2026-11-15). Such a target brings back Cognito MCP tokens, the shared
+    Cognito MCP client and the API's Cognito client IAM (MCP-AUTHORIZATION-DESIGN §10)."""
+    if not running or (tree / MCP_AUTHORIZATION_SERVER).is_file():
+        return
+    try:
+        _git(tree, "cat-file", "-e", f"{running}^{{commit}}")
+    except subprocess.CalledProcessError as error:
+        raise Refused(
+            f"Cannot verify the MCP authorization floor: {running[:12]} is not in "
+            f"{tree}'s repository; nothing changed"
+        ) from error
+    try:
+        _git(tree, "cat-file", "-e", f"{running}:{MCP_AUTHORIZATION_SERVER}")
+    except subprocess.CalledProcessError:
+        return
+    raise Refused(
+        "The running release issues Knoria's own MCP tokens; this target predates them and "
+        "would accept Cognito MCP tokens again. Roll back to a release with the MCP "
+        "authorization server; nothing changed."
+    )
+
+
 def check_tree(ref: str, tree: Path) -> str:
     """The commit `tree` holds, if it is a clean checkout of `ref`."""
     if not (tree / ".git").exists():
@@ -474,6 +501,7 @@ def rollback(
     commit = check_tree(ref, tree)
     if running == commit:
         raise Refused(f"{ref} ({commit[:12]}) is the release deployed")
+    mcp_authorization_floor(tree, running)
     if membership_activated and not membership_reader(tree):
         raise Refused(
             "Membership writes have been activated; the activation tag preserves the "
