@@ -1654,3 +1654,42 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
   예산을 유지한다. 해결 완료로 표시하지 않는다.
 - 커밋·병합·운영 배포·AWS 리소스 변경은 하지 않았다. 대응표는
   docs/MCP-OAUTH-REVIEW-6-FIXES.md, 로그는 docs/local/review/mcp-oauth-fixes-6/에 있다.
+
+
+## 2026-11-15 — MCP 인증 전환 릴리스 (Knoria 발급 토큰, 한 번 재로그인)
+
+- 사용자 결정(2026-11-14): MCP는 Knoria가 발급한 토큰으로 바꾸고, 기존 연결은 한 번 다시 로그인한다.
+  옛 Cognito 토큰 경로와 새 경로를 함께 두지 않는다. 2026-11-15 사용자가 "상한 유지하고 배포해"로
+  공개 DCR과 등록 상한(IP 시간당 10·/48 하루 100·전체 하루 1,000)을 유지한 배포를 지시했다.
+  CIMD 허용 목록은 비어 있다(`[]`). 독립 검토 6회의 기록은 `docs/local/review/mcp-oauth-2026-11-15/`.
+- **보안 diff:** 배포된 `Knoria-Data`·`Knoria-App`과 `cdk diff --exclusively --security-only`로
+  비교했다(`docs/local/review/mcp-cutover-2026-11-15/sec-*.log`).
+  - Data: 새 인가 테이블과 KMS 키 두 개의 키 정책. 서명 키는 `Knoria-App-McpAuth-<region>` 역할을 뺀
+    모든 주체의 `kms:Sign`을 Deny한다. 로그인 상태 키는 로그 그룹 `/knoria/*/mcp-audit`과 Secrets Manager
+    경유 사용만 허용한다. 기존 테이블·버킷 변경은 없다.
+  - App: API 역할에서 `cognito-idp:CreateUserPoolClient`·`DeleteUserPoolClient`·`DescribeUserPoolClient`·
+    `CreateManagedLoginBranding`이 빠지고, 관리 Lambda `lambda:InvokeFunction` 하나가 더해진다.
+  - 새 역할은 다섯 개다(인가·관리·동기화·감사·origin digest). 권한은 다음과 같다.
+    - 인가: 인가 테이블, 서명 키 Sign·GetPublicKey, 로그인 키 암복호화(`purpose=mcp-login-state` 조건),
+      `AdminGetUser`, 주 테이블 `PROJECT#*`·`USER#*` 읽기.
+    - 관리: 인가 테이블 `OWNER#`·`CONNECTION#`·`AUDIT#` GetItem·PutItem.
+    - 동기화: `AdminGetUser`, 인가 테이블 `OWNER#`·`AUDIT#`·`SYNC#` 키.
+    - 감사: 스트림 읽기와 SQS 실패 큐.
+    - origin digest: `OriginVerify` 하나의 GetSecretValue.
+  - MCP 역할에는 인가 테이블 `CONNECTION#`·`OWNER#`·`KEY_POLICY` GetItem과 서명 키 GetPublicKey만 더해진다.
+  - 평문 origin secret은 Lambda 환경에서 사라지고 digest로 바뀐다.
+  - 고객 역할 신뢰, STS·S3·Glue·Bedrock 권한 변화는 없다.
+- **Cognito 변경:** App 업데이트가 끝난 뒤 cleanup에서 CloudFormation이 옛 공유 MCP client, resource server,
+  브랜딩을 지운다(RETAIN 없음). 새 상위 로그인 client와 브랜딩이 더해지고, 웹 로그인 client는 그대로다.
+  `knoria-projects-*` client는 배포 전에 읽어 보니 0개라 따로 정리할 것이 없다.
+- **롤백 하한:** `rollback_to.py`가 인가 서버(`oauth_lambda.py`)가 있는 운영 릴리스에서 그 이전 커밋으로
+  돌아가는 것을 거부한다. 돌아가면 Cognito MCP 토큰과 API의 Cognito IAM이 되살아나기 때문이다.
+  문제가 생기면 MCP를 점검 모드로 닫고, 새 토큰 체계를 유지한 릴리스로 고친다.
+- **전환 순서:** 순서는 RUNBOOK 「MCP 인증 전환과 연결 철회」를 따른다.
+  1. Edge(`KNORIA_MCP_AUTH_MAINTENANCE=1`, MCP 경로 503)
+  2. Data
+  3. App
+  4. 이관 스크립트
+  5. 새 토큰·철회 확인
+  6. Edge 점검 해제
+  실패하거나 롤백하면 점검 모드를 유지한다.
