@@ -21,7 +21,7 @@ from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from adapters.persistence.mcp_oauth import DynamoOAuthState
@@ -204,7 +204,22 @@ def create_app(
                 headers={"Cache-Control": "no-store", "Retry-After": "2"},
             )
 
+    async def no_event_stream(request: Request, call_next: Any) -> Any:
+        # Lambda sends a response only when the function returns, so the server-sent event
+        # stream the SDK opens on GET reached no client and ran to the function timeout
+        # (28 s), holding a client's tool listing behind it. A stateless JSON server
+        # answers 405 (MCP streamable HTTP). Without credentials the 401 login challenge,
+        # which clients discover the authorization server by, is left to the SDK.
+        if (
+            request.method == "GET"
+            and request.url.path == config.path
+            and request.headers.get("authorization")
+        ):
+            return Response(status_code=405, headers={"Allow": "POST", "Cache-Control": "no-store"})
+        return await call_next(request)
+
     app.add_middleware(BaseHTTPMiddleware, dispatch=unavailable_key)
+    app.add_middleware(BaseHTTPMiddleware, dispatch=no_event_stream)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.origins,
