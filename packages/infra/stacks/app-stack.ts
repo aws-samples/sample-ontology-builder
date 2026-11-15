@@ -2439,6 +2439,7 @@ export class AppStack extends Stack {
             KNORIA_AUTH_MODE: 'cognito',
             KNORIA_COGNITO_REGION: this.region,
             KNORIA_COGNITO_USER_POOL_ID: userPool.userPoolId,
+            KNORIA_COGNITO_CLIENT_ID: environment.KNORIA_COGNITO_CLIENT_ID,
             KNORIA_COMMIT: environment.KNORIA_COMMIT,
           },
         })
