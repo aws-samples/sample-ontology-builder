@@ -793,6 +793,33 @@ describe('app', () => {
     ).toBe(true);
   });
 
+  test('every MCP authorization process that reads settings gets the Cognito settings they require', () => {
+    // application.settings refuses to start in cognito mode without region, pool and client
+    // (2026-11-15: the first cutover deploy returned 500 from all three for want of the client).
+    for (const name of [
+      'McpAuthorizationFunction',
+      'McpAuthorizationManagement',
+      'McpAuthorizationIdentitySync',
+    ]) {
+      const variables = lambdaNamed(name)[1].Properties.Environment.Variables;
+      expect(variables.KNORIA_AUTH_MODE).toBe('cognito');
+      for (const key of [
+        'KNORIA_COGNITO_REGION',
+        'KNORIA_COGNITO_USER_POOL_ID',
+        'KNORIA_COGNITO_CLIENT_ID',
+      ]) {
+        expect(variables[key], `${name} ${key}`).toBeTruthy();
+      }
+    }
+    for (const [id, fn] of Object.entries(app.findResources('AWS::Lambda::Function'))) {
+      const variables = fn.Properties.Environment?.Variables ?? {};
+      if (variables.KNORIA_COGNITO_USER_POOL_ID && variables.KNORIA_AUTH_MODE !== 'dev') {
+        expect(variables.KNORIA_COGNITO_CLIENT_ID, `${id} KNORIA_COGNITO_CLIENT_ID`).toBeTruthy();
+        expect(variables.KNORIA_COGNITO_REGION, `${id} KNORIA_COGNITO_REGION`).toBeTruthy();
+      }
+    }
+  });
+
   test('users are created by administrators and sign in with a username or email', () => {
     app.hasResourceProperties('AWS::Cognito::UserPool', {
       AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },

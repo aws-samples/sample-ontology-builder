@@ -265,7 +265,8 @@ export class McpAuthorization extends Construct {
       memorySize: 512,
       reservedConcurrentExecutions: 2,
       retryAttempts: 0,
-      environment: { KNORIA_MCP_AUTH_TABLE_NAME: props.state.tableName },
+      // get_settings() validates the Cognito settings in every process that reads them.
+      environment: { ...props.environment, KNORIA_MCP_AUTH_TABLE_NAME: props.state.tableName },
     });
     const apiHost = `${props.httpApi.apiId}.execute-api.${stack.region}.${stack.urlSuffix}`;
     this.function = new PythonFunction(this, 'Function', {
@@ -456,10 +457,10 @@ export class McpAuthorization extends Construct {
       memorySize: 512,
       reservedConcurrentExecutions: 1,
       environment: {
+        ...props.environment,
         KNORIA_MCP_AUTH_TABLE_NAME: props.state.tableName,
         KNORIA_COGNITO_USER_POOL_ID: props.userPool.userPoolId,
         KNORIA_COGNITO_REGION: stack.region,
-        KNORIA_COMMIT: props.environment.KNORIA_COMMIT ?? '',
       },
     });
     new Rule(this, 'IdentityStatusEvents', {
