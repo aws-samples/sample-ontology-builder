@@ -46,9 +46,11 @@ class CognitoIdentity:
         self.post = post
         self.status = status
 
-    def authorize_url(self, state: str, nonce: str, challenge: str) -> str:
+    def authorize_url(self, state: str, nonce: str, challenge: str, language: str = "en") -> str:
         return f"{self.domain}/oauth2/authorize?" + urlencode(
             {
+                # Managed login localises its pages by `lang` (ko, en, ja among them).
+                "lang": language,
                 "response_type": "code",
                 "client_id": self.client_id,
                 "redirect_uri": self.callback,

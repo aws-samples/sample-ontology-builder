@@ -109,7 +109,8 @@ PUBLIC_CORS = {
 
 def language(request: Request) -> Literal["ko", "en", "ja"]:
     preference = (
-        request.query_params.get("ui_locales")
+        request.query_params.get("lang")
+        or request.query_params.get("ui_locales")
         or request.cookies.get("__Host-knoria-language")
         or request.headers.get("accept-language", "en")
     )
@@ -298,6 +299,8 @@ def create_http_app(
             error=message,
             status=status,
             start_nonce=cookie if flow.stage == "start" else None,
+            # Chosen on the page (a link or the form's hidden field); the flow's otherwise.
+            language=current_request.get().parameters.get("lang") or flow.language,
         )
         # Consent GETs do not set or replace the browser binding created by authorize.
         # A preview can read an independent form, but cannot submit it without that cookie.
@@ -321,6 +324,7 @@ def create_http_app(
                 csrf,
                 context.audit,
                 start_nonce=params.get("start_nonce"),
+                language=params.get("lang"),
             )
             response = RedirectResponse(url, status_code=303, headers={"Cache-Control": "no-store"})
             set_flow_cookie(response, request, raw, cookie, provider.tokens.now())
