@@ -27,6 +27,9 @@ FLOW_SECONDS = 600
 SESSION_SECONDS = 1800
 
 
+LANGUAGES = ("ko", "en", "ja")
+
+
 class Cipher(Protocol):
     def encrypt(self, value: dict[str, Any], transaction_id: str) -> str: ...
     def decrypt(self, value: str, transaction_id: str) -> dict[str, Any]: ...
@@ -40,7 +43,9 @@ class LoginIdentity(Record):
 
 
 class IdentityProvider(Protocol):
-    def authorize_url(self, state: str, nonce: str, challenge: str) -> str: ...
+    def authorize_url(
+        self, state: str, nonce: str, challenge: str, language: str = "en"
+    ) -> str: ...
     def identity(self, code: str, verifier: str, nonce: str) -> LoginIdentity: ...
 
 
@@ -266,6 +271,7 @@ class Logins:
         context: AuditContext,
         *,
         start_nonce: str | None = None,
+        language: str | None = None,
     ) -> tuple[str, str]:
         _, current = self.flow(raw_flow)
         if current.stage not in {"start", "login"}:
@@ -283,12 +289,15 @@ class Logins:
             .decode()
             .rstrip("=")
         )
-        redirect = self.identity.authorize_url(state, nonce, challenge)
+        # The language the person chose on the page carries to Cognito and the consent step.
+        chosen = language if language in LANGUAGES else flow.language
+        redirect = self.identity.authorize_url(state, nonce, challenge, language=chosen)
         new_cookie = secrets.token_urlsafe(32)
         new_session = BrowserSession(expires_at=self.now() + SESSION_SECONDS)
         updated = flow.model_copy(
             update={
                 "stage": "login",
+                "language": chosen,
                 "upstream_started_at": self.now(),
                 "login_secrets": encrypted,
                 "csrf_digest": None,

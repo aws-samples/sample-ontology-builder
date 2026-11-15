@@ -107,10 +107,16 @@ PUBLIC_CORS = {
 }
 
 
+LANGUAGE_COOKIE = "__Host-knoria-language"
+
+
 def language(request: Request) -> Literal["ko", "en", "ja"]:
+    # Chosen on this page, then the person's choice kept in this browser (here or in the
+    # web app, LANGUAGE_COOKIE), then the app's hint, then the browser's own language.
     preference = (
-        request.query_params.get("ui_locales")
-        or request.cookies.get("__Host-knoria-language")
+        request.query_params.get("lang")
+        or request.cookies.get(LANGUAGE_COOKIE)
+        or request.query_params.get("ui_locales")
         or request.headers.get("accept-language", "en")
     )
     value = preference.lower().split(",", 1)[0].split(" ", 1)[0].split("-", 1)[0]
@@ -298,9 +304,17 @@ def create_http_app(
             error=message,
             status=status,
             start_nonce=cookie if flow.stage == "start" else None,
+            # Chosen on the page (a link or the form's hidden field); the flow's otherwise.
+            language=current_request.get().parameters.get("lang") or flow.language,
         )
         # Consent GETs do not set or replace the browser binding created by authorize.
         # A preview can read an independent form, but cannot submit it without that cookie.
+        chosen = request.query_params.get("lang")
+        if chosen in {"ko", "en", "ja"}:
+            # One fixed name, read by the web app too: remembered for the next connection.
+            response.set_cookie(
+                LANGUAGE_COOKIE, chosen, max_age=31536000, path="/", secure=True, samesite="lax"
+            )
         return response
 
     async def consent(request: Request) -> Response:
@@ -321,6 +335,7 @@ def create_http_app(
                 csrf,
                 context.audit,
                 start_nonce=params.get("start_nonce"),
+                language=params.get("lang"),
             )
             response = RedirectResponse(url, status_code=303, headers={"Cache-Control": "no-store"})
             set_flow_cookie(response, request, raw, cookie, provider.tokens.now())
