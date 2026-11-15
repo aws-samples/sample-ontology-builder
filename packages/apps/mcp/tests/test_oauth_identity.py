@@ -76,11 +76,12 @@ def test_identity_exchange_returns_only_verified_identity_and_uses_the_upstream_
         {"auth_time": None},
         {"auth_time": True},
         {"auth_time": "123"},
-        {"auth_time": int(time.time()) + 1000},
+        # Computed when the test runs: a value taken at collection is past by then in a long run.
+        lambda: {"auth_time": int(time.time()) + 1000},
     ],
 )
 def test_unrelated_or_expired_upstream_identity_is_rejected(patch):
-    service, _ = identity(patch)
+    service, _ = identity(patch() if callable(patch) else patch)
     with pytest.raises(BadLogin):
         service.identity("code", "verifier", "expected")
 

@@ -21,6 +21,19 @@ OPERATOR = {
 }  # fmt: skip
 
 
+# The MCP connection-management command goes to its own Lambda, not the worker; that
+# function accepts only its strict Command model (knoria_mcp.oauth_management).
+MANAGEMENT_KIND = "mcp_connection_management"
+
+
+def _kind(node: ast.Dict) -> object:
+    for key, value in zip(node.keys, node.values, strict=True):
+        named = isinstance(key, ast.Constant) and key.value == "kind"
+        if named and isinstance(value, ast.Constant):
+            return value.value
+    return None
+
+
 def _events() -> list[tuple[str, int, ast.Dict]]:
     """Every dict literal with an "action" key outside the worker: an event it is sent."""
     found = []
@@ -31,6 +44,8 @@ def _events() -> list[tuple[str, int, ast.Dict]]:
             if isinstance(node, ast.Dict) and any(
                 isinstance(k, ast.Constant) and k.value == "action" for k in node.keys
             ):
+                if _kind(node) == MANAGEMENT_KIND:
+                    continue
                 found.append((where, node.lineno, node))
     return found
 
