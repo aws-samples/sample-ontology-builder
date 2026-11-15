@@ -1693,3 +1693,35 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
   5. 새 토큰·철회 확인
   6. Edge 점검 해제
   실패하거나 롤백하면 점검 모드를 유지한다.
+
+
+## 2026-11-15 — MCP 인증 전환 배포 결과
+
+- **운영:** ffd224ce. Data(인가 테이블, KMS 키 두 개)와 App(5a2cf536)을 차례로 배포했다.
+  - 옛 공유 Cognito MCP client, resource server, 브랜딩은 CloudFormation cleanup에서 삭제됐다.
+  - API 역할에는 cognito-idp 권한이 하나도 남지 않았다.
+  - `knoria-projects-*` client와 이관할 옛 grant는 모두 0개였다.
+- **Cognito 게이트:** `release:deploy`는 diff에 Cognito 삭제가 있으면 override 없이 멈춘다.
+  - 사용자가 삭제를 승인했다(2026-11-15 "둘 다 진행").
+  - 그래서 배포 lock 안에서 나머지 게이트(보안 diff 기록, split 플래그 검사)를 거친 뒤 `deploy-app`을 직접 실행했다.
+  - Data의 키 정책은 `deploy-data`가 터미널 승인을 기다리므로, `data_diff_check` 통과 후 `--require-approval never`로 배포했다.
+  - 첫 App 배포는 Docker 엔진이 멈춰 asset 업로드에서 1시간 대기했다. CloudFormation은 시작되지 않았고, 엔진을 재시작한 뒤 다시 배포했다.
+- **배포 후 결함과 수정**
+  - **22c82d60:** 인가, 관리, 동기화 함수에 `KNORIA_COGNITO_CLIENT_ID`가 없었다. `get_settings`가 시작 시 이 값을 검사하므로 인가 서버가 약 15분간 500을 냈다(닫힌 쪽 실패).
+    - 세 함수에 Cognito 설정을 넣고 stack 테스트를 추가했다.
+    - 점검을 풀기 전에 배포된 metadata endpoint를 확인했어야 했다.
+  - **88c9d4b1:** 5a2cf536의 CI 빨간불 두 건은 모두 테스트 쪽 문제였다.
+    - 관리 payload를 worker 이벤트로 읽었다.
+    - 미래 `auth_time`을 테스트 수집 시점에 계산했다.
+  - **518b66ba:** CommonRuleSet의 `EC2MetaDataSSRF_*`와 `GenericRFI_*`가 native app의 loopback callback(`http://localhost:<port>/`, RFC 8252)을 SSRF로 보고 DCR을 403으로 막았다.
+    - 네 규칙을 count로 두고, `/oauth/mcp/` 밖에서는 label로 다시 막는다.
+    - 로컬 시험에는 WAF가 없어 잡히지 않았다.
+- **실제 연결:** Claude Code 2.1.325가 운영에서 DCR 등록, 로그인, 동의, 토큰 발급까지 끝냈다(감사 기록으로 확인).
+  - 원인 조사 중 시험용 DCR 등록 "test app" 하나가 생겼다. 연결은 없고, 쓰지 않으면 30일 뒤 만료된다.
+- **연결 화면 언어(ffd224ce):** 한국어, English, 日本語 전환과 새 디자인을 넣었다.
+  - 고른 언어는 `__Host-knoria-language`에 1년간 저장한다. 웹 앱도 같은 쿠키를 쓴다.
+  - 고른 언어는 Cognito 관리형 로그인(`lang`)과 범위 선택 화면까지 이어진다. 운영에서 Cognito 화면이 `lang="ja"`로 열리는 것을 확인했다.
+  - 고른 언어가 없으면 브라우저 언어를 따른다. ko와 ja 외에는 영어다.
+- **남은 일**
+  - Claude Desktop 연결을 확인한다. 요청이 Anthropic 서버 IP에서 오면 IP별 한도가 여러 사용자에 걸쳐 합쳐진다.
+  - 분산 DCR로 등록 예산을 소진할 수 있는 제약(C)은 문서에 남겨 두었다.
