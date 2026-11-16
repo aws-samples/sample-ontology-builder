@@ -69,7 +69,7 @@ def test_production_still_requires_a_question_worker(monkeypatch):
         table_name="table",
         artifact_bucket="artifacts",
         document_bucket="documents",
-        document_vector_index_arn="arn:aws:s3vectors:us-east-1:123456789012:bucket/test/index/test",
+        search_endpoint="https://abc123example.ap-northeast-2.aoss.amazonaws.com",
         cognito_region="us-east-1",
         cognito_user_pool_id="pool",
         cognito_client_id="client",

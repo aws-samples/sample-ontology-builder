@@ -200,11 +200,11 @@ def test_versioned_evidence_survives_reanalysis_and_never_reads_unpublished_arti
 def semantic_index(api_app):
     """Both projects' policy, indexed as the worker indexes it, the vectors in memory."""
     from application.documents.document_store import load_analysis, load_segment
-    from application.documents.document_vectors import InMemoryDocumentVectors
+    from application.search.search_index import InMemorySearchIndex
 
-    memory = InMemoryDocumentVectors(2)
+    memory = InMemorySearchIndex(2)
     search = api_app.state.document_search
-    search.dimensions, search.vectors, search.embed = 2, memory.index(), lambda *_: [1.0, 0.0]
+    search.dimensions, search.index_records, search.embed = 2, memory.index(), lambda *_: [1.0, 0.0]
     for project in ("alpha", "beta"):
         document = api_app.state.documents.get(project, "policy")
         segments = [
@@ -227,7 +227,7 @@ def test_semantic_search_is_a_path_mcp_may_call_and_keeps_to_the_project(api_app
         for m in found["matches"]
     )
     assert all(m["source_revision"] and m["uri"] for m in found["matches"])
-    assert all(q["$and"][0] == {"project_id": "alpha"} for q in memory.queries)
+    assert all(q.filter.parts[0].value == "alpha" for _, q in memory.queries)
 
 
 @pytest.mark.parametrize("user", ["bob", "limited"])

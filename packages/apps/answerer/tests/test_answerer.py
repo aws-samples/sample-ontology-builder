@@ -329,9 +329,7 @@ def test_deployed_answerer_only_dispatches_stored_questions_and_cannot_run_model
         "KNORIA_TABLE_NAME": "knoria",
         "KNORIA_ARTIFACT_BUCKET": "artifacts",
         "KNORIA_DOCUMENT_BUCKET": "documents",
-        "KNORIA_DOCUMENT_VECTOR_INDEX_ARN": (
-            "arn:aws:s3vectors:ap-northeast-2:123456789012:bucket/documents/index/documents"
-        ),
+        "KNORIA_SEARCH_ENDPOINT": "https://abc123example.ap-northeast-2.aoss.amazonaws.com",
         "KNORIA_QUESTION_FUNCTION_NAME": "knoria-chat-question-worker",
         "AWS_DEFAULT_REGION": "ap-northeast-2",
     }.items():
@@ -356,18 +354,21 @@ def test_deployed_answerer_only_dispatches_stored_questions_and_cannot_run_model
             state.question_runner.model_client()
         state.question_starter.start(SimpleNamespace(id="stored-question"))
         assert started == ["knoria-chat-question-worker", "stored-question"]
-        # Agent chat's semantic document search: the vectors queried (never written or
-        # deleted) on the deployed index, the query embedded within a request's time.
+        # Agent chat's document search: the collection searched (never written or deleted)
+        # on the deployed endpoint, the query embedded within a request's time.
         from adapters.models.document_embeddings import QUERY_CONFIG, DocumentEmbeddings
-        from adapters.persistence import document_vectors
+        from adapters.persistence import search_index
 
         search = state.document_search
-        assert isinstance(search.vectors.query, document_vectors.VectorQuery)
-        assert search.vectors.query.index_arn.endswith("/index/documents")
-        assert search.vectors.query._s3vectors.meta.config.read_timeout == 4
-        for refused in (search.vectors.put, search.vectors.delete):
+        assert isinstance(search.index_records.search, search_index.SearchQueryCall)
+        assert (
+            search.index_records.search.collection.origin
+            == "https://abc123example.ap-northeast-2.aoss.amazonaws.com"
+        )
+        assert search.index_records.search.collection.http._timeout == search_index.READ_TIMEOUT_S
+        for refused in (search.index_records.put, search.index_records.delete):
             with pytest.raises(PermissionError):
-                refused([])
+                refused("documents-v1", [])
         assert isinstance(search.embed, DocumentEmbeddings) and search.embed.interactive
         config = search.embed.client.meta.config
         assert (config.read_timeout, config.connect_timeout) == (

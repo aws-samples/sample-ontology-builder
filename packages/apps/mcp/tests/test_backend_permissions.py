@@ -42,9 +42,7 @@ def test_deployed_mcp_intake_uses_only_its_narrow_operations(monkeypatch, auth_c
                 table_name="mcp-permissions",
                 artifact_bucket="mcp-artifacts",
                 document_bucket="mcp-documents",
-                document_vector_index_arn=(
-                    "arn:aws:s3vectors:ap-northeast-2:123456789012:bucket/mcp/index/documents"
-                ),
+                search_endpoint="https://abc123example.ap-northeast-2.aoss.amazonaws.com",
                 question_function_name="mcp-questions",
                 stop_questions=True,
             )
