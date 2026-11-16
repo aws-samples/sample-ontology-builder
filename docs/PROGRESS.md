@@ -1725,3 +1725,23 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
 - **남은 일**
   - Claude Desktop 연결을 확인한다. 요청이 Anthropic 서버 IP에서 오면 IP별 한도가 여러 사용자에 걸쳐 합쳐진다.
   - 분산 DCR로 등록 예산을 소진할 수 있는 제약(C)은 문서에 남겨 두었다.
+
+
+## 2026-11-16 — MCP 연결 문제 원인과 수정 (운영 2c52f14a)
+
+- **28초 대기 (95f6ed34, 153a4bde):** Lambda는 응답을 스트리밍하지 못한다. 그래서 클라이언트가 열어 두는 두 요청이 함수 timeout까지 붙잡혀 있었고, 클라이언트는 그동안 도구 목록을 기다렸다("tools fetch failed — Request timed out").
+  - 인증된 GET `/api/mcp`(서버 이벤트 스트림)는 이제 즉시 405를 받는다.
+  - `subscriptions/listen`은 즉시 JSON-RPC -32601을 받는다.
+  - 원인은 요청 이름 로그(f09049be)로 찾았다. 이 로그는 HTTP·JSON-RPC 메서드 이름만 남기고 인자는 남기지 않는다.
+- **Cold start (d97c5176):** 초기화가 6.3초 걸려 새 인스턴스에서 클라이언트의 약 5초 대기를 넘겼다.
+  - 내부 API(`knoria_api.mcp_backend` 등)는 첫 도구 호출 때 만든다(`remote.Deferred`).
+  - MCP 함수 메모리를 2048MB로 올렸다.
+  - 운영 측정: 초기화 3.8~5.0초, 연결 직후 요청은 모두 0.3초 이내.
+- **Quick 팝업 (2c52f14a):** Cognito 로그인 화면이 `Cross-Origin-Opener-Policy: same-origin`을 보낸다.
+  - 이 때문에 팝업이 opener와 분리돼 닫힌 것으로 보였고, `popupAbortOnClose`가 모든 Quick 로그인을 중단시켰다.
+  - 이 설정을 끄고, 결과는 oidc-client의 BroadcastChannel로 받는다.
+  - 연결 화면의 스크롤바도 화면 색에 맞췄다.
+- **확인:**
+  - Claude Code: 연결, `tools/call`, 토큰 갱신 모두 운영에서 정상.
+  - Quick 재시도 결과는 사용자 확인을 기다린다.
+- **로컬 메모:** 사용자 셸의 `claude` 래퍼는 `claude mcp …`를 개인 설정으로 실행한다. Mantle 설정은 `~/.local/bin/claude`를 직접 불러야 한다.
