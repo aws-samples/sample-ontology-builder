@@ -1046,9 +1046,9 @@ def _write() -> dict[str, Any]:
             processing_version=1,
             processing_started_at=AT,
             search_indexed=True,
-            # Its vectors in the S3 Vectors index (2026-10-13): a release before drops it on
+            # Its chunks in the search collection (2026-11-17): a release before drops it on
             # write-back, which is what makes this one load the document again.
-            search_index="s3vectors-1",
+            search_index="opensearch-1",
         )
     )
     # One failed while summarizing (a step inside resolve), its published analysis kept to
@@ -2093,11 +2093,11 @@ def _embedding(text: str, _purpose: str) -> list[float]:
 
 
 def _document_index(artifacts: Any) -> None:
-    """The document's semantic index as this release writes it: its vectors in the vector
-    index (here in memory) and, for the release before, its shard files and manifest."""
+    """The document's search index as this release writes it: its chunks in the search
+    collection (here in memory) and its shard files and manifest."""
     from application.documents.document_search import DocumentSearch
     from application.documents.document_store import load_analysis, load_segment, save_segment
-    from application.documents.document_vectors import InMemoryDocumentVectors
+    from application.search.search_index import InMemorySearchIndex
     from core.documents.model import Document
 
     segment = load_segment(artifacts, PROJECT, DOCUMENT, 0)
@@ -2116,7 +2116,7 @@ def _document_index(artifacts: Any) -> None:
         artifacts,
         _embedding,
         "rollback",
-        InMemoryDocumentVectors(2).index(),
+        InMemorySearchIndex(2).index(),
         2,
     )
     search.index(document, analysis, [segment])
@@ -2138,7 +2138,7 @@ def _withdrawn_document() -> None:
         status="analyzed",
         analysis_version=1,
         search_indexed=True,
-        search_index="s3vectors-1",
+        search_index="opensearch-1",
     )
     documents, files = DynamoDocumentRepository(TABLE), S3DocumentFiles(BUCKET)
     documents.put(document)
@@ -2413,7 +2413,7 @@ def _collection(artifacts: Any) -> None:
             content_version=1,
             processing_version=1,
             search_indexed=True,
-            search_index="s3vectors-1",
+            search_index="opensearch-1",
             source=source,
         )
     )
@@ -2977,8 +2977,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
             "embed": lambda *_: [1.0],
             "model": "rollback",
         }
-        if "vectors" in inspect.signature(DocumentSearch).parameters:
+        takes = inspect.signature(DocumentSearch).parameters
+        if "vectors" in takes:
             args["vectors"] = None
+        if "index_records" in takes:
+            args["index_records"] = None
         search = DocumentSearch(**args)
         try:
             search.search(PROJECT, "withdrawn", document_id=WITHDRAWN_DOCUMENT)
@@ -3021,9 +3024,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         except ModuleNotFoundError:
             return "not read (no semantic search in this release)"
         takes = inspect.signature(DocumentSearch).parameters
-        # A release since the vector index reads its vectors, not these shards.
+        # A release since the vector index reads its index, not these shards.
         if "vectors" in takes:
             return "not read (this release searches the vector index)"
+        if "index_records" in takes:
+            return "not read (this release searches the search collection)"
         older: Any = DocumentSearch  # the release before's signature, not this one's
         search = older(
             documents=DynamoDocumentRepository(TABLE),

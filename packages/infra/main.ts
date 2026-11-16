@@ -53,6 +53,7 @@ const data = new DataStack(app, names.dataStack, {
   mcpSigningGenerations: signingGenerations,
   mcpActiveSigningGeneration: signingGeneration,
   mcpAuthorizationRoleName: `${names.appStack}-McpAuth-${region}`,
+  searchCollectionName: names.searchCollection,
 });
 const graph = new GraphStack(app, names.graphStack, { env, tags });
 // Ontop (SPARQL to SQL, the path after the QuerySpec) serves every project; it is deployed
@@ -88,7 +89,11 @@ new AppStack(app, names.appStack, {
   datalake: data.datalake,
   documents: data.documents,
   copies: data.copies,
-  documentVectorIndexArn: data.documentVectors.attrIndexArn,
+  searchCollectionArn: data.searchCollection.attrArn,
+  searchCollectionName: names.searchCollection,
+  searchEndpoint: data.searchCollection.attrCollectionEndpoint,
+  // An operator's ARN(s), comma separated, for knoria_ops search-backfill / search-smoke.
+  searchOperators: (process.env.KNORIA_SEARCH_OPERATORS ?? '').split(',').filter(Boolean),
   names,
   // Customer roles connected before the External ID check, each for its one project
   // (local.env: role-arn=project-id, comma-separated).

@@ -36,7 +36,6 @@ SERVICES = [
     "glue",
     "lambda",
     "s3",
-    "s3vectors",
     "stepfunctions",
     "sts",
     "apigatewaymanagementapi",
@@ -203,10 +202,24 @@ def sites(every: dict[str, Module]) -> dict[tuple[str, str], set[str]]:
             here.add("bedrock-runtime")
         if 'resource("dynamodb")' in module.text or "self._table" in module.text:
             here.add("dynamodb")
+        # OpenSearch Serverless's data API is HTTPS signed for `aoss` (no SDK client): a
+        # public class of such a module that sends a request is a site of it.
+        signs_aoss = "SigV4Auth(" in module.text and '"aoss"' in module.text
         for node in module.tree.body:
             owner = _top(node)
             if owner is None:
                 continue
+            if (
+                signs_aoss
+                and not owner.startswith("_")
+                and any(
+                    isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Attribute)
+                    and n.func.attr in {"request", "ensure"}
+                    for n in ast.walk(node)
+                )
+            ):
+                found.setdefault((module.name, owner), set()).add("aoss APIAccessAll")
             for n in ast.walk(node):
                 named = None
                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):

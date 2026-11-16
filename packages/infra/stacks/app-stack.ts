@@ -1,3 +1,4 @@
+import { CfnAccessPolicy } from 'aws-cdk-lib/aws-opensearchserverless';
 import { Provider } from 'aws-cdk-lib/custom-resources';
 import {
   Function as LambdaFunctionResource,
@@ -123,8 +124,15 @@ export interface AppStackProps extends StackProps {
   documents: IBucket;
   /** Warehouses copied into our account (DataStack.copies). */
   copies: IBucket;
-  /** The documents' search vector index (DataStack.documentVectors). */
-  documentVectorIndexArn: string;
+  /** The search collection (DataStack.searchCollection): its ARN, name and endpoint. */
+  searchCollectionArn: string;
+  searchCollectionName: string;
+  searchEndpoint: string;
+  /**
+   * IAM principals (an operator's user or role ARN) the collection also lets read and write
+   * its indexes, for knoria_ops search-backfill and search-smoke; none by default.
+   */
+  searchOperators?: string[];
   /**
    * The install's names (stacks/install-names.ts). Its worker role is the existing IAM role
    * the workers run as when reaching customer accounts. Customer roles
@@ -2038,7 +2046,7 @@ export class AppStack extends Stack {
       KNORIA_LLM_MODEL_ID: props.llmModelId,
       KNORIA_DOCUMENT_EMBEDDING_MODEL: 'amazon.nova-2-multimodal-embeddings-v1:0',
       KNORIA_DOCUMENT_EMBEDDING_REGION: 'us-east-1',
-      KNORIA_DOCUMENT_VECTOR_INDEX_ARN: props.documentVectorIndexArn,
+      KNORIA_SEARCH_ENDPOINT: props.searchEndpoint,
       KNORIA_QUESTION_MODELS: questionModels.join(','),
       KNORIA_STOP_QUESTIONS: props.stopQuestions ? '1' : '0',
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
@@ -2474,7 +2482,7 @@ export class AppStack extends Stack {
             KNORIA_LLM_MODEL_ID: environment.KNORIA_LLM_MODEL_ID,
             KNORIA_DOCUMENT_EMBEDDING_MODEL: environment.KNORIA_DOCUMENT_EMBEDDING_MODEL,
             KNORIA_DOCUMENT_EMBEDDING_REGION: environment.KNORIA_DOCUMENT_EMBEDDING_REGION,
-            KNORIA_DOCUMENT_VECTOR_INDEX_ARN: environment.KNORIA_DOCUMENT_VECTOR_INDEX_ARN,
+            KNORIA_SEARCH_ENDPOINT: environment.KNORIA_SEARCH_ENDPOINT,
             KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
             KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
             KNORIA_COMMIT: environment.KNORIA_COMMIT,
@@ -2499,53 +2507,56 @@ export class AppStack extends Stack {
       ],
     });
 
-    // The documents' search vectors, on their one index: the worker writes them (an
-    // analysis) and deletes them (the versions a newer one replaced, a project erased);
-    // the API deletes those of a document a person deletes; the API, MCP and the answerer
-    // (agent chat's search_documents) query. A
-    // query's metadata filter is refused without GetVectors, so readers have both.
-    new Policy(this, 'WriteDocumentVectors', {
-      roles: [workerRole],
+    // The search collection: IAM admits a role to its data API (aoss:APIAccessAll on the
+    // collection), and its data access policy says what each may do there. The worker
+    // makes the indexes, writes and deletes records and searches (the knowledge search of
+    // its question workers, a version's readiness, a registered evaluation's documents); the
+    // API searches and deletes a deleted document's records; MCP and the answerer search.
+    new Policy(this, 'SearchCollectionAccess', {
+      roles: [apiRole, workerRole, ...(mcp ? [mcp.role] : []), answerer.role],
       statements: [
         new PolicyStatement({
-          actions: ['s3vectors:PutVectors', 's3vectors:DeleteVectors'],
-          resources: [props.documentVectorIndexArn],
+          actions: ['aoss:APIAccessAll'],
+          resources: [props.searchCollectionArn],
         }),
       ],
     });
-    new Policy(this, 'DeleteDocumentVectors', {
-      roles: [apiRole],
-      statements: [
-        new PolicyStatement({
-          actions: ['s3vectors:DeleteVectors'],
-          resources: [props.documentVectorIndexArn],
-        }),
-      ],
-    });
-    // A registered evaluation's agent searches documents by meaning as a person's does. The
-    // role is the shared worker role (customer accounts trust it by name), so only the
-    // EvaluationWorker function's own credentials may query: lambda:SourceFunctionArn is
-    // what Lambda puts in the request context of its code's calls (user-approved 2026-10-19).
-    new Policy(this, 'EvaluationQueriesDocumentVectors', {
-      roles: [workerRole],
-      statements: [
-        new PolicyStatement({
-          actions: ['s3vectors:QueryVectors', 's3vectors:GetVectors'],
-          resources: [props.documentVectorIndexArn],
-          conditions: {
-            ArnEquals: { 'lambda:SourceFunctionArn': evaluationWorker.functionArn },
-          },
-        }),
-      ],
-    });
-    new Policy(this, 'QueryDocumentVectors', {
-      roles: [apiRole, ...(mcp ? [mcp.role] : []), answerer.role],
-      statements: [
-        new PolicyStatement({
-          actions: ['s3vectors:QueryVectors', 's3vectors:GetVectors'],
-          resources: [props.documentVectorIndexArn],
-        }),
-      ],
+    const collection = props.searchCollectionName;
+    const indexes = [`index/${collection}/*`];
+    const reads = ['aoss:ReadDocument', 'aoss:DescribeIndex'];
+    new CfnAccessPolicy(this, 'SearchAccess', {
+      name: `${collection}-access`.slice(0, 32),
+      type: 'data',
+      description: 'Knoria roles on the search collection: worker writes, API deletes, all read',
+      policy: JSON.stringify([
+        {
+          Description: 'worker: indexes, records, search',
+          Rules: [
+            {
+              ResourceType: 'index',
+              Resource: indexes,
+              Permission: [...reads, 'aoss:CreateIndex', 'aoss:UpdateIndex', 'aoss:WriteDocument'],
+            },
+          ],
+          Principal: [workerRole.roleArn, ...(props.searchOperators ?? [])],
+        },
+        {
+          Description: 'api: search, and delete a deleted document',
+          Rules: [
+            {
+              ResourceType: 'index',
+              Resource: indexes,
+              Permission: [...reads, 'aoss:WriteDocument'],
+            },
+          ],
+          Principal: [apiRole.roleArn],
+        },
+        {
+          Description: 'mcp and answerer: search',
+          Rules: [{ ResourceType: 'index', Resource: indexes, Permission: reads }],
+          Principal: [...(mcp ? [mcp.role.roleArn] : []), answerer.role.roleArn],
+        },
+      ]),
     });
 
     if (mcp) {

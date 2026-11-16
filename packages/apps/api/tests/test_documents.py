@@ -914,22 +914,22 @@ def test_a_document_analysed_again_is_searched_at_its_new_version_alone(
 ):
     """The analysis indexes its version into the vector index, the record names the index
     once it is published, and the vectors of the version it replaced are deleted."""
-    from application.documents.document_search import VECTORS
-    from application.documents.document_vectors import InMemoryDocumentVectors
+    from application.documents.document_search import INDEXED as VECTORS
+    from application.search.search_index import InMemorySearchIndex
 
-    memory = InMemoryDocumentVectors(2)
+    memory = InMemorySearchIndex(2)
     search = app.state.document_search
-    search.dimensions, search.vectors, search.embed = 2, memory.index(), lambda *_: [1.0, 0.0]
+    search.dimensions, search.index_records, search.embed = 2, memory.index(), lambda *_: [1.0, 0.0]
     pipeline = app.state.document_starter._pipeline
     pipeline.index_document, pipeline.retire_index = search.index, search.retire
     document_id = upload(app, client, project_id, as_user)
     base = f"/projects/{project_id}/documents/{document_id}"
     first = client.post(f"{base}/complete", headers=as_user("alice")).json()
     assert (first["search_indexed"], first["search_index"]) == (True, VECTORS)
-    assert {k.split("#")[2] for k in memory.items} == {"1"}
+    assert {k.split("#")[2] for k in memory.items["documents-v1"]} == {"1"}
     again = client.post(f"{base}/reanalyze", headers=as_user("alice")).json()
     assert again["analysis_version"] == 2 and again["search_index"] == VECTORS
-    assert {k.split("#")[2] for k in memory.items} == {"2"}
+    assert {k.split("#")[2] for k in memory.items["documents-v1"]} == {"2"}
     found = client.get(
         f"/projects/{project_id}/documents/search/meaning",
         params={"query": "운영"},

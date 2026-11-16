@@ -51,6 +51,8 @@ export interface InstallNames {
   cognitoDomainPrefix: string;
   csvWorkgroup: string;
   copyWorkgroup: string;
+  /** The search collection (OpenSearch Serverless): 3 to 32 lowercase letters, digits, -. */
+  searchCollection: string;
   /** AgentCore runtime names: a letter, then letters, digits and underscores, up to 48. */
   runtimes: { steward: string; evaluator: string; answerer: string };
   /** The Glue databases the app makes at run time (application.settings). */
@@ -94,6 +96,7 @@ export function installNames(id: string | undefined, region: string): InstallNam
       cognitoDomainPrefix: 'knoria-login',
       csvWorkgroup: 'knoria',
       copyWorkgroup: 'knoria-copy',
+      searchCollection: 'knoria-search',
       runtimes: {
         steward: 'knoria_steward',
         evaluator: 'knoria_evaluator',
@@ -126,6 +129,7 @@ export function installNames(id: string | undefined, region: string): InstallNam
     cognitoDomainPrefix: `knoria-login-${id}`,
     csvWorkgroup: `knoria-${id}`,
     copyWorkgroup: `knoria-${id}-copy`,
+    searchCollection: `knoria-${id}-search`,
     runtimes: {
       steward: `knoria_${id}_steward`,
       evaluator: `knoria_${id}_evaluator`,

@@ -16,8 +16,7 @@
       "s3:PutObject",
       "s3:DeleteObject",
       "lambda:InvokeFunction",
-      "s3vectors:QueryVectors",
-      "s3vectors:GetVectors",
+      "aoss:APIAccessAll",
       "kms:GetPublicKey"
     ],
     "call_actions": {
@@ -209,7 +208,7 @@
     ]
   },
   "answerer": {
-    "_": "The first-party MCP client and opt-in Claude tool selector. Project/user/model are fixed by the host. Converse and ConverseStream are restricted to questionModels; data queries still run through ChatQuestionWorker. Turn checkpoints and compatibility Questions use the existing table. No customer SQL or extra worker actions run here. Agent chat's search_documents (mode semantic) runs in its in-process MCP backend: bedrock:InvokeModel on the Nova embeddings model's ARN alone (beside the question models) and s3vectors QueryVectors/GetVectors on the document vector index alone. Projection publishing and rejection transactions belong to the API/worker; these entry points read graph projections and only create pending term proposals. A pending proposal uses PutItem, not the rejection transaction.",
+    "_": "The first-party MCP client and opt-in Claude tool selector. Project/user/model are fixed by the host. Converse and ConverseStream are restricted to questionModels; data queries still run through ChatQuestionWorker. Turn checkpoints and compatibility Questions use the existing table. No customer SQL or extra worker actions run here. Agent chat's search_documents (mode semantic) runs in its in-process MCP backend: bedrock:InvokeModel on the Nova embeddings model's ARN alone (beside the question models) and aoss:APIAccessAll on the search collection alone, its data access policy granting it reads of the search indexes only. Projection publishing and rejection transactions belong to the API/worker; these entry points read graph projections and only create pending term proposals. A pending proposal uses PutItem, not the rejection transaction.",
     "role": "AnswererExecutionRole",
     "entry": "knoria_answerer/main.py",
     "actions": [
@@ -225,8 +224,7 @@
       "lambda:InvokeFunction",
       "bedrock:InvokeModel",
       "bedrock:InvokeModelWithResponseStream",
-      "s3vectors:QueryVectors",
-      "s3vectors:GetVectors"
+      "aoss:APIAccessAll"
     ],
     "not_made": {
       "adapters.persistence.repository:DynamoProjectRepository": [

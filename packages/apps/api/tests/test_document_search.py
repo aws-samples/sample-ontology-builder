@@ -3,8 +3,8 @@ from datetime import UTC, datetime
 import pytest
 
 from application.documents.document_store import save_segment
-from application.documents.document_vectors import InMemoryDocumentVectors
 from application.projects.access import Role
+from application.search.search_index import InMemorySearchIndex
 from core.documents.model import Document, DocumentAnalysis, Segment
 from core.query.firewall import DataScope
 
@@ -39,8 +39,8 @@ def setup(app, client, as_user):
     )
     service = app.state.document_search
     service.dimensions = 2
-    memory = InMemoryDocumentVectors(2)
-    service.vectors = memory.index()
+    memory = InMemorySearchIndex(2)
+    service.index_records = memory.index()
     service.embed = lambda *_: [1.0, 0.0]
     marker = service.index(document, analysis, [segment])
     app.state.documents.put(
@@ -90,10 +90,10 @@ def test_a_member_kept_to_part_of_the_data_queries_no_vectors(app, client, as_us
 
 def test_a_deleted_document_takes_its_vectors_with_it(app, client, as_user):
     project, _, memory = setup(app, client, as_user)
-    assert any(key.startswith(f"{project}#document#") for key in memory.items)
+    assert any(key.startswith(f"{project}#document#") for key in memory.items["documents-v1"])
     gone = client.delete(f"/projects/{project}/documents/document", headers=as_user("alice"))
     assert gone.status_code == 204
-    assert not memory.items
+    assert not memory.items["documents-v1"]
 
 
 def test_the_api_embeds_a_query_within_its_request_s_time(app):
