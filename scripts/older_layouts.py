@@ -127,12 +127,14 @@ def missing_in(tree: Path) -> set[str]:
 
 
 def holds(tree: Path, name: str) -> bool:
-    """Whether a tree has a library's module by that name (its file or its package)."""
+    """Whether a tree has a library's module by that name (its file or its package: a
+    folder without __init__.py is a namespace package all the same, as 46782e52's
+    application/search was)."""
     top, _, rest = name.partition(".")
     if top not in LIBRARIES:
         return True
     where = tree / "packages" / top / Path(*rest.split(".")) if rest else tree / "packages" / top
-    return where.with_suffix(".py").exists() or (where / "__init__.py").exists()
+    return where.with_suffix(".py").exists() or (where / "__init__.py").exists() or where.is_dir()
 
 
 def older(
