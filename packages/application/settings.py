@@ -174,9 +174,10 @@ class Settings(BaseSettings):
     document_renderer_image: str = "knoria-document-renderer:local"
     document_embedding_model: str = "amazon.nova-2-multimodal-embeddings-v1:0"
     document_embedding_region: str = "us-east-1"
-    # The S3 Vectors index of the documents' search vectors (Knoria-Data); empty means in
-    # memory (local development).
-    document_vector_index_arn: str = ""
+    # The search collection's endpoint (Knoria-Data's SearchCollection, OpenSearch
+    # Serverless): documents' and knowledge's search records; empty means in memory (local
+    # development).
+    search_endpoint: str = ""
     # The analysis queue (SQS FIFO) and the state machine that takes its turns
     # (adapters.execution.document_queue); empty means documents are analyzed in the API
     # process, one at a time all the same (local development).

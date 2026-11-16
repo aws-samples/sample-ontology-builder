@@ -1,8 +1,8 @@
 """The deployed stack itself: the environment a local API runs in over its data, what
 questions cost, the CSP reports browsers sent, and the once-only migrations around a
-deploy (index-pending, hold-conversations, vectors-backfill, texts-backfill,
+deploy (index-pending, hold-conversations, search-backfill, texts-backfill,
 texts-backfill): counted, written with --apply;
-and the check of the document vector index after a deploy (vectors-smoke)."""
+and the check of the search collection after a deploy (search-smoke)."""
 
 import argparse
 import json
@@ -30,11 +30,11 @@ def add(commands: Commands) -> None:
     index = commands.add_parser("index-pending")
     index.add_argument("--apply", action="store_true", help="write; without, only count")
     index.set_defaults(handler=index_pending_changes)
-    vectors = commands.add_parser("vectors-backfill")
-    vectors.add_argument("--apply", action="store_true", help="write; without, only count")
-    vectors.add_argument("--project", help="one project; every project without it")
-    vectors.set_defaults(handler=vectors_backfill)
-    commands.add_parser("vectors-smoke").set_defaults(handler=vectors_smoke)
+    loading = commands.add_parser("search-backfill")
+    loading.add_argument("--apply", action="store_true", help="write; without, only count")
+    loading.add_argument("--project", help="one project; every project without it")
+    loading.set_defaults(handler=search_backfill)
+    commands.add_parser("search-smoke").set_defaults(handler=search_smoke)
     texts = commands.add_parser("texts-backfill")
     texts.add_argument("--apply", action="store_true", help="write; without, only count")
     texts.add_argument("--project", help="one project; every project without it")
@@ -146,22 +146,22 @@ def hold_conversations(args: argparse.Namespace) -> None:
         print(held_project, json.dumps(held_counts), "" if args.apply else "(dry run)")
 
 
-def vectors_backfill(args: argparse.Namespace) -> None:
-    """Once, after the deploy that searches documents in S3 Vectors (Data first): each
-    analyzed document whose current version is only in the shard files the release before
-    searched has the vectors stored there loaded into the index, nothing embedded again,
-    and its record marked while that version is still its current one. Again is free."""
+def search_backfill(args: argparse.Namespace) -> None:
+    """Once, after the deploy that searches documents in OpenSearch Serverless (Data first):
+    each analyzed document whose current version is not in the search index has the chunks
+    and vectors its shard files keep loaded into it, nothing embedded again, and its record
+    marked while that version is still its current one. Again is free."""
     from boto3.dynamodb.conditions import Attr as MetaAttr
     from knoria_ops import deployed_settings, scan_all
 
     from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
-    from adapters.persistence.document_vectors import VectorPut
+    from adapters.persistence.search_index import SearchPut, SearchVisible
     from application.documents.document_search import DocumentSearch
-    from application.documents.document_vectors import VectorIndex
+    from application.search.search_index import SearchIndex
 
     settings = deployed_settings()
-    if not settings.document_vector_index_arn:
-        sys.exit("The deployed API names no document vector index: deploy Data, then App")
+    if not settings.search_endpoint:
+        sys.exit("The deployed API names no search collection: deploy Data, then App")
     if args.project:
         projects = [args.project]
     else:
@@ -180,32 +180,35 @@ def vectors_backfill(args: argparse.Namespace) -> None:
         S3DocumentFiles(settings.document_bucket),
         no_embedding,
         settings.document_embedding_model,
-        VectorIndex(put=VectorPut(settings.document_vector_index_arn)),
+        SearchIndex(
+            put=SearchPut(settings.search_endpoint),
+            visible=SearchVisible(settings.search_endpoint),
+        ),
     )
-    totals = backfill_vectors(documents, search, projects, apply=args.apply)
+    totals = backfill_search(documents, search, projects, apply=args.apply)
     print(json.dumps(totals), "" if args.apply else "(dry run)")
 
 
-def backfill_vectors(
+def backfill_search(
     documents: DocumentRepository,
     search: DocumentSearch,
     projects: Iterable[str],
     *,
     apply: bool,
 ) -> dict[str, int]:
-    """vectors-backfill over these projects: a line per document to load (or loaded), and
+    """search-backfill over these projects: a line per document to load (or loaded), and
     how many were loaded, left (changed meanwhile: its new analysis indexes itself) and
     failed (said with why; the next run tries it again)."""
-    from application.documents.document_search import VECTORS
+    from application.documents.document_search import INDEXED
 
-    totals = {"documents": 0, "vectors": 0, "changed": 0, "failed": 0}
+    totals = {"documents": 0, "chunks": 0, "changed": 0, "failed": 0}
     for project in projects:
         for document in documents.list(project):
             if not (
                 document.status == "analyzed"
                 and document.analysis_version
                 and document.search_indexed
-                and document.search_index != VECTORS
+                and document.search_index != INDEXED
             ):
                 continue
             where = f"{project} {document.id} v{document.analysis_version}"
@@ -225,71 +228,104 @@ def backfill_vectors(
                 or current is None
                 or current.analysis_version != document.analysis_version
                 or not documents.put_if_current(
-                    current.model_copy(update={"search_index": VECTORS})
+                    current.model_copy(update={"search_index": INDEXED})
                 )
             ):
                 print(where, "changed meanwhile: left to its new analysis")
                 totals["changed"] += 1
                 continue
-            print(where, f"{loaded} vectors")
+            print(where, f"{loaded} chunks")
             totals["documents"] += 1
-            totals["vectors"] += loaded
+            totals["chunks"] += loaded
     return totals
 
 
-def vectors_smoke(args: argparse.Namespace) -> None:
-    """After a deploy, the vector index as the search uses it, on a synthetic project of
-    its own (no customer data): two vectors put, the search's filter asked, the other
-    version left out, both deleted and asked again. Writes and removes what it wrote."""
+def search_smoke(args: argparse.Namespace) -> None:
+    """After a deploy, the search collection as the document search uses it, on a synthetic
+    project of its own (no customer data): two versions' chunks put, found by words and by
+    meaning under the search's filter with the other version left out, deleted, and asked
+    again. Writes and removes what it wrote."""
     import uuid
 
     from knoria_ops import deployed_settings
 
-    from adapters.persistence.document_vectors import VectorDelete, VectorPut, VectorQuery
-    from application.documents.document_vectors import StoredVector
+    from adapters.persistence.search_index import (
+        SearchDelete,
+        SearchPut,
+        SearchQueryCall,
+        SearchVisible,
+    )
+    from application.search.search_index import (
+        DOCUMENTS,
+        All,
+        Eq,
+        In,
+        SearchQuery,
+        SearchRecord,
+    )
 
-    arn = deployed_settings().document_vector_index_arn
-    if not arn:
-        sys.exit("The deployed API names no document vector index")
+    endpoint = deployed_settings().search_endpoint
+    if not endpoint:
+        sys.exit("The deployed API names no search collection")
     project = f"project-smoke-{uuid.uuid4().hex[:12]}"
-    meta = {"project_id": project, "document_id": "document-smoke", "segment": 0, "start": 0}
-    vectors = [
-        StoredVector(
+    records = [
+        SearchRecord(
             f"{project}#document-smoke#{version}#0",
+            {
+                "project_id": project,
+                "document_id": "document-smoke",
+                "document_version": f"document-smoke#{version}",
+                "analysis_version": version,
+                "segment": 0,
+                "start": 0,
+                "end": 5,
+                "source_sha256": "0" * 64,
+                "text": f"재방문율 측정 기준 버전 {version}",
+                "context": "smoke",
+            },
             [1.0 if n == version else 0.0 for n in range(1024)],
-            {**meta, "analysis_version": version, "end": 5, "source_sha256": "0" * 64},
         )
         for version in (1, 2)
     ]
-    keys = [v.key for v in vectors]
-    query = VectorQuery(arn)
-    expression = {
-        "$and": [
-            {"project_id": project},
-            {"$or": [{"$and": [{"document_id": "document-smoke"}, {"analysis_version": 2}]}]},
-        ]
-    }
-    VectorPut(arn)(vectors)
+    keys = [r.key for r in records]
+    scope = All((Eq("project_id", project), In("document_version", ("document-smoke#2",))))
+    query = SearchQueryCall(endpoint)
+    SearchPut(endpoint)(DOCUMENTS, records)
     try:
-        hits: list[Any] = []
-        for _ in range(10):  # the index answers a put within seconds
-            hits = query(vectors[1].data, expression, 3)
-            if hits:
+        visible = SearchVisible(endpoint)
+        for _ in range(60):  # the collection's refresh: seconds
+            if visible(DOCUMENTS, [keys[1]], scope):
                 break
-            time.sleep(1)
-        print("hits", [(h.key, round(h.distance, 4), h.metadata) for h in hits])
-        assert [h.key for h in hits] == [keys[1]], "the filter's one version, alone"
-        assert hits[0].distance < 1e-3, "cosine distance of the vector to itself"
-        assert int(hits[0].metadata["analysis_version"]) == 2
-        assert hits[0].metadata["source_sha256"] == "0" * 64
+            time.sleep(2)
+        else:
+            sys.exit("search-smoke: the written chunk was not found by a search in 120 s")
+        found = query(
+            DOCUMENTS,
+            SearchQuery(
+                filter=scope,
+                text="재방문율",
+                text_fields=("text", "context"),
+                vector=records[1].vector,
+                size=3,
+            ),
+        )
+        print("words", [(h.key, round(h.score, 4)) for h in found.words])
+        print("meaning", [(h.key, round(h.score, 4)) for h in found.meaning])
+        assert [h.key for h in found.words] == [keys[1]], "the filter's one version, by words"
+        assert [h.key for h in found.meaning] == [keys[1]], "the filter's one version, by meaning"
+        assert found.words[0].fields["source_sha256"] == "0" * 64
+        assert "embedding" not in found.words[0].fields, "vectors are never returned"
     finally:
-        VectorDelete(arn)(keys)
-    for _ in range(10):
-        if not query(vectors[1].data, expression, 3):
-            print("vectors-smoke: ok, its vectors deleted")
+        SearchDelete(endpoint)(DOCUMENTS, keys)
+    gone = All((Eq("project_id", project),))
+    for _ in range(60):
+        if not query(
+            DOCUMENTS, SearchQuery(filter=gone, text="재방문율", text_fields=("text",))
+        ).words:
+            print("search-smoke: ok, its chunks deleted")
             return
-        time.sleep(1)
-    sys.exit(f"vectors-smoke: {project}'s vectors still answer after their deletion")
+        time.sleep(2)
+    sys.exit(f"search-smoke: {project}'s chunks still answer after their deletion")
 
 
 def csp_reports(args: argparse.Namespace) -> None:

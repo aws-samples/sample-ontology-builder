@@ -41,7 +41,6 @@ from adapters.persistence.chat_store import DynamoChatRepository
 from adapters.persistence.conversation_deletion import DynamoConversationDeletions
 from adapters.persistence.csv_import import DynamoUploadRepository
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
-from adapters.persistence.document_vectors import VectorDelete, VectorQuery
 from adapters.persistence.evaluation_import_store import DynamoImportRepository
 from adapters.persistence.evaluation_store import DynamoEvaluationRepository
 from adapters.persistence.expansion_store import DynamoExpansionRepository
@@ -55,6 +54,7 @@ from adapters.persistence.question_store import (
 )
 from adapters.persistence.realtime_notice import DynamoNotice
 from adapters.persistence.repository import DynamoProjectRepository
+from adapters.persistence.search_index import SearchDelete, SearchQueryCall
 from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.persistence.verified_store import DynamoVerifiedRepository
 from adapters.warehouse.analysis import profile_source_table, source_query
@@ -77,7 +77,6 @@ from application.artifacts import InMemoryArtifactStore
 from application.documents.document_pipeline import DocumentPipeline, InlineDocumentStarter
 from application.documents.document_search import DocumentSearch
 from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
-from application.documents.document_vectors import InMemoryDocumentVectors, VectorIndex
 from application.knowledge.candidate_texts import CandidateTexts
 from application.knowledge.change_store import InMemoryChangeRepository, ReviewUnavailable
 from application.knowledge.chat_store import InMemoryChatRepository
@@ -132,6 +131,7 @@ from application.questions.question_store import (
 )
 from application.questions.verified_store import InMemoryVerifiedRepository
 from application.refusals import Refused
+from application.search.search_index import InMemorySearchIndex, SearchIndex
 from application.settings import Settings, get_settings
 from core.analysis.athena import AthenaTarget
 from core.knowledge.integrity_errors import KnowledgeIntegrityError
@@ -597,9 +597,9 @@ def create_app(
         ),
     )
     app.state.document_graph_loader = lambda_graph_loader(settings.graph_loader_function_name)
-    # Deployed, the API queries the index and deletes a deleted document's vectors; the
-    # worker writes them. Locally (no index) all three are in memory, inline analysis too.
-    index_arn = settings.document_vector_index_arn
+    # Deployed, the API searches the index and deletes a deleted document's records; the
+    # worker writes them. Locally (no collection) all are in memory, inline analysis too.
+    endpoint = settings.search_endpoint
     app.state.document_search = DocumentSearch(
         app.state.documents,
         app.state.document_files,
@@ -608,11 +608,11 @@ def create_app(
         ),
         settings.document_embedding_model,
         (
-            VectorIndex(
-                query=VectorQuery(index_arn), delete=VectorDelete(index_arn, interactive=True)
+            SearchIndex(
+                search=SearchQueryCall(endpoint), delete=SearchDelete(endpoint, interactive=True)
             )
-            if index_arn
-            else InMemoryDocumentVectors(DIMENSIONS).index()
+            if endpoint
+            else InMemorySearchIndex(DIMENSIONS).index()
         ),
     )
     if settings.document_queue_url:

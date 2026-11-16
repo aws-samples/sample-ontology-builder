@@ -1745,3 +1745,26 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
   - Claude Code: 연결, `tools/call`, 토큰 갱신 모두 운영에서 정상.
   - Quick 재시도 결과는 사용자 확인을 기다린다.
 - **로컬 메모:** 사용자 셸의 `claude` 래퍼는 `claude mcp …`를 개인 설정으로 실행한다. Mantle 설정은 `~/.local/bin/claude`를 직접 불러야 한다.
+
+
+## 2026-11-17 — 문서 검색을 OpenSearch Serverless로 이전 (S3 Vectors 종료)
+
+- **사용자 지시 (2026-11-17):** "S3 벡터는 종료해. 이전 분석한건 다 삭제해도 괜찮아. 구현은 모두 다 구현해."
+  - 설계: `docs/concept-hybrid-search-handoff-2026-11-16.md`
+  - 첫 검토: `docs/local/concept-hybrid-search/FIRST-REVIEW.md`
+- **문서 검색 방식**
+  - 문서 조각은 단어와 Nova 벡터를 함께 NextGen 벡터 컬렉션 하나에 저장한다(`Knoria-Data`의 `SearchCollection`). 사용하지 않으면 OCU가 0으로 줄어든다.
+  - 같은 필터 아래 BM25(standard·nori·kuromoji)와 k-NN을 따로 찾고, 순위로 합친다(RRF). 이전의 0.8/0.2 고정 점수식은 없앴다.
+  - 원문 해시·버전 재확인은 그대로다.
+  - 버전은 실제 검색에 보인 뒤에만 "검색 가능"으로 표시한다.
+- **보안 diff:** 배포된 `Knoria-Data`·`Knoria-App`과 `cdk diff --exclusively --security-only`로 비교했다(`docs/local/review/concept-search-2026-11-17/sec-*.log`).
+  - Data: OpenSearch Serverless 암호화 정책(AWS 소유 키), 네트워크 정책(HTTPS 데이터 API 공개, 대시보드 없음), NEXTGEN 컬렉션 그룹(최소 OCU 0, 최대 4/4), VECTORSEARCH 컬렉션을 추가한다.
+    - S3 Vectors 버킷·인덱스는 이번 배포에서 유지한다. 운영 App이 import하고 있기 때문이며, 다음 Data 배포에서 템플릿에서 뺀 뒤(retain) 운영자가 삭제한다(사용자 승인).
+  - App: S3 Vectors 정책 4개(Write/Delete/Query/EvaluationQueries)가 빠진다. API·worker·MCP·answerer 역할에 컬렉션 ARN 하나에 대한 `aoss:APIAccessAll`이 더해진다.
+  - 데이터 접근 정책: worker는 색인 생성·수정·문서 쓰기·읽기, API는 읽기와 문서 쓰기(삭제), MCP·answerer는 읽기만 한다. 운영자 IAM 사용자 1명(`KNORIA_SEARCH_OPERATORS`, backfill·smoke용)은 worker 권한이다.
+  - 변경점 1: 이전에는 공유 worker 역할 중 EvaluationWorker만 문서 벡터를 조회할 수 있었다(`lambda:SourceFunctionArn` 조건). 이제 worker 역할 전체가 컬렉션을 읽는다. 색인 쓰기·준비 확인에 읽기가 필요하고, 질문 worker의 지식 검색도 이 역할로 실행한다.
+  - 변경점 2: 네트워크는 공개 엔드포인트다. SigV4 IAM과 데이터 접근 정책 둘 다 통과해야 쓸 수 있다.
+  - 고객 역할 신뢰, STS·Glue·Athena·Bedrock 권한 변화는 없다.
+- **롤백:**
+  - 이전 릴리스로 돌아가면 `search_index="opensearch-1"` 문서를 검색 불가로 표시한다(빈 결과로 오해하지 않음).
+  - 다음 Data 배포에서 S3 Vectors를 지운 뒤에는 이전 릴리스의 문서 검색이 동작하지 않는다. 문서 원본·분석·shard는 그대로다.

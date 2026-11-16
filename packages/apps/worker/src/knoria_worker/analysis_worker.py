@@ -43,7 +43,6 @@ from adapters.persistence.document_store import (
     S3CollectionFiles,
     S3DocumentFiles,
 )
-from adapters.persistence.document_vectors import VectorDelete, VectorPut
 from adapters.persistence.expansion_store import DynamoExpansionRepository
 from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.import_spend import DynamoImportSpend
@@ -53,6 +52,7 @@ from adapters.persistence.publication_jobs import DynamoPublicationJobs
 from adapters.persistence.question_store import DynamoQuestionRepository
 from adapters.persistence.realtime_notice import DynamoNotice
 from adapters.persistence.repository import DynamoProjectRepository
+from adapters.persistence.search_index import SearchDelete, SearchPut, SearchVisible
 from adapters.persistence.source_context_store import DynamoContextRepository
 from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.warehouse import athena_glue as glue_access
@@ -73,7 +73,6 @@ from application.documents.collections import Collections
 from application.documents.document_pipeline import DocumentPipeline
 from application.documents.document_queue import QueueJob, QueueTurns
 from application.documents.document_search import DocumentSearch
-from application.documents.document_vectors import VectorIndex
 from application.documents.web_sources import WebSources, tier_readings
 from application.install_names import install_names
 from application.knowledge.candidate_texts import CandidateTexts
@@ -113,6 +112,7 @@ from application.questions.question_store import (
 )
 from application.questions.replay import ReplayCase, replay
 from application.questions.scoped_sql import later_sql
+from application.search.search_index import SearchIndex
 from application.settings import get_settings
 from core.analysis.athena import AthenaTarget, QueryFailed, QueryResult, ScanStopped
 from core.knowledge.model import STORED
@@ -306,15 +306,18 @@ def _json_preparation() -> JsonPreparation:
 
 @cache
 def _document_search() -> DocumentSearch:
-    """The worker writes the documents' search vectors and deletes them; it never queries."""
+    """The worker writes the documents' search records and deletes them; it searches only
+    to see that a version it wrote is found."""
     settings = get_settings()
-    index_arn = settings.document_vector_index_arn
+    endpoint = settings.search_endpoint
     return DocumentSearch(
         DynamoDocumentRepository(settings.table_name),
         S3DocumentFiles(settings.document_bucket),
         DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
         settings.document_embedding_model,
-        VectorIndex(put=VectorPut(index_arn), delete=VectorDelete(index_arn)),
+        SearchIndex(
+            put=SearchPut(endpoint), delete=SearchDelete(endpoint), visible=SearchVisible(endpoint)
+        ),
     )
 
 

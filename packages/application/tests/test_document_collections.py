@@ -254,9 +254,9 @@ def _indexed(service, search, text_of):
 
 def _search(service, embedding):
     from application.documents.document_search import DocumentSearch
-    from application.documents.document_vectors import InMemoryDocumentVectors
+    from application.search.search_index import InMemorySearchIndex
 
-    memory = InMemoryDocumentVectors(2)
+    memory = InMemorySearchIndex(2)
     search = DocumentSearch(
         VisibleDocuments(service.documents, service.records),
         service.files,
@@ -269,7 +269,7 @@ def _search(service, embedding):
     return search, memory
 
 
-def test_a_collection_is_ranked_whole_by_one_query_of_the_vector_index(service):
+def test_a_collection_is_ranked_whole_by_one_query_of_the_search_index(service):
     def embedding(text, purpose):
         return [1.0, 0.0] if "enroll" in text.lower() else [0.0, 1.0]
 
@@ -290,13 +290,15 @@ def test_a_collection_is_ranked_whole_by_one_query_of_the_vector_index(service):
     found = search.search("p", "never enrolled", collection_id=head.id, limit=1)
     assert found["matches"][0]["name"] == "z_devices.md"
     assert found["matches"][0]["source"]["collection_id"] == head.id
-    assert not found["next_cursor"] and not found["incomplete"]
-    # One query, filtered to the project and the collection, not a page of document ids.
-    assert memory.queries == [{"$and": [{"project_id": "p"}, {"collection_id": head.id}]}]
-    # A project-wide search asks the collection the same way, beside its own documents.
+    # One query, filtered to the project and the collection's current documents.
+    current = {f"{d.id}#{d.analysis_version}" for d in service.visible("p")}
+    [(_, query)] = memory.queries
+    assert query.filter.parts[0].value == "p" and set(query.filter.parts[1].values) == current
+    # A project-wide search asks for the collection's documents beside its own.
     memory.queries.clear()
     assert search.search("p", "never enrolled", limit=1)["matches"][0]["name"] == "z_devices.md"
-    assert memory.queries == [{"$and": [{"project_id": "p"}, {"collection_id": head.id}]}]
+    [(_, query)] = memory.queries
+    assert current <= set(query.filter.parts[1].values)
     with pytest.raises(LookupError):
         search.search("p", "never enrolled", collection_id="different")
 
@@ -315,7 +317,7 @@ def test_a_replaced_collection_document_keeps_its_vectors_but_is_never_returned(
     [new] = service.visible("p")
     assert new.id != old.id
     _indexed(service, search, lambda d: "Enrollment comes later.")
-    assert any(key.startswith(f"p#{old.id}#") for key in memory.items)
+    assert any(key.startswith(f"p#{old.id}#") for key in memory.items["documents-v1"])
     found = search.search("p", "enrollment", collection_id=head.id)
     assert [m["document_id"] for m in found["matches"]] == [new.id]
 
@@ -689,9 +691,9 @@ def test_a_table_is_read_once_into_pages_and_a_page_of_rows_reads_only_its_own(
 
 def _searched(service):
     from application.documents.document_search import DocumentSearch
-    from application.documents.document_vectors import InMemoryDocumentVectors
+    from application.search.search_index import InMemorySearchIndex
 
-    memory = InMemoryDocumentVectors(2)
+    memory = InMemorySearchIndex(2)
     service.search = DocumentSearch(
         VisibleDocuments(service.documents, service.records),
         service.files,
@@ -711,13 +713,15 @@ def test_a_publish_deletes_the_vectors_of_the_documents_the_collection_no_longer
     head, first = prepared(service, {"a.md": "# A\nFirst", "b.md": "# B\nKeep"})
     analyzed(service, first)
     before = {d.source.path: d for d in service.visible("p")}
-    assert {key.split("#")[1] for key in memory.items} == {d.id for d in before.values()}
+    assert {key.split("#")[1] for key in memory.items["documents-v1"]} == {
+        d.id for d in before.values()
+    }
     _, second = prepared(service, {"a.md": "# A\nChanged"}, head.id)
     analyzed(service, second, removals=["b.md"])
     [now] = service.visible("p")
     # The replaced version's and the removed path's vectors are gone, only once the new
     # members were published; their records and files stay.
-    assert {key.split("#")[1] for key in memory.items} == {now.id}
+    assert {key.split("#")[1] for key in memory.items["documents-v1"]} == {now.id}
     for old in before.values():
         kept = service.documents.get("p", old.id)
         assert kept.status == "analyzed" and kept.search_index == "retired"
@@ -740,12 +744,12 @@ def test_a_vector_delete_that_fails_is_said_and_done_at_the_next_publish(service
     second = analyzed(service, second)
     assert second.phase == "review"  # the import is not failed for it
     assert "were not deleted" in caplog.text
-    assert any(key.startswith(f"p#{old.id}#") for key in memory.items)
+    assert any(key.startswith(f"p#{old.id}#") for key in memory.items["documents-v1"])
     assert service.documents.get("p", old.id).search_index != "retired"
     service.drop_vectors = forget
     _, third = prepared(service, {"a.md": "# A\nThird"}, head.id)
     analyzed(service, third)
-    assert not any(key.startswith(f"p#{old.id}#") for key in memory.items)
+    assert not any(key.startswith(f"p#{old.id}#") for key in memory.items["documents-v1"])
 
 
 def test_a_document_included_again_is_indexed_again_without_being_read_again(service):
@@ -755,14 +759,14 @@ def test_a_document_included_again_is_indexed_again_without_being_read_again(ser
     b = next(d for d in service.visible("p") if d.source.path == "b.md")
     _, second = prepared(service, {"a.md": "# A\nEnrollment"}, head.id)
     analyzed(service, second, removals=["b.md"])
-    assert not any(key.startswith(f"p#{b.id}#") for key in memory.items)
+    assert not any(key.startswith(f"p#{b.id}#") for key in memory.items["documents-v1"])
     _, third = prepared(service, {"a.md": "# A\nEnrollment", "b.md": "# B\nOther"}, head.id)
     third = analyzed(service, third)
     assert sorted(service.analyses) == ["a.md", "b.md"]  # each read once, ever
     assert third.completed == 2
     back = service.documents.get("p", b.id)
-    assert back.search_index == "s3vectors-1" and back.search_indexed
-    assert any(key.startswith(f"p#{b.id}#") for key in memory.items)
+    assert back.search_index == "opensearch-1" and back.search_indexed
+    assert any(key.startswith(f"p#{b.id}#") for key in memory.items["documents-v1"])
 
 
 def test_a_queued_document_s_turn_begins_it_again_and_a_stale_or_cancelled_one_runs_nothing(

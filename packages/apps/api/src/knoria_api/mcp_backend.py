@@ -11,20 +11,20 @@ from adapters.persistence.agent_store import DynamoTurnReader
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
-from adapters.persistence.document_vectors import VectorQuery
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.question_store import (
     DynamoConversationRepository,
     DynamoQuestionRepository,
 )
 from adapters.persistence.repository import DynamoProjectRepository
+from adapters.persistence.search_index import SearchQueryCall
 from application.analysis import deadlines
 from application.documents.document_search import DocumentSearch
-from application.documents.document_vectors import VectorIndex
 from application.projects.source_store import InMemorySourceRepository
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_starters import QuestionStarter
 from application.refusals import Refused
+from application.search.search_index import SearchIndex
 from application.settings import Settings, get_settings
 from core.source_context.model import ContextError
 from knoria_api.auth import Principal, Unauthenticated
@@ -49,7 +49,7 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
             settings.table_name,
             settings.artifact_bucket,
             settings.document_bucket,
-            settings.document_vector_index_arn,
+            settings.search_endpoint,
             settings.question_function_name or starter,
         )
     ):
@@ -78,7 +78,7 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
         DynamoDocumentRepository(settings.table_name), deadlines.document
     )
     app.state.document_files = S3DocumentFiles(settings.document_bucket)
-    # The remote surface only queries the index (its role: QueryVectors and GetVectors).
+    # The remote surface only searches the index (its role: the collection's reads).
     app.state.document_search = DocumentSearch(
         app.state.documents,
         app.state.document_files,
@@ -86,7 +86,7 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
             settings.document_embedding_model, settings.document_embedding_region, interactive=True
         ),
         settings.document_embedding_model,
-        VectorIndex(query=VectorQuery(settings.document_vector_index_arn)),
+        SearchIndex(search=SearchQueryCall(settings.search_endpoint)),
     )
     app.state.stop_questions = settings.stop_questions
     attach_realtime(app, settings)
