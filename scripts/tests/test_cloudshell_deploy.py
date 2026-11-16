@@ -300,7 +300,7 @@ def test_preflight_checks_the_services_region_sh_names_and_neptunes_engine():
     named = set(services.group(1).split())
     for needed in (
         "bedrock-agentcore",
-        "s3vectors",
+        "opensearchserverless",
         "neptune",
         "bedrock-runtime",
         "athena",

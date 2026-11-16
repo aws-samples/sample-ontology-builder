@@ -65,6 +65,7 @@ Resources:
                   - lambda:*
                   - s3:*
                   - s3vectors:*
+                  - aoss:*
                   - dynamodb:*
                   - sqs:*
                   - sns:*
