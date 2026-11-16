@@ -65,7 +65,7 @@ done
 | CloudFormation, SSM | 전부 | 스택, bootstrap 버전, 리전 간 참조(Edge → App) |
 | IAM | 전부 | 함수·런타임 역할, worker 역할, 서비스 연결 역할 |
 | Lambda, SQS, SNS, Step Functions, EventBridge | App, Ontop | API·worker 함수, 문서 큐, 알람 주제, 분석 상태 머신, sweep 규칙 |
-| S3, S3 Vectors, DynamoDB | Data, App | 산출물·데이터 레이크·문서·복사본 버킷, 문서 벡터, 테이블 |
+| S3, OpenSearch Serverless, DynamoDB | Data, App | 산출물·데이터 레이크·문서·복사본 버킷, 문서·지식 검색 컬렉션, 테이블 (S3 Vectors는 2026-11-17 이전 설치의 남은 버킷을 지우는 데만 쓴다) |
 | Athena, Glue | App | CSV·복사본 작업 그룹, 런타임이 만드는 `knoria_*`·`kcopy_*` DB(삭제 때) |
 | CloudWatch, Logs | 전부 | 알람, 대시보드, 로그 그룹 |
 | Secrets Manager, KMS | App | CloudFront 원점 비밀(기본 키) |

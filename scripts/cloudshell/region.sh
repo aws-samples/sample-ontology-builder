@@ -30,7 +30,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/install.sh"
 # (ap-south-2, eu-south-2) are left out: their profiles could not be read from an account
 # that has not opted in. Any other region can be typed; preflight.sh checks it.
 KNORIA_REGION_SERVICES=(
-  cloudformation codebuild ssm s3 s3vectors dynamodb lambda sqs sns stepfunctions events
+  cloudformation codebuild ssm s3 opensearchserverless dynamodb lambda sqs sns stepfunctions events
   logs cloudwatch secretsmanager kms ecr ec2 neptune athena glue apigateway cognito-idp
   bedrock bedrock-runtime bedrock-agentcore cloudfront
 )

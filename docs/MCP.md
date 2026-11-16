@@ -410,7 +410,7 @@ await client.call_tool(
 
 - 문서 검색의 기본(`mode="literal"`)은 **대소문자를 구분하지 않는 문자열 검색**이다.
   요약·개념으로 문서를 좁힌 뒤 원문을 검색할 수 있다. `mode="semantic"`은 문서 벡터
-  인덱스(S3 Vectors)의 의미 검색이다(`docs/DOCUMENT-ANALYSIS.md` "의미 검색").
+  검색 컬렉션(OpenSearch Serverless)에서 단어와 의미를 함께 찾는다(`docs/DOCUMENT-ANALYSIS.md` "의미 검색").
 - 한 호출은 최대 40개 원문 구간, 12개 읽기 배치와 12초 범위에서 검색한다.
   `next_cursor`가 있으면 계속 읽는다. 읽지 못한 문서나 OCR 구간이 있으면
   `complete=false`를 유지한다. 결과가 없다는 사실만으로 문서에 없다고 단정하지 않는다.
