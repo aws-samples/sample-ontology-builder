@@ -115,16 +115,28 @@ class SearchUnavailable(RuntimeError):
     """The collection did not answer (throttled, failing, unreachable): never "no hits"."""
 
 
+def endpoint_region(host: str) -> str:
+    """The region of a collection's endpoint: <id>.<region>.aoss.amazonaws.com, or
+    <id>.aoss.<region>.on.aws as a NextGen collection's is (CloudFormation's
+    CollectionEndpoint, measured 2026-11-17)."""
+    parts = host.split(".")
+    if len(parts) == 5 and parts[1] == "aoss" and parts[3:] == ["on", "aws"]:
+        region = parts[2]
+    elif len(parts) == 5 and parts[2] == "aoss" and parts[3:] == ["amazonaws", "com"]:
+        region = parts[1]
+    else:
+        raise ValueError("Not an OpenSearch Serverless collection endpoint")
+    if not parts[0] or not region:
+        raise ValueError("Not an OpenSearch Serverless collection endpoint")
+    return region
+
+
 class _Collection:
     def __init__(self, endpoint: str, *, read_timeout: int) -> None:
         parsed = urlsplit(endpoint)
         if parsed.scheme != "https" or not parsed.hostname or parsed.path not in {"", "/"}:
             raise ValueError("The search endpoint is a collection's HTTPS origin")
-        # <id>.<region>.aoss.amazonaws.com (or on.aws for a NextGen VPC endpoint)
-        parts = parsed.hostname.split(".")
-        if "aoss" not in parts or parts.index("aoss") < 2:
-            raise ValueError("Not an OpenSearch Serverless collection endpoint")
-        self.region = parts[parts.index("aoss") - 1]
+        self.region = endpoint_region(parsed.hostname)
         self.origin = f"https://{parsed.hostname}"
         self.credentials = boto3.Session().get_credentials()
         if self.credentials is None:

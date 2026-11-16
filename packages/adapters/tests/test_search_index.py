@@ -203,3 +203,10 @@ def test_only_a_collection_endpoint_is_accepted():
         with pytest.raises(ValueError):
             module.SearchQueryCall(wrong)
     assert module.SearchQueryCall(ENDPOINT).collection.region == "ap-northeast-2"
+    # A NextGen collection's endpoint, as CloudFormation gives it (measured 2026-11-17).
+    nextgen = module.SearchQueryCall("https://tcj8example.aoss.ap-northeast-2.on.aws")
+    assert nextgen.collection.region == "ap-northeast-2"
+    assert nextgen.collection.origin == "https://tcj8example.aoss.ap-northeast-2.on.aws"
+    for wrong in ("https://x.aoss.on.aws", "https://aoss.ap-northeast-2.on.aws"):
+        with pytest.raises(ValueError):
+            module.SearchQueryCall(wrong)
