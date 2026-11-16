@@ -148,6 +148,13 @@ border:1px solid var(--line);box-shadow:inset 0 1px 0 #ffffff1f,0 30px 90px #000
 backdrop-filter:blur(28px) saturate(1.4);animation:rise .5s cubic-bezier(.2,.8,.2,1) both}
 main::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
 background:linear-gradient(120deg,#ffffff14,transparent 35%)}
+main{scrollbar-width:thin;scrollbar-color:#8fd3db55 transparent}
+main::-webkit-scrollbar{width:10px}
+main::-webkit-scrollbar-track{background:transparent;margin:18px 0}
+main::-webkit-scrollbar-thumb{border-radius:999px;border:3px solid transparent;
+background:#8fd3db40 padding-box}
+main::-webkit-scrollbar-thumb:hover{background:#8fd3db70 padding-box}
+.projects{scrollbar-width:thin;scrollbar-color:#8fd3db40 transparent}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
 .brand{display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.18em;
 font-size:.82rem;

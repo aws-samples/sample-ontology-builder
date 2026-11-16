@@ -123,7 +123,11 @@ export async function loginForQuick(config: McpConnection, signal: AbortSignal) 
     const user = await login.signinPopup({
       nonce: crypto.randomUUID(),
       popupSignal: signal,
-      popupAbortOnClose: true,
+      // Cognito's sign-in page sends Cross-Origin-Opener-Policy: same-origin, which isolates the
+      // popup: here it reads as closed, and the callback has no opener. Aborting on that ended
+      // every sign-in; the response comes back on oidc-client's BroadcastChannel instead. The
+      // dialog's cancel (popupSignal) and the five-minute limit below still end a sign-in.
+      popupAbortOnClose: false,
       popupWindowFeatures: { width: 520, height: 680, closePopupWindowAfterInSeconds: 300 },
     });
     if (signal.aborted || user.token_type.toLowerCase() !== 'bearer')
