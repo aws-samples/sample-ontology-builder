@@ -149,11 +149,11 @@ describe('data', () => {
     data.hasResourceProperties('AWS::OpenSearchServerless::Collection', {
       Name: 'knoria-search',
       Type: 'VECTORSEARCH',
-      StandbyReplicas: 'DISABLED',
       CollectionGroupName: 'knoria-search-group',
     });
     data.hasResourceProperties('AWS::OpenSearchServerless::CollectionGroup', {
       Generation: 'NEXTGEN',
+      StandbyReplicas: 'ENABLED',
       CapacityLimits: {
         MinIndexingCapacityInOcu: 0,
         MinSearchCapacityInOcu: 0,

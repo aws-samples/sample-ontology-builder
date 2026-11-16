@@ -238,7 +238,8 @@ export class DataStack extends Stack {
     const group = new CfnCollectionGroup(this, 'SearchGroup', {
       name: `${collectionName}-group`,
       generation: 'NEXTGEN',
-      standbyReplicas: 'DISABLED',
+      // NextGen refuses DISABLED (CreateCollectionGroup, 2026-11-17 in ap-northeast-2).
+      standbyReplicas: 'ENABLED',
       capacityLimits: {
         minIndexingCapacityInOcu: 0,
         minSearchCapacityInOcu: 0,
@@ -249,8 +250,8 @@ export class DataStack extends Stack {
     this.searchCollection = new CfnCollection(this, 'SearchCollection', {
       name: collectionName,
       type: 'VECTORSEARCH',
+      // Its group's standby replicas and capacity.
       collectionGroupName: group.name,
-      standbyReplicas: 'DISABLED',
       description: 'Knoria document and knowledge search (a copy, rebuilt from sources)',
     });
     this.searchCollection.node.addDependency(encryption, network, group);
