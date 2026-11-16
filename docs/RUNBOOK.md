@@ -240,34 +240,29 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 기존 Cognito 범위 클라이언트 정리는 이 전환 후의 별도 운영 작업이다. 새 철회 API는
 연결과 owner epoch만 바꾸며, 키·Cognito 사용자·클라이언트를 삭제하지 않는다.
 
-## 문서 의미 검색 S3 Vectors (확장 릴리스, 다음 릴리스에서 축소)
+## 검색 컬렉션 (OpenSearch Serverless: 문서와 지식)
 
-문서 의미 검색의 벡터는 Knoria-Data의 S3 Vectors 인덱스에 둔다(`docs/DOCUMENT-ANALYSIS.md`).
-이 릴리스는 확장(expand)이다: worker가 벡터와 함께 이전 릴리스(d11d3901)가 읽는 조각
-파일·manifest도 쓴다. 검색은 벡터만 읽는다.
+문서 조각과 지식 항목의 검색 기록은 Knoria-Data의 NextGen 벡터 컬렉션 하나
+(`SearchCollection`, 인덱스 `documents-v1`·`knowledge-v1`)에 있다. 단어(BM25: standard·nori·
+kuromoji)와 Nova 벡터를 같은 필터로 따로 찾고 순위로 합친다(`core/search/fusion.py`).
+엔드포인트는 `https://<id>.aoss.<region>.on.aws`(CloudFormation `CollectionEndpoint`)다.
+S3 Vectors는 2026-11-17에 종료했다(사용자 지시).
 
-1. **Data를 먼저** 배포한다: `mise run deploy-data`. 추가뿐이라(벡터 버킷·인덱스와 그 ARN
-   export) data guard를 통과한다. `KNORIA_ALLOW_DATA_CHANGE`는 필요 없다.
-2. `mise run deploy-app`. API·worker·MCP가 인덱스 ARN을 받고 새 정책 세 개가 붙는다.
-3. `uv run python scripts/knoria_ops.py vectors-smoke`: 합성 프로젝트의 벡터 두 개를 넣고,
-   검색과 같은 모양의 필터로 묻고(다른 버전은 빠져야 한다), 지운 뒤 다시 묻는다.
-   고객 데이터는 쓰지 않으며 쓴 것을 지운다.
-4. `uv run python scripts/knoria_ops.py vectors-backfill`(건수만), 이어서 `--apply`. 이전
-   릴리스가 색인한 문서의 현재 버전 조각에서 벡터를 그대로 옮기고(임베딩 없음), 그 버전이
-   여전히 현재일 때만 기록에 `search_index`를 단다. 다시 돌려도 옮길 것이 없다. 1과 4 사이에
-   분석된 문서는 새 worker가 스스로 색인한다. 4 전까지 옮기지 않은 문서는 검색 결과에서
-   `unavailable_documents`로 알려진다(빈 결과로 보이지 않는다).
-5. 배포 뒤 "IAM을 바꾸는 릴리스" 흐름을 돈다. 임시 프로젝트에 문서를 올려 분석하고 API의
-   `/documents/search/meaning`, MCP `search_documents(mode="semantic")`, 첫 화면 에이전트 챗봇(answerer)의 문서 의미 질문으로 찾는다. 문서를
-   지우고, 마지막으로 프로젝트를 지운다. API·worker·MCP·answerer 로그의 AccessDenied 0을 본다.
-
-되돌림: d11d3901로 돌아가면 이 릴리스가 색인한 문서는 조각 파일로 검색된다. 되돌린 동안
-분석된 문서는 벡터가 없고, 이전 릴리스가 기록을 다시 쓰며 `search_index`를 버린다. 다시
-이 릴리스(또는 이후)로 올라오면 4를 한 번 더 돌린다. 인덱스와 벡터는 RETAIN이라 그대로 남는다.
-
-축소(contract, 다음 릴리스): 되돌림 기준이 이 릴리스 이후가 되면 `DocumentSearch.index`의
-조각·manifest 쓰기를 지운다. 모든 문서에 `search_index`가 달린 것을 확인한 뒤
-`vectors-backfill`과 `DocumentSearch.backfill`도 지운다. 남은 조각 파일은 문서와 함께 지워진다.
+- 연기 시험: `uv run python scripts/knoria_ops.py search-smoke`. 합성 프로젝트의 조각 두 개를
+  넣고 단어와 의미로 찾은 뒤 지운다. 컬렉션이 OCU 0에서 깨어나는 첫 질의는 몇 초 걸릴 수
+  있다(2026-11-17 첫 실행이 4초 읽기 제한에 걸렸고, 다시 실행하자 60~290ms).
+- 이전 릴리스가 색인한 문서: `knoria_ops search-backfill`(건수), `--apply`(조각의 벡터를 옮김,
+  임베딩 없음). 다시 돌려도 옮길 것이 없다.
+- 지식 색인: `knoria_ops knowledge-index`(건수), `--apply`(operator worker가 프로젝트마다
+  활성 버전으로 맞춘다). 질문이 색인보다 새 버전을 만나면 분석 worker에 한 번 요청하므로
+  평소에는 손댈 일이 없다. 색인 원장은 `projects/<id>/knowledge/search-ledger.json`.
+- 끄기: `KNORIA_KNOWLEDGE_SEARCH=0`으로 App을 배포하면 질문은 승인된 이름과 BM25만으로
+  테이블을 고른다. `KNORIA_KNOWLEDGE_SELECTION=all`은 목표 크기 아래의 질문에도 고른
+  지식만 보낸다(측정 전에는 켜지 않는다).
+- 의미 연결(`meaning.link`) 쓰기: 읽는 릴리스가 롤백 기준이 된 뒤 `KNORIA_MEANING_WRITES=1`로
+  App을 배포한다. 그 전에는 API가 422로 거절한다.
+- 데이터 접근 정책 `<collection>-access`: worker·운영자(`KNORIA_SEARCH_OPERATORS`)는 색인
+  생성·쓰기·읽기, API는 읽기와 쓰기(삭제), MCP·answerer는 읽기만.
 
 ## 문서 분석 큐 (DocumentQueue, 한 번에 한 문서)
 
