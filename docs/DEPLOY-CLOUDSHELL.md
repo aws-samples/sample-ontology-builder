@@ -204,7 +204,7 @@ ID를, 아니면 꺼져 있다고 출력한다.
 리전에 배포했으면 그 리전을 고르거나 `--region`으로 준다. 활성화하지 않은 opt-in 리전이면
 아무것도 만들기 전에 멈춘다.
 
-메뉴의 리전은 스택이 쓰는 서비스(`KNORIA_REGION_SERVICES`: AgentCore, S3 Vectors, Neptune,
+메뉴의 리전은 스택이 쓰는 서비스(`KNORIA_REGION_SERVICES`: AgentCore, OpenSearch Serverless, Neptune,
 Bedrock, Athena, Glue, CodeBuild 등)가 모두 있고, 앱의 Claude 추론 프로파일이 활성이며,
 Neptune Serverless(`graph-stack.ts`의 엔진 버전)를 만들 수 있는 곳이다(2026-10-28에 읽음):
 ap-northeast-2, ap-northeast-1, ap-south-1, ap-southeast-1, ap-southeast-2, us-east-1,
@@ -255,7 +255,7 @@ us-east-1과 Nova 임베딩의 us-east-1뿐이다. 노트북 경로(`mise run re
 | 런타임이 만드는 Glue DB | 리전 | `knoria<id>_*`(CSV·파일), `kcopy<id>_*`(창고 복사) | `knoria_*`, `kcopy_*` |
 | 앱 지표의 CloudWatch namespace(알람이 읽는다) | 리전 | `Knoria/<id>` | `Knoria` |
 | Ontop의 private DNS namespace | VPC | `knoria-<id>.internal` | `knoria.internal` |
-| 함수·역할·버킷·테이블·로그 그룹·state machine·SNS·알람·Neptune·S3 Vectors | | CloudFormation이 스택 이름으로 짓는다(`Knoria-<id>-App-…`, `knoria-<id>-data-…`) | 같은 방식 |
+| 함수·역할·버킷·테이블·로그 그룹·state machine·SNS·알람·Neptune·OpenSearch Serverless 컬렉션 | | CloudFormation이 스택 이름으로 짓는다(`Knoria-<id>-App-…`, `knoria-<id>-data-…`) | 같은 방식 |
 | cross-region export(SSM) | 리전 | CDK가 스택 이름으로 짓는다(`/cdk/exports/Knoria-<id>-App/…`) | 같은 방식 |
 | CodeBuild 스택·프로젝트·로그 | 리전 | `knoria-<id>-codebuild-deploy`, `-destroy` | (없다: 노트북 경로) |
 | 배포 버킷 | 계정·리전 | `knoria-deploy-src-<계정>-<리전>`(설치들이 함께 쓰고, 키는 `<id>/deploy/…`, `<id>/destroy/…`) | (없다) |
@@ -318,7 +318,8 @@ CodeBuild(`knoria-<ID>-codebuild-destroy`)가 `scripts/cloudshell/build-destroy.
 2. Neptune 클러스터(삭제 보호 해제, 최종 스냅샷 없음), -Graph. 클러스터는 Retain이고 그
    서브넷·보안 그룹이 Graph 스택의 것이라 먼저 지운다.
 3. -Data, 그리고 스택이 남긴 것: DynamoDB 테이블(삭제 보호 해제), S3 버킷 4개(모든 버전과 삭제
-   마커), S3 Vectors 버킷과 인덱스(기록이 없으면 이름 `knoria-<id>-data-`로).
+   마커), 2026-11-17 이전 설치에 남은 S3 Vectors 버킷과 인덱스(기록이 없으면 이름 `knoria-<id>-data-`로).
+   검색 컬렉션(OpenSearch Serverless)은 -Data와 함께 지워진다.
 4. Cognito 사용자 풀(삭제 보호 해제, 도메인 먼저). 그 설치의 모든 로그인이 사라진다.
 5. 런타임이 만든 Glue DB `knoria<ID>_*`, `kcopy<ID>_*`.
 6. 로그 그룹(`Knoria-<ID>-*`, `/aws/lambda/Knoria-<ID>-*`, `/aws/bedrock-agentcore/runtimes/knoria_<ID>_*`,

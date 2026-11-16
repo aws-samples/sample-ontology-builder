@@ -1768,3 +1768,8 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
 - **롤백:**
   - 이전 릴리스로 돌아가면 `search_index="opensearch-1"` 문서를 검색 불가로 표시한다(빈 결과로 오해하지 않음).
   - 다음 Data 배포에서 S3 Vectors를 지운 뒤에는 이전 릴리스의 문서 검색이 동작하지 않는다. 문서 원본·분석·shard는 그대로다.
+- **후속 (같은 날):**
+  - 105bd568: NextGen 컬렉션의 엔드포인트는 `https://<id>.aoss.<region>.on.aws`였다(CloudFormation 실측). 46782e52의 엔드포인트 검사가 이를 거절해 검색 클라이언트를 시작 시 만드는 API·MCP·worker가 01:10~01:35 KST 사이 시작하지 못했을 수 있다. 검사를 두 형식 모두 받도록 고쳐 배포했다. release:deploy의 배포 뒤 확인이 API 함수의 시작을 보지 않아 놓쳤다.
+  - 계정에서 확인: NextGen 그룹은 standby replica ENABLED만 받는다. `knn_vector`(1024, `cosinesimil`)·nori·kuromoji 매핑으로 색인이 만들어지고, 단어·의미 질의가 모두 찾았다(`search-smoke`). 따뜻한 질의 60~290ms, OCU 0에서 깬 첫 질의는 4초 읽기 제한에 걸린 적이 있다.
+  - S3 Vectors 종료: App이 더는 내보내기를 import하지 않음을 확인하고(`list-imports`: 없음) Data 템플릿에서 버킷·인덱스·내보내기를 뺐다. 둘 다 RETAIN이라 스택에서 빠져도 남으므로 운영자가 CLI로 지운다(사용자 승인 2026-11-17). 설치용 CodeBuild 정책에 `aoss:*`를 더하고(새 설치가 컬렉션을 만든다), 지난 설치의 남은 버킷을 지우도록 `s3vectors:*`는 남긴다. 리전 점검 목록은 `s3vectors` 대신 `opensearchserverless`.
+  - **보안 diff (Data):** `AWS::S3Vectors::VectorBucket`·`AWS::S3Vectors::Index`(둘 다 Retain)와 그 ARN 내보내기 1개 제거. 그 밖의 변경 없음. IAM 변화 없음(App의 S3 Vectors 정책은 46782e52에서 이미 빠졌다).
