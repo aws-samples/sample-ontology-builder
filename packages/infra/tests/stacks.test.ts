@@ -142,8 +142,9 @@ describe('data', () => {
     }
   });
   test('search is one NextGen vector collection, encrypted, scaling to zero, no S3 Vectors left', () => {
-    data.resourceCountIs('AWS::S3Vectors::VectorBucket', 0);
-    data.resourceCountIs('AWS::S3Vectors::Index', 0);
+    // TRANSITION: the retired S3 Vectors index stays, retained, until App no longer imports it.
+    data.resourceCountIs('AWS::S3Vectors::VectorBucket', 1);
+    data.hasResource('AWS::S3Vectors::Index', { DeletionPolicy: 'Retain' });
     data.resourceCountIs('AWS::OpenSearchServerless::Collection', 1);
     data.hasResourceProperties('AWS::OpenSearchServerless::Collection', {
       Name: 'knoria-search',
