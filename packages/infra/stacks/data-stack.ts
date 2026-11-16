@@ -12,6 +12,7 @@ import {
   CfnCollectionGroup,
   CfnSecurityPolicy,
 } from 'aws-cdk-lib/aws-opensearchserverless';
+import { CfnIndex, CfnVectorBucket } from 'aws-cdk-lib/aws-s3vectors';
 import type { Construct } from 'constructs';
 import { Key, KeySpec, KeyUsage } from 'aws-cdk-lib/aws-kms';
 import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
@@ -255,6 +256,25 @@ export class DataStack extends Stack {
     this.searchCollection.node.addDependency(encryption, network, group);
     // A copy rebuilt from the sources: deleting the stack drops it, as nothing is lost.
     this.searchCollection.applyRemovalPolicy(RemovalPolicy.DESTROY);
+    // TRANSITION (2026-11-17, removed in the next Data deploy): the S3 Vectors index the
+    // running App still imports. Kept, with its export, until App no longer reads it; then
+    // dropped from the template (retained) and deleted by the operator (user-approved).
+    const vectors = new CfnVectorBucket(this, 'DocumentVectorBucket', {
+      encryptionConfiguration: { sseType: 'AES256' },
+    });
+    vectors.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    const vectorIndex = new CfnIndex(this, 'DocumentVectorIndex', {
+      vectorBucketArn: vectors.attrVectorBucketArn,
+      indexName: 'documents-nova2-1024',
+      dataType: 'float32',
+      dimension: 1024,
+      distanceMetric: 'cosine',
+      metadataConfiguration: {
+        nonFilterableMetadataKeys: ['segment', 'start', 'end', 'source_sha256'],
+      },
+    });
+    vectorIndex.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    this.exportValue(vectorIndex.attrIndexArn);
     this.documents = new Bucket(this, 'Documents', {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       encryption: BucketEncryption.S3_MANAGED,
