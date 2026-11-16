@@ -1293,7 +1293,7 @@ def test_agent_chat_finds_a_document_by_meaning_through_its_semantic_search(
     from datetime import UTC, datetime
 
     from application.documents.document_store import save_segment
-    from application.documents.document_vectors import InMemoryDocumentVectors
+    from application.search.search_index import InMemorySearchIndex
     from core.documents.model import Document, DocumentAnalysis, Segment
 
     source = "A license can precede enrollment."
@@ -1321,9 +1321,9 @@ def test_agent_chat_finds_a_document_by_meaning_through_its_semantic_search(
         prompt_version="test",
         content_version=1,
     )
-    memory = InMemoryDocumentVectors(2)
+    memory = InMemorySearchIndex(2)
     search = app.state.document_search
-    search.dimensions, search.vectors = 2, memory.index()
+    search.dimensions, search.index_records = 2, memory.index()
     embedded = []
     search.embed = lambda text, purpose: embedded.append(purpose) or [1.0, 0.0]
     marker = search.index(document, analysis, [segment])
@@ -1345,7 +1345,7 @@ def test_agent_chat_finds_a_document_by_meaning_through_its_semantic_search(
     assert source in seen and "document-policy" in seen
     assert embedded[-1] == "TEXT_RETRIEVAL"
     [query] = memory.queries
-    assert query["$and"][0] == {"project_id": connected}
+    assert query[1].filter.parts[0].value == connected
 
 
 @pytest.mark.parametrize("changed_source", [False, True])
@@ -1355,7 +1355,7 @@ def test_document_chat_answers_before_any_database_or_knowledge_version(
     from datetime import UTC, datetime
 
     from application.documents.document_store import save_analysis, save_segment
-    from application.documents.document_vectors import InMemoryDocumentVectors
+    from application.search.search_index import InMemorySearchIndex
     from core.documents.model import (
         Document,
         DocumentAnalysis,
@@ -1401,9 +1401,9 @@ def test_document_chat_answers_before_any_database_or_knowledge_version(
         prompt_version="test",
         content_version=1,
     )
-    memory = InMemoryDocumentVectors(2)
+    memory = InMemorySearchIndex(2)
     search = app.state.document_search
-    search.dimensions, search.vectors = 2, memory.index()
+    search.dimensions, search.index_records = 2, memory.index()
     search.embed = lambda *_: [1.0, 0.0]
     marker = search.index(document, analysis, [segment])
     app.state.documents.put(

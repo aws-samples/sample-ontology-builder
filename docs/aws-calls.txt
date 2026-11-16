@@ -22,8 +22,9 @@
 # caller (GetWorkGroup, the Glue reads, GetBucketLocation); upload_fileobj (boto3's transfer,
 # no operation of its own) makes a large upload in parts (AbortMultipartUpload). GetObject
 # of one version (VersionId) is its own line: it needs s3:GetObjectVersion, not s3:GetObject.
-# s3vectors QueryVectors with a metadata filter (or returning metadata) needs
-# s3vectors:GetVectors beside it: the service refuses it otherwise (403).
+# aoss APIAccessAll: OpenSearch Serverless's data API (search collection), HTTPS signed for
+# the service aoss; the IAM action admits the call and the collection's data access policy
+# (Knoria-App's SearchAccess) says which indexes and operations each role may use.
 # s3 GetObject as customer: the profile's ranged reads of a Parquet table's file footers
 # (analysis/size.column_bytes), in the customer's session, on the objects Athena already reads
 # as that role. A role that refuses it leaves the table's column bytes unmeasured, coded
@@ -32,6 +33,7 @@
 # service operation | iam actions | roles
 apigatewaymanagementapi DeleteConnection | execute-api:ManageConnections | realtime
 apigatewaymanagementapi PostToConnection | execute-api:ManageConnections | realtime
+aoss APIAccessAll | aoss:APIAccessAll | worker api mcp answerer operator
 athena BatchGetQueryExecution | athena:BatchGetQueryExecution | worker
 athena GetDatabase | - | none
 athena GetQueryExecution | athena:GetQueryExecution | worker api customer
@@ -77,9 +79,6 @@ s3 ListObjectVersions | s3:ListBucketVersions | worker api steward evaluator mcp
 s3 ListObjectsV2 | s3:ListBucket | worker api customer
 s3 PutObject | s3:PutObject | worker api steward answerer evaluator mcp
 s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
-s3vectors DeleteVectors | s3vectors:DeleteVectors | worker api operator
-s3vectors PutVectors | s3vectors:PutVectors | worker operator
-s3vectors QueryVectors | s3vectors:QueryVectors s3vectors:GetVectors | api mcp answerer worker operator
 sqs SendMessageBatch | sqs:SendMessage | worker api operator
 stepfunctions StartExecution | states:StartExecution | worker api operator
 sts AssumeRole | sts:AssumeRole | worker

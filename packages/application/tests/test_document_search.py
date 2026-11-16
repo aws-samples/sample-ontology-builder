@@ -5,18 +5,19 @@ from datetime import UTC, datetime
 import pytest
 
 import application.documents.document_search as module
-from application.documents.document_search import VECTORS, DocumentSearch
+from application.documents.document_search import INDEXED, DocumentSearch
 from application.documents.document_store import (
     InMemoryDocumentFiles,
     InMemoryDocumentRepository,
     save_segment,
 )
-from application.documents.document_vectors import (
-    InMemoryDocumentVectors,
-    StoredVector,
-    VectorHit,
-    VectorIndex,
-    constraints,
+from application.search.search_index import (
+    DOCUMENTS,
+    InMemorySearchIndex,
+    SearchHit,
+    SearchIndex,
+    SearchRecord,
+    SearchResult,
 )
 from core.documents.model import Document, DocumentAnalysis, Segment
 
@@ -25,11 +26,12 @@ def service():
     def embedding(text, _purpose):
         return [0.0, 1.0] if "revenue" in text.casefold() else [1.0, 0.0]
 
-    memory = InMemoryDocumentVectors(2)
+    memory = InMemorySearchIndex(2)
     search = DocumentSearch(
         InMemoryDocumentRepository(), InMemoryDocumentFiles(), embedding, "test", memory.index(), 2
     )
     search.memory = memory
+    search.items = memory.items[DOCUMENTS]
     return search
 
 
@@ -60,7 +62,7 @@ def indexed(search, project, id, text, version=1, *, publish=True):
         content_version=version,
     )
     marker = search.index(document, analysis, [segment])
-    assert marker == VECTORS
+    assert marker == INDEXED
     if publish:
         search.documents.put(
             document.model_copy(update={"search_indexed": True, "search_index": marker})
@@ -73,8 +75,8 @@ def test_semantic_matches_need_no_literal_word_overlap_and_return_real_source_of
     source = "Devices may have a license assigned before their first enrollment."
     indexed(search, "project", "devices", source)
     indexed(search, "project", "revenue", "Monthly revenue is recorded on the invoice date.")
-    result = search.search("project", "아직 등록하지 않은 기기", limit=1)
-    [hit] = result["matches"]
+    result = search.search("project", "아직 등록하지 않은 기기", limit=2)
+    hit = result["matches"][0]
     assert hit["document_id"] == "devices" and hit["analysis_version"] == 1
     evidence = hit["evidence"]
     assert source[evidence["start"] : evidence["end"]] == evidence["quote"]
@@ -83,23 +85,33 @@ def test_semantic_matches_need_no_literal_word_overlap_and_return_real_source_of
     assert set(result) == {"mode", "matches", "next_cursor", "incomplete", "unavailable_documents"}
 
 
-def test_vectors_carry_their_ids_filterable_and_their_place_beside():
+def test_records_carry_their_ids_as_filters_their_place_and_their_words():
     search = service()
     indexed(search, "project", "document", "x" * 4000)
-    keys = sorted(search.memory.items)
+    keys = sorted(search.items)
     assert keys == ["project#document#1#0", "project#document#1#1", "project#document#1#2"]
-    stored = search.memory.items["project#document#1#1"]
-    assert stored.metadata == {
+    stored = search.items["project#document#1#1"]
+    assert {k: v for k, v in stored.fields.items() if k not in {"text", "context"}} == {
         "project_id": "project",
         "document_id": "document",
+        "document_version": "document#1",
         "analysis_version": 1,
         "segment": 0,
         "start": 1800,
         "end": 3800,
         "source_sha256": module._hash("x" * 4000),
     }
-    # No text in the index: the segment store holds it.
-    assert "x" * 10 not in json.dumps([v.metadata for v in search.memory.items.values()])
+    # The chunk's words are searched (BM25); a citation is still read from the segment.
+    assert stored.fields["text"] == "x" * 2000 and len(stored.vector) == 2
+
+
+def test_words_find_an_identifier_its_meaning_does_not():
+    search = service()
+    indexed(search, "project", "codes", "Error code KNX-4017 means the license expired.")
+    indexed(search, "project", "other", "General device enrollment guide.")
+    # The query's vector is the 'other' kind; only its words point at the code.
+    [first, *_] = search.search("project", "KNX-4017", limit=2)["matches"]
+    assert first["document_id"] == "codes"
 
 
 def test_other_projects_and_changed_source_text_are_not_returned():
@@ -132,10 +144,12 @@ def test_a_vector_of_another_project_under_an_allowed_documents_name_is_never_re
     found = search.search("project", "policy")
     assert [m["evidence"]["quote"] for m in found["matches"]] == ["Published policy."]
     # Every query names the project.
-    assert all(q["$and"][0] == {"project_id": "project"} for q in search.memory.queries)
+    from application.search.search_index import Eq
+
+    assert all(q.filter.parts[0] == Eq("project_id", "project") for _, q in search.memory.queries)
     # Deleting one project's document leaves the other's of the same id.
     search.forget(search.documents.get("project", "shared-name"))
-    assert set(search.memory.items) == {"other#shared-name#1#0"}
+    assert set(search.items) == {"other#shared-name#1#0"}
 
 
 def test_a_hit_the_index_returns_outside_its_filter_is_dropped(caplog):
@@ -143,16 +157,16 @@ def test_a_hit_the_index_returns_outside_its_filter_is_dropped(caplog):
     indexed(search, "project", "owned", "Published policy.")
     indexed(search, "other", "private", "Private policy.")
     leaked = [
-        VectorHit("other#private#1#0", 0.0, search.memory.items["other#private#1#0"].metadata),
+        SearchHit("other#private#1#0", 1.0, search.items["other#private#1#0"].fields),
         # Allowed document and project, but a version the record does not publish.
-        VectorHit(
+        SearchHit(
             "project#owned#2#0",
-            0.0,
-            {**search.memory.items["project#owned#1#0"].metadata, "analysis_version": 2},
+            1.0,
+            {**search.items["project#owned#1#0"].fields, "analysis_version": 2},
         ),
-        VectorHit("project#owned#1#0", 0.1, search.memory.items["project#owned#1#0"].metadata),
+        SearchHit("project#owned#1#0", 0.9, search.items["project#owned#1#0"].fields),
     ]
-    search.vectors = VectorIndex(query=lambda *_: leaked)
+    search.index_records = SearchIndex(search=lambda *_: SearchResult(meaning=leaked))
     [hit] = search.search("project", "policy")["matches"]
     assert hit["document_id"] == "owned" and hit["analysis_version"] == 1
     assert caplog.text.count("outside its query's filter") == 2
@@ -163,7 +177,7 @@ def test_a_version_indexed_before_it_is_published_is_not_searched_and_its_predec
     first = indexed(search, "project", "policy", "Old policy text.")
     # The next analysis indexes version 2 while the record still publishes version 1.
     indexed(search, "project", "policy", "New policy text.", version=2, publish=False)
-    assert {"project#policy#1#0", "project#policy#2#0"} <= set(search.memory.items)
+    assert {"project#policy#1#0", "project#policy#2#0"} <= set(search.items)
     quotes = [m["evidence"]["quote"] for m in search.search("project", "policy")["matches"]]
     assert quotes == ["Old policy text."]
     published = first.model_copy(
@@ -172,16 +186,16 @@ def test_a_version_indexed_before_it_is_published_is_not_searched_and_its_predec
             "content_version": 2,
             "processing_version": 2,
             "search_indexed": True,
-            "search_index": VECTORS,
+            "search_index": INDEXED,
         }
     )
     search.documents.put(published)
     quotes = [m["evidence"]["quote"] for m in search.search("project", "policy")["matches"]]
     assert quotes == ["New policy text."]
     assert search.retire(published, 2) == 1
-    assert set(search.memory.items) == {"project#policy#2#0"}
+    assert set(search.items) == {"project#policy#2#0"}
     # Again is free: the ledger says the version is retired.
-    search.vectors = VectorIndex(query=search.memory.query)
+    search.index_records = SearchIndex(search=search.memory.search)
     assert search.retire(published, 2) == 0
 
 
@@ -193,7 +207,7 @@ def test_retiring_never_touches_a_version_newer_than_the_one_published():
     indexed(search, "project", "policy", "Policy three.", version=3, publish=False)
     attempt = document.model_copy(update={"processing_version": 3, "analysis_version": 2})
     assert search.retire(attempt, 2) == 1
-    assert set(search.memory.items) == {"project#policy#2#0", "project#policy#3#0"}
+    assert set(search.items) == {"project#policy#2#0", "project#policy#3#0"}
 
 
 def test_forgetting_a_document_deletes_every_version_a_failed_attempt_included():
@@ -204,21 +218,26 @@ def test_forgetting_a_document_deletes_every_version_a_failed_attempt_included()
     indexed(search, "project", "other", "Another document.")
     failed = document.model_copy(update={"processing_version": 2})
     assert search.forget(failed) == 2
-    assert set(search.memory.items) == {"project#other#1#0"}
+    assert set(search.items) == {"project#other#1#0"}
 
 
 def test_a_ledger_is_written_before_any_vector_so_a_stopped_run_is_deleted_too():
     search = service()
     put = search.memory.put
 
-    def stops(vectors):
-        put(vectors[:1])
+    def stops(name, records):
+        put(name, records[:1])
         raise RuntimeError("worker timed out")
 
-    search.vectors = VectorIndex(put=stops, delete=search.memory.delete, query=search.memory.query)
+    search.index_records = SearchIndex(
+        put=stops,
+        delete=search.memory.delete,
+        search=search.memory.search,
+        visible=search.memory.visible,
+    )
     with pytest.raises(RuntimeError):
         indexed(search, "project", "long", "record " * 1000)
-    assert search.memory.items
+    assert search.items
     document = Document(
         project_id="project",
         id="long",
@@ -229,30 +248,24 @@ def test_a_ledger_is_written_before_any_vector_so_a_stopped_run_is_deleted_too()
         processing_version=1,
     )
     assert search.forget(document) > 0
-    assert not search.memory.items
+    assert not search.items
 
 
-def test_search_continuation_is_bound_to_the_document_versions(monkeypatch):
-    monkeypatch.setattr(module, "QUERY_DOCUMENTS", 1)
-    monkeypatch.setattr(module, "QUERY_BATCHES", 1)
+def test_search_continuation_is_bound_to_the_document_versions():
     search = service()
     indexed(search, "project", "a", "record a")
     indexed(search, "project", "b", "record b")
     first = search.search("project", "record", limit=1)
     assert first["incomplete"] and first["next_cursor"]
-    assert [m["document_id"] for m in first["matches"]] == ["a"]
     second = search.search("project", "record", limit=1, cursor=first["next_cursor"])
-    assert [m["document_id"] for m in second["matches"]] == ["b"]
-    assert not second["next_cursor"] and not second["incomplete"]
+    assert {m["document_id"] for m in first["matches"] + second["matches"]} == {"a", "b"}
     document = search.documents.get("project", "a")
     search.documents.put(document.model_copy(update={"analysis_version": 2}))
     with pytest.raises(ValueError, match="sources changed"):
         search.search("project", "record", cursor=first["next_cursor"])
 
 
-def test_pages_reuse_only_the_exact_query_vector_and_still_read_live_sources(monkeypatch):
-    monkeypatch.setattr(module, "QUERY_DOCUMENTS", 1)
-    monkeypatch.setattr(module, "QUERY_BATCHES", 1)
+def test_pages_reuse_only_the_exact_query_vector_and_still_read_live_sources():
     search = service()
     indexed(search, "project", "a", "record a")
     indexed(search, "project", "b", "record b")
@@ -266,7 +279,7 @@ def test_pages_reuse_only_the_exact_query_vector_and_still_read_live_sources(mon
     search.embed = embed
     first = search.search("project", "record", limit=1)
     second = search.search("project", "record", limit=1, cursor=first["next_cursor"])
-    assert [hit["document_id"] for hit in first["matches"] + second["matches"]] == ["a", "b"]
+    assert {hit["document_id"] for hit in first["matches"] + second["matches"]} == {"a", "b"}
     assert calls == [("record", "TEXT_RETRIEVAL")]
     search.documents.delete("project", "b")
     with pytest.raises(ValueError, match="sources changed"):
@@ -330,27 +343,58 @@ def test_final_source_validation_batches_current_documents_and_rejects_missing_v
         search.search("project", "record")
 
 
-def test_many_documents_are_queried_in_groups_within_the_filter_limit():
+def test_many_documents_are_one_query_both_retrievals_under_one_filter():
     search = service()
-    for n in range(module.QUERY_DOCUMENTS + 5):
+    for n in range(60):
         indexed(search, "project", f"doc-{n:03d}", f"policy {n}")
+    search.memory.queries.clear()
     result = search.search("project", "policy", limit=20)
-    assert len(search.memory.queries) == 2
-    assert all(constraints(q) <= 100 for q in search.memory.queries)
-    assert not result["incomplete"] and len(result["matches"]) == 20
+    [(name, query)] = search.memory.queries
+    assert name == DOCUMENTS and query.text == "policy" and query.vector is not None
+    assert len(query.filter.parts[1].values) == 60
+    assert len(result["matches"]) == 20
 
 
-def test_documents_beyond_one_searchs_queries_are_the_cursors(monkeypatch):
-    monkeypatch.setattr(module, "QUERY_DOCUMENTS", 2)
-    monkeypatch.setattr(module, "QUERY_BATCHES", 2)
+def test_fused_order_puts_a_chunk_both_retrievals_found_first():
     search = service()
-    for n in range(5):
-        indexed(search, "project", f"doc-{n}", f"policy {n}")
-    first = search.search("project", "policy", limit=20)
-    assert len(search.memory.queries) == 2 and first["next_cursor"]
-    second = search.search("project", "policy", limit=20, cursor=first["next_cursor"])
-    assert [m["document_id"] for m in second["matches"]] == ["doc-4"]
-    assert not second["next_cursor"]
+    indexed(search, "project", "both", "Monthly revenue recognition policy.")
+    indexed(search, "project", "words", "Revenue words only here, revenue revenue.")
+    indexed(search, "project", "meaning", "Income recorded per invoice.")
+    search.embed = lambda text, _p: (
+        [0.0, 1.0]
+        if "income" in text.casefold() or "monthly" in text.casefold() or text == "monthly revenue"
+        else [1.0, 0.0]
+    )
+    matches = search.search("project", "monthly revenue", limit=3)["matches"]
+    assert matches[0]["document_id"] == "both"
+
+
+def test_a_version_is_said_searchable_only_once_a_search_finds_it(monkeypatch):
+    search = service()
+    seen = []
+
+    def late(name, keys, scope):
+        seen.append(len(seen))
+        return len(seen) >= 3
+
+    monkeypatch.setattr(module, "READY_POLL_S", 0)
+    search.index_records = SearchIndex(
+        put=search.memory.put,
+        delete=search.memory.delete,
+        search=search.memory.search,
+        visible=late,
+    )
+    indexed(search, "project", "late", "Indexed late.")
+    assert len(seen) == 3
+    search.index_records = SearchIndex(
+        put=search.memory.put,
+        delete=search.memory.delete,
+        search=search.memory.search,
+        visible=lambda *_: False,
+    )
+    search.ready_wait_s = 0
+    with pytest.raises(TimeoutError, match="not found by a search"):
+        indexed(search, "project", "never", "Never found.")
 
 
 def test_unindexed_documents_do_not_trigger_a_model_call():
@@ -366,15 +410,15 @@ def test_a_document_indexed_only_in_the_earlier_shards_is_said_unavailable_until
     search = service()
     document = indexed(search, "project", "document", "Policy source.")
     # As the release before left it: shards and manifest, no vectors, no index named.
-    search.memory.items.clear()
+    search.items.clear()
     search.documents.put(document.model_copy(update={"search_indexed": True}))
     search.embed = lambda *_: pytest.fail("Nothing searchable: no embedding")
     result = search.search("project", "policy")
     assert result["unavailable_documents"] == ["document"] and result["incomplete"]
     loaded = search.backfill(search.documents.get("project", "document"))
-    assert loaded == 1 and set(search.memory.items) == {"project#document#1#0"}
+    assert loaded == 1 and set(search.items) == {"project#document#1#0"}
     search.documents.put(
-        document.model_copy(update={"search_indexed": True, "search_index": VECTORS})
+        document.model_copy(update={"search_indexed": True, "search_index": INDEXED})
     )
     search.embed = lambda *_: [1.0, 0.0]
     [hit] = search.search("project", "policy")["matches"]
@@ -386,13 +430,13 @@ def test_a_document_indexed_only_in_the_earlier_shards_is_said_unavailable_until
 def test_backfill_loads_the_stored_vectors_without_embedding_again():
     search = service()
     document = indexed(search, "project", "document", "x" * 5000)
-    before = {k: v.data for k, v in search.memory.items.items()}
-    search.memory.items.clear()
+    before = {k: (list(v.vector), dict(v.fields)) for k, v in search.items.items()}
+    search.items.clear()
     search.embed = lambda *_: pytest.fail("The shards hold the vectors")
     assert search.backfill(document.model_copy(update={"search_indexed": True})) == 3
-    assert {k: v.data for k, v in search.memory.items.items()} == before
-    # Its ledger was written: the loaded vectors are deleted with the document.
-    assert search.forget(document) == 3 and not search.memory.items
+    assert {k: (list(v.vector), dict(v.fields)) for k, v in search.items.items()} == before
+    # Its ledger was written: the loaded chunks are deleted with the document.
+    assert search.forget(document) == 3 and not search.items
 
 
 def test_backfill_refuses_shards_of_another_model():
@@ -412,10 +456,10 @@ def test_index_limit_stops_before_embedding_or_writing_a_vector(monkeypatch):
     prefix = "projects/project/documents/long/content/v0001/search"
     assert search.files.stat(f"{prefix}/manifest.json") is None
     assert search.files.stat(f"{prefix}/vectors.json") is None
-    assert not search.memory.items
+    assert not search.items
 
 
-def test_the_shards_the_release_before_reads_are_still_written():
+def test_the_shards_keep_each_chunk_with_its_vector():
     search = service()
     indexed(search, "project", "document", "x" * 5000)
     prefix = "projects/project/documents/document/content/v0001/search"
@@ -426,17 +470,20 @@ def test_the_shards_the_release_before_reads_are_still_written():
 
 
 def test_the_index_refuses_what_the_service_refuses():
-    memory = InMemoryDocumentVectors(2)
-    with pytest.raises(ValueError, match="metadata"):
-        memory.put([StoredVector("k", [1.0, 0.0], {"project_id": "x" * 3000})])
-    # Text beside the ids is non-filterable metadata's, up to 40 KB.
-    memory.put([StoredVector("k", [1.0, 0.0], {"project_id": "p", "source_sha256": "x" * 3000})])
-    with pytest.raises(ValueError, match="topK"):
-        memory.query([1.0, 0.0], {"project_id": "p"}, 101)
-    with pytest.raises(ValueError, match="constraints"):
-        memory.query([1.0, 0.0], {"document_id": {"$in": [str(n) for n in range(101)]}}, 1)
-    with pytest.raises(ValueError, match="not filterable"):
-        memory.query([1.0, 0.0], {"segment": 0}, 1)
+    from application.search.search_index import Eq, In, SearchQuery
+
+    memory = InMemorySearchIndex(2)
+    with pytest.raises(ValueError, match="vector"):
+        memory.put(DOCUMENTS, [SearchRecord("k", {"project_id": "p"}, [1.0])])
+    with pytest.raises(ValueError, match="1 to 200"):
+        memory.search(DOCUMENTS, SearchQuery(filter=Eq("project_id", "p"), size=201))
+    with pytest.raises(ValueError, match="more values"):
+        memory.search(
+            DOCUMENTS,
+            SearchQuery(filter=In("document_version", tuple(str(n) for n in range(10_001)))),
+        )
+    with pytest.raises(ValueError, match="named fields"):
+        memory.search(DOCUMENTS, SearchQuery(filter=Eq("project_id", "p"), text="x"))
 
 
 def test_invalid_cursor_shape_is_rejected():
@@ -454,7 +501,7 @@ def test_invalid_cursor_shape_is_rejected():
 def test_a_process_without_a_capability_is_refused_it():
     search = service()
     indexed(search, "project", "document", "Source.")
-    search.vectors = VectorIndex(query=search.memory.query)
+    search.index_records = SearchIndex(search=search.memory.search)
     with pytest.raises(PermissionError, match="does not delete"):
         search.forget(search.documents.get("project", "document"))
 
@@ -478,7 +525,7 @@ def test_erasing_a_project_deletes_its_documents_vectors_before_its_files_and_no
 
     class Files:
         def delete_prefix(self, prefix):
-            order.append(("files", set(search.memory.items)))
+            order.append(("files", set(search.items)))
 
         def any(self, prefix):
             return False

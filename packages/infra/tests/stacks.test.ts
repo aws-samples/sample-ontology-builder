@@ -71,7 +71,9 @@ beforeAll(() => {
     datalake: dataStack.datalake,
     documents: dataStack.documents,
     copies: dataStack.copies,
-    documentVectorIndexArn: dataStack.documentVectors.attrIndexArn,
+    searchCollectionArn: dataStack.searchCollection.attrArn,
+    searchCollectionName: 'knoria-search',
+    searchEndpoint: dataStack.searchCollection.attrCollectionEndpoint,
     names: installNames(undefined, env.region),
     trustedRoles: { 'arn:aws:iam::210987654321:role/Legacy': 'project-legacy' },
     llmModelId: 'global.anthropic.claude-sonnet-5-5',
@@ -139,30 +141,38 @@ describe('data', () => {
       );
     }
   });
-  test('document vectors are kept in one retained, S3-encrypted index of 1024 cosine dimensions', () => {
-    data.hasResource('AWS::S3Vectors::VectorBucket', {
-      DeletionPolicy: 'Retain',
-      UpdateReplacePolicy: 'Retain',
-      Properties: { EncryptionConfiguration: { SseType: 'AES256' } },
+  test('search is one NextGen vector collection, encrypted, scaling to zero, no S3 Vectors left', () => {
+    data.resourceCountIs('AWS::S3Vectors::VectorBucket', 0);
+    data.resourceCountIs('AWS::S3Vectors::Index', 0);
+    data.resourceCountIs('AWS::OpenSearchServerless::Collection', 1);
+    data.hasResourceProperties('AWS::OpenSearchServerless::Collection', {
+      Name: 'knoria-search',
+      Type: 'VECTORSEARCH',
+      StandbyReplicas: 'DISABLED',
+      CollectionGroupName: 'knoria-search-group',
     });
-    data.resourceCountIs('AWS::S3Vectors::Index', 1);
-    data.hasResource('AWS::S3Vectors::Index', {
-      DeletionPolicy: 'Retain',
-      UpdateReplacePolicy: 'Retain',
-      Properties: {
-        IndexName: 'documents-nova2-1024',
-        DataType: 'float32',
-        Dimension: 1024,
-        DistanceMetric: 'cosine',
-        // The ids filter; the place in the source is only returned (document_vectors.py).
-        MetadataConfiguration: {
-          NonFilterableMetadataKeys: ['segment', 'start', 'end', 'source_sha256'],
-        },
-        VectorBucketArn: {
-          'Fn::GetAtt': [Match.stringLikeRegexp('^DocumentVectorBucket'), 'VectorBucketArn'],
-        },
+    data.hasResourceProperties('AWS::OpenSearchServerless::CollectionGroup', {
+      Generation: 'NEXTGEN',
+      CapacityLimits: {
+        MinIndexingCapacityInOcu: 0,
+        MinSearchCapacityInOcu: 0,
+        MaxIndexingCapacityInOcu: 4,
+        MaxSearchCapacityInOcu: 4,
       },
     });
+    const policies = Object.values(
+      data.findResources('AWS::OpenSearchServerless::SecurityPolicy'),
+    ).map((p) => ({ type: p.Properties.Type, policy: JSON.parse(p.Properties.Policy) }));
+    const encryption = policies.find((p) => p.type === 'encryption');
+    expect(encryption?.policy.AWSOwnedKey).toBe(true);
+    const network = policies.find((p) => p.type === 'network');
+    // SigV4 and the data access policy guard the data API; no dashboards are opened.
+    expect(network?.policy).toEqual([
+      {
+        Rules: [{ ResourceType: 'collection', Resource: ['collection/knoria-search'] }],
+        AllowFromPublic: true,
+      },
+    ]);
   });
 
   test('captured catalogs go to a versioned, retained bucket', () => {
@@ -1123,11 +1133,9 @@ describe('app', () => {
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
     ]);
-    // Agent chat's semantic search queries the document vectors; it writes and deletes none.
-    expect(actions.filter((a) => a.startsWith('s3vectors:')).sort()).toEqual([
-      's3vectors:GetVectors',
-      's3vectors:QueryVectors',
-    ]);
+    // Agent chat's document search reaches the search collection (its data policy: reads).
+    expect(actions.filter((a) => a.startsWith('aoss:'))).toEqual(['aoss:APIAccessAll']);
+    expect(actions.filter((a) => a.startsWith('s3vectors:'))).toEqual([]);
     expect(actions).not.toContain('dynamodb:DeleteItem');
     expect(actions).not.toContain('dynamodb:ConditionCheckItem');
     // It reads knowledge, questions and documents, not the whole artifacts bucket the
@@ -1685,63 +1693,66 @@ describe('app', () => {
     expect(resource).not.toContain('*');
   });
 
-  test('document vectors are written by the worker, deleted by it and the API, queried by the API, MCP, the answerer and the evaluation worker alone, on their one index', () => {
-    const policy = (name: string) => {
-      const [found] = Object.entries(app.findResources('AWS::IAM::Policy'))
-        .filter(([id]) => id.startsWith(name))
-        .map(([, value]) => value);
-      const [statement] = found.Properties.PolicyDocument.Statement;
-      expect(found.Properties.PolicyDocument.Statement).toHaveLength(1);
-      expect(statement.Resource).toEqual({
-        'Fn::ImportValue': expect.stringContaining('DocumentVectorIndex'),
-      });
-      return { roles: JSON.stringify(found.Properties.Roles), actions: [statement.Action].flat() };
-    };
-    const write = policy('WriteDocumentVectors');
-    expect(write.roles).toBe('["text2sql-api-role"]');
-    expect(write.actions).toEqual(['s3vectors:PutVectors', 's3vectors:DeleteVectors']);
-    const erase = policy('DeleteDocumentVectors');
-    expect(erase.roles).toContain('ApiFunctionServiceRole');
-    expect(erase.roles).not.toContain('Mcp');
-    expect(erase.actions).toEqual(['s3vectors:DeleteVectors']);
-    const query = policy('QueryDocumentVectors');
-    expect(query.roles).toContain('ApiFunctionServiceRole');
-    expect(query.roles).toContain('McpExecutionRole');
-    expect(query.roles).toContain('AnswererExecutionRole');
-    expect(query.roles).not.toContain('text2sql-api-role');
-    // A metadata filter is refused without GetVectors.
-    expect(query.actions).toEqual(['s3vectors:QueryVectors', 's3vectors:GetVectors']);
-    // On the shared worker role, the evaluation worker's code alone queries (its agent's
-    // semantic search): the two reads, the one index, its function's own credentials.
-    const [evaluationQuery] = Object.entries(app.findResources('AWS::IAM::Policy'))
-      .filter(([id]) => id.startsWith('EvaluationQueriesDocumentVectors'))
+  test('the search collection: IAM admits four roles; its data policy lets the worker write, the API delete, all read', () => {
+    const [access] = Object.entries(app.findResources('AWS::IAM::Policy'))
+      .filter(([id]) => id.startsWith('SearchCollectionAccess'))
       .map(([, value]) => value);
-    expect(JSON.stringify(evaluationQuery.Properties.Roles)).toBe('["text2sql-api-role"]');
-    const [evaluationWorkerId] = lambdaNamed('EvaluationWorker');
-    expect(evaluationQuery.Properties.PolicyDocument.Statement).toEqual([
-      {
-        Effect: 'Allow',
-        Action: ['s3vectors:QueryVectors', 's3vectors:GetVectors'],
-        Resource: { 'Fn::ImportValue': expect.stringContaining('DocumentVectorIndex') },
-        Condition: {
-          ArnEquals: {
-            'lambda:SourceFunctionArn': { 'Fn::GetAtt': [evaluationWorkerId, 'Arn'] },
-          },
-        },
-      },
-    ]);
-    // No other policy names the vectors: nothing else may touch them.
+    const [statement] = access.Properties.PolicyDocument.Statement;
+    expect(access.Properties.PolicyDocument.Statement).toHaveLength(1);
+    expect(statement.Action).toBe('aoss:APIAccessAll');
+    expect(statement.Resource).toEqual({
+      'Fn::ImportValue': expect.stringContaining('SearchCollection'),
+    });
+    const roles = JSON.stringify(access.Properties.Roles);
+    for (const role of [
+      'ApiFunctionServiceRole',
+      'text2sql-api-role',
+      'McpExecutionRole',
+      'AnswererExecutionRole',
+    ])
+      expect(roles).toContain(role);
+    // No other policy names the collection, and nothing names S3 Vectors any more.
     const others = Object.entries(app.findResources('AWS::IAM::Policy')).filter(
       ([id, p]) =>
-        !/^((Write|Delete|Query)DocumentVectors|EvaluationQueriesDocumentVectors)/.test(id) &&
-        JSON.stringify(p).includes('s3vectors'),
+        !id.startsWith('SearchCollectionAccess') && /aoss:|s3vectors/.test(JSON.stringify(p)),
     );
     expect(others).toEqual([]);
+    const [data] = Object.values(app.findResources('AWS::OpenSearchServerless::AccessPolicy'));
+    expect(data.Properties.Type).toBe('data');
+    // The policy names the roles by their ARNs (tokens): read with each token as a string.
+    const flat = (value: unknown): string =>
+      typeof value === 'string'
+        ? value
+        : Array.isArray(value)
+          ? value.map(flat).join('')
+          : value && typeof value === 'object' && 'Fn::Join' in value
+            ? (value['Fn::Join'] as [string, unknown[]])[1].map(flat).join('')
+            : 'TOKEN';
+    const rules = JSON.parse(flat(data.Properties.Policy)) as Array<{
+      Rules: Array<{ ResourceType: string; Resource: string[]; Permission: string[] }>;
+      Principal: unknown[];
+    }>;
+    const [worker, api, readers] = rules;
+    expect(worker.Rules[0].Permission.sort()).toEqual([
+      'aoss:CreateIndex',
+      'aoss:DescribeIndex',
+      'aoss:ReadDocument',
+      'aoss:UpdateIndex',
+      'aoss:WriteDocument',
+    ]);
+    expect(api.Rules[0].Permission.sort()).toEqual([
+      'aoss:DescribeIndex',
+      'aoss:ReadDocument',
+      'aoss:WriteDocument',
+    ]);
+    expect(readers.Rules[0].Permission.sort()).toEqual(['aoss:DescribeIndex', 'aoss:ReadDocument']);
+    for (const rule of rules) expect(rule.Rules[0].Resource).toEqual(['index/knoria-search/*']);
     for (const name of ['Api', 'AnalysisWorker']) {
       const [, fn] = lambdaNamed(name);
-      expect(fn.Properties.Environment.Variables.KNORIA_DOCUMENT_VECTOR_INDEX_ARN).toEqual({
-        'Fn::ImportValue': expect.stringContaining('DocumentVectorIndex'),
+      expect(fn.Properties.Environment.Variables.KNORIA_SEARCH_ENDPOINT).toEqual({
+        'Fn::ImportValue': expect.stringContaining('SearchCollection'),
       });
+      expect(fn.Properties.Environment.Variables.KNORIA_DOCUMENT_VECTOR_INDEX_ARN).toBeUndefined();
     }
   });
 
@@ -2637,6 +2648,7 @@ describe('install names', () => {
       cognitoDomainPrefix: 'knoria-login-acme2',
       csvWorkgroup: 'knoria-acme2',
       copyWorkgroup: 'knoria-acme2-copy',
+      searchCollection: 'knoria-acme2-search',
       runtimes: {
         steward: 'knoria_acme2_steward',
         evaluator: 'knoria_acme2_evaluator',

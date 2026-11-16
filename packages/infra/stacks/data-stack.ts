@@ -7,7 +7,11 @@ import {
   HttpMethods,
   ObjectOwnership,
 } from 'aws-cdk-lib/aws-s3';
-import { CfnIndex, CfnVectorBucket } from 'aws-cdk-lib/aws-s3vectors';
+import {
+  CfnCollection,
+  CfnCollectionGroup,
+  CfnSecurityPolicy,
+} from 'aws-cdk-lib/aws-opensearchserverless';
 import type { Construct } from 'constructs';
 import { Key, KeySpec, KeyUsage } from 'aws-cdk-lib/aws-kms';
 import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
@@ -17,6 +21,8 @@ export interface DataStackProps extends StackProps {
   mcpSigningGenerations?: string[];
   mcpActiveSigningGeneration?: string;
   mcpAuthorizationRoleName?: string;
+  /** The search collection's name (install-names.ts searchCollection). */
+  searchCollectionName?: string;
 }
 
 export class DataStack extends Stack {
@@ -39,13 +45,14 @@ export class DataStack extends Stack {
    */
   readonly copies: Bucket;
   /**
-   * The documents' search vectors (application/documents/document_search.py): one index,
-   * of Nova embeddings at 1024 dimensions, by cosine distance. Each vector is a chunk of a
-   * document's analysis version; its project, document and version are filterable, its
-   * place in the source is not (NON_FILTERABLE in application/documents/document_vectors.py).
-   * The text stays in the documents bucket. Another model or dimension is another index.
+   * The search collection (OpenSearch Serverless, NextGen, vector search): the documents'
+   * chunks and the knowledge's items, each with its words (BM25) and its Nova embedding
+   * (1024 dimensions, cosine) under server-written filter fields
+   * (adapters/persistence/search_index.py makes its indexes with their mappings). A copy
+   * for searching, rebuilt from what the documents bucket and the knowledge versions hold;
+   * the source of no definition.
    */
-  readonly documentVectors: CfnIndex;
+  readonly searchCollection: CfnCollection;
 
   constructor(scope: Construct, id: string, props?: DataStackProps) {
     super(scope, id, props);
@@ -204,24 +211,50 @@ export class DataStack extends Stack {
       versioned: false,
       removalPolicy: RemovalPolicy.RETAIN,
     });
-    // Encrypted as every bucket here is (S3-managed), retained as they are. Its vectors are
-    // deleted with their document (the API) and project (the worker's eraser).
-    const vectors = new CfnVectorBucket(this, 'DocumentVectorBucket', {
-      encryptionConfiguration: { sseType: 'AES256' },
+    // The search collection: encrypted with an AWS-owned key (as the buckets are with S3's),
+    // its data API reachable over HTTPS with SigV4 only (no dashboards); who may read or
+    // write which index is Knoria-App's data access policy (SearchAccess). NextGen: no
+    // minimum OCU, it scales to zero when idle; at most 4 OCU each for indexing and search.
+    const collectionName = props?.searchCollectionName ?? 'knoria-search';
+    const encryption = new CfnSecurityPolicy(this, 'SearchEncryption', {
+      name: `${collectionName}-enc`,
+      type: 'encryption',
+      policy: JSON.stringify({
+        Rules: [{ ResourceType: 'collection', Resource: [`collection/${collectionName}`] }],
+        AWSOwnedKey: true,
+      }),
     });
-    vectors.applyRemovalPolicy(RemovalPolicy.RETAIN);
-    this.documentVectors = new CfnIndex(this, 'DocumentVectorIndex', {
-      vectorBucketArn: vectors.attrVectorBucketArn,
-      // Named, so a change that replaces it fails rather than drop the vectors it holds.
-      indexName: 'documents-nova2-1024',
-      dataType: 'float32',
-      dimension: 1024,
-      distanceMetric: 'cosine',
-      metadataConfiguration: {
-        nonFilterableMetadataKeys: ['segment', 'start', 'end', 'source_sha256'],
+    const network = new CfnSecurityPolicy(this, 'SearchNetwork', {
+      name: `${collectionName}-net`,
+      type: 'network',
+      policy: JSON.stringify([
+        {
+          Rules: [{ ResourceType: 'collection', Resource: [`collection/${collectionName}`] }],
+          AllowFromPublic: true,
+        },
+      ]),
+    });
+    const group = new CfnCollectionGroup(this, 'SearchGroup', {
+      name: `${collectionName}-group`,
+      generation: 'NEXTGEN',
+      standbyReplicas: 'DISABLED',
+      capacityLimits: {
+        minIndexingCapacityInOcu: 0,
+        minSearchCapacityInOcu: 0,
+        maxIndexingCapacityInOcu: 4,
+        maxSearchCapacityInOcu: 4,
       },
     });
-    this.documentVectors.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    this.searchCollection = new CfnCollection(this, 'SearchCollection', {
+      name: collectionName,
+      type: 'VECTORSEARCH',
+      collectionGroupName: group.name,
+      standbyReplicas: 'DISABLED',
+      description: 'Knoria document and knowledge search (a copy, rebuilt from sources)',
+    });
+    this.searchCollection.node.addDependency(encryption, network, group);
+    // A copy rebuilt from the sources: deleting the stack drops it, as nothing is lost.
+    this.searchCollection.applyRemovalPolicy(RemovalPolicy.DESTROY);
     this.documents = new Bucket(this, 'Documents', {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       encryption: BucketEncryption.S3_MANAGED,
