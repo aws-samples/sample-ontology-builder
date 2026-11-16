@@ -82,3 +82,22 @@ test('web redirects must match the current origin and exact registered callback'
   );
   expect(browserMcpCallback(config, 'https://other.example')).toBeUndefined();
 });
+
+test('an isolated popup does not end the Quick sign-in: Cognito sends COOP same-origin', async () => {
+  // Cognito's page isolates the popup (it reads as closed here, and the callback has no
+  // opener); the response returns on oidc-client's BroadcastChannel. 2026-11-16 every
+  // Quick sign-in ended with "로그인을 완료하지 못했습니다" while the popup was still open.
+  const { UserManager } = await import('oidc-client-ts');
+  const { loginForQuick } = await import('./mcp-browser-login');
+  const popup = vi
+    .spyOn(UserManager.prototype, 'signinPopup')
+    .mockRejectedValue(new Error('stop here'));
+  vi.spyOn(UserManager.prototype, 'removeUser').mockResolvedValue();
+  vi.spyOn(UserManager.prototype, 'clearStaleState').mockResolvedValue();
+  Object.defineProperty(window, 'location', {
+    value: new URL('https://app.example/projects'),
+    configurable: true,
+  });
+  await expect(loginForQuick(config, new AbortController().signal)).rejects.toThrow('stop here');
+  expect(popup.mock.calls[0][0]).toMatchObject({ popupAbortOnClose: false });
+});
