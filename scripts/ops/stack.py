@@ -35,6 +35,10 @@ def add(commands: Commands) -> None:
     loading.add_argument("--project", help="one project; every project without it")
     loading.set_defaults(handler=search_backfill)
     commands.add_parser("search-smoke").set_defaults(handler=search_smoke)
+    retokenizing = commands.add_parser("search-retokenize")
+    retokenizing.add_argument("--apply", action="store_true", help="rewrite; without, only list")
+    retokenizing.add_argument("--project", help="one project; every project without it")
+    retokenizing.set_defaults(handler=search_retokenize)
     indexing = commands.add_parser("knowledge-index")
     indexing.add_argument("--apply", action="store_true", help="index; without, only count")
     indexing.add_argument("--project", help="one project; every project without it")
@@ -189,6 +193,41 @@ def search_backfill(args: argparse.Namespace) -> None:
     )
     totals = backfill_search(documents, search, projects, apply=args.apply)
     print(json.dumps(totals), "" if args.apply else "(dry run)")
+
+
+def search_retokenize(args: argparse.Namespace) -> None:
+    """LanceDB only: each project's records, documents' and knowledge's, given their keywords
+    again from their own text after the search service's tokenizer changed (no embedding:
+    the vectors stay). Without --apply, the projects it would rewrite."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_settings, scan_all
+
+    from adapters.persistence.lance_search import LanceRetokenize
+    from adapters.persistence.search_backends import backend
+    from application.search.search_index import INDEXES
+
+    settings = deployed_settings()
+    if backend(settings) != "lancedb":
+        sys.exit("The deployed search index is not LanceDB: nothing to retokenize")
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    retokenize = LanceRetokenize(settings.search_function_name)
+    total = 0
+    for project in projects:
+        for name in INDEXES:
+            if not args.apply:
+                print(project, name, "(dry run)")
+                continue
+            count = retokenize(name, project)
+            total += count
+            print(project, name, count)
+    print(json.dumps({"retokenized": total}), "" if args.apply else "(dry run)")
 
 
 def knowledge_index(args: argparse.Namespace) -> None:
