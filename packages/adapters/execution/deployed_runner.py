@@ -21,7 +21,7 @@ from adapters.persistence.expansion_store import DynamoExpansionReader
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.question_store import DynamoQuestionRepository
 from adapters.persistence.repository import DynamoProjectRepository
-from adapters.persistence.search_index import SearchQueryCall
+from adapters.persistence.search_backends import backend, search_index
 from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.persistence.verified_store import DynamoVerifiedRepository
 from application.analysis.analysis import QueryFactory, ScopedQuery
@@ -34,7 +34,6 @@ from application.knowledge.knowledge_search import KnowledgeSearch
 from application.questions.evidence import with_evidence
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import Question
-from application.search.search_index import SearchIndex
 from application.settings import Settings
 
 
@@ -52,18 +51,20 @@ def deployed_runner(
     a part of a split question is started as a run of its own. `request_index`: how the
     knowledge index is asked to be brought to a project's active version."""
     artifacts = S3ArtifactStore(settings.artifact_bucket)
+    searched = search_index(settings, search=True) if settings.knowledge_search else None
     knowledge_search = (
         KnowledgeSearch(
             artifacts,
-            SearchIndex(search=SearchQueryCall(settings.search_endpoint)),
+            searched,
             DocumentEmbeddings(
                 settings.document_embedding_model,
                 settings.document_embedding_region,
                 interactive=True,
             ),
             settings.document_embedding_model,
+            backend=backend(settings),
         )
-        if settings.knowledge_search and settings.search_endpoint
+        if searched is not None
         else None
     )
     expansion = DynamoExpansionReader(settings.table_name)

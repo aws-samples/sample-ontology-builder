@@ -240,29 +240,44 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 기존 Cognito 범위 클라이언트 정리는 이 전환 후의 별도 운영 작업이다. 새 철회 API는
 연결과 owner epoch만 바꾸며, 키·Cognito 사용자·클라이언트를 삭제하지 않는다.
 
-## 검색 컬렉션 (OpenSearch Serverless: 문서와 지식)
+## 검색 인덱스 (LanceDB 또는 OpenSearch Serverless: 문서와 지식)
 
-문서 조각과 지식 항목의 검색 기록은 Knoria-Data의 NextGen 벡터 컬렉션 하나
-(`SearchCollection`, 인덱스 `documents-v1`·`knowledge-v1`)에 있다. 단어(BM25: standard·nori·
-kuromoji)와 Nova 벡터를 같은 필터로 따로 찾고 순위로 합친다(`core/search/fusion.py`).
-엔드포인트는 `https://<id>.aoss.<region>.on.aws`(CloudFormation `CollectionEndpoint`)다.
-S3 Vectors는 2026-11-17에 종료했다(사용자 지시).
+문서 조각과 지식 항목의 검색 기록은 설치할 때 고른 백엔드에 있다(`KNORIA_SEARCH_BACKEND`).
+둘 다 같은 `SearchIndex` 계약을 따르고(같은 필터 언어, 같은 키, "만든 적 없는 인덱스 = 결과
+없음"), 단어와 의미의 두 순서를 `core/search/fusion.py`가 합친다.
 
-- 연기 시험: `uv run python scripts/knoria_ops.py search-smoke`. 합성 프로젝트의 조각 두 개를
-  넣고 단어와 의미로 찾은 뒤 지운다. 컬렉션이 OCU 0에서 깨어나는 첫 질의는 몇 초 걸릴 수
-  있다(2026-11-17 첫 실행이 4초 읽기 제한에 걸렸고, 다시 실행하자 60~290ms).
-- 이전 릴리스가 색인한 문서: `knoria_ops search-backfill`(건수), `--apply`(조각의 벡터를 옮김,
-  임베딩 없음). 다시 돌려도 옮길 것이 없다.
-- 지식 색인: `knoria_ops knowledge-index`(건수), `--apply`(operator worker가 프로젝트마다
-  활성 버전으로 맞춘다). 질문이 색인보다 새 버전을 만나면 분석 worker에 한 번 요청하므로
-  평소에는 손댈 일이 없다. 색인 원장은 `projects/<id>/knowledge/search-ledger.json`.
-- 끄기: `KNORIA_KNOWLEDGE_SEARCH=0`으로 App을 배포하면 질문은 승인된 이름과 BM25만으로
-  테이블을 고른다. `KNORIA_KNOWLEDGE_SELECTION=all`은 목표 크기 아래의 질문에도 고른
-  지식만 보낸다(측정 전에는 켜지 않는다).
-- 의미 연결(`meaning.link`) 쓰기: 읽는 릴리스가 롤백 기준이 된 뒤 `KNORIA_MEANING_WRITES=1`로
-  App을 배포한다. 그 전에는 API가 422로 거절한다.
-- 데이터 접근 정책 `<collection>-access`: worker·운영자(`KNORIA_SEARCH_OPERATORS`)는 색인
-  생성·쓰기·읽기, API는 읽기와 쓰기(삭제), MCP·answerer는 읽기만.
+- **lancedb (기본):** 검색 서비스 Lambda(`packages/search_service`, Rust, 컨테이너 이미지)가
+  S3 Express One Zone 디렉터리 버킷(`<이름>--<AZ ID>--x-s3`)에 인덱스·프로젝트마다 테이블
+  하나를 두고, 쓰기는 DynamoDB 잠금 테이블로 커밋한다. 한국어·일본어·영어가 섞인 글은
+  글자 종류별로 나눠 Lindera(ko-dic, IPADIC)와 ICU로 자른다. 쉴 때 비용은 저장뿐이다.
+  - AZ ID: `deploy.sh`가 그 리전의 AZ마다 디렉터리 버킷을 만들어 보고 지워 찾는다(서울은
+    2026-11-17 `apne2-az3`만 됨). 노트북 배포는 `local.env`의 `KNORIA_SEARCH_AZ_ID`.
+  - 서비스 테스트: `mise run test-search-service`(로컬 LanceDB 디렉터리). CI의
+    `test-search-service`도 같다.
+- **opensearch:** NextGen 컬렉션(`SearchCollection`). 쉬면 0 OCU로 줄고, 깨는 첫 검색은 약 19초
+  (2026-11-17 측정), 깬 동안 검색 2 OCU(시간당 약 $0.59). nori·kuromoji 분석기.
+
+공통 운영:
+- 연기 시험 `knoria_ops search-smoke`, 문서 옮기기 `search-backfill`(건수, `--apply`),
+  지식 색인 `knowledge-index`(건수, `--apply`). 문서 기록의 `search_index`는 백엔드를 말한다
+  (`opensearch-1`, `lancedb-1`): 다른 백엔드의 표시가 붙은 문서는 옮기기 전까지 검색 불가로
+  알려진다. 지식 원장도 백엔드를 적어 다른 백엔드의 원장은 쓰지 않는다.
+- 끄기: `KNORIA_KNOWLEDGE_SEARCH=0`. `KNORIA_KNOWLEDGE_SELECTION=all`은 측정 전에 켜지 않는다.
+- 의미 연결 쓰기: `KNORIA_MEANING_WRITES=1`(읽는 릴리스가 롤백 기준이 된 뒤).
+
+### OpenSearch에서 LanceDB로 옮기기 (설치를 바꿀 때)
+
+1. `local.env`에 `KNORIA_SEARCH_BACKEND=lancedb`, `KNORIA_SEARCH_AZ_ID=<AZ ID>`,
+   `KNORIA_SEARCH_RETIRING=opensearch`. Data를 배포한다(버킷·잠금 테이블이 더해지고 컬렉션은
+   남는다; 리소스 추가뿐).
+2. App을 배포한다. 검색 서비스가 생기고 모든 프로세스가 LanceDB를 쓴다(컬렉션 권한은 빠진다).
+3. `knoria_ops search-backfill --apply`(문서: 조각에 저장된 벡터를 그대로 옮김),
+   `knoria_ops knowledge-index --apply`(지식: 다시 임베딩), `search-smoke`.
+4. `KNORIA_SEARCH_RETIRING`을 지우고 Data를 배포한다(`KNORIA_ALLOW_DATA_CHANGE=1`: 컬렉션과
+   정책 삭제).
+
+되돌림: 2의 App을 되돌리면 문서는 `lancedb-1` 표시라 이전 릴리스에서 검색 불가로 보인다(빈
+결과로 오해하지 않음). 4 전이면 App만 되돌리고 3의 backfill을 OpenSearch로 다시 돌린다.
 
 ## 문서 분석 큐 (DocumentQueue, 한 번에 한 문서)
 

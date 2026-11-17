@@ -45,6 +45,8 @@ ALARM_EMAIL=""
 MCP_CALLBACK_URLS=""
 MCP_ALLOWED_ORIGINS=""
 WITH_ONTOP=""
+# The search index: LanceDB on S3 Express One Zone (the default) or OpenSearch Serverless.
+SEARCH_BACKEND="lancedb"
 CI_SKIP="CloudShell install: no CI pipeline for this source"
 SKIP_MODEL_SMOKE=""
 RUN_PREFLIGHT=""
@@ -74,6 +76,9 @@ Usage: ./deploy.sh [OPTIONS]
                               so no remote MCP endpoint; the web chat works without).
   --mcp-allowed-origins L   MCP browser origins, comma-separated (default: none).
   --with-ontop              Deploy Knoria-Ontop too (about \$100 a month more).
+  --search-backend NAME     The search index: lancedb (the default; S3 Express One Zone,
+                              no cost while idle) or opensearch (OpenSearch Serverless;
+                              about \$0.59 an hour while awake, 2 OCU). Chosen once.
   --skip-model-smoke WHY    Do not run scripts/model_smoke.py before deploying.
   --ci-skip-reason WHY      The reason written for not awaiting a CI pipeline
                               (default: "$CI_SKIP").
@@ -122,6 +127,7 @@ while [[ $# -gt 0 ]]; do
     --mcp-callback-urls) MCP_CALLBACK_URLS="${2:?}"; shift 2 ;;
     --mcp-allowed-origins) MCP_ALLOWED_ORIGINS="${2?}"; shift 2 ;;
     --with-ontop) WITH_ONTOP=1; shift ;;
+    --search-backend) SEARCH_BACKEND="${2:?}"; shift 2 ;;
     --skip-model-smoke) SKIP_MODEL_SMOKE="${2:?give the reason}"; shift 2 ;;
     --ci-skip-reason) CI_SKIP="${2:?give the reason}"; shift 2 ;;
     --region) REGION_FLAG="${2:?}"; shift 2 ;;
@@ -356,6 +362,16 @@ fi
 [[ -v "VALUES[KNORIA_MCP_CALLBACK_URLS]" ]] || set_value KNORIA_MCP_CALLBACK_URLS "$MCP_CALLBACK_URLS"
 [[ -v "VALUES[KNORIA_MCP_ALLOWED_ORIGINS]" ]] || set_value KNORIA_MCP_ALLOWED_ORIGINS "$MCP_ALLOWED_ORIGINS"
 [[ -n "$WITH_ONTOP" ]] && set_value KNORIA_ONTOP 1
+case "$SEARCH_BACKEND" in
+  lancedb)
+    if [[ ! -v "VALUES[KNORIA_SEARCH_AZ_ID]" ]]; then
+      zone=$(express_zone "$REGION") || die "no S3 Express One Zone Availability Zone is known in $REGION: give KNORIA_SEARCH_AZ_ID in --env-file, or --search-backend opensearch"
+      set_value KNORIA_SEARCH_AZ_ID "$zone"
+    fi ;;
+  opensearch) ;;
+  *) die "--search-backend is lancedb or opensearch" ;;
+esac
+set_value KNORIA_SEARCH_BACKEND "$SEARCH_BACKEND"
 ALARM_EMAIL="${ALARM_EMAIL:-$ADMIN_EMAIL}"
 [[ -n "$ALARM_EMAIL" && ! -v "VALUES[KNORIA_ALARM_EMAIL]" ]] && set_value KNORIA_ALARM_EMAIL "$ALARM_EMAIL"
 set_value KNORIA_CI_SKIP "$CI_SKIP"
@@ -369,6 +385,7 @@ echo "  install:  $INSTALL_ID"
 echo "  region:   $REGION ($REGION_FROM); the CloudFront web ACL ($EDGE_STACK) in $EDGE_REGION"
 echo "  stacks:   $EDGE_STACK, $DATA_STACK, $GRAPH_STACK,${WITH_ONTOP:+ $ONTOP_STACK,} $APP_STACK"
 echo "  worker:   $WORKER_ROLE (customer roles trust it by name)"
+echo "  search:   $SEARCH_BACKEND${VALUES[KNORIA_SEARCH_AZ_ID]:+ (S3 Express One Zone in ${VALUES[KNORIA_SEARCH_AZ_ID]})}"
 echo "  settings:"
 sed 's/^/    /' "$SETTINGS"
 if [[ -n "$ADMIN_EMAIL" ]]; then

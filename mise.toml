@@ -77,6 +77,11 @@ run = "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/loc
 description = "Every Python test outside the core package (api, answerer, steward, mcp, ontop, and any package added later)"
 run = "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/local/test-runs/$(date -u +%Y%m%dT%H%M%SZ)-others.xml --ignore=packages/core/tests"
 
+[tasks.test-search-service]
+description = "Run the search service's tests (Rust: tokenizer, filter, the store on a local LanceDB directory)"
+dir = "packages/search_service"
+run = "LINDERA_DICTIONARIES_PATH=$PWD/.lindera cargo test --locked"
+
 [tasks.test-js]
 description = "The web app's and the infra package's tests (vitest)"
 run = "pnpm -r test"

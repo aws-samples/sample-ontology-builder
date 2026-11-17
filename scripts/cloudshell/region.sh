@@ -41,6 +41,27 @@ KNORIA_REGIONS=(
   eu-central-1 eu-west-1 eu-west-2 eu-west-3 eu-north-1
 )
 
+# An Availability Zone ID of the region where an S3 Express One Zone directory bucket can
+# be made: each of the region's zones is tried with a bucket made and deleted at once (no
+# list of them is published to read); none: the install names one (KNORIA_SEARCH_AZ_ID) or
+# searches with OpenSearch.
+express_zone() {  # region -> az id
+  local region=$1 zone probe
+  for zone in $(aws ec2 describe-availability-zones --region "$region" \
+    --filters Name=zone-type,Values=availability-zone --query 'AvailabilityZones[].ZoneId' \
+    --output text); do
+    probe="knoria-probe-$RANDOM$RANDOM--$zone--x-s3"
+    if aws s3api create-bucket --bucket "$probe" --region "$region" \
+      --create-bucket-configuration "Location={Type=AvailabilityZone,Name=$zone},Bucket={DataRedundancy=SingleAvailabilityZone,Type=Directory}" \
+      >/dev/null 2>&1; then
+      aws s3api delete-bucket --bucket "$probe" --region "$region" >/dev/null 2>&1 || true
+      echo "$zone"
+      return 0
+    fi
+  done
+  return 1
+}
+
 valid_region() { [[ "$1" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]; }
 
 choose_region() {  # default found... -> REGION
