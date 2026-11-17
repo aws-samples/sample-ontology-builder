@@ -104,6 +104,7 @@ def deployed_runner(
         knowledge_search=knowledge_search,
         request_index=request_index if knowledge_search is not None else None,
         select_always=settings.knowledge_selection == "all",
+        lean_linking=settings.knowledge_linking == "lean",
         query_factory=query_factory,
         scoped_query=scoped_query,
         evidence=with_evidence(

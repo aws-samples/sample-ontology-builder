@@ -2054,6 +2054,7 @@ export class AppStack extends Stack {
       // (application/knowledge/knowledge_search.py); which questions are sent a selection.
       KNORIA_KNOWLEDGE_SEARCH: process.env.KNORIA_KNOWLEDGE_SEARCH ?? '1',
       KNORIA_KNOWLEDGE_SELECTION: process.env.KNORIA_KNOWLEDGE_SELECTION ?? 'large',
+      KNORIA_KNOWLEDGE_LINKING: process.env.KNORIA_KNOWLEDGE_LINKING ?? 'wide',
       KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,
       KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,
       KNORIA_CSV_WORKGROUP: csvWorkgroupName,
