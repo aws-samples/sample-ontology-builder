@@ -46,6 +46,10 @@ function lambdaNamed(name: string, template = app) {
   return matches[0];
 }
 
+let lanceData: Template;
+let retiringData: Template;
+let lanceApp: Template;
+
 beforeAll(() => {
   savedMembershipWrites = process.env.KNORIA_MEMBERSHIP_WRITES;
   process.env.KNORIA_MEMBERSHIP_WRITES = '0';
@@ -71,9 +75,9 @@ beforeAll(() => {
     datalake: dataStack.datalake,
     documents: dataStack.documents,
     copies: dataStack.copies,
-    searchCollectionArn: dataStack.searchCollection.attrArn,
+    searchCollectionArn: dataStack.searchCollection!.attrArn,
     searchCollectionName: 'knoria-search',
-    searchEndpoint: dataStack.searchCollection.attrCollectionEndpoint,
+    searchEndpoint: dataStack.searchCollection!.attrCollectionEndpoint,
     names: installNames(undefined, env.region),
     trustedRoles: { 'arn:aws:iam::210987654321:role/Legacy': 'project-legacy' },
     llmModelId: 'global.anthropic.claude-sonnet-5-5',
@@ -107,10 +111,44 @@ beforeAll(() => {
     realtime: true,
     ontopTranslator: Lambda.fromFunctionName(graphStack, 'SmokeTranslator', 'smoke-translator'),
   });
+  // The default install: LanceDB on an S3 Express One Zone directory bucket; and the one
+  // Data deploy that keeps the OpenSearch collection while App moves off it.
+  const lanceStack = new DataStack(cdk, 'LanceData', {
+    env,
+    searchBackend: 'lancedb',
+    searchBucketName: 'knoria-search--apne2-az3--x-s3',
+    searchAzId: 'apne2-az3',
+  });
+  const retiringStack = new DataStack(cdk, 'RetiringData', {
+    env,
+    searchBackend: 'lancedb',
+    keepOpenSearch: true,
+    searchBucketName: 'knoria-search--apne2-az3--x-s3',
+    searchAzId: 'apne2-az3',
+  });
+  const lanceAppStack = new AppStack(cdk, 'LanceApp', {
+    ...props,
+    table: lanceStack.table,
+    mcpAuthorization: lanceStack.mcpAuthorization,
+    mcpSigningKey: lanceStack.mcpSigningKey,
+    mcpLoginKey: lanceStack.mcpLoginKey,
+    artifacts: lanceStack.artifacts,
+    datalake: lanceStack.datalake,
+    documents: lanceStack.documents,
+    copies: lanceStack.copies,
+    searchBackend: 'lancedb',
+    searchCollectionArn: undefined,
+    searchEndpoint: undefined,
+    searchBucketName: 'knoria-search--apne2-az3--x-s3',
+    searchLock: lanceStack.searchLock,
+  });
   rotatingApp = Template.fromStack(
     new AppStack(cdk, 'Rotating', { ...props, originCheck: 'report' }),
   );
   data = Template.fromStack(dataStack);
+  lanceData = Template.fromStack(lanceStack);
+  retiringData = Template.fromStack(retiringStack);
+  lanceApp = Template.fromStack(lanceAppStack);
   graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
   configuredApp = Template.fromStack(configured);
@@ -2772,5 +2810,60 @@ describe('install names', () => {
     for (const r of Object.values(configuredApp.findResources('AWS::BedrockAgentCore::Runtime'))) {
       expect(r.Properties.EnvironmentVariables.KNORIA_METRIC_NAMESPACE).toBe('Knoria/apne2');
     }
+  });
+});
+
+describe('search on LanceDB (the default install)', () => {
+  test('its data is a directory bucket in one zone and a commit lock, no collection', () => {
+    lanceData.resourceCountIs('AWS::OpenSearchServerless::Collection', 0);
+    lanceData.hasResource('AWS::S3Express::DirectoryBucket', {
+      DeletionPolicy: 'Retain',
+      Properties: {
+        BucketName: 'knoria-search--apne2-az3--x-s3',
+        DataRedundancy: 'SingleAvailabilityZone',
+        LocationName: 'apne2-az3',
+      },
+    });
+    lanceData.hasResourceProperties('AWS::DynamoDB::GlobalTable', {
+      KeySchema: [
+        { AttributeName: 'base_uri', KeyType: 'HASH' },
+        { AttributeName: 'version', KeyType: 'RANGE' },
+      ],
+    });
+    // Moving off OpenSearch: one Data deploy keeps the collection beside the bucket.
+    retiringData.resourceCountIs('AWS::OpenSearchServerless::Collection', 1);
+    retiringData.resourceCountIs('AWS::S3Express::DirectoryBucket', 1);
+  });
+
+  test('its service has the bucket sessions and the lock, and every searcher may invoke it', () => {
+    const functions = lanceApp.findResources('AWS::Lambda::Function');
+    const [id, service] = Object.entries(functions).find(([name]) =>
+      name.startsWith('SearchService'),
+    )!;
+    expect(service.Properties.PackageType).toBe('Image');
+    expect(service.Properties.Architectures).toEqual(['arm64']);
+    expect(JSON.stringify(service.Properties.Environment.Variables.KNORIA_SEARCH_URI)).toContain(
+      's3+ddb://knoria-search--apne2-az3--x-s3?ddbTableName=',
+    );
+    const policies = Object.values(lanceApp.findResources('AWS::IAM::Policy'));
+    const text = (p: any) => JSON.stringify(p.Properties.PolicyDocument);
+    const own = policies.filter((p) =>
+      JSON.stringify(p.Properties.Roles).includes(id.slice(0, 13)),
+    );
+    expect(own.some((p) => text(p).includes('s3express:CreateSession'))).toBe(true);
+    const invoke = Object.entries(lanceApp.findResources('AWS::IAM::Policy')).find(([name]) =>
+      name.startsWith('SearchServiceInvoke'),
+    )![1];
+    expect(invoke.Properties.Roles).toHaveLength(4);
+    expect(text(invoke)).toContain('lambda:InvokeFunction');
+    // No collection grant is left, and the processes say the backend and the function.
+    expect(policies.some((p) => text(p).includes('aoss:'))).toBe(false);
+    lanceApp.resourceCountIs('AWS::OpenSearchServerless::AccessPolicy', 0);
+    const [, api] = lambdaNamed('ApiFunction', lanceApp);
+    expect(api.Properties.Environment.Variables.KNORIA_SEARCH_BACKEND).toBe('lancedb');
+    expect(api.Properties.Environment.Variables.KNORIA_SEARCH_ENDPOINT).toBe('');
+    expect(
+      JSON.stringify(api.Properties.Environment.Variables.KNORIA_SEARCH_FUNCTION_NAME),
+    ).toContain('SearchService');
   });
 });

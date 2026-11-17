@@ -145,12 +145,12 @@ def _whole(value: Any) -> int | None:
     return None
 
 
-def _searchable(document: Document) -> bool:
+def _searchable(document: Document, marker: str = INDEXED) -> bool:
     return bool(
         document.status == "analyzed"
         and document.analysis_version
         and document.search_indexed
-        and document.search_index == INDEXED
+        and document.search_index == marker
     )
 
 
@@ -169,6 +169,10 @@ class DocumentSearch:
     # Seconds a version's chunks may take to be found once written; the tests' stand-in
     # finds them at once.
     ready_wait_s: float = READY_WAIT_S
+    # What a record says once its chunks are in this index (the install's backend:
+    # adapters/persistence/search_backends.marker): a record another index holds is
+    # unavailable here until it is loaded (knoria_ops search-backfill).
+    indexed_as: str = INDEXED
     # A collection's searchable documents (Collections.searchable): its published ones and
     # those its running import has analyzed so far.
     collection_documents: Callable[[str, str], list[Document]] | None = None
@@ -295,7 +299,7 @@ class DocumentSearch:
             ),
         )
         self._ready(document, version, sample)
-        return INDEXED
+        return self.indexed_as
 
     def _ready(self, document: Document, version: int, keys: list[str]) -> None:
         """Waits until a search under the version's own filter finds its chunks: a version
@@ -363,7 +367,7 @@ class DocumentSearch:
             _ledger(project, document, version),
             json.dumps(
                 {
-                    "format": INDEXED,
+                    "format": self.indexed_as,
                     "project_id": project,
                     "document_id": document,
                     "analysis_version": version,
@@ -384,7 +388,7 @@ class DocumentSearch:
             document.status != "analyzed"
             or not document.analysis_version
             or not document.search_indexed
-            or document.search_index == INDEXED
+            or document.search_index == self.indexed_as
         ):
             return None
         project, version = document.project_id, document.analysis_version
@@ -512,12 +516,12 @@ class DocumentSearch:
                 d for d in documents if d.source and d.source.collection_id == collection_id
             ]
         documents = sorted(documents, key=lambda d: d.id)
-        searchable = [d for d in documents if _searchable(d)]
-        unavailable = [d.id for d in documents if not _searchable(d)]
+        searchable = [d for d in documents if _searchable(d, self.indexed_as)]
+        unavailable = [d.id for d in documents if not _searchable(d, self.indexed_as)]
         identity = _hash(
             json.dumps(
                 [
-                    INDEXED,
+                    self.indexed_as,
                     project,
                     query,
                     document_id,

@@ -1,0 +1,184 @@
+//! Words of a text in Korean, Japanese and English at once, as the full-text index keeps
+//! them. A record or a question mixes them ("NX-A123B 모델이 JME에 몇 대", a knowledge
+//! item's ko/en/ja forms): the text is cut into runs of one script and each run is cut by
+//! its own segmenter — Hangul by Lindera with ko-dic, kana and kanji by Lindera with
+//! IPADIC, anything else by ICU word breaks — with particles, endings and punctuation
+//! left out. An identifier (letters and digits joined by '-', '_' or '.') is kept whole
+//! beside its parts, so "NX-A123B" is found as written. Every word is lowercased.
+
+use std::sync::OnceLock;
+
+use icu_segmenter::WordSegmenter;
+use icu_segmenter::options::WordBreakInvariantOptions;
+use lindera::dictionary::{DictionaryKind, load_embedded_dictionary};
+use lindera::mode::Mode;
+use lindera::segmenter::Segmenter;
+use lindera::token_filter::BoxTokenFilter;
+use lindera::token_filter::japanese_stop_tags::JapaneseStopTagsTokenFilter;
+use lindera::token_filter::korean_stop_tags::KoreanStopTagsTokenFilter;
+use lindera::tokenizer::Tokenizer;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Script {
+    Hangul,
+    Japanese,
+    Other,
+}
+
+fn script(c: char) -> Script {
+    match c as u32 {
+        0xAC00..=0xD7A3 | 0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F => Script::Hangul,
+        0x3040..=0x309F | 0x30A0..=0x30FF | 0x31F0..=0x31FF | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF | 0xFF66..=0xFF9F => Script::Japanese,
+        _ => Script::Other,
+    }
+}
+
+// Korean tags left out: endings, particles and punctuation (ko-dic's tag set). Noun
+// suffixes stay: a metric is named by them (재방문-율, 단말 수, 등록-률).
+const KOREAN_STOP_TAGS: &[&str] = &[
+    "EP", "EF", "EC", "ETN", "ETM", "IC", "JKS", "JKC", "JKG", "JKO", "JKB", "JKV", "JKQ",
+    "JX", "JC", "SF", "SE", "SSO", "SSC", "SC", "SY",
+];
+// Japanese tags left out: particles, auxiliary verbs, symbols, fillers (IPADIC's).
+const JAPANESE_STOP_TAGS: &[&str] = &[
+    "助詞",
+    "助詞,格助詞",
+    "助詞,格助詞,一般",
+    "助詞,格助詞,引用",
+    "助詞,格助詞,連語",
+    "助詞,係助詞",
+    "助詞,副助詞",
+    "助詞,間投助詞",
+    "助詞,並立助詞",
+    "助詞,終助詞",
+    "助詞,副助詞／並立助詞／終助詞",
+    "助詞,連体化",
+    "助詞,副詞化",
+    "助詞,特殊",
+    "助動詞",
+    "記号",
+    "記号,一般",
+    "記号,読点",
+    "記号,句点",
+    "記号,空白",
+    "記号,括弧開",
+    "記号,括弧閉",
+    "フィラー",
+];
+
+fn tokenizer(kind: DictionaryKind) -> Tokenizer {
+    let korean = matches!(kind, DictionaryKind::KoDic);
+    let dictionary = load_embedded_dictionary(kind).expect("embedded dictionary");
+    let mut tokenizer = Tokenizer::new(Segmenter::new(Mode::Normal, dictionary, None));
+    let filter = match korean {
+        true => BoxTokenFilter::from(KoreanStopTagsTokenFilter::new(
+            KOREAN_STOP_TAGS.iter().map(|s| s.to_string()).collect(),
+        )),
+        _ => BoxTokenFilter::from(JapaneseStopTagsTokenFilter::new(
+            JAPANESE_STOP_TAGS.iter().map(|s| s.to_string()).collect(),
+        )),
+    };
+    tokenizer.append_token_filter(filter);
+    tokenizer
+}
+
+fn korean() -> &'static Tokenizer {
+    static T: OnceLock<Tokenizer> = OnceLock::new();
+    T.get_or_init(|| tokenizer(DictionaryKind::KoDic))
+}
+
+fn japanese() -> &'static Tokenizer {
+    static T: OnceLock<Tokenizer> = OnceLock::new();
+    T.get_or_init(|| tokenizer(DictionaryKind::IPADIC))
+}
+
+fn lindera(tokenizer: &Tokenizer, run: &str, out: &mut Vec<String>) {
+    if let Ok(tokens) = tokenizer.tokenize(run) {
+        for token in tokens {
+            let word = token.surface.as_ref().trim();
+            if word.chars().any(char::is_alphanumeric) {
+                out.push(word.to_lowercase());
+            }
+        }
+    }
+}
+
+fn icu(run: &str, out: &mut Vec<String>) {
+    let segmenter = WordSegmenter::new_auto(WordBreakInvariantOptions::default());
+    let breaks: Vec<usize> = segmenter.segment_str(run).collect();
+    for pair in breaks.windows(2) {
+        let word = &run[pair[0]..pair[1]];
+        if word.chars().any(char::is_alphanumeric) {
+            out.push(word.to_lowercase());
+        }
+    }
+}
+
+/// Letters and digits joined by '-', '_' or '.', at least one joiner: kept whole.
+fn identifiers(text: &str, out: &mut Vec<String>) {
+    for raw in text.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c))) {
+        let word = raw.trim_matches(|c: char| "-_.".contains(c));
+        if word.len() > 2 && word.contains(['-', '_', '.']) && word.chars().any(|c| c.is_ascii_alphanumeric()) {
+            out.push(word.to_lowercase());
+        }
+    }
+}
+
+/// The text's words, in order, each lowercased; repeated words are kept (BM25 counts them).
+pub fn words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut current: Option<Script> = None;
+    let flush = |from: usize, to: usize, kind: Option<Script>, out: &mut Vec<String>| {
+        let run = &text[from..to];
+        match kind {
+            Some(Script::Hangul) => lindera(korean(), run, out),
+            Some(Script::Japanese) => lindera(japanese(), run, out),
+            _ => icu(run, out),
+        }
+    };
+    for (at, c) in text.char_indices() {
+        let kind = script(c);
+        if current != Some(kind) {
+            if let Some(previous) = current {
+                flush(start, at, Some(previous), &mut out);
+            }
+            start = at;
+            current = Some(kind);
+        }
+    }
+    if current.is_some() {
+        flush(start, text.len(), current, &mut out);
+    }
+    identifiers(text, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn korean_particles_are_left_out_and_nouns_kept() {
+        let found = words("재방문율을 지난주와 비교해 줘");
+        assert!(found.contains(&"방문".to_string()) && found.contains(&"율".to_string()), "{found:?}");
+        assert!(!found.contains(&"을".to_string()) && !found.contains(&"와".to_string()), "{found:?}");
+    }
+
+    #[test]
+    fn a_mixed_question_keeps_each_language_and_the_identifier_whole() {
+        let found = words("NX-A123B 모델이 JME에 몇 대 등록돼 있어?");
+        assert!(found.contains(&"nx-a123b".to_string()), "{found:?}");
+        assert!(found.contains(&"jme".to_string()), "{found:?}");
+        assert!(found.contains(&"모델".to_string()), "{found:?}");
+    }
+
+    #[test]
+    fn japanese_and_english_are_cut_by_their_own_segmenters() {
+        let found = words("東京の再訪問率 return visit rate");
+        assert!(found.contains(&"東京".to_string()), "{found:?}");
+        assert!(found.contains(&"return".to_string()) && found.contains(&"rate".to_string()), "{found:?}");
+        assert!(!found.contains(&"の".to_string()), "{found:?}");
+    }
+}

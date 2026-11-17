@@ -159,13 +159,13 @@ def search_backfill(args: argparse.Namespace) -> None:
     from knoria_ops import deployed_settings, scan_all
 
     from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
-    from adapters.persistence.search_index import SearchPut, SearchVisible
+    from adapters.persistence.search_backends import marker, search_index
     from application.documents.document_search import DocumentSearch
-    from application.search.search_index import SearchIndex
 
     settings = deployed_settings()
-    if not settings.search_endpoint:
-        sys.exit("The deployed API names no search collection: deploy Data, then App")
+    written = search_index(settings, put=True, visible=True)
+    if written is None:
+        sys.exit("The deployed API names no search index: deploy Data, then App")
     if args.project:
         projects = [args.project]
     else:
@@ -184,10 +184,8 @@ def search_backfill(args: argparse.Namespace) -> None:
         S3DocumentFiles(settings.document_bucket),
         no_embedding,
         settings.document_embedding_model,
-        SearchIndex(
-            put=SearchPut(settings.search_endpoint),
-            visible=SearchVisible(settings.search_endpoint),
-        ),
+        written,
+        indexed_as=marker(settings),
     )
     totals = backfill_search(documents, search, projects, apply=args.apply)
     print(json.dumps(totals), "" if args.apply else "(dry run)")
@@ -202,12 +200,13 @@ def knowledge_index(args: argparse.Namespace) -> None:
 
     from adapters.persistence.artifacts import S3ArtifactStore
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from adapters.persistence.search_backends import backend
     from application.knowledge.knowledge_search import KnowledgeSearch
     from application.knowledge.knowledge_store import load_snapshot
     from application.search.search_index import SearchIndex
 
     settings = deployed_settings()
-    if not (settings.search_endpoint and settings.knowledge_search):
+    if not (backend(settings) and settings.knowledge_search):
         sys.exit("The deployed API searches no knowledge index (KNORIA_KNOWLEDGE_SEARCH)")
     if args.project:
         projects = [args.project]
@@ -224,7 +223,11 @@ def knowledge_index(args: argparse.Namespace) -> None:
         raise RuntimeError("Counted here; the worker embeds")
 
     search = KnowledgeSearch(
-        artifacts, SearchIndex(), no_embedding, settings.document_embedding_model
+        artifacts,
+        SearchIndex(),
+        no_embedding,
+        settings.document_embedding_model,
+        backend=backend(settings),
     )
     worker = deployed_function("OperatorWorker") if args.apply else ""
     for project in projects:
@@ -254,8 +257,7 @@ def backfill_search(
     """search-backfill over these projects: a line per document to load (or loaded), and
     how many were loaded, left (changed meanwhile: its new analysis indexes itself) and
     failed (said with why; the next run tries it again)."""
-    from application.documents.document_search import INDEXED
-
+    marker = search.indexed_as
     totals = {"documents": 0, "chunks": 0, "changed": 0, "failed": 0}
     for project in projects:
         for document in documents.list(project):
@@ -263,7 +265,7 @@ def backfill_search(
                 document.status == "analyzed"
                 and document.analysis_version
                 and document.search_indexed
-                and document.search_index != INDEXED
+                and document.search_index != marker
             ):
                 continue
             where = f"{project} {document.id} v{document.analysis_version}"
@@ -282,9 +284,7 @@ def backfill_search(
                 loaded is None
                 or current is None
                 or current.analysis_version != document.analysis_version
-                or not documents.put_if_current(
-                    current.model_copy(update={"search_index": INDEXED})
-                )
+                or not documents.put_if_current(current.model_copy(update={"search_index": marker}))
             ):
                 print(where, "changed meanwhile: left to its new analysis")
                 totals["changed"] += 1
@@ -304,12 +304,7 @@ def search_smoke(args: argparse.Namespace) -> None:
 
     from knoria_ops import deployed_settings
 
-    from adapters.persistence.search_index import (
-        SearchDelete,
-        SearchPut,
-        SearchQueryCall,
-        SearchVisible,
-    )
+    from adapters.persistence.search_backends import search_index
     from application.search.search_index import (
         DOCUMENTS,
         All,
@@ -319,9 +314,9 @@ def search_smoke(args: argparse.Namespace) -> None:
         SearchRecord,
     )
 
-    endpoint = deployed_settings().search_endpoint
-    if not endpoint:
-        sys.exit("The deployed API names no search collection")
+    index = search_index(deployed_settings(), put=True, delete=True, search=True, visible=True)
+    if index is None:
+        sys.exit("The deployed API names no search index")
     project = f"project-smoke-{uuid.uuid4().hex[:12]}"
     records = [
         SearchRecord(
@@ -344,10 +339,10 @@ def search_smoke(args: argparse.Namespace) -> None:
     ]
     keys = [r.key for r in records]
     scope = All((Eq("project_id", project), In("document_version", ("document-smoke#2",))))
-    query = SearchQueryCall(endpoint)
-    SearchPut(endpoint)(DOCUMENTS, records)
+    query = index.search
+    index.put(DOCUMENTS, records)
     try:
-        visible = SearchVisible(endpoint)
+        visible = index.visible
         for _ in range(60):  # the collection's refresh: seconds
             if visible(DOCUMENTS, [keys[1]], scope):
                 break
@@ -371,7 +366,7 @@ def search_smoke(args: argparse.Namespace) -> None:
         assert found.words[0].fields["source_sha256"] == "0" * 64
         assert "embedding" not in found.words[0].fields, "vectors are never returned"
     finally:
-        SearchDelete(endpoint)(DOCUMENTS, keys)
+        index.delete(DOCUMENTS, keys)
     gone = All((Eq("project_id", project),))
     for _ in range(60):
         if not query(

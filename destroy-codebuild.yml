@@ -66,6 +66,7 @@ Resources:
                   - s3:*
                   - s3vectors:*
                   - aoss:*
+                  - s3express:*
                   - dynamodb:*
                   - sqs:*
                   - sns:*

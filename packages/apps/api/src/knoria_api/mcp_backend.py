@@ -17,7 +17,8 @@ from adapters.persistence.question_store import (
     DynamoQuestionRepository,
 )
 from adapters.persistence.repository import DynamoProjectRepository
-from adapters.persistence.search_index import SearchQueryCall
+from adapters.persistence.search_backends import backend as search_backend
+from adapters.persistence.search_backends import marker, search_index
 from application.analysis import deadlines
 from application.documents.document_search import DocumentSearch
 from application.projects.source_store import InMemorySourceRepository
@@ -49,7 +50,7 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
             settings.table_name,
             settings.artifact_bucket,
             settings.document_bucket,
-            settings.search_endpoint,
+            search_backend(settings),
             settings.question_function_name or starter,
         )
     ):
@@ -86,7 +87,8 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
             settings.document_embedding_model, settings.document_embedding_region, interactive=True
         ),
         settings.document_embedding_model,
-        SearchIndex(search=SearchQueryCall(settings.search_endpoint)),
+        search_index(settings, search=True) or SearchIndex(),
+        indexed_as=marker(settings),
     )
     app.state.stop_questions = settings.stop_questions
     attach_realtime(app, settings)

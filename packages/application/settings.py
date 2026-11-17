@@ -184,6 +184,11 @@ class Settings(BaseSettings):
     # Serverless): documents' and knowledge's search records; empty means in memory (local
     # development).
     search_endpoint: str = ""
+    # Which search index this install was made with: "lancedb" (the search service
+    # Lambda, KNORIA_SEARCH_FUNCTION_NAME) or "opensearch" (KNORIA_SEARCH_ENDPOINT); ""
+    # with an endpoint is an install made before the choice (OpenSearch).
+    search_backend: Literal["", "lancedb", "opensearch"] = ""
+    search_function_name: str = ""
     # The analysis queue (SQS FIFO) and the state machine that takes its turns
     # (adapters.execution.document_queue); empty means documents are analyzed in the API
     # process, one at a time all the same (local development).
