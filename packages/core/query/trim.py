@@ -194,9 +194,18 @@ def _fit_linked(
     tier = "TABLES " + json.dumps(linked.tier0, ensure_ascii=False)
     from core.query.prompt_knowledge import detail as selected_detail
 
+    # Lean linking (Linked.whole): the tables found to be about the question whole, the
+    # rest by their keys and the columns asked for, from the start.
+    whole = getattr(linked, "whole", frozenset())
     shown = (
         selected_detail(
-            snapshot, linked.tables, linked.question, seeds=linked.seeds, found=linked.found
+            snapshot,
+            linked.tables,
+            linked.question,
+            compact=bool(whole),
+            seeds=linked.seeds,
+            found=linked.found,
+            whole=whole,
         )
         if linked.question
         else restricted(snapshot, linked.tables)

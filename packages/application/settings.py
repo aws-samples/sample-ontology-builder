@@ -126,6 +126,11 @@ class Settings(BaseSettings):
     # Which questions are sent a selection of the knowledge: those whose whole catalog is
     # past the target ("large", as before), or every one ("all": measured first).
     knowledge_selection: Literal["large", "all"] = "large"
+    # How a question past the target is linked: "wide", BM25's tables beside the model's
+    # pick, every column of each; "lean", the pick and the seeds' tables whole and the
+    # tables joined through by their keys (core.query.linking.link lean, measured on the
+    # right answers' knowledge before it is the default).
+    knowledge_linking: Literal["wide", "lean"] = "wide"
     # The commit this build was deployed from (deploy-app sets KNORIA_COMMIT); "": a build
     # deployed without one, or not deployed. Said in an evaluation, to compare runs of one
     # build.

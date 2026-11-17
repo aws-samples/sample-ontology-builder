@@ -285,3 +285,24 @@ def test_an_item_the_search_found_is_kept_where_its_table_is_shown_and_adds_no_o
     assert "d.b.m5" not in {m.id for m in shown.metrics}
     anchored = detail(known, ["d.a"], "count", found=Seeds(tables=frozenset({"d.b"})))
     assert {t.id for t in anchored.tables} == {"d.a", "d.b"}
+
+
+def test_a_whole_table_keeps_every_column_and_a_joined_one_its_keys():
+    a = table(
+        "d.a",
+        [
+            column("id", "string", "identifier"),
+            *[column(f"x{i}", "string", "attribute") for i in range(30)],
+        ],
+    )
+    b = table(
+        "d.b",
+        [
+            column("id", "string", "identifier"),
+            *[column(f"y{i}", "string", "attribute") for i in range(30)],
+        ],
+    )
+    known = snapshot([a, b], [])
+    shown = detail(known, ["d.a", "d.b"], "anything", compact=True, whole=["d.a"])
+    assert len(shown.table("d.a").columns) == 31
+    assert len(shown.table("d.b").columns) < 31
