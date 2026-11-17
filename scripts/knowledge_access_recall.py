@@ -134,8 +134,9 @@ def main(argv: list[str]) -> None:
             json.dumps([[t.id, t.label] for t in snap.tables], ensure_ascii=False)
         )
 
-        whole_fit = intent.fitted_catalog(snap)
-        whole_tokens = estimated_tokens((whole_fit.text or "") + (whole_fit.detail or ""))
+        whole_tokens = estimated_tokens(
+            "CATALOG " + json.dumps(intent.catalog(snap), ensure_ascii=False)
+        )
         production: dict[str, Any] = {}
         if client is not None:
             # The paths as a question runs them: link() and the prompt's fitting.
