@@ -184,6 +184,11 @@ test-search-service:
   variables:
     CARGO_HOME: $CI_PROJECT_DIR/.ci-cache/cargo
     LINDERA_DICTIONARIES_PATH: $CI_PROJECT_DIR/.ci-cache/lindera
+    # One build at a time and no debug info: building the Korean dictionary alone takes
+    # over 400 MB, and beside the other builds it ran the runner out of memory (bd6230a7).
+    CARGO_BUILD_JOBS: "1"
+    CARGO_PROFILE_DEV_DEBUG: "0"
+    CARGO_PROFILE_TEST_DEBUG: "0"
   # The Rust image has no mise: the gate's own setup is not this job's.
   before_script: []
   script:
