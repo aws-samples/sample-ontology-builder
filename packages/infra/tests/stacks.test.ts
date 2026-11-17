@@ -486,6 +486,14 @@ describe('app', () => {
           '1',
         );
         expect(reader.Properties.Environment.Variables.KNORIA_MEMBERSHIP_WRITES, name).toBe('0');
+        // The knowledge search on for questions; meaning links written only once the
+        // release a rollback goes to reads them (reader first).
+        const variables = reader.Properties.Environment.Variables;
+        if (name !== 'McpFunction') {
+          expect(variables.KNORIA_KNOWLEDGE_SEARCH, name).toBe('1');
+          expect(variables.KNORIA_KNOWLEDGE_SELECTION, name).toBe('large');
+          expect(variables.KNORIA_MEANING_WRITES, name).toBe('0');
+        }
       }
       const runtimes = Object.values(template.findResources('AWS::BedrockAgentCore::Runtime'));
       expect(runtimes).toHaveLength(3);

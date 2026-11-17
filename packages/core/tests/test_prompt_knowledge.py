@@ -213,3 +213,75 @@ def test_default_table_scope_on_a_late_dependency_is_kept_without_unrelated_term
     shown = detail(known, ["d.numerator"], "conversion ratio")
     assert scope in shown.terms
     assert "unrelated default" not in {term.term for term in shown.terms}
+
+
+def test_a_seeded_metric_is_kept_past_the_four_bm25_ranks_higher_on_its_table():
+    from core.query.seeds import Seeds
+
+    root = table("d.visits", [column("uid", "string", "identifier")])
+    known = snapshot([root], [])
+    known.metrics = [
+        MetricKnowledge(
+            id=f"m{i}",
+            name=f"visit_count_{i}",
+            label=f"visit count {i}",
+            table=root.id,
+            aggregation="count",
+            target_column=None,
+            time_column=None,
+        )
+        for i in range(8)
+    ]
+    question = "visit count by day"
+    unseeded = {m.id for m in detail(known, [root.id], question).metrics}
+    assert len(unseeded) == 4
+    left_out = sorted({m.id for m in known.metrics} - unseeded)[0]
+    seeded = detail(known, [root.id], question, seeds=Seeds(metrics=frozenset({left_out})))
+    assert left_out in {m.id for m in seeded.metrics}
+
+
+def test_a_seed_brings_its_table_and_column_and_one_outside_the_view_is_no_seed():
+    from core.query.seeds import Seeds
+
+    shown_table = table("d.a", [column("id", "string", "identifier")])
+    other = table(
+        "d.b", [column("id", "string", "identifier"), column("score", "double", "measure")]
+    )
+    known = snapshot([shown_table, other], [])
+    picked = detail(
+        known,
+        [shown_table.id],
+        "anything",
+        compact=True,
+        seeds=Seeds(columns=frozenset({"d.b.score", "d.hidden.secret"})),
+    )
+    assert {t.id for t in picked.tables} == {"d.a", "d.b"}
+    assert "score" in {c.name for c in picked.table("d.b").columns}
+
+
+def test_an_item_the_search_found_is_kept_where_its_table_is_shown_and_adds_no_other():
+    from core.query.seeds import Seeds
+
+    a = table("d.a", [column("id", "string", "identifier")])
+    b = table("d.b", [column("id", "string", "identifier")])
+    known = snapshot([a, b], [])
+    known.metrics = [
+        MetricKnowledge(
+            id=f"{t}.m{i}",
+            name=f"count_{i}",
+            label=f"count {i}",
+            table=t,
+            aggregation="count",
+            target_column=None,
+            time_column=None,
+        )
+        for t in ("d.a", "d.b")
+        for i in range(6)
+    ]
+    found = Seeds(metrics=frozenset({"d.a.m5", "d.b.m5"}))
+    shown = detail(known, ["d.a"], "count", found=found)
+    assert {t.id for t in shown.tables} == {"d.a"}
+    assert "d.a.m5" in {m.id for m in shown.metrics}
+    assert "d.b.m5" not in {m.id for m in shown.metrics}
+    anchored = detail(known, ["d.a"], "count", found=Seeds(tables=frozenset({"d.b"})))
+    assert {t.id for t in anchored.tables} == {"d.a", "d.b"}

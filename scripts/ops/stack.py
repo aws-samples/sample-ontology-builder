@@ -35,6 +35,10 @@ def add(commands: Commands) -> None:
     loading.add_argument("--project", help="one project; every project without it")
     loading.set_defaults(handler=search_backfill)
     commands.add_parser("search-smoke").set_defaults(handler=search_smoke)
+    indexing = commands.add_parser("knowledge-index")
+    indexing.add_argument("--apply", action="store_true", help="index; without, only count")
+    indexing.add_argument("--project", help="one project; every project without it")
+    indexing.set_defaults(handler=knowledge_index)
     texts = commands.add_parser("texts-backfill")
     texts.add_argument("--apply", action="store_true", help="write; without, only count")
     texts.add_argument("--project", help="one project; every project without it")
@@ -187,6 +191,57 @@ def search_backfill(args: argparse.Namespace) -> None:
     )
     totals = backfill_search(documents, search, projects, apply=args.apply)
     print(json.dumps(totals), "" if args.apply else "(dry run)")
+
+
+def knowledge_index(args: argparse.Namespace) -> None:
+    """Each project's knowledge index against its active version: a line each (records to
+    embed and put, to delete, already held). --apply: the operator worker brings each one
+    behind to its active version (the worker's knowledge_index, as a question asks for)."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_function, deployed_settings, invoke_async, scan_all
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.knowledge_search import KnowledgeSearch
+    from application.knowledge.knowledge_store import load_snapshot
+    from application.search.search_index import SearchIndex
+
+    settings = deployed_settings()
+    if not (settings.search_endpoint and settings.knowledge_search):
+        sys.exit("The deployed API searches no knowledge index (KNORIA_KNOWLEDGE_SEARCH)")
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    knowledge = DynamoKnowledgeRepository(settings.table_name)
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+
+    def no_embedding(_text: str, _purpose: str) -> list[float]:
+        raise RuntimeError("Counted here; the worker embeds")
+
+    search = KnowledgeSearch(
+        artifacts, SearchIndex(), no_embedding, settings.document_embedding_model
+    )
+    worker = deployed_function("OperatorWorker") if args.apply else ""
+    for project in projects:
+        active = knowledge.active(project)
+        if active is None:
+            continue
+        indexed = search.indexed_version(project)
+        todo = search.pending(load_snapshot(artifacts, active))
+        line = f"{project} v{active.version} indexed={indexed} {json.dumps(todo)}"
+        if indexed == active.version and not todo["put"] and not todo["deleted"]:
+            print(line, "up to date")
+            continue
+        if not args.apply:
+            print(line, "(dry run)")
+            continue
+        done = invoke_async(worker, {"action": "knowledge_index", "project_id": project})
+        print(line, "->", json.dumps(done))
 
 
 def backfill_search(

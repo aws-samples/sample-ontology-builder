@@ -8,6 +8,7 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -17,6 +18,7 @@ from application.analysis.analysis import QueryFactory, ScopedQuery, Stop
 from application.analysis.deadlines import PARTS_AT_ONCE, QUESTION_DEADLINE, START_FAILED
 from application.artifacts import ArtifactStore
 from application.knowledge.change_store import ChangeRepository, InMemoryChangeRepository
+from application.knowledge.knowledge_search import KnowledgeSearch, hidden
 from application.knowledge.knowledge_store import (
     KnowledgeRepository,
     find_version,
@@ -88,6 +90,7 @@ from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
 from core.query.scope_selection import scope_selection, selected_parts
+from core.query.seeds import Seeds
 from core.query.service_choice import asked_by_person
 from core.query.spec import QuerySpec
 from core.query.spec_running import hearing_plans, hearing_specs
@@ -132,6 +135,11 @@ CANCELLED = "질문을 중지했습니다."
 # paths tried before it (stage, step, tried), each time they change, as the question's
 # record is (the answerer streams them).
 Watch = Callable[[dict[str, Any]], None]
+
+
+# How long a question waits for the knowledge search before it is linked without it.
+KNOWLEDGE_SEARCH_S = 3.0
+_SEARCHES = ThreadPoolExecutor(max_workers=4, thread_name_prefix="knowledge-search")
 
 
 @dataclass
@@ -209,6 +217,16 @@ class QuestionRunner(TermLearning, NewestData):
     # cost_metrics and answer_metrics); off: its owner says them (a private evaluation
     # counts every model call of an answer and says it once, as evaluation).
     operational: bool = True
+    # The knowledge index (knowledge_search.py): searched for a question's items when its
+    # tables are linked; None: linked by approved names and BM25 alone.
+    knowledge_search: KnowledgeSearch | None = None
+    # Asks for the index to be brought to a project's active version (a worker run of
+    # its own); None: where this runs cannot, and an operator does (knoria_ops).
+    request_index: Callable[[str], None] | None = None
+    # "all": every question sent a selection of the knowledge, not only those past the
+    # target (settings.knowledge_selection).
+    select_always: bool = False
+    _index_requested: dict[str, int] = field(default_factory=dict, repr=False)
 
     def at(self, version: int | None) -> QuestionRunner:
         """This runner over knowledge version `version` (None: the active one)."""
@@ -1022,11 +1040,14 @@ class QuestionRunner(TermLearning, NewestData):
                 if self.version is None
                 else f"지식 v{self.version}이(가) 없습니다."
             )
-        snapshot = load_snapshot(self.artifacts, version)
+        whole = load_snapshot(self.artifacts, version)
         within = (
             scope if scope is not None else self.scopes(project_id, user) if user else EVERYTHING
         )
-        snapshot = visible(snapshot, within)
+        snapshot = visible(whole, within)
+        if within != EVERYTHING:
+            tables, columns = hidden(whole, snapshot)
+            snapshot._hidden = (frozenset(tables), frozenset(columns))
         if user is not None:
             taught = [
                 change
@@ -1044,6 +1065,46 @@ class QuestionRunner(TermLearning, NewestData):
                 snapshot, load_revisions(self.artifacts, snapshot), whole=within == EVERYTHING
             )
         return snapshot
+
+    def _searched(self, project_id: str, snapshot: KnowledgeSnapshot, text: str) -> Seeds | None:
+        """The items the knowledge index finds for the question in the person's view; None
+        when there is no index for the project yet. An index behind the active version is
+        asked to be brought up (once a version) and searched as it is: the view decides
+        what a hit of the version before still names."""
+        if self.knowledge_search is None:
+            return None
+        try:
+            indexed = self.knowledge_search.indexed_version(project_id)
+        except Exception as error:  # a help: linked without it
+            log.warning("knowledge_search.ledger_unread error=%s", type(error).__name__)
+            return None
+        behind = indexed != snapshot.version and self.version is None
+        asked_at = self._index_requested.get(project_id)
+        if behind and self.request_index is not None and asked_at != snapshot.version:
+            self._index_requested[project_id] = snapshot.version
+            try:
+                self.request_index(project_id)
+            except Exception as error:
+                log.warning("knowledge_search.request_failed error=%s", type(error).__name__)
+        if indexed is None:
+            return None
+        tables, columns = snapshot._hidden or (frozenset(), frozenset())
+        with span("search.knowledge", behind=behind) as record:
+            # A help, never a wait: past its budget the question is linked without it
+            # (the largest project's 51 questions, 2026-11-17: p50 0.45 s, one 6.3 s).
+            running = _SEARCHES.submit(
+                self.knowledge_search.find,
+                snapshot,
+                text,
+                hidden_tables=tables,
+                hidden_columns=columns,
+            )
+            try:
+                return running.result(timeout=KNOWLEDGE_SEARCH_S)
+            except FutureTimeout:
+                record["outcome"] = "over_budget"
+                log.warning("knowledge_search.over_budget s=%s", KNOWLEDGE_SEARCH_S)
+                return None
 
     def _definitions(self, project_id: str) -> list[DocumentDefinition]:
         """The pending definitions; none when they cannot be read (the question is
@@ -1224,7 +1285,7 @@ class QuestionRunner(TermLearning, NewestData):
         # model call, the tables' linking too (answer.early_choice, answer.early_missing).
         if (
             replay_selected
-            or not linking.needed(snapshot)
+            or not (self.select_always or linking.needed(snapshot))
             or early_choice(snapshot, text, chosen) is not None
             or early_missing(snapshot, text) is not None
         ):
@@ -1240,6 +1301,7 @@ class QuestionRunner(TermLearning, NewestData):
         link_scope = fingerprint(
             {"project": project_id, "scope": AnsweredScope.of(scope).model_dump()}
         )
+        found_items = self._searched(project_id, snapshot, text)
         with span("search.tables", attempt=1):
             tables = linking.link(
                 text,
@@ -1248,6 +1310,7 @@ class QuestionRunner(TermLearning, NewestData):
                 self.model_id,
                 cache=self.table_pick_cache,
                 scope_key=link_scope,
+                found=found_items,
             )
         found = asked(linking.linked(snapshot, tables))
         # What the question cost is every call it made: the tables picked, each answer.
@@ -1300,6 +1363,7 @@ class QuestionRunner(TermLearning, NewestData):
                         most=2 * linking.MOST,
                         cache=self.table_pick_cache,
                         scope_key=link_scope,
+                        found=found_items,
                     )
                     if repair.codes or repair.tables:
                         # A name the tables shown lack (MISSING) lives on a table not

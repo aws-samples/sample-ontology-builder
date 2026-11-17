@@ -33,6 +33,7 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.query.context import ContextTooLarge, converse_within, estimated_tokens
+from core.query.seeds import Seeds
 from core.query.table_pick_cache import TablePickCache, digest, request_key
 from core.untrusted import BLOCK
 
@@ -426,6 +427,12 @@ class Linked:
     ranked: tuple[str, ...] = ()
     # The tokens its prompts are fitted toward (trim._fit_linked); None: trim.TARGET_TOKENS.
     budget: int | None = None
+    # The items the question names by an approved name (core.query.seeds): their tables
+    # are among `tables`, and the prompt's detail keeps every one of them.
+    seeds: Seeds = field(default_factory=lambda: Seeds())
+    # The items the knowledge search found: kept in the detail where their tables are
+    # shown; only the tables it names (`found.tables`, its strongest hits') are added.
+    found: Seeds = field(default_factory=lambda: Seeds())
 
 
 def needed(snapshot: KnowledgeSnapshot) -> bool:
@@ -458,15 +465,25 @@ def link(
     most: int = MOST,
     cache: TablePickCache | None = None,
     scope_key: str | None = None,
+    found: Seeds | None = None,
 ) -> Linked:
     """The question's tables: BM25's top `most` and the model's pick of as many (R1 + R2,
     the one that found every answer's tables at every size measured), with what they need
     beside them one join away either way. The model failing leaves BM25's. A bracketed
     label of the person's ("(test-07)": follow_up.TEST_LABEL) is no word to link by: its
-    parts matched other tables' words (2026-10-28)."""
+    parts matched other tables' words (2026-10-28).
+
+    The items the question names by an approved name (seeds.named, with their meanings'
+    other members) start the selection: their tables first, every one kept in the
+    prompt's detail. The knowledge search's (`found`) are weaker: the tables it names
+    (its strongest hits') are added, and its items are kept where their tables are."""
     from core.query.follow_up import TEST_LABEL
+    from core.query.seeds import named
 
     question = TEST_LABEL.sub(" ", question).strip() or question
+    seeds = named(snapshot, question)
+    searched = (found or Seeds()).within(snapshot)
+    seeded = sorted(seeds.table_ids(snapshot) | searched.tables)
     ranked = [i for i, _ in index_for(snapshot).rank(question)]
     picked: list[str] = []
     tokens: dict[str, int] = {}
@@ -480,13 +497,31 @@ def link(
         log.warning("linking.pick_failed error=%s", type(error).__name__)
     from core.query.prompt_knowledge import needed_tables
 
-    tables = needed_tables(snapshot, [*ranked[:most], *picked], question)
+    tables = needed_tables(snapshot, [*seeded, *ranked[:most], *picked], question)
     log.info(
         "linking.chosen %s",
-        json.dumps({"tables": len(tables), "of": len(snapshot.tables), "most": most}),
+        json.dumps(
+            {
+                "tables": len(tables),
+                "of": len(snapshot.tables),
+                "most": most,
+                "seeded": len(seeded),
+                "seeds": list((seeds | searched).reasons[:20]),
+            },
+            ensure_ascii=False,
+        ),
     )
-    order = tuple(dict.fromkeys([*picked, *ranked[:most]]))
-    return Linked(frozenset(tables), tier0(snapshot), most, tokens, question, ranked=order)
+    order = tuple(dict.fromkeys([*seeded, *picked, *ranked[:most]]))
+    return Linked(
+        frozenset(tables),
+        tier0(snapshot),
+        most,
+        tokens,
+        question,
+        ranked=order,
+        seeds=seeds,
+        found=searched,
+    )
 
 
 def linked(snapshot: KnowledgeSnapshot, chosen: Linked) -> KnowledgeSnapshot:

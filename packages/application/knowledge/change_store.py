@@ -85,12 +85,18 @@ def new_change_set(
     """A pending change set: it changes nothing until an editor applies it. One confirming
     a family partitioned waits for the release a rollback goes to to read it
     (partitions.writes_enabled): refused before."""
+    from core.knowledge import meanings
     from core.knowledge.edit import EditError
     from core.knowledge.partitions import WRITES, writes_enabled
 
     if not writes_enabled() and any(c.kind == "family.partitioned" for c in changes):
         raise EditError(
             f"[family.partition_writes] {WRITES}=1 이후에 기록합니다: 되돌릴 릴리스가 이 변경을 "
+            "읽게 된 뒤입니다."
+        )
+    if not meanings.writes_enabled() and any(c.kind in meanings.KINDS for c in changes):
+        raise EditError(
+            f"[meaning.writes] {meanings.WRITES}=1 이후에 기록합니다: 되돌릴 릴리스가 이 변경을 "
             "읽게 된 뒤입니다."
         )
     now = datetime.now(UTC)

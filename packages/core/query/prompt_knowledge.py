@@ -7,6 +7,7 @@ from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowl
 from core.knowledge.sql import row_rules, with_row_rules
 from core.query.grounding import requirements
 from core.query.linking import Bm25, restricted, said, tokens
+from core.query.seeds import Seeds
 
 # A description an answer prompt carries per column; a longer one is cut.
 SHOWN_DESCRIPTION = 1000
@@ -99,11 +100,23 @@ def joined_columns(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
 
 
 def detail(
-    snapshot: KnowledgeSnapshot, tables: Iterable[str], question: str, *, compact: bool = False
+    snapshot: KnowledgeSnapshot,
+    tables: Iterable[str],
+    question: str,
+    *,
+    compact: bool = False,
+    seeds: Seeds | None = None,
+    found: Seeds | None = None,
 ) -> KnowledgeSnapshot:
-    """Keep relevant definitions, category values and source requirements with schemas."""
+    """Keep relevant definitions, category values and source requirements with schemas.
+    Every seed (core.query.seeds: an item named by an approved name) is kept with its
+    tables, past BM25's few per table; an item the knowledge search `found` is kept
+    where its table is shown, and only the tables it names are added."""
     snapshot = with_row_rules(snapshot)
-    keep = rule_tables(snapshot, tables)
+    named_seeds = (seeds or Seeds()).within(snapshot)
+    searched = (found or Seeds()).within(snapshot)
+    keep = rule_tables(snapshot, {*tables, *named_seeds.table_ids(snapshot), *searched.tables})
+    seeds = named_seeds | searched
     required_terms = {term["term"] for term in requirements(snapshot, question)}
     metrics = [
         metric for metric in snapshot.metrics if metric.table in keep and metric.status == "valid"
@@ -123,6 +136,7 @@ def detail(
     selected_metrics.update(
         m.id for m in metrics if named([m.name, m.label, *m.synonyms], question)
     )
+    selected_metrics.update(m.id for m in metrics if m.id in seeds.metrics)
     by_id = {metric.id: metric for metric in snapshot.metrics}
     pending = list(selected_metrics)
     while pending:
@@ -143,6 +157,7 @@ def detail(
         term
         for term in snapshot.terms
         if term.term in required_terms
+        or term.term in seeds.terms
         or named([term.term, *term.synonyms], question)
         # A person's default scope or default filter holds over every question reading
         # its tables, named or not: the model writing SQL must see the condition.
@@ -202,6 +217,9 @@ def detail(
                 values[f"{ref.table}.{ref.column}"].update(ref.values)
     for table_id, joined in joined_columns(snapshot).items():
         fields[table_id] |= joined
+    for column_id in seeds.columns:
+        table_id, column_name = column_id.rsplit(".", 1)
+        fields[table_id].add(column_name)
     coded: dict[str, set[str]] = defaultdict(set)
     tables_shown = []
     for table in sorted(shown.tables, key=lambda table: table.id):

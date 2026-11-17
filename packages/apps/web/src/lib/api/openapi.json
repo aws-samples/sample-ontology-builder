@@ -14337,6 +14337,12 @@
         },
         {
          "$ref": "#/components/schemas/FormSet"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningLink"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningUnlink"
         }
        ],
        "discriminator": {
@@ -14358,6 +14364,8 @@
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
+         "meaning.link": "#/components/schemas/MeaningLink",
+         "meaning.unlink": "#/components/schemas/MeaningUnlink",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
          "metric.update": "#/components/schemas/MetricUpdate",
@@ -14544,6 +14552,12 @@
         },
         {
          "$ref": "#/components/schemas/FormSet"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningLink"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningUnlink"
         }
        ],
        "discriminator": {
@@ -14565,6 +14579,8 @@
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
+         "meaning.link": "#/components/schemas/MeaningLink",
+         "meaning.unlink": "#/components/schemas/MeaningUnlink",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
          "metric.update": "#/components/schemas/MetricUpdate",
@@ -14943,6 +14959,12 @@
         },
         {
          "$ref": "#/components/schemas/FormSet"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningLink"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningUnlink"
         }
        ],
        "discriminator": {
@@ -14964,6 +14986,8 @@
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
+         "meaning.link": "#/components/schemas/MeaningLink",
+         "meaning.unlink": "#/components/schemas/MeaningUnlink",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
          "metric.update": "#/components/schemas/MetricUpdate",
@@ -16735,6 +16759,17 @@
       "type": "object",
       "title": "I18N",
       "default": {}
+     },
+     "meaning_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Meaning Id"
      }
     },
     "additionalProperties": false,
@@ -22610,6 +22645,12 @@
         },
         {
          "$ref": "#/components/schemas/FormSet"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningLink"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningUnlink"
         }
        ],
        "discriminator": {
@@ -22631,6 +22672,8 @@
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
+         "meaning.link": "#/components/schemas/MeaningLink",
+         "meaning.unlink": "#/components/schemas/MeaningUnlink",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
          "metric.update": "#/components/schemas/MetricUpdate",
@@ -22975,6 +23018,12 @@
         },
         {
          "$ref": "#/components/schemas/FormSet"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningLink"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningUnlink"
         }
        ],
        "discriminator": {
@@ -22996,6 +23045,8 @@
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
+         "meaning.link": "#/components/schemas/MeaningLink",
+         "meaning.unlink": "#/components/schemas/MeaningUnlink",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
          "metric.update": "#/components/schemas/MetricUpdate",
@@ -23863,6 +23914,13 @@
       "title": "Terms",
       "default": []
      },
+     "meanings": {
+      "items": {
+       "$ref": "#/components/schemas/Meaning"
+      },
+      "type": "array",
+      "title": "Meanings"
+     },
      "source_context": {
       "additionalProperties": {
        "type": "string"
@@ -24492,6 +24550,328 @@
      "analysis_version"
     ],
     "title": "MaterialRef"
+   },
+   "Meaning": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "labels": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "propertyNames": {
+       "enum": [
+        "ko",
+        "en",
+        "ja"
+       ]
+      },
+      "type": "object",
+      "title": "Labels",
+      "default": {}
+     },
+     "alt_labels": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "propertyNames": {
+       "enum": [
+        "ko",
+        "en",
+        "ja"
+       ]
+      },
+      "type": "object",
+      "title": "Alt Labels",
+      "default": {}
+     },
+     "definition": {
+      "type": "string",
+      "title": "Definition",
+      "default": ""
+     },
+     "scope_note": {
+      "type": "string",
+      "title": "Scope Note",
+      "default": ""
+     },
+     "services": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Services",
+      "default": []
+     },
+     "broader": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Broader"
+     },
+     "decision": {
+      "$ref": "#/components/schemas/MeaningDecision"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "decision"
+    ],
+    "title": "Meaning",
+    "description": "One business meaning several items name: 재방문율, Return Visit Rate and 청솔지표\nlinked as one, each item keeping its own definition (an item names it by\n`meaning_id`). The id never changes with a label, translation or alias; a different\ncomputation (another period, denominator, exclusion) is another meaning or variant,\nnever the same one (knowledge/meanings.py). Published as a skos:Concept."
+   },
+   "MeaningDecision": {
+    "properties": {
+     "decided_by": {
+      "type": "string",
+      "title": "Decided By"
+     },
+     "decided_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Decided At"
+     },
+     "evidence": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "minItems": 1,
+      "title": "Evidence"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "person",
+       "carried"
+      ],
+      "title": "Source",
+      "default": "person"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "decided_by",
+     "decided_at",
+     "evidence"
+    ],
+    "title": "MeaningDecision",
+    "description": "Who linked items as one meaning, when, and on what evidence (a person's review;\na model or a document only proposes, with its evidence)."
+   },
+   "MeaningLink": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "meaning.link",
+      "title": "Kind",
+      "default": "meaning.link"
+     },
+     "meaning": {
+      "type": "string",
+      "title": "Meaning",
+      "description": "the meaning's id (meaning_ + 16 hex); \"new\" in a request: one minted"
+     },
+     "labels": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "propertyNames": {
+         "enum": [
+          "ko",
+          "en",
+          "ja"
+         ]
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Labels"
+     },
+     "alt_labels": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "propertyNames": {
+         "enum": [
+          "ko",
+          "en",
+          "ja"
+         ]
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Alt Labels"
+     },
+     "definition": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Definition"
+     },
+     "scope_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scope Note"
+     },
+     "services": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Services"
+     },
+     "broader": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Broader"
+     },
+     "metrics": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Metrics",
+      "default": []
+     },
+     "terms": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Terms",
+      "default": []
+     },
+     "concepts": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Concepts",
+      "default": []
+     },
+     "evidence": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "minItems": 1,
+      "title": "Evidence",
+      "description": "what the decision rests on"
+     },
+     "decided_by": {
+      "type": "string",
+      "title": "Decided By"
+     },
+     "decided_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Decided At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "meaning",
+     "evidence",
+     "decided_by",
+     "decided_at"
+    ],
+    "title": "MeaningLink",
+    "description": "A person's decision that these items name one business meaning (Meaning): its\nnames, scope and the evidence they decided on. The id is minted when the change is\nmade (meanings.new_meaning_id) and replayed as it is. Linking an existing meaning adds\nmembers and replaces the fields given; an item of another meaning is refused (unlink\nit first): two meanings are never merged by a link."
+   },
+   "MeaningUnlink": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "meaning.unlink",
+      "title": "Kind",
+      "default": "meaning.unlink"
+     },
+     "meaning": {
+      "type": "string",
+      "title": "Meaning"
+     },
+     "metrics": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Metrics",
+      "default": []
+     },
+     "terms": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Terms",
+      "default": []
+     },
+     "concepts": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Concepts",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "meaning"
+    ],
+    "title": "MeaningUnlink",
+    "description": "Items taken out of a meaning; a meaning left with no item goes with them."
    },
    "Measure": {
     "properties": {
@@ -25263,6 +25643,17 @@
       "type": "object",
       "title": "I18N",
       "default": {}
+     },
+     "meaning_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Meaning Id"
      }
     },
     "additionalProperties": false,
@@ -27156,6 +27547,12 @@
         },
         {
          "$ref": "#/components/schemas/FormSet"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningLink"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningUnlink"
         }
        ],
        "discriminator": {
@@ -27177,6 +27574,8 @@
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
+         "meaning.link": "#/components/schemas/MeaningLink",
+         "meaning.unlink": "#/components/schemas/MeaningUnlink",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
          "metric.update": "#/components/schemas/MetricUpdate",
@@ -31841,6 +32240,12 @@
         },
         {
          "$ref": "#/components/schemas/FormSet"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningLink"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningUnlink"
         }
        ],
        "discriminator": {
@@ -31862,6 +32267,8 @@
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
          "join.remove": "#/components/schemas/JoinRemove",
+         "meaning.link": "#/components/schemas/MeaningLink",
+         "meaning.unlink": "#/components/schemas/MeaningUnlink",
          "metric.add": "#/components/schemas/MetricAdd",
          "metric.remove": "#/components/schemas/MetricRemove",
          "metric.update": "#/components/schemas/MetricUpdate",
@@ -33044,6 +33451,17 @@
       "type": "object",
       "title": "I18N",
       "default": {}
+     },
+     "meaning_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Meaning Id"
      }
     },
     "additionalProperties": false,

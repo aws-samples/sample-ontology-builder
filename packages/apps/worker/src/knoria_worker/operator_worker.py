@@ -32,6 +32,8 @@ ACTIONS = {
     "ask": analysis.ACTIONS["ask"],
     "publish": analysis.ACTIONS["publish"],
     "source_query": analysis.ACTIONS["source_query"],
+    # knoria_ops knowledge-index: the same run a question asks the analysis worker for.
+    "knowledge_index": analysis.ACTIONS["knowledge_index"],
 }
 
 RESULTS = "ops-results/"

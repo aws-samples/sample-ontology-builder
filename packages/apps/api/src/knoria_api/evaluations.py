@@ -31,7 +31,7 @@ from application.knowledge.evaluation_validation import validate_reference
 from application.knowledge.knowledge_store import same_knowledge
 from application.projects.access import Role, require_whole_data
 from application.questions.local_time import today_here
-from core.knowledge.edit import Change, EditError, apply_changes
+from core.knowledge.edit import Change, EditError, apply_changes, minted
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge_changes import checked_sources, impact_token, pending_set
 from knoria_api.knowledge_evidence import service as evidence_service
@@ -451,6 +451,9 @@ def start_run(
     if body.impact_token is not None and token != body.impact_token:
         raise HTTPException(409, "평가하려는 변경이 검토한 내용과 다릅니다.")
     try:
+        # A link to a new meaning is measured with an id of its own (edit.minted): the
+        # one it is recorded with is minted when it is proposed.
+        changes = minted(snapshot, changes, by="evaluation", at=datetime.now(UTC))
         apply_changes(snapshot, changes)
     except EditError as error:
         raise HTTPException(422, str(error)) from error

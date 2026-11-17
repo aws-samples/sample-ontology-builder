@@ -35,6 +35,8 @@
     uv run python scripts/knoria_ops.py index-pending [--apply]       # counts; --apply writes
     uv run python scripts/knoria_ops.py search-backfill [--project <id>] [--apply]  # likewise
     uv run python scripts/knoria_ops.py search-smoke   # writes and deletes a synthetic two
+    uv run python scripts/knoria_ops.py knowledge-index [--project <id>] [--apply]  # counts;
+        --apply has the operator worker bring each project's knowledge index up to date
     uv run python scripts/knoria_ops.py texts-backfill [--project <id>] [--apply]  # counts;
         --apply asks the project's model for words missing in its languages and writes them
     uv run python scripts/knoria_ops.py fallthroughs [<project_id>] [--since 7d|24h|<iso>]
