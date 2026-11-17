@@ -1826,3 +1826,7 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
   - App: `SearchService` 함수와 그 전용 역할: `s3express:CreateSession`(그 버킷 ARN 하나), 잠금 테이블 읽기·쓰기, 로그·X-Ray. `SearchServiceInvoke` 정책: API·worker·MCP·answerer 역할에 그 함수 하나의 `lambda:InvokeFunction`. `aoss:APIAccessAll` 정책과 데이터 접근 정책은 빠진다. 환경 변수 `KNORIA_SEARCH_BACKEND`, `KNORIA_SEARCH_FUNCTION_NAME`(OpenSearch면 `KNORIA_SEARCH_ENDPOINT`).
   - 변경점: worker 역할 전체가 검색 서비스를 부를 수 있다(OpenSearch에서 worker 역할 전체가 컬렉션을 읽던 것과 같은 범위). 고객 역할 신뢰, STS·Glue·Athena·Bedrock 권한 변화 없음.
 - **롤백:** App을 되돌리면 `lancedb-1` 표시 문서는 이전 릴리스에서 검색 불가로 보인다(빈 결과 아님). 데이터는 문서 버킷과 지식 버전에서 다시 만든다.
+- **우리 계정 이전 (같은 날 저녁):** Data(버킷·잠금 테이블 추가, 컬렉션 유지) → App 10121ae4(LanceDB; 환경 변수 4 KB 한도를 넘겨 한 번 되돌려졌고 빈 값 제거·상태 머신 이름화로 4,088→약 3,730바이트) → 문서 3,642개(조각 14,991, 실패 0)와 지식 두 프로젝트(5,046, 6,007) 다시 색인 → Data에서 컬렉션·그룹·정책 삭제(남은 컬렉션 0).
+  - Lambda 실측: 쉬다가 첫 검색 4.3초(초기화 4.0초 포함; OpenSearch 19.1초), 따뜻할 때 지식 0.33초·문서 0.24초. 쓰기는 넣을 때마다 인덱스를 정리하면 약 2초였고, 쌓였을 때만 정리하게 바꿔 178ms(bd6230a7).
+  - 라이브 질문 한 건에서 worker의 지식 검색이 예산 안에 끝나 지표 8·컬럼 10 씨앗, 더한 테이블 1개(231개 중 32개 선택).
+  - CI: Rust 작업의 mise 설정·이미지 digest·러너 메모리(ko-dic 빌드 400 MB)를 차례로 고쳤다.
