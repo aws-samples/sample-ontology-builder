@@ -20,8 +20,20 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 
 
+# A table of a confirmed partitioned family (knowledge/partitions.confirmed) stands for the
+# family: a spec reads one member combined and the compiler reads them all, so the prompt
+# needs one member, while the gold's SQL names every one.
+_FAMILY: dict[str, str] = {}
+
+
+def _canon(item: str) -> str:
+    table, dot, column = item.partition(".")
+    return _FAMILY.get(table, table) + dot + column
+
+
 def _share(found: set[str], wanted: list[str]) -> float:
-    return len(found & set(wanted)) / len(wanted) if wanted else 1.0
+    want = {_canon(w) for w in wanted}
+    return len({_canon(f) for f in found} & want) / len(want) if want else 1.0
 
 
 def main(argv: list[str]) -> None:
@@ -39,6 +51,7 @@ def main(argv: list[str]) -> None:
     from adapters.persistence.search_backends import backend, search_index
     from application.knowledge.knowledge_search import KnowledgeSearch
     from application.knowledge.knowledge_store import find_version, load_snapshot
+    from core.knowledge.partitions import confirmed
     from core.query import intent, linking
     from core.query.context import estimated_tokens
     from core.query.prompt_knowledge import detail, needed_tables
@@ -75,6 +88,8 @@ def main(argv: list[str]) -> None:
                 sys.exit(f"no knowledge v{version}")
             snapshots[version] = load_snapshot(artifacts, held)
         snap = snapshots[version]
+        _FAMILY.clear()
+        _FAMILY.update({member: min(family) for member, family in confirmed(snap).items()})
         question = case["question"]
         exact = named(snap, question)
         found = search.find(snap, question)
@@ -119,6 +134,8 @@ def main(argv: list[str]) -> None:
             json.dumps([[t.id, t.label] for t in snap.tables], ensure_ascii=False)
         )
 
+        whole_fit = intent.fitted_catalog(snap)
+        whole_tokens = estimated_tokens((whole_fit.text or "") + (whole_fit.detail or ""))
         production: dict[str, Any] = {}
         if client is not None:
             # The paths as a question runs them: link() and the prompt's fitting.
@@ -171,11 +188,16 @@ def main(argv: list[str]) -> None:
                     "tier0": tier_full,
                     "tier0_short": tier_short,
                 },
-                "missed_columns": sorted(set(case["columns"]) - columns(lean_whole)),
+                "missed_columns": sorted(
+                    {_canon(c) for c in case["columns"]} - {_canon(c) for c in columns(lean_whole)}
+                ),
                 "linked_tables": len(linked),
                 "prompt_tokens": estimated_tokens((fitted.text or "") + (fitted.detail or "")),
-                "missed_by_linking": sorted(set(case["tables"]) - linked),
+                "missed_by_linking": sorted(
+                    {_canon(t) for t in case["tables"]} - {_canon(t) for t in linked}
+                ),
                 "production": production,
+                "whole_tokens": whole_tokens,
             }
         )
         print(
@@ -214,6 +236,7 @@ def main(argv: list[str]) -> None:
     }
     report = {
         "production": production_summary,
+        "whole_tokens_median": statistics.median(r["whole_tokens"] for r in rows),
         "project": args.project,
         "cases": len(rows),
         "tables": {

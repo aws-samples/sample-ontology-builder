@@ -13,6 +13,17 @@ def test_detail_experiment_only_adds_checkpoint_and_preserves_every_input_byte()
         improved = fitted.blocks()
     assert improved[:-1] == baseline
     assert improved[-1] == {"cachePoint": {"type": "default"}}
+    # By default the question's own detail is sent after the table list's checkpoint,
+    # uncached: a retry is the only reader of a write it costs every question.
+    assert (
+        fitted.blocks()
+        == baseline
+        == [
+            {"text": "all tables"},
+            {"cachePoint": {"type": "default"}},
+            {"text": "all selected columns and rules"},
+        ]
+    )
     assert Fitted("whole catalog").blocks() == [
         {"text": "whole catalog"},
         {"cachePoint": {"type": "default"}},
