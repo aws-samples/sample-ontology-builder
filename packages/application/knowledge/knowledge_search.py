@@ -64,7 +64,7 @@ EMBEDDED = 4000
 # Hits each retrieval gives, and how many of each kind become seeds.
 HITS = 60
 QUOTA = {"metric": 8, "term": 6, "concept": 4, "table": 6, "column": 10}
-# The strongest definition hits (metric, term, concept) whose tables a selection may add;
+# The strongest definition hits (metric, term) whose tables a selection may add;
 # the rest are kept only where their tables are linked already. The largest project's 51
 # questions (2026-11-17): BM25 links 94 to 158 of 231 tables before these; tables added
 # by the 3 strongest of any kind: 37 questions, by the 1 strongest definition: 6.
@@ -402,7 +402,7 @@ class KnowledgeSearch:
             chosen[kind].add(item)
             # Definitions only: a column or a table matched by its words alone added a
             # table no question needed (the largest project's question 14, 2026-11-17).
-            if anchored < ANCHORS and kind in {"metric", "term", "concept"}:
+            if anchored < ANCHORS and kind in {"metric", "term"}:
                 one = _one(kind, item).within(view)
                 if one:
                     anchored += 1
