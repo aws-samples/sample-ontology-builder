@@ -13,7 +13,7 @@ use futures::TryStreamExt;
 use lancedb::index::Index;
 use lancedb::index::scalar::{FtsIndexBuilder, FullTextSearchQuery};
 use lancedb::query::{ExecutableQuery, QueryBase, Select};
-use lancedb::table::{OptimizeAction, OptimizeOptions};
+use lancedb::table::OptimizeAction;
 use lancedb::{Connection, DistanceType, Table};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -82,13 +82,25 @@ fn project_of_key(key: &str) -> Option<&str> {
     key.split_once('#').map(|(p, _)| p)
 }
 
-async fn keywords_indexed(table: &Table) -> Result<bool, String> {
+// A put leaves its rows out of the indexes (a search reads them all the same, flat): the
+// table is tidied — small files compacted, new rows indexed, old versions pruned — once
+// this many rows wait or this many small files have gathered. Each put tidying took about
+// 2 s (2026-11-17: a document's few chunks a put).
+const TIDY_ROWS: usize = 2000;
+const TIDY_FRAGMENTS: usize = 64;
+
+async fn keywords_index(table: &Table) -> Result<Option<String>, String> {
     Ok(table
         .list_indices()
         .await
         .map_err(err)?
-        .iter()
-        .any(|i| i.columns.iter().any(|c| c == KEYWORDS)))
+        .into_iter()
+        .find(|i| i.columns.iter().any(|c| c == KEYWORDS))
+        .map(|i| i.name))
+}
+
+async fn keywords_indexed(table: &Table) -> Result<bool, String> {
+    Ok(keywords_index(table).await?.is_some())
 }
 
 /// The records put, each replacing the one of its key; the keywords index made with the
@@ -125,11 +137,17 @@ pub async fn put(db: &Connection, index: &str, records: Vec<Record>) -> Result<u
                 db.create_table(&name, reader).execute().await.map_err(err)?
             }
         };
-        if keywords_indexed(&table).await? {
-            table
-                .optimize(OptimizeAction::Index(OptimizeOptions::default()))
+        if let Some(index) = keywords_index(&table).await? {
+            let waiting = table
+                .index_stats(&index)
                 .await
-                .map_err(err)?;
+                .map_err(err)?
+                .map(|s| s.num_unindexed_rows)
+                .unwrap_or(0);
+            let small = table.stats().await.map_err(err)?.fragment_stats.num_small_fragments;
+            if waiting >= TIDY_ROWS || small >= TIDY_FRAGMENTS {
+                table.optimize(OptimizeAction::All).await.map_err(err)?;
+            }
         } else {
             // Words are cut here (tokenize.rs): the index only splits on spaces.
             let fts = FtsIndexBuilder::default()
