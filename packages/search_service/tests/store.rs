@@ -92,3 +92,20 @@ async fn a_record_naming_a_field_of_no_index_is_refused() {
     let foreign = store::put(&db, "knowledge-v1", vec![record("q#x", json!({"project_id": "p"}), None)]).await;
     assert!(foreign.unwrap_err().contains("starts with its project_id"));
 }
+
+#[tokio::test]
+async fn retokenizing_keeps_records_and_cuts_their_keywords_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = lancedb::connect(dir.path().to_str().unwrap()).execute().await.unwrap();
+    store::put(&db, "knowledge-v1", vec![record("p#t#a", json!({"project_id": "p", "kind": "term",
+        "item_id": "역세권", "labels": "역세권", "text": "역에서 걸어서 10분"}), Some(vector(2)))]).await.unwrap();
+    assert_eq!(store::retokenize(&db, "knowledge-v1", "p").await.unwrap(), 1);
+    assert_eq!(store::retokenize(&db, "knowledge-v1", "nobody").await.unwrap(), 0);
+    let found = store::search(&db, "knowledge-v1", serde_json::from_value::<Query>(json!({
+        "filter": {"op": "eq", "field": "project_id", "value": "p"}, "text": "역세권이 좋은 곳",
+        "vector": vector(2), "size": 5
+    })).unwrap()).await.unwrap();
+    assert_eq!(found.words.first().map(|h| h.key.as_str()), Some("p#t#a"));
+    assert!(found.meaning[0].score > 0.99);
+}
+

@@ -51,6 +51,7 @@ RUNS = {
     "hold-conversations": ("stack", "hold_conversations"),
     "search-backfill": ("stack", "search_backfill"),
     "knowledge-index": ("stack", "knowledge_index"),
+    "search-retokenize": ("stack", "search_retokenize"),
     "search-smoke": ("stack", "search_smoke"),
     "texts-backfill": ("stack", "texts_backfill"),
     "web-probe": ("web", "web_probe"),
