@@ -264,13 +264,21 @@ class KnowledgeSearch:
     ready_wait_s: float = READY_WAIT_S
     # The vectors' dimension (Nova's 1024; the tests' stand-in, fewer).
     dimension: int = 1024
+    # The index its ledger is of (search_backends.backend): another's is no ledger here.
+    backend: str = "opensearch"
 
     def ledger(self, project_id: str) -> dict[str, Any] | None:
         try:
             held = json.loads(self.artifacts.get_json(LEDGER.format(project=project_id)))
         except ArtifactNotFound:
             return None
-        return held if isinstance(held, dict) and held.get("model") == self.model else None
+        # A ledger of another model, or of another backend's index, holds nothing here.
+        same = (
+            isinstance(held, dict)
+            and held.get("model") == self.model
+            and held.get("backend", "opensearch") == self.backend
+        )
+        return held if same else None
 
     def indexed_version(self, project_id: str) -> int | None:
         held = self.ledger(project_id)
@@ -315,7 +323,12 @@ class KnowledgeSearch:
         self.artifacts.put_json(
             LEDGER.format(project=project),
             json.dumps(
-                {"model": self.model, "version": snapshot.version, "keys": sorted(wanted)},
+                {
+                    "model": self.model,
+                    "backend": self.backend,
+                    "version": snapshot.version,
+                    "keys": sorted(wanted),
+                },
                 ensure_ascii=False,
             ),
         )

@@ -60,7 +60,9 @@ def wired(monkeypatch):
     knowledge.activate(version, None)
     memory = InMemorySearchIndex(4)
     search = KnowledgeSearch(artifacts, memory.index(), lambda *_: [1.0, 0, 0, 0], "m")
-    settings = SimpleNamespace(knowledge_search=True, search_endpoint="https://x")
+    settings = SimpleNamespace(
+        knowledge_search=True, search_endpoint="https://x", search_backend="opensearch"
+    )
     monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)
     monkeypatch.setattr(analysis_worker, "_knowledge", lambda: knowledge)
     monkeypatch.setattr(analysis_worker, "_knowledge_search", lambda: search)

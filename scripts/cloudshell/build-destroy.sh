@@ -157,6 +157,22 @@ PY
   aws s3api delete-bucket --bucket "$bucket" --region "$REGION"
 }
 
+empty_and_delete_directory_bucket() {  # name; its objects first (no versions in one)
+  local bucket=$1 keys
+  if ! aws s3api head-bucket --bucket "$bucket" --region "$REGION" >/dev/null 2>&1; then
+    echo "directory bucket $bucket: already gone"; return 0
+  fi
+  echo "emptying and deleting directory bucket $bucket"
+  while :; do
+    keys=$(aws s3api list-objects-v2 --bucket "$bucket" --region "$REGION" --max-items 1000 \
+      --query 'Contents[].{Key: Key}' --output json)
+    [[ "$keys" == "null" || "$keys" == "[]" ]] && break
+    aws s3api delete-objects --bucket "$bucket" --region "$REGION" \
+      --delete "{\"Objects\": $keys, \"Quiet\": true}" >/dev/null
+  done
+  aws s3api delete-bucket --bucket "$bucket" --region "$REGION"
+}
+
 delete_vector_bucket() {  # vector bucket ARN or name; its indexes (and vectors) first
   local bucket=$1 flag=--vector-bucket-name index
   [[ "$bucket" == arn:* ]] && flag=--vector-bucket-arn
@@ -255,6 +271,7 @@ else
   mapfile -t tables < <(resources_of "$DATA_STACK" "$REGION" AWS::DynamoDB::GlobalTable)
   mapfile -t buckets < <(resources_of "$DATA_STACK" "$REGION" AWS::S3::Bucket)
   mapfile -t vector_buckets < <(resources_of "$DATA_STACK" "$REGION" AWS::S3Vectors::VectorBucket)
+  mapfile -t directory_buckets < <(resources_of "$DATA_STACK" "$REGION" AWS::S3Express::DirectoryBucket)
   delete_stack "$DATA_STACK" "$REGION" || true
   # A stack deleted by an earlier run: what it left is found by its stack tag.
   mapfile -t -O "${#tables[@]}" tables < <(tagged_with_stack "$DATA_STACK" "$REGION" dynamodb:table | while read -r a; do name_of_arn "$a"; done)
@@ -276,6 +293,10 @@ else
     --query "vectorBuckets[?starts_with(vectorBucketName, '$vector_prefix')].vectorBucketArn" \
     --output text 2>/dev/null); do
     [[ "$vb" == None ]] || delete_vector_bucket "$vb" || warn "vector bucket $vb"
+  done
+  # LanceDB's search tables: a directory bucket is deleted only empty.
+  for db in $(printf '%s\n' "${directory_buckets[@]}" | sort -u); do
+    empty_and_delete_directory_bucket "$db" || warn "directory bucket $db"
   done
   for pool in $(printf '%s\n' "${user_pools[@]}" | sort -u); do
     delete_user_pool "$pool" || warn "user pool $pool"

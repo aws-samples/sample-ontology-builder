@@ -124,10 +124,17 @@ export interface AppStackProps extends StackProps {
   documents: IBucket;
   /** Warehouses copied into our account (DataStack.copies). */
   copies: IBucket;
-  /** The search collection (DataStack.searchCollection): its ARN, name and endpoint. */
-  searchCollectionArn: string;
-  searchCollectionName: string;
-  searchEndpoint: string;
+  /**
+   * The install's search index (main.ts KNORIA_SEARCH_BACKEND): "lancedb", the search
+   * service Lambda over DataStack.searchBucket and searchLock; or "opensearch", the
+   * collection (DataStack.searchCollection: its ARN, name and endpoint).
+   */
+  searchBackend?: 'lancedb' | 'opensearch';
+  searchCollectionArn?: string;
+  searchCollectionName?: string;
+  searchEndpoint?: string;
+  searchBucketName?: string;
+  searchLock?: ITableV2;
   /**
    * IAM principals (an operator's user or role ARN) the collection also lets read and write
    * its indexes, for knoria_ops search-backfill and search-smoke; none by default.
@@ -2016,6 +2023,12 @@ export class AppStack extends Stack {
       assets: [],
     });
 
+    // The search index, on LanceDB: a Rust service (packages/search_service) on the
+    // directory bucket, a container image built for arm64 as the OCR's is. Its own role:
+    // the bucket's sessions (s3express:CreateSession, which a directory bucket's data calls
+    // run under) and the commit lock's items, nothing else.
+    const searchBackend = props.searchBackend ?? 'opensearch';
+    const searchService = searchBackend === 'lancedb' ? this.searchService(props) : undefined;
     // The API and the worker share one settings model, so they get the same environment.
     const environment = {
       KNORIA_AUTH_MODE: 'cognito',
@@ -2053,7 +2066,9 @@ export class AppStack extends Stack {
       KNORIA_LLM_MODEL_ID: props.llmModelId,
       KNORIA_DOCUMENT_EMBEDDING_MODEL: 'amazon.nova-2-multimodal-embeddings-v1:0',
       KNORIA_DOCUMENT_EMBEDDING_REGION: 'us-east-1',
-      KNORIA_SEARCH_ENDPOINT: props.searchEndpoint,
+      KNORIA_SEARCH_BACKEND: searchBackend,
+      KNORIA_SEARCH_ENDPOINT: searchBackend === 'opensearch' ? (props.searchEndpoint ?? '') : '',
+      KNORIA_SEARCH_FUNCTION_NAME: searchService?.functionName ?? '',
       KNORIA_QUESTION_MODELS: questionModels.join(','),
       KNORIA_STOP_QUESTIONS: props.stopQuestions ? '1' : '0',
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
@@ -2489,7 +2504,9 @@ export class AppStack extends Stack {
             KNORIA_LLM_MODEL_ID: environment.KNORIA_LLM_MODEL_ID,
             KNORIA_DOCUMENT_EMBEDDING_MODEL: environment.KNORIA_DOCUMENT_EMBEDDING_MODEL,
             KNORIA_DOCUMENT_EMBEDDING_REGION: environment.KNORIA_DOCUMENT_EMBEDDING_REGION,
+            KNORIA_SEARCH_BACKEND: environment.KNORIA_SEARCH_BACKEND,
             KNORIA_SEARCH_ENDPOINT: environment.KNORIA_SEARCH_ENDPOINT,
+            KNORIA_SEARCH_FUNCTION_NAME: environment.KNORIA_SEARCH_FUNCTION_NAME,
             KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
             KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
             KNORIA_COMMIT: environment.KNORIA_COMMIT,
@@ -2514,57 +2531,77 @@ export class AppStack extends Stack {
       ],
     });
 
-    // The search collection: IAM admits a role to its data API (aoss:APIAccessAll on the
-    // collection), and its data access policy says what each may do there. The worker
-    // makes the indexes, writes and deletes records and searches (the knowledge search of
-    // its question workers, a version's readiness, a registered evaluation's documents); the
-    // API searches and deletes a deleted document's records; MCP and the answerer search.
-    new Policy(this, 'SearchCollectionAccess', {
-      roles: [apiRole, workerRole, ...(mcp ? [mcp.role] : []), answerer.role],
-      statements: [
-        new PolicyStatement({
-          actions: ['aoss:APIAccessAll'],
-          resources: [props.searchCollectionArn],
-        }),
-      ],
-    });
-    const collection = props.searchCollectionName;
-    const indexes = [`index/${collection}/*`];
-    const reads = ['aoss:ReadDocument', 'aoss:DescribeIndex'];
-    new CfnAccessPolicy(this, 'SearchAccess', {
-      name: `${collection}-access`.slice(0, 32),
-      type: 'data',
-      description: 'Knoria roles on the search collection: worker writes, API deletes, all read',
-      policy: JSON.stringify([
-        {
-          Description: 'worker: indexes, records, search',
-          Rules: [
-            {
-              ResourceType: 'index',
-              Resource: indexes,
-              Permission: [...reads, 'aoss:CreateIndex', 'aoss:UpdateIndex', 'aoss:WriteDocument'],
-            },
-          ],
-          Principal: [workerRole.roleArn, ...(props.searchOperators ?? [])],
-        },
-        {
-          Description: 'api: search, and delete a deleted document',
-          Rules: [
-            {
-              ResourceType: 'index',
-              Resource: indexes,
-              Permission: [...reads, 'aoss:WriteDocument'],
-            },
-          ],
-          Principal: [apiRole.roleArn],
-        },
-        {
-          Description: 'mcp and answerer: search',
-          Rules: [{ ResourceType: 'index', Resource: indexes, Permission: reads }],
-          Principal: [...(mcp ? [mcp.role.roleArn] : []), answerer.role.roleArn],
-        },
-      ]),
-    });
+    const searchers = [apiRole, workerRole, ...(mcp ? [mcp.role] : []), answerer.role];
+    if (searchService !== undefined) {
+      // Every role that searches, writes or deletes reaches the index through the
+      // service: what each may do there is what its adapter asks (lance_search.py RUNS_AS).
+      new Policy(this, 'SearchServiceInvoke', {
+        roles: searchers,
+        statements: [
+          new PolicyStatement({
+            actions: ['lambda:InvokeFunction'],
+            resources: [searchService.functionArn],
+          }),
+        ],
+      });
+    } else {
+      // The search collection: IAM admits a role to its data API (aoss:APIAccessAll on the
+      // collection), and its data access policy says what each may do there. The worker
+      // makes the indexes, writes and deletes records and searches (the knowledge search of
+      // its question workers, a version's readiness, a registered evaluation's documents); the
+      // API searches and deletes a deleted document's records; MCP and the answerer search.
+      new Policy(this, 'SearchCollectionAccess', {
+        roles: searchers,
+        statements: [
+          new PolicyStatement({
+            actions: ['aoss:APIAccessAll'],
+            resources: [props.searchCollectionArn!],
+          }),
+        ],
+      });
+      const collection = props.searchCollectionName!;
+      const indexes = [`index/${collection}/*`];
+      const reads = ['aoss:ReadDocument', 'aoss:DescribeIndex'];
+      new CfnAccessPolicy(this, 'SearchAccess', {
+        name: `${collection}-access`.slice(0, 32),
+        type: 'data',
+        description: 'Knoria roles on the search collection: worker writes, API deletes, all read',
+        policy: JSON.stringify([
+          {
+            Description: 'worker: indexes, records, search',
+            Rules: [
+              {
+                ResourceType: 'index',
+                Resource: indexes,
+                Permission: [
+                  ...reads,
+                  'aoss:CreateIndex',
+                  'aoss:UpdateIndex',
+                  'aoss:WriteDocument',
+                ],
+              },
+            ],
+            Principal: [workerRole.roleArn, ...(props.searchOperators ?? [])],
+          },
+          {
+            Description: 'api: search, and delete a deleted document',
+            Rules: [
+              {
+                ResourceType: 'index',
+                Resource: indexes,
+                Permission: [...reads, 'aoss:WriteDocument'],
+              },
+            ],
+            Principal: [apiRole.roleArn],
+          },
+          {
+            Description: 'mcp and answerer: search',
+            Rules: [{ ResourceType: 'index', Resource: indexes, Permission: reads }],
+            Principal: [...(mcp ? [mcp.role.roleArn] : []), answerer.role.roleArn],
+          },
+        ]),
+      });
+    }
 
     if (mcp) {
       apiFunction.addEnvironment('KNORIA_MCP_RESOURCE_URL', mcp.resourceUrl);
@@ -2696,6 +2733,42 @@ export class AppStack extends Stack {
       `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${model}`,
       `arn:aws:bedrock:*::foundation-model/${model.replace(/^[a-z]{2,6}\.(?=anthropic\.)/, '')}`,
     ]);
+  }
+
+  /** LanceDB's search service (packages/search_service): one function, its own role. */
+  private searchService(props: AppStackProps): DockerImageFunction {
+    const bucket = props.searchBucketName;
+    const lock = props.searchLock;
+    if (!bucket || !lock) throw new Error('LanceDB search names its bucket and its commit lock');
+    const logs = new LogGroup(this, 'SearchServiceLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    const service = new DockerImageFunction(this, 'SearchService', {
+      tracing: Tracing.ACTIVE,
+      code: DockerImageCode.fromImageAsset(path.join(props.repoRoot, 'packages/search_service'), {
+        platform: Platform.LINUX_ARM64,
+      }),
+      architecture: Architecture.ARM_64,
+      logGroup: logs,
+      memorySize: 2048,
+      timeout: Duration.minutes(2),
+      environment: {
+        // Each table on the directory bucket, its commits under the lock's items.
+        KNORIA_SEARCH_URI: `s3+ddb://${bucket}?ddbTableName=${lock.tableName}`,
+        RUST_LOG: 'info',
+      },
+    });
+    service.addToRolePolicy(
+      new PolicyStatement({
+        actions: ['s3express:CreateSession'],
+        resources: [
+          `arn:${this.partition}:s3express:${this.region}:${this.account}:bucket/${bucket}`,
+        ],
+      }),
+    );
+    lock.grantReadWriteData(service);
+    return service;
   }
 }
 

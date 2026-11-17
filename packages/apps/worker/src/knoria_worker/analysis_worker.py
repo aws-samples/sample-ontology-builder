@@ -53,7 +53,8 @@ from adapters.persistence.publication_jobs import DynamoPublicationJobs
 from adapters.persistence.question_store import DynamoQuestionRepository
 from adapters.persistence.realtime_notice import DynamoNotice
 from adapters.persistence.repository import DynamoProjectRepository
-from adapters.persistence.search_index import SearchDelete, SearchPut, SearchVisible
+from adapters.persistence.search_backends import backend as search_backend
+from adapters.persistence.search_backends import marker, search_index
 from adapters.persistence.source_context_store import DynamoContextRepository
 from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.warehouse import athena_glue as glue_access
@@ -316,15 +317,13 @@ def _document_search() -> DocumentSearch:
     """The worker writes the documents' search records and deletes them; it searches only
     to see that a version it wrote is found."""
     settings = get_settings()
-    endpoint = settings.search_endpoint
     return DocumentSearch(
         DynamoDocumentRepository(settings.table_name),
         S3DocumentFiles(settings.document_bucket),
         DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
         settings.document_embedding_model,
-        SearchIndex(
-            put=SearchPut(endpoint), delete=SearchDelete(endpoint), visible=SearchVisible(endpoint)
-        ),
+        search_index(settings, put=True, delete=True, visible=True) or SearchIndex(),
+        indexed_as=marker(settings),
     )
 
 
@@ -552,14 +551,12 @@ def _index_requester(configured: str) -> Callable[[str], None] | None:
 def _knowledge_search() -> KnowledgeSearch:
     """The worker writes the knowledge index (and searches it to see a write is found)."""
     settings = get_settings()
-    endpoint = settings.search_endpoint
     return KnowledgeSearch(
         S3ArtifactStore(settings.artifact_bucket),
-        SearchIndex(
-            put=SearchPut(endpoint), delete=SearchDelete(endpoint), visible=SearchVisible(endpoint)
-        ),
+        search_index(settings, put=True, delete=True, visible=True) or SearchIndex(),
         DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
         settings.document_embedding_model,
+        backend=search_backend(settings),
     )
 
 
@@ -567,7 +564,7 @@ def _knowledge_index(event: dict[str, Any]) -> dict[str, Any]:
     """The project's knowledge index brought to its active version: what changed embedded
     and put, what went deleted (knowledge_search.KnowledgeSearch.index)."""
     settings = get_settings()
-    if not (settings.knowledge_search and settings.search_endpoint):
+    if not (settings.knowledge_search and search_backend(settings)):
         return {"skipped": "knowledge_search.off"}
     project_id = str(event["project_id"])
     active = _knowledge().active(project_id)
@@ -777,7 +774,7 @@ def _eraser() -> ProjectEraser:
         else None,
         drop_vectors=lambda documents: sum(_document_search().forget(d) for d in documents),
         drop_knowledge_records=lambda project: (
-            _knowledge_search().forget(project) if get_settings().search_endpoint else 0
+            _knowledge_search().forget(project) if search_backend(get_settings()) else 0
         ),
         drop_graphs=(
             graph_dropper(settings.graph_loader_function_name)
