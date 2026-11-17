@@ -1869,7 +1869,13 @@ export class AppStack extends Stack {
     });
     for (const fn of [apiFunction, worker]) {
       fn.addEnvironment('KNORIA_DOCUMENT_QUEUE_URL', documentQueue.queueUrl);
-      fn.addEnvironment('KNORIA_DOCUMENT_QUEUE_DISPATCHER_ARN', documentQueueArn);
+      fn.addEnvironment('KNORIA_DOCUMENT_QUEUE_DISPATCHER_ARN', documentQueueName);
+      // The state machines are named, their ARNs' common part said once (an environment
+      // is at most 4 KB: application/settings.py STATE_MACHINES).
+      fn.addEnvironment(
+        'KNORIA_STATE_MACHINE_PREFIX',
+        `arn:${this.partition}:states:${this.region}:${this.account}:stateMachine:`,
+      );
       fn.addEnvironment('KNORIA_DOCUMENT_LANES', String(props.documentLanes ?? 1));
     }
 
@@ -2030,7 +2036,7 @@ export class AppStack extends Stack {
     const searchBackend = props.searchBackend ?? 'opensearch';
     const searchService = searchBackend === 'lancedb' ? this.searchService(props) : undefined;
     // The API and the worker share one settings model, so they get the same environment.
-    const environment = {
+    const environment = present({
       KNORIA_AUTH_MODE: 'cognito',
       KNORIA_KNOWLEDGE_REVIEW_MODE: process.env.KNORIA_KNOWLEDGE_REVIEW_MODE ?? 'legacy',
       KNORIA_DOCUMENT_REEXTRACT_GENERATION: process.env.KNORIA_DOCUMENT_REEXTRACT_GENERATION ?? '',
@@ -2079,7 +2085,7 @@ export class AppStack extends Stack {
       KNORIA_MEMBERSHIP_READER_VERSION: '1',
       // The install's Glue prefixes and metric namespace (none: the legacy install's).
       ...names.environment,
-    };
+    });
     for (const fn of [
       apiFunction,
       worker,
@@ -2094,15 +2100,15 @@ export class AppStack extends Stack {
     // connect dialog shows it, as this install's (Knoria-<id>-Worker, or the legacy name).
     apiFunction.addEnvironment('KNORIA_WORKER_ROLE_ARN', workerRole.roleArn);
     // Only the API starts runs; the worker referring to its own state machine is a cycle.
-    apiFunction.addEnvironment('KNORIA_ANALYSIS_STATE_MACHINE_ARN', analysis.stateMachineArn);
+    apiFunction.addEnvironment('KNORIA_ANALYSIS_STATE_MACHINE_ARN', analysis.stateMachineName);
     graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
-    apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
-    apiFunction.addEnvironment('KNORIA_FILE_IMPORT_STATE_MACHINE_ARN', fileImport.stateMachineArn);
+    apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineName);
+    apiFunction.addEnvironment('KNORIA_FILE_IMPORT_STATE_MACHINE_ARN', fileImport.stateMachineName);
     apiFunction.addEnvironment('KNORIA_FILE_UPLOADS', props.fileUploads ? '1' : '0');
     apiFunction.addEnvironment('KNORIA_SOURCE_CONTEXT', props.sourceContext ? '1' : '0');
     apiFunction.addEnvironment(
       'KNORIA_SOURCE_CONTEXT_STATE_MACHINE_ARN',
-      sourceContext.stateMachineArn,
+      sourceContext.stateMachineName,
     );
     apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
     apiFunction.addEnvironment('KNORIA_EVALUATION_FUNCTION_NAME', evaluationWorker.functionName);
@@ -2127,7 +2133,7 @@ export class AppStack extends Stack {
     operatorWorker.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
     apiFunction.addEnvironment(
       'KNORIA_DOCUMENT_COLLECTION_STATE_MACHINE_ARN',
-      documentCollection.stateMachineArn,
+      documentCollection.stateMachineName,
     );
     // A term learned in a conversation is loaded into the graph as soon as it is published.
     worker.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
@@ -2505,8 +2511,10 @@ export class AppStack extends Stack {
             KNORIA_DOCUMENT_EMBEDDING_MODEL: environment.KNORIA_DOCUMENT_EMBEDDING_MODEL,
             KNORIA_DOCUMENT_EMBEDDING_REGION: environment.KNORIA_DOCUMENT_EMBEDDING_REGION,
             KNORIA_SEARCH_BACKEND: environment.KNORIA_SEARCH_BACKEND,
-            KNORIA_SEARCH_ENDPOINT: environment.KNORIA_SEARCH_ENDPOINT,
-            KNORIA_SEARCH_FUNCTION_NAME: environment.KNORIA_SEARCH_FUNCTION_NAME,
+            ...present({
+              KNORIA_SEARCH_ENDPOINT: environment.KNORIA_SEARCH_ENDPOINT,
+              KNORIA_SEARCH_FUNCTION_NAME: environment.KNORIA_SEARCH_FUNCTION_NAME,
+            }),
             KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
             KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
             KNORIA_COMMIT: environment.KNORIA_COMMIT,
@@ -2973,4 +2981,13 @@ function throttledAgain<T extends LambdaInvoke>(task: T): T {
     jitterStrategy: JitterType.FULL,
   });
   return task;
+}
+
+/**
+ * An environment without its empty values: a setting unset reads as its default ("") in
+ * application/settings.py, and a Lambda's environment is at most 4 KB (2026-11-17: the
+ * API's reached 4,045 bytes and its deploy was refused).
+ */
+export function present(environment: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(environment).filter(([, value]) => value !== ''));
 }
