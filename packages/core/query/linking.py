@@ -284,8 +284,12 @@ dimension, a code list). Most relevant first, at most the number asked for. Only
 the list; none you are unsure of beyond the ones you need."""
 
 
-def tier0(snapshot: KnowledgeSnapshot) -> list[list[str]]:
-    """One line of each table: what linking offers whole, and the model reads to pick."""
+def tier0(snapshot: KnowledgeSnapshot, *, described: bool = True) -> list[list[str]]:
+    """One line of each table: what linking offers whole, and the model reads to pick.
+    Not `described` (a lean prompt's table list): its id, label, role and service, region
+    and collection, without the description. The service is what tells one service's
+    table from its twins in others (service_choice): a lean list of [id, label] alone
+    lost the service ask-backs, 21 of 47 questions to 18 and 17 (2026-11-18)."""
     identities = (snapshot._source_context or {}).get("tables", {})
     return [
         [
@@ -301,7 +305,7 @@ def tier0(snapshot: KnowledgeSnapshot) -> list[list[str]]:
                             for key in ("service", "region", "collection")
                             if identities.get(t.id, {}).get(key)
                         ),
-                        t.description[:80],
+                        t.description[:80] if described else "",
                     ],
                 )
             ),
@@ -511,6 +515,13 @@ def link(
 
     roots = [*seeded, *picked] if lean and picked else [*seeded, *ranked[:most], *picked]
     tables = needed_tables(snapshot, roots, question)
+    if lean and picked:
+        from core.query.service_choice import region_copies, service_twins
+
+        # The tables the question is about, as every service holds them: shown by their
+        # keys (not whole), so that a spec reading one service's is asked which.
+        twins = service_twins(snapshot, frozenset(seeded) | frozenset(picked))
+        tables = tables | twins | region_copies(snapshot, twins)
     log.info(
         "linking.chosen %s",
         json.dumps(
@@ -529,7 +540,7 @@ def link(
     whole = frozenset(seeded) | frozenset(picked) if lean and picked else frozenset()
     return Linked(
         frozenset(tables),
-        [[t.id, t.label] for t in snapshot.tables] if whole else tier0(snapshot),
+        tier0(snapshot, described=False) if whole else tier0(snapshot),
         most,
         tokens,
         question,
