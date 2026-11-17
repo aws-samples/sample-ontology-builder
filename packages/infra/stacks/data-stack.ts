@@ -256,6 +256,12 @@ export class DataStack extends Stack {
     }
     if (backend === 'opensearch' || props?.keepOpenSearch) {
       this.searchCollection = this.openSearch(props?.searchCollectionName ?? 'knoria-search');
+      if (backend === 'lancedb') {
+        // Moving off it: the running App still imports the collection's ARN and endpoint
+        // until it is deployed on LanceDB, so the exports stay this one release.
+        this.exportValue(this.searchCollection.attrArn);
+        this.exportValue(this.searchCollection.attrCollectionEndpoint);
+      }
     }
     this.documents = new Bucket(this, 'Documents', {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
