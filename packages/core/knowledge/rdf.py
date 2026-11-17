@@ -348,7 +348,53 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
                 g.add((f, KN.value, Literal(value)))
         g.add((node, KN.status, Literal(metric.status)))
         g.add((node, KN.version, Literal(snapshot.version, datatype=XSD.integer)))
+    _meanings(g, snapshot, ns)
     return g
+
+
+def _meanings(g: Graph, snapshot: KnowledgeSnapshot, ns: Namespace) -> None:
+    """Each business meaning a person linked (knowledge/meanings.py): a SKOS concept of
+    the project's meaning scheme, a preferred label a language, its other names, its
+    definition and scope, the meaning it narrows, who decided it on what; and each item
+    linked to it (kn:meaning), which keeps its own definition."""
+    if not snapshot.meanings:
+        return
+    scheme = ns["meanings"]
+    g.add((scheme, RDF.type, SKOS.ConceptScheme))
+    base = snapshot.base_language
+    for meaning in snapshot.meanings:
+        node = ns[f"meaning/{meaning.id}"]
+        g.add((node, RDF.type, SKOS.Concept))
+        g.add((node, RDF.type, KN.Meaning))
+        g.add((node, SKOS.inScheme, scheme))
+        for language, label in meaning.labels.items():
+            g.add((node, SKOS.prefLabel, Literal(label, lang=language)))
+        for language, names in meaning.alt_labels.items():
+            for name in names:
+                g.add((node, SKOS.altLabel, Literal(name, lang=language)))
+        if meaning.definition:
+            g.add((node, SKOS.definition, Literal(meaning.definition, lang=base)))
+        if meaning.scope_note:
+            g.add((node, SKOS.scopeNote, Literal(meaning.scope_note, lang=base)))
+        if meaning.broader:
+            g.add((node, SKOS.broader, ns[f"meaning/{meaning.broader}"]))
+        decision = meaning.decision
+        g.add((node, KN.decidedBy, Literal(decision.decided_by)))
+        g.add((node, KN.decidedAt, Literal(decision.decided_at, datatype=XSD.dateTime)))
+        for evidence in decision.evidence:
+            g.add((node, KN.evidence, Literal(evidence)))
+    for metric in snapshot.metrics:
+        if metric.meaning_id:
+            member = ns[f"metric/{_local(metric.id, snapshot)}"]
+            g.add((member, KN.meaning, ns[f"meaning/{metric.meaning_id}"]))
+    for term in snapshot.terms:
+        if term.meaning_id:
+            member = ns[f"term/{_local(term.term, snapshot)}"]
+            g.add((member, KN.meaning, ns[f"meaning/{term.meaning_id}"]))
+    for concept in snapshot.concepts:
+        if concept.meaning_id:
+            member = concept_class(snapshot, concept.name)
+            g.add((member, KN.meaning, ns[f"meaning/{concept.meaning_id}"]))
 
 
 def _quoted(column: str) -> str:

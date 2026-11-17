@@ -79,7 +79,12 @@ def test_every_event_the_api_sends_the_worker_names_its_keys_and_none_is_an_oper
 
 
 def test_the_operator_actions_are_the_worker_s_and_the_ops_script_s():
-    assert set(OPERATOR_ACTIONS) == OPERATOR | {"ask", "publish", "source_query"}
+    assert set(OPERATOR_ACTIONS) == OPERATOR | {
+        "ask",
+        "publish",
+        "source_query",
+        "knowledge_index",
+    }
     assert set(ACTIONS).isdisjoint(OPERATOR)
     # The ops script and its commands' modules (scripts/ops/).
     scripts = Path(__file__).parents[4] / "scripts"

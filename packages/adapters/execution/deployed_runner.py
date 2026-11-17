@@ -12,6 +12,7 @@ from functools import partial
 from adapters.execution.evidence import graph_evidence
 from adapters.execution.paths import lambda_translator
 from adapters.models.bedrock import question_client
+from adapters.models.document_embeddings import DocumentEmbeddings
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.document_collections import DynamoCollectionReader
@@ -20,6 +21,7 @@ from adapters.persistence.expansion_store import DynamoExpansionReader
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.question_store import DynamoQuestionRepository
 from adapters.persistence.repository import DynamoProjectRepository
+from adapters.persistence.search_index import SearchQueryCall
 from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.persistence.verified_store import DynamoVerifiedRepository
 from application.analysis.analysis import QueryFactory, ScopedQuery
@@ -28,9 +30,11 @@ from application.documents.collection_store import VisibleDocuments
 from application.documents.source_knowledge import usable_claim_documents
 from application.knowledge.document_definitions import pending as pending_definitions
 from application.knowledge.document_definitions import usable_documents
+from application.knowledge.knowledge_search import KnowledgeSearch
 from application.questions.evidence import with_evidence
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import Question
+from application.search.search_index import SearchIndex
 from application.settings import Settings
 
 
@@ -41,11 +45,27 @@ def deployed_runner(
     scoped_query: ScopedQuery | None,
     start_part: Callable[[Question], None] | None,
     project_open: Callable[[str], bool],
+    request_index: Callable[[str], None] | None = None,
 ) -> QuestionRunner:
     """`query_factory`, `scoped_query`: where the question's SQL runs, and a scoped
     member's held to their session policy (None: the firewall's alone). `start_part`: how
-    a part of a split question is started as a run of its own."""
+    a part of a split question is started as a run of its own. `request_index`: how the
+    knowledge index is asked to be brought to a project's active version."""
     artifacts = S3ArtifactStore(settings.artifact_bucket)
+    knowledge_search = (
+        KnowledgeSearch(
+            artifacts,
+            SearchIndex(search=SearchQueryCall(settings.search_endpoint)),
+            DocumentEmbeddings(
+                settings.document_embedding_model,
+                settings.document_embedding_region,
+                interactive=True,
+            ),
+            settings.document_embedding_model,
+        )
+        if settings.knowledge_search and settings.search_endpoint
+        else None
+    )
     expansion = DynamoExpansionReader(settings.table_name)
     documents = DynamoDocumentRepository(settings.table_name)
     return QuestionRunner(
@@ -80,6 +100,9 @@ def deployed_runner(
         membership_writes=settings.membership_writes,
         split_questions=settings.split_questions,
         start_part=start_part,
+        knowledge_search=knowledge_search,
+        request_index=request_index if knowledge_search is not None else None,
+        select_always=settings.knowledge_selection == "all",
         query_factory=query_factory,
         scoped_query=scoped_query,
         evidence=with_evidence(

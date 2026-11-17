@@ -8,6 +8,7 @@ could not run is refused before it becomes a version.
 
 import re
 from collections import defaultdict
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
@@ -17,6 +18,8 @@ from core.knowledge import forms
 from core.knowledge.forms import Kind as FormKind
 from core.knowledge.identifiers import column_parts
 from core.knowledge.labels import NAME_LENGTH, a_name, table_families
+from core.knowledge.meanings import MEANING_ID
+from core.knowledge.meanings import check as check_meanings
 from core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
     STORED,
@@ -25,6 +28,8 @@ from core.knowledge.model import (
     FamilyPartition,
     KnowledgeSnapshot,
     Language,
+    Meaning,
+    MeaningDecision,
     MetricComputation,
     MetricKnowledge,
     RelationType,
@@ -311,6 +316,41 @@ class FormSet(BaseModel):
     synonyms: list[str] | None = None
 
 
+class MeaningLink(BaseModel):
+    """A person's decision that these items name one business meaning (Meaning): its
+    names, scope and the evidence they decided on. The id is minted when the change is
+    made (meanings.new_meaning_id) and replayed as it is. Linking an existing meaning adds
+    members and replaces the fields given; an item of another meaning is refused (unlink
+    it first): two meanings are never merged by a link."""
+
+    kind: Literal["meaning.link"] = "meaning.link"
+    meaning: str = Field(
+        description='the meaning\'s id (meaning_ + 16 hex); "new" in a request: one minted'
+    )
+    labels: dict[Language, str] | None = None
+    alt_labels: dict[Language, list[str]] | None = None
+    definition: str | None = None
+    scope_note: str | None = None
+    services: list[str] | None = None
+    broader: str | None = None
+    metrics: list[str] = []
+    terms: list[str] = []
+    concepts: list[str] = []
+    evidence: list[str] = Field(min_length=1, description="what the decision rests on")
+    decided_by: str
+    decided_at: datetime
+
+
+class MeaningUnlink(BaseModel):
+    """Items taken out of a meaning; a meaning left with no item goes with them."""
+
+    kind: Literal["meaning.unlink"] = "meaning.unlink"
+    meaning: str
+    metrics: list[str] = []
+    terms: list[str] = []
+    concepts: list[str] = []
+
+
 Change = Annotated[
     TableUpdate
     | ColumnUpdate
@@ -340,7 +380,9 @@ Change = Annotated[
     | DefinitionDecide
     | DefinitionUndecide
     | FamilyPartitioned
-    | FormSet,
+    | FormSet
+    | MeaningLink
+    | MeaningUnlink,
     Field(discriminator="kind"),
 ]
 
@@ -1103,6 +1145,8 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             return snapshot.model_copy(
                 update={"relation_types": [*snapshot.relation_types, relation]}
             )
+        case MeaningLink() | MeaningUnlink():
+            return _meanings(snapshot, change)
         case FormSet():
             return _form_set(snapshot, change)
         case RelationTypeRemove():
@@ -1227,6 +1271,8 @@ _REPLAYED = {
     "definition.decide",
     "definition.undecide",
     "family.partitioned",
+    "meaning.link",
+    "meaning.unlink",
 }
 
 
@@ -1429,3 +1475,130 @@ def lost_edits(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot) -> list[
         if again.model_dump(exclude={"edits"}) != candidate.model_dump(exclude={"edits"}):
             lost.append(f"{raw.get('kind')} {what}: not in the candidate")
     return lost
+
+
+def minted(
+    snapshot: KnowledgeSnapshot, changes: list[Change], *, by: str, at: datetime
+) -> list[Change]:
+    """A person's request as it is recorded: a link to a "new" meaning given an id minted
+    here (meanings.new_meaning_id, the one mint point), each link decided by `by` at `at`
+    (the request's words do not say who decided). An id the request names is one the
+    knowledge holds: a caller never chooses a new meaning's id."""
+    from core.knowledge.meanings import new_meaning_id
+
+    held = {m.id for m in snapshot.meanings}
+    fresh: dict[int, str] = {}
+    out: list[Change] = []
+    for number, change in enumerate(changes):
+        if isinstance(change, MeaningLink | MeaningUnlink):
+            if change.meaning == "new" and isinstance(change, MeaningLink):
+                change = change.model_copy(
+                    update={"meaning": fresh.setdefault(number, new_meaning_id())}
+                )
+            elif change.meaning not in held:
+                raise EditError(f"변경 {number + 1}: 없는 의미 {change.meaning}")
+            if isinstance(change, MeaningLink):
+                change = change.model_copy(update={"decided_by": by, "decided_at": at})
+        out.append(change)
+    return out
+
+
+def _meanings(
+    snapshot: KnowledgeSnapshot, change: MeaningLink | MeaningUnlink
+) -> KnowledgeSnapshot:
+    if not MEANING_ID.match(change.meaning):
+        raise EditError(f"{change.meaning}: 의미 ID 형식이 아닙니다")
+    held = {m.id: m for m in snapshot.meanings}
+    metrics = {m.id: m for m in snapshot.metrics}
+    terms = {t.term: t for t in snapshot.terms}
+    concepts = {c.name: c for c in snapshot.concepts}
+    for kind, wanted, known in (
+        ("지표", change.metrics, metrics),
+        ("용어", change.terms, terms),
+        ("개념", change.concepts, concepts),
+    ):
+        missing = [w for w in wanted if w not in known]
+        if missing:
+            raise EditError(f"없는 {kind}: {', '.join(missing)}")
+    if isinstance(change, MeaningLink):
+        others = [
+            f"{item_id} ({item.meaning_id})"
+            for wanted, known in (
+                (change.metrics, metrics),
+                (change.terms, terms),
+                (change.concepts, concepts),
+            )
+            for item_id in wanted
+            if (item := known[item_id]).meaning_id not in (None, change.meaning)
+        ]
+        if others:
+            raise EditError(f"다른 의미에 연결된 항목입니다(먼저 해제): {', '.join(others)}")
+        if not (change.metrics or change.terms or change.concepts or change.meaning in held):
+            raise EditError("의미에 연결할 항목이 없습니다")
+        decision = MeaningDecision(
+            decided_by=change.decided_by,
+            decided_at=change.decided_at,
+            evidence=list(
+                dict.fromkeys(
+                    [
+                        *(held[change.meaning].decision.evidence if change.meaning in held else []),
+                        *change.evidence,
+                    ]
+                )
+            ),
+        )
+        fields = {
+            k: v
+            for k, v in change.model_dump(
+                include={"labels", "alt_labels", "definition", "scope_note", "services", "broader"}
+            ).items()
+            if v is not None
+        }
+        base = (
+            held[change.meaning].model_dump() if change.meaning in held else {"id": change.meaning}
+        )
+        meaning = Meaning.model_validate({**base, **fields, "decision": decision.model_dump()})
+        # In place: applying the same link again changes nothing (lost_edits, replay).
+        meanings = [meaning if m.id == change.meaning else m for m in snapshot.meanings]
+        if change.meaning not in held:
+            meanings.append(meaning)
+        mark = change.meaning
+    else:
+        if change.meaning not in held:
+            raise EditError(f"없는 의미 {change.meaning}")
+        meanings = list(snapshot.meanings)
+        mark = None
+
+    def relinked(item, chosen: list[str], key: str):
+        if getattr(item, key) not in chosen:
+            return item
+        if mark is None and item.meaning_id != change.meaning:
+            raise EditError(f"{getattr(item, key)}: 이 의미에 연결된 항목이 아닙니다")
+        return item.model_copy(update={"meaning_id": mark})
+
+    updated = snapshot.model_copy(
+        update={
+            "metrics": [relinked(m, change.metrics, "id") for m in snapshot.metrics],
+            "terms": [relinked(t, change.terms, "term") for t in snapshot.terms],
+            "concepts": [relinked(c, change.concepts, "name") for c in snapshot.concepts],
+            "meanings": meanings,
+        }
+    )
+    if isinstance(change, MeaningUnlink):
+        used = {
+            *(m.meaning_id for m in updated.metrics),
+            *(t.meaning_id for t in updated.terms),
+            *(c.meaning_id for c in updated.concepts),
+        }
+        if change.meaning not in used:
+            kept = [
+                m.model_copy(update={"broader": None}) if m.broader == change.meaning else m
+                for m in updated.meanings
+                if m.id != change.meaning
+            ]
+            updated = updated.model_copy(update={"meanings": kept})
+    try:
+        check_meanings(updated)
+    except ValueError as error:
+        raise EditError(str(error)) from error
+    return updated
