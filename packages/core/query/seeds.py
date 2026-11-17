@@ -70,18 +70,44 @@ class Seeds:
         for term in snapshot.terms:
             if term.term in self.terms:
                 found.update(ref.table for ref in term.refers if ref.table)
-        for concept in snapshot.concepts:
-            if concept.name in self.concepts:
-                found.update(i.rsplit(".", 1)[0] for i in concept.identifiers if "." in i)
+        # A concept adds none: it is a kind of thing many tables hold (서비스, 모델), and
+        # its every identifier table seeded put a live question's intent prompt past the
+        # target (2026-11-17: 26 tables, 230k tokens). Its tables are linked as any are.
         found.update(c.rsplit(".", 1)[0] for c in self.columns)
         return found & known
 
 
+# A name that names more items than this (단말 수: a count on each of 30 tables) says
+# which kind of item, not which one: its items are kept where their tables are linked,
+# and add no table.
+SPECIFIC = 3
+
+
 def named(snapshot: KnowledgeSnapshot, question: str) -> Seeds:
-    """The items whose approved names the question says, with every other member of
-    their meanings (청솔지표, a term linked to 재방문율's meaning, seeds the metric)."""
+    """The items whose specific approved names the question says (each names at most
+    SPECIFIC items), with every other member of their meanings (청솔지표, a term linked
+    to 재방문율's meaning, seeds the metric)."""
+    specific, _ = _split(snapshot, question)
+    return _of(meanings.expanded(snapshot, specific), "exact", {n.id: n.name for n in specific})
+
+
+def named_widely(snapshot: KnowledgeSnapshot, question: str) -> Seeds:
+    """The items of the names the question says that name many (past SPECIFIC): kept in
+    a selection's detail where their tables are linked, never adding one."""
+    _, wide = _split(snapshot, question)
+    return _of(wide, "exact_wide", {n.id: n.name for n in wide})
+
+
+def _split(
+    snapshot: KnowledgeSnapshot, question: str
+) -> tuple[list[meanings.Named], list[meanings.Named]]:
     found = meanings.named_in(snapshot, question)
-    return _of(meanings.expanded(snapshot, found), "exact", {n.id: n.name for n in found})
+    by_name: dict[str, list[meanings.Named]] = {}
+    for item in found:
+        by_name.setdefault(meanings.normalised(item.name), []).append(item)
+    specific = [n for items in by_name.values() if len(items) <= SPECIFIC for n in items]
+    wide = [n for items in by_name.values() if len(items) > SPECIFIC for n in items]
+    return specific, wide
 
 
 def _of(items: Iterable[meanings.Named], why: str, said: dict[str, str]) -> Seeds:

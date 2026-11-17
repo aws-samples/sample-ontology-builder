@@ -478,11 +478,12 @@ def link(
     prompt's detail. The knowledge search's (`found`) are weaker: the tables it names
     (its strongest hits') are added, and its items are kept where their tables are."""
     from core.query.follow_up import TEST_LABEL
-    from core.query.seeds import named
+    from core.query.seeds import named, named_widely
 
     question = TEST_LABEL.sub(" ", question).strip() or question
     seeds = named(snapshot, question)
-    searched = (found or Seeds()).within(snapshot)
+    # A name many items share is kept as the search's are: where their tables are linked.
+    searched = (found or Seeds()).within(snapshot) | named_widely(snapshot, question)
     seeded = sorted(seeds.table_ids(snapshot) | searched.tables)
     ranked = [i for i, _ in index_for(snapshot).rank(question)]
     picked: list[str] = []
