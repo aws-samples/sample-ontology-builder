@@ -18,7 +18,7 @@ from core.knowledge import forms
 from core.knowledge.forms import Kind as FormKind
 from core.knowledge.identifiers import column_parts
 from core.knowledge.labels import NAME_LENGTH, a_name, table_families
-from core.knowledge.meanings import MEANING_ID
+from core.knowledge.meanings import MEANING_ID, definition, members
 from core.knowledge.meanings import check as check_meanings
 from core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
@@ -339,6 +339,9 @@ class MeaningLink(BaseModel):
     evidence: list[str] = Field(min_length=1, description="what the decision rests on")
     decided_by: str
     decided_at: datetime
+    # The members' definitions it was decided on, as recorded (never a request's): a
+    # replay over a re-analysis keeps them, so a definition changed since is still seen.
+    definitions: dict[str, str] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class MeaningUnlink(BaseModel):
@@ -1312,6 +1315,11 @@ def _as_decided(snapshot: KnowledgeSnapshot, change: Change) -> Change:
                 )
             }
         )
+    if isinstance(change, MeaningLink) and change.definitions is None:
+        # Recorded with the definitions it was decided on (as applying it now writes them).
+        linked = apply_change(snapshot, change)
+        meaning = next(m for m in linked.meanings if m.id == change.meaning)
+        return change.model_copy(update={"definitions": meaning.decision.definitions})
     if not isinstance(change, ProposalAccept):
         return change
     proposed = snapshot.metrics[_metric_index(snapshot, change.metric)].proposed
@@ -1498,7 +1506,9 @@ def minted(
             elif change.meaning not in held:
                 raise EditError(f"변경 {number + 1}: 없는 의미 {change.meaning}")
             if isinstance(change, MeaningLink):
-                change = change.model_copy(update={"decided_by": by, "decided_at": at})
+                change = change.model_copy(
+                    update={"decided_by": by, "decided_at": at, "definitions": None}
+                )
         out.append(change)
     return out
 
@@ -1584,6 +1594,30 @@ def _meanings(
             "meanings": meanings,
         }
     )
+    if isinstance(change, MeaningLink):
+        # The definitions it was decided on: every member's, as the person sees them now.
+        decided = (
+            change.definitions
+            if change.definitions is not None
+            else {
+                key: digest
+                for named in members(updated, change.meaning)
+                if (digest := definition(updated, named.kind, named.id)) is not None
+                for key in [f"{named.kind}:{named.id}"]
+            }
+        )
+        updated = updated.model_copy(
+            update={
+                "meanings": [
+                    m.model_copy(
+                        update={"decision": m.decision.model_copy(update={"definitions": decided})}
+                    )
+                    if m.id == change.meaning
+                    else m
+                    for m in updated.meanings
+                ]
+            }
+        )
     if isinstance(change, MeaningUnlink):
         used = {
             *(m.meaning_id for m in updated.metrics),

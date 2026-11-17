@@ -491,6 +491,10 @@ def _snapshot() -> Any:
 
 
 MEANING = "meaning_0123456789abcdef"
+# The change-set kinds written only once their reader is the rollback target, and the
+# titles their sets are written under here.
+GATED_WRITES = ("KNORIA_FAMILY_PARTITIONS", "KNORIA_MEANING_WRITES")
+GATED_TITLES = ("합쳐 읽기 제안", "같은 의미 연결")
 
 
 def _meaning() -> Any:
@@ -2964,8 +2968,11 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         # A release's history, as it reads it: paged since pending-index, whole before.
         paged = getattr(repo, "history", None)
         got = paged(PROJECT, 50)[0] if paged else repo.list(PROJECT)  # type: ignore[attr-defined]
-        assert len(got) == 2 and repo.get(PROJECT, got[0].id) is not None
-        current = next(c for c in got if c.id != REMEMBERED_CHANGE)
+        # Two, and one more for each kind written only once its reader is the rollback
+        # target (family partitions, meaning links): set as the writing tree had it.
+        gated = sum(os.environ.get(k) == "1" for k in GATED_WRITES)
+        assert len(got) == 2 + gated and repo.get(PROJECT, got[0].id) is not None
+        current = next(c for c in got if c.id != REMEMBERED_CHANGE and c.title not in GATED_TITLES)
         # What of the item beside its body a write-back keeps (a pending set's GSI1
         # entry): written by this release's put, as a change of a project of its own.
         back = current.model_copy(update={"project_id": f"{PROJECT}-back"})
