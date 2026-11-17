@@ -308,3 +308,23 @@ def test_records_not_found_yet_are_still_held_in_the_ledger(monkeypatch):
     assert search.indexed_version("p") == 1
     calls.clear()
     assert search.index(snapshot(version=2))["put"] == 0 and calls == []
+
+
+def test_a_question_wakes_the_collection_with_one_small_search_and_never_fails_for_it():
+    search, memory = service([])
+    search.dimension = DIM
+    search.warm("p")
+    assert memory.queries == []  # no index for the project: nothing asked
+    search.index(snapshot())
+    search.warm("p")
+    ((name, query),) = memory.queries
+    assert name == KNOWLEDGE and query.size == 1 and query.vector is not None
+
+    def down(*_):
+        raise RuntimeError("down")
+
+    index = search.index_records
+    search.index_records = type(index)(
+        put=index.put, delete=index.delete, search=down, visible=index.visible
+    )
+    search.warm("p")  # logged, not raised

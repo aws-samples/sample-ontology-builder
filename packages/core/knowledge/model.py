@@ -745,6 +745,10 @@ class MeaningDecision(Persisted):
     evidence: list[str] = Field(min_length=1)
     # person: decided in review; carried: an explicit approval the project already held.
     source: Literal["person", "carried"] = "person"
+    # Each member's definition as it was decided on ("metric:<id>" -> its digest,
+    # meanings.definition): a member whose definition changed since is no longer taken as
+    # this meaning without a person's review (meanings.stale). Additive.
+    definitions: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
 
 
 class Meaning(Persisted):
