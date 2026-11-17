@@ -195,7 +195,9 @@ def _fit_linked(
     from core.query.prompt_knowledge import detail as selected_detail
 
     shown = (
-        selected_detail(snapshot, linked.tables, linked.question)
+        selected_detail(
+            snapshot, linked.tables, linked.question, seeds=linked.seeds, found=linked.found
+        )
         if linked.question
         else restricted(snapshot, linked.tables)
     )
@@ -222,7 +224,14 @@ def _fit_linked(
         if size <= target:
             break
     if size > target and linked.question:
-        shown = selected_detail(snapshot, linked.tables, linked.question, compact=True)
+        shown = selected_detail(
+            snapshot,
+            linked.tables,
+            linked.question,
+            compact=True,
+            seeds=linked.seeds,
+            found=linked.found,
+        )
         # Compact detail starts from the original snapshot. Keep the previous cuts,
         # rather than restoring values and synonyms already recorded as removed.
         for kind in taken:

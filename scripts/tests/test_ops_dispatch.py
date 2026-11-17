@@ -50,6 +50,7 @@ RUNS = {
     "index-pending": ("stack", "index_pending_changes"),
     "hold-conversations": ("stack", "hold_conversations"),
     "search-backfill": ("stack", "search_backfill"),
+    "knowledge-index": ("stack", "knowledge_index"),
     "search-smoke": ("stack", "search_smoke"),
     "texts-backfill": ("stack", "texts_backfill"),
     "web-probe": ("web", "web_probe"),

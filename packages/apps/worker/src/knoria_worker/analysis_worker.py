@@ -18,6 +18,7 @@ from adapters.execution import logs
 from adapters.execution.deployed_runner import deployed_runner
 from adapters.execution.document_pipeline import lambda_graph_loader, lambda_ocr
 from adapters.execution.document_queue import DynamoModelCalls, SqsDocumentQueue
+from adapters.execution.lambdas import start
 from adapters.execution.office_renderer import lambda_renderer
 from adapters.execution.ontop_engine import ontop_engine
 from adapters.execution.project_deletion import graph_counter, graph_dropper
@@ -79,7 +80,13 @@ from application.knowledge.candidate_texts import CandidateTexts
 from application.knowledge.display_texts import TextPreparer
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
-from application.knowledge.knowledge_store import DecisionRefused, discard_version, promote_version
+from application.knowledge.knowledge_search import KnowledgeSearch
+from application.knowledge.knowledge_store import (
+    DecisionRefused,
+    discard_version,
+    load_snapshot,
+    promote_version,
+)
 from application.knowledge.metric_readings import MetricReadings
 from application.knowledge.review_lifecycle import attach_review_lifecycle
 from application.knowledge.translation import TRANSLATE_ROUNDS, Translation
@@ -528,7 +535,49 @@ def _questions() -> QuestionRunner:
         # A part of a split question is a run of this worker of its own (its own time).
         start_part=_part_starter(settings.question_function_name),
         project_open=project_open,
+        request_index=_index_requester(settings.question_function_name),
     )
+
+
+def _index_requester(configured: str) -> Callable[[str], None] | None:
+    """The analysis worker (this one, or the one a question worker names) asked to bring
+    a project's knowledge index to its active version, in a run of its own."""
+    name = configured or os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "")
+    if not name:
+        return None
+    return lambda project_id: start(name, {"action": "knowledge_index", "project_id": project_id})
+
+
+@cache
+def _knowledge_search() -> KnowledgeSearch:
+    """The worker writes the knowledge index (and searches it to see a write is found)."""
+    settings = get_settings()
+    endpoint = settings.search_endpoint
+    return KnowledgeSearch(
+        S3ArtifactStore(settings.artifact_bucket),
+        SearchIndex(
+            put=SearchPut(endpoint), delete=SearchDelete(endpoint), visible=SearchVisible(endpoint)
+        ),
+        DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
+        settings.document_embedding_model,
+    )
+
+
+def _knowledge_index(event: dict[str, Any]) -> dict[str, Any]:
+    """The project's knowledge index brought to its active version: what changed embedded
+    and put, what went deleted (knowledge_search.KnowledgeSearch.index)."""
+    settings = get_settings()
+    if not (settings.knowledge_search and settings.search_endpoint):
+        return {"skipped": "knowledge_search.off"}
+    project_id = str(event["project_id"])
+    active = _knowledge().active(project_id)
+    if active is None:
+        return {"skipped": "no active knowledge"}
+    search = _knowledge_search()
+    if search.indexed_version(project_id) == active.version:
+        return {"skipped": "indexed", "version": active.version}
+    snapshot = load_snapshot(search.artifacts, active)
+    return {"version": active.version, **search.index(snapshot)}
 
 
 def _runner_at(project_id: str, version: int | None) -> QuestionRunner:
@@ -727,6 +776,9 @@ def _eraser() -> ProjectEraser:
         if settings.csv_query_output
         else None,
         drop_vectors=lambda documents: sum(_document_search().forget(d) for d in documents),
+        drop_knowledge_records=lambda project: (
+            _knowledge_search().forget(project) if get_settings().search_endpoint else 0
+        ),
         drop_graphs=(
             graph_dropper(settings.graph_loader_function_name)
             if settings.graph_loader_function_name
@@ -1442,6 +1494,7 @@ ACTIONS = {
     "source_query": lambda: _source_query,
     "source_sample": lambda: _source_sample,
     "translate": lambda: _translate,
+    "knowledge_index": lambda: _knowledge_index,
 }
 
 

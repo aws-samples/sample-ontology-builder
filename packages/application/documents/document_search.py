@@ -59,6 +59,7 @@ from application.search.search_index import (
     SearchIndex,
     SearchQuery,
     SearchRecord,
+    found_now,
 )
 from core.documents.model import Document, DocumentAnalysis, Evidence, Segment
 from core.search.fusion import fuse
@@ -309,7 +310,7 @@ class DocumentSearch:
             )
         )
         deadline = time.monotonic() + self.ready_wait_s
-        while not self.index_records.visible(DOCUMENTS, keys, scope):
+        while not found_now(lambda: self.index_records.visible(DOCUMENTS, keys, scope)):
             if time.monotonic() >= deadline:
                 raise TimeoutError("The document's chunks were not found by a search in time")
             time.sleep(READY_POLL_S)

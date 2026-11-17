@@ -535,6 +535,9 @@ class Concept(Persisted):
     role_bindings: list[RoleBinding] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Its words in the knowledge's other languages (TextForm), by language.
     i18n: dict[str, TextForm] = {}
+    # The business meaning it is one of (Meaning, knowledge/meanings.py): a person linked
+    # it, with evidence and scope. Additive: a release that does not know it keeps it.
+    meaning_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ConceptRelation(Persisted):
@@ -634,6 +637,9 @@ class MetricKnowledge(Persisted):
     declined: list[MetricComputation] = []
     # Its words in the knowledge's other languages (TextForm), by language.
     i18n: dict[str, TextForm] = {}
+    # The business meaning it is one of (Meaning, knowledge/meanings.py): a person linked
+    # it, with evidence and scope. Additive: a release that does not know it keeps it.
+    meaning_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class DefinitionDay(Persisted):
@@ -724,6 +730,41 @@ class TermKnowledge(Persisted):
     # The term, its meaning and synonyms in the knowledge's other languages (TextForm:
     # the label the term, the description its meaning), by language.
     i18n: dict[str, TextForm] = {}
+    # The business meaning it is one of, by id (its `meaning` is text): Meaning,
+    # knowledge/meanings.py; a person linked it, with evidence and scope. Additive: a
+    # release that does not know it keeps it.
+    meaning_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class MeaningDecision(Persisted):
+    """Who linked items as one meaning, when, and on what evidence (a person's review;
+    a model or a document only proposes, with its evidence)."""
+
+    decided_by: str
+    decided_at: datetime
+    evidence: list[str] = Field(min_length=1)
+    # person: decided in review; carried: an explicit approval the project already held.
+    source: Literal["person", "carried"] = "person"
+
+
+class Meaning(Persisted):
+    """One business meaning several items name: 재방문율, Return Visit Rate and 청솔지표
+    linked as one, each item keeping its own definition (an item names it by
+    `meaning_id`). The id never changes with a label, translation or alias; a different
+    computation (another period, denominator, exclusion) is another meaning or variant,
+    never the same one (knowledge/meanings.py). Published as a skos:Concept."""
+
+    id: str
+    # skos:prefLabel, one per language; skos:altLabel, the aliases (사내 별칭) per language.
+    labels: dict[Language, str] = {}
+    alt_labels: dict[Language, list[str]] = {}
+    definition: str = ""
+    scope_note: str = ""
+    # The services or families it applies in; none: everywhere in the project.
+    services: list[str] = []
+    # A broader meaning (skos:broader): never a computation or join dependency.
+    broader: str | None = None
+    decision: MeaningDecision
 
 
 class KnowledgeSnapshot(Persisted):
@@ -766,6 +807,9 @@ class KnowledgeSnapshot(Persisted):
     _data_availability: dict[str, dict[str, str]] = PrivateAttr(default_factory=dict)
     # The tables a question's prompt is sent in full (query/linking.Linked); None: all.
     _linked: Any = PrivateAttr(default=None)
+    # The tables and columns of the whole knowledge a person's view leaves out (firewall.
+    # visible), as the question runner read them: what a knowledge search refuses.
+    _hidden: tuple[frozenset[str], frozenset[str]] | None = PrivateAttr(default=None)
     # The joins a question's applied default filter never meets (JoinKnowledge.
     # scope_coverage 0), set by the plan for that question: its paths avoid them where
     # another reaches, refused as the data's where none does
@@ -798,6 +842,9 @@ class KnowledgeSnapshot(Persisted):
         default_factory=list, exclude_if=lambda value: not value
     )
     terms: list[TermKnowledge] = []
+    # Business meanings items are linked into (Meaning). Additive: a release that does not
+    # know them keeps them and answers as before.
+    meanings: list[Meaning] = Field(default_factory=list, exclude_if=lambda value: not value)
     # Approved source-context revisions. Their runtime interpretation requires schema 2.
     # Empty knowledge retains schema 1 so an unused feature does not raise the rollback floor.
     source_context: dict[str, str] = {}

@@ -658,3 +658,49 @@ class Named:
 @pytest.fixture
 def client(reviewed_client, scoped):
     return Named(reviewed_client, scoped)
+
+
+def test_a_link_to_a_new_meaning_gets_an_id_minted_here_and_its_decider_is_the_person(
+    client, project_id, as_user, monkeypatch
+):
+    from core.knowledge.meanings import MEANING_ID
+
+    root = f"/projects/{project_id}/knowledge/changes"
+    link = {
+        "kind": "meaning.link",
+        "meaning": "new",
+        "labels": {"ko": "주요 국가", "en": "Key countries"},
+        "terms": ["주요 국가"],
+        "evidence": ["국가 정의 문서 2쪽"],
+        "decided_by": "someone else",
+        "decided_at": "2020-01-01T00:00:00Z",
+    }
+    term = {"kind": "term.add", "term": TERM}
+    # Reader first: refused until the release a rollback goes to reads the kind.
+    monkeypatch.delenv("KNORIA_MEANING_WRITES", raising=False)
+    refused = client.post(
+        root, headers=as_user("alice"), json={"changes": [term, link], "apply": True}
+    )
+    assert refused.status_code == 422 and "KNORIA_MEANING_WRITES" in refused.text
+    monkeypatch.setenv("KNORIA_MEANING_WRITES", "1")
+    made = client.post(
+        root, headers=as_user("alice"), json={"changes": [term, link], "apply": True}
+    )
+    assert made.status_code == 201, made.text
+    recorded_link = made.json()["changes"][1]
+    assert MEANING_ID.match(recorded_link["meaning"])
+    assert recorded_link["decided_by"] == "alice"
+    snapshot = active(client, project_id, as_user)["snapshot"]
+    (meaning,) = snapshot["meanings"]
+    assert meaning["id"] == recorded_link["meaning"]
+    assert (
+        next(t for t in snapshot["terms"] if t["term"] == "주요 국가")["meaning_id"]
+        == meaning["id"]
+    )
+    # A caller never names a new meaning's id itself.
+    chosen = client.post(
+        root,
+        headers=as_user("alice"),
+        json={"changes": [link | {"meaning": "meaning_0123456789abcdef"}]},
+    )
+    assert chosen.status_code == 422 and "없는 의미" in chosen.text
