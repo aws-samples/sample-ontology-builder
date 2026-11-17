@@ -255,3 +255,38 @@ def test_a_meaning_is_published_as_a_skos_concept_its_members_point_at():
     assert (node, KN.decidedBy, Literal("person:alice")) in graph
     assert len(list(graph.subjects(KN.meaning, node))) == 2
     assert str(node).endswith(f"meaning/{mid}")
+
+
+def test_a_rename_keeps_the_meaning_but_a_changed_definition_waits_for_review():
+    from core.knowledge.edit import MetricUpdate
+
+    mid = meanings.new_meaning_id()
+    linked = apply_changes(snapshot(), [link(mid, metrics=[RETURN_RATE.id], terms=["청솔지표"])])
+    (meaning,) = linked.meanings
+    assert set(meaning.decision.definitions) == {f"metric:{RETURN_RATE.id}", "term:청솔지표"}
+    renamed = apply_changes(linked, [MetricUpdate(metric=RETURN_RATE.id, label="재방문 비율")])
+    assert meanings.stale(renamed) == []
+    found = meanings.expanded(renamed, meanings.named_in(renamed, "청솔지표 알려줘"))
+    assert ("metric", RETURN_RATE.id) in {(n.kind, n.id) for n in found}
+    redefined = apply_changes(linked, [MetricUpdate(metric=RETURN_RATE.id, aggregation="count")])
+    assert meanings.stale(redefined) == [(mid, f"metric:{RETURN_RATE.id}")]
+    # Its link is kept for review, but the term no longer brings the changed metric...
+    assert redefined.metrics[0].meaning_id == mid
+    found = meanings.expanded(redefined, meanings.named_in(redefined, "청솔지표 알려줘"))
+    assert ("metric", RETURN_RATE.id) not in {(n.kind, n.id) for n in found}
+    # ...until a person links it again on its new definition.
+    again = apply_changes(redefined, [link(mid, metrics=[RETURN_RATE.id])])
+    assert meanings.stale(again) == []
+
+
+def test_a_replayed_link_keeps_the_definitions_it_was_decided_on():
+    from core.knowledge.edit import MetricUpdate
+
+    mid = meanings.new_meaning_id()
+    held = recorded(snapshot(), [link(mid, metrics=[RETURN_RATE.id], terms=["청솔지표"])])
+    assert held.edits[-1]["definitions"]
+    # A re-analysis that defines the metric otherwise: the replayed link sees the change.
+    changed = apply_changes(snapshot(), [MetricUpdate(metric=RETURN_RATE.id, aggregation="count")])
+    again, skipped = replay(changed.model_copy(update={"edits": held.edits}))
+    assert skipped == []
+    assert meanings.stale(again) == [(mid, f"metric:{RETURN_RATE.id}")]

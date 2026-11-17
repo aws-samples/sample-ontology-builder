@@ -705,6 +705,11 @@ class QuestionRunner(TermLearning, NewestData):
         billed: Billed,
     ) -> dict[str, Any]:
         check_stopped(stop.requested)  # stopped before it began (waiting in the queue)
+        if self.knowledge_search is not None and self.version is None:
+            # The collection scales to nothing when idle; one question's search woken now
+            # is awake by the time its tables are linked (2026-11-17: a cold search's three
+            # 4 s reads all timed out, a warm one answers in 0.3 s).
+            _SEARCHES.submit(self.knowledge_search.warm, question.project_id)
         # The path now trying and its step, for the person watching the question run, and
         # the paths tried before it that did not answer.
         live: dict[str, Any] = {"stage": "", "step": "", "tried": []}

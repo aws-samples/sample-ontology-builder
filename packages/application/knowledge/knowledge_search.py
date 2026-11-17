@@ -45,7 +45,7 @@ from application.search.search_index import (
     SearchRecord,
     found_now,
 )
-from core.knowledge.meanings import normalised
+from core.knowledge.meanings import normalised, stale
 from core.knowledge.model import KnowledgeSnapshot, TextForm
 from core.query.seeds import Seeds
 from core.search.fusion import by_kind, fuse
@@ -145,8 +145,12 @@ def records(snapshot: KnowledgeSnapshot) -> list[Record]:
         m.id: " ".join(x for x in (m.definition, m.scope_note) if x) for m in snapshot.meanings
     }
 
-    def of_meaning(meaning_id: str | None) -> tuple[list[str], str]:
-        if meaning_id is None:
+    changed = {key for _, key in stale(snapshot)}
+
+    def of_meaning(meaning_id: str | None, key: str = "") -> tuple[list[str], str]:
+        # A member whose definition changed since the decision is not found by its
+        # meaning's names until a person reviews it (meanings.stale).
+        if meaning_id is None or key in changed:
             return [], ""
         return meaning_names.get(meaning_id, []), meaning_text.get(meaning_id, "")
 
@@ -163,7 +167,7 @@ def records(snapshot: KnowledgeSnapshot) -> list[Record]:
         ]
         if m.divide_by and m.divide_by in by_id:
             tables.append(by_id[m.divide_by].table)
-        names, text = of_meaning(m.meaning_id)
+        names, text = of_meaning(m.meaning_id, f"metric:{m.id}")
         found.append(
             Record(
                 "metric",
@@ -176,7 +180,7 @@ def records(snapshot: KnowledgeSnapshot) -> list[Record]:
             )
         )
     for t in snapshot.terms:
-        names, text = of_meaning(t.meaning_id)
+        names, text = of_meaning(t.meaning_id, f"term:{t.term}")
         found.append(
             Record(
                 "term",
@@ -189,7 +193,7 @@ def records(snapshot: KnowledgeSnapshot) -> list[Record]:
             )
         )
     for c in snapshot.concepts:
-        names, text = of_meaning(c.meaning_id)
+        names, text = of_meaning(c.meaning_id, f"concept:{c.name}")
         found.append(
             Record(
                 "concept",
@@ -258,6 +262,8 @@ class KnowledgeSearch:
     embed: Embedding
     model: str
     ready_wait_s: float = READY_WAIT_S
+    # The vectors' dimension (Nova's 1024; the tests' stand-in, fewer).
+    dimension: int = 1024
 
     def ledger(self, project_id: str) -> dict[str, Any] | None:
         try:
@@ -344,6 +350,27 @@ class KnowledgeSearch:
                 return False
             time.sleep(READY_POLL_S)
         return True
+
+    def warm(self, project_id: str) -> None:
+        """One small search of the project's records (words and meaning), its answer
+        unread: the collection, scaled to nothing when idle, is woken for the question's
+        own search. Nothing when the project has no index; a failure is only logged."""
+        try:
+            if self.indexed_version(project_id) is None:
+                return
+            self.index_records.search(
+                KNOWLEDGE,
+                SearchQuery(
+                    filter=Eq("project_id", project_id),
+                    text="warm",
+                    text_fields=("labels",),
+                    # A unit vector: a meaning search, which wakes what a word search does not.
+                    vector=[1.0] + [0.0] * (self.dimension - 1),
+                    size=1,
+                ),
+            )
+        except Exception as error:
+            log.info("knowledge_search.warm_failed error=%s", type(error).__name__)
 
     def find(
         self,

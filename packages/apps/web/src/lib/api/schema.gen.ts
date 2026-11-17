@@ -8872,6 +8872,10 @@ export interface components {
              * @enum {string}
              */
             source: "person" | "carried";
+            /** Definitions */
+            definitions?: {
+                [key: string]: string;
+            };
         };
         /**
          * MeaningLink
@@ -8935,6 +8939,10 @@ export interface components {
              * Format: date-time
              */
             decided_at: string;
+            /** Definitions */
+            definitions?: {
+                [key: string]: string;
+            } | null;
         };
         /**
          * MeaningUnlink
