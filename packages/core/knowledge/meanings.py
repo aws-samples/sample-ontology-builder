@@ -14,6 +14,8 @@ is evidence stronger than any similarity: its items are seeds the selection keep
 (core.query.seeds), never dropped to save tokens.
 """
 
+import hashlib
+import json
 import os
 import re
 import secrets
@@ -144,12 +146,66 @@ def members(snapshot: KnowledgeSnapshot, meaning_id: str) -> list[Named]:
     return linked
 
 
+def definition(snapshot: KnowledgeSnapshot, kind: str, item_id: str) -> str | None:
+    """What an item means, as a digest: a metric's computation (its table, aggregation,
+    columns, conditions, denominator), a term's meaning and what it refers to, a concept's
+    identifiers. Its names are not in it: renaming an item keeps its meaning."""
+    said: object
+    if kind == "metric":
+        metric = next((m for m in snapshot.metrics if m.id == item_id), None)
+        if metric is None:
+            return None
+        said = [
+            metric.table,
+            metric.aggregation,
+            metric.target_column,
+            metric.time_column,
+            metric.divide_by,
+            sorted(f.model_dump_json() for f in metric.filters),
+        ]
+    elif kind == "term":
+        term = next((t for t in snapshot.terms if t.term == item_id), None)
+        if term is None:
+            return None
+        said = [term.meaning, sorted(r.model_dump_json() for r in term.refers)]
+    elif kind == "concept":
+        concept = next((c for c in snapshot.concepts if c.name == item_id), None)
+        if concept is None:
+            return None
+        said = sorted(concept.identifiers)
+    else:
+        return None
+    return hashlib.sha256(json.dumps(said, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def stale(snapshot: KnowledgeSnapshot) -> list[tuple[str, str]]:
+    """The members whose definition changed since their meaning was decided on: (meaning
+    id, "kind:id") each. Such a member keeps its link for a person to review (unlink, or
+    link again on the new definition) but is not taken as the meaning meanwhile."""
+    found = []
+    for meaning in snapshot.meanings:
+        decided = meaning.decision.definitions
+        for named in members(snapshot, meaning.id):
+            key = f"{named.kind}:{named.id}"
+            if key in decided and decided[key] != definition(snapshot, named.kind, named.id):
+                found.append((meaning.id, key))
+    return found
+
+
 def expanded(snapshot: KnowledgeSnapshot, found: Iterable[Named]) -> list[Named]:
     """The items found and every item of the meanings they are of (청솔지표 -> its meaning
-    -> 재방문율's metric), each once, in the order met."""
+    -> 재방문율's metric), each once, in the order met; a member whose definition changed
+    since the meaning was decided on (stale) is not taken as it."""
     out: list[Named] = []
+    changed = {(m, key) for m, key in stale(snapshot)}
     for named in found:
-        group = [named, *(members(snapshot, named.meaning_id) if named.meaning_id else [])]
+        # A stale item found by its own name is itself only: it may mean another thing now.
+        linked = named.meaning_id and (named.meaning_id, f"{named.kind}:{named.id}") not in changed
+        group = [named] + [
+            m
+            for m in (members(snapshot, named.meaning_id) if linked and named.meaning_id else [])
+            if (named.meaning_id, f"{m.kind}:{m.id}") not in changed
+        ]
         for item in group:
             key = (item.kind, item.id)
             if item.kind != "meaning" and key not in {(o.kind, o.id) for o in out}:
