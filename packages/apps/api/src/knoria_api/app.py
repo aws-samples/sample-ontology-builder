@@ -54,7 +54,7 @@ from adapters.persistence.question_store import (
 )
 from adapters.persistence.realtime_notice import DynamoNotice
 from adapters.persistence.repository import DynamoProjectRepository
-from adapters.persistence.search_index import SearchDelete, SearchQueryCall
+from adapters.persistence.search_backends import marker, search_index
 from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.persistence.verified_store import DynamoVerifiedRepository
 from adapters.warehouse.analysis import profile_source_table, source_query
@@ -131,7 +131,7 @@ from application.questions.question_store import (
 )
 from application.questions.verified_store import InMemoryVerifiedRepository
 from application.refusals import Refused
-from application.search.search_index import InMemorySearchIndex, SearchIndex
+from application.search.search_index import InMemorySearchIndex
 from application.settings import Settings, get_settings
 from core.analysis.athena import AthenaTarget
 from core.knowledge.integrity_errors import KnowledgeIntegrityError
@@ -599,7 +599,7 @@ def create_app(
     app.state.document_graph_loader = lambda_graph_loader(settings.graph_loader_function_name)
     # Deployed, the API searches the index and deletes a deleted document's records; the
     # worker writes them. Locally (no collection) all are in memory, inline analysis too.
-    endpoint = settings.search_endpoint
+    searched = search_index(settings, search=True, delete=True, interactive=True)
     app.state.document_search = DocumentSearch(
         app.state.documents,
         app.state.document_files,
@@ -607,13 +607,8 @@ def create_app(
             settings.document_embedding_model, settings.document_embedding_region, interactive=True
         ),
         settings.document_embedding_model,
-        (
-            SearchIndex(
-                search=SearchQueryCall(endpoint), delete=SearchDelete(endpoint, interactive=True)
-            )
-            if endpoint
-            else InMemorySearchIndex(DIMENSIONS).index()
-        ),
+        searched if searched is not None else InMemorySearchIndex(DIMENSIONS).index(),
+        indexed_as=marker(settings),
     )
     if settings.document_queue_url:
         app.state.document_starter = QueuedDocumentStarter(

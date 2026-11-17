@@ -7,6 +7,7 @@ import { DataStack } from './stacks/data-stack.js';
 import { EdgeStack } from './stacks/edge-stack.js';
 import { GraphStack } from './stacks/graph-stack.js';
 import { installNames } from './stacks/install-names.js';
+
 import { OntopStack } from './stacks/ontop-stack.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -47,6 +48,20 @@ if (
   publishedGenerations.some((generation) => !signingGenerations.includes(generation))
 )
   throw new Error('Published MCP keys must be declared in the Data stack.');
+// The search index, chosen at install (KNORIA_SEARCH_BACKEND): LanceDB on an S3 Express One
+// Zone directory bucket (the default) or OpenSearch Serverless. KNORIA_SEARCH_RETIRING=
+// opensearch keeps the collection one more Data deploy while App moves to LanceDB.
+const searchBackend = (process.env.KNORIA_SEARCH_BACKEND ?? 'lancedb') as 'lancedb' | 'opensearch';
+if (!['lancedb', 'opensearch'].includes(searchBackend))
+  throw new Error('KNORIA_SEARCH_BACKEND is lancedb or opensearch');
+const keepOpenSearch = process.env.KNORIA_SEARCH_RETIRING === 'opensearch';
+// The directory bucket's Availability Zone ID (deploy.sh finds one where S3 Express is).
+const searchAzId = process.env.KNORIA_SEARCH_AZ_ID;
+if (searchBackend === 'lancedb' && !searchAzId)
+  throw new Error(
+    'LanceDB search names its S3 Express One Zone Availability Zone ID (KNORIA_SEARCH_AZ_ID), or KNORIA_SEARCH_BACKEND=opensearch',
+  );
+const searchBucketName = searchAzId ? `${names.searchCollection}--${searchAzId}--x-s3` : undefined;
 const data = new DataStack(app, names.dataStack, {
   env,
   tags,
@@ -54,6 +69,10 @@ const data = new DataStack(app, names.dataStack, {
   mcpActiveSigningGeneration: signingGeneration,
   mcpAuthorizationRoleName: `${names.appStack}-McpAuth-${region}`,
   searchCollectionName: names.searchCollection,
+  searchBackend,
+  keepOpenSearch,
+  searchBucketName,
+  searchAzId,
 });
 const graph = new GraphStack(app, names.graphStack, { env, tags });
 // Ontop (SPARQL to SQL, the path after the QuerySpec) serves every project; it is deployed
@@ -89,9 +108,13 @@ new AppStack(app, names.appStack, {
   datalake: data.datalake,
   documents: data.documents,
   copies: data.copies,
-  searchCollectionArn: data.searchCollection.attrArn,
+  searchBackend,
+  searchCollectionArn: searchBackend === 'opensearch' ? data.searchCollection?.attrArn : undefined,
   searchCollectionName: names.searchCollection,
-  searchEndpoint: data.searchCollection.attrCollectionEndpoint,
+  searchEndpoint:
+    searchBackend === 'opensearch' ? data.searchCollection?.attrCollectionEndpoint : undefined,
+  searchBucketName,
+  searchLock: data.searchLock,
   // An operator's ARN(s), comma separated, for knoria_ops search-backfill / search-smoke.
   searchOperators: (process.env.KNORIA_SEARCH_OPERATORS ?? '').split(',').filter(Boolean),
   names,

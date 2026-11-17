@@ -1809,3 +1809,20 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
 - **기존 승인 (수정 5):** 이미 사람이 승인한 동의어는 정확 이름 매칭의 별칭으로, 결정된 정의 쌍(definition.decide)은 선택 지식에서 함께 남는 것으로, 개념 합치기는 한 개념으로 이어진다. 별도 의미 기록으로 옮기지 않았다.
 - **컬렉션 깨우기:** OCU 0에서 깨는 첫 검색이 4초 읽기 세 번을 모두 넘겨 지식 검색이 빠졌다. 질문을 시작할 때 작은 검색 하나를 먼저 보내 링크할 때쯤 깨어 있게 했다. 오래 쉬고 처음 오는 질문은 여전히 놓칠 수 있다. 항상 빠르게 하려면 최소 OCU를 0보다 크게(1 OCU 약 $210/월) 잡아야 하며 이는 따로 결정할 일이다.
 - **의미 연결 쓰기:** 되돌릴 기준인 2bb1525f가 의미 연결 변경 묶음을 읽음을 확인하고(`rollback_check` 쓰기 0/1 모두 44/44) `KNORIA_MEANING_WRITES=1`로 배포한다.
+
+## 2026-11-17 — 검색 인덱스를 설치 때 고른다: LanceDB(기본) 또는 OpenSearch Serverless
+
+- **사용자 지시 (2026-11-17):** "lancedb도 두고 처음 설치할 때 선택이 가능해. 기본은 lanceDB… 둘 다 되긴 해야" / "모두 시작해". 계기: OpenSearch Serverless는 0 OCU에서 깨는 첫 검색이 19.1초였고(측정), 깨면 검색 2 OCU(시간당 약 $0.59)가 뜬다.
+- **LanceDB 백엔드**
+  - 검색 서비스 Lambda(`packages/search_service`, Rust): LanceDB 0.27, 인덱스·프로젝트마다 테이블 하나, S3 Express One Zone 디렉터리 버킷 위, 커밋은 DynamoDB 잠금 테이블. 컨테이너 이미지(arm64, Amazon Linux 2023에서 빌드).
+  - 한 글에 한국어·일본어·영어가 섞여도 글자 종류별로 나눠 Lindera(ko-dic, IPADIC)와 ICU로 자르고, 식별자("SM-X306B")는 원형도 남긴다. 조사·어미는 빼고 명사 접미사(율, 수)는 남긴다.
+  - 필터는 SQL이 아니라 구조로 보낸다. 서비스가 열 이름을 스키마로 확인하고 값을 따옴표로 감싼다. 목록 열은 `array_has_any`(값 하나라도 맞으면), "가린 것 없음"은 `NOT COALESCE(...)`.
+  - Python adapter(`adapters/persistence/lance_search.py`)는 OpenSearch adapter와 같은 `SearchIndex` 계약을 따른다. 고르는 곳은 `search_backends.py` 한 곳.
+  - 이 설계는 AWS 샘플(sample-aws-idp-pipeline, Amazon Software License)을 참고했고 코드는 복사하지 않았다.
+- **계정에서 확인:** 서울에서 디렉터리 버킷은 `apne2-az3`에서만 만들어졌다(az1·az2·az4는 거절). Rust 저장소 시험은 로컬 디렉터리에서 통과(단어·의미·정확 별칭, 가린 테이블 필터, 덮어쓰기, 즉시 보임, 삭제, 프로젝트 분리). Lambda에서의 지연은 배포 후 잰다.
+- **설치:** `deploy.sh --search-backend lancedb|opensearch`(기본 lancedb). lancedb면 리전의 AZ마다 디렉터리 버킷을 만들어 보고 지워 쓸 AZ를 찾는다. 설치용 CodeBuild 정책에 `s3express:*`. 삭제 스크립트가 디렉터리 버킷을 비우고 지운다. CI에 `test-search-service`(Rust 1.96.1 이미지, digest 고정).
+- **보안 diff (lancedb 설치):**
+  - Data: `AWS::S3Express::DirectoryBucket` 1개(단일 AZ, Retain), DynamoDB 잠금 테이블 1개(`base_uri`/`version`, Destroy). OpenSearch 컬렉션·정책은 만들지 않는다(옮기는 동안 한 번은 둘 다).
+  - App: `SearchService` 함수와 그 전용 역할: `s3express:CreateSession`(그 버킷 ARN 하나), 잠금 테이블 읽기·쓰기, 로그·X-Ray. `SearchServiceInvoke` 정책: API·worker·MCP·answerer 역할에 그 함수 하나의 `lambda:InvokeFunction`. `aoss:APIAccessAll` 정책과 데이터 접근 정책은 빠진다. 환경 변수 `KNORIA_SEARCH_BACKEND`, `KNORIA_SEARCH_FUNCTION_NAME`(OpenSearch면 `KNORIA_SEARCH_ENDPOINT`).
+  - 변경점: worker 역할 전체가 검색 서비스를 부를 수 있다(OpenSearch에서 worker 역할 전체가 컬렉션을 읽던 것과 같은 범위). 고객 역할 신뢰, STS·Glue·Athena·Bedrock 권한 변화 없음.
+- **롤백:** App을 되돌리면 `lancedb-1` 표시 문서는 이전 릴리스에서 검색 불가로 보인다(빈 결과 아님). 데이터는 문서 버킷과 지식 버전에서 다시 만든다.

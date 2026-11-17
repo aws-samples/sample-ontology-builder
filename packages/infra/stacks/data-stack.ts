@@ -7,6 +7,7 @@ import {
   HttpMethods,
   ObjectOwnership,
 } from 'aws-cdk-lib/aws-s3';
+import { CfnDirectoryBucket } from 'aws-cdk-lib/aws-s3express';
 import {
   CfnCollection,
   CfnCollectionGroup,
@@ -23,6 +24,17 @@ export interface DataStackProps extends StackProps {
   mcpAuthorizationRoleName?: string;
   /** The search collection's name (install-names.ts searchCollection). */
   searchCollectionName?: string;
+  /**
+   * The install's search index: LanceDB on an S3 Express One Zone directory bucket (the
+   * default) or an OpenSearch Serverless collection. `keepOpenSearch`: the collection is
+   * kept beside LanceDB while App moves off it (one release), then dropped.
+   */
+  searchBackend?: 'lancedb' | 'opensearch';
+  keepOpenSearch?: boolean;
+  /** The directory bucket's name: `<base>--<az id>--x-s3` (install-names.ts). */
+  searchBucketName?: string;
+  /** The Availability Zone ID the directory bucket is in (one where S3 Express is). */
+  searchAzId?: string;
 }
 
 export class DataStack extends Stack {
@@ -52,7 +64,14 @@ export class DataStack extends Stack {
    * for searching, rebuilt from what the documents bucket and the knowledge versions hold;
    * the source of no definition.
    */
-  readonly searchCollection: CfnCollection;
+  readonly searchCollection?: CfnCollection;
+  /**
+   * LanceDB's: the directory bucket its tables are in (one per index and project) and the
+   * commit lock its writers take (DynamoDB: base_uri, version), used by the search service
+   * (packages/search_service). As the collection, a copy rebuilt from the sources.
+   */
+  readonly searchBucket?: CfnDirectoryBucket;
+  readonly searchLock?: TableV2;
 
   constructor(scope: Construct, id: string, props?: DataStackProps) {
     super(scope, id, props);
@@ -211,11 +230,64 @@ export class DataStack extends Stack {
       versioned: false,
       removalPolicy: RemovalPolicy.RETAIN,
     });
-    // The search collection: encrypted with an AWS-owned key (as the buckets are with S3's),
-    // its data API reachable over HTTPS with SigV4 only (no dashboards); who may read or
-    // write which index is Knoria-App's data access policy (SearchAccess). NextGen: no
-    // minimum OCU, it scales to zero when idle; at most 4 OCU each for indexing and search.
-    const collectionName = props?.searchCollectionName ?? 'knoria-search';
+    // The search index, of the backend the install chose (main.ts KNORIA_SEARCH_BACKEND):
+    // LanceDB's directory bucket and commit lock, or the OpenSearch collection (both for
+    // the one release App moves from the collection to LanceDB).
+    const backend = props?.searchBackend ?? 'opensearch';
+    if (backend === 'lancedb') {
+      const bucketName = props?.searchBucketName;
+      const azId = props?.searchAzId;
+      if (!bucketName || !azId)
+        throw new Error('LanceDB search names its directory bucket and Availability Zone ID');
+      this.searchBucket = new CfnDirectoryBucket(this, 'SearchBucket', {
+        bucketName,
+        dataRedundancy: 'SingleAvailabilityZone',
+        locationName: azId,
+      });
+      // A directory bucket is deleted only empty: kept with the stack's deletion, and the
+      // destroy script empties and deletes it (scripts/cloudshell/build-destroy.sh).
+      this.searchBucket.applyRemovalPolicy(RemovalPolicy.RETAIN);
+      this.searchLock = new TableV2(this, 'SearchLock', {
+        partitionKey: { name: 'base_uri', type: AttributeType.STRING },
+        sortKey: { name: 'version', type: AttributeType.NUMBER },
+        billing: Billing.onDemand(),
+        removalPolicy: RemovalPolicy.DESTROY,
+      });
+    }
+    if (backend === 'opensearch' || props?.keepOpenSearch) {
+      this.searchCollection = this.openSearch(props?.searchCollectionName ?? 'knoria-search');
+    }
+    this.documents = new Bucket(this, 'Documents', {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      // Versioned: a document overwritten or deleted by mistake can be had back for 30
+      // days. One a person deletes loses every version at once (the API deletes its
+      // versions and delete markers, as the project eraser does): a deleted document is
+      // gone, not kept as an old version.
+      versioned: true,
+      lifecycleRules: [
+        { noncurrentVersionExpiration: Duration.days(30), expiredObjectDeleteMarker: true },
+      ],
+      removalPolicy: RemovalPolicy.RETAIN,
+      cors: [
+        {
+          // Browsers PUT uploads and GET originals and page images with presigned URLs.
+          allowedMethods: [HttpMethods.PUT, HttpMethods.GET],
+          allowedOrigins: ['*'],
+          allowedHeaders: ['*'],
+          maxAge: 3600,
+        },
+      ],
+    });
+  }
+
+  /**
+   * The OpenSearch Serverless collection: encrypted with an AWS-owned key, its data API
+   * reachable over HTTPS with SigV4 only (no dashboards); who may do what is App's data
+   * access policy. NextGen: it scales to zero when idle, at most 4 OCU each way.
+   */
+  private openSearch(collectionName: string): CfnCollection {
     const encryption = new CfnSecurityPolicy(this, 'SearchEncryption', {
       name: `${collectionName}-enc`,
       type: 'encryption',
@@ -246,38 +318,16 @@ export class DataStack extends Stack {
         maxSearchCapacityInOcu: 4,
       },
     });
-    this.searchCollection = new CfnCollection(this, 'SearchCollection', {
+    const collection = new CfnCollection(this, 'SearchCollection', {
       name: collectionName,
       type: 'VECTORSEARCH',
       // Its group's standby replicas and capacity.
       collectionGroupName: group.name,
       description: 'Knoria document and knowledge search (a copy, rebuilt from sources)',
     });
-    this.searchCollection.node.addDependency(encryption, network, group);
+    collection.node.addDependency(encryption, network, group);
     // A copy rebuilt from the sources: deleting the stack drops it, as nothing is lost.
-    this.searchCollection.applyRemovalPolicy(RemovalPolicy.DESTROY);
-    this.documents = new Bucket(this, 'Documents', {
-      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
-      encryption: BucketEncryption.S3_MANAGED,
-      enforceSSL: true,
-      // Versioned: a document overwritten or deleted by mistake can be had back for 30
-      // days. One a person deletes loses every version at once (the API deletes its
-      // versions and delete markers, as the project eraser does): a deleted document is
-      // gone, not kept as an old version.
-      versioned: true,
-      lifecycleRules: [
-        { noncurrentVersionExpiration: Duration.days(30), expiredObjectDeleteMarker: true },
-      ],
-      removalPolicy: RemovalPolicy.RETAIN,
-      cors: [
-        {
-          // Browsers PUT uploads and GET originals and page images with presigned URLs.
-          allowedMethods: [HttpMethods.PUT, HttpMethods.GET],
-          allowedOrigins: ['*'],
-          allowedHeaders: ['*'],
-          maxAge: 3600,
-        },
-      ],
-    });
+    collection.applyRemovalPolicy(RemovalPolicy.DESTROY);
+    return collection;
   }
 }

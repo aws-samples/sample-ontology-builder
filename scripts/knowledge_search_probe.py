@@ -26,7 +26,7 @@ def main(argv: list[str]) -> None:
     from adapters.models.document_embeddings import DocumentEmbeddings
     from adapters.persistence.artifacts import S3ArtifactStore
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
-    from adapters.persistence.search_index import SearchQueryCall
+    from adapters.persistence.search_backends import backend, search_index
     from application.knowledge.knowledge_search import KnowledgeSearch
     from application.knowledge.knowledge_store import load_snapshot
     from application.search.search_index import SearchIndex
@@ -42,11 +42,12 @@ def main(argv: list[str]) -> None:
     snapshot = load_snapshot(artifacts, active)
     search = KnowledgeSearch(
         artifacts,
-        SearchIndex(search=SearchQueryCall(settings.search_endpoint)),
+        search_index(settings, search=True) or SearchIndex(),
         DocumentEmbeddings(
             settings.document_embedding_model, settings.document_embedding_region, interactive=True
         ),
         settings.document_embedding_model,
+        backend=backend(settings),
     )
     indexed = search.indexed_version(project)
     raw = json.loads(Path(questions_path).read_text())
