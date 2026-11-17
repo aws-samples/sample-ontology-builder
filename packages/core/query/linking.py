@@ -433,6 +433,11 @@ class Linked:
     # The items the knowledge search found: kept in the detail where their tables are
     # shown; only the tables it names (`found.tables`, its strongest hits') are added.
     found: Seeds = field(default_factory=lambda: Seeds())
+    # Lean (link(lean=True)): the tables the question was found to be about (the model's
+    # pick, the seeds'), whose every column the detail keeps; the others (joined
+    # through, region copies, a rule's) keep their keys and the columns asked for, and the
+    # table list is each table's id and label. Empty: every linked table whole, as before.
+    whole: frozenset[str] = frozenset()
 
 
 def needed(snapshot: KnowledgeSnapshot) -> bool:
@@ -466,6 +471,7 @@ def link(
     cache: TablePickCache | None = None,
     scope_key: str | None = None,
     found: Seeds | None = None,
+    lean: bool = False,
 ) -> Linked:
     """The question's tables: BM25's top `most` and the model's pick of as many (R1 + R2,
     the one that found every answer's tables at every size measured), with what they need
@@ -476,7 +482,12 @@ def link(
     The items the question names by an approved name (seeds.named, with their meanings'
     other members) start the selection: their tables first, every one kept in the
     prompt's detail. The knowledge search's (`found`) are weaker: the tables it names
-    (its strongest hits') are added, and its items are kept where their tables are."""
+    (its strongest hits') are added, and its items are kept where their tables are.
+
+    Lean: BM25's tables only when the model's pick failed (on the right answers'
+    knowledge they added none the pick and the seeds missed, 2026-11-17: 15 of 15 cases
+    whole either way, 13 tables instead of 20), the picked and seeded tables whole and the
+    rest by their keys (Linked.whole)."""
     from core.query.follow_up import TEST_LABEL
     from core.query.seeds import named, named_widely
 
@@ -498,7 +509,8 @@ def link(
         log.warning("linking.pick_failed error=%s", type(error).__name__)
     from core.query.prompt_knowledge import needed_tables
 
-    tables = needed_tables(snapshot, [*seeded, *ranked[:most], *picked], question)
+    roots = [*seeded, *picked] if lean and picked else [*seeded, *ranked[:most], *picked]
+    tables = needed_tables(snapshot, roots, question)
     log.info(
         "linking.chosen %s",
         json.dumps(
@@ -506,6 +518,7 @@ def link(
                 "tables": len(tables),
                 "of": len(snapshot.tables),
                 "most": most,
+                "lean": lean and bool(picked),
                 "seeded": len(seeded),
                 "seeds": list((seeds | searched).reasons[:20]),
             },
@@ -513,15 +526,17 @@ def link(
         ),
     )
     order = tuple(dict.fromkeys([*seeded, *picked, *ranked[:most]]))
+    whole = frozenset(seeded) | frozenset(picked) if lean and picked else frozenset()
     return Linked(
         frozenset(tables),
-        tier0(snapshot),
+        [[t.id, t.label] for t in snapshot.tables] if whole else tier0(snapshot),
         most,
         tokens,
         question,
         ranked=order,
         seeds=seeds,
         found=searched,
+        whole=whole & frozenset(tables),
     )
 
 

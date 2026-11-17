@@ -4,6 +4,7 @@
 //! {"call": "delete", "index": ..., "keys": [...]}
 //! {"call": "visible", "index": ..., "keys": [...], "filter": {...}}
 //! {"call": "search", "index": ..., "query": {"filter", "text", "exact", "exact_fields", "vector", "size"}}
+//! {"call": "retokenize", "index": ..., "project": ...}  (keywords cut again from the text)
 //!
 //! A refused request (unknown index or field, a malformed filter) answers
 //! {"error": "...", "refused": true}; a failure of the store raises (the caller retries).
@@ -26,6 +27,7 @@ enum Request {
     Delete { index: String, keys: Vec<String> },
     Visible { index: String, keys: Vec<String>, filter: Filter },
     Search { index: String, query: store::Query },
+    Retokenize { index: String, project: String },
 }
 
 static DB: OnceCell<Connection> = OnceCell::const_new();
@@ -64,6 +66,9 @@ async fn handle(event: LambdaEvent<Value>) -> Result<Value, Error> {
         Request::Visible { index, keys, filter } => {
             store::visible(db, &index, keys, &filter).await.map(|v| json!({"visible": v}))
         }
+        Request::Retokenize { index, project } => store::retokenize(db, &index, &project)
+            .await
+            .map(|n| json!({"retokenized": n})),
         Request::Search { index, query } => store::search(db, &index, query)
             .await
             .map(|f| serde_json::to_value(f).unwrap_or_default()),

@@ -148,3 +148,10 @@ def test_the_install_s_backend_decides_the_adapter(monkeypatch):
     assert backend(legacy) == "opensearch"
     assert backend(settings()) == "" and search_index(settings(), search=True) is None
     assert backend(settings(search_backend="lancedb")) == ""  # no function named
+
+
+def test_retokenizing_asks_the_service_for_one_project_s_index():
+    retokenize = wired(module.LanceRetokenize, [{"retokenized": 12}])
+    assert retokenize(KNOWLEDGE, "p") == 12
+    ((_, sent),) = retokenize.service.client.sent
+    assert sent == {"call": "retokenize", "index": KNOWLEDGE, "project": "p"}

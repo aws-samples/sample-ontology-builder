@@ -290,3 +290,26 @@ def test_a_replayed_link_keeps_the_definitions_it_was_decided_on():
     again, skipped = replay(changed.model_copy(update={"edits": held.edits}))
     assert skipped == []
     assert meanings.stale(again) == [(mid, f"metric:{RETURN_RATE.id}")]
+
+
+def test_a_linked_meaning_reaches_the_catalog_with_every_name_and_its_items():
+    from core.query.intent import catalog
+
+    assert "meanings" not in catalog(snapshot())  # none linked: the catalog as it was
+    mid = meanings.new_meaning_id()
+    linked = apply_changes(
+        snapshot(),
+        [
+            link(
+                mid,
+                labels={"ko": "재방문율", "en": "Return Visit Rate"},
+                alt_labels={"ko": ["청솔지표"]},
+                definition="한 번 이상 다시 온 사용자의 비율",
+                metrics=[RETURN_RATE.id],
+            )
+        ],
+    )
+    (shown,) = catalog(linked)["meanings"]
+    assert shown["names"] == ["Return Visit Rate", "재방문율", "청솔지표"]
+    assert shown["items"] == [f"metric:{RETURN_RATE.id}"]
+    assert shown["definition"].startswith("한 번")
