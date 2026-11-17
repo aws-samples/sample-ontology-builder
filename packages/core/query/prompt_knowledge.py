@@ -107,11 +107,15 @@ def detail(
     compact: bool = False,
     seeds: Seeds | None = None,
     found: Seeds | None = None,
+    whole: Iterable[str] = (),
 ) -> KnowledgeSnapshot:
     """Keep relevant definitions, category values and source requirements with schemas.
     Every seed (core.query.seeds: an item named by an approved name) is kept with its
     tables, past BM25's few per table; an item the knowledge search `found` is kept
-    where its table is shown, and only the tables it names are added."""
+    where its table is shown, and only the tables it names are added. Compact, a table
+    in `whole` (one the question was found to be about) keeps every column still; the
+    others, the tables only joined through or kept by a rule, their keys and the columns
+    asked for."""
     snapshot = with_row_rules(snapshot)
     named_seeds = (seeds or Seeds()).within(snapshot)
     searched = (found or Seeds()).within(snapshot)
@@ -222,9 +226,11 @@ def detail(
         fields[table_id].add(column_name)
     coded: dict[str, set[str]] = defaultdict(set)
     tables_shown = []
+    whole = set(whole)
     for table in sorted(shown.tables, key=lambda table: table.id):
+        lean = compact and table.id not in whole
         important = fields[table.id] | set(table.key_columns) | set(table.latest_partition)
-        if not compact:
+        if not lean:
             important.update(c.name for c in table.columns if c.role in {"identifier", "time"})
         important.update(
             c.name for c in table.columns if named([c.name, c.label, *c.synonyms], question)
@@ -264,7 +270,7 @@ def detail(
             if said_labels:
                 important.add(column.name)
                 kept = True
-            if compact and not kept:
+            if lean and not kept:
                 continue
             if column.code_domain:
                 coded[column.code_domain].update(values[f"{table.id}.{column.name}"])

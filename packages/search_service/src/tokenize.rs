@@ -5,6 +5,10 @@
 //! IPADIC, anything else by ICU word breaks — with particles, endings and punctuation
 //! left out. An identifier (letters and digits joined by '-', '_' or '.') is kept whole
 //! beside its parts, so "SM-X306B" is found as written. Every word is lowercased.
+//!
+//! Each Hangul run also gives its character pairs: ko-dic reads a name with its particle
+//! as another word ("역세권이" -> 역세 / 권이, "전환율이" -> 전환 / 율이, 2026-11-17), so a
+//! name and the same name with a particle shared no word; their pairs (역세, 세권) they do.
 
 use std::sync::OnceLock;
 
@@ -93,6 +97,36 @@ fn japanese() -> &'static Tokenizer {
     T.get_or_init(|| tokenizer(DictionaryKind::IPADIC))
 }
 
+// Particles a Korean word may end with, the longer first: a word is also kept without one
+// ("수가" -> 수, "역세권이" -> 역세권), whatever the dictionary made of it.
+const PARTICLES: &[&str] = &[
+    "에서는", "으로는", "이랑", "에서", "으로", "까지", "부터", "보다", "처럼", "마다", "에게", "한테",
+    "이", "가", "은", "는", "을", "를", "의", "에", "로", "와", "과", "도", "만", "랑",
+];
+
+/// A Hangul run's words without a particle, and their character pairs (a lone character:
+/// itself), as the knowledge's own BM25 cuts Hangul (core/query/linking.py tokens).
+fn pairs(run: &str, out: &mut Vec<String>) {
+    for raw in run.split_whitespace() {
+        let word: String = raw.chars().filter(|c| script(*c) == Script::Hangul).collect();
+        if word.is_empty() {
+            continue;
+        }
+        let bare = PARTICLES
+            .iter()
+            .find_map(|p| word.strip_suffix(p).filter(|rest| !rest.is_empty()))
+            .unwrap_or(&word);
+        if bare != word {
+            out.push(bare.to_string());
+        }
+        let chars: Vec<char> = bare.chars().collect();
+        match chars.len() {
+            1 => out.push(chars[0].to_string()),
+            _ => out.extend(chars.windows(2).map(|w| w.iter().collect::<String>())),
+        }
+    }
+}
+
 fn lindera(tokenizer: &Tokenizer, run: &str, out: &mut Vec<String>) {
     if let Ok(tokens) = tokenizer.tokenize(run) {
         for token in tokens {
@@ -133,7 +167,10 @@ pub fn words(text: &str) -> Vec<String> {
     let flush = |from: usize, to: usize, kind: Option<Script>, out: &mut Vec<String>| {
         let run = &text[from..to];
         match kind {
-            Some(Script::Hangul) => lindera(korean(), run, out),
+            Some(Script::Hangul) => {
+                lindera(korean(), run, out);
+                pairs(run, out);
+            }
             Some(Script::Japanese) => lindera(japanese(), run, out),
             _ => icu(run, out),
         }
@@ -181,4 +218,15 @@ mod tests {
         assert!(found.contains(&"return".to_string()) && found.contains(&"rate".to_string()), "{found:?}");
         assert!(!found.contains(&"の".to_string()), "{found:?}");
     }
+
+    #[test]
+    fn a_name_and_the_name_with_a_particle_share_words() {
+        for (name, asked) in [("역세권", "역세권이 좋은 곳"), ("전환율", "전환율이 얼마야"), ("단말 수", "단말 수가 몇")] {
+            let stored: std::collections::HashSet<String> = words(name).into_iter().collect();
+            let question: std::collections::HashSet<String> = words(asked).into_iter().collect();
+            let shared: Vec<_> = stored.intersection(&question).collect();
+            assert!(shared.len() >= stored.len().min(2), "{name} / {asked}: {shared:?}");
+        }
+    }
 }
+

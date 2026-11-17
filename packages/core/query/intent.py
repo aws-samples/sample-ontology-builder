@@ -468,8 +468,34 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
     axes = [
         f"{a.table}.{a.column} = {a.other_table}.{a.other_column}" for a in snapshot.shared_axes
     ]
+    # The business meanings a person linked (knowledge/meanings.py): every name a meaning
+    # goes by, its definition, and the items shown here that are it (a member whose
+    # definition changed since is not one until reviewed: meanings.stale). Only when one
+    # is linked: a catalog without them is as it was, byte for byte.
+    from core.knowledge.meanings import members, stale
+
+    changed = set(stale(snapshot))
+    meanings = [
+        {
+            "names": sorted(
+                {*m.labels.values(), *(n for names in m.alt_labels.values() for n in names)}
+            ),
+            **({"definition": m.definition} if m.definition else {}),
+            **({"scope": m.scope_note} if m.scope_note else {}),
+            "items": shown,
+        }
+        for m in snapshot.meanings
+        if (
+            shown := [
+                f"{n.kind}:{n.id}"
+                for n in members(snapshot, m.id)
+                if (m.id, f"{n.kind}:{n.id}") not in changed
+            ]
+        )
+    ]
     return {
         **catalog_context(snapshot),
+        **({"meanings": meanings} if meanings else {}),
         "terms": terms,
         "metrics": metrics,
         "tables": tables,

@@ -226,6 +226,8 @@ class QuestionRunner(TermLearning, NewestData):
     # "all": every question sent a selection of the knowledge, not only those past the
     # target (settings.knowledge_selection).
     select_always: bool = False
+    # Lean linking for the first try (settings.knowledge_linking); a retry links wide.
+    lean_linking: bool = False
     _index_requested: dict[str, int] = field(default_factory=dict, repr=False)
 
     def at(self, version: int | None) -> QuestionRunner:
@@ -1316,6 +1318,7 @@ class QuestionRunner(TermLearning, NewestData):
                 cache=self.table_pick_cache,
                 scope_key=link_scope,
                 found=found_items,
+                lean=self.lean_linking,
             )
         found = asked(linking.linked(snapshot, tables))
         # What the question cost is every call it made: the tables picked, each answer.

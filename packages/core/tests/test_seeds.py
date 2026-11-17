@@ -125,3 +125,27 @@ def test_a_name_many_items_share_adds_no_table_but_keeps_them_where_linked(monke
     chosen = linking.link(question, held, client=None, model_id="m", most=1)
     assert len(chosen.tables) < 5
     assert len(chosen.found.metrics) == 10
+
+
+def test_lean_linking_keeps_the_pick_and_the_seeds_whole_and_leaves_bm25_out(monkeypatch):
+    held = known()
+    monkeypatch.setattr(linking, "pick_tables", lambda *a, **k: (["d.noise3"], {}))
+    lean = linking.link("청솔지표 noise7 x", held, client=None, model_id="m", most=2, lean=True)
+    # BM25 alone named noise7: not linked when the model picked.
+    assert "d.noise7" not in lean.tables
+    assert {"d.noise3", "d.visits", "d.users"} <= lean.tables
+    assert lean.whole == {"d.noise3", "d.visits", "d.users"}
+    assert all(len(line) == 2 for line in lean.tier0)  # id and label only
+    wide = linking.link("청솔지표 noise7 x", held, client=None, model_id="m", most=2)
+    assert "d.noise7" in wide.tables and not wide.whole and len(wide.tier0[0]) == 4
+
+
+def test_lean_linking_falls_back_to_bm25_when_the_pick_fails(monkeypatch):
+    held = known()
+
+    def failing(*_a, **_k):
+        raise RuntimeError("model down")
+
+    monkeypatch.setattr(linking, "pick_tables", failing)
+    lean = linking.link("noise7 x", held, client=None, model_id="m", most=2, lean=True)
+    assert "d.noise7" in lean.tables and not lean.whole

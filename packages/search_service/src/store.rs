@@ -353,3 +353,51 @@ pub async fn search(db: &Connection, index: &str, query: Query) -> Result<Found,
     }
     Ok(found)
 }
+
+/// Every record of the project's table given its keywords again from its own text (the
+/// tokenizer changed: tokenize.rs), its vector and fields as they are. How many.
+pub async fn retokenize(db: &Connection, index: &str, project: &str) -> Result<usize, String> {
+    let schema = schema::index(index)?;
+    let Some(table) = existing(db, &table_name(schema, project)?).await? else {
+        return Ok(0);
+    };
+    let batches = collect(table.query()).await?;
+    let texts: Vec<&str> = schema
+        .columns
+        .iter()
+        .filter(|(_, kind)| *kind == schema::Kind::Text)
+        .map(|(name, _)| *name)
+        .collect();
+    let mut rewritten = Vec::new();
+    let mut count = 0;
+    for batch in batches {
+        let mut keywords = arrow_array::builder::StringBuilder::new();
+        for row in 0..batch.num_rows() {
+            let mut found = Vec::new();
+            for name in &texts {
+                if let Some(column) = batch.column_by_name(name) {
+                    if let Value::String(text) = json_of(column.as_ref(), row) {
+                        found.extend(tokenize::words(&text));
+                    }
+                }
+            }
+            keywords.append_value(found.join(" "));
+        }
+        let at = batch.schema().index_of(KEYWORDS).map_err(err)?;
+        let mut columns = batch.columns().to_vec();
+        columns[at] = std::sync::Arc::new(keywords.finish());
+        count += batch.num_rows();
+        rewritten.push(RecordBatch::try_new(batch.schema(), columns).map_err(err)?);
+    }
+    if rewritten.is_empty() {
+        return Ok(0);
+    }
+    let arrow = rewritten[0].schema();
+    let reader = RecordBatchIterator::new(rewritten.into_iter().map(Ok), arrow);
+    let mut merge = table.merge_insert(&[KEY]);
+    merge.when_matched_update_all(None).when_not_matched_insert_all();
+    merge.execute(Box::new(reader)).await.map_err(err)?;
+    table.optimize(OptimizeAction::All).await.map_err(err)?;
+    Ok(count)
+}
+

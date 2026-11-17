@@ -187,3 +187,17 @@ class LanceQueryCall:
             meaning=_hits(answer.get("meaning")),
             exact=_hits(answer.get("exact")),
         )
+
+
+class LanceRetokenize:
+    """A project's records given their keywords again from their own text (the service's
+    tokenizer changed), their vectors as they are: an operator's (knoria_ops)."""
+
+    def __init__(self, function_name: str) -> None:
+        self.service = _Service(function_name, read_timeout=WRITE_TIMEOUT_S * 7)
+
+    def __call__(self, name: str, project_id: str) -> int:
+        if name not in INDEXES:
+            raise ValueError(f"No search index {name}")
+        answer = self.service.call({"call": "retokenize", "index": name, "project": project_id})
+        return int(answer.get("retokenized") or 0)
