@@ -2833,6 +2833,10 @@ describe('search on LanceDB (the default install)', () => {
     // Moving off OpenSearch: one Data deploy keeps the collection beside the bucket.
     retiringData.resourceCountIs('AWS::OpenSearchServerless::Collection', 1);
     retiringData.resourceCountIs('AWS::S3Express::DirectoryBucket', 1);
+    // ...and its exports, which the App still running on it imports until it moves.
+    const exported = JSON.stringify(retiringData.toJSON().Outputs);
+    expect(exported).toContain('SearchCollection');
+    expect(exported).toContain('CollectionEndpoint');
   });
 
   test('its service has the bucket sessions and the lock, and every searcher may invoke it', () => {
