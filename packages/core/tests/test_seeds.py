@@ -80,3 +80,48 @@ def test_linking_starts_from_the_seeded_tables_whatever_bm25_ranks(monkeypatch):
     searched = Seeds(tables=frozenset({"d.noise7"}))
     wider = linking.link("아무 말", held, client=None, model_id="m", most=1, found=searched)
     assert "d.noise7" in wider.tables
+
+
+def test_a_concept_the_question_names_seeds_no_table():
+    from core.knowledge.model import Concept
+
+    held = known()
+    held.concepts = [
+        Concept(
+            name="service",
+            label="서비스",
+            identifiers=[f"d.noise{i}.x" for i in range(20)],
+        )
+    ]
+    seeds = named(held, "서비스별 재방문율")
+    assert "service" in seeds.concepts
+    # The metric and its meaning's term bring theirs; the concept brings none.
+    assert seeds.table_ids(held) == {"d.visits", "d.users"}
+
+
+def test_a_name_many_items_share_adds_no_table_but_keeps_them_where_linked(monkeypatch):
+    from core.query.seeds import named_widely
+
+    held = known()
+    held.metrics = [
+        *held.metrics,
+        *[
+            MetricKnowledge(
+                id=f"d.noise{i}.devices",
+                name=f"devices_{i}",
+                label="단말 수",
+                table=f"d.noise{i}",
+                aggregation="count",
+                target_column=None,
+                time_column=None,
+            )
+            for i in range(10)
+        ],
+    ]
+    question = "단말 수 알려줘"
+    assert not named(held, question).metrics
+    assert len(named_widely(held, question).metrics) == 10
+    monkeypatch.setattr(linking, "pick_tables", lambda *a, **k: ([], {}))
+    chosen = linking.link(question, held, client=None, model_id="m", most=1)
+    assert len(chosen.tables) < 5
+    assert len(chosen.found.metrics) == 10
