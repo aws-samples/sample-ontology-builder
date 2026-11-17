@@ -184,6 +184,8 @@ test-search-service:
   variables:
     CARGO_HOME: $CI_PROJECT_DIR/.ci-cache/cargo
     LINDERA_DICTIONARIES_PATH: $CI_PROJECT_DIR/.ci-cache/lindera
+  # The Rust image has no mise: the gate's own setup is not this job's.
+  before_script: []
   script:
     - apt-get update -qq && apt-get install -y -qq protobuf-compiler libprotobuf-dev >/dev/null
     - cd packages/search_service && cargo test --locked
