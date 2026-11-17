@@ -2865,7 +2865,14 @@ describe('search on LanceDB (the default install)', () => {
     lanceApp.resourceCountIs('AWS::OpenSearchServerless::AccessPolicy', 0);
     const [, api] = lambdaNamed('ApiFunction', lanceApp);
     expect(api.Properties.Environment.Variables.KNORIA_SEARCH_BACKEND).toBe('lancedb');
-    expect(api.Properties.Environment.Variables.KNORIA_SEARCH_ENDPOINT).toBe('');
+    expect(api.Properties.Environment.Variables.KNORIA_SEARCH_ENDPOINT).toBeUndefined();
+    // No empty value is sent (a Lambda's environment is at most 4 KB, and an unset
+    // setting reads as its empty default), and the state machines are named, their ARNs'
+    // common part said once.
+    const variables = api.Properties.Environment.Variables;
+    expect(Object.entries(variables).filter(([, v]) => v === '')).toEqual([]);
+    expect(JSON.stringify(variables.KNORIA_ANALYSIS_STATE_MACHINE_ARN)).toContain('Name');
+    expect(JSON.stringify(variables.KNORIA_STATE_MACHINE_PREFIX)).toContain(':stateMachine:');
     expect(
       JSON.stringify(api.Properties.Environment.Variables.KNORIA_SEARCH_FUNCTION_NAME),
     ).toContain('SearchService');

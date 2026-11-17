@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -26,6 +26,17 @@ MOVEMENT_SHARE = 0.5
 # (the row identities, then the definition pairs, on the knowledge as published), so the
 # stages after them are not starved by the one before.
 PUBLISH_SHARE = 0.5
+
+
+# The settings that name a state machine: deployed, each is its name (state_machine_prefix).
+STATE_MACHINES = (
+    "analysis_state_machine_arn",
+    "csv_import_state_machine_arn",
+    "file_import_state_machine_arn",
+    "source_context_state_machine_arn",
+    "document_queue_dispatcher_arn",
+    "document_collection_state_machine_arn",
+)
 
 
 class Settings(BaseSettings):
@@ -67,6 +78,9 @@ class Settings(BaseSettings):
     artifact_bucket: str = ""
     # Empty means stages run inline in the API process (local development).
     analysis_state_machine_arn: str = ""
+    # The state machines' ARNs' common part (arn:aws:states:<region>:<account>:stateMachine:):
+    # a deployed process is given each machine by name, its ARN made here (STATE_MACHINES).
+    state_machine_prefix: str = ""
     # A source's analysis scans this much, its profiles counted (about $5 at Athena's price).
     analysis_budget_bytes: int = 1024 * 1024**3
     # The share of a run's budget its metrics' time-semantics measurement may scan, a cap
@@ -225,6 +239,22 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return tuple(m.strip() for m in value.split(",") if m.strip())
         return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _state_machines(cls, data: Any) -> Any:
+        """A state machine named without its ARN's common part gets it (state_machine_prefix)."""
+        if not isinstance(data, dict):
+            return data
+        prefix = data.get("state_machine_prefix") or ""
+        if not prefix:
+            return data
+        made = dict(data)
+        for name in STATE_MACHINES:
+            value = made.get(name)
+            if isinstance(value, str) and value and not value.startswith("arn:"):
+                made[name] = prefix + value
+        return made
 
     @model_validator(mode="after")
     def _claude_models(self) -> Settings:
