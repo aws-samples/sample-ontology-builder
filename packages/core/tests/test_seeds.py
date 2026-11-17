@@ -1,0 +1,82 @@
+"""Seeds found by an approved name: the item, its meaning's other members, their tables;
+never an item the person's view does not hold."""
+
+from datetime import UTC, datetime
+
+from core.knowledge import meanings
+from core.knowledge.edit import MeaningLink, apply_changes
+from core.knowledge.model import MetricKnowledge, TermKnowledge, TermRef
+from core.query import linking
+from core.query.seeds import Seeds, named
+from packages.core.tests.test_query_semantics import column, snapshot, table
+
+WHEN = datetime(2026, 11, 17, tzinfo=UTC)
+
+
+def known():
+    visits = table("d.visits", [column("uid", "string", "identifier")])
+    users = table("d.users", [column("uid", "string", "identifier")])
+    noise = [table(f"d.noise{i}", [column("x", "string", "attribute")]) for i in range(30)]
+    held = snapshot([visits, users, *noise], [])
+    held.metrics = [
+        MetricKnowledge(
+            id="d.visits.return_rate",
+            name="return_rate",
+            label="재방문율",
+            table="d.visits",
+            aggregation="count_distinct",
+            target_column="uid",
+            time_column=None,
+        )
+    ]
+    held.terms = [
+        TermKnowledge(
+            term="청솔지표",
+            meaning="사내에서 재방문율을 부르는 이름",
+            refers=[TermRef(table="d.users")],
+            source="approved",
+            added_by="owner",
+            added_at=WHEN,
+        )
+    ]
+    mid = meanings.new_meaning_id()
+    return apply_changes(
+        held,
+        [
+            MeaningLink(
+                meaning=mid,
+                metrics=["d.visits.return_rate"],
+                terms=["청솔지표"],
+                evidence=["지표 정의서"],
+                decided_by="owner",
+                decided_at=WHEN,
+            )
+        ],
+    )
+
+
+def test_a_name_of_one_member_seeds_every_member_and_their_tables():
+    held = known()
+    seeds = named(held, "지난달 청솔지표 추이")
+    assert seeds.metrics == {"d.visits.return_rate"} and seeds.terms == {"청솔지표"}
+    assert seeds.table_ids(held) == {"d.visits", "d.users"}
+    assert any("청솔지표" in r for r in seeds.reasons)
+
+
+def test_a_seed_outside_the_view_is_dropped():
+    held = known()
+    narrowed = held.model_copy(update={"metrics": [], "terms": held.terms})
+    seeds = Seeds(metrics=frozenset({"d.visits.return_rate"}), terms=frozenset({"x"}))
+    assert not seeds.within(narrowed)
+
+
+def test_linking_starts_from_the_seeded_tables_whatever_bm25_ranks(monkeypatch):
+    held = known()
+    monkeypatch.setattr(linking, "pick_tables", lambda *a, **k: ([], {}))
+    chosen = linking.link("청솔지표 알려줘", held, client=None, model_id="m", most=1)
+    assert {"d.visits", "d.users"} <= chosen.tables
+    assert chosen.ranked[:2] == ("d.users", "d.visits")
+    assert chosen.seeds.metrics == {"d.visits.return_rate"}
+    searched = Seeds(tables=frozenset({"d.noise7"}))
+    wider = linking.link("아무 말", held, client=None, model_id="m", most=1, found=searched)
+    assert "d.noise7" in wider.tables

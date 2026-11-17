@@ -13,6 +13,7 @@ words never choose them. The stand-in refuses what the service would: a test tha
 on it sends nothing the service turns down.
 """
 
+import logging
 import math
 import threading
 from collections.abc import Callable, Mapping, Sequence
@@ -20,6 +21,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from core.query.linking import Bm25, tokens
+
+log = logging.getLogger(__name__)
 
 # The indexes, each of one schema (the adapter's mappings): another schema is another name.
 DOCUMENTS = "documents-v1"
@@ -273,3 +276,14 @@ def _list(value: Any) -> list[Any]:
 def _cosine(a: list[float], b: list[float]) -> float:
     norm = math.sqrt(sum(x * x for x in a) * sum(y * y for y in b))
     return sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0.0
+
+
+def found_now(visible: Callable[[], bool]) -> bool:
+    """Whether a search finds the records now; a search that did not answer (a collection
+    busy with the writes just made, 2026-11-17: three 4 s reads timed out after 6,007
+    records) is "not yet", asked again until the caller's deadline, not a failed write."""
+    try:
+        return visible()
+    except Exception as error:
+        log.warning("search.ready_unanswered error=%s", type(error).__name__)
+        return False

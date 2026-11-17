@@ -262,6 +262,9 @@ class ProjectEraser:
     # Deletes its documents' search vectors (DocumentSearch.forget), how many: before its
     # files, which hold each version's ledger of them.
     drop_vectors: Callable[[list[Document]], int] | None = None
+    # Deletes its knowledge's search records (KnowledgeSearch.forget), how many: before its
+    # files, which hold the ledger of them.
+    drop_knowledge_records: Callable[[str], int] | None = None
     # How many named graphs the project has (the graph loader counts them).
     count_graphs: Callable[[str], int] | None = None
     # Whether a Glue database of this name is there (glue:GetDatabase, which the worker
@@ -306,6 +309,8 @@ class ProjectEraser:
             note(f"graphs: ontology, mapping, {len(documents)} documents")
         if self.drop_vectors:
             note(f"document vectors: {self.drop_vectors(listed)}")
+        if self.drop_knowledge_records:
+            note(f"knowledge search records: {self.drop_knowledge_records(project_id)}")
         if self.shared_results:
             removed = self.shared_results.erase(project_id, set(databases))
             note(f"query results before project folders: {removed}")

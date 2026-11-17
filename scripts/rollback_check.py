@@ -447,6 +447,8 @@ def _snapshot() -> Any:
                 added_by=USER,
                 added_at=AT,
                 i18n=forms("주요 국가"),
+                # Known to a newer tree only (2026-11-17): the business meaning it is one of.
+                meaning_id=MEANING,
             ),
             # Known to a newer tree only (2026-10-19): a person's default filter, the
             # asker's own scope (query/default_filter.py).
@@ -465,14 +467,39 @@ def _snapshot() -> Any:
         # Known to a newer tree only: a family a person confirmed is one population in
         # parts (its measurement), and the edit that confirmed it, replayed by that tree.
         partitioned_families=[_partitioned()],
+        # Known to a newer tree only (2026-11-17): a meaning a person linked, its edit
+        # replayed by that tree (an older one replays no kind it does not know).
+        meanings=[_meaning()],
         edits=[
             {
                 "kind": "family.partitioned",
                 "members": _partitioned().members,
                 "partitioned": True,
                 "measured": _partitioned().model_dump(mode="json"),
-            }
+            },
+            {
+                "kind": "meaning.link",
+                "meaning": MEANING,
+                "labels": {"ko": "주요 국가", "en": "Key countries"},
+                "terms": ["주요 국가"],
+                "evidence": ["rollback check"],
+                "decided_by": USER,
+                "decided_at": AT.isoformat(),
+            },
         ],
+    )
+
+
+MEANING = "meaning_0123456789abcdef"
+
+
+def _meaning() -> Any:
+    from core.knowledge.model import Meaning, MeaningDecision
+
+    return Meaning(
+        id=MEANING,
+        labels={"ko": "주요 국가", "en": "Key countries"},
+        decision=MeaningDecision(decided_by=USER, decided_at=AT, evidence=["rollback check"]),
     )
 
 
@@ -973,6 +1000,30 @@ def _write() -> dict[str, Any]:
                 author=USER,
                 base_version=active.version,
                 origin="ops",
+            )
+        )
+    # A meaning a person links (2026-11-17): written only once KNORIA_MEANING_WRITES=1
+    # (meanings.writes_enabled), after the release a rollback goes to reads it.
+    from core.knowledge.meanings import writes_enabled as meaning_writes
+
+    if meaning_writes():
+        from core.knowledge.edit import MeaningLink
+
+        DynamoChangeRepository(TABLE).put(
+            new_change_set(
+                PROJECT,
+                [
+                    MeaningLink(
+                        meaning=MEANING,
+                        metrics=["game.payments.payers"],
+                        evidence=["rollback check"],
+                        decided_by=USER,
+                        decided_at=AT,
+                    )
+                ],
+                title="같은 의미 연결",
+                author=USER,
+                base_version=active.version,
             )
         )
     change = new_change_set(

@@ -2028,6 +2028,13 @@ export class AppStack extends Stack {
       KNORIA_ARTIFACT_BUCKET: props.artifacts.bucketName,
       // Reader deployment and draining older jobs precede explicit writer activation.
       KNORIA_SOURCE_MANIFEST_WRITES: process.env.KNORIA_SOURCE_MANIFEST_WRITES ?? '0',
+      // Reader first: a change set linking a business meaning is written once the release
+      // a rollback goes to reads it (core/knowledge/meanings.py WRITES).
+      KNORIA_MEANING_WRITES: process.env.KNORIA_MEANING_WRITES ?? '0',
+      // A question past the linking target searches the knowledge index for its items
+      // (application/knowledge/knowledge_search.py); which questions are sent a selection.
+      KNORIA_KNOWLEDGE_SEARCH: process.env.KNORIA_KNOWLEDGE_SEARCH ?? '1',
+      KNORIA_KNOWLEDGE_SELECTION: process.env.KNORIA_KNOWLEDGE_SELECTION ?? 'large',
       KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,
       KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,
       KNORIA_CSV_WORKGROUP: csvWorkgroupName,

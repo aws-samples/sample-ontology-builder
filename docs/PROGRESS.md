@@ -1773,3 +1773,30 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
   - 계정에서 확인: NextGen 그룹은 standby replica ENABLED만 받는다. `knn_vector`(1024, `cosinesimil`)·nori·kuromoji 매핑으로 색인이 만들어지고, 단어·의미 질의가 모두 찾았다(`search-smoke`). 따뜻한 질의 60~290ms, OCU 0에서 깬 첫 질의는 4초 읽기 제한에 걸린 적이 있다.
   - S3 Vectors 종료: App이 더는 내보내기를 import하지 않음을 확인하고(`list-imports`: 없음) Data 템플릿에서 버킷·인덱스·내보내기를 뺐다. 둘 다 RETAIN이라 스택에서 빠져도 남으므로 운영자가 CLI로 지운다(사용자 승인 2026-11-17). 설치용 CodeBuild 정책에 `aoss:*`를 더하고(새 설치가 컬렉션을 만든다), 지난 설치의 남은 버킷을 지우도록 `s3vectors:*`는 남긴다. 리전 점검 목록은 `s3vectors` 대신 `opensearchserverless`.
   - **보안 diff (Data):** `AWS::S3Vectors::VectorBucket`·`AWS::S3Vectors::Index`(둘 다 Retain)와 그 ARN 내보내기 1개 제거. 그 밖의 변경 없음. IAM 변화 없음(App의 S3 Vectors 정책은 46782e52에서 이미 빠졌다).
+
+## 2026-11-17 — 업무 의미(meaning) 연결, 고른 지식의 씨앗(seeds), 지식 검색
+
+- **사용자 지시 (2026-11-17):** 설계 `docs/concept-hybrid-search-handoff-2026-11-16.md`와 첫 검토에 대한 여섯 가지 수정(필드 이름 `meaning_id`, 형식 있는 seeds를 `detail()`에, 모든 테이블·컬럼이 보여야 함, 지난 답변은 자기 버전, 같은 의미 결정은 근거·범위·결정자·버전, 문서 지원과 계정 실측 구분)을 반영해 끝까지 구현.
+- **의미 연결 (`meaning.link` / `meaning.unlink`)**
+  - 사람이 같은 업무 의미를 뜻하는 지표·용어·개념을 하나로 잇는다. 의미에는 언어별 대표 이름(SKOS prefLabel), 다른 이름(altLabel), 정의, 범위 설명, 상위 의미, 결정(누가, 언제, 근거 1개 이상)이 있다.
+  - 각 항목은 자기 정의를 그대로 갖고 `meaning_id`로 의미를 가리킨다. 항목은 의미 하나에만 속한다: 다른 의미의 항목을 연결하면 거절하고, 먼저 해제해야 한다(두 의미가 조용히 합쳐지지 않는다).
+  - ID는 API가 한 곳에서 만든다(`meanings.new_meaning_id`, 요청은 `"new"`). 요청이 모르는 ID를 쓰면 422. 결정자는 요청한 사람이다.
+  - 모델이 제안하는 변경(`ModelChange`)에는 없다: 모델·문서는 제안만 한다.
+  - 재분석 뒤에도 사람 편집처럼 다시 적용된다(`_REPLAYED`, `lost_edits`).
+  - RDF: 프로젝트의 의미 체계(`skos:ConceptScheme`)의 `skos:Concept`, 항목은 `kn:meaning`으로 가리킨다.
+  - **읽기 먼저:** 의미 연결이 든 변경 묶음은 `KNORIA_MEANING_WRITES=1`일 때만 쓴다(기본 0, API 422). 스냅샷의 `meanings`·`meaning_id`와 기록된 편집은 이전 릴리스도 읽는다(모르는 필드 보존, 모르는 편집 종류는 재적용하지 않음). rollback_check에 둘 다 넣었다.
+- **씨앗과 선택 (목표 크기를 넘는 카탈로그, 지금처럼)**
+  - 질문이 승인된 이름을 말하면 그 항목과 같은 의미의 다른 항목이 씨앗이 된다(정확 일치, NFKC·대소문자 무시, 짧은 영문 약어는 단어 단위, 긴 이름 안의 짧은 이름은 다시 세지 않음).
+  - 지식 검색이 찾은 항목도 씨앗이 된다(지표 8, 용어 6, 개념 4, 테이블 6, 컬럼 10까지).
+  - 씨앗의 테이블에서 링크를 시작하고, `detail()`은 씨앗을 모두 남긴다(테이블당 BM25 상위 4개 밖의 지표도).
+  - `KNORIA_KNOWLEDGE_SELECTION=all`이면 목표 아래 질문도 고른 지식을 보낸다. 기본 `large`(측정 전에는 바꾸지 않음).
+- **지식 검색 (`knowledge-v1`, 같은 OpenSearch 컬렉션)**
+  - 항목마다 기록 하나: 이름들(의미의 이름 포함), 설명, 그 항목에 필요한 모든 테이블·컬럼(`required_tables`·`required_columns`).
+  - 사람의 범위가 가린 테이블·컬럼이 하나라도 필요한 기록은 필터가 거절한다(`must_not`: keyword 목록은 값 하나만 맞아도 맞으므로 "모두 보임"을 "가린 것 없음"으로 쓴다). 찾은 뒤 그 사람의 view로 다시 확인한다(최종 판단).
+  - 색인: 활성 버전의 기록, 키는 프로젝트·종류·ID·내용 해시. 바뀐 기록만 Nova로 임베딩한다. 원장 `projects/<id>/knowledge/search-ledger.json`.
+  - 질문이 색인보다 새 버전을 만나면 분석 worker에 `knowledge_index`를 한 번 요청하고 있는 색인으로 찾는다. 운영: `knoria_ops knowledge-index [--apply]`. 프로젝트 삭제 시 기록을 지운다.
+  - 검색이 실패하면 씨앗 없이 지금처럼 링크한다(답을 막지 않음).
+- **계정 실측 (가장 큰 프로젝트, 231개 테이블, 2026-11-17):** 기록 5,046개(지표 999, 용어 590, 개념 97, 테이블 231, 컬럼 3,129, 149만 자)를 운영자 PC에서 색인하는 데 308초. 공개 질문 51개: 검색 p50 0.43초, 최대 1.4초(앞선 실행 한 번 6.3초, 그래서 질문은 3초까지만 기다린다). 승인된 이름이 씨앗이 된 질문 14개. 검색이 테이블을 더한 질문은 가장 강한 정의 1개만 테이블을 더할 때 6개(강한 hit 3개(종류 무관)일 때 37개, 첫 링크가 이미 231개 중 94~158개를 고른다). 나머지는 이미 고른 테이블 안의 항목을 남기기만 한다. 정답 품질(평가 51문항) 비교는 아직 하지 않았다.
+- **보안 diff:** IAM 변경 없음. 질문 worker는 이미 분석 worker를 호출할 수 있고(`AnswerQuestionParts`), 컬렉션 접근·Nova 임베딩 권한은 46782e52에서 받았다. 환경 변수 `KNORIA_MEANING_WRITES=0`, `KNORIA_KNOWLEDGE_SEARCH=1`, `KNORIA_KNOWLEDGE_SELECTION=large` 추가. Nova는 지식 항목과 질문 문장에 쓴다(사용자 승인 2026-11-16).
+- **검사:** core `test_meanings`(17)·`test_seeds`(3)·`test_prompt_knowledge`(+2), application `test_knowledge_search`(11), worker `test_knowledge_index_action`(3), API 의미 연결(ID 발급·결정자·쓰기 대기·임의 ID 거절), ops `test_ops_search_backfill`(3), infra 환경 변수.
+- **롤백:** 이전 릴리스는 의미와 `meaning_id`를 보존한 채 무시하고, 지식 검색 없이 링크한다. 지식 색인 기록은 남아도 읽히지 않는다.

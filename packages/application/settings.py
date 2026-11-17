@@ -106,6 +106,12 @@ class Settings(BaseSettings):
     # (status split). Off until the release before it reads a split question: a
     # rollback to one that cannot would find questions it cannot read.
     split_questions: bool = False
+    # Whether a question past the linking target searches the knowledge index for its
+    # items (application/knowledge/knowledge_search.py) beside its approved names.
+    knowledge_search: bool = False
+    # Which questions are sent a selection of the knowledge: those whose whole catalog is
+    # past the target ("large", as before), or every one ("all": measured first).
+    knowledge_selection: Literal["large", "all"] = "large"
     # The commit this build was deployed from (deploy-app sets KNORIA_COMMIT); "": a build
     # deployed without one, or not deployed. Said in an evaluation, to compare runs of one
     # build.

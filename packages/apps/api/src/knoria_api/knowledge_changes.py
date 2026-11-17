@@ -43,7 +43,7 @@ from application.knowledge.knowledge_store import (
 )
 from application.projects.access import Role, require, require_whole_data
 from application.questions.question_runner import QuestionRunner
-from core.knowledge.edit import Change, EditError, apply_changes, recorded
+from core.knowledge.edit import Change, EditError, apply_changes, minted, recorded
 from core.knowledge.model import KnowledgeSnapshot
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.edit_verification import Verify, verifying
@@ -301,24 +301,33 @@ def propose(
     source_revision = knowledge.source_revision(project_id)
     _refuse_moved(project_id, body, snapshot.version, source_revision)
     try:
+        # A meaning linked: its id minted here, its decider the person asking. An
+        # evaluation's impact was measured for the request as asked (its words).
+        asked = body.changes
+        body = body.model_copy(
+            update={
+                "changes": minted(snapshot, body.changes, by=principal.sub, at=datetime.now(UTC))
+            }
+        )
         proposed = apply_changes(snapshot, body.changes)
     except EditError as error:
         raise HTTPException(422, str(error)) from error
     prepare_snapshot(proposed, snapshot)  # checked now, so a proposal can apply
-    change = new_change_set(
-        project_id,
-        body.changes,
-        title=body.title or f"변경 {len(body.changes)}개",
-        author=principal.sub,
-        base_version=snapshot.version,
-    )
+    try:
+        change = new_change_set(
+            project_id,
+            body.changes,
+            title=body.title or f"변경 {len(body.changes)}개",
+            author=principal.sub,
+            base_version=snapshot.version,
+        )
+    except EditError as error:  # a kind not written yet (reader first)
+        raise HTTPException(422, str(error)) from error
     if body.apply:
         checked_evaluation(
             request,
             project_id,
-            impact_token(
-                project_id, snapshot.version, body.changes, source_revision=source_revision
-            ),
+            impact_token(project_id, snapshot.version, asked, source_revision=source_revision),
             body,
         )
         [change] = apply_sets(
