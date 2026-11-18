@@ -67,7 +67,13 @@ def ask(client, project_id, text, who, conversation=None):
 
 
 def submit_scopes(client, project_id, offered, who):
-    """No child exists until the person submits the saved complete list."""
+    """A question of up to MOST_PARTS independent queries is run as all of them, nothing
+    asked (2026-11-19); more are offered first, and no child exists until the person
+    submits the saved complete list."""
+    if offered["status"] != "needs_clarification":
+        # Run at once (split), or failed keeping it: nothing was offered.
+        assert not (offered.get("answer") or {}).get("scope_selection")
+        return offered
     assert offered["status"] == "needs_clarification"
     assert offered["parts"] == []
     selection = offered["answer"]["scope_selection"]
@@ -193,13 +199,13 @@ def test_a_question_split_whose_gold_is_one_question_is_wrong_and_counted_a_fals
     report = evaluate(app.state.question_starter._runner, project_id, [case], workers=1)
     [got] = report.cases
     assert (got.status, got.match, got.match_v2, got.false_split) == (
-        "needs_clarification",
+        "split",
         False,
         False,
         True,
     )
     assert got.parts_asked == ["결제 건수", "유저 수"]
-    assert report.false_splits == 1 and report.split == 0 and report.scored == 1
+    assert report.false_splits == 1 and report.split == 1 and report.scored == 1
 
 
 def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_own(

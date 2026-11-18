@@ -18,7 +18,7 @@ from core.analysis.interpret import Filter
 from core.knowledge.definitions import role_rate_pairs
 from core.knowledge.model import Concept, ConceptBinding, RoleBinding, TermRef
 from core.query.answer import answer
-from core.query.default_filter import uncovered, uncovered_notes
+from core.query.default_filter import uncovered, uncovered_reads, uncovered_tables
 from core.query.ratio_keys import counted_apart_ratio
 from core.query.spec import Condition, Derived, Measure, QuerySpec
 
@@ -136,38 +136,48 @@ def _customer_concept(data):
     return data.model_copy(update={"concepts": [customer]})
 
 
-def test_a_default_filter_s_unreached_column_is_listed_and_said_beside_an_answer():
+def test_a_default_filter_s_unreached_column_is_asked_before_anything_is_counted():
+    """2026-11-19: a table the asker's default filter does not reach is no table to count
+    every customer's rows of: which column is theirs there is asked first."""
+    from core.query.scope_choice import uncovered_choice
+
     term = ours(refers=[TermRef(table=DEVICES, column="customer_id", values=["c-001"])])
     data = _customer_concept(customers(term))
     [missing] = uncovered(data, data.terms[0])
     assert (missing.table, missing.column, missing.values) == (TICKETS, "customer_id", ["c-001"])
-    # A spec reading the tickets for a question naming no customer: said.
+    # A spec reading the tickets for a question naming no customer: their scope is unknown.
     tickets = QuerySpec(
         answerable=True, measures=[Measure(table=TICKETS, aggregation="count", label="n")]
     )
-    [said] = uncovered_notes(data, tickets, "티켓 수")
-    assert said.code == "scope.default_filter_uncovered" and said.params["values"] == "c-001"
+    [(found, ref)] = uncovered_reads(data, tickets, "티켓 수")
+    asked = uncovered_choice(data, [(found, ref)])
+    assert asked.kind == "choice" and asked.term == term.term
+    assert [[(r.table, r.column, r.values) for r in o.refers] for o in asked.options] == [
+        [(TICKETS, "customer_id", ["c-001"])]
+    ]
+    assert not any("전체" in o.label for o in asked.options)
     # R review side finding 1: the spec already holds that table to the term's values,
-    # on its own column or through a table it is joined to: counted with it, nothing said.
+    # on its own column or through a table it is joined to: counted with it, nothing asked.
     held = tickets.model_copy(
         update={"filters": [Condition(table=TICKETS, column="customer_id", op="=", value="c-001")]}
     )
-    assert uncovered_notes(data, held, "티켓 수") == []
+    assert uncovered_reads(data, held, "티켓 수") == []
     joined = tickets.model_copy(
         update={
             "filters": [Condition(table=DEVICES, column="customer_id", op="in", value=["c-001"])]
         }
     )
-    assert uncovered_notes(data, joined, "티켓 수") == []
-    # A condition on another column holds nothing of it: said.
+    assert uncovered_reads(data, joined, "티켓 수") == []
+    # A condition on another column holds nothing of it: still unknown.
     other = tickets.model_copy(
         update={"filters": [Condition(table=TICKETS, column="ticket_id", op="=", value="c-001")]}
     )
-    assert [n.code for n in uncovered_notes(data, other, "티켓 수")] == [
-        "scope.default_filter_uncovered"
-    ]
-    # A question naming another customer, or all of them: lifted, nothing said.
-    assert uncovered_notes(data, tickets, "전체 고객사 티켓 수") == []
+    assert len(uncovered_reads(data, other, "티켓 수")) == 1
+    # A question naming all customers lifts the default: nothing to ask.
+    assert uncovered_reads(data, tickets, "전체 고객사 티켓 수") == []
+    # SQL a path wrote over the tickets is not kept for a question keeping the default.
+    assert len(uncovered_tables(data, "티켓 수", {TICKETS})) == 1
+    assert uncovered_tables(data, "전체 고객사 티켓 수", {TICKETS}) == []
     # Reached once the person adds it: nothing missing.
     both = _customer_concept(customers(ours()))
     assert uncovered(both, both.terms[0]) == []

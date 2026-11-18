@@ -914,30 +914,16 @@ def test_a_split_part_that_asks_back_ends_the_turn_on_its_card(
     app.state.question_runner.split_questions = True
     routing = Model(tool("ask", {"question": compound}))
     receipt = create(client, as_user, connected, question=compound)
-    offered = run(app, routing, connected, receipt["turn"]["id"])
-    first = enabled.get(connected, receipt["turn"]["id"], "alice")
-    assert first.status == "completed" and len(routing.requests) == 1
-    gate = app.state.questions.get(connected, first.question_ids[0])
-    assert gate.status == "needs_clarification" and gate.parts == []
-    assert [part.question for part in gate.answer.scope_selection.parts] == ["결제 건수", ambiguous]
-    assert not any(event["type"] == "result_ready" for event in offered)
-    confirmed = create(
-        client,
-        as_user,
-        connected,
-        nonce="split-child-choice-confirm",
-        question=compound,
-        conversation_id=first.conversation_id,
-        reply_to=gate.id,
-        reply={"scope_selection_id": gate.answer.scope_selection.id, "selected_parts": [0, 1]},
-    )
-    after_choice = Model()
-    events = run(app, after_choice, connected, confirmed["turn"]["id"])
-    turn = enabled.get(connected, confirmed["turn"]["id"], "alice")
-    assert turn.status == "completed" and after_choice.requests == []
-    assert events[-2]["question"]["answer"]["message"] == "어느 게임인가요?"
+    # Both parts run at once, nothing to pick (answer._split, 2026-11-19): the part asked
+    # back ends the turn on its own card, which the model is not given to paraphrase.
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert turn.status == "completed" and len(routing.requests) == 1
     parent = app.state.questions.get(connected, turn.question_ids[0])
+    assert parent.status == "split" and parent.answer.scope_selection is None
+    assert events[-2]["question"]["answer"]["message"] == "어느 게임인가요?"
     parts = [app.state.questions.get(connected, id) for id in parent.parts]
+    assert [p.question for p in parts] == ["결제 건수", ambiguous]
     assert sorted(p.status for p in parts) == ["answered", "needs_clarification"]
     assert all(p.agent_turn_id == turn.id for p in parts)
 

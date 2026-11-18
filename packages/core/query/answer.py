@@ -41,6 +41,8 @@ from core.query.default_filter import (
     sql_scope,
     unapplied_defaults,
     unapplied_notes,
+    uncovered_reason,
+    uncovered_tables,
     with_default_filters,
 )
 from core.query.defined_rows_said import defined_rows_unsaid
@@ -562,21 +564,39 @@ def _rest_compiled(
     return rest, compiled, replace(reading, spec=rest, read=read), said
 
 
-# Historical automatic fan-out size, retained for old part-wait budget compatibility.
-# New model-proposed multi-query work always waits for an explicit selection.
+# The independent queries a person's question is answered as, all of them, without
+# asking which (2026-11-19: "둘 다 요청했다면 두 조회를 모두 수행"); more are offered.
 MOST_PARTS = 4
 
 
 def _split(result: Answer, parts: list[str], split: bool, part: bool = False) -> Answer:
-    """Offer every independent query before execution, including a child's subqueries.
-
-    Only an explicit saved selection in the application runner starts split jobs.
-    Disabled splitting and unbounded proposals never fall through to a path that
-    could execute just one query under the whole question's label.
+    """A question asking independent computations is answered as all of them: up to
+    MOST_PARTS, each asked as a question of its own (status split), which asks back only
+    what of it is undecided (a service, a period, a definition). Splitting is how it is
+    executed, not a choice the person makes: two requests that do not contradict are both
+    run. More than that, or a part splitting again, is offered as a saved selection
+    first, so that no unbounded fan-out starts. Disabled splitting and unbounded proposals
+    never fall through to a path that could execute just one query under the whole
+    question's label.
     """
     from core.query.asked_words import asked as ask_reader
 
     listed = " / ".join(parts)
+    if (
+        split
+        and not part
+        and 1 < len(parts) <= MOST_PARTS
+        and scope_selection(result.question, result.knowledge_version, parts) is not None
+    ):
+        return result.model_copy(
+            update={
+                "status": "split",
+                "parts": list(parts),
+                "scope_selection": None,
+                "clarification": None,
+                "message": ask_reader("selected_scopes", options="", count=str(len(parts))),
+            }
+        )
     if not split and not part:
         said = ask_reader("split_disabled", options=listed)
         return result.model_copy(
@@ -3738,6 +3758,22 @@ def _cascade(
                         kind=DEFAULT_UNAPPLIED,
                         code=DEFAULT_UNAPPLIED,
                         reason=got.message,
+                        sql=got.sql,
+                    )
+                )
+                continue
+            if got.status == "answered" and (
+                unreached := uncovered_tables(seen, question, _logical_reads(seen, got.sql), used)
+            ):
+                # A table the asker's default filter does not reach, counted unscoped by
+                # this path: not kept (2026-11-19), asked or refused by the spec path.
+                scope_refused = True
+                passed.append(
+                    Fallthrough(
+                        engine=path.engine,
+                        kind=DEFAULT_UNAPPLIED,
+                        code=DEFAULT_UNAPPLIED,
+                        reason=uncovered_reason(seen, unreached),
                         sql=got.sql,
                     )
                 )

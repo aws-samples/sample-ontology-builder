@@ -118,7 +118,11 @@ SYSTEM = [
             "established one, call clarify (kind choice) with one option per product or "
             "service the evidence came from (ref: one of its document ids) before answering. "
             "A question asking which product or service does something is answered, not asked "
-            "back. Do not merge entities by name or count copied pages as "
+            "back. A question asking which items meet a requirement (which licenses a profile "
+            "needs, which settings allow something) is answered with every item the evidence "
+            "names for it, including legacy, transferable or older variants and those in "
+            "notes or footnotes, each with its source; never only the current or commonest "
+            "ones. Do not merge entities by name or count copied pages as "
             "independent agreement. A relation type marked approved does not certify an individual "
             "document claim. Use the source revisions returned by tools; a changed-source error "
             "must not be worked around by mixing versions.\n"
@@ -1735,6 +1739,54 @@ class AgentLoop:
             and read_anything(turn.messages)
         )
 
+    async def _script_checked(self, turn: AgentTurn) -> None:
+        """A Korean reply's Chinese or Japanese characters it slipped into (answer_script),
+        put back in Hangul: a short call only when one is found, its words checked."""
+        from application.questions.answer_script import (
+            REPAIR_TOOL,
+            material,
+            repair_request,
+            replaced,
+            replacements,
+            stray_runs,
+        )
+
+        # What the turn read, its results as they came (a compacted transcript drops them).
+        read = material(turn.messages) + json.dumps(
+            [getattr(call, "result", None) for call in getattr(turn, "calls", [])],
+            ensure_ascii=False,
+            default=str,
+        )
+        runs = stray_runs(turn.text, turn.response_language, read)
+        if not runs:
+            return
+        words: dict[str, str] = {}
+        try:
+            asked = [{"role": "user", "content": [{"text": repair_request(turn.text, runs)}]}]
+            model = self.model
+            reply = (
+                await model.complete(
+                    turn.model_id or "", asked, [REPAIR_TOOL], 400, forced="record_hangul"
+                )
+                if isinstance(model, ComposingAgentModel)
+                else await model.complete(turn.model_id or "", asked, [REPAIR_TOOL], 400)
+            )
+            use = next((b["toolUse"] for b in reply.content if "toolUse" in b), None)
+            words = replacements(use.get("input") if use else None, runs)
+        except Exception as error:  # the reply is kept as it was; never lost to a repair
+            log.warning(
+                "agent.script_repair_failed turn=%s error=%s", turn.id, type(error).__name__
+            )
+        log.info("agent.script_slip turn=%s runs=%d repaired=%d", turn.id, len(runs), len(words))
+        if not words:
+            return
+        turn.text = replaced(turn.text, words)
+        if turn.answer_sections:
+            turn.answer_sections = [
+                {**section, "text": replaced(str(section.get("text", "")), words)}
+                for section in turn.answer_sections
+            ]
+
     async def _composed_before(self, turn: AgentTurn) -> bool:
         """Whether the turn is answered with the answer composed before a coverage repair
         (composed_fallback), when one is kept; False when none is, or saying it fails."""
@@ -1830,6 +1882,7 @@ class AgentLoop:
                 turn.text = text_held(text, row_cuts(turn.messages))
             # The data's dates the words claim are those the tools' results measured.
             turn.text = checked(turn.text, measured_in(turn))
+            await self._script_checked(turn)
             if not await self._coverage_ready(turn):
                 return True
             said(turn)
@@ -1970,6 +2023,8 @@ class AgentLoop:
                     [AnswerSection.model_validate(s) for s in turn.answer_sections],
                     turn.response_language or "ko",
                 )
+            if not turn.published_sections:
+                await self._script_checked(turn)
             if not await self._coverage_ready(turn, call_id):
                 return True
             said(turn)

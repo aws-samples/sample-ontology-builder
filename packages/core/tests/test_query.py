@@ -3645,8 +3645,9 @@ def test_the_engine_s_question_back_is_said_in_labels_never_ids():
     assert got.clarification.options[0].refers == [TermRef(**ref)]
 
 
-def test_independent_computations_wait_for_selection_and_go_no_further():
-    """Two computations are offered together before either runs, with no fall-through."""
+def test_independent_computations_are_all_run_and_go_no_further():
+    """Two computations the person asked are both run as parts (2026-11-19), with no
+    fall-through; more than MOST_PARTS are offered together before any runs."""
     parts = ["7월 매출 전후 비교", "7월 20일 국가별 매출"]
     called = []
     split = {"answerable": False, "reason": "두 계산", "parts": parts}
@@ -3655,14 +3656,9 @@ def test_independent_computations_wait_for_selection_and_go_no_further():
         lambda *_: result_rows(),
         [Path("direct", lambda *_: called.append(1) or PathAnswer(status="failed"))],
     )
-    assert (result.status, result.parts, result.fallthrough, called) == (
-        "needs_clarification",
-        [],
-        [],
-        [],
-    )
-    assert [item.question for item in result.scope_selection.parts] == parts
-    # Larger proposals require the same explicit choice before execution.
+    assert (result.status, result.parts, result.fallthrough, called) == ("split", parts, [], [])
+    assert result.scope_selection is None
+    # Larger proposals require an explicit choice before execution.
     many = {**split, "parts": [f"질문 {i}" for i in range(5)]}
     assert ask(FakeModel(many), lambda *_: result_rows()).status == "needs_clarification"
     again = answer(
