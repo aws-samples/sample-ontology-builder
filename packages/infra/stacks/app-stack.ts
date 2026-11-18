@@ -2053,7 +2053,7 @@ export class AppStack extends Stack {
       // A question past the linking target searches the knowledge index for its items
       // (application/knowledge/knowledge_search.py); which questions are sent a selection.
       KNORIA_KNOWLEDGE_SEARCH: process.env.KNORIA_KNOWLEDGE_SEARCH ?? '1',
-      KNORIA_KNOWLEDGE_SELECTION: process.env.KNORIA_KNOWLEDGE_SELECTION ?? 'large',
+      KNORIA_KNOWLEDGE_SELECTION: process.env.KNORIA_KNOWLEDGE_SELECTION ?? 'all',
       KNORIA_KNOWLEDGE_LINKING: process.env.KNORIA_KNOWLEDGE_LINKING ?? 'wide',
       KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,
       KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,

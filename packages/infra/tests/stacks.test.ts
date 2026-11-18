@@ -528,7 +528,7 @@ describe('app', () => {
         const variables = reader.Properties.Environment.Variables;
         if (name !== 'McpFunction') {
           expect(variables.KNORIA_KNOWLEDGE_SEARCH, name).toBe('1');
-          expect(variables.KNORIA_KNOWLEDGE_SELECTION, name).toBe('large');
+          expect(variables.KNORIA_KNOWLEDGE_SELECTION, name).toBe('all');
           expect(variables.KNORIA_MEANING_WRITES, name).toBe('0');
         }
       }
