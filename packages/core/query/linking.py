@@ -542,6 +542,7 @@ def link(
         # BM25's tables as they are, not connected through more: the words of the question
         # they hold (a role, a permission) let it be seen what it may mean.
         tables = tables | twins | region_copies(snapshot, twins) | frozenset(ranked[:most])
+    tables = _one_member(snapshot, tables, set(seeded) | set(picked))
     log.info(
         "linking.chosen %s",
         json.dumps(
@@ -569,6 +570,21 @@ def link(
         found=searched,
         whole=whole & frozenset(tables),
     )
+
+
+def _one_member(snapshot: KnowledgeSnapshot, tables: set[str], chosen: set[str]) -> set[str]:
+    """`tables` with each confirmed partitioned family (partitions.confirmed: a table a
+    period) by the members the pick or a name chose, else its first: a spec reads one
+    member, the others combined, so a member another way found adds nothing but a wrong
+    one to read. BM25 matched "상위 3개" to five families' _03 months, and the spec read
+    those payments for rentals (2026-11-18)."""
+    from core.knowledge.partitions import confirmed
+
+    families = confirmed(snapshot)
+    for family in {families[t] for t in tables if t in families}:
+        members = set(family)
+        tables = (tables - members) | (members & chosen or {family[0]})
+    return tables
 
 
 def linked(snapshot: KnowledgeSnapshot, chosen: Linked) -> KnowledgeSnapshot:

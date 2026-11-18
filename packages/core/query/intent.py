@@ -813,12 +813,16 @@ def to_spec(
     )
     if failed:
         messages.extend(_sent_back(*failed))
+    from core.query.prompt_aliases import aliases
+
+    # The request's generated ids as short aliases, read back from its answer below.
+    names = aliases(snapshot)
     response = converse_within(
         client,
         "intent",
         modelId=model_id,
-        system=system,
-        messages=messages,
+        system=names.minted(system),
+        messages=names.minted(messages),
         toolConfig={
             "tools": [tool_spec(snapshot, membership=membership)],
             "toolChoice": {"tool": {"name": "record_query"}},
@@ -832,6 +836,7 @@ def to_spec(
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     if tool is None:
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
+    tool = {**tool, "input": names.unmint(tool["input"])}
     answer = _unwrapped(tool["input"])
     from core.query.membership_intent import INVALID, declared, raw_marker
 
