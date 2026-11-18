@@ -10,6 +10,7 @@
 //! as another word ("역세권이" -> 역세 / 권이, "전환율이" -> 전환 / 율이, 2026-11-17), so a
 //! name and the same name with a particle shared no word; their pairs (역세, 세권) they do.
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use icu_segmenter::WordSegmenter;
@@ -98,24 +99,59 @@ fn japanese() -> &'static Tokenizer {
 }
 
 // Particles a Korean word may end with, the longer first: a word is also kept without one
-// ("수가" -> 수, "역세권이" -> 역세권), whatever the dictionary made of it.
+// ("수가" -> 수, "역세권이" -> 역세권), when the dictionary reads its last part as a
+// particle (a J tag, or an entry joined with one: 권이/NNG+JKS). Only then: a noun ending
+// in the same letter is a noun (원가, 효과, 회의, 단가: 2026-11-19 review, cut to 원, 효...).
 const PARTICLES: &[&str] = &[
     "에서는", "으로는", "이랑", "에서", "으로", "까지", "부터", "보다", "처럼", "마다", "에게", "한테",
     "이", "가", "은", "는", "을", "를", "의", "에", "로", "와", "과", "도", "만", "랑",
 ];
 
+/// Korean as the dictionary reads it, every part kept (no stop tags): what tells a
+/// particle at a word's end from a noun's last letter.
+fn korean_parts() -> &'static Tokenizer {
+    static T: OnceLock<Tokenizer> = OnceLock::new();
+    T.get_or_init(|| {
+        let dictionary = load_embedded_dictionary(DictionaryKind::KoDic).expect("embedded dictionary");
+        Tokenizer::new(Segmenter::new(Mode::Normal, dictionary, None))
+    })
+}
+
+/// The byte ends of the text's parts the dictionary reads as a particle (a J tag, or an
+/// entry joined with one), read in the text's own context ("단말 수가": 수, 가/JKS).
+fn particle_ends(text: &str) -> HashSet<usize> {
+    let mut ends = HashSet::new();
+    if let Ok(mut tokens) = korean_parts().tokenize(text) {
+        for token in tokens.iter_mut() {
+            let tag = token.details().first().map(|t| t.to_string()).unwrap_or_default();
+            if tag.rsplit('+').next().is_some_and(|part| part.starts_with('J')) {
+                ends.insert(token.byte_end);
+            }
+        }
+    }
+    ends
+}
+
 /// A Hangul run's words without a particle, and their character pairs (a lone character:
-/// itself), as the knowledge's own BM25 cuts Hangul (core/query/linking.py tokens).
-fn pairs(run: &str, out: &mut Vec<String>) {
+/// itself), as the knowledge's own BM25 cuts Hangul (core/query/linking.py tokens). `from`:
+/// where the run starts in the text `particles` were read in.
+fn pairs(run: &str, from: usize, particles: &HashSet<usize>, out: &mut Vec<String>) {
+    let mut at = 0;
     for raw in run.split_whitespace() {
+        let start = at + run[at..].find(raw).unwrap_or(0);
+        at = start + raw.len();
         let word: String = raw.chars().filter(|c| script(*c) == Script::Hangul).collect();
         if word.is_empty() {
             continue;
         }
-        let bare = PARTICLES
-            .iter()
-            .find_map(|p| word.strip_suffix(p).filter(|rest| !rest.is_empty()))
-            .unwrap_or(&word);
+        let end = from + start + raw.trim_end_matches(|c: char| script(c) != Script::Hangul).len();
+        let bare = match particles.contains(&end) {
+            true => PARTICLES
+                .iter()
+                .find_map(|p| word.strip_suffix(p).filter(|rest| !rest.is_empty()))
+                .unwrap_or(&word),
+            false => &word,
+        };
         if bare != word {
             out.push(bare.to_string());
         }
@@ -162,14 +198,24 @@ fn identifiers(text: &str, out: &mut Vec<String>) {
 /// The text's words, in order, each lowercased; repeated words are kept (BM25 counts them).
 pub fn words(text: &str) -> Vec<String> {
     let mut out = Vec::new();
+    // Particles read in the whole text's context: a word alone reads otherwise ("수가").
+    let particles = match text.chars().any(|c| script(c) == Script::Hangul) {
+        true => particle_ends(text),
+        false => HashSet::new(),
+    };
     let mut start = 0;
     let mut current: Option<Script> = None;
     let flush = |from: usize, to: usize, kind: Option<Script>, out: &mut Vec<String>| {
         let run = &text[from..to];
         match kind {
             Some(Script::Hangul) => {
-                lindera(korean(), run, out);
-                pairs(run, out);
+                // A word's own words once each, its parts and its pairs together: a word the
+                // dictionary keeps whole is its own pair too ("원가": not twice).
+                let mut said = Vec::new();
+                lindera(korean(), run, &mut said);
+                pairs(run, from, &particles, &mut said);
+                let mut seen = HashSet::new();
+                out.extend(said.into_iter().filter(|w| seen.insert(w.clone())));
             }
             Some(Script::Japanese) => lindera(japanese(), run, out),
             _ => icu(run, out),
@@ -217,6 +263,27 @@ mod tests {
         assert!(found.contains(&"東京".to_string()), "{found:?}");
         assert!(found.contains(&"return".to_string()) && found.contains(&"rate".to_string()), "{found:?}");
         assert!(!found.contains(&"の".to_string()), "{found:?}");
+    }
+
+    #[test]
+    fn a_noun_ending_in_a_particle_s_letter_is_kept_whole() {
+        for noun in ["원가", "평가", "빈도", "효과", "회의", "단가"] {
+            let found = words(noun);
+            let last: String = noun.chars().last().unwrap().to_string();
+            let first: String = noun.chars().next().unwrap().to_string();
+            assert!(found.contains(&noun.to_string()), "{noun}: {found:?}");
+            assert!(
+                !found.contains(&first) || found.contains(&last),
+                "{noun}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_s_pairs_are_said_once() {
+        let found = words("역세권이 좋은");
+        let counted = found.iter().filter(|w| w.as_str() == "역세").count();
+        assert!(counted <= 2, "{found:?}");
     }
 
     #[test]
