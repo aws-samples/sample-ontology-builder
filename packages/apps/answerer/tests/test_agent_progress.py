@@ -332,26 +332,9 @@ def test_a_split_shows_its_settled_part_alone_never_the_part_that_asks_back(
     app.state.question_runner.model_client = Asking
     app.state.question_runner.split_questions = True
     receipt = create(client, as_user, connected, question=compound)
-    offered = run(app, Model(tool("ask", {"question": compound})), connected, receipt["turn"]["id"])
-    first = enabled.get(connected, receipt["turn"]["id"], "alice")
-    gate = app.state.questions.get(connected, first.question_ids[0])
-    assert gate.status == "needs_clarification" and gate.parts == []
-    assert gate.answer.scope_selection is not None
-    assert "result_ready" not in kinds(offered) and first.ready == []
-    confirmed = create(
-        client,
-        as_user,
-        connected,
-        nonce="split-progress-confirm",
-        question=compound,
-        conversation_id=first.conversation_id,
-        reply_to=gate.id,
-        reply={"scope_selection_id": gate.answer.scope_selection.id, "selected_parts": [0, 1]},
-    )
-    after_choice = Model()
-    events = run(app, after_choice, connected, confirmed["turn"]["id"])
-    assert after_choice.requests == []
-    turn = enabled.get(connected, confirmed["turn"]["id"], "alice")
+    # Both parts run at once (answer._split, 2026-11-19), nothing to pick first.
+    events = run(app, Model(tool("ask", {"question": compound})), connected, receipt["turn"]["id"])
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
     parent = app.state.questions.get(connected, turn.question_ids[0])
     parts = {id: app.state.questions.get(connected, id) for id in parent.parts}
     answered = [id for id, part in parts.items() if part.status == "answered"]
