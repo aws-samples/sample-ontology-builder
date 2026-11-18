@@ -132,10 +132,17 @@ def answers_in_knowledge_ids(app, model, scoped):
     plain = model.converse
 
     def converse(**request):
+        from core.query.prompt_aliases import ALIAS
+
         shown = str(request)
-        for project in list(app.state.knowledge._active):
+        active = list(app.state.knowledge._active)
+        for project in active:
             tables, _ = scoped._names(project)
-            if any(id in shown for id in tables.values()):
+            # A QuerySpec request names the ids by aliases (query/prompt_aliases.py): one
+            # project's then, the only one active.
+            if any(id in shown for id in tables.values()) or (
+                len(active) == 1 and ALIAS.search(shown)
+            ):
                 model.spec = scoped(project, model.spec)
                 break
         return plain(**request)
