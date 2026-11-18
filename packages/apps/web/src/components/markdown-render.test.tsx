@@ -163,3 +163,12 @@ test('long received passages keep graphemes and bound animation elements without
     Math.max(...spans.map((span) => parseFloat(span.style.getPropertyValue('--word-delay')))),
   ).toBeLessThanOrEqual(900);
 });
+
+test('a range written with one tilde is a range, never struck-through text', () => {
+  const text = '전체 기간(2022년 1월~2026년 7월)이고, 매장 2는 314~377건이었습니다.';
+  const { container, rerender } = render(<MarkdownRender text={text} />);
+  expect(container.querySelector('del')).toBeNull();
+  expect(container.textContent).toBe(text);
+  rerender(<MarkdownRender text="a ~~struck~~ word" />);
+  expect(container.querySelector('del')?.textContent).toBe('struck');
+});
