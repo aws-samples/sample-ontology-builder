@@ -189,7 +189,12 @@ def check_quote(quote: str | None, question: str | None) -> None:
     quote (a spec stored before quotes were asked) nothing is checked here."""
     if quote is None:
         return
-    if question is not None and _unspaced(quote) not in _unspaced(question):
+    from core.query.service_choice import person_words
+
+    # An agent's calculation is asked in its own words; the person's are the question's
+    # too (a date the person said that the agent's rewording left out, 2026-11-18).
+    said = [w for w in (question, person_words()) if w is not None]
+    if said and not any(_unspaced(quote) in _unspaced(w) for w in said):
         raise ResolveError("period.quote_not_asked", quote=quote)
     if not states_year(quote):
         raise ResolveError("period.quote_without_year", quote=quote)
