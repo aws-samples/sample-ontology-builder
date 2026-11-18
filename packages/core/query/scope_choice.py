@@ -19,13 +19,15 @@ own value (its customer's id) asks nothing either: the person said whose rows.
 
 from collections.abc import Callable
 
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.knowledge.labels import note_names
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked as asked_sentence
 from core.query.asker import asker
 from core.query.default_filter import (
     _kinds,
     placed_refs,
+    roles,
     with_default_filters,
 )
 from core.query.default_reading import (
@@ -198,3 +200,42 @@ def picked_all_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Note]
         )
         for term, _ in _defaults(snapshot, spec)[:1]
     ]
+
+
+def uncovered_choice(
+    snapshot: KnowledgeSnapshot, missing: list[tuple[TermKnowledge, TermRef]]
+) -> Clarification:
+    """The question back for a default filter that does not reach a table the spec reads
+    (default_filter.uncovered_reads): which of that table's columns of the term's kind is
+    the asker's, one option each (an upload's customer, its uploader's), the term's values
+    held on it. Every customer is no option: it is the person's to ask for, by its words,
+    never a default left unapplied made good (2026-11-19)."""
+    term, ref = missing[0]
+    table = snapshot.table(ref.table or "")
+    shown = note_names(snapshot).get(table.id, table.label or table.name)
+    values = ", ".join(sorted(ref.values))
+    labels = {c.name: c.label or c.name for c in table.columns}
+    options = [
+        Option(
+            label=f"{labels.get(column, column)} 기준"[:120],
+            description=f"{shown}의 {labels.get(column, column)}이(가) {values}인 행"[:300],
+            meaning=(
+                f"'{term.term}'은(는) {shown}에서 {labels.get(column, column)}({column})이 "
+                f"{values}인 행"
+            ),
+            refers=[TermRef(table=table.id, column=column, values=list(ref.values))],
+        )
+        for column in roles(snapshot, ref)
+        if column in labels
+    ]
+    return Clarification(
+        kind="choice",
+        term=term.term,
+        question=asked_sentence(
+            "uncovered_scope",
+            word=term.term,
+            table=shown,
+            options=", ".join(o.label for o in options),
+        ),
+        options=options,
+    )

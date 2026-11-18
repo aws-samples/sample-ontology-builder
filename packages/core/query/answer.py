@@ -41,6 +41,8 @@ from core.query.default_filter import (
     sql_scope,
     unapplied_defaults,
     unapplied_notes,
+    uncovered_reason,
+    uncovered_tables,
     with_default_filters,
 )
 from core.query.defined_rows_said import defined_rows_unsaid
@@ -3738,6 +3740,22 @@ def _cascade(
                         kind=DEFAULT_UNAPPLIED,
                         code=DEFAULT_UNAPPLIED,
                         reason=got.message,
+                        sql=got.sql,
+                    )
+                )
+                continue
+            if got.status == "answered" and (
+                unreached := uncovered_tables(seen, question, _logical_reads(seen, got.sql), used)
+            ):
+                # A table the asker's default filter does not reach, counted unscoped by
+                # this path: not kept (2026-11-19), asked or refused by the spec path.
+                scope_refused = True
+                passed.append(
+                    Fallthrough(
+                        engine=path.engine,
+                        kind=DEFAULT_UNAPPLIED,
+                        code=DEFAULT_UNAPPLIED,
+                        reason=uncovered_reason(seen, unreached),
                         sql=got.sql,
                     )
                 )
