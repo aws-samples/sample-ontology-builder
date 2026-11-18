@@ -127,12 +127,12 @@ def test_a_name_many_items_share_adds_no_table_but_keeps_them_where_linked(monke
     assert len(chosen.found.metrics) == 10
 
 
-def test_lean_linking_keeps_the_pick_and_the_seeds_whole_and_leaves_bm25_out(monkeypatch):
+def test_lean_linking_keeps_the_pick_and_the_seeds_whole_and_bm25_s_by_their_keys(monkeypatch):
     held = known()
     monkeypatch.setattr(linking, "pick_tables", lambda *a, **k: (["d.noise3"], {}))
     lean = linking.link("청솔지표 noise7 x", held, client=None, model_id="m", most=2, lean=True)
-    # BM25 alone named noise7: not linked when the model picked.
-    assert "d.noise7" not in lean.tables
+    # BM25 alone named noise7: linked, by its keys (not whole) once the model picked.
+    assert "d.noise7" in lean.tables and "d.noise7" not in lean.whole
     assert {"d.noise3", "d.visits", "d.users"} <= lean.tables
     assert lean.whole == {"d.noise3", "d.visits", "d.users"}
     # id, label, role and identity; no description
