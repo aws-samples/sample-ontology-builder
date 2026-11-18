@@ -46,6 +46,12 @@ def rule_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str]) -> set[str]:
     return selected
 
 
+# What a table shown by its keys keeps (lean linking, Linked.whole) of the columns and
+# metrics its words match, the closest first: a whole table keeps 12 and 4.
+LEAN_COLUMNS = 4
+LEAN_METRICS = 2
+
+
 def needed_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str], question: str) -> set[str]:
     """Connect selected resources by shortest known paths; do not add every neighbour."""
     known = {table.id for table in snapshot.tables}
@@ -132,10 +138,13 @@ def detail(
     by_table: dict[str, list[MetricKnowledge]] = defaultdict(list)
     for metric in metrics:
         by_table[metric.table].append(metric)
+    shown_whole = set(whole)
     selected_metrics = {
         m.id
-        for rows in by_table.values()
-        for m in sorted(rows, key=lambda m: (-scored[m.id], m.id))[:4]
+        for table_id, rows in by_table.items()
+        for m in sorted(rows, key=lambda m: (-scored[m.id], m.id))[
+            : LEAN_METRICS if compact and shown_whole and table_id not in shown_whole else 4
+        ]
     }
     selected_metrics.update(
         m.id for m in metrics if named([m.name, m.label, *m.synonyms], question)
@@ -241,10 +250,19 @@ def detail(
                 for c in table.columns
             }
         ).rank(question)
-        important.update(name for name, score in ranked_columns[:12] if score > 0)
+        # A table shown by its keys (lean, not one the question is about) keeps fewer of
+        # the columns its words match: the closest ones, as a whole table keeps twelve.
+        keyed = lean and bool(whole)
+        matched = {
+            c.name for c in table.columns if named([c.name, c.label, *c.synonyms], question)
+        } | {name for name, score in ranked_columns[: LEAN_COLUMNS if keyed else 12] if score > 0}
+        important |= matched
         columns = []
         for column in table.columns:
             kept = column.name in important
+            # A key or join part of a table shown by its keys is its name and type only;
+            # its description and values are for a column the question's words match.
+            described = kept and (not keyed or column.name in matched)
             relevant_values = [
                 value
                 for value in column.values
@@ -272,16 +290,18 @@ def detail(
                 kept = True
             if lean and not kept:
                 continue
+            if said_labels or relevant_values:
+                described = True
             if column.code_domain:
                 coded[column.code_domain].update(values[f"{table.id}.{column.name}"])
             columns.append(
                 column.model_copy(
                     update={
-                        "description": column.description if kept else "",
-                        "source_description": column.source_description if kept else "",
-                        "synonyms": column.synonyms if kept else [],
+                        "description": column.description if described else "",
+                        "source_description": column.source_description if described else "",
+                        "synonyms": column.synonyms if described else [],
                         "values": relevant_values,
-                        "value_labels": labels if kept else {},
+                        "value_labels": labels if described else {},
                     }
                 )
             )
