@@ -503,10 +503,13 @@ def link(
     prompt's detail. The knowledge search's (`found`) are weaker: the tables it names
     (its strongest hits') are added, and its items are kept where their tables are.
 
-    Lean: BM25's tables only when the model's pick failed (on the right answers'
-    knowledge they added none the pick and the seeds missed, 2026-11-17: 15 of 15 cases
-    whole either way, 13 tables instead of 20), the picked and seeded tables whole and the
-    rest by their keys (Linked.whole)."""
+    Lean: the picked and seeded tables whole, connected by their shortest joins; the rest
+    (joined through, the picked tables' twins, BM25's own tables without the paths
+    to them) by their keys and the columns asked for (Linked.whole). BM25's tables are
+    kept so: on the right answers' SQL they added no table the pick missed
+    (2026-11-17), but a question rightly asked back reads them, such as the role and
+    permission tables of "the services Red has rights to" (2026-11-18: left out, the
+    model found no definition and asked what was meant instead of which services)."""
     from core.query.follow_up import TEST_LABEL
     from core.query.seeds import named, named_widely
 
@@ -536,7 +539,9 @@ def link(
         # The tables the question is about, as every service holds them: shown by their
         # keys (not whole), so that a spec reading one service's is asked which.
         twins = service_twins(snapshot, frozenset(seeded) | frozenset(picked))
-        tables = tables | twins | region_copies(snapshot, twins)
+        # BM25's tables as they are, not connected through more: the words of the question
+        # they hold (a role, a permission) let it be seen what it may mean.
+        tables = tables | twins | region_copies(snapshot, twins) | frozenset(ranked[:most])
     log.info(
         "linking.chosen %s",
         json.dumps(
