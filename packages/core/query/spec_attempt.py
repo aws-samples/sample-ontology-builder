@@ -17,7 +17,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.age_reference import age_reference
 from core.query.default_filter import (
     lifted_notes,
-    uncovered_notes,
+    uncovered_reads,
     with_default_filters,
 )
 from core.query.engines import Authored, SpecEngine, SpecRequest
@@ -217,11 +217,16 @@ def read_scope(
         )
     ) is not None:
         return ScopeReading(original, spec, asking=asking)
+    if not every and (missing := uncovered_reads(snapshot, spec, question)):
+        # The asker's scope not known on a table read: asked before counting, never the
+        # table's every row instead (2026-11-19).
+        from core.query.scope_choice import uncovered_choice
+
+        return ScopeReading(original, spec, asking=uncovered_choice(snapshot, missing))
     notes = (
         *service_notes,
         *lifted_notes(snapshot, original, question),
         *every,
-        *([] if every else uncovered_notes(snapshot, spec, question)),
     )
     return ScopeReading(original, spec, notes)
 

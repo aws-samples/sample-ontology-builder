@@ -226,6 +226,11 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "Several values begin with '{word}'. Which one do you mean? {options}",
         "ja": "「{word}」で始まる値が複数あります。どの値ですか? {options}",
     },
+    "uncovered_scope": {
+        "ko": "{table}에서는 '{word}'을(를) 어느 기준으로 볼까요? {options}",
+        "en": "In {table}, which column says '{word}'? {options}",
+        "ja": "{table}では「{word}」をどの基準で見ますか? {options}",
+    },
     "scope": {
         "ko": "'{word}' 기준으로 볼 범위를 골라 주세요. {options}",
         "en": "Choose the scope to read '{word}' over. {options}",

@@ -1109,3 +1109,49 @@ def test_direct_sql_holding_the_default_only_under_an_or_is_written_again():
     assert (given.status, given.engine) == ("answered", "direct"), given.message
     assert ran == [HELD]  # the OR never ran
     assert _codes(given) == ["scope.default_filter"]
+
+
+def test_the_scope_said_in_another_role_of_the_table_is_not_held_in_this_one_too():
+    """2026-11-19: uploads hold the customer they are for (the default's column) and the
+    customer whose person uploaded them; "우리 회사가 직접 업로드한" holds the uploader's,
+    and the upload's own customer is not held to ours as well."""
+    from core.knowledge.model import Concept, ConceptBinding
+
+    uploads = table(
+        "dw.uploads",
+        [
+            column("upload_id", "string", "identifier"),
+            column("customer_id", "string", "identifier", values=["c-001", "c-002"]),
+            column("uploader_customer_id", "string", "identifier", values=["c-001", "r-009"]),
+        ],
+        key_columns=["upload_id"],
+        key_verified=True,
+    )
+    term = ours(refers=[TermRef(table="dw.uploads", column="customer_id", values=["c-001"])])
+    known = snapshot([uploads], [], terms=[term]).model_copy(
+        update={
+            "concepts": [
+                Concept(
+                    name="customer",
+                    label="고객사",
+                    bindings=[
+                        ConceptBinding(table="dw.uploads", columns=["customer_id"]),
+                        ConceptBinding(table="dw.uploads", columns=["uploader_customer_id"]),
+                    ],
+                )
+            ]
+        }
+    )
+    count = Measure(table="dw.uploads", aggregation="count", label="n")
+    plain = QuerySpec(answerable=True, measures=[count])
+    assert with_default_filters(known, plain, "업로드 건수").defaulted == [OURS]
+    direct = plain.model_copy(
+        update={
+            "filters": [
+                Condition(table="dw.uploads", column="uploader_customer_id", op="=", value="c-001")
+            ]
+        }
+    )
+    held = with_default_filters(known, direct, "우리 회사가 직접 업로드한 건수")
+    assert held.defaulted == []
+    assert [(c.column, c.value) for c in held.filters] == [("uploader_customer_id", "c-001")]
