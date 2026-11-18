@@ -61,13 +61,28 @@ def material(messages: Iterable[dict[str, Any]]) -> str:
     )
 
 
+def _open_spans(text: str) -> list[tuple[int, int]]:
+    """The spans of `text` outside quotes and code (_KEPT): where a slip is read and put
+    right; what is quoted or code is carried as written."""
+    spans, at = [], 0
+    for kept in _KEPT.finditer(text):
+        spans.append((at, kept.start()))
+        at = kept.end()
+    spans.append((at, len(text)))
+    return [(start, end) for start, end in spans if start < end]
+
+
 def stray_runs(text: str, language: str | None, read: str) -> list[str]:
     """The runs of Han or Kana characters a Korean reply (`language` ko, or none and the
     reply mostly Hangul) has outside quotes and code that `read` does not hold."""
     if language not in (None, "ko") or len(_HANGUL.findall(text)) < _KOREAN_AT_LEAST:
         return []
-    prose = _KEPT.sub(" ", text)
-    return list(dict.fromkeys(run for run in _FOREIGN.findall(prose) if run not in read))
+    found = (
+        run.group(0)
+        for start, end in _open_spans(text)
+        for run in _FOREIGN.finditer(text, start, end)
+    )
+    return list(dict.fromkeys(run for run in found if run not in read))
 
 
 def repair_request(text: str, runs: list[str]) -> str:
@@ -96,12 +111,23 @@ def replacements(answer: Any, runs: list[str]) -> dict[str, str]:
 
 
 def replaced(text: str, words: dict[str, str]) -> str:
-    """`text` with each run replaced by its Korean word, a space kept before the Hangul
-    that follows a word now ending it ("该기기" -> "해당 기기")."""
-    for run, korean in sorted(words.items(), key=lambda kv: -len(kv[0])):
-        text = re.sub(
-            re.escape(run) + r"(?=[가-힣])",
-            korean + " ",
-            text,
-        ).replace(run, korean)
-    return text
+    """`text` with each run, where it stands outside quotes and code, replaced by its
+    Korean word, a space kept before the Hangul that follows a word now ending it
+    ("该기기" -> "해당 기기"). The same characters quoted or in code are left as written."""
+    if not words:
+        return text
+    pattern = re.compile("|".join(re.escape(r) for r in sorted(words, key=len, reverse=True)))
+
+    def put(piece: str) -> str:
+        return pattern.sub(
+            lambda m: words[m.group(0)] + (" " if _HANGUL.match(piece, m.end()) else ""),
+            piece,
+        )
+
+    out, at = [], 0
+    for start, end in _open_spans(text):
+        out.append(text[at:start])
+        out.append(put(text[start:end]))
+        at = end
+    out.append(text[at:])
+    return "".join(out)
