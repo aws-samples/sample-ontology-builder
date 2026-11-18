@@ -4,6 +4,8 @@ conversation, asked at its question's time by its person, read within that perso
 scope exactly as if asked alone (erased with the project like any question:
 test_project_deletion.py)."""
 
+import json
+
 from application.projects.access import Role
 
 CONFIG = {
@@ -14,6 +16,13 @@ CONFIG = {
 }
 SALES = "game_dw.sales_txn.sales_txn_rows"
 COMPOUND = "7월 결제 건수와 가입 유저 수"
+
+
+def asked_question(request) -> str:
+    """The question a request asks (its payload's), not the person's words sent beside it
+    (person_said) nor a retry's text after it."""
+    asked = [m for m in request["messages"] if '"question"' in m["content"][0]["text"]]
+    return json.loads(asked[-1]["content"][0]["text"])["question"]
 
 
 class Routed:
@@ -27,8 +36,7 @@ class Routed:
 
     def converse(self, **request):
         # The question is the conversation's last asking; a retry follows it.
-        asked = [m for m in request["messages"] if '"question"' in m["content"][0]["text"]]
-        text = asked[-1]["content"][0]["text"]
+        text = asked_question(request)
         self.calls.append(text)
         if COMPOUND in text:
             spec = {"answerable": False, "reason": "두 계산", "parts": ["결제 건수", "유저 수"]}
@@ -203,7 +211,7 @@ def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_ow
 
     class Asking(Routed):
         def converse(self, **request):
-            text = request["messages"][-1]["content"][0]["text"]
+            text = asked_question(request)
             if COMPOUND in text:
                 parts = ["결제 건수", ambiguous]
                 spec = {"answerable": False, "reason": "두 계산", "parts": parts}
@@ -257,7 +265,7 @@ def test_a_split_question_starts_two_parts_and_each_part_starts_the_one_two_afte
 
     class Three(Routed):
         def converse(self, **request):
-            text = request["messages"][-1]["content"][0]["text"]
+            text = asked_question(request)
             if three in text:
                 parts = ["결제 건수", "유저 수", "환불 건수"]
                 spec = {"answerable": False, "reason": "세 계산", "parts": parts}
@@ -295,7 +303,7 @@ THREE = "7월 결제 건수, 유저 수, 그리고 환불 건수"
 
 class Three(Routed):
     def converse(self, **request):
-        text = request["messages"][-1]["content"][0]["text"]
+        text = asked_question(request)
         if THREE in text:
             parts = ["결제 건수", "유저 수", "환불 건수"]
             spec = {"answerable": False, "reason": "세 계산", "parts": parts}
