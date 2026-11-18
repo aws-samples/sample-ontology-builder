@@ -1117,3 +1117,23 @@ def test_the_answer_asks_the_year_and_reads_the_one_picked():
                     chosen=["year:2012"])  # fmt: skip
     assert picked.status != "needs_clarification" and ran
     assert "2012-07-01" in ran[0] or "20120701" in ran[0]
+
+
+def test_an_agent_s_rewording_states_the_days_the_person_s_words_state():
+    """2026-11-18: asked "어제(2026-07-31) 새로 등록된 단말", an agent asked its calculation
+    "어제 새로 등록된 단말": the person's date is the day, not a relative one to find."""
+    from core.query.plan.errors import ResolveError
+    from core.query.plan.periods import check_quote
+    from core.query.service_choice import asked_by_person
+
+    spec = by_country(period=Period(start=JUL_END, end=JUL_END, quote="2026-07-31"))
+    agent = "어제 새로 등록된 단말 목록"
+    assert days_not_stated(agent, spec)
+    with asked_by_person("어제(2026-07-31) 새로 등록된 단말 목록을 보여줘"):
+        assert not days_not_stated(agent, spec)
+        check_quote("2026-07-31", agent)
+    # A person saying only "어제" states no day for the agent's rewording either.
+    with asked_by_person("어제 새로 등록된 단말 목록을 보여줘"):
+        assert days_not_stated(agent, spec)
+        with pytest.raises(ResolveError):
+            check_quote("2026-07-31", agent)

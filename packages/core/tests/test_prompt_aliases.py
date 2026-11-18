@@ -86,3 +86,15 @@ def test_the_request_holds_no_generated_id_and_the_spec_holds_the_ids():
     assert "@T0" in request and "@M0" in request
     assert spec.measures[0].metric == REVENUE
     assert re.search(REVENUE, spec.reason or "")
+
+
+def test_an_agent_s_calculation_is_sent_the_person_s_own_words():
+    from core.query.service_choice import asked_by_person
+
+    model = FakeModel({"answerable": True, "measures": [{"metric": "@M0", "label": "매출"}]})
+    with asked_by_person("어제(2026-07-31) 매출"):
+        to_spec("어제 매출", known(), model, "m", date(2026, 10, 14))
+        to_spec("어제(2026-07-31) 매출", known(), model, "m", date(2026, 10, 14))
+    first, same = (json.loads(c["messages"][-1]["content"][0]["text"]) for c in model.calls)
+    assert first["person_said"]["words"] == "어제(2026-07-31) 매출"
+    assert "person_said" not in same

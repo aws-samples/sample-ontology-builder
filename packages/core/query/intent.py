@@ -705,6 +705,19 @@ def question_payload(
                 "join/dependency context only."
             ),
         }
+    from core.query.service_choice import person_words
+
+    person = person_words()
+    if person and person.strip() != question.strip():
+        # An agent's calculation: `question` is its rewording of what the person said.
+        payload["person_said"] = {
+            "words": person,
+            "rule": (
+                "The person's own words; `question` is an assistant's rewording of them. "
+                "A date, number, name or value the person stated holds over the rewording; "
+                "quote a stated period from these words as the person wrote it."
+            ),
+        }
     newest = _newest_data(snapshot)
     if newest:
         # Relative dates ("this year", "last month") count from here, not from today.
