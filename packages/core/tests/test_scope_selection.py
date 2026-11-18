@@ -30,15 +30,15 @@ def test_large_split_offers_saved_choices_without_changing_the_model_schema():
 
 @pytest.mark.parametrize(
     ("language", "opening"),
-    [("en", "This question requires 2 queries."), ("ja", "この質問は2件の照会に分かれます。")],
+    [("en", "This question requires 5 queries."), ("ja", "この質問は5件の照会に分かれます。")],
 )
 def test_split_prompt_uses_selected_language_and_preserves_source_queries(language, opening):
     from core.query.answer import answer
     from packages.core.tests.test_service_choice import FakeModel, knowing
 
-    parts = ["서울 지점의 매출", "Compare A / B"]
+    parts = ["서울 지점의 매출", "Compare A / B", "C", "D", "E"]
     result = answer(
-        "두 조회를 실행해 줘",
+        "다섯 조회를 실행해 줘",
         knowing(),
         client=FakeModel({"answerable": False, "parts": parts, "reason": "Independent queries"}),
         model_id="m",
@@ -51,8 +51,20 @@ def test_split_prompt_uses_selected_language_and_preserves_source_queries(langua
     assert result.message == result.clarification.question
 
 
-@pytest.mark.parametrize("count", [2, 3, 4, 5, 16])
-def test_every_bounded_multi_query_waits_for_explicit_selection(count):
+@pytest.mark.parametrize("count", [2, 3, 4])
+def test_up_to_most_parts_are_all_run_without_asking(count):
+    """2026-11-19: the person asked them all; splitting is how they are run."""
+    result = Answer(question="q", status="running", knowledge_version=1)
+    parts = [f"Query {index}" for index in range(count)]
+    run = _split(result, parts, True)
+    assert run.status == "split" and run.parts == parts and run.scope_selection is None
+    # A part splitting again is offered its subqueries first.
+    nested = _split(result, parts, True, part=True)
+    assert nested.status == "needs_clarification" and nested.parts == []
+
+
+@pytest.mark.parametrize("count", [5, 16])
+def test_more_than_most_parts_wait_for_explicit_selection(count):
     result = Answer(question="q", status="running", knowledge_version=1)
     parts = [f"Query {index}" for index in range(count)]
     offered = _split(result, parts, True)
@@ -95,7 +107,7 @@ def test_a_selection_from_another_offer_is_not_accepted():
         selected_parts(selected, "0" * 64, [0])
 
 
-@pytest.mark.parametrize("count", [2, 4, 7, 16])
+@pytest.mark.parametrize("count", [5, 7, 16])
 def test_model_proposed_split_reaches_selection_without_running_sql(count):
     from core.query.answer import answer
     from packages.core.tests.test_service_choice import FakeModel, knowing
@@ -219,7 +231,8 @@ def test_scope_plan_does_not_refresh_data_clocks_before_the_user_selects():
         run_sql=lambda *_: pytest.fail("No query before selection"),
         fresh=lambda *_: pytest.fail("No data clock refresh before selection"),
     )
-    assert result.scope_selection is not None
+    # Run as its parts, each of which reads its own clock: none read here.
+    assert result.status == "split" and result.parts == ["Calculate A", "Calculate B"]
 
 
 @pytest.mark.parametrize("parts", [["첫 조회", " "], ["첫 조회", "가" * 1001]])

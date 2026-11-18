@@ -193,6 +193,44 @@ def _parents(snapshot: KnowledgeSnapshot, ref: TermRef) -> set[str]:
     }
 
 
+def roles(snapshot: KnowledgeSnapshot, ref: TermRef) -> list[str]:
+    """The columns of `ref`'s table bound, one each, to the concept `ref`'s column is bound
+    to (an upload's customer, its uploader's, its first uploader's), `ref`'s first."""
+    concepts = [
+        c
+        for c in snapshot.concepts
+        if any(b.table == ref.table and b.columns == [ref.column] for b in c.bindings)
+    ]
+    found = [
+        b.columns[0]
+        for c in concepts
+        for b in c.bindings
+        if b.table == ref.table and len(b.columns) == 1 and b.columns[0] != ref.column
+    ]
+    return list(dict.fromkeys([ref.column or "", *sorted(found)]))
+
+
+def _role_held(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> bool:
+    """Whether the spec holds one of `ref`'s roles (roles) to a value."""
+    held = set(roles(snapshot, ref))
+    return any(
+        c.table == ref.table and c.column in held and c.op not in _NULL_TESTS
+        for c in _conditions(spec)
+    )
+
+
+def _other_role(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> bool:
+    """Whether the spec holds another column of the default's table, one bound to the same
+    concept as the default's column, to a value: the scope said in another role of that
+    table ("우리 회사가 직접 업로드한": the uploader's customer, beside the upload's own
+    customer the default holds), not to be held in this one as well (2026-11-19)."""
+    others = set(roles(snapshot, ref)[1:])
+    return any(
+        c.table == ref.table and c.column in others and c.op not in _NULL_TESTS
+        for c in _conditions(spec)
+    )
+
+
 def _metric_named(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> bool:
     """Whether a metric the spec counts (or divides by) holds the column to values of its
     own ("iOS 매출"): the figure asked names them."""
@@ -446,6 +484,7 @@ def _decided(
         ]
         lifted = (
             any(not _own(c, ref) for c in held)
+            or _other_role(snapshot, spec, ref)
             or _metric_named(snapshot, spec, ref)
             or _broken_down(snapshot, spec, ref)
             or _named_other(snapshot, term, ref, question, spec.used_terms)
@@ -570,35 +609,53 @@ def sql_scope(
     ]
 
 
-def uncovered_notes(
+def uncovered_reads(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None
-) -> list[Note]:
-    """What an answer of `spec` says of each default filter the question keeps that does
-    not reach a table it reads, though that table holds the term's kind of column
-    (uncovered): counted without it, said, never silently (Q review No 47)."""
+) -> list[tuple[TermKnowledge, TermRef]]:
+    """Each default filter the question keeps that does not reach a table the spec reads,
+    though the table holds the term's kind of column (uncovered), the spec holding none of
+    that table's roles of it: the asker's scope unknown there. Asked before anything is
+    counted (scope_choice.uncovered_choice), never counted over every customer instead
+    (2026-11-19: the uploads' figures were every customer's, said beside them)."""
     kept = {term.term: term for term, _ in kept_defaults(snapshot, question or "", spec)}
     read = set(_read(snapshot, spec, scope_refs=True))
+    return [
+        (term, r)
+        for term in kept.values()
+        for r in uncovered(snapshot, term)
+        if r.table in read
+        and not _held_to(snapshot, spec, term, r)
+        and not _role_held(snapshot, spec, r)
+    ]
+
+
+def uncovered_tables(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    tables: set[str],
+    used_terms: list[str] | None = None,
+) -> list[tuple[TermKnowledge, TermRef]]:
+    """uncovered_reads of SQL a path wrote: the tables it reads that a default filter the
+    question keeps does not reach, though they hold its kind of column (an SQL path counts
+    them unscoped, so its answer is not kept: answer.py)."""
+    used = QuerySpec(answerable=True, used_terms=list(used_terms or []))
+    kept = {term.term: term for term, _ in kept_defaults(snapshot, question, used)}
+    return [
+        (term, r) for term in kept.values() for r in uncovered(snapshot, term) if r.table in tables
+    ]
+
+
+def uncovered_reason(
+    snapshot: KnowledgeSnapshot, unreached: list[tuple[TermKnowledge, TermRef]]
+) -> str:
+    """Why an answer reading `unreached` (uncovered_tables) is not kept, in the reader's words."""
     shown = note_names(snapshot)
-    said: list[Note] = []
-    for term in kept.values():
-        missing = sorted(
-            {
-                r.table
-                for r in uncovered(snapshot, term)
-                if r.table in read and not _held_to(snapshot, spec, term, r)
-            }
-        )
-        if missing:
-            values = sorted({v for r in term.refers for v in r.values})
-            said.append(
-                note(
-                    "scope.default_filter_uncovered",
-                    term=term.term,
-                    values=", ".join(values),
-                    tables=", ".join(shown.get(t, t) for t in missing),
-                )
-            )
-    return said
+    term = unreached[0][0]
+    tables = ", ".join(dict.fromkeys(shown.get(r.table or "", r.table or "") for _, r in unreached))
+    return (
+        f"기본 범위 '{term.term}'을(를) {tables}에 어느 컬럼으로 적용할지 정해지지 않아, "
+        "전체 행으로 센 답은 쓰지 않았습니다."
+    )
 
 
 def _held_to(
