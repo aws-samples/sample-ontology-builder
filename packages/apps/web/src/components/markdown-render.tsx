@@ -14,6 +14,11 @@ import remarkGfm from 'remark-gfm';
 import './ui.css';
 import './streaming-text.css';
 
+// A range written with one tilde ("1월~7월", "314~377건") is a range, not struck-through
+// text: only a double tilde (~~like this~~) strikes through (2026-11-18, two ranges in one
+// line struck out the words between them).
+const GFM = { singleTilde: false };
+
 /**
  * A link's address when it may be followed: absolute http or https only. Anything else is
  * dropped, including relative, protocol-relative, javascript: and data: addresses.
@@ -149,7 +154,7 @@ export default function MarkdownRender({
     <AnimateWords.Provider value={animate}>
       <PassageReveal.Provider value={passage}>
         <Markdown
-          remarkPlugins={[remarkGfm, remarkCjkFriendly]}
+          remarkPlugins={[[remarkGfm, GFM], remarkCjkFriendly]}
           skipHtml
           urlTransform={followable}
           components={components}
