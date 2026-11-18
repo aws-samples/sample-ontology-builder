@@ -262,7 +262,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
   지식 색인 `knowledge-index`(건수, `--apply`). 문서 기록의 `search_index`는 백엔드를 말한다
   (`opensearch-1`, `lancedb-1`): 다른 백엔드의 표시가 붙은 문서는 옮기기 전까지 검색 불가로
   알려진다. 지식 원장도 백엔드를 적어 다른 백엔드의 원장은 쓰지 않는다.
-- 끄기: `KNORIA_KNOWLEDGE_SEARCH=0`. `KNORIA_KNOWLEDGE_SELECTION=all`은 측정 전에 켜지 않는다.
+- 끄기: `KNORIA_KNOWLEDGE_SEARCH=0`. 선택은 기본 `KNORIA_KNOWLEDGE_SELECTION=all`(모든 프로젝트, 11-18부터). `large`면 카탈로그가 목표(20만 토큰)를 넘는 프로젝트만 고른다.
 - 의미 연결 쓰기: `KNORIA_MEANING_WRITES=1`(읽는 릴리스가 롤백 기준이 된 뒤).
 
 ### OpenSearch에서 LanceDB로 옮기기 (설치를 바꿀 때)
