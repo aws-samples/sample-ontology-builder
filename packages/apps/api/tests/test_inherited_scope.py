@@ -106,10 +106,13 @@ def branch(app, monkeypatch):
             ),
         )
         alpha = question("alpha", "A 서비스 단말 기록", status="running", parent_id=root.id)
+        # A saved selection as one is still offered (a part splitting again): the
+        # history this test reads, whatever runs its parts at once today.
         asked = _split(
             Answer(question=PARENT_TEXT, status="running", knowledge_version=known.version),
             REGION_TEXTS,
             True,
+            part=True,
         )
         chosen = bravo.answer.clarification.options[option].meaning
         scoped = question(
