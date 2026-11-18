@@ -123,9 +123,10 @@ class Settings(BaseSettings):
     # Whether a question past the linking target searches the knowledge index for its
     # items (application/knowledge/knowledge_search.py) beside its approved names.
     knowledge_search: bool = False
-    # Which questions are sent a selection of the knowledge: those whose whole catalog is
-    # past the target ("large", as before), or every one ("all": measured first).
-    knowledge_selection: Literal["large", "all"] = "large"
+    # Which questions are sent a selection of the knowledge: every one ("all"), or only
+    # those whose whole catalog is past the target ("large", as before 2026-11-18). A
+    # project of any size is sent the knowledge its question needs, not all of it.
+    knowledge_selection: Literal["large", "all"] = "all"
     # How a question past the target is linked: "wide", BM25's tables beside the model's
     # pick, every column of each; "lean", the pick and the seeds' tables whole and the
     # tables joined through by their keys (core.query.linking.link lean, measured on the
