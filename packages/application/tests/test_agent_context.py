@@ -206,9 +206,13 @@ def test_only_a_small_and_complete_data_answer_keeps_its_rows():
 
 def test_an_answer_composed_after_compaction_still_reads_the_rows_it_fetched():
     model = Script(obeys=True)
-    # Roomy enough for the rows beside the system prompt (agent-chat-11's rules added
-    # some 700 bytes), still small enough that the documents are compacted.
-    roomy = LIMITS.model_copy(update={"context_bytes": 46_000})
+    # Roomy enough for the rows beside the system prompt, whatever its length, still
+    # small enough that the documents are compacted.
+    from application.questions.agent_loop import SYSTEM
+
+    roomy = LIMITS.model_copy(
+        update={"context_bytes": 36_000 + len(json.dumps(SYSTEM, ensure_ascii=False).encode())}
+    )
     loop, turn = loop_for(model, roomy, data=licenses())
     asyncio.run(loop._run(turn))
     assert turn.status == "completed" and model.told[-1]
