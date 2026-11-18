@@ -108,7 +108,21 @@ def days_not_stated(question: str, spec: QuerySpec) -> bool:
     """The spec writes days the question does not state: for a relative phrase, or with no
     quote of the question's words naming their year (2026-10-05: "7월" written as
     07-01..07-29, the data's days, not the question's). A month's last week is code's
-    to find whatever the model wrote for it (month_last_week)."""
+    to find whatever the model wrote for it (month_last_week).
+
+    An agent's calculation (its question its own rewording) states the days the person's
+    words state: "어제(2026-07-31)" asked by the agent as "어제" is the person's 07-31,
+    not a relative day to find (2026-11-18)."""
+    from core.query.service_choice import person_words
+
+    found = _days_not_stated(question, spec)
+    person = person_words()
+    if found and person and person.strip() != (question or "").strip():
+        return _days_not_stated(person, spec)
+    return found
+
+
+def _days_not_stated(question: str, spec: QuerySpec) -> bool:
     if spec.answerable and _MONTH_LAST_WEEK.search(question or ""):
         return False
     if stated_for_relative(question, spec):
