@@ -53,3 +53,18 @@ def test_no_role_is_given_to_a_confirmed_family_whose_columns_changed():
     fresh = knowledge(copy(EU, "dimension"), copy(US, "snapshot", extra=True))
     merged = replace_source(active, fresh, "s")
     assert {t.id: t.role for t in merged.tables}[US] == "snapshot"
+
+
+def test_linking_keeps_a_confirmed_family_by_the_member_chosen_or_its_first():
+    from core.knowledge.partitions import confirmed
+    from core.query.linking import _one_member
+
+    known = knowledge(copy(EU, "dimension"), copy(US, "dimension"), partitioned_families=[MEASURED])
+    first = confirmed(known)[EU][0]
+    # Found by BM25 alone: one member stands for the family.
+    assert _one_member(known, {EU, US, "d.other"}, set()) == {first, "d.other"}
+    # The member the pick chose is the one kept.
+    assert _one_member(known, {EU, US}, {US}) == {US}
+    # A family not confirmed is left as it is.
+    loose = knowledge(copy(EU, "dimension"), copy(US, "dimension"))
+    assert _one_member(loose, {EU, US}, set()) == {EU, US}
