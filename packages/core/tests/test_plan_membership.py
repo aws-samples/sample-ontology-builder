@@ -658,3 +658,18 @@ def test_membership_is_preserved_for_readers_but_absent_from_the_model_schema():
         )
         == spec
     )
+
+
+def test_a_category_named_by_its_key_s_label_column_is_classified_by_its_key():
+    known = world(labels=True)
+    by_key = asked()
+    by_name = asked(
+        dimensions=[
+            by_key.dimensions[0].model_copy(update={"column": "name"}),
+        ]
+    )
+    assert ran(known, by_name)[1] == ran(known, by_key)[1]
+    # A column that is no label of the key is no classification.
+    with pytest.raises(PlanRefusal) as caught:
+        ran(world(labels=False), by_name)
+    assert_unverified(caught, C)
