@@ -276,6 +276,9 @@ def restricted(snapshot: KnowledgeSnapshot, ids: Iterable[str]) -> KnowledgeSnap
     )
 
 
+# A generated table id (scoped-v1: table_ and 32 hex), offered to the pick by an alias.
+_RANDOM_ID = re.compile(r"table_[0-9a-f]{32}")
+
 # R2: the model picks the tables, reading one line of each (tier 0).
 PICK_SYSTEM = """You choose, from a warehouse's tables, the ones a question needs.
 Each table is listed once: [id, label, role, description]. Pick the tables whose rows
@@ -327,8 +330,20 @@ def pick_tables(
 ) -> tuple[list[str], dict[str, int]]:
     """The tables the model picks for `question`, of those `among` (default: every
     table), in its order; ids it names that are not offered are left out."""
-    offered = [line for line in tier0(snapshot) if among is None or line[0] in set(among)]
-    ids = {line[0] for line in offered}
+    lines = [line for line in tier0(snapshot) if among is None or line[0] in set(among)]
+    # A random id is offered by a short alias of this request's own (T0, T1, ...): the
+    # model writes a few tokens for each table instead of 30-odd characters of hex. On 15
+    # questions' right answers, twice: the same tables picked (recall 1.0), 202 output
+    # tokens to 31, 3.2 s to 1.2 s (2026-11-18). Minted and read back here only; a name
+    # no line has is left out, never matched to a near one. A readable id stays itself.
+    aliased = not any(re.fullmatch(r"T\d+", line[0]) for line in lines)
+    real = {
+        (f"T{index}" if aliased and _RANDOM_ID.fullmatch(line[0]) else line[0]): line[0]
+        for index, line in enumerate(lines)
+    }
+    shown = {v: k for k, v in real.items()}
+    offered = [[shown[line[0]], *line[1:]] for line in lines]
+    ids = set(real)
     request = dict(
         modelId=model_id,
         system=[
@@ -382,7 +397,7 @@ def pick_tables(
             except TypeError, ValueError:
                 key = None
         if key is not None and (saved := cache.get(key)) is not None:
-            if saved and len(saved) <= most and all(table in ids for table in saved):
+            if saved and len(saved) <= most and all(table in shown for table in saved):
                 from core.query.execution_trace import annotate
 
                 annotate(table_pick_cache_hit=True)
@@ -394,7 +409,7 @@ def pick_tables(
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     named = (tool or {}).get("input", {}).get("tables", []) if tool else []
-    picked = list(dict.fromkeys(t for t in named if isinstance(t, str) and t in ids))
+    picked = list(dict.fromkeys(real[t] for t in named if isinstance(t, str) and t in ids))
     valid = (
         isinstance(named, list)
         and 0 < len(named) <= most

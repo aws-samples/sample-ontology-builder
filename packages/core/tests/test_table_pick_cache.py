@@ -284,3 +284,30 @@ def test_reused_table_pick_still_ranks_and_expands_the_current_knowledge():
     assert after.ranked == uncached.ranked
     assert "dw.events" not in before.tables and "dw.events" in after.tables
     assert after.tokens == {}
+
+
+def test_generated_ids_are_offered_by_alias_and_read_back_to_the_ids():
+    hexed = "table_" + "a" * 32
+    other = "table_" + "b" * 32
+    known = KNOWLEDGE.model_copy(
+        update={
+            "tables": [
+                KNOWLEDGE.tables[0].model_copy(update={"id": hexed}),
+                KNOWLEDGE.tables[1].model_copy(update={"id": other}),
+                *KNOWLEDGE.tables[2:],
+            ]
+        }
+    )
+    client, cache = Choosing(["T1", "T9", other]), TablePickCache()
+    tables, _ = pick(client, cache, snapshot=known)
+    offered = json.loads(client.calls[0]["system"][1]["text"].removeprefix("TABLES "))
+    assert [line[0] for line in offered[:2]] == ["T0", "T1"]
+    assert hexed not in client.calls[0]["system"][1]["text"]
+    # T1 is the second table; T9 and an id written out are no alias offered: left out.
+    assert tables == [other]
+    # Not cached: the answer named what was not offered. A clean pick is, by its ids.
+    client = Choosing(["T1", "T0"])
+    assert pick(client, cache, snapshot=known)[0] == [other, hexed]
+    client.tables = ["T0"]
+    assert pick(client, cache, snapshot=known)[0] == [other, hexed]
+    assert len(client.calls) == 1
