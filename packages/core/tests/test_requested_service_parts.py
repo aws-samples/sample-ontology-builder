@@ -40,8 +40,9 @@ def test_an_omitted_requested_service_is_replanned_once_before_any_query():
         QuerySpec(answerable=False, parts=PARTS),
     )
     result = _answer(model)
-    assert result.status == "needs_clarification"
-    assert [part.question for part in result.scope_selection.parts] == PARTS
+    # Run as all its parts, nothing asked (answer._split, 2026-11-19).
+    assert result.status == "split" and result.scope_selection is None
+    assert result.parts == PARTS
     assert len(model.calls) == 2
     assert "omit: Bravo" in str(model.calls[1]["messages"])
 
@@ -72,7 +73,7 @@ def test_generic_and_document_parts_are_not_guessed_to_omit_a_service(parts):
 def test_complete_named_plan_is_not_replanned():
     model = Model(QuerySpec(answerable=False, parts=PARTS))
     result = _answer(model)
-    assert result.status == "needs_clarification" and result.scope_selection
+    assert result.status == "split" and result.parts == PARTS
     assert len(model.calls) == 1
 
 

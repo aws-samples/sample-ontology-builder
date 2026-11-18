@@ -1120,8 +1120,8 @@ def test_a_question_naming_no_service_split_by_service_asks_once_with_every_serv
         model_id="m", run_sql=lambda *a: QueryResult(["n"], [["1"]], 0),
         today=date(2026, 7, 30), split=True,
     )  # fmt: skip
-    assert named.status == "needs_clarification" and named.parts == []
-    assert [item.question for item in named.scope_selection.parts] == REGIONAL_PARTS
+    # The services named: run as each of them, nothing asked (answer._split, 2026-11-19).
+    assert named.status == "split" and named.parts == REGIONAL_PARTS
 
 
 def test_a_table_s_twins_are_the_other_services_tables_of_its_concept():

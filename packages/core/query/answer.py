@@ -564,21 +564,39 @@ def _rest_compiled(
     return rest, compiled, replace(reading, spec=rest, read=read), said
 
 
-# Historical automatic fan-out size, retained for old part-wait budget compatibility.
-# New model-proposed multi-query work always waits for an explicit selection.
+# The independent queries a person's question is answered as, all of them, without
+# asking which (2026-11-19: "둘 다 요청했다면 두 조회를 모두 수행"); more are offered.
 MOST_PARTS = 4
 
 
 def _split(result: Answer, parts: list[str], split: bool, part: bool = False) -> Answer:
-    """Offer every independent query before execution, including a child's subqueries.
-
-    Only an explicit saved selection in the application runner starts split jobs.
-    Disabled splitting and unbounded proposals never fall through to a path that
-    could execute just one query under the whole question's label.
+    """A question asking independent computations is answered as all of them: up to
+    MOST_PARTS, each asked as a question of its own (status split), which asks back only
+    what of it is undecided (a service, a period, a definition). Splitting is how it is
+    executed, not a choice the person makes: two requests that do not contradict are both
+    run. More than that, or a part splitting again, is offered as a saved selection
+    first, so that no unbounded fan-out starts. Disabled splitting and unbounded proposals
+    never fall through to a path that could execute just one query under the whole
+    question's label.
     """
     from core.query.asked_words import asked as ask_reader
 
     listed = " / ".join(parts)
+    if (
+        split
+        and not part
+        and 1 < len(parts) <= MOST_PARTS
+        and scope_selection(result.question, result.knowledge_version, parts) is not None
+    ):
+        return result.model_copy(
+            update={
+                "status": "split",
+                "parts": list(parts),
+                "scope_selection": None,
+                "clarification": None,
+                "message": ask_reader("selected_scopes", options="", count=str(len(parts))),
+            }
+        )
     if not split and not part:
         said = ask_reader("split_disabled", options=listed)
         return result.model_copy(

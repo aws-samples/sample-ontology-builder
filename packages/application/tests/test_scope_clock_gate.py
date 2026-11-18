@@ -141,7 +141,7 @@ def test_a_multi_part_proposal_returns_without_waiting_for_the_data_clock():
     question = "단말 식별자와 상태를 각각 보여줘"
     spec = QuerySpec(answerable=False, parts=["단말 식별자 목록", "단말 상태 목록"])
     got, waited, measures = _asked(spec, question=question)
-    assert got.scope_selection is not None
+    assert got.status == "split" and got.parts == ["단말 식별자 목록", "단말 상태 목록"]
     assert waited < 3 and measures == []
 
 
