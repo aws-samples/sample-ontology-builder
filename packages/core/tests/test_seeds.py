@@ -135,7 +135,9 @@ def test_lean_linking_keeps_the_pick_and_the_seeds_whole_and_leaves_bm25_out(mon
     assert "d.noise7" not in lean.tables
     assert {"d.noise3", "d.visits", "d.users"} <= lean.tables
     assert lean.whole == {"d.noise3", "d.visits", "d.users"}
-    assert all(len(line) == 2 for line in lean.tier0)  # id and label only
+    # id, label, role and identity; no description
+    assert lean.tier0 == linking.tier0(held, described=False)
+    assert all(len(line) == 4 for line in lean.tier0)
     wide = linking.link("청솔지표 noise7 x", held, client=None, model_id="m", most=2)
     assert "d.noise7" in wide.tables and not wide.whole and len(wide.tier0[0]) == 4
 

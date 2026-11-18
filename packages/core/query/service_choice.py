@@ -41,7 +41,7 @@ said (service.assumed) for the turn's coverage check to ask for the others or as
 
 import os
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Sequence, Set
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -580,6 +580,21 @@ def _copies(snapshot: KnowledgeSnapshot, table_id: str) -> list[TableKnowledge]:
         if any(t.id == table_id for t in family):
             return family
     return [snapshot.table(table_id)]
+
+
+def service_twins(snapshot: KnowledgeSnapshot, tables: Set[str]) -> set[str]:
+    """The other services' twins of `tables` (_twins: the same concept held apart by
+    another service). A question naming no service may mean any of them, and the answer
+    is asked which (service_choice) only when its spec reads one of them: a lean prompt
+    showing one service's table alone was answered from it (2026-11-18)."""
+    terms, identity = _scope_terms(snapshot), _identity(snapshot)
+    known = {t.id for t in snapshot.tables}
+    found: set[str] = set()
+    for table in sorted(tables & known):
+        twins = _twins(snapshot, table, terms, identity)
+        if twins:
+            found.update(t for group in twins.values() for t in group)
+    return found - tables
 
 
 def region_copies(snapshot: KnowledgeSnapshot, tables: set[str]) -> set[str]:

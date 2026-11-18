@@ -1122,3 +1122,23 @@ def test_a_question_naming_no_service_split_by_service_asks_once_with_every_serv
     )  # fmt: skip
     assert named.status == "needs_clarification" and named.parts == []
     assert [item.question for item in named.scope_selection.parts] == REGIONAL_PARTS
+
+
+def test_a_table_s_twins_are_the_other_services_tables_of_its_concept():
+    from core.query.service_choice import service_twins
+
+    known = knowing()
+    assert service_twins(known, {"dw.bravo_devices"}) == {"dw.alpha_devices", "dw.charlie_devices"}
+    # A table of no concept another service holds has none, and the ones asked are not theirs.
+    assert service_twins(known, {"dw.alpha_campaigns"}) == set()
+    assert service_twins(known, {"dw.alpha_devices", "dw.bravo_devices"}) == {"dw.charlie_devices"}
+
+
+def test_lean_linking_sends_the_picked_table_s_twins_by_their_keys(monkeypatch):
+    from core.query import linking
+
+    known = knowing()
+    monkeypatch.setattr(linking, "pick_tables", lambda *a, **k: (["dw.bravo_devices"], {}))
+    lean = linking.link("단말 수", known, client=None, model_id="m", lean=True)
+    assert {"dw.alpha_devices", "dw.charlie_devices"} <= lean.tables
+    assert lean.whole == {"dw.bravo_devices"}
