@@ -713,9 +713,10 @@ def question_payload(
         payload["person_said"] = {
             "words": person,
             "rule": (
-                "The person's own words; `question` is an assistant's rewording of them. "
-                "A date, number, name or value the person stated holds over the rewording; "
-                "quote a stated period from these words as the person wrote it."
+                "The person's own words; `question` is an assistant's rewording of them, "
+                "or one part of them. Compute what `question` asks, no more. A date, number, "
+                "name or value the person stated holds over the rewording; quote a stated "
+                "period from these words as the person wrote it."
             ),
         }
     newest = _newest_data(snapshot)
