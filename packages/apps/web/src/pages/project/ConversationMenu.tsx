@@ -164,17 +164,11 @@ export function ConversationMenu({
       </div>
       {(!open || inDrawer) && (
         <nav className="sidebar-project-name" aria-label={t('sidebar.navigation')}>
-          <Link
-            className="sidebar-projects-link"
-            to="/"
-            data-history-stop
-            onClick={close}
-            aria-label={t('sidebar.projects')}
-            title={t('sidebar.projects')}
-          >
+          <Link className="sidebar-projects-link" to="/" data-history-stop onClick={close}>
             <ArrowLeft size={15} aria-hidden="true" />
+            {/* The project's own name heads its knowledge card below. */}
+            <span>{t('sidebar.projects')}</span>
           </Link>
-          {chrome?.project && <div className="sidebar-current-project">{chrome.project}</div>}
         </nav>
       )}
       {knowledgePanel && ((inDrawer && open) || (!inDrawer && !open && !collapsed)) && (

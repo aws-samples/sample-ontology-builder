@@ -27,6 +27,7 @@ export default {
   close: 'Close',
   configFailed: 'Could not load the settings: {{message}}',
   shell: {
+    projectList: 'Projects',
     allProjects: 'All projects',
     backToProjects: 'Back to all projects: {{name}}',
     brand: 'Knoria projects',

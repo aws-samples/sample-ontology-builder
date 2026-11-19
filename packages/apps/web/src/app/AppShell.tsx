@@ -15,14 +15,13 @@ import { HeaderSlotContext, WorkspaceChromeContext } from './HeaderSlot';
 import './app-shell.css';
 import { keys } from '../lib/query-keys';
 
-/** The authorized project name and way back, in the sidebar or header. */
-function HeaderProject({
-  projectId,
-  titleOnly = false,
-}: {
-  projectId: string;
-  titleOnly?: boolean;
-}) {
+/** The project's name once its access is confirmed (undefined until then): never a name
+ * read before the realtime subscription's authority check. */
+export function useProjectName(projectId: string): {
+  name: string | undefined;
+  pending: boolean;
+  unavailable: boolean;
+} {
   const { t } = useTranslation();
   const realtime = useRealtimeQuery(projectId, 'access', keys.projectDetail(projectId));
   const project = useQuery({
@@ -30,8 +29,6 @@ function HeaderProject({
     enabled: realtime !== 'connecting',
     queryFn: ({ signal }) => projectsApi.get(projectId, signal),
   });
-  // The initial subscription clears pre-authority reads. Show the actual name only
-  // after that check, without substituting loading text. Background reads keep it.
   const pending = project.isPending || realtime === 'connecting';
   const unavailable =
     realtime === 'denied' ||
@@ -41,13 +38,23 @@ function HeaderProject({
     : unavailable
       ? t('shell.allProjects')
       : (project.data?.name ?? t('shell.allProjects'));
+  return { name, pending, unavailable };
+}
+
+/** The authorized project name and way back, in the sidebar or header. */
+function HeaderProject({
+  projectId,
+  titleOnly = false,
+}: {
+  projectId: string;
+  titleOnly?: boolean;
+}) {
+  const { t } = useTranslation();
+  const { name, pending, unavailable } = useProjectName(projectId);
   if (titleOnly) {
     return (
-      <strong
-        aria-busy={pending || undefined}
-        title={!pending && !unavailable ? project.data?.name : undefined}
-      >
-        {!pending && !unavailable ? project.data?.name : undefined}
+      <strong aria-busy={pending || undefined} title={!pending && !unavailable ? name : undefined}>
+        {!pending && !unavailable ? name : undefined}
       </strong>
     );
   }
@@ -61,7 +68,8 @@ function HeaderProject({
       aria-label={t('shell.backToProjects', { name: name ?? t('shell.allProjects') })}
     >
       <ArrowLeft size={16} aria-hidden="true" />
-      <strong>{name}</strong>
+      {/* The way back, said as such; the project's own name heads its knowledge card. */}
+      <strong>{t('shell.projectList')}</strong>
     </Link>
   );
 }
