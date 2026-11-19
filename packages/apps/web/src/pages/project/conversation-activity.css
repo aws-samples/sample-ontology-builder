@@ -108,56 +108,8 @@
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
-.conversation-activity-body .progress-step-list {
-  width: 100%;
-  max-width: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  backdrop-filter: none;
-}
-.conversation-activity-body .progress-step-list::before,
-.conversation-activity-body .progress-step-list::after {
-  content: none;
-}
-.conversation-activity-body .progress-step-list li {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 42px;
-  padding: 8px 0;
-  color: var(--ink);
-  font-size: var(--text-xs);
-}
-.conversation-activity-body .progress-step-list li:not(:last-child)::after {
-  position: absolute;
-  top: calc(50% + 11px);
-  bottom: calc(-50% + 11px);
-  left: 10px;
-  width: 1px;
-  background: rgb(var(--teal-rgb) / 15%);
-  content: '';
-}
-.conversation-activity-body .progress-step-list li > svg {
-  box-sizing: content-box;
-  width: 12px;
-  height: 12px;
-  padding: 4px;
-  border: 1px solid rgb(var(--teal-rgb) / 18%);
-  border-radius: 50%;
-  background: rgb(var(--teal-rgb) / 6%);
-}
-.conversation-activity-body .progress-step-list .progress-step-name {
-  flex: 1;
-}
-.conversation-activity-body .progress-step-list .progress-chip-mark {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
+.conversation-activity-body .progress-timeline {
+  padding-top: 4px;
 }
 .conversation-activity-body .agent-update-history {
   margin-top: 14px;

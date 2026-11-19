@@ -1,0 +1,108 @@
+/* The stage under way, in place (CurrentStage.tsx); the next replaces it. */
+.current-stage {
+  min-width: 0;
+  overflow: hidden;
+  /* Room for the leaving stage's few pixels of rise and the mark's light. */
+  overflow: clip;
+  overflow-clip-margin: 8px;
+}
+
+.current-stage-content {
+  position: relative;
+  display: flow-root;
+  min-width: 0;
+}
+
+.current-stage-item {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 0;
+}
+
+.current-stage-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 28px;
+}
+
+.current-stage-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+}
+
+.current-stage-mark[data-state='done'] {
+  border: 1px solid rgb(var(--teal-rgb) / 30%);
+  border-radius: 50%;
+  background: rgb(var(--teal-rgb) / 10%);
+  color: var(--link);
+}
+
+.current-stage-mark[data-state='failed'] {
+  color: var(--warning-ink);
+}
+
+.current-stage-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.current-stage-elapsed {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Beneath the name, indented to it: what the stage is checking or has read. */
+.current-stage-line {
+  margin: 0;
+  padding-left: 32px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.current-stage-line[data-tone='lead'] {
+  font-size: var(--text-xs);
+}
+
+.current-stage-settled {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.current-stage-settled svg {
+  flex: none;
+  color: var(--link);
+}
+
+.current-stage-item[data-state='interrupted'] .current-stage-settled svg {
+  color: var(--warning-ink);
+}
+
+.current-stage-settled span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

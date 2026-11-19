@@ -36,6 +36,7 @@ import type { AnswerTrace } from '../source/knowledge-search';
 import { useKnowledge } from '../../lib/useKnowledge';
 import { useAgentAvailability } from '../../lib/useAgentAvailability';
 import { AnswerExplorer } from './AnswerExplorer';
+import { TurnTimeline } from './ProgressTimeline';
 import { documentAnswerPassages } from './document-references';
 import type { SlotActions } from './AnswerSlot';
 import { AgentExchange } from './AgentExchange';
@@ -299,6 +300,15 @@ export function Conversation({
     follow,
     unfollow,
   );
+  // The turn whose work made the answer on the desk: its own, or the one it was asked in.
+  const deskTurn = onDesk
+    ? turns.find(
+        (turn) =>
+          turn.id === onDesk.id ||
+          turn.id === onDesk.agent_turn_id ||
+          turn.question_ids.includes(onDesk.id),
+      )
+    : undefined;
   const answerVersion = onDesk?.answer?.knowledge_version;
   const needsAnswerKnowledge =
     deskOpen &&
@@ -791,6 +801,10 @@ export function Conversation({
           opening={deskOpening}
           initialRow={deskRow}
           onClose={closeDesk}
+          progress={
+            deskTurn &&
+            !deskTurn.withheld && <TurnTimeline turn={deskTurn} live={live[deskTurn.id]} />
+          }
         />
       )}
     </ChoiceDrafts>

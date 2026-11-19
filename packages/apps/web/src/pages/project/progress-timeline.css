@@ -1,0 +1,122 @@
+/* A turn's steps top to bottom (ProgressTimeline.tsx): time since it began, a mark on a
+   thin line, the step's sentence and the lines beneath it. */
+.progress-timeline {
+  --timeline-at: 76px;
+  --timeline-mark: 18px;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+
+.progress-timeline > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--timeline-at) var(--timeline-mark) minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
+  padding-bottom: 14px;
+}
+
+.progress-timeline > li:last-child {
+  padding-bottom: 0;
+}
+
+/* The thin line from one mark down to the next, beside the step's lines. */
+.progress-timeline > li:not(:last-child)::after {
+  position: absolute;
+  top: 22px;
+  bottom: 2px;
+  left: calc(var(--timeline-at) + 12px + var(--timeline-mark) / 2);
+  width: 1px;
+  background: rgb(var(--teal-rgb) / 22%);
+  content: '';
+}
+
+.progress-timeline-at {
+  padding-top: 1px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.progress-timeline-mark {
+  display: grid;
+  place-items: center;
+  width: var(--timeline-mark);
+  height: var(--timeline-mark);
+  color: var(--link);
+}
+
+.progress-timeline > li[data-state='failed'] .progress-timeline-mark {
+  color: var(--warning-ink);
+}
+
+.progress-timeline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(var(--teal-rgb));
+  box-shadow: 0 0 0 3px rgb(var(--teal-rgb) / 18%);
+  animation: progress-timeline-breathe 1.8s var(--ease-in-out) infinite;
+}
+
+@keyframes progress-timeline-breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.progress-timeline-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 1px;
+}
+
+.progress-timeline-title {
+  line-height: 1.45;
+}
+
+.progress-timeline > li[data-state='now'] .progress-timeline-title {
+  font-weight: 600;
+}
+
+.progress-timeline-details {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+}
+
+.progress-timeline-details li[data-source='agent'] {
+  color: color-mix(in srgb, var(--ink) 82%, transparent);
+}
+
+@media (max-width: 420px) {
+  .progress-timeline {
+    --timeline-at: 60px;
+  }
+
+  .progress-timeline > li {
+    column-gap: 8px;
+  }
+
+  .progress-timeline > li:not(:last-child)::after {
+    left: calc(var(--timeline-at) + 8px + var(--timeline-mark) / 2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-timeline-dot {
+    animation: none;
+  }
+}

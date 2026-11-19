@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
@@ -62,6 +63,8 @@ type Props = {
   onCompare?: () => void;
   onVerify?: () => void;
   onOpenKnowledge?: (trace?: AnswerTrace) => void;
+  /** How the turn that made this answer went, step by step: heads its process tab. */
+  progress?: ReactNode;
 };
 
 export function AnswerExplorer(props: Props) {
@@ -251,6 +254,7 @@ function ExplorerContent({
   knowledgeLoading,
   knowledgeFailed,
   onRetryKnowledge,
+  progress,
 }: Props) {
   const { t } = useTranslation('project');
   const language = locale();
@@ -773,12 +777,21 @@ function ExplorerContent({
             />
           </>
         )}
-        {tab === 'process' &&
-          (answer.spec || answer.engine === 'direct' || answer.engine === 'ontop' ? (
-            <AnswerProcess question={question} onCompare={onCompare} />
-          ) : (
-            <p className="details-empty">{t('details.noProcess')}</p>
-          ))}
+        {tab === 'process' && (
+          <>
+            {progress && (
+              <section className="answer-explorer-progress" aria-labelledby={`${ids}-progress`}>
+                <h3 id={`${ids}-progress`}>{t('details.progress')}</h3>
+                {progress}
+              </section>
+            )}
+            {answer.spec || answer.engine === 'direct' || answer.engine === 'ontop' ? (
+              <AnswerProcess question={question} onCompare={onCompare} />
+            ) : (
+              !progress && <p className="details-empty">{t('details.noProcess')}</p>
+            )}
+          </>
+        )}
         {tab === 'basis' && (
           <AnswerBasisContent
             question={{ ...question, answer: recordedAnswer }}

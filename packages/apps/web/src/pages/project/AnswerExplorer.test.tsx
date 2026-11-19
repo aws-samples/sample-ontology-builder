@@ -416,3 +416,23 @@ test('more than three values keep the board', () => {
   expect(container.querySelector('.answer-flat')).toBeNull();
   expect(container.querySelector('.answer-board-viewport')).not.toBeNull();
 });
+
+test('how the turn went heads the process tab, above how the calculation was made', async () => {
+  render(
+    <AnswerExplorer
+      open
+      question={question}
+      snapshot={snapshot}
+      onClose={() => {}}
+      progress={<ol aria-label="확인한 과정" />}
+    />,
+  );
+  expect(screen.queryByRole('region', { name: '진행 흐름' })).toBeNull();
+  await userEvent.click(screen.getByRole('tab', { name: '이 답을 만든 과정' }));
+  const progress = screen.getByRole('region', { name: '진행 흐름' });
+  expect(within(progress).getByRole('list', { name: '확인한 과정' })).toBeInTheDocument();
+  expect(
+    progress.compareDocumentPosition(document.querySelector('.pipeline-step')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});

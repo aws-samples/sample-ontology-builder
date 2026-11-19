@@ -2,7 +2,6 @@ export default {
   work: {
     loadingResults: '결과 불러오는 중',
     title: '답변 진행',
-    stages: '답변 단계',
     basis: '기준 확인',
     data: '자료 확인',
     answer: '답변 정리',
@@ -23,9 +22,54 @@ export default {
   disconnected: '실행은 계속됩니다. 연결을 복구하면 이어서 볼 수 있습니다.',
   moreParts: '확인 중인 부분이 더 있습니다',
   readyResults: '계산이 끝난 결과부터 보여 드립니다. 나머지 확인과 설명을 준비하고 있습니다.',
-  foldedSteps: '접힌 {{count}}단계',
-  moreSteps: '앞선 {{count}}단계',
-  stepNow: '{{label}} 중…',
+  trace: {
+    at: '+{{ms}} ms',
+    unfinished: '{{name}} · 끝나지 않음',
+    summary: '{{status}} · {{count}}단계 · {{seconds}}초',
+    read: {
+      metric: "지표 '{{label}}'",
+      table: "테이블 '{{label}}'",
+      document: "자료 '{{label}}'",
+    },
+    steps: {
+      understanding: { now: '질문을 이해하고 있습니다', done: '질문을 이해했습니다' },
+      retrying_model: {
+        now: 'AI 연결을 다시 시도하고 있습니다',
+        done: 'AI 연결을 다시 시도했습니다',
+      },
+      checking_definition: { now: '정의를 확인하고 있습니다', done: '정의를 확인했습니다' },
+      choosing_service: {
+        now: '고를 선택지를 준비하고 있습니다',
+        done: '고를 선택지를 준비했습니다',
+      },
+      reading_documents: { now: '자료를 읽고 있습니다', done: '자료를 읽었습니다' },
+      reading_data: { now: '데이터를 조회하고 있습니다', done: '데이터를 조회했습니다' },
+      waiting_for_data: { now: '앞선 조회를 기다리고 있습니다', done: '앞선 조회를 기다렸습니다' },
+      reviewing_results: {
+        now: '확인한 내용을 살펴보고 있습니다',
+        done: '확인한 내용을 살펴봤습니다',
+      },
+      composing: { now: '답변을 작성하고 있습니다', done: '답변을 작성했습니다' },
+      checking_answer: { now: '답변을 점검하고 있습니다', done: '답변을 점검했습니다' },
+      coverage_repair: { now: '빠진 부분을 보완하고 있습니다', done: '빠진 부분을 보완했습니다' },
+      preparing_knowledge: {
+        now: '프로젝트 지식을 준비하고 있습니다',
+        done: '프로젝트 지식을 준비했습니다',
+      },
+      searching_schema: { now: '관련 지식을 찾고 있습니다', done: '관련 지식을 찾았습니다' },
+      interpreting_question: {
+        now: '계산 기준을 정리하고 있습니다',
+        done: '계산 기준을 정리했습니다',
+      },
+      checking_data_dates: {
+        now: '데이터 기준일을 확인하고 있습니다',
+        done: '데이터 기준일을 확인했습니다',
+      },
+      running_query: { now: '데이터를 계산하고 있습니다', done: '데이터를 계산했습니다' },
+      verifying_result: { now: '결과를 검증하고 있습니다', done: '결과를 검증했습니다' },
+      finding_evidence: { now: '문서 근거를 확인하고 있습니다', done: '문서 근거를 확인했습니다' },
+    },
+  },
   calculation: {
     updating: '계산 기준을 확인하고 있습니다.',
     unavailable: '저장된 계산 기준이 없습니다.',
