@@ -19,6 +19,7 @@ from application.knowledge.chat_store import (
     ChatRepository,
     KnowledgeChat,
 )
+from application.knowledge.impact_reading import impact_token
 from application.projects.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.evaluation_review import ApplyReading, checked_evaluation
@@ -28,7 +29,6 @@ from knoria_api.knowledge_changes import (
     _verify,
     applied_once,
     decided,
-    impact_token,
     pending_set,
     written,
 )

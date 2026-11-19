@@ -28,13 +28,14 @@ from application.knowledge.evaluation_models import (
 from application.knowledge.evaluation_runner import AnswerPath, answer_path, execute
 from application.knowledge.evaluation_store import EvaluationConflict, EvaluationRepository
 from application.knowledge.evaluation_validation import validate_reference
+from application.knowledge.impact_reading import impact_token
 from application.knowledge.knowledge_store import same_knowledge
 from application.projects.access import Role, require_whole_data
 from application.questions.local_time import today_here
 from application.questions.verified_reference import unpaired
 from core.knowledge.edit import Change, EditError, apply_changes, minted
 from knoria_api.auth import CurrentPrincipal
-from knoria_api.knowledge_changes import checked_sources, impact_token, pending_set
+from knoria_api.knowledge_changes import checked_sources, pending_set
 from knoria_api.knowledge_evidence import service as evidence_service
 from knoria_api.projects import Repository as Projects
 

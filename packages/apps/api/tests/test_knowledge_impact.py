@@ -42,8 +42,8 @@ def test_new_integrity_errors_are_structured_422_in_impact_propose_and_legacy_ap
     from pydantic import TypeAdapter
 
     from application.knowledge.change_store import new_change_set
+    from application.knowledge.impact_reading import impact_token
     from core.knowledge.edit import Change
-    from knoria_api.knowledge_changes import impact_token
 
     if kind == "denominator":
 
@@ -110,8 +110,8 @@ def test_new_integrity_errors_are_structured_422_in_impact_propose_and_legacy_ap
 def test_legacy_missing_denominator_is_readable_but_blocks_republication_until_repaired(
     app, client, project_id, as_user, scoped
 ):
+    from application.knowledge.impact_reading import impact_token
     from core.knowledge.edit import MetricUpdate
-    from knoria_api.knowledge_changes import impact_token
 
     rows = scoped(project_id, ROWS_METRIC)
 
@@ -372,7 +372,7 @@ def client(reviewed_client, scoped):
 
 
 def test_the_results_compared_are_confirmed_questions_first_then_referenced_then_newest():
-    from knoria_api.knowledge_impact import RereadResult, to_compare
+    from application.knowledge.impact_reading import RereadResult, to_compare
 
     def read(i, confirmed=False, referenced=False, how="changes"):
         return RereadResult(
@@ -393,7 +393,7 @@ def test_the_results_compared_are_confirmed_questions_first_then_referenced_then
 
 
 def test_results_are_grouped_and_the_uncounted_are_kept_apart():
-    from knoria_api.knowledge_impact import Compared, RereadResult, result_groups
+    from application.knowledge.impact_reading import Compared, RereadResult, result_groups
 
     def read(i, how, same):
         compared = None if same == "none" else Compared(same=same)

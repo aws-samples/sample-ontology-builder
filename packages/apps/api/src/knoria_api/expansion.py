@@ -23,6 +23,13 @@ from application.knowledge.expansion_publication import publish_decision, publis
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import ExpansionConflict
 from application.knowledge.identifier_manifest import first_snapshot
+from application.knowledge.impact_reading import (
+    asked_questions,
+    held_back,
+    held_message,
+    impact_token,
+    referenced_questions,
+)
 from application.knowledge.knowledge_store import load_snapshot
 from application.knowledge.review_applicability import CandidateNotApplicable, candidate_issues
 from application.knowledge.review_lifecycle import superseded_case
@@ -32,8 +39,8 @@ from core.knowledge.edit import apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.errors import coded
 from knoria_api.evaluation_review import EvaluationReceipt, checked_evaluation
-from knoria_api.knowledge_changes import impact_token
 from knoria_api.projects import Repository as ProjectRepo
 
 
@@ -380,15 +387,11 @@ def prepare(
     return decision
 
 
-@router.get("/decisions/{decision_id}/impact")
-def impact(
-    project_id: str,
-    decision_id: str,
-    request: Request,
-    principal: CurrentPrincipal,
-    projects: ProjectRepo,
-) -> dict[str, Any]:
-    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+def _decided(
+    request: Request, project_id: str, decision_id: str
+) -> tuple[KnowledgeSnapshot, KnowledgeSnapshot, list[Any], int]:
+    """The active knowledge, the knowledge the decision's changes make of it, the changes,
+    and the sources' revision they were read on."""
     snapshot = current(request, project_id)
     source_revision = request.app.state.knowledge.source_revision(project_id)
     decisions = request.app.state.expansion_decisions
@@ -403,6 +406,19 @@ def impact(
     checked_sources(evidence_service(request), sets)
     after = prepare_snapshot(after, snapshot)
     validate_selected(changes, after)
+    return snapshot, after, changes, source_revision
+
+
+@router.get("/decisions/{decision_id}/impact")
+def impact(
+    project_id: str,
+    decision_id: str,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, Any]:
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    snapshot, _, changes, source_revision = _decided(request, project_id, decision_id)
     return {
         "base_version": snapshot.version,
         "impact_token": impact_token(
@@ -448,13 +464,25 @@ def apply(
             request.app.state.knowledge_changes,
             already_published,
         )
-    expected = impact(project_id, decision_id, request, principal, projects)
-    if (body.base_version, body.impact_token) != (
-        expected["base_version"],
-        expected["impact_token"],
-    ):
+    before, after, changes, source_revision = _decided(request, project_id, decision_id)
+    expected = impact_token(project_id, before.version, changes, source_revision=source_revision)
+    if (body.base_version, body.impact_token) != (before.version, expected):
         raise HTTPException(409, "검토한 영향이나 지식 버전이 바뀌었습니다.")
     checked_evaluation(request, project_id, body.impact_token, body)
+    # As a candidate is: never breaking or changing a held answer unless it is meant.
+    if not body.acknowledge_unverified:
+        runner = request.app.state.question_runner
+        store = getattr(request.app.state, "evaluations", None)
+        asked = asked_questions(
+            request.app.state.questions,
+            project_id,
+            referenced_questions(store.cases(project_id) if store else []),
+        )
+        found = held_back(
+            before, after, asked, lambda snapshot: runner.sql_runner(project_id, snapshot)
+        )
+        if found:
+            raise coded(409, "knowledge.held_answers", held_message(found))
     from knoria_api.expansion_publish import publish
 
     return publish_decision(
