@@ -1491,7 +1491,8 @@ def minted(
     """A person's request as it is recorded: a link to a "new" meaning given an id minted
     here (meanings.new_meaning_id, the one mint point), each link decided by `by` at `at`
     (the request's words do not say who decided). An id the request names is one the
-    knowledge holds: a caller never chooses a new meaning's id."""
+    knowledge holds: a caller never chooses a new meaning's id. A word the request adds
+    and names no one for (added_by empty: a person's own form) is added by `by` at `at`."""
     from core.knowledge.meanings import new_meaning_id
 
     held = {m.id for m in snapshot.meanings}
@@ -1509,6 +1510,14 @@ def minted(
                 change = change.model_copy(
                     update={"decided_by": by, "decided_at": at, "definitions": None}
                 )
+        elif isinstance(change, TermAdd) and not change.term.added_by.strip():
+            change = change.model_copy(
+                update={
+                    "term": change.term.model_copy(
+                        update={"added_by": by, "added_at": at, "source": "editor"}
+                    )
+                }
+            )
         out.append(change)
     return out
 

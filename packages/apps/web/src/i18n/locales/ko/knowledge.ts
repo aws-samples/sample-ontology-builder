@@ -120,6 +120,17 @@ export default {
     tooMany: '예외 표시라 하기엔 해당 행이 많습니다.',
   },
   editor: {
+    addTerm: '용어 추가',
+    addTermTitle: '용어 추가',
+    termWord: '단어',
+    termWordPlaceholder: '예: 주요 국가',
+    termReplaces: '같은 단어가 이미 있습니다. 담으면 그 뜻을 이 내용으로 바꿉니다.',
+    termMeaningPlaceholder: '예: 한국, 일본, 미국',
+    termRefersHint:
+      '이 단어가 어떤 행을 가리키면 테이블과 컬럼, 값을 고르세요(선택). 질문에 이 단어가 나오면 그 값으로 거릅니다.',
+    termColumn: '컬럼',
+    termValues: '값 (쉼표로 구분)',
+    termValuesPlaceholder: '예: KR, JP, US',
     edit: '편집',
     editLabel: '{{name}} 편집',
     cancel: '취소',

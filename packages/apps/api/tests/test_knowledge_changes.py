@@ -299,6 +299,42 @@ def test_a_person_marks_a_term_as_the_default_filter_through_the_changes(
     assert change(marked | {"refers": held}).status_code == 201
 
 
+def test_a_word_a_person_adds_from_the_form_is_recorded_as_theirs(client, project_id, as_user):
+    """The form names no one (added_by empty): the word is added by who applied it, now."""
+    word = TERM | {
+        "term": "주요 시장",
+        "added_by": "",
+        "source": "",
+        "added_at": "2000-01-01T00:00:00Z",
+    }
+    response = client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [{"kind": "term.add", "term": word}], "apply": True},
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 201, response.text
+    [kept] = [
+        t
+        for t in active(client, project_id, as_user)["snapshot"]["terms"]
+        if t["term"] == "주요 시장"
+    ]
+    assert (kept["added_by"], kept["source"]) == ("alice", "editor")
+    assert not kept["added_at"].startswith("2000")
+    # A word a conversation taught names who answered: kept as it was.
+    taught = TERM | {"term": "핵심 국가"}
+    client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [{"kind": "term.add", "term": taught}], "apply": True},
+        headers=as_user("alice"),
+    )
+    [kept] = [
+        t
+        for t in active(client, project_id, as_user)["snapshot"]["terms"]
+        if t["term"] == "핵심 국가"
+    ]
+    assert (kept["added_by"], kept["source"]) == (TERM["added_by"], TERM["source"])
+
+
 def test_the_api_schema_admits_no_field_the_knowledge_does_not_have(app):
     schemas = app.openapi()["components"]["schemas"]
     for name in ("TermKnowledge", "TermRef"):

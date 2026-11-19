@@ -16,7 +16,7 @@ import {
 import { LANES, laneOf } from '../../lib/knowledge-map';
 import { CodeValues, Coverage, Filter, matches } from './inspector-parts';
 import { LIST_TITLE, type Focus, type KnowledgeScope, type ListKind } from './knowledge-focus';
-import { ConceptAddButton, TermEdit } from './KnowledgeEditor';
+import { ConceptAddButton, TermAddButton, TermEdit } from './KnowledgeEditor';
 import { ReviewLauncher } from './ReviewLauncher';
 
 export type Go = (focus: Focus, replace?: boolean) => void;
@@ -385,70 +385,85 @@ function Terms({
   onFocus: Go;
 }) {
   const { t } = useTranslation('knowledge');
+  const adding = (
+    <div className="item-list-tools">
+      <TermAddButton tables={[...tables.values()]} taken={terms.map((x) => x.term)} />
+    </div>
+  );
   if (!terms.length) {
-    return <p className="inspector-note">{t('lists.noTerms')}</p>;
+    return (
+      <>
+        {adding}
+        <p className="inspector-note">{t('lists.noTerms')}</p>
+      </>
+    );
   }
   return (
-    <ul className="item-list">
-      {[...terms].reverse().map((term) => {
-        // The term is the project's own word; its meaning and other words in the reader's language.
-        const said = shown({
-          label: term.term,
-          description: term.meaning,
-          synonyms: term.synonyms,
-          i18n: term.i18n,
-        });
-        return (
-          <li key={term.term} className="item term">
-            <div className="item-body">
-              <span className="item-edit-row">
-                <strong className="term-word">{term.term}</strong>
-                <TermEdit term={term} />
-              </span>
-              <p>{said.description}</p>
-              {said.synonyms.length > 0 && (
-                <p className="chips">
-                  {said.synonyms.map((s) => (
-                    <span key={s}>{s}</span>
-                  ))}
-                </p>
-              )}
-              <div className="item-refs">
-                <h6>{t('lists.refersTo')}</h6>
-                {term.refers.map((ref, i) => {
-                  const table = ref.table ? tables.get(ref.table) : undefined;
-                  return (
-                    <button
-                      key={i}
-                      type="button"
-                      disabled={!table}
-                      onClick={() =>
-                        table &&
-                        onFocus(
-                          ref.column
-                            ? { kind: 'table', id: table.id, tab: 'columns', item: ref.column }
-                            : { kind: 'table', id: table.id },
-                        )
-                      }
-                    >
-                      {[
-                        table ? tableTitle(table) : ref.table,
-                        ref.column && columnName(table, ref.column),
-                        ref.values?.join(', '),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </button>
-                  );
-                })}
+    <>
+      {adding}
+      <ul className="item-list">
+        {[...terms].reverse().map((term) => {
+          // The term is the project's own word; its meaning and other words in the reader's language.
+          const said = shown({
+            label: term.term,
+            description: term.meaning,
+            synonyms: term.synonyms,
+            i18n: term.i18n,
+          });
+          return (
+            <li key={term.term} className="item term">
+              <div className="item-body">
+                <span className="item-edit-row">
+                  <strong className="term-word">{term.term}</strong>
+                  <TermEdit term={term} />
+                </span>
+                <p>{said.description}</p>
+                {said.synonyms.length > 0 && (
+                  <p className="chips">
+                    {said.synonyms.map((s) => (
+                      <span key={s}>{s}</span>
+                    ))}
+                  </p>
+                )}
+                <div className="item-refs">
+                  <h6>{t('lists.refersTo')}</h6>
+                  {term.refers.map((ref, i) => {
+                    const table = ref.table ? tables.get(ref.table) : undefined;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        disabled={!table}
+                        onClick={() =>
+                          table &&
+                          onFocus(
+                            ref.column
+                              ? { kind: 'table', id: table.id, tab: 'columns', item: ref.column }
+                              : { kind: 'table', id: table.id },
+                          )
+                        }
+                      >
+                        {[
+                          table ? tableTitle(table) : ref.table,
+                          ref.column && columnName(table, ref.column),
+                          ref.values?.join(', '),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </button>
+                    );
+                  })}
+                </div>
+                <small className="term-source">
+                  {t('lists.fromConversation', {
+                    date: learnedAt().format(new Date(term.added_at)),
+                  })}
+                </small>
               </div>
-              <small className="term-source">
-                {t('lists.fromConversation', { date: learnedAt().format(new Date(term.added_at)) })}
-              </small>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }

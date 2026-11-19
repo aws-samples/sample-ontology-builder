@@ -170,6 +170,36 @@ export function metricAdd(table: TableKnowledge, metric: MetricDraft, now: numbe
   };
 }
 
+/** A word a person adds from the form: who added it and when are the server's (minted). */
+export function termAdd(
+  edited: { term: string; meaning: string; synonyms: string },
+  refer: { table: string; column: string; values: string },
+  now: Date,
+): Change {
+  return {
+    kind: 'term.add',
+    term: {
+      term: edited.term.trim(),
+      meaning: edited.meaning.trim(),
+      synonyms: words(edited.synonyms),
+      refers: refer.table
+        ? [
+            {
+              table: refer.table,
+              ...(refer.column ? { column: refer.column } : {}),
+              ...(refer.column && words(refer.values).length
+                ? { values: words(refer.values) }
+                : {}),
+            },
+          ]
+        : [],
+      source: '',
+      added_by: '',
+      added_at: now.toISOString(),
+    },
+  };
+}
+
 export function termUpdate(
   term: TermKnowledge,
   edited: { meaning: string; synonyms: string },
