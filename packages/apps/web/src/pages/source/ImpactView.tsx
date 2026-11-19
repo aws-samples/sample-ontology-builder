@@ -19,6 +19,7 @@ import { liveInterval } from '../../lib/realtime';
 
 const SHOWN_REACH = 8;
 const SHOWN_QUESTIONS = 5;
+const RESULT_GROUPS = ['same', 'differs', 'unchecked', 'breaks'] as const;
 
 function Compared({ reading }: { reading: Reread }) {
   const { t } = useTranslation('knowledge');
@@ -37,8 +38,10 @@ function Compared({ reading }: { reading: Reread }) {
 /**
  * What a change would do, shown before it is applied: what it reaches in the knowledge,
  * and which questions people asked would be answered differently, or no longer. The SQL
- * is compared at once; results are run and compared when asked. A confirmed question
- * that would change holds applying until the person says it is meant.
+ * is compared at once, and the results of the questions whose SQL differs are run and
+ * compared from the start, confirmed questions first. Those not counted in time can be
+ * read again. A confirmed question that would change holds applying until the person
+ * says it is meant.
  */
 export function ImpactView({
   projectId,
@@ -58,13 +61,12 @@ export function ImpactView({
 }) {
   const { t } = useTranslation('knowledge');
   const { t: tr } = useTranslation('review');
-  const [run, setRun] = useState(false);
   const [consent, setConsent] = useState<string | null>(null);
   const [shown, setShown] = useState(SHOWN_QUESTIONS);
   const [reviewingEvaluation, setReviewingEvaluation] = useState(false);
   const impact = useQuery({
-    queryKey: keys.knowledge.impact(projectId, changes, applies, run),
-    queryFn: () => knowledgeApi.impact(projectId, { changes, applies, run }),
+    queryKey: keys.knowledge.impact(projectId, changes, applies, true),
+    queryFn: () => knowledgeApi.impact(projectId, { changes, applies, run: true }),
     staleTime: 60_000,
     retry: false,
   });
@@ -95,14 +97,7 @@ export function ImpactView({
       (summary
         ? (summary.needs_acknowledgement ?? summary.unverified + summary.failed) > 0
         : true));
-  const identity = JSON.stringify([
-    changes,
-    applies,
-    run,
-    data,
-    evaluated?.id,
-    evaluated?.revision,
-  ]);
+  const identity = JSON.stringify([changes, applies, data, evaluated?.id, evaluated?.revision]);
   const meant = consent === identity;
   const baseline = data ? (data.confirmed_read ?? data.questions_read) > 0 : false;
   const conflicts = data?.conflicts ?? [];
@@ -148,7 +143,11 @@ export function ImpactView({
   }
   const { counts } = data!;
   const differing = data!.differing.slice(0, shown);
-  const unchecked = data!.differing.some((r) => r.how === 'changes' && !r.compared);
+  // Run and not counted in time (or failed): reading again may count it. Those past the
+  // six compared are not run again by asking the same reading.
+  const retriable = data!.differing.some(
+    (r) => r.how === 'changes' && r.compared != null && r.compared.same == null,
+  );
   return (
     <div className="impact" data-safe={data!.safe}>
       <p className="impact-head">
@@ -193,6 +192,16 @@ export function ImpactView({
             data!.differing.filter((r) => r.compared?.same != null).length,
         })}
       </p>
+      {data!.results && Object.values(data!.results).some(Boolean) && (
+        <p className="impact-results" aria-label={t('impact.resultsTitle')}>
+          <strong>{t('impact.resultsTitle')}</strong>
+          {RESULT_GROUPS.map((group) => (
+            <span key={group} data-group={group}>
+              {t(`impact.results.${group}`, { count: data!.results![group] })}
+            </span>
+          ))}
+        </p>
+      )}
       {!baseline && <p className="impact-error">{tr('noBaseline')}</p>}
       {(data!.results_unchecked ?? 0) > 0 && (
         <p className="field-hint">{tr('unchecked', { count: data!.results_unchecked })}</p>
@@ -223,9 +232,9 @@ export function ImpactView({
           {tr('more', { count: data!.differing.length - shown })}
         </button>
       )}
-      {unchecked && !run && (
-        <button type="button" className="impact-run" onClick={() => setRun(true)}>
-          {t('impact.compare')}
+      {retriable && !impact.isFetching && (
+        <button type="button" className="impact-run" onClick={() => void impact.refetch()}>
+          {t('impact.compareAgain')}
         </button>
       )}
       {(evaluated || assessment.isError) && (

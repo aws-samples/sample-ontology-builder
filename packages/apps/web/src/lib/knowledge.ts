@@ -481,6 +481,8 @@ export type Reread = {
   question_id: string;
   question: string;
   confirmed: boolean;
+  /** A reference case was saved from it. */
+  referenced?: boolean;
   how: 'same' | 'changes' | 'breaks' | 'mends';
   before_sql: string;
   after_sql: string;
@@ -506,6 +508,8 @@ export type Impact = {
   /** Names this reading of the impact: sent back with an apply, refused if it is stale. */
   impact_token: string;
   confirmed_read?: number;
+  /** The differing questions by what their results say; the not counted are kept apart. */
+  results?: Record<'same' | 'differs' | 'unchecked' | 'breaks', number>;
   results_compared?: number;
   results_unchecked?: number;
   conflicts?: { target: string; fields: string[] }[];

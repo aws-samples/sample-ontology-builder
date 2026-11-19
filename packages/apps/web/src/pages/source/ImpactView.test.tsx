@@ -51,7 +51,7 @@ test('a confirmed question that would answer differently holds applying until it
   );
   expect(await screen.findByText('어제 결제 건수')).toBeInTheDocument();
   expect(screen.getByText('적용하면 (v8)')).toBeInTheDocument();
-  expect(sent[0]).toEqual({ changes: [], applies: ['change-1'], run: false });
+  expect(sent[0]).toEqual({ changes: [], applies: ['change-1'], run: true });
   expect(allowed).toHaveBeenLastCalledWith(false);
   await userEvent.click(screen.getByRole('checkbox'));
   expect(allowed).toHaveBeenLastCalledWith(true);
@@ -270,12 +270,15 @@ test('waiting change sets that say the same thing are found together', () => {
   ).toEqual(['a', 'c']);
 });
 
-test('comparing results invalidates earlier consent even when the input token is unchanged', async () => {
+test('the results are compared from the start, grouped, and those not counted can be compared again', async () => {
+  const runs: boolean[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes('/evaluations/latest?')) return Response.json(null);
       const { run } = JSON.parse(String(init?.body));
+      runs.push(run);
+      const counted = runs.length > 1;
       return Response.json({
         base_version: 1,
         impact_token: 'same-input',
@@ -285,6 +288,9 @@ test('comparing results invalidates earlier consent even when the input token is
         confirmed_read: 1,
         safe: false,
         counts: { same: 0, changes: 1, breaks: 0, mends: 0 },
+        results: counted
+          ? { same: 0, differs: 1, unchecked: 0, breaks: 0 }
+          : { same: 0, differs: 0, unchecked: 1, breaks: 0 },
         differing: [
           {
             question_id: 'q',
@@ -293,9 +299,16 @@ test('comparing results invalidates earlier consent even when the input token is
             how: 'changes',
             before_sql: 'SELECT 1',
             after_sql: 'SELECT 2',
-            compared: run
+            // The first reading ran out of time before this one was counted.
+            compared: counted
               ? { columns: ['n'], before: [['1']], after: [['2']], same: false, error: '' }
-              : null,
+              : {
+                  columns: [],
+                  before: [],
+                  after: [],
+                  same: null,
+                  error: '시간 안에 세지 못했습니다.',
+                },
           },
         ],
       });
@@ -307,12 +320,18 @@ test('comparing results invalidates earlier consent even when the input token is
       <ImpactView projectId="p" changes={[]} onAllowed={allowed} />
     </QueryClientProvider>,
   );
-  await userEvent.click(await screen.findByRole('checkbox'));
+  expect(await screen.findByText('못 셈 1')).toBeInTheDocument();
+  expect(runs).toEqual([true]);
+  await userEvent.click(screen.getByRole('checkbox'));
   await waitUntil(() => expect(allowed).toHaveBeenLastCalledWith(true));
-  await userEvent.click(screen.getByRole('button', { name: '데이터로 결과까지 비교' }));
+  // A new reading of the results: consent given to the earlier one does not carry over.
+  await userEvent.click(screen.getByRole('button', { name: '못 센 결과 다시 비교' }));
   await waitUntil(() => expect(document.querySelector('.impact-diff')).toHaveTextContent('1 → 2'));
+  expect(screen.getByText('달라짐 1')).toBeInTheDocument();
+  expect(runs).toEqual([true, true]);
   expect(screen.getByRole('checkbox')).not.toBeChecked();
   expect(allowed).toHaveBeenLastCalledWith(false);
+  expect(screen.queryByRole('button', { name: '못 센 결과 다시 비교' })).toBeNull();
 });
 
 test('an informational impact view has no ineffective consent checkbox', async () => {
