@@ -14,12 +14,15 @@ answerer runtime의 `agent_run` 스트림(`knoria_answerer.agent_stream.stream`)
 
 ## `progress`
 
-현재 단계 하나와 그 단계까지의 이력이다. 웹은 실행 중 `ThinkingIndicator`에 실제 단계와
-경과 시간을 표시하고, 새 데이터 작업 단계에는 목적을 설명하는 짧은 문장을 함께 표시한다.
+현재 단계 하나와 그 단계까지의 이력이다. 웹은 실행 중 답변 진행 자리(`CurrentStage`)에 지금
+단계 하나만 보이고, 다음 단계가 오면 그 자리에서 바꾼다(옆으로 쌓지 않는다). 단계 이름 아래에는
+목적 문장, 그 단계 동안의 에이전트 안내와 결과 줄(`narration`), 읽은 라벨(`words`)을 보인다.
 계산 기준은 `current_plans`로 따로 보여 준다. 짧은 이름은 웹 번역(`agent.steps`)을 사용하며
 모르는 단계는 서버 `text`를 사용한다. 스트림이 아직 도착하지 않았으면 턴의 원래 `progress`,
-에이전트가 아닌 질문은 `stage`/`step`을 사용한다. 완료 후 단계 이력은 "확인한 과정" 안의
-`StepList`에서 볼 수 있다. 시간만으로 새로운 단계를 만들어 내지 않는다.
+에이전트가 아닌 질문은 `stage`/`step`을 사용한다. 턴이 끝나면 한 줄 요약(상태 · 단계 수 · 초)으로
+가라앉고, 단계 이력은 "진행 기록"과 답의 "자세히 보기"에서 세로 타임라인(`ProgressTimeline`)으로
+본다: 턴 접수부터의 시각(`started_at` − 턴 `created_at`), 상태 표시, 단계 문장, 그 아래 줄.
+시간만으로 새로운 단계를 만들어 내지 않는다.
 
 | 필드 | 형식 | 뜻 |
 |---|---|---|
@@ -213,8 +216,9 @@ Ontop 우선순위와 대체 경로 종료/정산 대기는 바꾸지 않는다.
 - 턴의 `narration`(최근 64줄)에 저장되고, 비어 있으면 저장하지 않는다(기존 reader는 모르는 필드를
   무시한다).
 - 턴이 끝난 뒤에도 남는다: `TurnView.narration`(턴 API, 대화의 `/turns`, 스트림의 `agent_turn`)은
-  각 줄의 `sequence`, `source`, `kind`, `text`(턴의 언어로 말한 문장)다. 가려진(withheld) 턴은 빈
-  목록이다. 웹은 이 중 `source=agent` 안내만 본문에 유지한다.
+  각 줄의 `sequence`, `source`, `kind`, `text`(턴의 언어로 말한 문장), `at`(줄이 생긴 서버 시각,
+  단계의 `started_at`과 같은 시계; 기록이 없으면 null)이다. 가려진(withheld) 턴은 빈 목록이다. 웹은
+  이 중 `source=agent` 안내만 본문에 유지하고, 다시 연 턴의 타임라인은 `at`으로 각 줄을 그 단계 아래에 둔다.
 
 ```json
 {"type": "narration", "turn_id": "question-…", "sequence": 1, "source": "agent", "kind": "preface",
