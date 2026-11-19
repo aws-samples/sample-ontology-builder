@@ -3171,12 +3171,12 @@ button.sources-panel-preview:hover .mini-graph circle {
   color: var(--info-ink);
 }
 
-.answer-engine[data-engine='direct'] {
+.answer-engine[data-tone='warning'] {
   border-left-color: color-mix(in srgb, var(--warning-ink) 60%, transparent);
   background: color-mix(in srgb, var(--warning-soft) 22%, rgb(var(--glass-rgb) / 35%));
 }
 
-.answer-engine[data-engine='direct'] svg {
+.answer-engine[data-tone='warning'] svg {
   color: var(--warning-ink);
 }
 

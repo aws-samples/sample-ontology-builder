@@ -324,8 +324,7 @@ export default {
     tryingOntop: 'QuerySpec로 표현되지 않아 Ontop으로 다시 풀어보는 중',
     tryingDirect: '앞선 경로로 답하지 못해 모델이 SQL을 직접 쓰는 중',
     byOntop: 'QuerySpec로 표현되지 않아 Ontop 경로로 답했습니다',
-    byDirect:
-      '모델이 직접 쓴 SQL로 답했습니다. 검증된 경로(QuerySpec)가 아니니 근거의 SQL을 확인하세요',
+    byDirect: '모델이 직접 작성한 SQL로 계산했어요. 근거에서 SQL을 확인할 수 있어요',
     summaryOntop: 'SPARQL → Ontop → SQL · 지식 v{{version}}',
     summaryDirect: '모델이 직접 쓴 SQL · 지식 v{{version}}',
     before: '앞선 경로',

@@ -233,7 +233,7 @@ function AnsweredBy({ answer }: { answer: Answer }) {
   // The answer shown was itself doubted by its reading: it stands for want of another.
   const doubt = currentAnswerDoubt(answer);
   const doubted = doubt && (
-    <p className="answer-engine" data-engine="direct">
+    <p className="answer-engine" data-tone="warning">
       <AlertTriangle size={14} aria-hidden="true" />
       <span>{t('paths.doubtedKept', { problem: doubt.reason })}</span>
     </p>
@@ -243,11 +243,7 @@ function AnsweredBy({ answer }: { answer: Answer }) {
   return (
     <>
       <p className="answer-engine" data-engine={engine}>
-        {direct ? (
-          <AlertTriangle size={14} aria-hidden="true" />
-        ) : (
-          <Route size={14} aria-hidden="true" />
-        )}
+        {direct ? <Info size={14} aria-hidden="true" /> : <Route size={14} aria-hidden="true" />}
         <span>{direct ? t('paths.byDirect') : t('paths.byOntop')}</span>
       </p>
       {doubted}
