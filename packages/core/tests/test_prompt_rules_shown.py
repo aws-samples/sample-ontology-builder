@@ -51,7 +51,7 @@ PLAIN = snapshot(
 # test_intent_join_catalog; a live-model prompt-ab comparison has not been run for it.
 # Direct and SPARQL's default result windows and explicit temporal axes were measured
 # with wide synthetic A/B and actual generated queries over fixed data (2026-11-07).
-# Per-path receipts and preserved failures: docs/evals/common-ordering-model-summary.json.
+# Per-path receipts and preserved failures are kept in the local evaluation records.
 # Restructured 2026-11-19 into numbered sections with the same rules, its examples taken
 # from evaluation questions and prompt-ab fixtures written as placeholders: prompt-ab on
 # the fixture N=3 equal on every count; compound N=9 refused 6->7, compile_error 2->0,
