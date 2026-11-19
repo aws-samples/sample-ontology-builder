@@ -35,6 +35,7 @@ export function EditDialog({
   onClose,
   onSave,
   danger,
+  ready = true,
   children,
 }: {
   title: string;
@@ -42,6 +43,8 @@ export function EditDialog({
   onClose: () => void;
   onSave: () => void;
   danger?: { label: string; onClick: () => void };
+  /** Whether what is filled in can be saved: until then saving waits. */
+  ready?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation('knowledge');
@@ -73,7 +76,9 @@ export function EditDialog({
           <Button variant="secondary" type="button" onClick={onClose}>
             {t('editor.cancel')}
           </Button>
-          <Button type="submit">{t('editor.addToDraft')}</Button>
+          <Button type="submit" disabled={!ready}>
+            {t('editor.addToDraft')}
+          </Button>
         </div>
       </form>
     </Dialog>
