@@ -2485,15 +2485,41 @@ button.sources-panel-preview:hover .mini-graph circle {
     flex-shrink: 0;
   }
 
+  /* Two columns below the stages: the connection documents on the left, the tables on
+     the right, each scrolling on its own; the tables alone take the width when no
+     document is attached. */
   .sources-modal-wide .analysis-progress > .analysis-flow {
-    grid-template-rows: none;
-    align-content: start;
+    grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 16px;
     flex: 1 1 auto;
-    min-height: 160px;
+    min-height: 200px;
+    overflow: hidden;
+  }
+
+  .sources-modal-wide .analysis-flow > .analysis-flow-attachments,
+  .sources-modal-wide .analysis-flow > .analysis-table-browser {
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
   }
+
+  .sources-modal-wide .analysis-flow > .analysis-flow-attachments {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+
+  .sources-modal-wide .analysis-flow > .analysis-table-browser:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* A table's row is its name and a state: several rows to a line where there is room. */
+.sources-modal-wide .analysis-table-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  column-gap: 20px;
 }
 
 .sources-modal-wide .analysis-problems,
