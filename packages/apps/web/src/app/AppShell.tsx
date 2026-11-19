@@ -10,9 +10,36 @@ import { useRealtimeQuery } from '../lib/useRealtime';
 import { AccountMenu } from './AccountMenu';
 import { SidebarAccountMenu } from './SidebarAccountMenu';
 import { LanguageMenu } from './LanguageMenu';
+import { PromptShortcut } from './PromptShortcut';
 import { HeaderSlotContext, WorkspaceChromeContext } from './HeaderSlot';
 import './app-shell.css';
 import { keys } from '../lib/query-keys';
+
+/** The project's name once its access is confirmed (undefined until then): never a name
+ * read before the realtime subscription's authority check. */
+export function useProjectName(projectId: string): {
+  name: string | undefined;
+  pending: boolean;
+  unavailable: boolean;
+} {
+  const { t } = useTranslation();
+  const realtime = useRealtimeQuery(projectId, 'access', keys.projectDetail(projectId));
+  const project = useQuery({
+    queryKey: keys.projectDetail(projectId),
+    enabled: realtime !== 'connecting',
+    queryFn: ({ signal }) => projectsApi.get(projectId, signal),
+  });
+  const pending = project.isPending || realtime === 'connecting';
+  const unavailable =
+    realtime === 'denied' ||
+    (project.error instanceof ApiError && [401, 403, 404].includes(project.error.status));
+  const name = pending
+    ? undefined
+    : unavailable
+      ? t('shell.allProjects')
+      : (project.data?.name ?? t('shell.allProjects'));
+  return { name, pending, unavailable };
+}
 
 /** The authorized project name and way back, in the sidebar or header. */
 function HeaderProject({
@@ -23,30 +50,11 @@ function HeaderProject({
   titleOnly?: boolean;
 }) {
   const { t } = useTranslation();
-  const realtime = useRealtimeQuery(projectId, 'access', keys.projectDetail(projectId));
-  const project = useQuery({
-    queryKey: keys.projectDetail(projectId),
-    enabled: realtime !== 'connecting',
-    queryFn: ({ signal }) => projectsApi.get(projectId, signal),
-  });
-  // The initial subscription clears pre-authority reads. Show the actual name only
-  // after that check, without substituting loading text. Background reads keep it.
-  const pending = project.isPending || realtime === 'connecting';
-  const unavailable =
-    realtime === 'denied' ||
-    (project.error instanceof ApiError && [401, 403, 404].includes(project.error.status));
-  const name = pending
-    ? undefined
-    : unavailable
-      ? t('shell.allProjects')
-      : (project.data?.name ?? t('shell.allProjects'));
+  const { name, pending, unavailable } = useProjectName(projectId);
   if (titleOnly) {
     return (
-      <strong
-        aria-busy={pending || undefined}
-        title={!pending && !unavailable ? project.data?.name : undefined}
-      >
-        {!pending && !unavailable ? project.data?.name : undefined}
+      <strong aria-busy={pending || undefined} title={!pending && !unavailable ? name : undefined}>
+        {!pending && !unavailable ? name : undefined}
       </strong>
     );
   }
@@ -60,7 +68,8 @@ function HeaderProject({
       aria-label={t('shell.backToProjects', { name: name ?? t('shell.allProjects') })}
     >
       <ArrowLeft size={16} aria-hidden="true" />
-      <strong>{name}</strong>
+      {/* The way back, said as such; the project's own name heads its knowledge card. */}
+      <strong>{t('shell.projectList')}</strong>
     </Link>
   );
 }
@@ -109,6 +118,7 @@ export function AppShell() {
           <main id="main-content">
             <Outlet />
           </main>
+          <PromptShortcut />
         </div>
       </WorkspaceChromeContext.Provider>
     </HeaderSlotContext.Provider>

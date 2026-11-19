@@ -12,7 +12,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_agent_context import answered, loop_for, tool_use
 
 from application.questions.agent_loop import ModelReply
-from application.questions.agent_models import AgentLimits, AgentTurn, StepCode, ToolCall, view
+from application.questions.agent_models import (
+    AgentLimits,
+    AgentTurn,
+    NarrationView,
+    StepCode,
+    ToolCall,
+    view,
+)
 from application.questions.agent_steps import (
     NARRATION,
     TEMPLATES,
@@ -445,6 +452,20 @@ def test_a_plan_is_a_current_view_and_never_a_persistent_claim_about_the_answer(
     assert [line.kind for line in turn.narration] == ["metric", "period", "rows"]
     assert narration_text(turn.narration[-1], "ko") == "수치를 받았습니다"
     assert view(turn, withheld="access.narrowed").narration == []
+
+
+def test_a_reopened_turn_says_when_each_line_was_said():
+    """The turn API keeps each narration line's server time, the clock its steps'
+    `started_at` use, so the screen places the line under its step after a reload."""
+    turn = a_turn()
+    use = {"toolUse": {"toolUseId": "c", "name": "ask", "input": {}}}
+    said = datetime(2026, 11, 19, 0, 0, 2, tzinfo=UTC)
+    assert narrate_agent(turn, [{"text": "총 통화 수를 보겠습니다."}, use], said)
+    [line] = view(turn).narration
+    assert line.at == said
+    assert line.model_dump(mode="json")["at"] == "2026-11-19T00:00:02Z"
+    # A line stored before views carried a time still reads, without one.
+    assert NarrationView(sequence=1, source="agent", text="옛 줄").at is None
 
 
 @pytest.mark.parametrize(

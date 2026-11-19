@@ -1,5 +1,6 @@
-"""The prompt screen (opened by a shortcut, for any signed-in person): the prompts the
-models are sent, read, edited into a new stored set, measured by an evaluation with it
+"""The prompt screen (opened by a shortcut, for any signed-in person): the agents' own
+instructions (core/prompts.SCREEN; the engine's logic is not changed here), read, edited
+into a new stored set, measured by an evaluation with it
 (evaluations' `prompt_set`), and applied to every function without a deploy.
 
 A set is never changed: an edit stores a new one under its content's hash. Applying
@@ -73,14 +74,15 @@ def _shown(item: dict[str, Any]) -> dict[str, str]:
 
 class PromptSet(BaseModel):
     id: str
+    # The prompts the screen shows and may change (core/prompts.SCREEN).
     texts: dict[str, str]
-    # The names whose text differs from the deployment's (the repository's).
+    # Of those, the ones whose text differs from the deployment's (the repository's).
     edited: list[str]
 
 
 @router.get("/sets/{set_id}")
 def read_set(set_id: SetId, principal: CurrentPrincipal) -> PromptSet:
-    texts = _texts(set_id)
+    texts = {n: t for n, t in _texts(set_id).items() if n in prompts.SCREEN}
     deployed = _texts(prompts.pinned_id())
     return PromptSet(
         id=set_id,
@@ -103,8 +105,8 @@ class Stored(BaseModel):
 
 @router.post("/sets", status_code=201)
 def store_set(body: Edit, principal: CurrentPrincipal, store: Store) -> Stored:
-    """A new set: `base` with the changed prompts. Each change keeps the placeholders
-    and included passages its prompt had, which the code fills and expands."""
+    """A new set: `base` with the changed prompts, only those the screen may change
+    (core/prompts.SCREEN). Each keeps the placeholders and included passages it had."""
     texts = _texts(body.base)
     refused = {
         name: why
@@ -128,8 +130,13 @@ class Apply(BaseModel):
 @router.post("/apply")
 def apply(body: Apply, principal: CurrentPrincipal, store: Store) -> PromptState:
     """Apply a stored set to every function, or the deployment's own (its id) to go
-    back to the repository's prompts."""
-    _texts(body.set_id)
+    back to the repository's prompts. A set changing more than the screen's prompts (an
+    operator's, scripts/ops/prompts.py) is applied by an operator, not here."""
+    texts, deployed = _texts(body.set_id), _texts(prompts.pinned_id())
+    if any(texts.get(n) != deployed.get(n) for n in {*texts, *deployed} - prompts.SCREEN):
+        raise HTTPException(
+            422, "이 화면에서 고칠 수 없는 프롬프트까지 바뀐 판본은 여기서 적용할 수 없습니다."
+        )
     try:
         store.apply(body.set_id, prompts.pinned_id(), principal.sub, body.revision)
     except Conflict as error:

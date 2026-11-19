@@ -1,3 +1,4 @@
+import { useProjectName } from '../../app/AppShell';
 import { keys } from '../../lib/query-keys';
 import { answerTranslationEnabled } from '../../lib/config';
 import { AnswerWordingProject } from './AnswerWording';
@@ -52,6 +53,7 @@ export function ProjectPage() {
   const { t } = useTranslation('project');
   const { t: reviewText } = useTranslation('review');
   const { projectId = '' } = useParams();
+  const projectName = useProjectName(projectId).name;
   const [registryOpen, setRegistryOpen] = useState(false);
 
   const {
@@ -175,6 +177,7 @@ export function ProjectPage() {
                 <div className="arrival-part" inert={workspaceLoading}>
                   <KnowledgePanel
                     key={projectId}
+                    projectName={projectName}
                     onOpenReview={() => setRegistryOpen(true)}
                     sourceKnowledge={sourcePage}
                     loading={

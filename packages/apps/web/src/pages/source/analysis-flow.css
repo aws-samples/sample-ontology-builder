@@ -404,6 +404,40 @@
   padding: 11px 6px;
   border-top: 1px solid var(--line);
 }
+/* A row that opens its table in the tables tab: the whole row is the button. */
+.analysis-table-list > li:has(> .analysis-table-open) {
+  padding: 0;
+}
+.analysis-table-open {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 6px;
+  border-radius: 6px;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-out);
+}
+.analysis-table-open:hover {
+  background: rgb(var(--teal-rgb) / 7%);
+}
+.analysis-table-open:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+.analysis-table-go {
+  flex: none;
+  align-self: center;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity var(--dur-quick) var(--ease-out);
+}
+.analysis-table-open:hover .analysis-table-go,
+.analysis-table-open:focus-visible .analysis-table-go {
+  opacity: 0.8;
+}
 .analysis-table-list code {
   flex: 1;
   min-width: 0;
@@ -437,7 +471,8 @@
   cursor: default;
 }
 @media (max-width: 600px) {
-  .analysis-table-list > li {
+  .analysis-table-list > li,
+  .analysis-table-open {
     flex-wrap: wrap;
   }
   .analysis-table-state {

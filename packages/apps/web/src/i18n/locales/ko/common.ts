@@ -22,6 +22,7 @@ export default {
   close: '닫기',
   configFailed: '설정을 불러오지 못했습니다: {{message}}',
   shell: {
+    projectList: '프로젝트 목록',
     allProjects: '모든 프로젝트',
     backToProjects: '모든 프로젝트로 돌아가기: {{name}}',
     brand: 'Knoria 프로젝트',

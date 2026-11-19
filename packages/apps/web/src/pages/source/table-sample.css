@@ -1,62 +1,23 @@
-.table-sample-open {
-  justify-self: start;
-  width: fit-content;
-}
-
-.dialog.table-sample-dialog[open] {
+/* A table's sample, in place in its tab (TableSample.tsx): run, its SQL folded, its rows. */
+.table-sample {
   display: flex;
   flex-direction: column;
-  width: min(1100px, calc(100vw - 32px));
-  height: min(850px, calc(100dvh - 40px));
-  overflow: hidden;
-}
-
-.table-sample-dialog > .dialog-header {
-  flex-shrink: 0;
-}
-
-.table-sample-workspace {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
   gap: 12px;
-  padding: 12px 20px 20px;
+  min-height: 0;
+  height: 100%;
 }
 
 .table-sample-hint {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.6;
 }
 
 .table-sample-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  gap: 8px;
   flex-shrink: 0;
-}
-
-.table-sample-editor textarea {
-  display: block;
-  width: 100%;
-  height: clamp(120px, 23dvh, 220px);
-  resize: none;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: rgb(var(--surface-rgb) / 65%);
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1.6;
-  tab-size: 2;
-}
-
-.table-sample-editor textarea:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
 }
 
 .table-sample-tools,
@@ -65,18 +26,26 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  font-size: 12px;
   color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.table-sample-result-meta strong {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .table-sample-tools button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 6px 10px;
+  width: auto;
+  min-height: 32px;
+  padding: 5px 10px;
   border-radius: 7px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .table-sample-tools > button:not(.button) {
@@ -90,80 +59,154 @@
   height: 16px;
 }
 
+/* The SQL folded to one line: it reads what runs at a glance, opens to be written over. */
+.table-sample-sql {
+  border: 1px solid rgb(var(--glass-edge-rgb) / 10%);
+  border-radius: var(--radius-sm);
+  background: rgb(var(--surface-rgb) / 40%);
+}
+
+.table-sample-sql summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  list-style: none;
+}
+
+.table-sample-sql summary::-webkit-details-marker {
+  display: none;
+}
+
+.table-sample-sql summary:hover {
+  color: var(--ink);
+}
+
+.table-sample-sql summary:focus-visible {
+  border-radius: inherit;
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.table-sample-sql summary svg {
+  flex: none;
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.table-sample-sql[open] summary svg {
+  transform: rotate(90deg);
+}
+
+.table-sample-sql summary > span {
+  flex: none;
+}
+
+.table-sample-sql summary code {
+  overflow: hidden;
+  min-width: 0;
+  color: rgb(var(--pearl-rgb) / 70%);
+  font-size: var(--text-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-sample-sql[open] summary code {
+  visibility: hidden;
+}
+
+.table-sample-sql textarea {
+  display: block;
+  width: calc(100% - 16px);
+  height: clamp(110px, 18dvh, 200px);
+  margin: 0 8px 8px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgb(var(--surface-rgb) / 65%);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.table-sample-sql textarea:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
 .table-sample-output {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 10px;
-  flex: 1;
   min-height: 0;
-  overflow: auto;
 }
 
 .table-sample-empty {
   display: flex;
-  flex-direction: column;
   flex: 1;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  min-height: 100px;
+  gap: 10px;
+  min-height: 120px;
+  border: 1px dashed rgb(var(--glass-edge-rgb) / 12%);
+  border-radius: var(--radius-md);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-xs);
   text-align: center;
 }
 
-.table-sample-grid {
-  overflow: auto;
-  flex: 1;
-  min-height: 80px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+.table-sample-empty p {
+  margin: 0;
 }
 
-.table-sample-grid table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 12px;
+/* The rows in an answer's table, scrolled both ways inside the tab, its head held. */
+.table-sample-scroll {
+  flex: 1 1 auto;
+  min-height: 120px;
 }
 
-.table-sample-grid th,
-.table-sample-grid td {
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  min-width: 100px;
-  max-width: 360px;
-  overflow-wrap: anywhere;
-  vertical-align: top;
+.table-sample-scroll .result-table th {
+  min-width: 112px;
 }
 
-.table-sample-grid th {
-  position: sticky;
-  top: 0;
-  background: var(--surface);
-  font-weight: 500;
+.table-sample-scroll .result-table th > span {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 8px 12px;
 }
 
-.table-sample-grid th small {
-  display: block;
-  margin-top: 3px;
+.table-sample-scroll .result-table th small {
   color: var(--muted);
+  font-size: var(--text-2xs);
   font-weight: 400;
 }
 
-.table-sample-grid td em {
-  color: var(--muted);
+.table-sample-scroll .result-table td {
+  max-width: 360px;
+  overflow: hidden;
+  padding: 7px 12px;
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
 }
 
-.table-sample-grid > .table-sample-hint {
-  padding: 16px;
+.table-sample-scroll .result-table td em {
+  color: var(--muted);
+  font-style: normal;
 }
 
 .table-sample-executed {
   flex-shrink: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .table-sample-executed summary {
@@ -173,10 +216,4 @@
 .table-sample-executed .sql-view {
   max-height: 120px;
   overflow: auto;
-}
-
-@media (max-width: 640px) {
-  .table-sample-workspace {
-    padding: 10px 12px 12px;
-  }
 }

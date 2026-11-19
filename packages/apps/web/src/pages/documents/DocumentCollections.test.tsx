@@ -96,6 +96,34 @@ test('preview never starts analysis automatically, and missing files are kept un
   expect(analyze).toHaveBeenCalledWith('p', item, []);
 });
 
+test('the run reads as a strip, its facts kept on the tabs that do not carry them', async () => {
+  show();
+  vi.mocked(collectionApi.read).mockImplementation(async (_p, _id, options) =>
+    options?.part === 'documents' ? view : { ...view, counts: undefined, skipped_count: undefined },
+  );
+  const facts = () =>
+    Object.fromEntries(
+      [...document.querySelectorAll('.analysis-facts > div')].map((fact) => [
+        fact.querySelector('dt')!.textContent,
+        fact.querySelector('dd')!.textContent,
+      ]),
+    );
+  await screen.findByText('새 자료');
+  expect(facts()).toEqual({
+    자료: '0 / 1',
+    실패: '0',
+    '새 자료': '1',
+    변경: '0',
+    동일: '0',
+    제외: '3',
+  });
+  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+  await userEvent.click(screen.getByRole('tab', { name: '묶음 요약' }));
+  expect(screen.getByRole('tab', { name: '묶음 요약' })).toHaveAttribute('aria-selected', 'true');
+  expect(await screen.findByText('묶음 분석이 완료되면 사용할 수 있습니다.')).toBeVisible();
+  expect(facts()['새 자료']).toBe('1');
+});
+
 test('reviewed exclusions are passed separately from the source files', async () => {
   const analyze = vi
     .spyOn(collectionApi, 'analyze')
@@ -223,7 +251,7 @@ test('conflicting proposals show the paths they come from before any review subm
     collection: { ...collection, active_import: 'i' },
     import: { ...item, phase: 'review' },
   });
-  await userEvent.click(await screen.findByRole('button', { name: '판단할 사항' }));
+  await userEvent.click(await screen.findByRole('tab', { name: '판단할 사항' }));
   expect(await screen.findByText('old/profile.md')).toBeVisible();
   expect(screen.getByText('new/profile.md')).toBeVisible();
   expect(propose).not.toHaveBeenCalled();
@@ -284,7 +312,7 @@ test('a relation includes its visible prerequisites and removing it removes auto
     collection: { ...collection, active_import: 'i' },
     import: { ...item, phase: 'review' },
   });
-  await userEvent.click(await screen.findByRole('button', { name: '판단할 사항' }));
+  await userEvent.click(await screen.findByRole('tab', { name: '판단할 사항' }));
   const relationship = await screen.findByRole('checkbox', { name: /고용 관계/ });
   await userEvent.click(relationship);
   expect(screen.getByLabelText('Person의 정의 선택')).toHaveValue('person');
@@ -336,7 +364,7 @@ async function showSharedRelations(
     collection: { ...collection, active_import: 'i' },
     import: { ...item, phase: 'review' },
   });
-  await userEvent.click(await screen.findByRole('button', { name: '판단할 사항' }));
+  await userEvent.click(await screen.findByRole('tab', { name: '판단할 사항' }));
   await screen.findByRole('checkbox', { name: /관계 A/ });
   return propose;
 }

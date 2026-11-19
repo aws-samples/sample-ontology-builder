@@ -3,8 +3,6 @@ import type ko from '../ko/sources';
 
 export default {
   sample: {
-    open: 'サンプルSQLを実行',
-    title: '{{table}} · サンプルSQL',
     hint: '選択したテーブルの元データを照会します。ナレッジの除外ルールは適用されません。',
     partitionHint:
       '最新パーティションの情報がありません。SQLにパーティション条件を指定してください。',
@@ -19,6 +17,8 @@ export default {
     result: 'サンプル照会結果',
     noRows: '条件に一致する行はありません。',
     executed: '実行したSQL',
+    sqlSummary: 'SQLを見る・直す',
+    resultFrame: 'サンプル照会結果の表',
     beforeRun: 'SQLを確認・編集して実行してください。⌘/Ctrl + Enterでも実行できます。',
   },
   stage: {
@@ -60,6 +60,7 @@ export default {
   },
   analysis: {
     flow: {
+      openTable: 'テーブルタブでカラムとサンプルを見る',
       search: 'テーブル名で検索',
       needsAttention: '要確認 {{count}}',
       noMatches: '条件に一致するテーブルはありません。',
@@ -162,6 +163,18 @@ export default {
     latest: '最新',
     lane: { event: '出来事', snapshot: '状態', reference: '基準情報' },
     notRead: '分析はまだこのテーブルを読んでいません。カラムはカタログのとおりです。',
+    tabs: 'テーブルの内容',
+    tab: { columns: 'カラム', sample: 'サンプルデータ', joins: '結合', metrics: '指標' },
+    group: {
+      identifier: '識別子',
+      category: '区分',
+      measure: '測定',
+      time: '時間',
+      other: 'その他',
+    },
+    columnsFind: 'カラムを探す',
+    noColumnMatch: '一致するカラムはありません。',
+    elsewhere: 'ほかのソースのテーブル',
     columns: 'カラム {{count}}',
     role: {
       identifier: '識別子',

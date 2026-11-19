@@ -26,6 +26,7 @@ export default {
   close: '閉じる',
   configFailed: '設定を読み込めませんでした: {{message}}',
   shell: {
+    projectList: 'プロジェクト一覧',
     allProjects: 'すべてのプロジェクト',
     backToProjects: 'すべてのプロジェクトに戻る: {{name}}',
     brand: 'Knoria プロジェクト',

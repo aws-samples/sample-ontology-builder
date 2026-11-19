@@ -195,7 +195,7 @@ test('refresh reveals the deck after realtime authority and keeps it during back
       await route.fallback();
     });
     await page.goto(`/projects/${id}`);
-    const title = page.locator('aside.conversation-sidebar .sidebar-current-project strong');
+    const title = page.locator('aside.conversation-sidebar .deck-card-title strong');
     const deck = page.locator('.knowledge-deck');
     const graph = deck.locator('canvas.graph-glance');
     // Wait for authority before starting work that would otherwise be discarded.
@@ -203,7 +203,8 @@ test('refresh reveals the deck after realtime authority and keeps it during back
     expect(reads).toBe(0);
     await expect(page.getByLabel('질문', { exact: true })).toBeDisabled();
     await expectQuietDeck(deck);
-    await expect(title).toHaveText('');
+    // Before the project's access is confirmed the card says only what it is.
+    await expect(title).toHaveText('지식');
     const before = reads;
     holdRead = new Promise<void>((resolve) => {
       releaseRead = resolve;

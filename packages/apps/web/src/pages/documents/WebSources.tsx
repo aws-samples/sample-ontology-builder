@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle, Network } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -60,25 +60,31 @@ export function WebSourceSteps({
   });
   if (!sourceId) {
     return (
-      <div className="collection-upload">
-        <p>{t('web.urlHint')}</p>
-        <label className="field">
-          <span>{t('web.url')}</span>
-          <input
-            type="url"
-            value={url}
-            placeholder="https://docs.example.com/"
-            disabled={create.isPending}
-            onChange={(event) => setUrl(event.target.value)}
-          />
-        </label>
-        {create.isError && <LoadError error={create.error} />}
-        <div className="edit-actions">
-          <Button disabled={!url.trim() || create.isPending} onClick={() => create.mutate()}>
+      <form
+        className="web-url-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (url.trim() && !create.isPending) create.mutate();
+        }}
+      >
+        <p className="sources-modal-intro">{t('web.urlHint')}</p>
+        <div className="web-url-row">
+          <label className="field">
+            <span>{t('web.url')}</span>
+            <input
+              type="url"
+              value={url}
+              placeholder="https://docs.example.com/"
+              disabled={create.isPending}
+              onChange={(event) => setUrl(event.target.value)}
+            />
+          </label>
+          <Button type="submit" disabled={!url.trim() || create.isPending}>
             {t('web.find')}
           </Button>
         </div>
-      </div>
+        {create.isError && <LoadError error={create.error} />}
+      </form>
     );
   }
   if (view.isError) return <LoadError error={view.error} onRetry={() => void view.refetch()} />;
@@ -158,7 +164,12 @@ function Imported({
           <h2>{t('web.summary')}</h2>
           <p>{t('web.summaryHint')}</p>
         </div>
-        {onReview && <Button onClick={onReview}>{t('library.review')}</Button>}
+        {onReview && (
+          <Button variant="secondary" onClick={onReview}>
+            <Network size={15} aria-hidden="true" />
+            {t('library.review')}
+          </Button>
+        )}
         {canEdit && (
           <div className="edit-actions">
             <Button

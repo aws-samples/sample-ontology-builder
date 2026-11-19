@@ -60,11 +60,14 @@ export function AnalysisFlow({
   run,
   files,
   documents,
+  onOpenTable,
 }: {
   tables: string[];
   run: AnalysisRun | undefined;
   files?: Pick<CsvTable, 'upload_id' | 'file_name' | 'status'>[];
   documents?: ReactNode;
+  /** Given, each table opens (by its `database.table`) where its columns and sample are. */
+  onOpenTable?: (id: string) => void;
 }) {
   const { t } = useTranslation('sources');
   const id = useId();
@@ -85,6 +88,8 @@ export function AnalysisFlow({
       (!failedOnly || f.failed) &&
       f.id.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
   );
+  // Every table of one database: its name is said once, in the header, not on each row.
+  const shared = sharedDatabase(flow.map((f) => f.id));
   const pages = Math.max(1, Math.ceil(shown.length / 50));
   const at = Math.min(page, pages - 1);
   return (
@@ -180,34 +185,54 @@ export function AnalysisFlow({
           </label>
         </div>
         <ul className="analysis-table-list" aria-label={t(`analysis.flow.${column}`)}>
-          {shown.slice(at * 50, (at + 1) * 50).map((f) => (
-            <li
-              key={f.id}
-              data-failed={f.failed || undefined}
-              tabIndex={f.failed ? 0 : undefined}
-              aria-label={
-                f.failed
-                  ? `${f.id} · ${t(`analysis.tableStatus.${f.status ?? 'failed'}`)}`
-                  : undefined
-              }
-            >
-              <Table2 size={15} aria-hidden="true" />
-              <code>{f.id}</code>
-              <span className="analysis-table-state">
-                {f.failed ? (
-                  <>
-                    <X size={13} aria-hidden="true" />
-                    {t(`analysis.tableStatus.${f.status ?? 'failed'}`)}
-                  </>
+          {shown.slice(at * 50, (at + 1) * 50).map((f) => {
+            // A failed table says why in its name, where it is reached (its row or its button).
+            const named = f.failed
+              ? `${f.id} · ${t(`analysis.tableStatus.${f.status ?? 'failed'}`)}`
+              : undefined;
+            const row = (
+              <>
+                <Table2 size={15} aria-hidden="true" />
+                <code title={f.id}>{f.id.slice(shared.length)}</code>
+                <span className="analysis-table-state">
+                  {f.failed ? (
+                    <>
+                      <X size={13} aria-hidden="true" />
+                      {t(`analysis.tableStatus.${f.status ?? 'failed'}`)}
+                    </>
+                  ) : (
+                    <>
+                      {f.column !== 'catalog' && <Check size={13} aria-hidden="true" />}
+                      {t(`analysis.flow.${f.column}`)}
+                    </>
+                  )}
+                </span>
+              </>
+            );
+            return (
+              <li
+                key={f.id}
+                data-failed={f.failed || undefined}
+                tabIndex={f.failed && !onOpenTable ? 0 : undefined}
+                aria-label={named}
+              >
+                {onOpenTable ? (
+                  <button
+                    type="button"
+                    className="analysis-table-open"
+                    aria-label={named}
+                    title={t('analysis.flow.openTable')}
+                    onClick={() => onOpenTable(f.id)}
+                  >
+                    {row}
+                    <ChevronRight size={14} className="analysis-table-go" aria-hidden="true" />
+                  </button>
                 ) : (
-                  <>
-                    {f.column !== 'catalog' && <Check size={13} aria-hidden="true" />}
-                    {t(`analysis.flow.${f.column}`)}
-                  </>
+                  row
                 )}
-              </span>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
         {!shown.length && <p className="field-hint">{t('analysis.flow.noMatches')}</p>}
         <nav className="analysis-table-pages" aria-label={t('analysis.flow.pages')}>
@@ -242,4 +267,13 @@ export function AnalysisFlow({
       </div>
     </section>
   );
+}
+
+/** The `database.` all of `ids` begin with, or "" when they are of several databases. */
+export function sharedDatabase(ids: string[]): string {
+  const first = ids[0];
+  const dot = first?.indexOf('.') ?? -1;
+  if (!first || dot <= 0) return '';
+  const prefix = first.slice(0, dot + 1);
+  return ids.every((id) => id.startsWith(prefix) && id.length > prefix.length) ? prefix : '';
 }
