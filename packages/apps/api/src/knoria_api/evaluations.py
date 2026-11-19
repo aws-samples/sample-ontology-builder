@@ -82,6 +82,8 @@ class StartEvaluation(BaseModel):
     case_revisions: dict[Name, int] = Field(default={}, max_length=200)
     max_scan_bytes: int = Field(default=DEFAULT_SCAN_BUDGET, ge=1, le=MAX_SCAN_BUDGET)
     max_model_usd: float | None = Field(default=None, gt=0, le=250, allow_inf_nan=False)
+    # A stored prompt set to run instead of the deployed one (scripts/ops/prompts.py).
+    prompt_set: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
 
     @model_validator(mode="after")
     def bounded(self) -> Self:
@@ -111,6 +113,7 @@ class EvaluationRunPage(BaseModel):
     impact_token: str
     fingerprint: str
     runtime: dict[str, str | int | bool]
+    prompt_set: str = ""
     cancel_requested: bool
     summary: EvaluationSummary
     cases: list[CaseLabel]
@@ -362,6 +365,7 @@ def resume_run(
             request.app.state.question_runner,
             request.app.state.connection_settings,
             current_path(request, project_id, principal.sub),
+            run.prompt_set,
         )[0]
     ):
         raise HTTPException(409, "코드나 실행 설정이 바뀌었습니다. 새 평가를 시작하세요.")
@@ -474,8 +478,15 @@ def start_run(
     candidate_model = body.candidate_model_id or model
     if any(m not in runner.choices for m in (model, candidate_model)):
         raise HTTPException(422, "프로젝트에서 허용한 모델을 선택하세요.")
+    from core.prompts import PromptSetError, available, pinned_id
+
+    prompt_set = body.prompt_set or pinned_id()
+    try:
+        available(prompt_set)
+    except PromptSetError as error:
+        raise HTTPException(422, "저장된 프롬프트 세트를 찾을 수 없습니다.") from error
     fingerprint, runtime = execution_config(
-        runner, settings, current_path(request, project_id, principal.sub)
+        runner, settings, current_path(request, project_id, principal.sub), prompt_set
     )
     if getattr(request.state, "improvement_live", False):
         runtime["improvement_data_unfixed"] = True
@@ -495,6 +506,7 @@ def start_run(
         cases=selected,
         today=body.today or today_here(),
         commit=request.app.state.connection_settings.commit,
+        prompt_set=prompt_set,
         fingerprint=fingerprint,
         runtime=runtime,
         max_scan_bytes=body.max_scan_bytes,

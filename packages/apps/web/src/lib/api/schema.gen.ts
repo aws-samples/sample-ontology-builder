@@ -7288,6 +7288,11 @@ export interface components {
             runtime: {
                 [key: string]: string | number | boolean;
             };
+            /**
+             * Prompt Set
+             * @default
+             */
+            prompt_set: string;
             /** Cancel Requested */
             cancel_requested: boolean;
             summary: components["schemas"]["EvaluationSummary"];
@@ -12304,6 +12309,11 @@ export interface components {
             max_scan_bytes: number;
             /** Max Model Usd */
             max_model_usd?: number | null;
+            /**
+             * Prompt Set
+             * @default
+             */
+            prompt_set: string;
         };
         /** Step */
         Step: {

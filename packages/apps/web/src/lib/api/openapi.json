@@ -20980,6 +20980,11 @@
       "type": "object",
       "title": "Runtime"
      },
+     "prompt_set": {
+      "type": "string",
+      "title": "Prompt Set",
+      "default": ""
+     },
      "cancel_requested": {
       "type": "boolean",
       "title": "Cancel Requested"
@@ -32388,6 +32393,12 @@
        }
       ],
       "title": "Max Model Usd"
+     },
+     "prompt_set": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{64})?$",
+      "title": "Prompt Set",
+      "default": ""
      }
     },
     "additionalProperties": false,
