@@ -643,8 +643,10 @@ def _evaluate_registered(
         message = "평가를 요청한 사용자의 프로젝트 권한을 확인하지 못했습니다."
         store.fail_queued(project_id, run_id, message)
         return {"failed": message}
+    from adapters.persistence.prompt_sets import install
     from core import prompts
 
+    install()
     try:
         # The run's prompts, a candidate's set too, for this invocation only.
         prompts.use(run.prompt_set if run.prompt_set != prompts.pinned_id() else None)
