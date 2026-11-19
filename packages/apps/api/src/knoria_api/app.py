@@ -158,6 +158,7 @@ from knoria_api import (
     knowledge_impact,
     mcp_connections,
     projects,
+    prompt_screen,
     question_progress,
     questions,
     realtime,
@@ -168,6 +169,24 @@ from knoria_api import (
 from knoria_api.auth import Authenticator, build_authenticator
 
 log = logging.getLogger(__name__)
+
+
+def _prompt_store(settings: Settings) -> Any:
+    """The prompt screen's store: deployed, the table and the artifact bucket, read back
+    by every function (adapters/persistence/prompt_sets); else one in memory, which
+    this process's prompts read."""
+    from application.prompt_store import InMemoryPromptStore
+    from core import prompts
+
+    if settings.table_name and settings.artifact_bucket:
+        from adapters.persistence.prompt_sets import PromptStore, install
+
+        install()
+        return PromptStore(settings.artifact_bucket, settings.table_name)
+    store = InMemoryPromptStore()
+    prompts.install_reader(store.read)
+    prompts.install_activation(store.activation)
+    return store
 
 
 def create_app(
@@ -199,6 +218,7 @@ def create_app(
         if settings.artifact_bucket
         else app.state.artifacts.delete
     )
+    app.state.prompt_store = _prompt_store(settings)
     app.state.evaluations = (
         DynamoEvaluationRepository(settings.table_name, app.state.artifacts)
         if settings.table_name
@@ -800,5 +820,6 @@ def create_app(
     app.include_router(document_collections.router)
     app.include_router(web_sources.router)
     app.include_router(csp_reports.router)
+    app.include_router(prompt_screen.router)
     app.include_router(evaluation_improvements.router)
     return app

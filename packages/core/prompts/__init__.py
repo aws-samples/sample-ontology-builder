@@ -2,10 +2,14 @@
 
 The repository's files are the prompts' source. A deploy stores them as one set, named by
 the SHA-256 of its content, in the artifact bucket (`prompts/sets/<id>.json`), and pins
-that id in each function's environment (KNORIA_PROMPT_SET): a function reads the set it
-was pinned to and nothing else. Its own copy of the files (`bundled`) is the same set when
-the ids are equal; it is used only then, if the bucket cannot be read, and where nothing is
-pinned (tests, a local process).
+that id in each function's environment (KNORIA_PROMPT_SET): a function reads that set,
+or one a person applied over it (below), and nothing else. Its own copy of the files
+(`bundled`) is the same set when the ids are equal; it is used only then, if the bucket
+cannot be read, and where nothing is pinned (tests, a local process).
+
+A person may apply another stored set on the prompt screen, without a deploy
+(`Activation`, read every FRESH_SECONDS): questions then run it, until the next deploy
+pins a new set and brings the repository's prompts back (`live_id`).
 
 An evaluation may run another set (`use`): a candidate stored the same way, by id, so a
 prompt is measured before it is deployed. Every run records the set it ran (`active_id`).
@@ -18,9 +22,12 @@ hold another prompt by name (INCLUDE).
 import hashlib
 import json
 import logging
+import math
 import os
 import re
+import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -115,15 +122,74 @@ def _stored(set_id_: str) -> Mapping[str, str]:
 
 
 def pinned_id() -> str:
+    """The set the deployment was pinned to: the repository's files of its commit."""
     return os.environ.get(PINNED, "") or bundled_id()
+
+
+@dataclass(frozen=True)
+class Activation:
+    """The set a person applied on the prompt screen (`set_id`), over the deployment
+    pinned to `base`. A deploy pins another set, and the activation made over the
+    one before it no longer applies: a deploy brings the repository's prompts back."""
+
+    set_id: str
+    base: str
+
+
+def _no_activation() -> Activation | None:
+    return None
+
+
+# What reads the current activation (adapters/persistence/prompt_sets); a test sets another.
+activation: Callable[[], Activation | None] = _no_activation
+# How long a process keeps the activation it read: an applied set reaches every
+# function within this long, with one read a function per period.
+FRESH_SECONDS = 30.0
+_read_at = -math.inf
+_applied: Activation | None = None
+
+
+def install_activation(read: Callable[[], Activation | None]) -> None:
+    """The runtime's reader of the activation, unless one is installed already."""
+    global activation
+    if activation is _no_activation:
+        activation = read
+
+
+def forget_activation() -> None:
+    """Read the activation again on the next use (after one is written here)."""
+    global _read_at
+    _read_at = -math.inf
+
+
+def live_id() -> str:
+    """The set questions run now: the one applied over this deployment, else its pin."""
+    global _read_at, _applied
+    now = time.monotonic()
+    if now - _read_at >= FRESH_SECONDS:
+        try:
+            _applied = activation()
+        except Exception as error:  # the pin answers until the activation can be read
+            log.warning("prompts.activation_unread error=%s", type(error).__name__)
+            _applied = None
+        _read_at = now
+    pinned = pinned_id()
+    if _applied is not None and _applied.base == pinned and _applied.set_id != pinned:
+        try:
+            available(_applied.set_id)
+        except PromptSetError:
+            log.warning("prompts.applied_unread set=%s", _applied.set_id)
+            return pinned
+        return _applied.set_id
+    return pinned
 
 
 _chosen: str | None = None
 
 
 def use(set_id_: str | None) -> None:
-    """Run another stored set from now on in this process (an evaluation's candidate), or
-    the pinned one again (None). Read at once, so a set that is not there fails here."""
+    """Run another stored set from now on in this process (an evaluation's set), or the
+    live one again (None). Read at once, so a set that is not there fails here."""
     global _chosen
     if set_id_ is not None:
         available(set_id_)
@@ -135,8 +201,13 @@ def available(set_id_: str) -> None:
     _texts(set_id_)
 
 
+def stored_texts(set_id_: str) -> Mapping[str, str]:
+    """The prompts of the set `set_id_` as written (their includes not expanded)."""
+    return _texts(set_id_)
+
+
 def active_id() -> str:
-    return _chosen or pinned_id()
+    return _chosen or live_id()
 
 
 def _texts(set_id_: str) -> Mapping[str, str]:
@@ -179,3 +250,22 @@ def without(name: str, *parts: str) -> str:
 def describe() -> dict[str, Any]:
     """What a run records of its prompts."""
     return {"prompt_set": active_id(), "bundled": active_id() == bundled_id()}
+
+
+# A placeholder a template is filled in by (str.format: "{language}"), not a literal brace.
+PLACEHOLDER = re.compile(r"(?<!\{)\{([a-z_]+)\}(?!\})")
+
+
+def checked_edit(base: Mapping[str, str], name: str, body: str) -> str | None:
+    """Why a prompt's new text cannot replace `base`'s, or None: a name the set does not
+    hold, an empty text, or other placeholders or included passages than it had, which
+    the code that fills or expands them would not find."""
+    if name not in base:
+        return "unknown"
+    if not body.strip():
+        return "empty"
+    if set(PLACEHOLDER.findall(body)) != set(PLACEHOLDER.findall(base[name])):
+        return "placeholders"
+    if set(INCLUDE.findall(body)) != set(INCLUDE.findall(base[name])):
+        return "includes"
+    return None
