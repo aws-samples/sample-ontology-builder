@@ -85,6 +85,8 @@ export function AnalysisFlow({
       (!failedOnly || f.failed) &&
       f.id.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
   );
+  // Every table of one database: its name is said once, in the header, not on each row.
+  const shared = sharedDatabase(flow.map((f) => f.id));
   const pages = Math.max(1, Math.ceil(shown.length / 50));
   const at = Math.min(page, pages - 1);
   return (
@@ -192,7 +194,7 @@ export function AnalysisFlow({
               }
             >
               <Table2 size={15} aria-hidden="true" />
-              <code>{f.id}</code>
+              <code title={f.id}>{f.id.slice(shared.length)}</code>
               <span className="analysis-table-state">
                 {f.failed ? (
                   <>
@@ -242,4 +244,13 @@ export function AnalysisFlow({
       </div>
     </section>
   );
+}
+
+/** The `database.` all of `ids` begin with, or "" when they are of several databases. */
+export function sharedDatabase(ids: string[]): string {
+  const first = ids[0];
+  const dot = first?.indexOf('.') ?? -1;
+  if (!first || dot <= 0) return '';
+  const prefix = first.slice(0, dot + 1);
+  return ids.every((id) => id.startsWith(prefix) && id.length > prefix.length) ? prefix : '';
 }
