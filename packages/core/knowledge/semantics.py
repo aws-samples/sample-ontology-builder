@@ -11,6 +11,7 @@ name: two quiet days would read a state as a total. Too little movement, or fewe
 two pairs, is `unknown`, shown as unknown and never guessed.
 """
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -468,13 +469,19 @@ def _norm(name: str) -> str:
 
 def _heads(m: MetricKnowledge) -> set[str]:
     """What a metric is called: its label, and the alias its label ends with in
-    parentheses ("결제자당 평균 결제 금액(ARPPU)" -> "arppu")."""
+    parentheses ("결제자당 평균 결제 금액(ARPPU)" -> "arppu"). Only an abbreviation (Latin
+    letters and digits) is an alias: words in parentheses qualify the figure ("평균 출발
+    지연(건당)", "편수(15분 초과)") and name it no more than "평균" does, so a question saying
+    "건당" names neither of two such figures apart."""
     found = {_norm(m.label)}
     if m.label.rstrip().endswith(")") and "(" in m.label:
-        alias = m.label.rstrip()[m.label.rstrip().rindex("(") + 1 : -1]
-        if alias.strip() and "(" not in alias:
+        alias = m.label.rstrip()[m.label.rstrip().rindex("(") + 1 : -1].strip()
+        if alias and "(" not in alias and _ABBREVIATION.fullmatch(alias):
             found.add(_norm(alias))
     return found
+
+
+_ABBREVIATION = re.compile(r"[A-Za-z][A-Za-z0-9 ._/&-]*")
 
 
 def namesakes(a: MetricKnowledge, b: MetricKnowledge) -> bool:
