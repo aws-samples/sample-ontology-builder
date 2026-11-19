@@ -2501,8 +2501,6 @@ button.sources-panel-preview:hover .mini-graph circle {
   .sources-modal-wide .analysis-flow > .analysis-table-browser {
     min-height: 0;
     overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
   }
 
   .sources-modal-wide .analysis-flow > .analysis-flow-attachments {
@@ -2526,7 +2524,6 @@ button.sources-panel-preview:hover .mini-graph circle {
 .sources-modal-wide .analysis-progress > .form-error {
   max-height: 140px;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .dialog,

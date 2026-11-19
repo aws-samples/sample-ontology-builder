@@ -25,6 +25,7 @@ import { ContextFields } from './ContextFields';
 import { ContextPreparation } from './ContextPreparation';
 import { ContextTerms, type EditableTerm } from './ContextTerms';
 import './source-context.css';
+import '../../components/popup-scroll.css';
 
 const TABS = ['datasets', 'fields', 'terms'] as const;
 type Tab = (typeof TABS)[number];
