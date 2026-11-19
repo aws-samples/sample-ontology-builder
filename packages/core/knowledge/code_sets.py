@@ -10,7 +10,7 @@ every row the first is no later than the last, and most rows hold the analysis's
 A set is of a column whose code domain is the set's (the same dictionary's code column,
 the domain's conditions among the set's key): the link stage found the column's values in
 that dictionary, and a profile's sample, missing a rare code, does not take the set off it
-(2026-10-04: two of four tables of one template lost it so). It is of any other column
+(two of four tables of one template would lose it so). It is of any other column
 whose values (all of them, as profiled) hold at least OVERLAP of its codes, PRESENT of
 them at least: the column speaks the set's vocabulary. A code no row happens to carry
 says nothing against it, so the measure is of the set's codes, not the column's values.

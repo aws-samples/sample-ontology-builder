@@ -1,6 +1,6 @@
 """What an empty value means, as the interpretation wrote it, a figure of its own
-(knowledge/null_meanings.py; 2026-10-24 flights: "취소된 항공편" read by dep_time IS NULL
-on some runs and asked back on another, the same knowledge). Synthetic tables only."""
+(knowledge/null_meanings.py; without it "취소된 항공편" was read by dep_time IS NULL on
+some runs and asked back on another, the same knowledge). Synthetic tables only."""
 
 import sys
 from pathlib import Path
@@ -66,10 +66,10 @@ def test_no_figure_from_a_column_the_table_lacks_or_a_name_already_held():
 
 
 def test_a_meaning_denied_or_doubted_is_no_figure():
-    """Review 4b350ef47 No 1: "취소된 운행(left_at 없음)으로 간주하면 안 된다" was made a
-    cancellation count, 3 for 1. Only an affirmed reading counts; a column one reading of
-    which is denied or doubted gets none. Doubting only whether those rows are in another
-    figure ("…이 포함되는지는 확인되지 않았다") leaves what they are said."""
+    """The reading "취소된 운행(left_at 없음)으로 간주하면 안 된다" is no cancellation count
+    (1, not 3). Only an affirmed reading counts; a column one reading of which is denied or
+    doubted gets none. Doubting only whether those rows are in another figure ("…이
+    포함되는지는 확인되지 않았다") leaves what they are said."""
     for words in (
         "취소된 운행(left_at 없음)으로 간주하면 안 된다. 취소는 cancel_flag로 판단한다.",
         "취소된 운행(left_at 없음)인지는 확인되지 않았다.",

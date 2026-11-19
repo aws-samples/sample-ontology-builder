@@ -177,10 +177,9 @@ def _two_services():
 
 
 def test_a_service_s_value_held_by_another_region_copy_is_that_service_s_not_none():
-    """Eval J 2026-10-21: the service option named one region's copy, the value was in the
-    other's; measured on the named copy alone it was 'in none of them' and refused. A
-    service holds what any member of its family holds; a table without the column is
-    not measured by it."""
+    """The service option names one region's copy, the value is in the other's: measured on the
+    named copy alone it would be 'in none of them' and refused. A service holds what any member of
+    its family holds; a table without the column is not measured by it."""
     from core.query.answer import _held_by
     from core.query.spec import Clarification, Option
 
@@ -264,7 +263,7 @@ def default_customer(known):
 
 
 def test_a_default_the_question_lifts_picks_no_member():
-    """'전체 고객사' lifts the default customer: its value decides no region (R4)."""
+    """'전체 고객사' lifts the default customer: its value decides no region."""
     known = licences(["customerId-0001", "customerId-0002"], ["customerId-0003", "customerId-0004"])
     known.terms = [default_customer(known)]
     said = []
@@ -276,9 +275,9 @@ def test_a_default_the_question_lifts_picks_no_member():
 
 
 def test_each_service_is_measured_on_its_own_column_for_the_condition():
-    """JC's profileinfo_name is JME's profile_name (the same label): the value is looked
-    for in each under its own name; a service with no column told for it is not known,
-    so nothing is said absent (R2, K-review No 32)."""
+    """One service's profileinfo_name is another's profile_name (the same label): the value
+    is looked for in each under its own name; a service with no column told for it is not
+    known, so nothing is said absent."""
     from test_query_semantics import column, snapshot, table
 
     from core.query.answer import _held_by
@@ -334,7 +333,7 @@ def test_each_service_is_measured_on_its_own_column_for_the_condition():
 
 
 def test_the_models_own_question_back_is_settled_by_a_value_one_option_holds():
-    """K-review No 34/46: the model asked which service; the id the question writes is in
+    """The model asks which service; the id the question writes is in
     one service's table only (measured): read again in it, not asked."""
     from datetime import date
 
@@ -389,7 +388,7 @@ def test_the_models_own_question_back_is_settled_by_a_value_one_option_holds():
 
 
 def test_an_ask_back_option_says_the_words_it_leaves_unread():
-    """Purchasing re-test (4): an option counting every pending order of a question naming
+    """An option counting every pending order of a question naming
     its approver says so ("승인권자 구분 없음"); the model is told to, by a placeholder
     example ("[word] 구분 없음"), not that case's words."""
     from core.query.intent import system
@@ -470,7 +469,7 @@ def test_a_probe_answer_is_kept_across_questions_on_the_same_knowledge():
 
 
 def test_the_models_ask_back_options_naming_a_column_are_settled_too():
-    """L-review fix 2: the model's options name a table with its column and values (as
+    """The model's options name a table with its column and values (as
     every clarify does); the option's table is measured, its values are literals."""
     from core.query.spec import Clarification, Option
     from core.query.value_probe import resolved_by_value
@@ -493,8 +492,8 @@ def test_the_models_ask_back_options_naming_a_column_are_settled_too():
 
 
 def test_a_default_filters_customer_decides_no_service():
-    """Every service holds the asker's customer: its value is no probe among services
-    (L-review fix 4); among a family's regions it still decides."""
+    """Every service holds the asker's customer: its value is no probe among services; among
+    a family's regions it still decides."""
     from core.query.spec import Clarification, Option
     from core.query.value_probe import resolved_by_value
 
@@ -535,9 +534,9 @@ def test_a_default_filters_customer_decides_no_service():
 
 
 def test_a_question_its_spec_splits_probes_nothing_its_parts_do():
-    """N-review fix 8: a spec splitting the question (its parts) and asking which service
-    measured the value in every option first (about 14 s on case 30), and dropped it with
-    the split. Split first: no probe in the whole; each part probes for itself."""
+    """A spec splitting the question (its parts) and asking which service would measure the
+    value in every option first (seconds of probes), then drop it with the split. Split
+    first: no probe in the whole; each part probes for itself."""
     from datetime import date
 
     from test_query import FakeModel
@@ -574,6 +573,6 @@ def test_a_question_its_spec_splits_probes_nothing_its_parts_do():
         today=date(2026, 10, 22),
         split=True,
     )
-    # Run as its parts (2026-11-19), each asking its own service: nothing probed here.
+    # Run as its parts, each asking its own service: nothing probed here.
     assert result.status == "split" and result.parts == splits.parts
     assert probed == []

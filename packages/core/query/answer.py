@@ -395,9 +395,9 @@ class Answer(BaseModel):
 def _logical_reads(snapshot: KnowledgeSnapshot, sql: str) -> set[str]:
     """The knowledge's tables a compiled SQL reads, by id, as the direct path checks its
     own (a physical name two sources share is no table of either: not counted, so a
-    term's own table is not found read by it). 2026-10-18: the check asked a `reads` the
-    compiled spec never had, and every QuerySpec answer of a project with connection
-    descriptions crashed into the later paths."""
+    term's own table is not found read by it). Asked of a compiled spec, which has no
+    `reads`, the check would crash every QuerySpec answer of a project with connection
+    descriptions into the later paths."""
     known = physical_ids(snapshot)
     try:
         return {known[t.lower()] for t in read_only_tables(sql) if t.lower() in known}
@@ -476,8 +476,8 @@ class _Compile:
 # The plan's own mistake on a spec (plan.crash, plan.render_mismatch): said, and a later
 # path tries; for a construct only the plan answers (plan_only.py), none does, and these
 # words are the answer: an internal error, kept with the question (answer.plan_crash). Not
-# a reason of the question's own (2026-10-16: a code set's crash was said to be "a count
-# per period bucket", the one construct the words were first written for).
+# a reason of the question's own (a code set's crash is never said to be "a count per
+# period bucket", the one construct the words were first written for).
 _PLAN_FAILED = "이 질문의 계산을 만드는 중 오류가 나 이 경로로 답하지 못했습니다."
 _PLAN_CRASHED = "이 질문을 계산하는 중 내부 오류가 났습니다. 오류는 기록되었습니다."
 
@@ -565,7 +565,7 @@ def _rest_compiled(
 
 
 # The independent queries a person's question is answered as, all of them, without
-# asking which (2026-11-19: "둘 다 요청했다면 두 조회를 모두 수행"); more are offered.
+# asking which (asked for both, both queries are run); more are offered.
 MOST_PARTS = 4
 
 
@@ -1077,7 +1077,7 @@ def _spec_path(
             # An answer out of shape is sent back once, as a spec that does not compile is:
             # the call it made and an error result. The call's bare template too
             # ({"$PARAMETER_NAME": "answerable"}): asked afresh, the same request, it came
-            # back a template again in 12 of 24; sent back so, in none of 25 (2026-10-10).
+            # back a template again in half the runs; sent back so, in none.
             state = replace(state, failed=(None, error.retry), why="unreadable")
             continue
         finally:
@@ -1213,7 +1213,7 @@ def _spec_path(
         period_said = list(meaning.notes)
         reading = meaning.reading
         # A sense refused is said after the family and service gates: a question back
-        # they allow is asked, never lost to it (N review 2026-10-22, fix 3; No 42).
+        # they allow is asked, never lost to it.
         sense_refused = reading.refused
         spec = reading.spec
         result.spec = spec
@@ -1231,7 +1231,7 @@ def _spec_path(
                 )
         # A value the question names, found in the table that holds it (value_probe).
         # Not in a question its spec splits: each part, asked on its own, probes for
-        # itself; what the whole would measure is dropped with the split (N-review fix 8).
+        # itself; what the whole would measure is dropped with the split.
         splits = not spec.answerable and len(spec.parts) >= 2
         probe = None if splits else probing(state.snapshot, run_sql)
         # The model's own question back among tables a value tells apart: read again in
@@ -1561,8 +1561,8 @@ def _spec_rows(
 def _asks_through_self_join(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
     """Whether the spec's question back, of one reading (no choice), names a column a join
     of its table to itself leaves from (an employee's reports_to): it asks how to read
-    the role, the parent row of it, which no spec reads (2026-10-25: "who reports to
-    Nancy" asked which employee Nancy is, where SQL joining the table to itself answers)."""
+    the role, the parent row of it, which no spec reads ("who reports to Nancy" would ask
+    which employee Nancy is, where SQL joining the table to itself answers)."""
     if spec.clarify is None or len(spec.clarify.options) >= 2:
         # Two readings or more are a choice for the person (one of two employees named
         # Nancy): asked, whatever column they name.
@@ -1699,12 +1699,11 @@ def _what_it_asks(
 def _shape_refused(
     given: Answer, unpicked: Fallthrough, asked: Clarification, tables: set[str]
 ) -> Answer | None:
-    """For an answer a later path gave that read one table of a family the question did
-    not pick beside other tables, after the spec said the question's shape cannot be
-    computed: which member is no question to ask a person (picking the side table the
-    later path joined does not make the shape computable), so the spec's reason, not
-    answerable (2026-10-23 review Q, No 9). None when the spec said no such thing, or the
-    member is all the answer read (its figure's own table: which one is the question)."""
+    """For an answer a later path gave that read one table of a family the question did not pick
+    beside other tables, after the spec said the question's shape cannot be computed: which member
+    is no question to ask a person (picking the side table the later path joined does not make the
+    shape computable), so the spec's reason, not answerable. None when the spec said no such thing,
+    or the member is all the answer read (its figure's own table: which one is the question)."""
     members = {r.table for o in asked.options for r in o.refers if r.table}
     if not tables - members:
         return None
@@ -2149,9 +2148,9 @@ def _spec_outside(
 def _inlined(snapshot: KnowledgeSnapshot, spec: QuerySpec, table: str) -> QuerySpec:
     """`spec` with each figure of a metric of `table` written as the metric computes it
     (its aggregation, column and conditions), so the same figure reads another copy of
-    the table whose metric of it is named otherwise (2026-10-29 eval AI: a sum of the
-    remaining count was remaining_quantity_total in one region's copy, remaining_quantity
-    in the other). A metric dividing by another, or of its own time, is kept."""
+    the table whose metric of it is named otherwise (a sum of the remaining count named
+    remaining_quantity_total in one region's copy, remaining_quantity in the other). A
+    metric dividing by another, or of its own time, is kept."""
     metrics = {m.id: m for m in snapshot.metrics}
 
     def inline(measure: Measure) -> Measure:
@@ -2372,13 +2371,12 @@ def _guarded_copies(copies: Callable[[], list[Copy]]) -> Callable[[], list[Copy]
 def _in_copies(
     snapshot: KnowledgeSnapshot, given: Answer, outside: Outside, part: bool
 ) -> Answer | None:
-    """An empty lookup found within the default in another copy of its table (a region's
-    table of the same columns: outside_default.copies_of), never asked whose rows
-    (2026-10-29 eval AH: a license held in the EU copy was asked "0건 / 전체 1건" of the
-    US copy): one copy holding it answers from there, said so; several are asked which
-    (alike_tables' question back of a family's members). A part of a split question (its
-    siblings read the other copies) says where it was found, its own nothing kept. None:
-    found in no copy."""
+    """An empty lookup found within the default in another copy of its table (a region's table of
+    the same columns: outside_default.copies_of), never asked whose rows (a license held in the EU
+    copy is not answered "0건 / 전체 1건" of the US copy): one copy holding it answers from there,
+    said so; several are asked which (alike_tables' question back of a family's members). A part of
+    a split question (its siblings read the other copies) says where it was found, its own nothing
+    kept. None: found in no copy."""
     from core.query.alike_tables import _ask
 
     held = [c for c in outside.copies() if c.found]
@@ -2446,9 +2444,9 @@ def _outside_asked(
     rows = given.rows
     empty = not rows or (len(rows) == 1 and all(v is None or v == "" or _zero(v) for v in rows[0]))
     # An entity looked up and found within the default is the answer, however many rows
-    # of it lie outside (2026-10-29: a license found in one region's table was asked back
-    # of another's). Who the person said they are (asker: "I am <user>") may be someone
-    # whose own rows are not the default's: asked whatever the answer holds (No 16).
+    # of it lie outside (a license found in one region's table is not asked back of
+    # another's). Who the person said they are (asker: "I am <user>") may be someone
+    # whose own rows are not the default's: asked whatever the answer holds.
     if not (empty or asker()) or not asks(snapshot, outside, question):
         return given
     if empty and outside.lookup and (elsewhere := _in_copies(snapshot, given, outside, part)):
@@ -2494,10 +2492,9 @@ def _outside_asked(
 
 
 def _rows_said(given: Answer) -> Answer:
-    """An answer whose rows were cut at those shown, with how many there are: counted
-    (total_rows, answer.rows_counted), else said to be more than shown, never their
-    number (answer.rows_uncounted). 2026-10-28: 14,181 rows cut at 1,000 were said as
-    "1,000건입니다"."""
+    """An answer whose rows were cut at those shown, with how many there are: counted (total_rows,
+    answer.rows_counted), else said to be more than shown, never their number
+    (answer.rows_uncounted): 14,181 rows cut at 1,000 are never said as "1,000건입니다"."""
     cut = next((n for n in given.notes if n.code in TRUNCATED), None)
     if given.status != "answered" or cut is None or given.total_rows is not None:
         return given
@@ -2641,7 +2638,7 @@ def _layout(
         layout.append(("value", "key"))
         consumed()
         if f"d{index}" in compiled.kind_columns:
-            # Which identifier the value is (정의 표 id.per_group).
+            # Which identifier the value is (the definition table's id.per_group).
             columns.append(f"{dimension.label} 식별자")
             layout.append(("value", None))
             consumed()
@@ -2794,7 +2791,7 @@ def _capped(result: Answer, spec: QuerySpec, error: ScanStopped) -> tuple[Answer
 def _unreachable(result: Answer, error: SourceUnreachable) -> tuple[Answer, Fallthrough]:
     """A question whose query could not reach its source (its role, its catalog): said in
     the error's own words, coded, and final (source.unreachable). Raised past the path, it
-    was a crash, said as the path's own mistake (2026-10-08: an AssumeRole denied)."""
+    would be a crash, said as the path's own mistake (an AssumeRole denied)."""
     said = note("source.unreachable", reason=str(error))
     failed = result.model_copy(
         update={"status": "failed", "message": said.text, "notes": [*result.notes, said]}
@@ -3409,14 +3406,13 @@ def _scope_refs(
     bound: list[TermRef],
     named: MetricKnowledge | None,
 ) -> list[TermRef] | None:
-    """The option's column refs that keep the spec's rows (its WHERE), apart from those
-    describing a metric's own conditions (review c550633f2 C1: an option names a metric
-    and refers to its numerator's condition; held as the spec's, that keeps the
-    denominator's rows to it too, and ratios over different rows read alike). A ref
-    saying the named metric's own condition is the metric, said again: no condition of
-    the spec. None when a ref would keep the rows by a column a ratio the spec reads
-    conditions its numerator or denominator by: the ratio would be another figure, so the
-    reading is not compared (asked back)."""
+    """The option's column refs that keep the spec's rows (its WHERE), apart from those describing a
+    metric's own conditions (an option names a metric and refers to its numerator's condition; held
+    as the spec's, that keeps the denominator's rows to it too, and ratios over different rows read
+    alike). A ref saying the named metric's own condition is the metric, said again: no condition of
+    the spec. None when a ref would keep the rows by a column a ratio the spec reads conditions its
+    numerator or denominator by: the ratio would be another figure, so the reading is not compared
+    (asked back)."""
     own = {
         (table, column, values)
         for table, column, op, values in (_metric_conditions(valid, named) if named else [])
@@ -3651,17 +3647,17 @@ def _cascade(
     data_refusal: Refusal | None = None
     scope_refused = False
     # The first later answer whose SQL held the default and found nothing: the answer
-    # when none after it finds rows, never "no path held the default" (2026-10-28: the
-    # model's SQL held the asker's customer and came back empty; the person was told
-    # only that no path answered within the default).
+    # when none after it finds rows, never "no path held the default" (the model's SQL
+    # held the asker's customer and came back empty: that is the answer, not only that
+    # no path answered within the default).
     held_empty: tuple[Path, PathAnswer, list[Note]] | None = None
     held_at = 0
 
     def by(path: Path, got: PathAnswer, cut: list[Note]) -> Answer:
         """The answer a later path gave, with why each before it did not answer. Its
         reason is its own words held to its SQL (claims.held_to_sql), never the QuerySpec's
-        that did not answer (Chinook, 2026-10-25: "60,000으로 나누면 됩니다" beside a SQL
-        that divides by 60,000)."""
+        that did not answer (never "60,000으로 나누면 됩니다" beside a SQL that divides by
+        60,000)."""
         notes = [held_note(Note.model_validate(n), got.sql) for n in got.notes]
         notes = [n for n in notes if n is not None]
         own = next((n.text for n in notes if n.code == "text"), "")
@@ -3712,7 +3708,7 @@ def _cascade(
     periods, stated = _periods_on(snapshot, first, question, today)
     begun = _Begun(later, question, seen, periods, start_by)
     # Every path begun ends before the answer does, however it ends (a stop, a failure):
-    # what each spent is billed to the question it ran for (db2943084 review 6).
+    # what each spent is billed to the question it ran for.
     with begun:
         for i, path in enumerate(later):
             check_stopped(stopped)
@@ -3766,7 +3762,7 @@ def _cascade(
                 unreached := uncovered_tables(seen, question, _logical_reads(seen, got.sql), used)
             ):
                 # A table the asker's default filter does not reach, counted unscoped by
-                # this path: not kept (2026-11-19), asked or refused by the spec path.
+                # this path: not kept, asked or refused by the spec path.
                 scope_refused = True
                 passed.append(
                     Fallthrough(
@@ -3807,7 +3803,7 @@ def _cascade(
             if got.status == "answered" and first.spec is not None and first.spec.period:
                 # The period's column as the SQL that ran holds it, said in the answer's words;
                 # one other than the column stated passes to the next path, kept, said, when
-                # none answers (2026-10-22: the due date held to a quarter of order dates).
+                # none answers (the due date held to a quarter of order dates).
                 got, differs = _period_column_read(snapshot, got, first.spec.period, stated)
                 if differs is not None and path is not later[-1]:
                     passed.append(
@@ -3964,8 +3960,8 @@ def _later_window(got: PathAnswer) -> tuple[PathAnswer, list[Note]]:
 def _cut(got: PathAnswer) -> bool:
     """Whether a later path's rows are cut at those shown: more than shown came back (the
     runner reads one beyond), or as many as shown under a limit of its own of just that
-    many, the screen's cap the writer copied, not a top n the question asked (2026-10-28:
-    LIMIT 1000 came back 1,000 rows, said "at least 1,000", never counted)."""
+    many, the screen's cap the writer copied, not a top n the question asked (LIMIT 1000
+    come back 1,000 rows: said "at least 1,000", never counted)."""
     shown = len(got.rows)
     return shown > ROWS_SHOWN or (shown == ROWS_SHOWN and limit_of(got.sql) == ROWS_SHOWN)
 
@@ -4030,7 +4026,7 @@ def _period_column_read(
     """`got` with the column its SQL holds to the period said (period.on, from the SQL
     that ran), and, when that is not the column stated, why (None when it is, or when
     no column was stated or the SQL's is not read). A column is its table's: another
-    table's of the same name is another column (review 2c55ed332 F7)."""
+    table's of the same name is another column."""
     from core.query.period_columns import period_columns
 
     tables: dict[str, dict[str, list[str]]] = {}
@@ -4059,7 +4055,7 @@ def _period_column_read(
     if not elsewhere and ("", name) in found:
         # A column of that name the SQL does not tell the table of (lineage lost in a
         # derived table it cannot follow) is no confirmation of the stated one: another
-        # table's created_at reads alike (c550633f2 review, 2026-10-22).
+        # table's created_at reads alike.
         return got, f"기간을 건 {used}이(가) {label}인지 SQL에서 확인하지 못했습니다."
     return got, f"기간을 {label} 대신 {used}에 걸었습니다."
 
@@ -4103,15 +4099,14 @@ class _Begun:
     """Each later path's run (_ran), read in the paths' order. A path reads only the
     question and the knowledge (Path.run), never what a path before it said, so all are
     begun at once and each is read in its turn: the last waits on its own run, not on
-    every run before it (2026-10-23 eval S review: Ontop 48 s, then the model's SQL 27 s,
-    one after the other). The first runs on this thread when it is read. None is begun
-    once the question's time to start them is spent (`start_by`): the paths are then not
-    asked at all, as before they ran together (363ff596b review 4).
+    every run before it (run one after the other, the slow paths' times add up). The
+    first runs on this thread when it is read. None is begun once the question's time to
+    start them is spent (`start_by`): the paths are then not asked at all.
 
     A path begun beside one that answered (or ended the paths) is still spent: `settled`
     waits for every run begun and not read and adds what each spent to the answer's
     tokens, and what its queries scanned is billed before the answer is kept (the
-    question's billed bytes are read after it returns: 363ff596b review 5)."""
+    question's billed bytes are read after it returns)."""
 
     def __init__(
         self,
@@ -4298,7 +4293,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         given = given.model_copy(update={"notes": [*given.notes, *chosen_all]})
     # The data's ends are those of the tables the answer read (its period's own column's
     # table among them), not another table's: a model said a detail table's newest day as
-    # the header's whose order date the period was on (2026-10-22).
+    # the header's whose order date the period was on.
     read = {t.id for t in given.read.tables} if given.read is not None else set()
     if given.spec is not None and given.spec.period is not None and given.spec.period.column:
         read.add(given.spec.period.column.table)
@@ -4579,8 +4574,8 @@ def _clock_columns(snapshot: KnowledgeSnapshot, table: Any) -> set[str]:
     """The columns a table's cover (table_cover) is measured on: its dated partition's
     keys when it has one, else the one column its newest day is measured on
     (days.clock_column). A range on another date of its rows (a licence's expiry) is no
-    period of its data: never judged against that cover (L review No 4 and 15; review
-    2c55ed332 F8: a metric counting by the expiry made it a second axis)."""
+    period of its data: never judged against that cover (a metric counting by the expiry
+    would make it a second axis)."""
     from core.knowledge.days import clock_column
 
     if table.latest_partition and table.temporal_partition_keys:

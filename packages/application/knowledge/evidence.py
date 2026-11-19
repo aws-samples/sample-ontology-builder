@@ -51,8 +51,8 @@ def meanings(snapshot: KnowledgeSnapshot) -> dict[str, str]:
                 term.meaning.strip(),
                 sorted(r.model_dump_json() for r in term.refers),
                 term.default_scope,
-                # A default filter (2026-10-19) only where set: the digest of every other
-                # term is the one stored before it.
+                # A default filter only where set: the digest of every other term is the
+                # one stored before default filters existed.
                 *(["default_filter"] if term.default_filter else []),
             ]
         )

@@ -1255,7 +1255,7 @@ def test_a_funnel_refuses_what_it_would_leave_out():
 def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
     """A table's own rows of the month after (D8): its subject is itself, by its verified
     key less its day; unkeyed and with no parent, by the identifier its figures count
-    (정의 표 rows_in.own), as phase 1 tied it. Counting its rows, none: refused."""
+    (definition table rows_in.own), as phase 1 tied it. Counting its rows, none: refused."""
     from core.query.spec import ColumnRef, RowsIn
 
     logins = table(
@@ -1518,8 +1518,8 @@ def test_a_breakdown_by_rows_elsewhere_does_not_hang_on_the_master_row_either():
     assert run(PLAYED, spec, PLAYED_ROWS) == [("있음", 2)]
 
 
-# A breakdown's groups are the question's rows' (COMPILER-DESIGN §2.3 rule 1, ruled
-# 2026-10-01): a figure's own condition is part of the figure, so a group it counts no
+# A breakdown's groups are the question's rows' (COMPILER-DESIGN §2.3 rule 1): a figure's
+# own condition is part of the figure, so a group it counts no
 # row of is a row of 0 (it adds up) and no group is left out for it.
 LARGE = Measure(
     metric="dw.pay.revenue",
@@ -1673,7 +1673,7 @@ def test_a_calendar_alone_keeps_its_edge_buckets_at_0_when_the_filter_is_read_as
 
 def test_a_statistic_over_an_inner_query_counts_the_subjects_its_figure_counts_and_says_so():
     """An inner query's rows are not shown: they are the subjects of the statistic over
-    them (ruled 2026-10-01). A subject none of whose rows the inner figure's filter keeps
+    them. A subject none of whose rows the inner figure's filter keeps
     is not one (it would silently halve a median), and the answer says whom it counts."""
     from core.query.spec import InnerQuery
 

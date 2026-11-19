@@ -118,7 +118,7 @@ def test_a_query_stopped_at_its_cap_is_counted_for_what_it_scanned_on_each_side(
 
 def test_a_query_stopped_at_its_time_is_counted_for_what_it_scanned_on_each_side(monkeypatch):
     """Every byte a query we started scanned is charged: one stopped at its timeout, or
-    failed after reading, as one stopped at its cap is (2026-10-06)."""
+    failed after reading, as one stopped at its cap is."""
     from knoria_worker import analysis_worker
 
     monkeypatch.setattr(warehouse_analysis, "session_for", lambda source, policy: None)

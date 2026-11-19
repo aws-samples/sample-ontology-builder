@@ -856,7 +856,7 @@ describe('app', () => {
 
   test('every MCP authorization process that reads settings gets the Cognito settings they require', () => {
     // application.settings refuses to start in cognito mode without region, pool and client
-    // (2026-11-15: the first cutover deploy returned 500 from all three for want of the client).
+    // (without the client, all three returned 500).
     for (const name of [
       'McpAuthorizationFunction',
       'McpAuthorizationManagement',
@@ -1640,7 +1640,7 @@ describe('app', () => {
   });
 
   test('a flood the stage lets through cannot take every API execution', () => {
-    // The API's own measure (2026-09-30, 14 days): at most 14 at once, p99 0.54 s. The
+    // The API's own measure over 14 days: at most 14 at once, p99 0.54 s. The
     // stage admits at most its burst at once and its rate a second; the function holds
     // more than both, so what the stage lets through never finds it full.
     const stage = Object.values(app.findResources('AWS::ApiGatewayV2::Stage')).find(
@@ -2161,7 +2161,7 @@ describe('edge', () => {
   });
 
   test('loopback URLs pass only to the MCP authorization server and stay blocked elsewhere', () => {
-    // 2026-11-15: EC2MetaDataSSRF_BODY/QUERYARGUMENTS refused Claude Code's DCR and
+    // EC2MetaDataSSRF_BODY/QUERYARGUMENTS refused Claude Code's DCR and
     // authorize, whose callbacks are http://localhost:<port>/ (RFC 8252).
     const [acl] = Object.values(edge.findResources('AWS::WAFv2::WebACL'));
     const rule = (acl.Properties.Rules as Array<Record<string, any>>).find(

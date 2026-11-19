@@ -125,8 +125,8 @@ def _one_per_copy(
     """The members with those on a region's copy of another's table (_copy_ids), or on
     its own table, defined as it is (but for the table) made one, the first kept: one
     figure split by region is one option, never one per copy; one figure written twice
-    (a sum over the rows holding it and their average, namesakes.per_row: 2026-10-26
-    flights v9, stored as a collision before it was one) is one too."""
+    (a sum over the rows holding it and their average, namesakes.per_row, stored as a
+    collision otherwise) is one too."""
     from core.knowledge.namesakes import _computes
 
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
@@ -188,9 +188,9 @@ def _condition_said(
 ) -> bool:
     """Whether the question (`said`, normalised) names a condition only `m` of `members`
     has: the column of one of its conditions (its label or its name) and one of that
-    condition's values, where no other member has a condition on that table's column
-    (R review No 16: a part saying "단말 상태(state)" and its value was asked which of
-    three tables' "등록 단말 수" it meant)."""
+    condition's values, where no other member has a condition on that table's column (a
+    part saying "단말 상태(state)" and its value is not asked which of three tables'
+    "등록 단말 수" it means)."""
     for f in m.filters:
         if any(
             any(g.column == f.column for g in o.filters) and o.table == m.table
@@ -319,7 +319,7 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
         if not held and _all_asked(said) and _role_elsewhere(snapshot, members):
             # Every service asked for, the figures one service's, of a role other services
             # hold too (concept_roles): which service decides first (service_choice), the
-            # definitions after it, among that service's (2026-10-23 review P, case 1).
+            # definitions after it, among that service's.
             continue
         found.append((collision, members))
     if len(found) != 1:
@@ -447,19 +447,17 @@ def asks_service(asking: Clarification) -> bool:
 def namesake_choice(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
 ) -> tuple[QuerySpec, Clarification | None, str | None]:
-    """A spec's metric that has alternatives on its own table the question's words name
-    too (2026-10-22 N review, No 6: runs read 89.7% or 87.96% by the model's pick among
-    one table's "구성 성공률"): the one a decided definition pair or a person's term picks,
-    else the question asked back, an option per distinct definition. Each alternative is
-    a valid metric of the table computing otherwise, of a name collision or a definition
-    pair with the spec's, that the question names (_named_by: a name both have, or a word
-    of its names few of the catalog's metrics have, "성공률" of "구성 성공률"; never a
-    word most figures are named with, "단말" of "단말 성공률"); one the question tells
-    apart (a name only the spec's has) is none. metric_choice decides first where the
-    question says a collision's own word. Not asked when the question's own words, as the
-    spec wrote them (a term it assumed that the question says), state the spec's metric's
-    definition and no alternative's (_stated, O review case 2); a model's assumption the
-    question does not say settles nothing.
+    """A spec's metric that has alternatives on its own table the question's words name too (runs
+    otherwise read one figure or another by the model's pick among one table's "구성 성공률"): the
+    one a decided definition pair or a person's term picks, else the question asked back, an option
+    per distinct definition. Each alternative is a valid metric of the table computing otherwise, of
+    a name collision or a definition pair with the spec's, that the question names (_named_by: a
+    name both have, or a word of its names few of the catalog's metrics have, "성공률" of "구성
+    성공률"; never a word most figures are named with, "단말" of "단말 성공률"); one the question
+    tells apart (a name only the spec's has) is none. metric_choice decides first where the question
+    says a collision's own word. Not asked when the question's own words, as the spec wrote them (a
+    term it assumed that the question says), state the spec's metric's definition and no
+    alternative's (_stated); a model's assumption the question does not say settles nothing.
 
     The spec, edited when a pick was made; the question to ask back; the label of the
     metric picked, if one was (its note). Asked back, the spec says it as its own
@@ -530,16 +528,15 @@ def _across(
     valid: dict[str, MetricKnowledge],
     said: str,
 ) -> tuple[QuerySpec, Clarification | None, str | None] | None:
-    """The spec's metric beside another table's of a definition pair with it (2026-10-23 R
-    review No 28: a campaign table's "단말 업데이트 성공률" and the devices' "업데이트
-    완료율", 32.6% or 39.85% as the model picked). The person's words decide: the one the
-    question (`said`, normalised) names, by a whole name or its table's label, the spec's
-    own kept when the question names it. The model's
-    label for the measure is no one's choice (review b94768e6c No 1: "요약 테이블 기준"
-    moved to the rows by a label): when the question names neither and the label says a
-    specific word (few of the catalog's metrics are named with it: _word_spread) of
-    another's names and none of the spec's, the question is asked back, never switched,
-    unless a person ruled on the pair (their ruling read). None: nothing tells them apart."""
+    """The spec's metric beside another table's of a definition pair with it (a campaign table's
+    "단말 업데이트 성공률" and the devices' "업데이트 완료율", one figure or the other as the model
+    picked). The person's words decide: the one the question (`said`, normalised) names, by a whole
+    name or its table's label, the spec's own kept when the question names it. The model's label for
+    the measure is no one's choice ("요약 테이블 기준" does not move the answer to the rows by a
+    label): when the question names neither and the label says a specific word (few of the catalog's
+    metrics are named with it: _word_spread) of another's names and none of the spec's, the question
+    is asked back, never switched, unless a person ruled on the pair (their ruling read). None:
+    nothing tells them apart."""
     others = [
         valid[i]
         for i in dict.fromkeys(
@@ -746,11 +743,10 @@ def threshold_choice(
     *,
     reader: str | None = None,
 ) -> tuple[QuerySpec, Clarification | None]:
-    """A spec's metric, or the metric it divides by, read at one threshold of a measure
-    beside its other readings (knowledge/thresholds.py, definitions.threshold_pairs:
-    2026-10-23 flights, "지연된 항공편 비율" read at 0 minutes, 39.49%, where 15 reads
-    23.71%). Readings are values, the person's comparison their own (review db2943084
-    No 1: "15분 이상" read as "> 15", 50% as 25%):
+    """A spec's metric, or the metric it divides by, read at one threshold of a measure beside its
+    other readings (knowledge/thresholds.py, definitions.threshold_pairs: "지연된 항공편 비율" read
+    at 0 minutes where 15 reads another share). Readings are values, the person's comparison their
+    own ("15분 이상" is >= 15, not "> 15"):
 
     - a measure whose own conditions already compare that column says the threshold
       itself: as written;
@@ -760,7 +756,7 @@ def threshold_choice(
       asked;
     - none said: the one a person ruled the project's; else asked, one option a reading.
 
-    The metric a measure divides by is read so too (No 3), its threshold said apart."""
+    The metric a measure divides by is read so too, its threshold said apart."""
     from core.knowledge.definitions import threshold_pairs
     from core.knowledge.thresholds import threshold
     from core.query.spec import Condition
@@ -789,12 +785,12 @@ def threshold_choice(
                 continue
             if slot == "metric" and measure.divide_by in (None, chosen.divide_by):
                 # The spec dividing a rate by the rate's own denominator again reads the
-                # rate (the plan divides once: 2026-10-26 flights v9, nothing asked).
+                # rate (the plan divides once, nothing asked).
                 unfolded = _as_count_over(snapshot, chosen, pairs, tables)
                 if unfolded is not None:
                     # A rate read as its count over its denominator: the count's readings
-                    # and sides are the rate's (2026-10-25 flights v8: "출발 지연 비율", of no
-                    # reading of its own, answered 0.3909 with nothing asked).
+                    # and sides are the rate's ("출발 지연 비율", of no reading of its own, is
+                    # not answered at one reading with nothing asked).
                     measure = measure.model_copy(
                         update={"metric": unfolded.id, "divide_by": chosen.divide_by}
                     )
@@ -808,10 +804,9 @@ def threshold_choice(
             ]
             if slot == "metric" and threshold(chosen, tables[chosen.table]) is not None:
                 members = _with_sides(snapshot, chosen, members, tables, at)
-            # Each reading divides by its own side's denominator: the measure's, read on
-            # that side's column where it reads the chosen one's (review bc73f5177 No 2:
-            # the arrival count over the departures with a delay, [1/3, 1] for [1/3, 1/2]);
-            # a side with no such denominator is no option.
+            # Each reading divides by its own side's denominator: the measure's, read on that side's
+            # column where it reads the chosen one's (never the arrival count over the departures
+            # with a delay: [1/3, 1] for [1/3, 1/2]); a side with no such denominator is no option.
             denominators: dict[str, str | None] = {}
             if (
                 slot == "metric"
@@ -863,8 +858,8 @@ def threshold_choice(
                 continue  # the spec states its own comparison of the column
             column = next(c for c in tables[chosen.table].columns if c.name == name)
             quantities = said_quantities(question, spec, column, members)
-            # A quantity is the side's it qualifies, never the other's (review 2b385c754
-            # No 1: "15분 초과 … 를 0분 초과 … 로 나눈" read as 15 on both, 1/3 as 1).
+            # A quantity is the side's it qualifies, never the other's ("15분 초과 … 를 0분
+            # 초과 … 로 나눈" read as 15 on both gives 1 for 1/3).
             if measure.divide_by:
                 ends = [q.start for q in quantities[1:]] + [len(question)] * bool(quantities)
                 over = [
@@ -1021,8 +1016,8 @@ def _with_sides(
 ) -> list[MetricKnowledge]:
     """`members` with the same figures on a parallel column of the chosen one's table
     (thresholds.parallel: "출발 지연", "도착 지연"), each at any threshold: one measure of
-    two sides the question's word fits alike (2026-10-25 flights v7: "지연" read as the
-    departure's, never asked)."""
+    two sides the question's word fits alike ("지연" is not read as the departure's
+    without asking)."""
     from core.knowledge.thresholds import parallel, threshold
 
     table = tables[chosen.table]
@@ -1053,9 +1048,8 @@ _EACH = re.compile(
 
 
 def _side_text(question: str, table: TableKnowledge, sides: set[str]) -> str:
-    """The question with every other column's label it says blanked out: a side word inside
-    one names that column, not a side ("출발 공항이 JFK인 … 도착 지연": no departure asked,
-    review bc73f5177 No 3)."""
+    """The question with every other column's label it says blanked out: a side word inside one
+    names that column, not a side ("출발 공항이 JFK인 … 도착 지연": no departure asked)."""
     said = question.lower()
     for column in table.columns:
         label = (column.label or "").lower().strip()
@@ -1066,8 +1060,8 @@ def _side_text(question: str, table: TableKnowledge, sides: set[str]) -> str:
 
 
 def _both_asked(question: str, table: TableKnowledge, sides: set[str]) -> bool:
-    """Whether the question asks every side (review 4f37d263e No 2: "출발·도착 비율을 각각
-    비교" was asked to pick one): it says each side's own word, or asks for each of them."""
+    """Whether the question asks every side ("출발·도착 비율을 각각 비교" is not asked to pick one):
+    it says each side's own word, or asks for each of them."""
     from core.knowledge.thresholds import side
 
     said = _side_text(question, table, sides)
@@ -1089,12 +1083,11 @@ def _both_sides(
     quantities: list[Quantity],
     reader: str = "ko",
 ) -> tuple[QuerySpec, Clarification | None]:
-    """The spec with one measure a side, each at one reading: the question's number, else
-    the spec's own; the readings asked when the sides hold several and the question says
-    none, one option a reading naming every side's figure (answer._edited reads them in
-    order). A side another measure of the spec reads already is not added again (review
-    bc73f5177 No 3: [출발, 도착] read as [출발, 도착, 도착]); each side divides by its own
-    side's denominator (`over`)."""
+    """The spec with one measure a side, each at one reading: the question's number, else the spec's
+    own; the readings asked when the sides hold several and the question says none, one option a
+    reading naming every side's figure (answer._edited reads them in order). A side another measure
+    of the spec reads already is not added again ([출발, 도착] stays [출발, 도착], never [출발,
+    도착, 도착]); each side divides by its own side's denominator (`over`)."""
     from core.knowledge.thresholds import threshold
 
     table = tables[chosen.table]
@@ -1104,8 +1097,7 @@ def _both_sides(
         return (metric.aggregation, bool(m.divide_by or metric.divide_by))
 
     # A side another measure reads already as the same kind of figure (a rate beside a
-    # rate, not a count beside a rate: review 7a258b7f6 No 1 took a count for the rate and
-    # dropped the rate).
+    # rate, not a count beside a rate: a count taken for the rate drops the rate).
     covered: set[str] = set()
     for i, other in enumerate(spec.measures):
         held = by_id.get(other.metric or "")
@@ -1148,8 +1140,8 @@ def _both_sides(
     ]
     # The measure keeps its place (its own side), every other measure its own; the other
     # sides come after them all: what refers to a measure by its place (a derived figure's
-    # of and other) still reads it (review 7a258b7f6 No 1: a difference of two rates read
-    # as the arrival rate less a count, -1.75 for 0.25).
+    # of and other) still reads it (a difference of two rates is never read as the
+    # arrival rate less a count: -1.75 for 0.25).
     measures = list(spec.measures)
     measures[index] = sides[0]
     measures += sides[1:]
@@ -1369,14 +1361,13 @@ def _stated(
     valid: dict[str, MetricKnowledge],
     said: str,
 ) -> bool:
-    """Whether the person's words (`said`, the question normalised) state a condition of
-    `mine` no alternative has, and none an alternative has that `mine` lacks, as the
-    spec wrote them on `mine`'s table: a term it assumed or used, or a condition's values,
-    said in the question by a word that tells `mine` apart by itself (_apart_by). What
-    the model assumed and the question does not say is its guess, never the person's
-    choice (review 72ad08d40 F3); nor is a word every option is named by, whatever meaning
-    the model gave it ("성공률" read as "완료 기기 기준", review 4dbaad930 F4): the
-    definition is asked then."""
+    """Whether the person's words (`said`, the question normalised) state a condition of `mine` no
+    alternative has, and none an alternative has that `mine` lacks, as the spec wrote them on
+    `mine`'s table: a term it assumed or used, or a condition's values, said in the question by a
+    word that tells `mine` apart by itself (_apart_by). What the model assumed and the question does
+    not say is its guess, never the person's choice; nor is a word every option is named by,
+    whatever meaning the model gave it ("성공률" read as "완료 기기 기준"): the definition is asked
+    then."""
     table = mine.table
     words = set(re.findall(r"[0-9a-z가-힣]+", said))
     told = _apart_by(mine, others, valid)

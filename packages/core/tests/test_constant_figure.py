@@ -1,9 +1,9 @@
 """A figure the same in every group while another figure of the answer varies is read
-once more (answer.constant_figure; e5's ruling of 2026-10-01): a condition or window
-that tells no rows apart leaves it so (the 5.1 live answer: "before" 0 in all 143
-countries beside an "after" that varied). Never refused: the second reading answers,
-or the first stands with a note saying the figure was the same everywhere. A single
-figure all 0 (nothing happened), or fewer than five groups, is left as it is."""
+once more (answer.constant_figure): a condition or window that tells no rows apart
+leaves it so ("before" 0 in all 143 countries beside an "after" that varied). Never
+refused: the second reading answers, or the first stands with a note saying the figure
+was the same everywhere. A single figure all 0 (nothing happened), or fewer than five
+groups, is left as it is."""
 
 import sys
 from pathlib import Path

@@ -3,8 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { showcase, showcaseQuestions } from './showcase';
 
 // A reply in words alone (a greeting's, a chat's, a question asked back, a refusal) is said
-// in the conversation as prose, with no card; an answer that carries data keeps its card
-// (2026-10-07, the user). A reply arriving now comes in group by group; one already in the
+// in the conversation as prose, with no card; an answer that carries data keeps its card.
+// A reply arriving now comes in group by group; one already in the
 // conversation is simply there. PLAIN_SHOTS=dir keeps pictures of both, and of the reveal.
 
 const NAME = 'e2e answer plain';

@@ -2,7 +2,7 @@ import { conversationHistory } from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { showcase, showcaseQuestions } from './showcase';
 
-// How the question was read, on the answer itself and quietly (the user, 2026-10-05):
+// How the question was read, on the answer itself and quietly:
 // the server's words for a reader (reason_shown), between the chart and the notes, two
 // lines and the rest a click away; and the chart's last time labels never run into each
 // other. REASON_SHOTS=dir keeps the pictures.
@@ -34,7 +34,7 @@ async function asking(page: Page, width?: number) {
   await showcase(page, id);
   const daily = showcaseQuestions.find((q) => q.id === 'q4')!;
   // Twenty-eight days, July 1st to 28th: on a narrow card the old thinning drew the 25th
-  // into the 28th, as the user saw the 27th over the 28th.
+  // into the 28th (and the 27th over the 28th).
   const july = Array.from({ length: 28 }, (_, i) => [
     `2026-07-${String(i + 1).padStart(2, '0')}`,
     String(52000 + i * 620 + Math.round(Math.sin(i * 0.9) * 6400)),

@@ -2,7 +2,7 @@
 question, the items its approved names seed (exact), those the search finds (words and
 meaning, Nova), and the tables the linking starts from without and with them (BM25's, no
 model pick: the model's pick is the same either way). Read-only: it searches, embeds the
-questions (Nova, approved for questions 2026-11-16) and writes a local report.
+questions (Nova, approved for questions) and writes a local report.
 
     uv run python scripts/knowledge_search_probe.py <project_id> <questions.json> <out.json>
 

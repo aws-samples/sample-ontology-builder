@@ -424,7 +424,7 @@ def test_absent_terminal_projection_fails_as_read_retry_never_empty_success(monk
 def test_a_settled_projection_another_release_wrote_is_served_as_stored_after_the_wait(
     monkeypatch,
 ):
-    """04ad3d533 review 2: a turn an older release ended (or a Question changed since)
+    """A turn an older release ended (or a Question changed since)
     never equals this release's display(); after the wait it is served as stored, not
     refused 503, and read again without waiting again."""
     from collections import OrderedDict

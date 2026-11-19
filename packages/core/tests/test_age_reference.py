@@ -1,6 +1,6 @@
 """An age or a tenure asked of a period's subjects is held on the period's last day,
-code's pick and said, never the model's (synthea suite 2026-10-22: "65세 이상 환자의
-2025년 진료" counted from today in one run, from 2025-12-31 in another). Synthetic tables."""
+code's pick and said, never the model's (the model counted "65세 이상 환자의 2025년 진료"
+from today in one run, from 2025-12-31 in another). Synthetic tables."""
 
 import sys
 from datetime import UTC, date, datetime
@@ -142,8 +142,8 @@ _ = Filter  # the metric's filters type, kept for the fixture's shape
 
 
 def test_a_date_the_question_states_is_never_moved():
-    """4dbaad930 review F1: a contract date the question wrote moved with the tenure
-    bound beside it (2023-06-01 to 2023-01-01, one row to none)."""
+    """A contract date the question wrote does not move with the tenure bound beside it
+    (moved, 2023-06-01 became 2023-01-01, one row none)."""
     asked = "가입 3년 이상 회원의 2025년 방문 중 가입일이 2023-06-01 이전인 수"
     for written in ("2023-06-01", "2023-06-01 00:00:00"):
         stated = spec(written, op="<", col="joined")
@@ -165,8 +165,8 @@ def test_a_date_the_question_states_is_never_moved():
 
 
 def test_a_stated_day_in_any_bound_form_is_never_moved():
-    """b94768e6c review #2: "2023-06-01까지" written as < 2023-06-02 (the day after,
-    exclusive) was moved with the tenure bound."""
+    """A stated "2023-06-01까지" written as < 2023-06-02 (the day after, exclusive) is not
+    moved with the tenure bound."""
     asked = "가입 3년 이상 회원의 2025년 방문 중 가입일이 2023-06-01까지인 수"
     for op, value in (("<", "2023-06-02"), ("<=", "2023-06-01")):
         stated = spec(value, op=op, col="joined")
@@ -177,9 +177,9 @@ def test_a_stated_day_in_any_bound_form_is_never_moved():
 
 
 def test_a_bound_of_one_figure_is_held_on_the_period_s_last_day_too():
-    """363ff596b review 2: "2025년 전체 방문 수와 65세 이상 환자의 방문 수" wrote the age
-    on the second measure's own filters, counted from today; the same bound on the spec
-    was moved, this one was not (0 rows read as 1)."""
+    """The question "2025년 전체 방문 수와 65세 이상 환자의 방문 수" writes the age on the second
+    measure's own filters, counted from today; it moves as the same bound on the spec
+    does (not moved, 0 rows read as 1)."""
     asked = "2025년 전체 방문 수와 65세 이상 환자의 방문 수를 각각 알려줘"
     bound = Condition(table="h.people", column="born", op="<=", value="1961-10-23")
     written = QuerySpec(

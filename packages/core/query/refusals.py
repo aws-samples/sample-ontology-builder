@@ -116,7 +116,8 @@ PLAN = {
         "{dimension}: 구간(bins)은 숫자 컬럼을 경계값으로 나눌 때 쓰고, 시간 단위와 함께 "
         "쓰지 않습니다."
     ),
-    # 정의 표 family.combined: a family read combined, as one population in parts.
+    # The definition table's family.combined: a family read combined, as one population
+    # in parts.
     "family.columns_differ": (
         "{table}과(와) {others}는 컬럼이나 그 읽는 법이 달라 한 테이블의 행처럼 합쳐 읽지 않습니다."
     ),

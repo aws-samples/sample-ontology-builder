@@ -1,8 +1,8 @@
 """A literal as compared with another: a number by its exact value, never a float's.
 
 "4.0" and "4" are one value, and so are "1e6" and "1000000"; 1000001 and 1000002 are
-two, as their rows are (2026-10-22 review: formatted through float `:g`, both read
-1e+06, and a document's condition was judged the metric's). Text is trimmed and case
+two, as their rows are (formatted through float `:g`, both read 1e+06, and a
+document's condition would be judged the metric's). Text is trimmed and case
 folded; one that reads as no finite number is that text.
 """
 

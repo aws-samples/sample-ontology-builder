@@ -135,7 +135,7 @@ def test_an_answer_from_one_service_of_several_names_the_others_for_the_agent():
 
 
 def test_a_share_is_shown_to_the_agent_as_a_percentage_the_data_keeping_its_value():
-    """A ratio answered as 0.3949 is written as 39.49% (flights 2026-10-23): the view an
+    """A ratio answered as 0.3949 is written as 39.49%: the view an
     agent writes its words from shows a share's column as the screen does."""
     q = question([["0.3949"], [None]], columns=["비율"], column_readings=["percent"])
     found = answer_view("p", q)
@@ -173,7 +173,7 @@ def test_pending_scope_selection_keeps_every_saved_index_and_asks_for_the_user_c
     assert "scope_selection_id" in found["next_action"]
     assert "selected_parts" in found["next_action"]
     assert "remember false" in found["next_action"]
-    # A generic next_action about other services must not bypass this user decision.
+    # A generic next_action about other services must not bypass the person's choice.
     assert "each service" not in found["next_action"]
 
 

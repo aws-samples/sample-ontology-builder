@@ -145,7 +145,7 @@ def test_a_reading_of_a_value_that_takes_none_is_refused_too():
     ],
 )
 def test_the_plan_s_entries_and_holders_are_the_definition_s(asked):
-    """정의 표 condition.entries (oracle D21): the plan's answer is the interpreter's."""
+    """Definition table condition.entries (oracle D21): the plan's answer is the interpreter's."""
     from oracle.engine import differ
 
     outcome = differ(KNOWN, asked, ROWS)

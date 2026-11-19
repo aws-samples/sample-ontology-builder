@@ -284,7 +284,7 @@ def test_a_calendar_spans_the_period_where_the_data_covers_it_both_compilers_ali
     )
     assert spine_range([dated], july) == spine_range([dated], july)  # one answer
     # A period is its calendar as asked: what the data does not cover is a row of no
-    # value with its note (the ruling of 2026-09-30), not taken off.
+    # value with its note, not taken off.
     got = spine_range([dated], july)
     assert (got.start, got.end, got.measured) == (date(2026, 7, 1), date(2026, 7, 31), True)
     # No period: the whole cover.

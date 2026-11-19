@@ -94,11 +94,11 @@ from core.web.structured import CODE_TIERS, read_structured
 log = logging.getLogger(__name__)
 
 # A batch is what one extraction call reads: whole segments, up to this much text. A dense
-# Korean batch is answered with 3.6 to 4.5 tokens a character of its text (Sonnet 5.5,
-# 2026-10-11: 3.2k characters, 14k tokens in 105 s; 6.3k, 23k in 161 s; 12.6k, 45k in
-# 311 s), so 6k is answered in about 3 minutes, within the output ceiling
+# Korean batch is answered with 3.6 to 4.5 tokens a character of its text (Sonnet 5.5:
+# 3.2k characters, 14k tokens in 105 s; 6.3k, 23k in 161 s; 12.6k, 45k in 311 s), so 6k
+# is answered in about 3 minutes, within the output ceiling
 # (core.bedrock.LONG_OUTPUT_TOKENS); a batch that says more is extracted in halves
-# (extract.extract_split). The batch before 2026-10-11, 14k, was cut at its 16k.
+# (extract.extract_split). A 14k batch was cut at its 16k.
 BATCH_CHARS = 6_000
 BATCH_SEGMENTS = 8
 # A document's pages read at once, each its own call (its text from its image, then the

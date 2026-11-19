@@ -539,7 +539,7 @@ def test_observed_question_steps_are_not_collapsed_into_reading_data(step, expec
 
 
 def test_an_answer_a_later_path_computed_is_never_said_as_the_failed_specs_plan():
-    """Review f8e882776 #6: the direct path summed one table while the QuerySpec that fell
+    """The direct path summed one table while the QuerySpec that fell
     through measured another; its metric was said as the one computed. The plan's lines go,
     no metric is said, the rows are."""
     turn = a_turn()

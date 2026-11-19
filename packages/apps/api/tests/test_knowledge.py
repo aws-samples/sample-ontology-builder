@@ -479,7 +479,7 @@ def test_a_linked_question_that_is_answered_reads_the_choices_made_before_it(
     app, client, project_id, as_user, model, source_queries, monkeypatch, scoped
 ):
     """Answered past the target (linking on), its answer still reads what the person
-    picked earlier in the conversation, not the tables linked for it (2026-10-11: the
+    picked earlier in the conversation, not the tables linked for it (once the
     tables were kept under the same name, and an answered linked question failed with
     "'Linked' object is not iterable")."""
     from core.analysis.athena import QueryResult
@@ -518,7 +518,7 @@ def test_a_pinned_question_is_counted_to_the_data_s_newest_day_too(
     app, client, project_id, as_user, monkeypatch
 ):
     """An evaluation is always pinned: its relative period past the pinned newest day is
-    recounted to that day as a live question's is (K review 2026-10-22, fix 3)."""
+    recounted to that day as a live question's is."""
     from datetime import date
 
     import application.questions.question_runner as running

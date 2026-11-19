@@ -257,8 +257,8 @@ def planned_of(spec: QuerySpec, notes: Sequence[Note], *, attempt: int = 0) -> P
 
 class QuestionSpend(BaseModel):
     """What a question spent that ended with no answer to carry it (failed): its model
-    calls' tokens and its queries' billed bytes (db2943084 review 6). A failure is no
-    answer: kept beside its error, never as one."""
+    calls' tokens and its queries' billed bytes. A failure is no answer: kept beside its
+    error, never as one."""
 
     tokens: dict[str, int] = {}
     billed_bytes: int = 0

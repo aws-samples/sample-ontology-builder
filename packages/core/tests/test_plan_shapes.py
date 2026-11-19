@@ -65,7 +65,7 @@ def test_the_time_since_the_row_before_reads_every_partition_and_reports_the_per
     # has no gap.
     assert rows == [(20.0,)]
     assert "measure.gap" in [n.code for n in c.notes]
-    # Beside another figure (2026-10-07): the gaps' rows are its rows, every partition
+    # Beside another figure: the gaps' rows are its rows, every partition
     # read, the period's reported. 7/10's order and the one of no user are July's.
     count = Measure(table="dw.orders", aggregation="count", label="건수")
     both = QuerySpec(answerable=True, measures=[count, gap], period=july)
@@ -81,8 +81,8 @@ def test_the_time_since_the_row_before_reads_every_partition_and_reports_the_per
 
 
 def test_the_first_value_is_the_one_on_the_earliest_row_even_when_it_is_empty():
-    """정의 표 agg.first_last: the row of the smallest `by` is picked, and its NULL is the
-    answer (not the next row's value)."""
+    """Definition table agg.first_last: the row of the smallest `by` is picked, and its NULL
+    is the answer (not the next row's value)."""
     rows = {
         **ROWS,
         "dw.orders": [
@@ -112,8 +112,8 @@ def test_the_first_value_is_the_one_on_the_earliest_row_even_when_it_is_empty():
 
 
 def test_binned_groups_are_labelled_by_their_range_and_shown_in_range_order():
-    """정의 표 dim.bins: [a, b) ranges, a value below the first edge in its own bin, NULL
-    in none, and the rows in bin order rather than by label."""
+    """Definition table dim.bins: [a, b) ranges, a value below the first edge in its own
+    bin, NULL in none, and the rows in bin order rather than by label."""
     rows = {
         **ROWS,
         "dw.orders": [
@@ -156,8 +156,8 @@ JULY_ORDERS = Period(
 
 
 def test_the_days_between_two_dates_pick_the_first_row_the_rules_keep():
-    """정의 표 between, point.pick: from the user's signup (its own column) to the user's
-    earliest order, picked among the orders its rules keep in every partition."""
+    """Definition table between, point.pick: from the user's signup (its own column) to the
+    user's earliest order, picked among the orders its rules keep in every partition."""
     between = Between(
         start=DatePoint(table="dw.users", column="signup_on"),
         end=DatePoint(table="dw.orders", column="ordered_on", pick="earliest"),
@@ -175,7 +175,7 @@ def test_the_days_between_two_dates_pick_the_first_row_the_rules_keep():
     # u1: 6/1 to 7/5 (the cancelled 6/25 is no order) 34 days; u2: 7/1 to 7/11, 10.
     assert rows == [(22.0,)]
     assert "measure.between" in [n.code for n in c.notes]
-    # The date it picks is checked to be held by some row (unit f, 2026-10-07): 1 here.
+    # The date it picks is checked to be held by some row: 1 here.
     [point] = c.points
     assert point.table == "dw.orders" and point.said.code == "point.none_any"
     assert [tuple(r) for r in _ran(loaded(SHOP, SIGNUPS), point.sql)] == [(1,)]
@@ -218,8 +218,8 @@ def test_the_days_between_two_dates_pick_the_first_row_the_rules_keep():
 
 
 def test_rows_within_days_of_a_picked_date_are_the_rows_counted():
-    """정의 표 window: orders within 7 days of the user's first kept order; an order of no
-    user has no anchor and is not in the window."""
+    """Definition table window: orders within 7 days of the user's first kept order; an
+    order of no user has no anchor and is not in the window."""
     window = Window(
         column=ColumnRef(table="dw.orders", column="ordered_on"),
         anchor=ColumnRef(table="dw.orders", column="ordered_on"),
@@ -252,8 +252,9 @@ def test_rows_within_days_of_a_picked_date_are_the_rows_counted():
 
 
 def test_a_figure_of_the_previous_period_meets_the_question_s_on_its_breakdown():
-    """정의 표 shift.period: July's figure beside June's (a month's period moves by whole
-    months), met by user; a group of no June rows is 0 there (the data covers June)."""
+    """Definition table shift.period: July's figure beside June's (a month's period moves by
+    whole months), met by user; a group of no June rows is 0 there (the data covers
+    June)."""
     count = Measure(table="dw.orders", aggregation="count", label="건수")
     spec = QuerySpec(
         answerable=True,
@@ -275,10 +276,10 @@ def test_a_figure_of_the_previous_period_meets_the_question_s_on_its_breakdown()
 
 
 def test_a_calendar_of_a_date_past_the_partitions_cover_loses_no_row():
-    """Unit (g), 2026-10-07 (oracle 1359; live too): a day breakdown on a date other than
-    the partition key, with no period. The calendar is bounded by the partitions' cover
-    (to the newest partition), and a row whose own date lies past it kept its bucket in no
-    answer: it was lost. The calendar adds buckets; it never takes a row away (D9)."""
+    """Oracle seed 1359: a day breakdown on a date other than the partition key, with no
+    period. The calendar is bounded by the partitions' cover (to the newest partition),
+    and a row whose own date lies past it keeps its bucket, not lost from the answer. The
+    calendar adds buckets; it never takes a row away (D9)."""
     from core.query.plan.nodes import TimeSpine
 
     first = SHOP.table("dw.orders").model_copy(

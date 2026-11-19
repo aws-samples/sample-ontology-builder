@@ -287,7 +287,7 @@ def test_thousands_of_metrics_named_alike_are_found_in_seconds():
 
 
 def test_one_condition_spelled_as_an_equality_or_a_list_of_one_is_no_collision():
-    """2026-10-22 review F26: `= 'on'` and `in ['on']` are one definition."""
+    """`= 'on'` and `in ['on']` are one definition."""
     listed = metric(
         "d.gadget",
         "on_gadgets_2",
@@ -299,7 +299,7 @@ def test_one_condition_spelled_as_an_equality_or_a_list_of_one_is_no_collision()
 
 
 def test_numbers_close_together_are_two_conditions():
-    """2026-10-22 review (4): conditions compare exact values, never a float's formatting."""
+    """Conditions compare exact values, never a float's formatting."""
     over = metric(
         "d.gadget",
         "big_gadgets",

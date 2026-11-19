@@ -1,4 +1,4 @@
-"""Gold written without seeing the system's answers, twice, blind to each other (finding 5).
+"""Gold written without seeing the system's answers, twice, blind to each other.
 
     uv run python scripts/gold_derive.py derive --snapshot S.json --cases Q.jsonl --out DIR
         --max-usd USD [--model-a ID] [--model-b ID] [--limit N] [--no-samples]
@@ -13,8 +13,8 @@ answer, or the gold written before:
   rules a person supplied or confirmed, and nothing the analysis inferred (no metric
   SQL, no rule a person did not confirm): so A = B also checks the knowledge, and a case
   where they differ and B is right is a defect of it.
-The project's data goes to Claude models only (the user's decision, 2026-09-29): A and
-B are one model family with different prompts, and every gold says so.
+The project's data goes to Claude models only: A and B are one model family with
+different prompts, and every gold says so.
 Both read the definitions of meaning (docs/COMPILER-DESIGN.md §2.3). The sampling
 setting is the model's own (the models refuse `temperature`); each prompt's digest and
 each model id are kept with its SQL.

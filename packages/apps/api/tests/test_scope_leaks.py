@@ -119,7 +119,7 @@ def test_how_a_source_is_reached_is_for_those_who_edit_it(app, client, as_user):
 
 def test_a_copied_warehouse_is_shown_to_a_member_kept_to_part_of_it():
     """A copy's config names its own database and no tables to trim: a member kept to
-    part of the data sees it as it is, not its last error (2026-10-10: its tables were
+    part of the data sees it as it is, not its last error (its tables were once
     read as a CSV source's, and the listing raised)."""
     from datetime import UTC, datetime
 

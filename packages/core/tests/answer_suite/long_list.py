@@ -1,10 +1,10 @@
 """A list asked as "which ones", longer than the rows an answer shows.
 
-2026-10-28 (a device-inventory eval): devices not seen since a day were listed, cut at
-the 1,000 rows shown, and the answer said "1,000건입니다" of 14,181. Here a synthetic
-device table holds more rows than are shown; the answer shows ROWS_SHOWN of them and
-says how many there are, counted over the same rows (never the number shown), or, the
-count not run, that there are more than shown.
+Devices not seen since a day, listed and cut at the 1,000 rows shown, must not be
+answered "1,000건입니다" when there are 14,181. Here a synthetic device table holds more
+rows than are shown; the answer shows ROWS_SHOWN of them and says how many there are,
+counted over the same rows (never the number shown), or, the count not run, that there
+are more than shown.
 """
 
 from datetime import date, datetime, timedelta

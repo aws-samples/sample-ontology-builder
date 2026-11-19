@@ -1,5 +1,5 @@
-"""정의 표 join.snapshot_day: a condition or a breakdown read from a daily snapshot reached by
-a join is that snapshot's state on the counted row's own day.
+"""Definition table join.snapshot_day: a condition or a breakdown read from a daily snapshot
+reached by a join is that snapshot's state on the counted row's own day.
 
 Holdings of goods by character, a daily snapshot, and the characters, another daily
 snapshot (each character's level, by day), joined on the character. Asked the holdings of
@@ -7,11 +7,11 @@ characters at level 30 or more, day by day over a week:
 
 - joined by the character and the day (a join measured aligned), each holding meets its
   own day's character, and the characters' partitions read are the week's too: the SQL
-  bounds the joined snapshot by the holding's days, so it prunes (it read every partition
-  of it before, 2026-10-08: a live question stopped at the scan cap);
-- through a join not aligned, the characters were read as they are on their newest day:
-  a character who reached level 30 on the 4th counted on the 1st (110 instead of 10);
-  now refused (join.day_unmatched);
+  bounds the joined snapshot by the holding's days, so it prunes (reading every partition
+  of it stopped a question at the scan cap);
+- through a join not aligned, the characters would be read as they are on their newest
+  day, a character who reached level 30 on the 4th counted on the 1st (110 instead of
+  10): refused (join.day_unmatched);
 - with no period the holdings are read on their newest day, the characters on theirs
   (D4: now), said in a note (join.newest_day) where the join is not aligned.
 """

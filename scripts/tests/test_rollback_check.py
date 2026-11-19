@@ -1,5 +1,5 @@
 """scripts/rollback_check.py: the question it stores is answered by the plan compiler on the
-answer path (the only compiler since 2026-10-07), with its columns and notes, for the
+answer path (the only compiler), with its columns and notes, for the
 release read back to read as stored."""
 
 import sys

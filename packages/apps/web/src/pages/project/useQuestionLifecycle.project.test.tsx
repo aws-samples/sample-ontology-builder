@@ -8,7 +8,7 @@ import { keys } from '../../lib/query-keys';
 import { conversationEpoch } from '../../lib/conversation-read';
 import { useQuestionLifecycle } from './useQuestionLifecycle';
 
-// The screen kept while the project changes under it (REVIEW 4b350ef47 #2): a stream of
+// The screen kept while the project changes under it: a stream of
 // project A writes only A's cache, and the screen showing B is told nothing of it.
 const noop = () => {};
 const parent: Question = {

@@ -68,7 +68,7 @@ def ask(client, project_id, text, who, conversation=None):
 
 def submit_scopes(client, project_id, offered, who):
     """A question of up to MOST_PARTS independent queries is run as all of them, nothing
-    asked (2026-11-19); more are offered first, and no child exists until the person
+    asked; more are offered first, and no child exists until the person
     submits the saved complete list."""
     if offered["status"] != "needs_clarification":
         # Run at once (split), or failed keeping it: nothing was offered.
@@ -465,7 +465,7 @@ def test_a_part_that_splits_again_offers_selected_subqueries_while_splitting_off
 def test_parts_answered_here_together_run_two_at_a_time_as_the_worker_runs_them(
     app, client, as_user, scoped
 ):
-    """N-review fix 6: an evaluation answers a split question's parts here (no worker run
+    """An evaluation answers a split question's parts here (no worker run
     of their own), one after another, while the product runs PARTS_AT_ONCE at once. With
     parts_together the first two answer at the same time, the third after one of them,
     all before the question's run returns."""

@@ -248,7 +248,7 @@ def bind(
     entity_key = _key(entity, member.entity.column)
     # A category named by its key's label column (a category's name, not its id) is the
     # classification by its key, the label shown beside it (category_name below): asked
-    # either way, the model wrote either (2026-11-18, about half each).
+    # either way, the model wrote either, about half each.
     keys = category.key_columns
     named_by_label = (
         len(keys) == 1 and dim.column != keys[0] and category.names.get(keys[0]) == dim.column

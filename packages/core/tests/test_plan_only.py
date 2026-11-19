@@ -1,4 +1,4 @@
-"""Constructs only the plan answers (query/plan_only.py, e5 2026-10-02): registered once,
+"""Constructs only the plan answers (query/plan_only.py): registered once,
 each found by its detector (a later path never answers one: answer._held)."""
 
 import sys

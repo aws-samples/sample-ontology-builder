@@ -391,8 +391,8 @@ class ModelTools:
             if call.name == "explore_project_knowledge":
                 basis = result["basis"]["knowledge_version"]
                 # The graph's own version is the turn's, or a translation of it: never
-                # another version's definitions (same_knowledge from the result's basis,
-                # b94768e6c review #8; the active one may differ by then).
+                # another version's definitions (same_knowledge from the result's basis;
+                # the active one may differ by then).
                 if basis != turn.knowledge_version and not (
                     self.same is not None and await self.same(turn, basis)
                 ):

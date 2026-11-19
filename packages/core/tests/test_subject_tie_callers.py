@@ -2,8 +2,8 @@
 asks the tie (rows elsewhere, a date picked per subject for a window, periods of a subject)
 and whichever table the tie is on: phase 1 refuses it, coded as the plan refuses it. And a
 date picked among the counted rows' own table with no subject to pick it per is refused: it
-would be one date for every row (a grouped query, a window anchored at the first payment of
-the table). Synthetic knowledge (test_tie_counted_subject's club)."""
+would be one date for every row (a window anchored at the first payment of the table).
+Synthetic knowledge (test_tie_counted_subject's club)."""
 
 import pytest
 from test_query_semantics import column, compiled, join, snapshot, table
@@ -87,8 +87,7 @@ def test_periods_of_a_member_are_not_tied_through_a_region_code():
         )
     )
     assert _refused_code(known, spec) == "rows_in.tie"
-    # The plan reads another table's periods since unit (c) (05865385), and refuses the tie
-    # as phase 1 does.
+    # The plan reads another table's periods, and refuses the tie as phase 1 does.
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(known, spec)
     assert refused.value.code == "rows_in.tie"
@@ -122,7 +121,7 @@ def test_nor_through_a_column_of_a_table_the_counted_rows_reach():
 
 
 def test_a_date_picked_among_the_counted_table_s_own_rows_needs_a_subject():
-    """a grouped query: a window from the first visit, picked among the visits themselves,
+    """A window from the first visit, picked among the visits themselves,
     per the visits table: no subject's rows to pick among, so one date for every row."""
     known = snapshot([VISITS, REGIONS], BY_REGION[:1])
     spec = _visits(

@@ -1,4 +1,4 @@
-"""A question is billed every path's spend however it ends (db2943084 review 6): stopped
+"""A question is billed every path's spend however it ends: stopped
 while two later paths run, it is kept once both ended, with all they scanned and every
 model call's tokens; failed, its spend is kept with the failure."""
 
@@ -170,8 +170,8 @@ def test_spent_adds_every_call_from_every_thread():
 
 def test_an_answer_carries_every_response_its_paths_received_even_one_set_aside(monkeypatch):
     # A later path whose model response is refused for its form (no tool input) says
-    # nothing of its tokens; the path after it answers. The answer is billed both
-    # (2b385c754 review 3: only the answering path's were kept).
+    # nothing of its tokens; the path after it answers. The answer is billed both, not
+    # only the answering path's.
     runner, questions, question = world(lambda *_a, **_k: None)
     received = []
 

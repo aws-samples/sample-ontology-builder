@@ -1,6 +1,6 @@
 """A wave's state is written before its invocation's deadline, and before its process
-runs out of memory, whatever its lanes are doing (eval-20261020133620: a wave near the
-memory limit was silent for 800 s, timed out, and its run waited out its lease)."""
+runs out of memory, whatever its lanes are doing (a wave near the memory limit
+once was silent for 800 s, timed out, and its run waited out its lease)."""
 
 import logging
 import threading

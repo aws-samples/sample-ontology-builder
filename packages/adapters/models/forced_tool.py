@@ -3,7 +3,7 @@
 The paths ask the model for one answer of a known shape by forcing a tool call
 (toolChoice `{"tool": {"name": N}}`) and read the call's input (`toolUse`). Claude Sonnet
 5.5 and Opus 5.5 refuse a forced tool choice (`tool_choice: type "tool" and "any" are not
-supported for this model`, model_smoke 2026-10-11). The client asks such a request one of
+supported for this model`, as model_smoke shows). The client asks such a request one of
 two ways, by its schema, never by its model (Haiku 5.5, which takes a forced call, is
 asked as the others are):
 
@@ -28,7 +28,7 @@ it. Asked as a chosen call, the request keeps its tools, its calls and its resul
 An answer cut at its maxTokens (stopReason max_tokens) is said, by the tool asked and the
 model (cut): the path reads no call and falls back or refuses, so without it a budget too
 small for the model's reasoning shows as a path that quietly stops helping (linking's
-record_tables at 400 on Sonnet 5.5, 2026-10-12).
+record_tables at 400 on Sonnet 5.5).
 """
 
 import copy
@@ -83,8 +83,8 @@ def strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
     - a property with a default required, the model writing the default when it has
       nothing else: structured output writes the required properties first and the rest
       after, so an order the schema keeps on purpose (sparql.SparqlAnswer's reason before
-      its verdict) held only so (Opus 5.5, 2026-10-11: answerable written first, its reason
-      lost into the query in 6 of 6; required, in order in 6 of 6);
+      its verdict) held only so (Opus 5.5: answerable written first, its reason lost
+      into the query in 6 of 6; required, in order in 6 of 6);
     - a map (additionalProperties a schema) whose keys are an enum (propertyNames): an
       object with those keys as optional properties; a map of free keys has no strict
       form (NoStrictForm);
@@ -169,7 +169,7 @@ def forced_tool(request: dict[str, Any]) -> dict[str, Any] | None:
 # documentation, "Schema complexity limits"): properties not required, and properties of
 # a union type (anyOf, a type list). Each of the paths' schemas but record_query's is
 # within them (record_table 13 and 8, the most); record_query (102 and 59) is refused as
-# a grammar too large even with every annotation and null branch taken out (2026-10-11).
+# a grammar too large even with every annotation and null branch taken out.
 OPTIONAL_LIMIT = 24
 UNION_LIMIT = 16
 

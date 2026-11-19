@@ -59,7 +59,7 @@ MCP_AUTHORIZATION_SERVER = "packages/apps/mcp/src/knoria_mcp/oauth_lambda.py"
 
 def mcp_authorization_floor(tree: Path, running: str) -> None:
     """Refuse a target from before Knoria issued its own MCP tokens, once the running
-    release does (2026-11-15). Such a target brings back Cognito MCP tokens, the shared
+    release does. Such a target brings back Cognito MCP tokens, the shared
     Cognito MCP client and the API's Cognito client IAM (MCP-AUTHORIZATION-DESIGN §10)."""
     if not running or (tree / MCP_AUTHORIZATION_SERVER).is_file():
         return

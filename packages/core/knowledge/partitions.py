@@ -6,7 +6,7 @@ cannot tell apart. Its members may be different scopes that share people (a user
 per game of one template: a player of two games is in both), and then a question naming
 none is asked which (query/alike_tables.family_choice). Or they may be one population cut
 in parts (region copies holding different customers, a table a year, one a tenant), and
-then a question naming none means all of them: their rows together (정의 표
+then a question naming none means all of them: their rows together (definition table
 family.combined). What tells them apart is in the data: the members' identity keys
 overlap, or they do not.
 

@@ -157,7 +157,7 @@ def test_a_project_of_one_language_asks_nothing_and_shows_the_base_words(
 
 
 def test_a_turn_pinned_on_an_analysis_goes_on_after_its_words_are_prepared():
-    """Review db2943084 #8: an agent's citation pins an analysis version by its digest;
+    """An agent's citation pins an analysis version by its digest;
     preparing its words in more languages (the same version, the same meaning) moves no
     pin, any other change still refuses it."""
     import asyncio
@@ -254,7 +254,7 @@ def test_a_turn_pinned_on_an_analysis_goes_on_after_its_words_are_prepared():
 
 
 def test_a_pin_a_release_before_made_by_the_whole_analysis_reads_the_same_analysis():
-    """Review 2b385c754 #4: a release before pinned a translated analysis by its whole
+    """A release before pinned a translated analysis by its whole
     JSON's digest; resumed on this release, nothing changed since, it is the same
     analysis. Its meaning changed, it is refused as before."""
     from datetime import timedelta

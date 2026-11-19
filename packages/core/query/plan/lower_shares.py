@@ -1,4 +1,4 @@
-"""정의 표 over.top_share, lowered: the inner rows each read once for every percent, with,
+"""Definition table over.top_share, lowered: the inner rows each read once for every percent, with,
 for each ranking, whether the row is in its top share there.
 
     SELECT d0, …, m0, …, p, k0 AND 100 * (n0 - 1) < of0 * p AS s0, …

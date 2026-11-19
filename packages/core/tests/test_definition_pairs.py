@@ -271,8 +271,8 @@ def test_a_pair_past_the_budget_or_stopped_is_kept_unmeasured_and_said():
 
 
 def test_a_pair_measured_in_an_earlier_round_is_neither_compiled_nor_read_again(monkeypatch):
-    # 2026-10-20: every resumed round compiled every pair measured before it again (seconds
-    # each on a large project) and the publish never finished.
+    # A resumed round compiling every pair measured before it again (seconds each on a
+    # large project) would never let the publish finish.
     import core.knowledge.definitions as definitions
 
     rows = {
@@ -497,9 +497,9 @@ def test_tables_of_no_known_day_are_counted_whole_only_when_small():
 
 
 def test_a_pair_whose_rows_span_decades_is_measured_its_calendar_past_trino_s_sequence():
-    # 2026-10-20: five pairs failed on Athena, "result of sequence function must not have
-    # more than 10000 entries": a calendar from the rows' first day to their last, one
-    # sequence() of more than 10,000 days. The executor holds Trino's bound (trino_duckdb).
+    # On Athena, "result of sequence function must not have more than 10000 entries": a
+    # calendar from the rows' first day to their last, one sequence() of more than
+    # 10,000 days. The executor holds Trino's bound (trino_duckdb).
     undated = {"latest_partition": {}, "temporal_partition_keys": [], "rows": 1000}
     known = knowing(ACTIVE_BY_EVENT, ACTIVE_BY_DAY)
     known = known.model_copy(

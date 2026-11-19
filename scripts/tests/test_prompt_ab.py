@@ -785,8 +785,8 @@ def test_an_intent_answer_split_in_parts_is_counted_as_a_split_not_a_refusal():
 
 def test_the_intent_request_measured_is_the_one_the_answer_path_sends():
     """prompt-ab's intent request and the answer path's (its spec engine's) are the same
-    bytes for one question and knowledge: the A/B measures what users get. (2026-10-01:
-    a 100% vs 45% split gap looked like drift; it was two texts of one question.)"""
+    bytes for one question and knowledge: the A/B measures what users get (two texts of one
+    question would show a gap that looks like drift)."""
     from core.query.engines import ModelSpecEngine, SpecRequest
 
     fixture = Path(__file__).parent / "fixtures" / "prompt_ab"
@@ -898,8 +898,8 @@ def test_a_sparql_total_to_date_is_a_sum_joined_on_an_ordered_comparison():
 
 def test_a_question_asking_a_total_to_date_answered_without_one_is_bad():
     """A running total the query leaves out, a figure placeholder in its place, is a worse
-    answer the other counts do not see (rev_running, 2026-10-03: 3 to 13 of 30 first
-    answers summed each month alone)."""
+    answer the other counts do not see (rev_running: first answers summing each month
+    alone)."""
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     running = next(c for c in inputs.questions if c["id"] == "running_month")
     other = next(c for c in inputs.questions if c["id"] == "by_month")
@@ -1030,8 +1030,8 @@ def test_each_path_s_prefix_is_written_once_its_first_call_alone_then_the_rest_f
     monkeypatch,
 ):
     """A cache is written by a call no earlier call of its prefix has finished before:
-    fanned out cold, every worker's first call wrote it again (2026-10-02, a run paying
-    twice). The first call of each path is made alone, so each prefix is written once."""
+    fanned out cold, every worker's first call writes it again (a run paying twice). The
+    first call of each path is made alone, so each prefix is written once."""
     import threading
     import time
 
@@ -1087,9 +1087,9 @@ def test_a_gold_is_broken_down_over_time_when_a_group_of_its_answer_is_a_time(sq
 
 
 def test_an_intent_answer_s_time_breakdown_is_judged_by_the_gold_s_shape_not_its_words():
-    """customer-004/005 (2026-10-03): two figures over last week read as a figure per day,
-    7 rows for the gold's 1. Judged by the gold's shape: a breakdown phrased outside the rule's
-    examples is still one, and a question with no gold is not judged."""
+    """Two figures over last week read as a figure per day: 7 rows for the gold's 1.
+    Judged by the gold's shape: a breakdown phrased outside the rule's examples is still
+    one, and a question with no gold is not judged."""
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     cases = {c["id"]: c for c in inputs.questions}
     daily = {

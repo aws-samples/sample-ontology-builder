@@ -128,7 +128,7 @@ export const agentTurns = {
  * One stream per turn, however many screens observe it. A screen that comes back while its
  * stream lives (it left the project and returned) is attached to it and told what the
  * stream has said so far: its connection, the latest turn, the current step and the
- * results settled early (REVIEW d035bb96e #8). A screen that goes calls `leaveAgent`.
+ * results settled early. A screen that goes calls `leaveAgent`.
  */
 type Stream = {
   question: Question;

@@ -165,8 +165,8 @@ def meaning_revision(analysis: dict[str, Any]) -> str:
 
 def pins(analysis: dict[str, Any], revision: str | None) -> bool:
     """Whether a citation's pinned `revision` is this analysis: its meaning_revision, or
-    the whole-JSON digest a release before pinned by (2b385c754 review #4: a turn pinned
-    then and resumed after an upgrade, nothing changed since, is the same analysis)."""
+    the whole-JSON digest a release before pinned by (a turn pinned then and resumed
+    after an upgrade, nothing changed since, is the same analysis)."""
     from core.knowledge.proposal_identity import fingerprint
 
     if not revision:

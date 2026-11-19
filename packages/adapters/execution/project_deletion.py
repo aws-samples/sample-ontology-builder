@@ -25,8 +25,8 @@ def graph_dropper(function_name: str) -> Callable[[str, list[str]], None]:
     """The graph lives in its VPC: the graph loader drops the project's named graphs."""
 
     def drop(project_id: str, documents: list[str]) -> None:
-        # The loader drops each version's graph in turn (versions are kept since F7): it
-        # took up to six minutes on 2026-10-16, past the default wait. Wait as long as it
+        # The loader drops each version's graph in turn (every version's graph is kept): it
+        # can take up to six minutes, past the default wait. Wait as long as it
         # may run (10 minutes, app-stack.ts) less nothing: the erasure goes on after it.
         lambdas.call(
             function_name,

@@ -1,9 +1,9 @@
 """I5 (query/readding.py): a snapshot's count is a state of its day, so a running total,
 share or sum that adds over its day is not computed, and its distinct subjects add only
 where each group is of one of its days (H4, the definition's D9). One rule for the plan's
-refusal, its check pass and phase 1. Found by the oracle's base world (2026-10-03):
-phase 1 ran a running total of a snapshot's count along a drill-across's shared week,
-and the definition called a day-by-day sum of distinct subjects undefined."""
+refusal, its check pass and phase 1. Found by the oracle's base world: phase 1 ran a running
+total of a snapshot's count along a drill-across's shared week, and the definition called a
+day-by-day sum of distinct subjects undefined."""
 
 import sys
 from datetime import date
@@ -66,7 +66,7 @@ def test_a_group_of_several_of_a_snapshot_s_days_still_does_not_add_its_subjects
 def test_a_day_by_day_sum_across_tables_reads_each_figure_on_its_own_part():
     """The check pass read every figure on the drill-across's first part (the payments'),
     found no day of the snapshot there and called the plan a bug while the refusal, on the
-    snapshot's own part, planned it (oracle seed 8065, 2026-10-04): one reading, per part."""
+    snapshot's own part, planned it (oracle seed 8065): one reading, per part."""
     spec = QuerySpec(
         answerable=True,
         measures=[

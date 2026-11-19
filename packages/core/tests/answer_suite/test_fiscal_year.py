@@ -1,5 +1,5 @@
 """A fiscal year the writer read by a convention it knows is read again, then asked back;
-never answered on its guessed days (fiscal_year.py; 2026-10-27 live)."""
+never answered on its guessed days (fiscal_year.py)."""
 
 import json
 from copy import deepcopy
@@ -131,8 +131,8 @@ def _with_term(name: str, *synonyms: str):
 
 
 def test_a_used_term_the_knowledge_does_not_hold_defines_no_period():
-    """Review f8e882776 #4: listing "회계연도" as used, with no such term, answered the
-    guessed days (7 for 60) at once; it is read again, then asked back, never run."""
+    """Listing "회계연도" as used, with no such term, never answers the guessed days (7 for
+    60) at once: it is read again, then asked back, never run."""
     claimed = GUESSED.spec.model_copy(update={"used_terms": ["회계연도"], "assumed_terms": []})
     assert calendar_guessed(FISCAL_YEAR.snapshot, claimed)
     found, executed = asked(
@@ -142,8 +142,8 @@ def test_a_used_term_the_knowledge_does_not_hold_defines_no_period():
 
 
 def test_days_the_question_writes_whole_define_the_fiscal_year():
-    """Review f8e882776 #5: the person wrote the days; quoting them with the year's words
-    asked back what they had said."""
+    """The person wrote the days; quoting them with the year's words asked back what
+    they had said."""
     question = "회계연도 2013년(2013-04-01~2014-03-31) 매출은?"
     for quote in ("회계연도 2013년(2013-04-01~2014-03-31)", "2013-04-01~2014-03-31"):
         spec = GUESSED.spec.model_copy(

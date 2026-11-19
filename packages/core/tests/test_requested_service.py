@@ -627,8 +627,8 @@ def test_a_documents_definition_of_a_word_is_no_service_scope():
 
 
 def test_a_service_word_that_is_a_word_of_prose_too_names_it_only_as_a_name():
-    """2026-10-28: "the shared device ledger" sent a question to every table of a
-    service called "Shared". A service word of prose ("Alpha" here) names the service in
+    """The words "the shared device ledger" must not send a question to every table of a service
+    called "Shared". A service word of prose ("Alpha" here) names the service in
     its own case away from a sentence's start, before "service", or in Korean; never
     lowered inside an English sentence. Abbreviations keep matching in any case."""
     from core.query.service_choice import named_scopes
@@ -657,11 +657,11 @@ def test_a_service_word_that_is_a_word_of_prose_too_names_it_only_as_a_name():
 
 
 def test_a_linked_catalog_stays_linked_narrowed_to_the_service():
-    """2026-10-28: a requested service unlinked the catalog (`_linked = None`), so the
-    prompt was every table of the service in full, past the limit, where the linked one
-    fitted. The service's catalog is linked as the whole one was: its tables a line
-    each, in full those linked or the question's best within the service; no other
-    service's table comes back through the line list."""
+    """A requested service must not unlink the catalog (`_linked = None`), its prompt every
+    table of the service in full, past the limit, where the linked one fits. The service's
+    catalog is linked as the whole one was: its tables a line each, in full those linked or
+    the question's best within the service; no other service's table comes back through the
+    line list."""
     from core.query.linking import Linked, linked, tier0
 
     snapshot = known()
@@ -698,7 +698,7 @@ def test_a_linked_catalog_stays_linked_narrowed_to_the_service():
     ],
 )
 def test_a_two_letter_service_inside_another_s_name_scopes_to_itself(words, named):
-    """2026-10-28 eval: a two-letter service beside services whose names hold its letters
+    """A two-letter service beside services whose names hold its letters
     ("AXB": around them; "ABC": before them). Each names itself as a whole word only,
     never the other."""
     from core.query.service_choice import named_scopes

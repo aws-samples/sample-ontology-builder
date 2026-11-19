@@ -291,7 +291,7 @@ def tier0(snapshot: KnowledgeSnapshot, *, described: bool = True) -> list[list[s
     Not `described` (a lean prompt's table list): its id, label, role and service, region
     and collection, without the description. The service is what tells one service's
     table from its twins in others (service_choice): a lean list of [id, label] alone
-    lost the service ask-backs, 21 of 47 questions to 18 and 17 (2026-11-18)."""
+    lost some of the service ask-backs."""
     identities = (snapshot._source_context or {}).get("tables", {})
     return [
         [
@@ -331,10 +331,10 @@ def pick_tables(
     table), in its order; ids it names that are not offered are left out."""
     lines = [line for line in tier0(snapshot) if among is None or line[0] in set(among)]
     # A random id is offered by a short alias of this request's own (T0, T1, ...): the
-    # model writes a few tokens for each table instead of 30-odd characters of hex. On 15
-    # questions' right answers, twice: the same tables picked (recall 1.0), 202 output
-    # tokens to 31, 3.2 s to 1.2 s (2026-11-18). Minted and read back here only; a name
-    # no line has is left out, never matched to a near one. A readable id stays itself.
+    # model writes a few tokens for each table instead of 30-odd characters of hex: the
+    # same tables picked, with a fraction of the output tokens and time. Minted and read
+    # back here only; a name no line has is left out, never matched to a near one. A
+    # readable id stays itself.
     aliased = not any(re.fullmatch(r"T\d+", line[0]) for line in lines)
     real = {
         (f"T{index}" if aliased and _RANDOM_ID.fullmatch(line[0]) else line[0]): line[0]
@@ -495,7 +495,7 @@ def link(
     the one that found every answer's tables at every size measured), with what they need
     beside them one join away either way. The model failing leaves BM25's. A bracketed
     label of the person's ("(test-07)": follow_up.TEST_LABEL) is no word to link by: its
-    parts matched other tables' words (2026-10-28).
+    parts match other tables' words.
 
     The items the question names by an approved name (seeds.named, with their meanings'
     other members) start the selection: their tables first, every one kept in the
@@ -505,10 +505,10 @@ def link(
     Lean: the picked and seeded tables whole, connected by their shortest joins; the rest
     (joined through, the picked tables' twins, BM25's own tables without the paths
     to them) by their keys and the columns asked for (Linked.whole). BM25's tables are
-    kept so: on the right answers' SQL they added no table the pick missed
-    (2026-11-17), but a question rightly asked back reads them, such as the role and
-    permission tables of "the services Red has rights to" (2026-11-18: left out, the
-    model found no definition and asked what was meant instead of which services)."""
+    kept so: on the right answers' SQL they added no table the pick missed, but a
+    question rightly asked back reads them, such as the role and permission tables of
+    "the services Red has rights to" (left out, the model finds no definition and asks
+    what was meant instead of which services)."""
     from core.query.follow_up import TEST_LABEL
     from core.query.seeds import named, named_widely
 
@@ -576,7 +576,7 @@ def _one_member(snapshot: KnowledgeSnapshot, tables: set[str], chosen: set[str])
     period) by the members the pick or a name chose, else its first: a spec reads one
     member, the others combined, so a member another way found adds nothing but a wrong
     one to read. BM25 matched "상위 3개" to five families' _03 months, and the spec read
-    those payments for rentals (2026-11-18)."""
+    those payments for rentals."""
     from core.knowledge.partitions import confirmed
 
     families = confirmed(snapshot)

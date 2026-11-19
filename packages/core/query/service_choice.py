@@ -2,7 +2,7 @@
 silently when another service holds the same thing apart.
 
 The knowledge groups tables by service or group (source_context.terms.group_terms: a
-term whose refers are tables alone, "JME", "jfm-be"), and says which tables are rows of
+term whose refers are tables alone, "AB", "cd-be"), and says which tables are rows of
 one concept (Concept.bindings, identity: a device, a tenant, a licence). Two such tables
 no service term holds together are twins: the same concept counted in two separate
 populations, and a figure read from one is that service's figure only. Tables alike by
@@ -232,10 +232,10 @@ def _services(
             if w.strip()
         ]
         words = [*termed, *(snapshot.table(t).name for t in tables)]
-        # A Latin word of its tables' labels no other service's table label has ("JAI" of
-        # "JAI 단말 현황"): its twins', and every table of a service holding none of its
+        # A Latin word of its tables' labels no other service's table label has ("AX" of
+        # "AX 단말 현황"): its twins', and every table of a service holding none of its
         # own (the read table's region copy is no twin of it, but "EU" in its label names
-        # no other service: 2026-10-29, a part over one service's EU and US copies asked
+        # no other service: a part over one service's EU and US copies is not asked
         # between it and the twin service whose labels say "EU" too).
         outside = {
             r.table
@@ -269,7 +269,7 @@ def _services(
 
 def _named(service: Service, words: str, original: str) -> bool:
     """Whether the words name the service: a term grouping it, a synonym, a table's name or
-    a label's word of its own, as a whole word ("KE의" names KE, "KEY" does not)."""
+    a label's word of its own, as a whole word ("AB의" names AB, "ABC" does not)."""
     return any(_word_said(w, words, original) for w in service.words)
 
 
@@ -335,8 +335,8 @@ def _said(service: Service, words: str, original: str) -> list[str]:
 
 
 def _named_services(services: list[Service], words: str, original: str) -> list[Service]:
-    """The services the words name, the longest name winning: "Zeno Manage" names that
-    service, not also the one called "Zeno" its first word is."""
+    """The services the words name, the longest name winning: "Acme Manage" names that
+    service, not also the one called "Acme" its first word is."""
     said = {s.name: _said(s, words, original) for s in services}
     longer = [w for ws in said.values() for w in ws]
     return [
@@ -481,8 +481,8 @@ def spec_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[
                         found.setdefault(table, set()).add(value[key])
             metric = metrics.get(value.get("metric") or "")
             if metric is not None:
-                # Its live definition only: never a pending proposal's (2026-10-23 review
-                # R, No 31: a proposed count_distinct id read as a column of the figure).
+                # Its live definition only: never a pending proposal's (a proposed
+                # count_distinct id is no column of the figure).
                 found.setdefault(metric.table, set()).update(
                     c for c in (metric.target_column, metric.time_column) if c
                 )
@@ -501,7 +501,7 @@ def _carried(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[str]
     spec_columns less the keys its figures count (counted_keys) and nothing else reads."""
     keys = counted_keys(snapshot, spec)
     # Only as what is counted: a key the spec also filters or breaks down by is a column
-    # the other service must hold (review b94768e6c #6).
+    # the other service must hold.
     held: dict[str, set[str]] = {}
     metrics = {m.id: m for m in snapshot.metrics}
     for f in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
@@ -586,7 +586,7 @@ def service_twins(snapshot: KnowledgeSnapshot, tables: Set[str]) -> set[str]:
     """The other services' twins of `tables` (_twins: the same concept held apart by
     another service). A question naming no service may mean any of them, and the answer
     is asked which (service_choice) only when its spec reads one of them: a lean prompt
-    showing one service's table alone was answered from it (2026-11-18)."""
+    showing one service's table alone would be answered from it."""
     terms, identity = _scope_terms(snapshot), _identity(snapshot)
     known = {t.id for t in snapshot.tables}
     found: set[str] = set()
@@ -603,8 +603,8 @@ def region_copies(snapshot: KnowledgeSnapshot, tables: set[str]) -> set[str]:
     list flattened out of its rows, too few columns to be a family of its own) each
     copy's child of the same columns named as it is after its parent ("x_us_tags" of
     "x_us": "x_eu_tags" of "x_eu"). A question over a service reads all its
-    copies, so linking sends them together (2026-10-28: a device's records looked for in
-    every service, its EU copies left out of the prompt and never read)."""
+    copies, so linking sends them together (a device's records looked for in every
+    service would otherwise leave its EU copies out of the prompt, never read)."""
     known = {t.id for t in snapshot.tables}
     columns = {t.id: frozenset(c.name for c in t.columns) for t in snapshot.tables}
     names = {t.id: t.name for t in snapshot.tables}
@@ -768,7 +768,8 @@ def _matching(
 def counterpart(snapshot: KnowledgeSnapshot, source: str, column: str, target: str) -> str | None:
     """The one column of `target` that is what `source`'s `column` is, by the surest rule
     that finds any (_matching); None when none does, or that rule finds several: not
-    told, never a guess (JME's profile_name for JC's profileinfo_name, by its label)."""
+    told, never a guess (one service's profile_name for another's profileinfo_name, by its
+    label)."""
     for found in _matching(snapshot, source, column, target):
         if len(found) == 1:
             return found[0]
@@ -904,7 +905,7 @@ def _decide(
         services, mine, role_columns, concept_of = roled
         if by_service or _role_read_apart(snapshot, concept_of, tables):
             # Every service's figure read on purpose (one measure a service), or one
-            # broken down by service: as it asks (2026-10-23 review 4dbaad930 F5).
+            # broken down by service: as it asks.
             continue
         others = [t for t in beside if t != table_id]
         picked = _picked(snapshot, services, mine, question.lower(), question, used, chosen, others)
@@ -1174,16 +1175,15 @@ def service_split(
     parts: Sequence[str],
     chosen: Sequence[str] = (),
 ) -> Clarification | None:
-    """For a question naming no service (nor the person, nor an earlier pick) that its
-    spec splits in one part a service, each part naming one service of twins of one
-    concept: the service asked back once, every service holding the concept an option
-    (a registry of every service's rows aside, as _decide leaves it), never the parts
-    answered. A split is the model's own pick of services: one it left out is a figure
-    the question asked for and the answer would not have (2026-10-29: a breakdown four
-    services' device lists hold answered for three, their twin parts each asking between
-    two). Asked as service_choice asks a spec reading one service's twin (the 10-20
-    ruling: which service is asked back). None: the question names a service or asks for
-    each, or the parts are no split by service."""
+    """For a question naming no service (nor the person, nor an earlier pick) that its spec splits
+    in one part a service, each part naming one service of twins of one concept: the service asked
+    back once, every service holding the concept an option (a registry of every service's rows
+    aside, as _decide leaves it), never the parts answered. A split is the model's own pick of
+    services: one it left out is a figure the question asked for and the answer would not have (a
+    breakdown four services' device lists hold, answered for three, their twin parts each asking
+    between two). Asked as service_choice asks a spec reading one service's twin (which service is
+    asked back). None: the question names a service or asks for each, or the parts are no split by
+    service."""
     from core.query.requested_service import requested_service
 
     person = person_words()
@@ -1314,7 +1314,7 @@ def held_apart(
         ids: dict[str, list[str]] = {}
         # A service holding none of the ids is left out only when each id was measured
         # absent from it; one id not told (a probe failed, past its cap) and it may hold
-        # that one as well as any (review c550633f2 C3).
+        # that one as well as any.
         absent = set(tables)
         for value in values:
             found: dict[str, tuple[str, str]] = {}
@@ -1389,7 +1389,7 @@ def held_apart(
 
 
 def _excluded(service: str, question: str) -> bool:
-    """Whether the question leaves the service out ("JC 제외", "KE는 빼고", "JME 말고")."""
+    """Whether the question leaves the service out ("AB 제외", "CD는 빼고", "EF 말고")."""
     return (
         re.search(
             rf"(?<![A-Za-z0-9]){re.escape(service)}\s*(?:을|를|은|는|이|가)?\s*(?:제외|빼고|말고|빼서)",

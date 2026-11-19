@@ -1,5 +1,5 @@
-"""The rule for a question with no period lives in knowledge/sql.py partition_pin (the
-decision of 2026-09-29), and the compiler (compiler/single.py) asks it: for each kind of
+"""The rule for a question with no period lives in knowledge/sql.py partition_pin, and the
+compiler (compiler/single.py) asks it: for each kind of
 table, what the compiler reads and says is what partition_pin chose."""
 
 import pytest

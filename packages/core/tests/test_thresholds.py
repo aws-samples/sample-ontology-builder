@@ -1,7 +1,7 @@
 """A figure cut at a threshold its catalog does not state: its other readings beside it,
 from the knowledge's own words and the literal one, a pair, and the question asked unless
-the person's number says which (2026-10-23 flights: "지연된 항공편 비율" read at 0
-minutes, where 15 reads otherwise). Synthetic tables only."""
+the person's number says which ("지연된 항공편 비율" read at 0 minutes, where 15 reads
+otherwise). Synthetic tables only."""
 
 import sys
 from datetime import date
@@ -121,7 +121,7 @@ def test_the_person_s_number_picks_a_reading_else_the_question_is_asked():
 
 def test_a_number_picks_a_reading_only_said_as_the_measure_s_quantity():
     """A number of a date, a period or a count is no threshold: "7월" picks no 7 minutes,
-    "15분 넘게" or "over 15 minutes" picks 15 (2026-10-24 review of 3d69e9376)."""
+    "15분 넘게" or "over 15 minutes" picks 15."""
     seven = LATE.model_copy(
         update={"unknowns": ["지연의 기준(0분 초과 또는 7분 이상 등)은 확정되지 않았다."]}
     )
@@ -168,8 +168,8 @@ def test_a_number_picks_a_reading_only_said_as_the_measure_s_quantity():
 
 
 def test_a_published_threshold_metric_a_reanalysis_kept_is_read_at_its_readings_too():
-    """2026-10-24 flights v4: a re-analysis that did not write the delay count again kept
-    the published one (merge) and made none of its readings. Made from it as from a new one;
+    """A re-analysis that does not write the delay count again keeps the published one
+    (merge), and its readings are made from it as from a new one;
     none the published version holds already; a reading itself never read again."""
     fresh = snapshot([trips()], metrics=[ALL])
     published = snapshot([trips()], metrics=[ALL, LATE])
@@ -203,9 +203,9 @@ def ran(known, spec_, question):
 
 
 def test_a_reading_picked_by_a_quantity_keeps_the_question_s_own_comparison():
-    """Review db2943084 No 1: "15분 이상" (>= 15) read as the "> 15" reading, 50% as 25%.
-    Readings are values: a plan comparing the column itself is as written; a quantity said
-    with another comparison than a reading's keeps the question's beside the metric."""
+    """The words "15분 이상" (>= 15) are not the "> 15" reading (50%, not 25%). Readings are
+    values: a plan comparing the column itself is as written; a quantity said with another
+    comparison than a reading's keeps the question's beside the metric."""
     from core.query.spec import Condition
 
     known = readings(LATE)
@@ -236,7 +236,7 @@ def test_a_reading_picked_by_a_quantity_keeps_the_question_s_own_comparison():
 
 
 def test_the_metric_a_measure_divides_by_is_read_at_the_said_threshold_too():
-    """Review db2943084 No 3: a denominator at the model's 0 where the question says 15."""
+    """A denominator at the model's 0 where the question says 15."""
     known = readings(LATE)
     over = QuerySpec(
         answerable=True, measures=[Measure(metric=ALL.id, label="비", divide_by=LATE.id)]
@@ -249,8 +249,8 @@ def test_the_metric_a_measure_divides_by_is_read_at_the_said_threshold_too():
 
 
 def test_each_side_of_a_share_reads_the_quantity_said_of_it():
-    """Review 2b385c754 No 1: "15분 초과 … 수를 0분 초과 … 수로 나눈" read as 15 on both
-    sides, 1/3 as 1. A quantity is the side's it qualifies; never carried to the other."""
+    """The words "15분 초과 … 수를 0분 초과 … 수로 나눈" are not 15 on both sides (1/3, not 1). A
+    quantity is the side's it qualifies; never carried to the other."""
     known = readings(LATE)
     fifteen = next(m for m in known.metrics if m.name == "late_trips_at_15")
     question = "15분 초과 지연된 운행 수를 0분 초과 지연된 운행 수로 나눈 비율은?"
@@ -277,8 +277,8 @@ def test_each_side_of_a_share_reads_the_quantity_said_of_it():
 
 
 def test_a_column_s_readings_are_every_figure_s_comparing_it():
-    """2026-10-25 flights v6: a new rate at 0, beside a count of the same column at 15,
-    got no 15 reading of its own and was answered with no threshold asked."""
+    """A new rate at 0, beside a count of the same column at 15, gets a 15 reading of its
+    own: never answered with no threshold asked."""
     over_15 = count("long_late", "긴 지연 건수", Filter(column="late", op=">", value="15"))
     rate = count("late_rate", "지연 비율", Filter(column="late", op=">", value="0")).model_copy(
         update={"divide_by": ALL.id}

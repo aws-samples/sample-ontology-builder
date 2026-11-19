@@ -91,7 +91,7 @@ def _asked(period: BoundPeriod) -> Note | None:
     day = period.relative.from_day if period.relative is not None else None
     if said is None or day is None:
         return said
-    # 정의 표 period.from_day: said from the stated day, not today.
+    # Definition table period.from_day: said from the stated day, not today.
     return note("relative.from_day", day=str(day.start), asked=said)
 
 
@@ -176,10 +176,10 @@ def inherited_notes(rule: ParentRule) -> list[Note]:
 
 @dataclass
 class Said:
-    """What the plan says, in two tiers (e5, 2026-10-02). The head and the notes are the
-    reader's: what changes how a number is read. The basis is how it was computed (the
-    days, the partitions, how a date was read): said in the answer's read and the explain
-    tree, not among its notes. A node that changes what is counted is said in one (I12)."""
+    """What the plan says, in two tiers. The head and the notes are the reader's: what
+    changes how a number is read. The basis is how it was computed (the days, the
+    partitions, how a date was read): said in the answer's read and the explain tree, not
+    among its notes. A node that changes what is counted is said in one (I12)."""
 
     head: list[Note] = field(default_factory=list)
     notes: list[Note] = field(default_factory=list)
@@ -243,7 +243,7 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
     elif s.later is not None or s.span is not None:
         # Read on each subject's own days (a period later, a range of days): said by its
         # window (presence.*, later.*), and where the data ends before it, rows_in.partial;
-        # never "every row whatever the period" (2026-10-05, advanced-009: a D1 retention).
+        # never "every row whatever the period" (a D1 retention is such a window).
         pass
     elif any(
         isinstance(f.predicate, EveryPartition) and f.predicate.reason == "elsewhere"
@@ -346,7 +346,7 @@ def _figure_phrase(h: BoundHaving) -> Note:
 
 
 def _population_notes(s: SemiJoin) -> list[Note]:
-    """정의 표 rows_in.period and rows_in.having: whom the population is, in its own words:
+    """Definition table rows_in.period and rows_in.having: whom the population is, in its own words:
     the other rows' conditions, their own days, what each subject's rows come to."""
     named = s.table.label or s.table.name
     said: list[Note] = []
@@ -406,7 +406,7 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
 def _during_notes(
     said: Said, node: Part, inside: BoundInside, whose: BoundTable, code: str
 ) -> None:
-    """정의 표 during: which rows were counted, inside whose periods, once or each."""
+    """Definition table during: which rows were counted, inside whose periods, once or each."""
     periods = inside.start.table
     said.add(
         node,
@@ -435,7 +435,7 @@ def _quiet(said: Said, other: Plan) -> None:
 def _share_notes(
     said: Said, n: InnerRows, shares: BoundTopShare, spec: BoundSpec, inner: BoundSpec
 ) -> None:
-    """정의 표 over.top_share: whose rows each ranked figure counts, by which inner figure,
+    """Definition table over.top_share: whose rows each ranked figure counts, by which inner figure,
     among which rows, cut where, ties broken how."""
     labels = {f"d{d.index}": d.label for d in inner.dimensions}
     labels |= {f"m{m.index}": m.label for m in inner.measures}
@@ -490,7 +490,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     }
     for moved in (p.period for p in (spec.parts or (spec,))):
         if moved is not None and moved.shift is not None:
-            # 정의 표 shift.period: the days a moved figure was counted over.
+            # Definition table shift.period: the days a moved figure was counted over.
             said.add(plan, note(f"shift.{moved.shift}", start=str(moved.start), end=str(moved.end)))
     for n in reversed(list(walk(plan))):
         if isinstance(n, MembershipRows):
@@ -563,7 +563,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             said.add(n, note(code, window=_window_phrase(said, n.predicate)))
             continue
         if isinstance(n, GrainKey) and n.unless is not None:
-            # 정의 표 id.per_group: a name of this identifier's, empty on the other's rows.
+            # Definition table id.per_group: a name of this identifier's, empty on the other's rows.
             found = row_identity_of(n.unless.table.knowledge, n.unless.name)
             if found is not None:
                 said.add(n, note("groups.other_identifier", label=n.label, other=found.instead))
@@ -707,7 +707,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 keys = n.via[-1].evidence.parent_repeats
                 said.add(n, note("join.parent_repeats", table=named, keys=keys))
             if n.via[-1].on_newest:
-                # 정의 표 join.snapshot_day: a daily snapshot not met on the row's own day.
+                # Definition table join.snapshot_day: a daily snapshot not met on the row's own day.
                 said.add(n, note("join.newest_day", table=named, day=str(parent.newest)))
         elif isinstance(n, Meet):
             for named, read, shared in n.axes:
@@ -761,14 +761,13 @@ def _one_newest_day(said: Said) -> None:
 
 
 def _one_cover(said: Said, plan: Plan) -> None:
-    """The data's newest day before the period's end, said once (d5, 2026-10-05): by the
-    buckets after it (empty.after_newest) where the answer is along time, by the days its
-    values are of (period.covered_until) where it is a total, a group's or the whole's. A
-    table's newest day other than the period's is its own fact, kept. A period wholly
-    after that day along time is said as no data (period.no_data), not again as its
-    buckets after the newest day (live golden f762ce60); one wholly before the first day
-    likewise (period.no_data_before, empty.before_earliest); a total of it keeps both,
-    the blank value said not to be 0."""
+    """The data's newest day before the period's end, said once: by the buckets after it
+    (empty.after_newest) where the answer is along time, by the days its values are of
+    (period.covered_until) where it is a total, a group's or the whole's. A table's newest
+    day other than the period's is its own fact, kept. A period wholly after that day along
+    time is said as no data (period.no_data), not again as its buckets after the newest
+    day; one wholly before the first day likewise (period.no_data_before,
+    empty.before_earliest); a total of it keeps both, the blank value said not to be 0."""
     along = any(
         isinstance(n, TimeSpine) or (isinstance(n, GrainKey) and n.grain) for n in walk(plan)
     )
@@ -926,7 +925,7 @@ def _predicate(p: Any) -> str:
             f"{_column(p.column)} in [{p.start_days}, {p.end_days}) days of {_point_text(p.anchor)}"
         )
     if isinstance(p, SemiJoin) and (p.period is not None or p.having is not None):
-        # 정의 표 rows_in.period, rows_in.having: whom the population is.
+        # Definition table rows_in.period, rows_in.having: whom the population is.
         whom = "with" if p.present else "without"
         said = [f"SemiJoin {whom} {p.table.id} rows of the same {p.subject.id}"]
         said += [
@@ -1004,7 +1003,7 @@ def describe(node: Part) -> dict[str, Any]:
             reads=[join.parent.id],
         )
         if join.aligned_on is not None:
-            # 정의 표 join.snapshot_day: each row meets its own day's parent row.
+            # Definition table join.snapshot_day: each row meets its own day's parent row.
             out["days"] = f"row's own: {join.aligned_on[0]} = {join.aligned_on[1]}"
         elif join.on_newest:
             out["days"] = "newest " + ", ".join(f"{k}={v}" for k, v in join.parent.latest)
@@ -1102,7 +1101,7 @@ def describe(node: Part) -> dict[str, Any]:
     elif isinstance(node, Rank):
         out.update(by=f"{node.by} desc", per=node.per, n=node.n)
     elif isinstance(node, InnerRows) and node.shares is not None:
-        # 정의 표 over.top_share: each percent's rows, and whose top share each is in.
+        # Definition table over.top_share: each percent's rows, and whose top share each is in.
         shares = node.shares
         within = f" within {', '.join(shares.within)}" if shares.within else ""
         out.update(

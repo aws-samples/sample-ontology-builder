@@ -408,7 +408,7 @@ def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_l
     assert len(receipts(registry)) == 39
 
     # No time even for decisions: none written, every one counted as left, and the
-    # resumed call writes them all (2026-10-21: a version's registration ran past 15 min).
+    # resumed call writes them all (a version's registration can run past 15 min).
     from application.knowledge.expansion_intake import DECISION_RESERVE_S
 
     registry, none = intake()
@@ -421,7 +421,7 @@ def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_l
 
 
 def test_a_default_filter_s_unreached_columns_are_one_decision_for_a_person():
-    """2026-10-23 Q review No 47: a person's default filter ("our company") that does not
+    """A person's default filter ("our company") that does not
     reach a table of the analysed source holding its kind of column is proposed as one
     decision (the columns added), never applied unasked."""
     from application.knowledge.identifier_store import InMemoryIdentifierRepository

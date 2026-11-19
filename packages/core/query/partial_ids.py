@@ -1,12 +1,12 @@
 """An identifier the person wrote cut short ("Qx7pLm…"), read as the values it begins.
 
-A person pasting a long identifier often cuts it with an ellipsis. A path reading it as
-the values starting with what was written (`LIKE 'Qx7pLm%'`, `SUBSTR(c, 1, n) = '…'`,
-`starts_with`) answers another question than one of an exact value: the reading is an
-assumption, said (answer.prefix_read). Where the answer's own rows show the values it
-matched (bounded: the rows read, at most the rows shown), one value is named in the
-note; several are asked back, one option each, never answered as if they were one
-device (2026-10-28: a serial hash cut with "…" read as a prefix, nothing said).
+A person pasting a long identifier often cuts it with an ellipsis. A path reading it as the values
+starting with what was written (`LIKE 'Qx7pLm%'`, `SUBSTR(c, 1, n) = '…'`, `starts_with`) answers
+another question than one of an exact value: the reading is an assumption, said
+(answer.prefix_read). Where the answer's own rows show the values it matched (bounded: the rows
+read, at most the rows shown), one value is named in the note; several are asked back, one option
+each, never answered as if they were one device (a serial hash cut with "…" read as a prefix,
+nothing said).
 """
 
 import re

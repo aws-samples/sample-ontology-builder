@@ -7,7 +7,7 @@ from adapters.execution import lambdas
 from application.questions.translation import PREPARE_TIMEOUT_S, Translation
 
 # What a translation may take, by default (Settings.ontop_timeout_s): Ontop's own answer,
-# a warm process's in seconds; a failing one took 13 to 53 s (eval N, 2026-10-22).
+# a warm process's in seconds; a failing one took 13 to 53 s.
 TIMEOUT_S = 25
 # The translator's own start and reply beyond Ontop's time.
 OVERHEAD_S = 10

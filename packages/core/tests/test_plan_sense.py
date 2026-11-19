@@ -32,11 +32,11 @@ def test_a_sense_settle_read_is_consumed_by_the_measures_it_was_read_for():
 
 
 def test_a_sense_no_figure_has_a_time_for_is_refused_coded_before_either_compiler():
-    """A figure of a table of neither events nor days' states (the subjects themselves):
-    no sense of time is its own. Read as all of it, "over the period" would be answered
-    with everything; refused, coded sense.no_time, before the compiler (d5,
-    2026-10-03, in place of e5's "still trips I1": a question never reaches a PlanBug).
-    Not read at all, the stated sense is still a field no plan node took (I1)."""
+    """A figure of a table of neither events nor days' states (the subjects themselves): no
+    sense of time is its own. Read as all of it, "over the period" would be answered with
+    everything; refused, coded sense.no_time, before the compiler (a question never reaches
+    a PlanBug). Not read at all, the stated sense is still a field no plan node took
+    (I1)."""
     from test_plan_resolve import SHOP
 
     users = Measure(table="dw.users", aggregation="count", label="가입자")
@@ -48,8 +48,7 @@ def test_a_sense_no_figure_has_a_time_for_is_refused_coded_before_either_compile
 
 
 def test_the_period_asked_of_an_event_table_s_own_figure_is_what_its_aggregation_reads():
-    """(e5's ruling of 2026-10-01, in place of "still trips I1" for this case.) An event
-    table's figure is of what happened over the period: time_sense=period is read for it
+    """An event table's figure is of what happened over the period: time_sense=period is read for it
     and consumed by its aggregation; answered as the spec of no sense."""
 
     ad_hoc = Measure(table="dw.pay", column="amt", aggregation="sum", label="합")
@@ -196,8 +195,8 @@ def test_another_sense_of_a_snapshot_count_is_refused_with_a_code(sense):
     assert "대상 수" in reading.refused
 
 
-# 정의 표 sense.snapshot_period and snap.as_of: what happened over a period, asked of a
-# daily snapshot's own rows. A daily holding of coins, and a daily master of members
+# Definition table sense.snapshot_period and snap.as_of: what happened over a period, asked
+# of a daily snapshot's own rows. A daily holding of coins, and a daily master of members
 # whose first payment day each day restates (empty until they pay).
 def _daily_world():
     from test_query_semantics import column, snapshot, table
@@ -334,7 +333,7 @@ def test_a_holding_added_up_over_several_days_is_still_refused(grain):
 
 
 def test_subjects_holding_a_state_on_any_day_of_the_period_are_counted_once():
-    """(b) Refused before as sense.snapshot_state: "기간 중 RETURN인 대상 수" over a daily
+    """(b) Not refused as sense.snapshot_state: "기간 중 RETURN인 대상 수" over a daily
     master. The distinct subjects of any day of the period whose row that day holds it,
     each once (m1 on 06-01, m4 on 06-01, m2 on 06-02, m3 on 06-03; m4's 06-04 is out)."""
     from core.query.spec import Condition
@@ -352,7 +351,7 @@ def test_subjects_holding_a_state_on_any_day_of_the_period_are_counted_once():
 
 @pytest.mark.parametrize("aggregation", ["count", "count_distinct"])
 def test_subjects_who_first_did_something_in_the_period_are_read_on_one_snapshot(aggregation):
-    """(c) Refused before as sense.snapshot_state: "기간 중 처음 결제한 대상 수", a first
+    """(c) Not refused as sense.snapshot_state: "기간 중 처음 결제한 대상 수", a first
     day each snapshot restates. Read on one day (the newest the snapshot was taken on in
     the period, 06-03): m1 (06-02) and m2 (06-03), never once per day (a count of every
     day's rows would be 3), m3 (before) and m4 (after the period) out."""
@@ -373,7 +372,7 @@ def test_subjects_who_first_did_something_in_the_period_are_read_on_one_snapshot
     assert _answered(unstated) == [(2,)]
 
 
-# 정의 표 sense.event_day: a day's state asked of what happened (an event table's own
+# Definition table sense.event_day: a day's state asked of what happened (an event table's own
 # figure, a daily snapshot's entries). A daily master of members whose RETURN, once
 # entered, is held day after day (a lifecycle: NEW is a day's transition), and their
 # payments, each met on its own day's member row (a join measured aligned).
@@ -478,7 +477,7 @@ def _answered_in(world, spec: QuerySpec, rows) -> list[tuple]:
 
 
 def test_subjects_entering_a_state_on_a_day_with_that_day_s_amount_are_counted():
-    """Refused before as sense.event_period ("그날 복귀한 유저 중 당일 50 이상 쓴 유저",
+    """Not refused as sense.event_period ("그날 복귀한 유저 중 당일 50 이상 쓴 유저",
     the day's state asked): a snapshot's entries are what happened, and the question's
     grain is one day, so they are that day's. m1 and m4 entered RETURN on 06-02 with 50
     or more that day; m3 entered with 10; m2 had held it since 06-01."""
@@ -506,7 +505,7 @@ def test_subjects_entering_a_state_on_a_day_with_that_day_s_amount_are_counted()
 
 
 def test_active_subjects_entering_a_state_on_a_day_are_counted_by_their_breakdown():
-    """Refused before as sense.event_period ("어제 AU 캐릭터 수" by a breakdown, an entries
+    """Not refused as sense.event_period ("어제 AU 캐릭터 수" by a breakdown, an entries
     condition on the counted rows, the day's state asked): of the active members entering
     RETURN on 06-02, m1 (A) and m3 (B); m4 entered but was not active that day."""
     from core.query.spec import Condition, Dimension
@@ -629,8 +628,8 @@ def test_a_sense_read_of_figures_of_two_tables_is_consumed_in_each_part():
 
 
 def test_a_listing_of_no_figure_with_a_stated_sense_is_not_planned_never_a_crash():
-    """Its breakdowns listed, no figure: settle has no figure to read the sense of
-    (2026-10-12: it named the first of none, IndexError); the plan says it does not plan
+    """Its breakdowns listed, no figure: settle has no figure to read the sense of (naming
+    the first of none raised IndexError); the plan says it does not plan
     a sense on a listing yet, a refusal the model is told and a later path tries. Of no
     sense, the same listing compiles."""
     from test_plan_resolve import SHOP
@@ -657,7 +656,7 @@ def test_a_listing_of_no_figure_with_a_stated_sense_is_not_planned_never_a_crash
 def test_a_period_on_the_counted_table_s_own_date_is_read_for_its_rows():
     """A count of a table's own rows (the subjects themselves, no sense of time of its
     own), the question's period stated on that table's own date (the day a subject
-    enrolled): the rows dated in the period are counted, said (I review fix 4, No 33).
+    enrolled): the rows dated in the period are counted, said.
     A period on another table's date still has no time of the figure's to read."""
     from test_plan_resolve import SHOP
 

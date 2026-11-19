@@ -742,7 +742,7 @@ SALES_AND_VISITS = snapshot(
 def test_a_figure_read_back_from_the_rows_first_month_reads_the_month_its_data_covers():
     """§2.3 rule 3: the month before a calendar of the rows is read back too. Its sales
     data covers February (from 2/10), of no sale: 0; the visits' first day is not known,
-    so the month before their rows is not either (oracle seeds 4398, 9459, 2026-10-04)."""
+    so the month before their rows is not either (oracle seeds 4398, 9459)."""
     visits = Measure(table="x.visits", aggregation="count", label="방문")
     asked = spec(
         [
@@ -765,9 +765,9 @@ def test_a_figure_read_back_from_the_rows_first_month_reads_the_month_its_data_c
 
 
 def test_rows_of_no_date_stay_a_group_of_their_own_when_the_rows_first_is_read_back_from():
-    """2026-10-05 (live golden 0b1f5ab1…): the periods laid before the rows' first, to be
-    read back, were cut away at the rows' first date, and the group of rows of no date with
-    them; it is no period read back, and stays (after the dated ones)."""
+    """The periods laid before the rows' first, to be read back, are cut away at the rows'
+    first date, but not the group of rows of no date with them: it is no period read back,
+    and stays (after the dated ones)."""
     visits = Measure(table="x.visits", aggregation="count", label="방문")
     asked = spec(
         [visits, Measure(label="직전 방문", derive=Derived(op="previous", of=0))],

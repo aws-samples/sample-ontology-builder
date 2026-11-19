@@ -1,7 +1,7 @@
-"""Review c550633f2 C1-C3: a spec rewritten by code alone (a reading of an option
-compared, a count split per service) keeps every condition it does not rewrite, and a
-service is left out only when each id asked was measured absent from it. Synthetic
-tables only; the compiled SQL runs on DuckDB."""
+"""A spec rewritten by code alone (a reading of an option compared, a count split per
+service) keeps every condition it does not rewrite, and a service is left out only when
+each id asked was measured absent from it. Synthetic tables only; the compiled SQL runs
+on DuckDB."""
 
 import logging
 import sys

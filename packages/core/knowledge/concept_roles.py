@@ -4,8 +4,7 @@ Concepts are found table by table: each interpretation names the concepts its ow
 columns point at. A role the same thing plays in several services' tables (an error code
 in each service's error log, the result of applying a configuration to a device in each
 service) is then bound in one table only, or in none, and a question naming it with no
-service is read from whichever table the spec found first, never asked which service
-(2026-10-23 review P, cases 1, 3 and 4).
+service is read from whichever table the spec found first, never asked which service.
 
 Bound here from what the analysis already measured or wrote, the same way for any
 database, and derived again at every publish:

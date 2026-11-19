@@ -103,7 +103,7 @@ def _now() -> float:
 
 
 # One Athena client a session, made once: clients are thread-safe, and making one for every
-# query cost a share of its time (2026-10-23 review S, F).
+# query cost a share of its time.
 _CLIENTS: weakref.WeakKeyDictionary[boto3.Session, Any] = weakref.WeakKeyDictionary()
 _CLIENTS_LOCK = threading.Lock()
 

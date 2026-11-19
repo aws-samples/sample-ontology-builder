@@ -1,7 +1,7 @@
 """A turn's runner and the next intake, on the in-memory and the DynamoDB (moto) stores:
 a live runner keeps its turn however its response is shown, and an ended turn's cleanup
 (its data questions, its projection) is finished by whoever reads it next after a
-failure (review 4f37d263e #3, #4). Time is a virtual clock, never slept."""
+failure. Time is a virtual clock, never slept."""
 
 import asyncio
 from datetime import UTC, timedelta
@@ -122,7 +122,7 @@ def silent(agent, turn):
 def test_a_runner_streaming_hidden_document_prose_keeps_its_turn(kind):
     """The model streams a response over a document the whole time, its prose withheld
     until its checks pass; past the lease and its grace the runner is alive, so the next
-    question is refused and the turn completes (review 4f37d263e #3)."""
+    question is refused and the turn completes."""
     agent = service(kind)
     base = RealDatetime.now(UTC)
 
@@ -188,8 +188,7 @@ def test_a_runner_streaming_hidden_document_prose_keeps_its_turn(kind):
 
 def test_a_cleanup_cut_off_after_the_end_is_finished_by_the_retried_intake(kind):
     """The stalled turn's end was written, then reading its data question failed: the
-    intake failed. Its retry finishes the cleanup before taking the question in
-    (review 4f37d263e #4)."""
+    intake failed. Its retry finishes the cleanup before taking the question in."""
     agent = service(kind)
     old, child = with_child(agent)
     silent(agent, old)
@@ -279,7 +278,7 @@ def test_a_live_runner_is_never_cleaned_up_by_a_read(kind):
 def test_a_cleanup_cut_off_is_finished_by_an_intake_past_the_turn_s_deadline(kind):
     """The retried intake comes only after the ended turn's deadline (and DynamoDB's slot
     margin) passed: its cleanup is finished all the same before the question is taken
-    in, and a running turn past its deadline still holds nothing (review bc73f5177 #6)."""
+    in, and a running turn past its deadline still holds nothing."""
     agent = service(kind)
     base = RealDatetime.now(UTC)
 

@@ -1,8 +1,8 @@
 """Classes of difference ruled and scheduled: each named with its finding and its fix unit,
-by a predicate narrow enough that any other difference still fails (d5, 2026-10-04).
+by a predicate narrow enough that any other difference still fails.
 
 Found by the base world's draws (its members table moved every seed): each reproduces on
-main's code (a2fab2cc), so each is a defect the oracle had not drawn yet, not one the base
+the compiler's code, so each is a defect the oracle had not drawn yet, not one the base
 world made. A class leaves this list with its fix.
 """
 

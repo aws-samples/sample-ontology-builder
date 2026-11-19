@@ -1,7 +1,7 @@
 """Metrics of several services under one name (knowledge/service_namesakes.py): told apart
-by their tables, the words they share given to the registry's count, or to none
-(2026-10-28: one service's device count, the registry's synonyms on it, was read for a
-question naming no service). Synthetic tables only."""
+by their tables, the words they share given to the registry's count, or to none (one
+service's device count, the registry's synonyms on it, is not read for a question naming
+no service). Synthetic tables only."""
 
 from datetime import UTC, datetime
 

@@ -145,7 +145,7 @@ def test_each_operation_is_its_own_outcome_set_by_category_or_by_the_labels_word
 
 
 def test_failure_reasons_are_no_operations_of_their_own():
-    """2026-10-22 review F14: a failure saying why (a timeout, too little balance) is one
+    """A failure saying why (a timeout, too little balance) is one
     of the operation's failures, so a success rate over them mixes nothing."""
     found, unknown = operations(["SUCCESS", "TIMEOUT_ERROR", "NETWORK_ERROR", "FAILED"])
     assert [(o.success, o.failure) for o in found] == [
@@ -196,7 +196,7 @@ def test_a_rate_stays_within_one_operation():
         _count("setup_finished", ["SETUP_DONE", "SETUP_ERR"]),
     )
     assert _problems(within) == {}
-    # One operation's success over the finished ones of three (2026-10-21 F review, No 6).
+    # One operation's success over the finished ones of three.
     mixed = _interpretation(
         _count("success_rate", ["SETUP_DONE", "LOCKED"], divide_by="finished"),
         _count("finished", ["SETUP_DONE", "LOCKED", "SETUP_ERR", "SEND_ERR"]),
@@ -219,8 +219,8 @@ def test_a_metric_needing_a_comparison_of_two_columns_is_not_published_valid():
         label="최신 패치 단말 수",
         unexpressed_conditions=["patch_level = newest_patch_level"],
     )
-    # Only the structured field says a condition was dropped (2026-10-22 review F15): an
-    # assumption beside "not expressed" is the model's note, not a condition left out.
+    # Only the structured field says a condition was dropped: an assumption beside "not
+    # expressed" is the model's note, not a condition left out.
     assumed = _count(
         "orders", label="주문 수", unknowns=["주문 시각의 시간대가 표현되지 않아 KST로 가정했다"]
     )
@@ -267,7 +267,7 @@ def test_a_use_the_description_forbids_makes_the_metric_invalid():
     assert forbidden_uses("최신 여부 판단에 쓰면 안 된다") == ["최신"]
     assert forbidden_uses("Do not use for billing.") == ["billing"]
     assert forbidden_uses("最新の判定には使わないこと") == ["最新"]
-    # A clause naming what is meant forbids nothing (2026-10-22 review F15).
+    # A clause naming what is meant forbids nothing.
     assert forbidden_uses("결제 금액 합. 매출로 사용하면 안 되는 환불 건은 제외") == []
     assert forbidden_uses("사용 금지") == [""]
     assert forbidden_uses("기기의 패치 수준") == []
@@ -310,7 +310,7 @@ def test_a_use_the_description_forbids_makes_the_metric_invalid():
         FORBIDDEN_USE
     ]
     # What a metric's own description says it leaves out is its definition, no warning;
-    # a word inside another ("game" in "games") is not the metric's (2026-10-22 review F15).
+    # a word inside another ("game" in "games") is not the metric's.
     refunds = _count(
         "revenue",
         label="Revenue",
@@ -415,8 +415,8 @@ def test_what_is_published_is_what_was_verified():
     assert (held.metrics[0].problems, changed) == (["x"], [])
 
 
-# A device state's code table as a vendor's documentation writes it (2026-10-22 I review,
-# fix 9; synthetic wording, the shape of the real one): no categories, each meaning a
+# A device state's code table as a vendor's documentation writes it (synthetic wording,
+# the shape of a real one): no categories, each meaning a
 # sentence naming several actions, each screen label a word or two. The configuration's
 # success and failure, a lock's success, a push that was not sent, a registration error.
 SENTENCES = {

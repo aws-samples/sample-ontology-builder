@@ -1,4 +1,4 @@
-"""plan/combined.py, part by part (정의 표 family.combined): the knowledge a combined read
+"""plan/combined.py, part by part (definition table family.combined): the knowledge a combined read
 is planned on, the scans that read the members, the SQL that reads their rows together,
 and what the answer says. The answers themselves: test_family_partitions.py."""
 

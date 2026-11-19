@@ -1,18 +1,16 @@
-"""What a query will scan, estimated from the SQL a compiler wrote and the knowledge's sizes,
-before it runs (e5, 2026-10-03; customer-017). Each table
-the SQL reads, the partitions its own select keeps of it (the key bounded by `=`, `in`,
-`between`, `>=`/`>` or `<=`/`<`; else every partition the knowledge holds), times its
+"""What a query will scan, estimated from the SQL a compiler wrote and the knowledge's sizes, before
+it runs. Each table the SQL reads, the partitions its own select keeps of it (the key bounded by
+`=`, `in`, `between`, `>=`/`>` or `<=`/`<`; else every partition the knowledge holds), times its
 bytes per partition: the columns the query reads of it where the analysis measured them
 (column_bytes, a columnar table), else the whole partition (partition_bytes).
 
 Neither is a lower bound: a columnar format's row-group statistics let Athena skip what a
-pushed-down condition rules out, so even the columns' bytes may be more than it scans. A
-question is refused before it runs only by a measured read times its table's validated
-floor (TableKnowledge.scan_floor: the least ratio of Athena's DataScannedInBytes to this
-estimate over the table's logged answers, the analysis's validation; e5's ruling of
-2026-10-03, BRIEF §3.5). An unvalidated or unmeasured read refuses nothing, and a read
-whose key bounds cannot be read (a function on the key, an OR of ranges, SQL that does not
-parse) counts every partition and refuses nothing, never dropped from the sum.
+pushed-down condition rules out, so even the columns' bytes may be more than it scans. A question is
+refused before it runs only by a measured read times its table's validated floor
+(TableKnowledge.scan_floor: the least ratio of Athena's DataScannedInBytes to this estimate over the
+table's logged answers, the analysis's validation). An unvalidated or unmeasured read refuses
+nothing, and a read whose key bounds cannot be read (a function on the key, an OR of ranges, SQL
+that does not parse) counts every partition and refuses nothing, never dropped from the sum.
 """
 
 import hashlib
@@ -317,18 +315,17 @@ def fits(found: Estimate, budget: int) -> int | None:
 
 
 def upper_bound(snapshot: KnowledgeSnapshot, sql: str) -> int | None:
-    """What a query reads at most, before it runs: each table it reads, the partitions its
-    select keeps of it (as estimate counts them; a key bounded only by another row's,
-    every partition) whole (partition_bytes), as many times as the query reads it (a CTE
-    named twice is read twice: Athena inlines it). Never its columns' bytes: the engine
-    reads a columnar file by more than its columns (Trino reads an ORC stripe under 8 MiB
-    whole and merges reads less than 1 MiB apart), and a read scanned 10.2 times its
-    columns' bound on a warehouse (2026-10-05). None: a table it reads has no size or no
-    count of partitions known, or is not in the knowledge, or the SQL does not parse.
+    """What a query reads at most, before it runs: each table it reads, the partitions its select
+    keeps of it (as estimate counts them; a key bounded only by another row's, every partition)
+    whole (partition_bytes), as many times as the query reads it (a CTE named twice is read twice:
+    Athena inlines it). Never its columns' bytes: the engine reads a columnar file by more than its
+    columns (Trino reads an ORC stripe under 8 MiB whole and merges reads less than 1 MiB apart),
+    and a read has scanned ten times its columns' bound on a warehouse. None: a table it reads has
+    no size or no count of partitions known, or is not in the knowledge, or the SQL does not parse.
 
     A measuring read of an analysis starts only when this fits what its budget has left
     (knowledge/read_budget.py): Athena's stop is polled, and a wide scan's count jumps, so
-    a stopped query had read 6 to 30 times its cap by then (2026-10-06)."""
+    a stopped query can have read many times its cap by then."""
     by_name = {(t.database.lower(), t.name.lower()): t for t in snapshot.tables}
     try:
         tree = sqlglot.parse_one(sql, dialect=DIALECT)

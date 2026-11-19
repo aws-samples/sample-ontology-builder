@@ -112,7 +112,7 @@ test('a document analysed again shows as running at once, without a reload', asy
   const upload = page.getByRole('dialog', { name: '문서 추가', exact: true });
   await expect(upload).toBeVisible();
   await expect(upload.locator(':scope > .dialog-header')).toHaveCSS('animation-name', 'none');
-  // Its X (the footer has a close of its own since 0fc38277).
+  // Its X (the footer has a close of its own).
   await upload.locator(':scope > .dialog-close').click();
   await expect(upload).not.toBeVisible();
 

@@ -469,7 +469,7 @@ def writing_answer(draft: str) -> bool:
     """Whether a response's streamed text is the answer being written, not the one brief
     sentence the prompt asks for before tools (agent_loop.system): a response's first
     sentence may be either, so it is said as the step it is in until text goes past it
-    (2026-10-30 live: each turn's first preface showed "composing" before any tool ran)."""
+    (else each turn's first preface showed "composing" before any tool ran)."""
     return bool(_PAST_ONE_SENTENCE.search(draft.strip()))
 
 
@@ -482,7 +482,7 @@ def unsay_compose(turn: AgentTurn) -> None:
     if composing.step != "composing" or composing.finished_at is not None:
         return
     # A reader may have been sent the compose step's number: the step before it goes on
-    # under that number, never under its own lower one again (REVIEW d035bb96e #6).
+    # under that number, never under its own lower one again.
     turn.steps.pop()
     before = turn.steps.pop() if turn.steps else None
     turn.steps.append(
@@ -673,7 +673,7 @@ def progress_event(
 ) -> dict[str, Any] | None:
     """The stream's `progress` event: the current step, and the history it ends. With
     `readable_documents` (the documents its reader may see now), a step naming any other
-    document is sent without its words, live or replayed (REVIEW d035bb96e #7)."""
+    document is sent without its words, live or replayed."""
     if not turn.steps:
         return None
     now = now or datetime.now(UTC)
@@ -992,8 +992,8 @@ def narrate_data(
             continue
         if not by_spec(part):
             # A later path answered (its own SQL): the QuerySpec the plan was said of did
-            # not, and what it was to compute is no word on these rows (review f8e882776
-            # #6); its lines go, and its metrics are none of this part's.
+            # not, and what it was to compute is no word on these rows; its lines go, and
+            # its metrics are none of this part's.
             turn.narration = [
                 line
                 for line in turn.narration

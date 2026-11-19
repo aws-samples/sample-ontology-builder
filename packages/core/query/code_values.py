@@ -15,12 +15,11 @@ naming the name column, and the spec is read again filtering by the name the que
 says. A code whose code list may be cut (as long as a list is carried) is not refused by
 it; a code no column names is left as it is: there is nothing better to filter by.
 
-The name is the better filter only where filtering by it keeps every row the code
-counts (keeps_every_row): its own table's, or a parent's reached by the code alone. A
-code list joined by more than the code (per group, with a constant, on a day) or of
-coverage measured short loses the rows it does not list: there the guessed code is kept
-and said (filter.value_unnamed), not traded for a filter that silently counts less
-(release 5, a figure 41% short).
+The name is the better filter only where filtering by it keeps every row the code counts
+(keeps_every_row): its own table's, or a parent's reached by the code alone. A code list joined by
+more than the code (per group, with a constant, on a day) or of coverage measured short loses the
+rows it does not list: there the guessed code is kept and said (filter.value_unnamed), not traded
+for a filter that silently counts less (a figure can come out far short).
 """
 
 import re

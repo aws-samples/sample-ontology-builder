@@ -1,4 +1,4 @@
-"""Figures of two tables met on a breakdown keep the breakdown's type (B2, 6.1): a level
+"""Figures of two tables met on a breakdown keep the breakdown's type (B2): a level
 (a number) or a flag (a boolean) shown as text sorted and formatted as text ('10' before
 '9'). The groups are still met NULL-safely as text; the column shown is the column's."""
 

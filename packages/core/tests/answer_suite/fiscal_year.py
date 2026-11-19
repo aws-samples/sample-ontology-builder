@@ -57,8 +57,7 @@ BY_COLUMN = read(
     Measure(metric=TOTAL.id, label="매출"),
     filters=[Condition(table=DAYS.id, column="fiscal_year", op="=", value="2013")],
 )
-# The guess (2026-10-27): days of a July start, its words read through the column it
-# does not read.
+# The guess: days of a July start, its words read through the column it does not read.
 GUESSED = read(
     "july_start_convention",
     Measure(metric=TOTAL.id, label="매출"),

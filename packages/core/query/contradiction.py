@@ -1,4 +1,4 @@
-"""A query no row can answer, refused before it runs (e5, 2026-10-02; customer adv-008).
+"""A query no row can answer, refused before it runs.
 
 Two equalities that no value meets at once, on one column of one select: in its WHERE, in
 a figure's own condition (an aggregate's CASE WHEN), or in its WHERE and a figure's own.

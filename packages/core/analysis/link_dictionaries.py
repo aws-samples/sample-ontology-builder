@@ -97,9 +97,9 @@ def logs_its_day(table: TableProfile) -> bool:
 # more, and a column of dates or times holding EVENT_MOMENTS distinct ones and a moment
 # for every few rows (EVENT_MOMENT_SHARE: an order's lines share its moment), the row
 # per moment of a log. A code list loaded at once, or dated by when each code applies
-# (valid_from, an effective date: a few codes a day), is no log of them. 2026-10-21: a
-# purchase order's lines, 6,000 rows, read as a dictionary whose line 1 numbered the
-# orders: a movement's quantity became an order's code.
+# (valid_from, an effective date: a few codes a day), is no log of them. Else a purchase
+# order's lines, 6,000 rows, read as a dictionary whose line 1 numbers the orders: a
+# movement's quantity becomes an order's code.
 EVENT_ROWS = 1_000
 EVENT_MOMENTS = 100
 EVENT_MOMENT_SHARE = 0.25
@@ -170,7 +170,7 @@ def keyed_by_identifiers(table: TableProfile) -> bool:
     entities (patients, providers, payers), not codes, however few. A key the JSON
     importer writes into every row (json_files.SYSTEM: _record_id, _parent_id) is
     unique and token-like by construction, and says nothing of what the rows are: a
-    4-row code list read from JSON carries one too (c550633f2 review, 2026-10-22)."""
+    4-row code list read from JSON carries one too."""
     return any(
         c.name.lower() not in SYSTEM
         and c.non_null > 0
@@ -207,7 +207,7 @@ def whole_scopes(table: TableProfile) -> bool:
     (keyed_by_identifiers). Its rows are entities, and a column unique among some of
     them is an attribute, not a code (a tenant's id among its PRIMARY admins, one admin
     each, beside its SECONDARY ones, many; a provider's gender among the two of 125
-    encounters, 2026-10-22). A code table under a surrogate id (a UUID, a document
+    encounters). A code table under a surrogate id (a UUID, a document
     store's ObjectId beside group, code and label) is split so by its group."""
     return keyed_by_identifiers(table)
 
@@ -334,7 +334,7 @@ def counts_quantities(values: Iterable[str]) -> bool:
     """Numbers of varying width, some past SHORT_NUMBER_DIGITS (5, 40, 1200): amounts
     or counts, or a sequence counted from 1, not codes, which a group writes at one
     width (10001, 10002). A quantity's values held by a group of order numbers name
-    no order (2026-10-21)."""
+    no order."""
     digits = [v.lstrip("-") for v in values]
     if not digits or not all(d.isdigit() for d in digits):
         return False
@@ -591,8 +591,7 @@ def scoped_candidates(
     # shares none ranks nowhere and is no rival. Each group's place among the groups as
     # the rows made them breaks what tie_break leaves tied, as a sort of them all would
     # keep it; and whether its codes are all numbers is read once. Every group sorted
-    # again for every child, 71 dictionaries took minutes of a 953-column link
-    # (2026-10-11).
+    # again for every child, 71 dictionaries took minutes of a 953-column link.
     made = {key: n for n, key in enumerate(groups)}
     numbers = {key: all(v.lstrip("-").isdigit() for v in group) for key, group in groups.items()}
     holding: dict[str, list[GroupKey]] = defaultdict(list)
