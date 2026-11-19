@@ -67,7 +67,9 @@
 }
 
 /* Beneath the name, indented to it: what the stage is checking or has read. */
+/* The stage's lines hang on a quiet teal rule, set apart from the reply's prose below. */
 .current-stage-line {
+  position: relative;
   height: var(--stage-line);
   margin: 0;
   padding-left: 32px;
@@ -77,6 +79,26 @@
   line-height: var(--stage-line);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.current-stage-line::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 22px;
+  width: 2px;
+  background: rgb(var(--teal-rgb) / 34%);
+}
+
+.current-stage-line:first-of-type::before {
+  top: 3px;
+  border-radius: 2px 2px 0 0;
+}
+
+.current-stage-line:last-of-type::before {
+  bottom: 3px;
+  border-radius: 0 0 2px 2px;
 }
 
 .current-stage-line[data-tone='lead'] {
