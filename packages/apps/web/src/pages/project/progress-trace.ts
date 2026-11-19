@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import type { AgentTurn } from '../../lib/agentChat';
-import type { LiveTurn, NarrationEvent, ProgressStep } from '../../lib/agentProgress';
+import type { LiveTurn, ProgressStep } from '../../lib/agentProgress';
 import type { Step } from '../../lib/questions';
 
 /**
@@ -137,19 +137,34 @@ function wordLines(t: TFunction<'agent'>, step: ProgressStep): TraceLine[] {
     : [];
 }
 
-/** Lines said as the turn worked, each under the step under way when it was said. */
-function placed(
-  history: ProgressStep[],
-  narration: readonly NarrationEvent[],
-  turn: string,
+type Said = { sequence: number; source: 'agent' | 'host'; text: string; at?: string | null };
+
+/**
+ * What the turn said in the reader's language: the lines stored with it (said in the
+ * turn's language) and those its stream sent, a streamed line replacing its stored copy.
+ */
+function spokenLines(
+  turn: AgentTurn,
+  live: LiveTurn | undefined,
+  turnLanguage: string,
   language: string,
-): Map<number, TraceLine[]> {
+): Said[] {
+  const lines = new Map<number, Said>();
+  if (turnLanguage === language)
+    for (const line of turn.narration ?? []) lines.set(line.sequence, line);
+  for (const line of live?.narration ?? [])
+    if (line.turn_id === turn.id && line.language === language) lines.set(line.sequence, line);
+  return [...lines.values()].sort((left, right) => left.sequence - right.sequence);
+}
+
+/** Lines said as the turn worked, each under the step under way when it was said. */
+function placed(history: ProgressStep[], narration: readonly Said[]): Map<number, TraceLine[]> {
   const starts = history.map((step) => Date.parse(step.started_at));
   const lines = new Map<number, TraceLine[]>();
   for (const line of narration) {
-    if (line.turn_id !== turn || line.language !== language || !line.text.trim()) continue;
-    const at = Date.parse(line.at);
-    if (Number.isNaN(at)) continue;
+    // A line without its time (stored before turns kept it) has no step to sit under.
+    const at = line.at ? Date.parse(line.at) : NaN;
+    if (Number.isNaN(at) || !line.text.trim()) continue;
     const index = Math.max(
       0,
       starts.findLastIndex((start) => start <= at),
@@ -182,8 +197,11 @@ export function turnTrace(
     const history = told.history.length ? told.history : [told];
     const created = Date.parse(turn.created_at);
     // What was said is shown as the body shows it: not for a stopped or failed turn.
-    const spoken = interrupted || turn.cancel_requested ? [] : (live?.narration ?? []);
-    const said = placed(history, spoken, turn.id, language);
+    const spoken =
+      interrupted || turn.cancel_requested
+        ? []
+        : spokenLines(turn, live, told.language || 'ko', language);
+    const said = placed(history, spoken);
     return history.map((step, index) => {
       const last = index === history.length - 1;
       const state =

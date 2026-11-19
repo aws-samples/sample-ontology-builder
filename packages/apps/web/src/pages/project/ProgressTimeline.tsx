@@ -1,4 +1,5 @@
 import { Check, X } from 'lucide-react';
+import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { locale } from '../../i18n';
 import type { AgentTurn } from '../../lib/agentChat';
@@ -54,4 +55,16 @@ export function TurnTimeline({ turn, live }: { turn: AgentTurn; live?: LiveTurn 
   if (turn.withheld) return null;
   const active = ['queued', 'running'].includes(turn.status) && !turn.cancel_requested;
   return <ProgressTimeline steps={turnTrace(t, turn, live, active, locale())} label={t('title')} />;
+}
+
+/** How the turn behind an answer went, heading what 자세히 보기 says of how it was made. */
+export function ProgressSection({ children }: { children: ReactNode }) {
+  const { t } = useTranslation('project');
+  const id = useId();
+  return (
+    <section className="answer-explorer-progress" aria-labelledby={id}>
+      <h3 id={id}>{t('details.progress')}</h3>
+      {children}
+    </section>
+  );
 }

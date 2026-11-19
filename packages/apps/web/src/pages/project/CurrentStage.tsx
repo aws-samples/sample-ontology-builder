@@ -14,7 +14,8 @@ export type StageItem =
       key: string;
       state: 'now' | 'done' | 'failed';
       name: string;
-      lines: { text: string; tone?: 'lead' }[];
+      /** At most three, each kept to one line. */
+      lines: { text: string; tone?: 'lead' | 'said' }[];
       elapsed?: string;
     }
   | { kind: 'settled'; key: string; tone: 'done' | 'interrupted'; text: string };
@@ -50,7 +51,9 @@ function Mark({ state }: { state: 'now' | 'done' | 'failed' }) {
 /**
  * The one stage under way, in place: the next replaces it, never beside it. A stage that
  * ends rests on its check for a moment, then rises away as the next comes up beneath, its
- * name first and its lines after; the box's height follows the content. Stages that come
+ * name first and its lines after. Each line keeps to one line; when a stage has more or
+ * fewer of them, or the turn settles to its one line, the box's height glides there (and
+ * what lies beneath with it) rather than jumping. Stages that come
  * faster than that are not queued: the view moves on to the latest. A reader who asks for
  * less motion sees a plain cross-fade (MotionConfig reducedMotion="user").
  * `announce` is said politely when the stage changes, at once, whatever is on screen.
@@ -141,6 +144,7 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
                     key={`${index}:${line.text}`}
                     className="current-stage-line"
                     data-tone={line.tone}
+                    title={line.text}
                     variants={part}
                   >
                     {line.text}
