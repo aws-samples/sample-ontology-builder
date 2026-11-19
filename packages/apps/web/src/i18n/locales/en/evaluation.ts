@@ -351,9 +351,12 @@ export default {
   tables: 'Related tables (comma-separated)',
   refs: 'Related knowledge IDs (comma-separated)',
   provenance: 'Reference provenance',
+  unpaired: "No pair: the confirmed answer's example was removed",
+  asOfDay: 'as of {{day}}',
   source: {
     business: 'Business expectation',
     existing_answer: 'Saved from an answer',
+    confirmed_answer: 'Saved from a confirmed answer',
     model_proposal: 'Model-proposed expectation',
   },
   save: 'Save',

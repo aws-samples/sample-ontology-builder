@@ -60,9 +60,13 @@ export const evaluationsApi = {
         .filter(([, v]) => !!v)
         .map(([k, v]) => [k, String(v)]),
     );
-    return request<{ cases: ReferenceCase[]; next?: string | null; total?: number }>(
-      `${root(id)}/cases${query.size ? `?${query}` : ''}`,
-    );
+    return request<{
+      cases: ReferenceCase[];
+      next?: string | null;
+      total?: number;
+      /** Of these, the cases kept from a confirmed answer whose example was taken away. */
+      unpaired?: string[];
+    }>(`${root(id)}/cases${query.size ? `?${query}` : ''}`);
   },
   case: (id: string, caseId: string) =>
     request<ReferenceCase>(`${root(id)}/cases/${encodeURIComponent(caseId)}`),
