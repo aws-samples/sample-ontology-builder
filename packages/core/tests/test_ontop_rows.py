@@ -274,7 +274,7 @@ def test_the_mapping_and_the_metadata_name_the_same_relations():
 def test_the_vocabulary_names_the_tables_it_cannot_map_with_their_metrics():
     """A question about an unmapped table is refused and passed on, not answered from
     another table with a metric of the same name: the model is told which they are."""
-    from core.query.sparql import SYSTEM, vocabulary
+    from core.query.sparql import system, vocabulary
 
     counted = MetricKnowledge(
         id="dw.goods_log.get",
@@ -291,7 +291,7 @@ def test_the_vocabulary_names_the_tables_it_cannot_map_with_their_metrics():
     ]
     assert "dw.goods_log" not in {t["table"] for t in words["tables"]}
     assert "획득량" not in {m["label"] for m in words["metrics"]}
-    assert "`unmapped`" in SYSTEM
+    assert "`unmapped`" in system()
     # Everything mapped: nothing said.
     assert "unmapped" not in vocabulary(SNAPSHOT.model_copy(update={"tables": [SALES, USERS]}))
 

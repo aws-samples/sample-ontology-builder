@@ -3781,7 +3781,9 @@ def test_the_reader_is_told_which_ranked_rows_an_answer_keeps_never_left_to_read
     """The reader judged "OFFSET 2 LIMIT 5" as ranks 3 to 5 (LIMIT counted before the
     offset): the read says the ranks the answer keeps, from the rule that cuts them, and
     the reader is told LIMIT counts the rows after OFFSET."""
-    from core.query.review import SYSTEM, read_of
+    from core.query.review import read_of, system
+
+    SYSTEM = system()
 
     def shown(**update):
         return read_of(by_country().model_copy(update=update), SNAPSHOT).get("shown")
@@ -3812,7 +3814,9 @@ def test_the_reviewer_is_told_the_rules_the_answer_applied_and_names_its_doubt_s
     definition, never a condition the SQL adds: the reviewer reads them beside the reading,
     a hidden one unnamed; and a doubt says its kind and the question's words for it."""
     from core.query.read import Read, ReadRule
-    from core.query.review import SYSTEM, Review, read_of
+    from core.query.review import Review, read_of, system
+
+    SYSTEM = system()
 
     applied = Read(
         knowledge_version=1,

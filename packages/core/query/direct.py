@@ -27,9 +27,6 @@ from core.knowledge.labels import table_labels
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.row_identity import row_identity_of
 from core.knowledge.semantics import (
-    PER_BUCKET,
-    READING,
-    STICKY,
     catalog_counts,
     dynamics_shown,
     shows_dynamics,
@@ -49,6 +46,7 @@ from core.knowledge.sql import (
     typed,
     with_row_rules,
 )
+from core.prompts import text, without
 from core.query.column_schema import unknown_schema
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
@@ -87,112 +85,28 @@ from core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
 
-SYSTEM_ALL = f"""You write one Trino (Athena) SELECT that answers a business question.
-Answer only through the `record_sql` tool.
 
-You get a catalog: tables (database.table) with their columns and types, the joins
-between them with their keys, metrics with the SQL that computes each, code lists, and
-for some tables `rules` every query on them must keep.
+def system_all() -> str:
+    """Every rule the writer may be sent; its lifecycle rule (query/direct/lifecycle: the
+    sticky reading and how this path writes entries) and its code sets' are left out of
+    knowledge that shows neither."""
+    return text("query/direct/system-all")
 
-Rules:
-- Read only the catalog's tables and columns, named exactly, with database.table.
-- A table's `rules` hold in every query that reads it: put each in that table's WHERE
-  (or its join's ON), with the table's alias in place of the bare column.
-- A published metric means what its SQL says: compute it the same way (its aggregate,
-  its filters). A ratio metric divides its two figures after aggregating.
-{READING}
-{STICKY}
-  On such a column, entries are the rows holding it whose entity's row of the day before
-  does not hold it: NOT EXISTS on that row, read on the day before's partition.
-{PER_BUCKET}
-- Join only on the listed keys. A join to a table with one row per key (N:1) does not
-  multiply the rows; any other join can: aggregate each side first, then join.
-- A period running past a table's newest day (its `partition` newest) is answered for the
-  days the data holds, never refused for the days it lacks: the answer says which days
-  its values are of.
-- `periods`, when given, are the question's relative periods with their days, found
-  from the question's calendar reference day: filter those days as written, never read
-  those words again. Any other relative date: resolve it against `today`, the question's
-  calendar reference day, never the newest date of a table. Do not substitute older days
-  when the requested period has no data.
-- A table with a `partition` is split into dated partitions on its `key`. A period on
-  a date of its rows filters that date, and reads the same days on `key`: never its
-  newest partition alone. With no period, a trend (by day, week, month) reads every
-  partition, and any other figure the newest partition of the table it counts: say so
-  in `reason`.
-- A snapshot (role snapshot) holds each entity's state once in every partition. With no
-  period its figure reads its newest partition alone, said in `reason`; a stated day
-  or a period reads those partitions. Its states are never added up across partitions:
-  across days it is read per day, or on the one day asked.
-- A period of a calendar the data or the project defines, not the civil one (회계연도,
-  회계 분기; fiscal year, FY2013; 会計年度, 2013年度), is read from the data: its column (a
-  fiscal year or quarter of a date table), or an example's or a rule's definition. Never
-  from a convention you know (a well-known dataset's, an industry's): with none in the
-  catalog, set answerable=false and say in Korean which definition is missing.
-- A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
-  accuracy drifts between runs.
-- Name every output column in Korean for a reader (AS "국가", AS "매출").
-- If the question explicitly requests an order, top/bottom N, or an offset, write that
-  ORDER BY and its requested LIMIT/OFFSET.
-- Otherwise, for a simple GROUP BY that outputs every group key, omit ORDER BY: the
-  host orders the first aggregate output descending, then all group keys ascending.
-- `time_axis` requests the host's default time window, only for a simple final
-  GROUP BY exposing every group key, without HAVING, window expressions, or
-  subqueries in SELECT/FROM. Set it to the exact temporal group output alias when
-  the question asks for a sequence over time (daily, monthly, a trend; 일별, 추이; 日別, 推移).
-  The output must be a DATE/TIMESTAMP from a data column: native, CAST(text AS DATE),
-  date_parse(text, literal format), or date_trunc of such a value.
-  Otherwise use null: no host time window is requested. This includes date categories
-  such as date of birth, and complex time series (running totals, nested queries,
-  HAVING). Keep those computations and write their ordering in SQL itself; do not
-  remove features to fit time_axis. A period filter alone does not request a time axis.
-  For a supported simple time series with no explicitly requested order or slice,
-  set time_axis and omit ORDER BY/display LIMIT: the host keeps the newest rows and
-  displays them chronologically. Do not replace this with ascending ORDER BY/LIMIT.
-- For row lists or more complex queries, write a deterministic ORDER BY matching the
-  question, including meaningful tie-break keys.
-- Do not add LIMIT merely for display: the host applies the display cap. Write
-  LIMIT/OFFSET only when the question explicitly asks for that selection.
-- A column with `who` holds a placeholder on some rows, where another column says who the
-  row is: counting, grouping or joining its people reads CASE WHEN col = 'placeholder'
-  THEN 'other|' || other ELSE col END, never the column alone (its placeholder would be
-  one person).
-- A column listed in a code set's `columns` is kept to the set's members (a question
-  naming the set by its `name`) by its `member_sql`, {{code}} the column and {{day}} the
-  row's own day as a DATE (its dated partition, else its date); not a member: NOT that,
-  or the column IS NULL. Never list codes instead: membership changes by day.
-- `examples`, when given, are questions of this project answered and confirmed before,
-  with their SQL: follow them where the question is alike.
-- If the catalog cannot answer the question, set answerable=false and say why in Korean.
-"""
-# The path's lifecycle rule: STICKY and how this path writes entries.
-LIFECYCLE = (
-    STICKY
-    + """
-  On such a column, entries are the rows holding it whose entity's row of the day before
-  does not hold it: NOT EXISTS on that row, read on the day before's partition.
-"""
-)
-# The code sets' rule, as the prompt has it (its braces written once).
-CODE_SETS = """- A column listed in a code set's `columns` is kept to the set's members (a question
-  naming the set by its `name`) by its `member_sql`, {code} the column and {day} the
-  row's own day as a DATE (its dated partition, else its date); not a member: NOT that,
-  or the column IS NULL. Never list codes instead: membership changes by day.
-"""
-# The prompt of knowledge that shows neither `dynamics` nor code sets (as before them).
-SYSTEM = SYSTEM_ALL.replace(LIFECYCLE, "", 1).replace(CODE_SETS, "", 1)
+
+def system() -> str:
+    """The prompt of knowledge that shows neither `dynamics` nor code sets (as before them)."""
+    return without("query/direct/system-all", "query/direct/lifecycle", "query/direct/code-sets")
 
 
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
     column shows `dynamics`, the code sets' only where its catalog lists some. A rule
     about what no column shows is one more thing to read wrongly."""
-    text = SYSTEM_ALL
-    if not shows_dynamics(snapshot):
-        text = text.replace(LIFECYCLE, "", 1)
-    if not _code_sets(snapshot):
-        text = text.replace(CODE_SETS, "", 1)
-    return text
+    return without(
+        "query/direct/system-all",
+        *([] if shows_dynamics(snapshot) else ["query/direct/lifecycle"]),
+        *([] if _code_sets(snapshot) else ["query/direct/code-sets"]),
+    )
 
 
 class WrittenSql(BaseModel):

@@ -701,7 +701,7 @@ def test_the_direct_path_is_told_which_partitions_a_period_of_an_event_table_rea
     newest partition alone, a day of a month). Its catalog says the partition key; the
     measured distance of each date from it misled the model and is not given."""
     from core.knowledge.model import PartitionLag
-    from core.query.direct import SYSTEM, catalog
+    from core.query.direct import catalog, system
 
     lag = PartitionLag(min_days=-2, max_days=0, first="2026-07-16", last="2026-07-29", rows=9)
     sales = table(
@@ -742,7 +742,7 @@ def test_the_direct_path_is_told_which_partitions_a_period_of_an_event_table_rea
     # of it is the question's to read (its newest is the default the prompt states).
     assert entries["s.users"]["partition"] == {"key": "day", "newest": "2026-07-29"}
     assert not any("2026-07-29" in r for r in entries["s.users"].get("rules", []))
-    assert "`partition`" in SYSTEM and "never added up across partitions" in SYSTEM
+    assert "`partition`" in system() and "never added up across partitions" in system()
 
 
 def _lagged(min_days: int, max_days: int):

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from core.bedrock import SHORT_ANSWER_TOKENS
 from core.knowledge.model import MODEL, KnowledgeSnapshot, TermKnowledge, TermRef
+from core.prompts import text
 from core.query.context import converse_within
 from core.query.intent import fitted_catalog
 from core.query.spec import AssumedTerm, Clarification, Option
@@ -63,10 +64,8 @@ def term_from_option(
     )
 
 
-SYSTEM = """A user of a data warehouse defined one of their own words. Record it through
-the `record_term` tool: its meaning in one Korean sentence, and what it refers to in the
-catalog (tables as database.table, columns, values). Use only what the catalog has; if
-the user's words name nothing in it, leave refers empty and keep the meaning."""
+def system() -> str:
+    return text("query/terms/system")
 
 
 class TermDraft(BaseModel):
@@ -93,7 +92,7 @@ def term_from_text(
         "terms",
         modelId=model_id,
         system=[
-            {"text": SYSTEM},
+            {"text": system()},
             BLOCK,
             {"text": fitted_catalog(snapshot).text},
             {"cachePoint": {"type": "default"}},

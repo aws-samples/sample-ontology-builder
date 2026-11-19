@@ -62,7 +62,7 @@ VALUED = SNAPSHOT.model_copy(
 def test_past_the_target_detail_is_taken_out_in_order_until_it_fits(monkeypatch, caplog):
     whole = intent.fitted_catalog(VALUED).text
     around = (
-        intent.SYSTEM + intent.BLOCK["text"] + json.dumps(intent.tool_spec(), ensure_ascii=False)
+        intent.system() + intent.BLOCK["text"] + json.dumps(intent.tool_spec(), ensure_ascii=False)
     )
     # A target the catalog without its non-category values fits under, the whole one not.
     shown = trim._values_of_non_categories(VALUED)

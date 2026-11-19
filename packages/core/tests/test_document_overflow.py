@@ -19,7 +19,7 @@ from core.documents.extract import (
     validate,
 )
 from core.documents.model import Segment
-from core.documents.pages import COMPACT, COMPACT_TOKENS, analyze_page
+from core.documents.pages import COMPACT_TOKENS, analyze_page, compact
 from core.documents.resolve import merge_within
 
 CONTEXT = ontology_context(None)
@@ -169,9 +169,9 @@ def test_a_page_described_past_the_ceiling_is_asked_again_compactly(caplog):
     page = analyze_page(segment(0), None, model, "m")
     assert page.summary == "요약"
     assert asked[0]["inferenceConfig"] == {"maxTokens": PAGE_OUTPUT_TOKENS}
-    assert {"text": COMPACT} not in asked[0]["system"]
+    assert {"text": compact()} not in asked[0]["system"]
     assert asked[1]["inferenceConfig"] == {"maxTokens": COMPACT_TOKENS}
-    assert {"text": COMPACT} in asked[1]["system"]
+    assert {"text": compact()} in asked[1]["system"]
     assert asked[1]["messages"] == asked[0]["messages"]
 
     asked.clear()

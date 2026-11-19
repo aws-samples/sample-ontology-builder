@@ -454,26 +454,12 @@ COUNTS = {
 UNMEASURED_SNAPSHOT = "a daily snapshot's figure; how it counts in time is not measured"
 
 
-# How the paths that write their own query read a namesake (the QuerySpec path picks it
-# in code, by the question's sense of time).
-READING = """- Metrics sharing a label may count different things in time; each one's `counts`
-  says which. Read the one counting events in the period, unless the question's own
-  words ask a state held as of a day (보유, 잔액, 그날 기준; held, balance, as of; 保有,
-  残高, 時点) or a total to date (누적, 지금까지; cumulative, to date; 累計, これまで). A
-  question split by day or month (일별, 월별; daily, monthly; 日別, 月別) asks the events
-  of each day or month, not a state; `reason` says which one was read."""
-# D9 by over.inner (Q1, e5 2026-10-02): what the plan answers, said to the paths after it.
-PER_BUCKET = """- A mean per day, week or month (일평균, 월평균; daily, monthly average; 日平均,
-  月平均) is over every bucket of the period (with none, from the data's first bucket to
-  its last), a bucket of no rows counted as 0 for a count or a sum: never over the
-  buckets that have rows alone. `reason` says the buckets it divided by."""
-
-# How every path that reads a question's period answers one the data does not wholly
-# hold yet: over what it holds, said; the answer then says how far (coverage).
-COVERED = (
-    "- A period the data does not wholly cover yet (a month still under way) is answered over\n"
-    "  the part it covers, said in `reason`; it is never a reason not to answer."
-)
+# The rules the paths that write their own query are sent about time are prompts
+# (core/prompts/query/semantics/): how a namesake is read (reading: the QuerySpec path
+# picks it in code, by the question's sense of time); a mean per bucket (per-bucket: D9 by
+# over.inner, Q1, e5 2026-10-02, what the plan answers, said to the paths after it); a
+# period the data does not wholly hold yet (covered: over what it holds, said; the answer
+# then says how far).
 
 
 def _norm(name: str) -> str:
@@ -514,7 +500,7 @@ def effective_semantics(snapshot: KnowledgeSnapshot, m: MetricKnowledge) -> str 
 
 def catalog_counts(snapshot: KnowledgeSnapshot) -> dict[str, str]:
     """For each valid metric with a namesake (namesakes) that counts another thing in
-    time, what it counts, said beside it in the catalogs the models read (READING): its
+    time, what it counts, said beside it in the catalogs the models read (the reading rule): its
     effective semantics, or for a daily snapshot's metric not measured, that it is one
     and was not measured. Namesakes that count alike, or of no table role to tell
     them by, are said nothing."""
@@ -616,26 +602,15 @@ def propose_labels(snapshot: KnowledgeSnapshot, run: str) -> KnowledgeSnapshot:
 
 
 # How every path reads a condition on a code's value held on day after day (dynamics.py):
-# which of its two readings a question asks is in its words, said each time.
-STICKY = """- Only for a condition or measure on a column that shows `dynamics`; anything else is
-  read as before. A code value whose `dynamics` is `sticky` is a state that, once
-  entered, is held day after day (a user who has churned stays churned). A condition on
-  it always says which it counts, its `reading`: an event asked of it (이탈한 유저, 가입한
-  회원; churned, joined) counts its `entries`, those who became it that day and were not it the day
-  before; its state (~상태인, ~기준, 보유; in that state, as of, holding) counts its
-  `holders`, all who are it that day. A bare noun naming such a value (이탈 유저 수;
-  churned users) over days or a period counts entries; on one stated day with 기준 (어제
-  기준 이탈 유저) it counts holders. A metric whose own filter is a sticky value of such
-  a column is read the same way, on its measure (`reading` beside `metric`); a metric
-  filtering no such column takes no reading. A `transition` value is the day's change itself:
-  it takes no reading."""
+# which of its two readings a question asks is in its words, said each time. A prompt:
+# core/prompts/query/semantics/sticky.md.
 
 
 def shows_dynamics(snapshot: KnowledgeSnapshot) -> bool:
     """Whether any column of the knowledge shows `dynamics` (dynamics_shown): the paths
-    send their lifecycle rule (STICKY) only then. A rule about what no column shows is
-    one more thing for the model to read wrongly (7 lifecycle cases on v30, which has no
-    dynamics measured, asked a reading of a column that has none)."""
+    send their lifecycle rule (query/semantics/sticky) only then. A rule about what no
+    column shows is one more thing for the model to read wrongly (7 lifecycle cases on
+    v30, which has no dynamics measured, asked a reading of a column that has none)."""
     return any(dynamics_shown(c) for t in snapshot.tables for c in t.columns)
 
 

@@ -391,7 +391,9 @@ def test_the_models_own_question_back_is_settled_by_a_value_one_option_holds():
 def test_an_ask_back_option_says_the_words_it_leaves_unread():
     """Purchasing re-test (4): an option counting every pending order of a question naming
     its approver says "승인권자 구분 없음"; the model is told to say so."""
-    from core.query.intent import SYSTEM
+    from core.query.intent import system
+
+    SYSTEM = system()
 
     assert "승인권자\n  구분 없음" in SYSTEM or "승인권자 구분 없음" in SYSTEM
     assert "still leaves a word of the question unread" in SYSTEM

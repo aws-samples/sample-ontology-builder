@@ -17,7 +17,7 @@ from mcp_contract.data import (
     page,
     read,
 )
-from mcp_contract.server import INSTRUCTIONS, build_server
+from mcp_contract.server import build_server, instructions
 
 from application.questions.question_intake import ClarificationReply, QuestionInput
 
@@ -220,10 +220,12 @@ def test_no_tool_hands_a_model_whole_datasets_and_every_kind_is_a_resource():
         assert set(TEMPLATES.values()) <= templates
         # The instructions name only tools that exist.
         named = set(
-            re.findall(r"\b(?:list|get|read|describe|search|cancel)_[a-z_]+\b", INSTRUCTIONS)
+            re.findall(r"\b(?:list|get|read|describe|search|cancel)_[a-z_]+\b", instructions())
         )
         assert named and named <= tools, named - tools
-        assert "Do not load whole" in INSTRUCTIONS and "not for a model's context" in INSTRUCTIONS
+        assert (
+            "Do not load whole" in instructions() and "not for a model's context" in instructions()
+        )
 
     asyncio.run(scenario())
 

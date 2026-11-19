@@ -9,8 +9,8 @@ from core.documents import extract, pages
 
 
 def test_korean_requests_are_the_ones_they_were():
-    assert pages.prompt_for("ko") is pages.PROMPT
-    assert extract.system_for("ko") is extract.SYSTEM
+    assert pages.prompt_for("ko") == pages.prompt()
+    assert extract.system_for("ko") == extract.system()
     assert extract.tool_spec("ko") == extract.tool_spec()
 
 

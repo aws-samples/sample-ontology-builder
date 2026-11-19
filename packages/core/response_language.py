@@ -2,6 +2,8 @@
 
 from typing import Any, Literal
 
+from core.prompts import text
+
 type ResponseLanguage = Literal["ko", "en", "ja"]
 
 RUNS_AS = {
@@ -12,19 +14,7 @@ RUNS_AS = {
 
 def response_instruction(language: ResponseLanguage) -> str:
     name = {"ko": "Korean", "en": "English", "ja": "Japanese"}[language]
-    return (
-        f"The user selected {name} as the interface language for this turn. "
-        "Write all user-facing replies, explanations, clarification questions "
-        f"and option labels in {name}, "
-        "even when the user's message or earlier conversation uses another language. "
-        "This explicit preference takes precedence over inferring the response "
-        "language from the text. "
-        "Translate natural-language business terms and human-readable field labels, "
-        "including business terms inside quotation marks; do not mix source-language "
-        "labels into the reply. Preserve actual verbatim source quotations, proper names, "
-        "code, tool names, literal values and physical schema identifiers. "
-        "Do not change the meaning of the question or the knowledge's base language."
-    )
+    return text("question/response-language/instruction").format(name=name)
 
 
 class ResponseLanguageClient:

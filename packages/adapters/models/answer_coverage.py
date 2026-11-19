@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from application.questions import cost_metrics
 from application.questions.agent_words import RESULT
 from application.questions.answer_grounding import references
+from core import prompts
 from core.bedrock import tokens_of, usd
 from core.query.context import converse_within
 from core.untrusted import BLOCK
@@ -198,42 +199,7 @@ def review_coverage(
         modelId=model_id,
         system=[
             BLOCK,
-            {
-                "text": (
-                    "Check whether the answer fulfills every part of the ORIGINAL question, not "
-                    "whether it contains related words. Separate quantities, requested scopes, "
-                    "explanations and procedures, including conditional prerequisites. "
-                    "Take requirements from the person's question alone, and quote in asked the "
-                    "exact words of the question each comes from. The answer's own caveats, "
-                    "stated assumptions, limits, open points and suggested follow-ups are never "
-                    "requirements: do not add one to confirm an interpretation the answer made. "
-                    "A part answered from evidence for what the person named, under a reading "
-                    "the answer states openly, is complete: its own caveat does not lower it. "
-                    "Whether that reading is right is correctness, which is checked elsewhere. "
-                    "A calculation listed with planned_figures planned those figures together: "
-                    "each is a quantity requirement of its own, complete only when a result "
-                    "computes that figure; figures_not_computed were not computed. "
-                    "A calculation listed with services_not_read counted one service for a "
-                    "person who named none: the scope requirement is complete only when the "
-                    "answer gives the figure of each listed service too, or asks which "
-                    "service is meant. "
-                    "A forecast the person asked for is complete when the answer gives a "
-                    "simple baseline estimate from a figure a calculation returned for a "
-                    "completed period, with the period, the method and the assumption said: "
-                    "the estimate is the answer's own arithmetic on that figure, not a "
-                    "calculation the engine had to compute. "
-                    "A successful "
-                    "last calculation does not complete earlier missing requirements. A corrected "
-                    "successful calculation may supersede an earlier failure for the "
-                    "SAME requirement. Related procedures are not interchangeable: check "
-                    "the exact entity, action and precondition requested. "
-                    "Do not invent requirements or facts or use an unavailable gold answer. "
-                    "Use only host reference IDs. Source descriptions do not approve "
-                    "calculation rules. If evidence is partial or cannot establish "
-                    "completion, mark uncertain, not complete. "
-                    "Report concise requirements in the user's language."
-                )
-            },
+            {"text": prompts.text("question/answer-coverage/system")},
         ],
         messages=[{"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}],
         toolConfig={

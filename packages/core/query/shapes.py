@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from core.bedrock import READING_ANSWER_TOKENS
+from core.prompts import text
 from core.query.tooluse import decoded
 from core.untrusted import BLOCK
 
@@ -19,13 +20,8 @@ RUNS_AS = {
 }
 
 
-SYSTEM = """You gather names of calculation shapes a query language could not express.
-Answer only through the `record_groups` tool.
-
-Names that mean the same calculation go in one group, under one short, general Korean
-name for it (a few words, no table, column or business words). Every given name is in
-exactly one group; a name unlike the others is a group of its own.
-"""
+def system() -> str:
+    return text("query/shapes/system")
 
 
 class ShapeGroup(BaseModel):
@@ -45,7 +41,7 @@ def merge_shapes(shapes: list[str], client: Any, model_id: str) -> dict[str, str
     schema.pop("title", None)
     response = client.converse(
         modelId=model_id,
-        system=[{"text": SYSTEM}, BLOCK],
+        system=[{"text": system()}, BLOCK],
         messages=[{"role": "user", "content": [{"text": json.dumps(shapes, ensure_ascii=False)}]}],
         toolConfig={
             "tools": [
@@ -105,15 +101,9 @@ SHAPES: list[tuple[str, str]] = [
     ("distinct_running", "how many distinct subjects have appeared so far, along time"),
 ]
 
-PROBE_SYSTEM = """You write test questions for a data question-answering system.
-Answer only through the `record_probes` tool.
 
-You get a catalog of a project's data (tables, columns, metrics) and a list of shapes of
-analysis. For each shape, write one short business question in Korean that this data can
-answer and that needs exactly that shape, in the words a business user would use (no
-table or column names). When the data holds nothing that shape could ask, give no
-question for it.
-"""
+def probe_system() -> str:
+    return text("query/shapes/probe")
 
 
 class Probe(BaseModel):
@@ -139,7 +129,7 @@ def write_probes(catalog: dict[str, Any], client: Any, model_id: str) -> dict[st
     for _ in range(2):
         response = client.converse(
             modelId=model_id,
-            system=[{"text": PROBE_SYSTEM}, BLOCK],
+            system=[{"text": probe_system()}, BLOCK],
             messages=messages,
             toolConfig={
                 "tools": [

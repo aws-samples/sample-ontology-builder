@@ -18,6 +18,8 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from core import prompts
+
 # Han ideographs (with compatibility and extension A) and Kana.
 _FOREIGN = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿]+")
 _HANGUL = re.compile(r"[가-힣]")
@@ -88,12 +90,9 @@ def stray_runs(text: str, language: str | None, read: str) -> list[str]:
 def repair_request(text: str, runs: list[str]) -> str:
     """What the repair call is asked: the runs and the sentences they stand in."""
     sentences = [s for s in re.split(r"(?<=[.!?。])\s+|\n+", text) if any(r in s for r in runs)]
-    return (
-        "In this Korean reply, these runs were written in Chinese or Japanese characters by "
-        "mistake. For each run, give the Korean word (in Hangul) it was meant to be in its "
-        "sentence, as record_hangul words; nothing else.\n"
-        f"Runs: {json.dumps(runs, ensure_ascii=False)}\n"
-        f"Sentences: {json.dumps(sentences[:10], ensure_ascii=False)}"
+    return prompts.text("question/answer-script/repair").format(
+        runs=json.dumps(runs, ensure_ascii=False),
+        sentences=json.dumps(sentences[:10], ensure_ascii=False),
     )
 
 

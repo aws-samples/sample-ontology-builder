@@ -9,7 +9,7 @@ from typing import Any
 from botocore.config import Config
 
 from adapters.models.bedrock import model_client
-from application.documents.document_pipeline import READ_PROMPT, ReadFn
+from application.documents.document_pipeline import ReadFn, read_prompt
 from core.bedrock import LONG_CALL_READ_S, TRANSCRIPTION_TOKENS
 from core.documents.images import image_content
 from core.documents.overview import Invoke, bedrock_overview
@@ -25,7 +25,7 @@ RUNS_AS = {
 
 def read_with_bedrock(model_id: str) -> ReadFn:
     def read(png: bytes, reference: str) -> str:
-        prompt = READ_PROMPT + (f"\n<ocr>\n{reference}\n</ocr>" if reference else "")
+        prompt = read_prompt() + (f"\n<ocr>\n{reference}\n</ocr>" if reference else "")
         response = document_client().converse(
             modelId=model_id,
             system=[BLOCK],
