@@ -343,8 +343,8 @@ export class AppStack extends Stack {
       handler: 'knoria_api.lambda_handler.handler',
       logGroup: apiLogs,
       // Its own share of the account's concurrency: a flood of API calls neither starves
-      // the worker's analyses and questions nor grows past it. Measured (2026-09-30, 14
-      // days): at most 14 at once, p99 0.54 s; the stage below admits no more than this.
+      // the worker's analyses and questions nor grows past it. Measured over 14 days:
+      // at most 14 at once, p99 0.54 s; the stage below admits no more than this.
       reservedConcurrentExecutions: 50,
     });
     const apiRole = apiFunction.role!;
@@ -392,7 +392,7 @@ export class AppStack extends Stack {
       ephemeralStorageSize: Size.gibibytes(4),
       // A 233-table publish holds about 1.6 GB of what it read before it writes the
       // version, whose graphs take a few hundred MB more: at 2048 MB its last round
-      // thrashed past 15 minutes twice (2026-10-21, 2026-10-22). The final work starts
+      // thrashed past 15 minutes. The final work starts
       // only under analysis.FINAL_MEMORY_SHARE of this.
       memorySize: 4096,
       // Questions arrive as async invocations; the worker records its own failures, and a
@@ -675,7 +675,7 @@ export class AppStack extends Stack {
       );
     // A link over many tables reads as long (sketches, lookups, a dictionary's rows one
     // after another, every relationship measured): run in rounds the same way, up to
-    // LINK_ROUNDS (2026-10-11: 127 tables of a JSON source were cut off at 15 minutes). A
+    // LINK_ROUNDS (127 tables of a JSON source were cut off at 15 minutes). A
     // result without "continue" (a worker from before link rounds, which linked whole) is
     // done.
     const link = stage('Link', 'link', { ...ids, 'round.$': '$.link.round' }, '$.link');
@@ -882,7 +882,7 @@ export class AppStack extends Stack {
             'glue:GetTable',
             'glue:GetTables',
             // A query naming a partition's values reads it by GetPartition, not
-            // GetPartitions (2026-10-06: the copy's first analysis, refused).
+            // GetPartitions (a copy's first analysis was refused without it).
             'glue:GetPartition',
             'glue:GetPartitions',
             'glue:BatchCreatePartition',
@@ -990,8 +990,8 @@ export class AppStack extends Stack {
       workGroupConfiguration: {
         // Not enforced: every query of ours names its project's folder under this output
         // (project_output), and a scoped member's session may write there alone. Enforced,
-        // Athena wrote every result to the root instead, which that session is refused
-        // (measured 2026-10-07), and a project's results outlived it. The bucket encrypts
+        // Athena wrote every result to the root instead, which that session is refused,
+        // and a project's results outlived it. The bucket encrypts
         // by default; the per-query scan limit and the engine hold either way.
         enforceWorkGroupConfiguration: false,
         resultConfiguration: {
@@ -1017,7 +1017,7 @@ export class AppStack extends Stack {
             'glue:GetTable',
             'glue:GetTables',
             // A query naming a partition's values reads it by GetPartition, not
-            // GetPartitions (2026-10-06: the copy's first analysis, refused).
+            // GetPartitions (a copy's first analysis was refused without it).
             'glue:GetPartition',
             'glue:GetPartitions',
             'glue:BatchCreatePartition',
@@ -1064,7 +1064,7 @@ export class AppStack extends Stack {
 
     // A deleted project's CSV databases go with it; projects are erased in the worker.
     // DeleteDatabase is also authorized on the database's functions (none are made): without
-    // them it is refused, and the project stays deleting (release 4's scratch run).
+    // them it is refused, and the project stays deleting.
     new Policy(this, 'EraseCsvDatabases', {
       roles: [workerRole],
       statements: [
@@ -2991,7 +2991,7 @@ function throttledAgain<T extends LambdaInvoke>(task: T): T {
 
 /**
  * An environment without its empty values: a setting unset reads as its default ("") in
- * application/settings.py, and a Lambda's environment is at most 4 KB (2026-11-17: the
+ * application/settings.py, and a Lambda's environment is at most 4 KB (the
  * API's reached 4,045 bytes and its deploy was refused).
  */
 export function present(environment: Record<string, string>): Record<string, string> {
