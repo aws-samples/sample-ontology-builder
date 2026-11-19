@@ -234,6 +234,17 @@ def _chain_text(start: str, chain: list[JoinKnowledge]) -> str:
     )
 
 
+def route_text(snapshot: KnowledgeSnapshot, start: str, chain: Sequence[JoinKnowledge]) -> str:
+    """A relationship as a person reads it: the tables' and the columns' labels, never ids."""
+    hops = [_label(snapshot, start)]
+    for join in chain:
+        child = next((t for t in snapshot.tables if t.id == join.child_table), None)
+        named = {c.name: c.label or c.name for c in child.columns} if child else {}
+        columns = ", ".join(named.get(c, c) for c, _ in join.pairs)
+        hops.append(f"{_label(snapshot, join.parent_table)}({columns})")
+    return " → ".join(hops)
+
+
 def scope_orphans(
     snapshot: KnowledgeSnapshot,
     defaulted: Iterable[str],
@@ -425,7 +436,10 @@ def _join_path(
             "path.ambiguous",
             start=start,
             goal=goal,
+            start_label=_label(snapshot, start),
+            goal_label=_label(snapshot, goal),
             chains=", ".join(sorted(_chain_text(start, list(c)) for c in found[:8])),
+            routes=", ".join(sorted(route_text(snapshot, start, c) for c in found[:8])),
             hint="",
             via_options=json.dumps([[join.id for join in path] for path in found[:8]]),
         )

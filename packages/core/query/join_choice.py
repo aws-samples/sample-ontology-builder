@@ -64,9 +64,11 @@ def references(value: BaseModel, path: str = "") -> Iterator[tuple[str, Referenc
 
 
 def _route_description(
-    snapshot: KnowledgeSnapshot, via: Sequence[str]
+    snapshot: KnowledgeSnapshot, via: Sequence[str], *, parents: bool = False
 ) -> tuple[str, list[TermRef]]:
-    """One human-readable relationship label, shared by choices and answer notes."""
+    """One human-readable relationship label, shared by choices and answer notes.
+    `parents`: each hop also says the parent's columns it meets, for routes that differ
+    only there."""
     joins = {join.id: join for join in snapshot.joins}
     labels: list[str] = []
     refs: list[TermRef] = []
@@ -79,6 +81,17 @@ def _route_description(
             + ", ".join(columns.get(column, column) for column, _ in join.pairs)
         )
         refs.extend(TermRef(table=child.id, column=column) for column, _ in join.pairs)
+    if parents:
+        hops = []
+        for name in via:
+            join = joins[name]
+            parent = snapshot.table(join.parent_table)
+            named = {column.name: column.label or column.name for column in parent.columns}
+            hops.append(
+                f"{table_label(snapshot, parent.id)} · "
+                + ", ".join(named.get(column, column) for _, column in join.pairs)
+            )
+        return " → ".join([labels[0], *hops]), refs
     target = joins[via[-1]].parent_table
     return " → ".join([*labels, table_label(snapshot, target)]), refs
 
@@ -158,8 +171,11 @@ def offer(
     if len(safe) < 2:
         return None
     options = []
+    plain = [_route_description(snapshot, via)[0] for via in safe]
+    # Routes that read alike say the parent columns they meet, so no two look the same.
+    parents = len(set(plain)) < len(plain)
     for via in safe:
-        label, refs = _route_description(snapshot, via)
+        label, refs = _route_description(snapshot, via, parents=parents)
         options.append(
             Option(
                 label=label,
