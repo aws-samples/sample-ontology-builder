@@ -871,6 +871,19 @@ class KnowledgeSnapshot(Persisted):
     edits: list[dict[str, Any]] = []
 
     @model_validator(mode="after")
+    def _distinct_joins(self) -> KnowledgeSnapshot:
+        # A reference found twice, or two joins under one id, read as one id per join
+        # (knowledge/twin_joins.py): knowledge stored before is read the same way.
+        from core.knowledge.twin_joins import distinct_joins
+
+        joins = distinct_joins(self.joins, self.tables)
+        if len(joins) != len(self.joins) or any(
+            a.id != b.id for a, b in zip(joins, self.joins, strict=True)
+        ):
+            self.joins = joins
+        return self
+
+    @model_validator(mode="after")
     def _join_contract_schema(self) -> KnowledgeSnapshot:
         if any(join.verification is not None for join in self.joins) or any(
             table.proposed_row_identities or any(column.value_decisions for column in table.columns)

@@ -66,6 +66,7 @@ from core.query.plan.resolve_tables import (
     candidate_paths,
     held_on,
     join_path,
+    route_text,
     table_rules,
     with_scope_orphans,
 )
@@ -644,11 +645,18 @@ def _read_as(
     if len(mapped) == 1:
         return mapped[0]
     if len(mapped) > 1:
+        joins = {join.id: join for join in snapshot.joins}
         raise ResolveError(
             "path.ambiguous",
             start=part,
             goal=table,
+            start_label=table_label(snapshot, part),
+            goal_label=table_label(snapshot, table),
             chains=", ".join(" → ".join(reading[3]) for reading in mapped),
+            routes=", ".join(
+                route_text(snapshot, part, [joins[i] for i in reading[3] if i in joins])
+                for reading in mapped
+            ),
             hint="",
         )
     found = [

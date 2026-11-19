@@ -53175,7 +53175,10 @@
      "params": {
       "start": "dw.orders",
       "goal": "dw.guilds",
+      "start_label": "dw.orders",
+      "goal_label": "dw.guilds",
       "chains": "dw.orders → dw.users(user_id) → dw.guilds(guild_id), dw.orders → dw.users2(buyer_id) → dw.guilds(guild_id)",
+      "routes": "dw.orders → dw.users(user_id) → dw.guilds(guild_id), dw.orders → dw.users2(buyer_id) → dw.guilds(guild_id)",
       "hint": "",
       "via_options": "[[\"dw.orders->dw.users\", \"dw.users->dw.guilds\"], [\"dw.orders->dw.users2\", \"dw.users2->dw.guilds\"]]",
       "field": "dimensions.0"
