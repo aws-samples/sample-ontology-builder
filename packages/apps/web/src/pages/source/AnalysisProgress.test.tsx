@@ -433,11 +433,11 @@ test('large table inventories render one page and search across the whole source
   );
   expect(screen.getAllByRole('listitem')).toHaveLength(50);
   await userEvent.click(screen.getByRole('button', { name: '다음 테이블' }));
-  expect(screen.getByText('db.table_050')).toBeVisible();
+  expect(screen.getByText('table_050')).toBeVisible();
   await userEvent.type(
     screen.getByRole('searchbox', { name: '테이블 이름으로 찾기' }),
     'table_201',
   );
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
-  expect(screen.getByText('db.table_201')).toBeVisible();
+  expect(screen.getByText('table_201')).toBeVisible();
 });

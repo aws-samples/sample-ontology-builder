@@ -425,12 +425,13 @@
   gap: 16px;
 }
 
+/* The run in a strip: its state and actions, a thin bar, the facts on one line. */
 .analysis-hero {
   display: grid;
-  gap: 14px;
-  padding: 18px 20px;
+  gap: 8px;
+  padding: 10px 16px 12px;
   border: 1px solid rgb(var(--shine-rgb) / 10%);
-  border-radius: 16px;
+  border-radius: 14px;
   background:
     radial-gradient(ellipse at 0% 0%, rgb(var(--teal-rgb) / 14%), transparent 60%),
     rgb(var(--shine-rgb) / 3%);
@@ -450,11 +451,11 @@
 }
 
 .analysis-hero .analysis-status strong {
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .analysis-bar {
-  height: 6px;
+  height: 4px;
   overflow: hidden;
   border-radius: 999px;
   background: rgb(var(--shine-rgb) / 8%);
@@ -483,13 +484,14 @@
 .analysis-facts {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 26px;
+  gap: 4px 22px;
   margin: 0;
 }
 
 .analysis-facts div {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
 }
 
 .analysis-facts dt {
@@ -500,7 +502,7 @@
 .analysis-facts dd {
   margin: 0;
   color: var(--ink);
-  font-size: 18px;
+  font-size: 15px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
