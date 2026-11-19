@@ -219,7 +219,7 @@ def read_scope(
         return ScopeReading(original, spec, asking=asking)
     if not every and (missing := uncovered_reads(snapshot, spec, question)):
         # The asker's scope not known on a table read: asked before counting, never the
-        # table's every row instead (2026-11-19).
+        # table's every row instead.
         from core.query.scope_choice import uncovered_choice
 
         return ScopeReading(original, spec, asking=uncovered_choice(snapshot, missing))

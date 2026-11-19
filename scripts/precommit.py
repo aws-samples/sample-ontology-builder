@@ -167,8 +167,8 @@ def _named(listed: Path) -> re.Pattern[str] | None:
     )
 
 
-# An authoring tool's attribution: the user keeps none in the history (2026-10-02), so a
-# session's default trailer or footer is refused, not written.
+# An authoring tool's attribution: the history keeps none, so a tool's default trailer or
+# footer is refused, not written.
 _ATTRIBUTION = re.compile(
     r"^\s*(co-authored-by:.*(claude|anthropic)|.*generated with \[?claude code)", re.IGNORECASE
 )

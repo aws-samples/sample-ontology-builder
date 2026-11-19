@@ -34,8 +34,8 @@ def schema(snapshot: KnowledgeSnapshot, family: list[TableKnowledge]) -> str:
 def _id_schema(
     snapshot: KnowledgeSnapshot, family: list[TableKnowledge], ids: dict[str, str]
 ) -> str:
-    """The proof's hash as stored before 2026-10-26: with each member's id, here the id it
-    was measured under (`ids`, by its current id)."""
+    """The proof's hash as stored before it left the ids out (schema): with each member's
+    id, here the id it was measured under (`ids`, by its current id)."""
     from core.knowledge.partitions import shape
 
     return fingerprint(

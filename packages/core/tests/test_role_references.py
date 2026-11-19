@@ -2,8 +2,8 @@
 it (a user's highest-level character), holds that table's values: a child naming the
 other table's rows (a character's holdings) finds most of them there, and is measured as
 a join. It meets the user whose highest-level character it is, not the character's own
-user: a character of a user who has several is lost (2026-10-09, a warehouse copy: three
-children met a user master so, one of them on 69% of its rows). The child reaches its own
+user: a character of a user who has several is lost (on a warehouse copy, three children
+met a user master so, one of them on most of its rows). The child reaches its own
 parent through the other table; the pair is kept unconfirmed, with why.
 
 The warehouse is DuckDB; the analysis's link stage reads it as it reads Athena.

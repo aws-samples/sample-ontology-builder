@@ -307,8 +307,8 @@ def test_an_old_pin_reader_fails_closed_on_new_empty_availability():
 
 def test_a_frozen_pin_keeps_the_oldest_day_measured_beside_the_newest(monkeypatch):
     """An evaluation's pins carried a table's newest day only: the oldest, measured in the
-    same read, was lost, and a period before the data began was counted as 0 (eval
-    2026-10-20). Now it is pinned, and a pin kept before it leaves the knowledge's."""
+    same read, was lost, and a period before the data began was counted as 0. Now it is
+    pinned, and a pin kept before it leaves the knowledge's."""
     known = snapshot([table("d.devices", [column("created", "date", "time")])])
     reader = object.__new__(NewestData)
     reader.artifacts = SimpleNamespace(newest_frozen=True, measurement_day=date(2026, 9, 1))
@@ -363,7 +363,7 @@ def test_a_value_probe_reads_through_the_approved_row_rules():
 
 
 def test_a_kept_probe_answer_is_never_shared_across_row_rules_or_access_scopes():
-    """Review 2c55ed332: the kept probe answers crossed a candidate of the same version
+    """The kept probe answers crossed a candidate of the same version
     with other row rules, and a narrowed view reused the whole data's answer."""
     from core.knowledge.edit import ExclusionSet, apply_changes
     from core.query.firewall import DataScope, visible

@@ -1,14 +1,14 @@
 """What a text's containment matched, read over the rows the answer counts.
 
-A `like` of one term contained ('%diabetes%') is read as that term's word (query/words.py),
-so "Prediabetes" is not counted for "diabetes". The values the term is in are read over
-the same rows as the answer (its other conditions, period, joins and the person's rules:
-the spec compiled with the column as its breakdown, review c550633f2 C6): the values
-holding the term as a word are said (filter.matched_values); where some hold it only
-inside a longer word, the question is asked back with a count for each reading (counted
-by the spec itself, each time with the values as an exact list), the values of each
-listed, so the person can also narrow further. Picked, the reply is the exact list
-(chosen_values). 2026-10-22, Synthea: "당뇨병 환자" was 35 with prediabetes for 8.
+A `like` of one term contained ('%diabetes%') is read as that term's word (query/words.py), so
+"Prediabetes" is not counted for "diabetes". The values the term is in are read over the same rows
+as the answer (its other conditions, period, joins and the person's rules: the spec compiled with
+the column as its breakdown): the values holding the term as a word are said
+(filter.matched_values); where some hold it only inside a longer word, the question is asked back
+with a count for each reading (counted by the spec itself, each time with the values as an exact
+list), the values of each listed, so the person can also narrow further. Picked, the reply is the
+exact list (chosen_values). Counted with prediabetes, "당뇨병 환자" would be several times the
+patients meant.
 """
 
 import json
@@ -40,7 +40,7 @@ def chosen_marker(ref: TermRef, term: str) -> str:
 
 def _picked(chosen: Sequence[str]) -> dict[tuple[str, str, str], list[str]]:
     """(term, table, column) -> the values picked for that term. A reading picked for one
-    term is never another's on the same column (review 72ad08d40, finding 1)."""
+    term is never another's on the same column."""
     found: dict[tuple[str, str, str], list[str]] = {}
     for c in chosen:
         if not c.startswith(VALUES):
@@ -186,7 +186,7 @@ def fragment_values(
     otherwise (its values not read, or the term a word of some: match_check). `seen`,
     when given, gets each fragment holding more than one value instead, left as it is:
     which of them the question means is the writer's to read again (answer.py), never
-    every one taken silently (2026-10-23: '%ype 2%' took type-2 complications)."""
+    every one taken silently ('%ype 2%' would take type-2 complications too)."""
     notes: list[Note] = []
     for m, i, c in reversed(_likes(spec)):
         term = contained_term(str(c.value))

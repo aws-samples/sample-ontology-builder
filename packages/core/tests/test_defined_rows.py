@@ -1,6 +1,6 @@
 """A share of compared measures divides by the rows the measure holds a value on
-(2026-10-23 flights: "지연된 항공편 비율" counted the cancelled flights, whose arrival
-delay is empty, in its denominator: 39.49% for 40.63%). Synthetic tables only."""
+("지연된 항공편 비율" with the cancelled flights, whose arrival delay is empty, in its
+denominator reads 39.49% for 40.63%). Synthetic tables only."""
 
 import sys
 from pathlib import Path
@@ -111,9 +111,9 @@ def test_the_note_names_the_ratio_and_each_measure_its_denominator_counted_on():
 
 
 def test_the_reason_says_the_denominator_counted_not_every_row():
-    """2026-10-24 flights v4: the reason said "전체 운항 건수로 나눴습니다" beside SQL dividing
-    by the flights with an arrival delay. The whole count named is the rows counted; a
-    sentence still saying the whole as what it divided by goes; others stay."""
+    """A reason saying "전체 운항 건수로 나눴습니다" beside SQL dividing by the flights with an
+    arrival delay. The whole count named is the rows counted; a sentence still saying
+    the whole as what it divided by goes; others stay."""
     from core.query.defined_rows_said import defined_rows_unsaid
 
     known = snapshot([TRIPS], metrics=[TRIPS_N, LATE_N])
@@ -158,8 +158,8 @@ def test_the_answer_shows_the_reason_as_counted():
 
 
 def test_a_whole_count_selected_in_the_spec_or_its_definition_stays_whole():
-    """Review db2943084 No 2: the rows without a delay, included as the question and the
-    total's definition say, were taken out of it (33.3% for 25%)."""
+    """The rows without a delay, included as the question and the total's definition
+    say, stay in it (taken out, 33.3% for 25%)."""
     from test_query_semantics import _ran as ran
 
     whole = TRIPS_N.model_copy(update={"description": "지연 값이 없어도 포함하는 전체 운행 건수"})
@@ -181,7 +181,7 @@ def test_a_whole_count_selected_in_the_spec_or_its_definition_stays_whole():
 
 
 def test_a_whole_period_is_no_whole_count():
-    """Review 2b385c754 No 2: "전체 기간" says the period, not the rows counted."""
+    """The words "전체 기간" say the period, not the rows counted."""
     from test_query_semantics import _ran as ran
 
     known = snapshot([TRIPS], metrics=[TRIPS_N, LATE_N])
@@ -413,8 +413,8 @@ def test_normalization_preserves_an_unsupported_explicit_population():
 
 
 def test_a_sum_of_a_measure_over_a_count_of_rows_is_their_average():
-    """2026-10-26 flights v9: "운항당 평균 출발 지연" summed the delays over every flight,
-    the cancelled ones (no delay) counted as none: 1 of 4 rows' empty value divided too."""
+    """A figure "운항당 평균 출발 지연" is no sum of the delays over every flight, the cancelled
+    ones (no delay) counted as none: 1 of 4 rows' empty value would be divided too."""
     total = MetricKnowledge(
         id="d.trips.per_trip", name="per_trip", label="운행당 지연", table="d.trips",
         aggregation="sum", target_column="late", filters=[], time_column=None,
@@ -449,9 +449,9 @@ def test_a_sum_over_a_count_of_other_dated_rows_is_left_as_written():
 
 
 def test_a_sum_over_a_count_of_an_entity_keeps_every_one():
-    """main 862a25feb: ARPU (revenue over the players active) divided by the paying
-    players alone once a sum over a count read as an average. A count of an entity's
-    values (not one a row) is no count of the rows the sum is read on."""
+    """ARPU (revenue over the players active) must not divide by the paying players
+    alone, a sum over a count read as an average. A count of an entity's values (not one
+    a row) is no count of the rows the sum is read on."""
     from core.knowledge.namesakes import per_row
 
     trips = TRIPS.model_copy(

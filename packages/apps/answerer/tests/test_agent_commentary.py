@@ -301,8 +301,8 @@ def test_wrong_calendar_expansion_is_rejected_before_note_or_data_dispatch():
 
 
 def test_after_one_rejection_research_goes_on_without_the_note():
-    """04ad3d533 review 3: a model that writes an ungrounded note again is not sent back
-    again (each send-back costs a model call, until the limit failed the turn)."""
+    """A model that writes an ungrounded note again is not sent back again (each
+    send-back costs a model call, until the limit failed the turn)."""
 
     async def scenario():
         invented = "지난달(2026년 10월) 승인 건수를 확인하겠습니다."

@@ -2,17 +2,17 @@
 
 An analysis names each metric on its own, and a family's members are given each other's
 (family_metrics): one table then holds several metrics of one label, some computing the
-same figure, some another (2026-10-22 N review, No 6: nine "구성 성공률" on one table, and
-runs read 89.7% or 87.96% as the model picked). Here, once their tables' rows are
+same figure, some another (nine "구성 성공률" on one table, and runs read 89.7% or 87.96%
+as the model picked). Here, once their tables' rows are
 counted (keys verified, columns counted unique), before the knowledge is merged:
 
 - valid metrics of one table computing alike (the same aggregation, column, conditions
   however spelled, time column, and a denominator computing alike) are one: the first is kept,
   the others' labels and synonyms become its synonyms, and what divided by them divides
   by it. A count of the table's rows is one however keyed (counted.counts_rows: count(*),
-  the verified key's distinct values, another column counted one a row): 2026-10-23 review
-  O, No 3, "등록 완료 단말 수" by the key and "등록 시작 단말 수" by a second identifier,
-  one filter, asked back as two figures;
+  the verified key's distinct values, another column counted one a row), so "등록 완료
+  단말 수" by the key and "등록 시작 단말 수" by a second identifier, one filter, are not
+  asked back as two figures;
 - the same on the knowledge as merged, published ones too, but for those a person named
   (fold_published);
 - metrics of one table sharing a label and computing apart each keep their own, told
@@ -44,8 +44,7 @@ def per_row(
     """Whether `metric` is a sum of a measure column with no condition over a count of
     its table's rows (counts_rows) with none, on one time column, no whole count said:
     the plan counts the rows holding a value of it then (D32 ratio.defined), so it is
-    their average (2026-10-26 flights v9: "운항당 평균 출발 지연" beside "평균 출발 지연",
-    asked which)."""
+    their average (else "운항당 평균 출발 지연" beside "평균 출발 지연" is asked which)."""
     from core.query.plan.resolve_fields import _whole_defined
 
     over = by_id.get(metric.divide_by or "")
@@ -181,8 +180,8 @@ def fold_published(
     A re-analysis folds what it proposes into the published metric of its definition
     (merge._one_per_definition), but two published ones stayed two: once in, by a release
     before the rule or a run that read one invalid, every later analysis kept both, and a
-    question saying a word of both was asked which (2026-10-27: 77 such on one project's
-    tables, one of them two labels of one ratio, each published). Those a person's edit or
+    question saying a word of both was asked which (77 such on one project's tables, one
+    of them two labels of one ratio, each published). Those a person's edit or
     term names, or a proposal or a declined definition waits on, are never folded away
     (fold_alike's `keep`), nor those `waiting` (ids) for a different definition read once
     to be read again (merge.merge_source's readings); other tables' metrics are not this

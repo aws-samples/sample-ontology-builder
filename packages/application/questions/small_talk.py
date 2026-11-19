@@ -1,6 +1,6 @@
-"""A greeting or a thanks, answered by the API before any worker is asked (2026-10-05:
-"안녕" took 17 s, a cold worker, the newest data of 16 tables and a 105k-token model call
-to say hello). Only a question that is, once normalized, exactly one of these words is
+"""A greeting or a thanks, answered by the API before any worker is asked (asked as a
+question, "안녕" took 17 s, a cold worker, the newest data of 16 tables and a 105k-token
+model call to say hello). Only a question that is, once normalized, exactly one of these words is
 answered here, with a fixed reply in its language: "안녕, 어제 매출은?" is not one of them
 and is asked as any question. The words are a language's own, no project's."""
 

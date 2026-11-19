@@ -148,8 +148,8 @@ def licenses():
 
 
 def test_a_small_data_answer_keeps_its_rows_while_documents_are_compacted_first():
-    """O review 2026-10-23, fix 5: a 2-row answer compacted to its row count, and the
-    composed answer said it could not see the rows it had fetched."""
+    """A 2-row answer compacted to its row count left the composed answer saying it
+    could not see the rows it had fetched: the data's rows stay while documents go first."""
     messages = [
         {"role": "user", "content": [{"text": "질문"}]},
         batch(licenses(), start=0),
@@ -547,7 +547,7 @@ class CutDrafter:
 
 
 def test_a_response_cut_at_the_output_cap_is_composed_once_with_a_larger_cap():
-    """N review fix 5: the sixth call hit the 2,048-token cap and failed the turn. Now one
+    """A call that hit the 2,048-token cap failed the turn. Instead, one
     last compose_answer, with FORCED_COMPOSE_TOKENS, from what the turn read."""
     from application.questions.agent_loop import FORCED_COMPOSE_TOKENS
 

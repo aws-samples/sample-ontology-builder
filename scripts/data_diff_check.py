@@ -7,7 +7,7 @@ change set, for accurate replacement information), prints it, and fails when it 
 a resource, replaces or may replace one, or changes an existing one in any way but the
 data lake bucket's LifecycleConfiguration. A new resource is no change to what is there:
 added resources pass, with what comes with them (their outputs, the IAM statements of a
-new resource's policy), each of them an addition (d5, 2026-10-06: the copies bucket).
+new resource's policy), each of them an addition (a new bucket, say).
 
     uv run python scripts/data_diff_check.py
     (KNORIA_ALLOW_DATA_CHANGE=1 to deploy another change on purpose)

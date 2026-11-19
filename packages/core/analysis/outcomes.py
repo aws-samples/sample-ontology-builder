@@ -207,8 +207,8 @@ def _action_text(value: str, meaning: str, display: str) -> str:
     """The text a value's operation is read from: its screen label, else its meaning when
     a phrase ("잔액 부족 실패"), else its code. Never a sentence: one meaning "an agent
     reported configuring or unlocking succeeded" and another "a lock succeeded, kept while
-    an unlock is pushed" share words (agent, lock) and would be one operation (2026-10-22
-    I review, fix 9: a configuration's success rate counting a lock's)."""
+    an unlock is pushed" share words (agent, lock) and would be one operation (a
+    configuration's success rate counting a lock's)."""
     for text in (display, meaning):
         words = action_words(text)
         if words and (text is display or len(words) <= _PHRASE_WORDS):

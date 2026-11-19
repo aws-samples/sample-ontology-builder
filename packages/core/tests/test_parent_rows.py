@@ -186,7 +186,7 @@ def test_a_reference_dropped_beside_a_measured_one_of_its_concept_does_not_block
 
 
 def test_an_arrays_value_counted_repeating_now_is_not_held_unique():
-    """Review f8e882776 No 1: the hash list's value, unique in the active version, counted
+    """The hash list's value, unique in the active version, counted
     again with a hash twice: the count is the evidence, not the unchanged columns."""
     code = Concept(name="code", label="코드", identifiers=[f"{CODES}.value"])
     active = knowledge([RETIRED, code], codes_unique=[["value"]])

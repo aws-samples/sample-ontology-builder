@@ -1,4 +1,4 @@
-"""2026-10-23 Q review No 6 and No 47, synthetic: rates of one name on a result column
+"""Synthetic: rates of one name on a result column
 checked against the role's success and failure values (a disagreeing one is a definition
 pair for a person); a ratio a spec writes counting two different columns refused; a
 default filter's reach measured, and a table it does not reach said beside an answer."""
@@ -137,7 +137,7 @@ def _customer_concept(data):
 
 
 def test_a_default_filter_s_unreached_column_is_asked_before_anything_is_counted():
-    """2026-11-19: a table the asker's default filter does not reach is no table to count
+    """A table the asker's default filter does not reach is no table to count
     every customer's rows of: which column is theirs there is asked first."""
     from core.query.scope_choice import uncovered_choice
 
@@ -156,7 +156,7 @@ def test_a_default_filter_s_unreached_column_is_asked_before_anything_is_counted
         [(TICKETS, "customer_id", ["c-001"])]
     ]
     assert not any("전체" in o.label for o in asked.options)
-    # R review side finding 1: the spec already holds that table to the term's values,
+    # The spec already holds that table to the term's values,
     # on its own column or through a table it is joined to: counted with it, nothing asked.
     held = tickets.model_copy(
         update={"filters": [Condition(table=TICKETS, column="customer_id", op="=", value="c-001")]}

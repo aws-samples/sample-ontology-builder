@@ -17,7 +17,7 @@ from packages.apps.answerer.tests.test_source_answer_continuity import document,
 
 # Hang guards only: these scenarios finish in well under a second locally, but a shared CI
 # runner under the full suite can stall the loop for seconds (a [realtime-revoke] case hit
-# the old 8 s bound on 2026-10-31). No assertion depends on these values.
+# an 8 s bound). No assertion depends on these values.
 HANG_GUARD = 60
 STEP_GUARD = 20
 

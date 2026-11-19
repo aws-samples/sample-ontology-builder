@@ -290,7 +290,7 @@ def test_partition_keys_and_structural_columns_make_no_family_but_a_template_doe
     # However many partition keys beside it, one value is no template.
     keyed = ("region", "year", "month", "day", "hour")
     assert table_families([known("a_tags", shape, keyed), known("b_tags", shape, keyed)]) == []
-    # A region's copy of a four-column template and its date is (2026-10-22 review F10).
+    # A region's copy of a four-column template and its date is.
     four = ["user_id", "status", "amt", "order_id"]
     small = [known(f"orders_{r}", four, ("base_dt",)) for r in ("jp", "kr", "us")]
     assert [[t.id for t in f] for f in table_families(small)] == [
@@ -302,8 +302,8 @@ def test_partition_keys_and_structural_columns_make_no_family_but_a_template_doe
 
 
 def test_a_carried_ratio_divides_by_the_template_s_denominator():
-    """2026-10-22 review F6: a member's own metric of the denominator's name, defined
-    otherwise (every row, not the finished ones), is not what a carried rate divides by."""
+    """A member's own metric of the denominator's name, defined otherwise (every row,
+    not the finished ones), is not what a carried rate divides by."""
     done = Filter(column="attr_0", op="=", value="S")
     finished = Filter(column="attr_0", op="in", value=["S", "F"])
 
@@ -350,8 +350,7 @@ def test_a_carried_ratio_divides_by_the_template_s_denominator():
 
 
 def test_one_condition_spelled_two_ways_is_not_carried_twice():
-    """2026-10-22 review F26: `= 'S'` on one member and `in ['S']` on another are one
-    definition."""
+    """`= 'S'` on one member and `in ['S']` on another are one definition."""
     results = align_family_metrics(
         catalog(table("orders_a"), table("orders_b")),
         {
@@ -369,9 +368,9 @@ def test_one_condition_spelled_two_ways_is_not_carried_twice():
 
 
 def test_a_carried_ratio_keeps_its_own_member_s_denominator_not_the_first_of_that_name():
-    """2026-10-22 review (5): the ratio's template is the second member, whose `finished`
-    is the finished rows; the first member's `finished` is every row. Carried to the first,
-    the rate must still divide by the finished rows (50%, not 33.3%)."""
+    """The ratio's template is the second member, whose `finished` is the finished rows;
+    the first member's `finished` is every row. Carried to the first, the rate must
+    still divide by the finished rows (50%, not 33.3%)."""
     done = Filter(column="attr_0", op="=", value="S")
     finished = Filter(column="attr_0", op="in", value=["S", "F"])
 
@@ -436,10 +435,10 @@ def _sampled(name):
 
 
 def test_a_denominator_by_a_second_identifier_seen_unique_in_a_sample_is_kept():
-    """2026-10-23 review D1: a column seen once a row in a sample is no key. The average
-    over the second identifier's count, carried, divides by that count, never by the
-    member's count of its grain: a row out of the sample without the identifier makes
-    them 30 and 20. Made one only at publish, on the keys as counted (namesakes.py)."""
+    """A column seen once a row in a sample is no key. The average over the second
+    identifier's count, carried, divides by that count, never by the member's count of
+    its grain: a row out of the sample without the identifier makes them 30 and 20. Made
+    one only at publish, on the keys as counted (namesakes.py)."""
     results = align_family_metrics(
         catalog(table("orders_a"), table("orders_b")),
         {
@@ -459,9 +458,9 @@ def test_a_denominator_by_a_second_identifier_seen_unique_in_a_sample_is_kept():
 
 
 def test_one_definition_has_the_first_member_s_label_on_every_member():
-    """2026-10-23 review O, No 3: one condition labelled "등록 완료" on one region's copy and
-    "등록 시작" on another's. The first member's label, the other's kept as a synonym; not
-    where that label is the member's name of another figure."""
+    """One condition labelled "등록 완료" on one region's copy and "등록 시작" on another's. The
+    first member's label, the other's kept as a synonym; not where that label is the
+    member's name of another figure."""
     done = Filter(column="attr_0", op="=", value="S")
 
     def labelled(name, label, *filters):
@@ -494,7 +493,7 @@ def test_one_definition_has_the_first_member_s_label_on_every_member():
 
 
 def test_a_denominator_carried_under_a_name_of_its_own_is_never_labelled_by_that_name():
-    """2026-10-23 review O: "단말 수 (device_count_family)". A template's denominator the
+    """A denominator labelled "단말 수 (device_count_family)": a template's denominator the
     member defines otherwise under the same label is told apart by its conditions' values,
     or by the column it counts."""
     done = Filter(column="attr_0", op="=", value="S")

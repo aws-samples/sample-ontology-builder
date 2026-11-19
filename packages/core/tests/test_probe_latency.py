@@ -1,4 +1,4 @@
-"""Time an evaluation's answers spent waiting (2026-10-23 review S): probes still running
+"""Time an evaluation's answers spent waiting: probes still running
 once a value cannot decide, a default filter's value probed though every option holds
 it, and the spans that say where a turn's time went. Synthetic tables only."""
 

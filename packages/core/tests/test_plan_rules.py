@@ -1,5 +1,5 @@
 """The rows the plan leaves out by a rule are phase 1's: one entity graph for every path
-(knowledge.sql row_rules -> Inherited; e5's ruling of 2026-10-01). A rule passes down
+(knowledge.sql row_rules -> Inherited). A rule passes down
 only along a reference to its table's key (a pointer to another entity carries none), a
 row rule stays with its table, an entity's tables joined key to key are one check, each
 ancestor is checked once; a daily parent is read on the row's own day when the join is
@@ -243,7 +243,7 @@ def test_a_daily_parent_s_rule_reaches_through_its_key_on_the_day_the_answer_say
 
 def test_the_rules_whose_chains_begin_alike_are_checked_under_one_read_of_the_parent():
     """A subject's own rule and its owner's, reached through it: the subject is read
-    once, both rules checked on its row (the sample case read three parents again, 39x)."""
+    once, both rules checked on its row (not each parent read again for each rule)."""
     subjects = table(
         "x.subjects",
         [

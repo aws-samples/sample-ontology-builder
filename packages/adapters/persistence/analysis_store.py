@@ -172,7 +172,7 @@ class DynamoAnalysisRepository:
             # failed on the way (a timeout, a throttled or refused call) says nothing of
             # the record, for the caller to try again; read as
             # unreadable, a late failure task wrote a succeeded run failed from its
-            # summary (review f8e882776 No 3). Raised as RunReadFailed, asked again.
+            # summary. Raised as RunReadFailed, asked again.
             if not (
                 isinstance(error, (KeyError, ValueError))
                 or error_code(error) in ("NoSuchKey", "404")

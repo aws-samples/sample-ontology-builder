@@ -2,11 +2,11 @@
 
 A generated id (table_, metric_, join_, ... and 32 hex digits) costs the model some 25
 tokens each time it is read or written, and a wide prompt holds 900 to 1,300 of them: one
-counted at 122,348 input tokens was 98,436 with each id written as a short alias, the same
-knowledge (2026-11-18). Random hex is also what a model blends (the start of one id
-joined to the end of another, 2026-11-06).
+counted at about a fifth fewer input tokens with each id written as a short alias, the
+same knowledge. Random hex is also what a model blends (the start of one id joined to the
+end of another).
 
-The request's ids are minted here and read back here, nowhere else (11-06 design):
+The request's ids are minted here and read back here, nowhere else:
 
 - `mint` writes each generated id of the request's text as @T12 (a table), @M305 (a
   metric), @J4, @D2, @S1, @A0 (join, code list, code set, shared axis). The numbers are

@@ -53,7 +53,7 @@ def test_a_query_scanning_past_its_cap_is_stopped_while_it_runs_and_says_what_wa
     with pytest.raises(ScanStopped, match="스캔 상한") as stopped:
         run_query(Session(athena), target, "SELECT 1", poll_s=0, max_scanned_bytes=10 * 1024**3)
     # Stopped on the look that saw 12 GB, not left to finish; what it said it scanned once
-    # it ended is what is billed (2026-10-06: 15.5 GB seen at the stop, 66.0 GB billed).
+    # it ended is what is billed (15.5 GB seen at the stop can be 66.0 GB billed).
     assert athena.stopped == ["q1"]
     assert stopped.value.scanned_bytes == 5 * 4 * 1024**3
     assert stopped.value.billing_known

@@ -212,7 +212,7 @@ class _Counted(io.RawIOBase):
     ids=["values", "depth"],
 )
 def test_a_record_too_large_in_memory_is_refused_before_it_is_built(data, message):
-    """15 MB of `{},` in one record took 1 GiB of memory built whole (2026-10-10): the
+    """15 MB of `{},` in one record takes 1 GiB of memory built whole: the
     parser's events are counted, and the file is refused within its first reads."""
     stream = _Counted(data)
     tracemalloc.start()
@@ -224,8 +224,8 @@ def test_a_record_too_large_in_memory_is_refused_before_it_is_built(data, messag
         tracemalloc.stop()
     # 200,000 values of `{},` are 600 KB in; the whole record is 3 MB or more.
     assert stream.read_bytes < 1024**2 < len(data)
-    # Events with their paths, a string as long as the nesting, took 5 GB for `[` (CI's
-    # runner killed the suite, 2026-10-10): what is built stays a small multiple of a read.
+    # Events with their paths, a string as long as the nesting, would take 5 GB for `[`
+    # (enough to kill CI's runner): what is built stays a small multiple of a read.
     assert peak < 64 * 1024**2
 
 

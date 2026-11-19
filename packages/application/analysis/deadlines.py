@@ -50,7 +50,7 @@ QUEUE_TIMEOUT_SECONDS = 1209600
 # (round_reads.py), one worker invocation a round: this many rounds at most of each. Both
 # fit the pipeline's timeout with a quarter hour left for the stages around them (prepare,
 # profile, interpret, the graph, finalize), as one link and six publish rounds did before
-# the link ran in rounds (2026-10-11).
+# the link ran in rounds.
 LINK_ROUNDS = 2
 PUBLISH_ROUNDS = 5
 # A web source's crawl, one worker invocation a round (application.documents.web_sources:

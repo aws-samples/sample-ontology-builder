@@ -1,5 +1,5 @@
-"""A question over an inner one through the plan compiler (COMPILER-DESIGN.md §2.3 정의 표
-`over.inner`): the inner query's rows, counted again."""
+"""A question over an inner one through the plan compiler (COMPILER-DESIGN.md §2.3, definition
+table `over.inner`): the inner query's rows, counted again."""
 
 import sys
 from datetime import date
@@ -131,7 +131,7 @@ def test_an_inner_figure_of_gaps_is_said_by_its_label():
 
 
 def test_an_outer_time_bucket_of_an_inner_value_is_a_breakdown_with_no_calendar():
-    """(e5's ruling Q2, D9's own-time rule) Payers by the day of their last payment: the
+    """(D9's own-time rule) Payers by the day of their last payment: the
     bucket is of a value of the inner rows, not any figure's own time, so it groups those
     rows like bins and walks no calendar: no day of 0 between or around them. Phase 1
     reads it the same way."""
@@ -155,10 +155,10 @@ def test_an_outer_time_bucket_of_an_inner_value_is_a_breakdown_with_no_calendar(
 
 
 def test_a_figure_of_two_outer_ones_by_a_bucket_of_an_inner_value_walks_no_calendar_either():
-    """Oracle 7994 (2026-10-05): with a figure of two outer ones beside them, the outer
-    counts by the month of an inner date walked a calendar on both compilers then, a row of 0
-    for a day no inner row was of. An inner query's result has no dated columns (D9): the
-    bucket groups its rows, as without the figure."""
+    """Oracle seed 7994: with a figure of two outer ones beside them, the outer counts by
+    the month of an inner date walk no calendar on either compiler, no row of 0 for a day
+    no inner row is of. An inner query's result has no dated columns (D9): the bucket
+    groups its rows, as without the figure."""
     from core.query.spec import Derived
 
     last_day = InnerQuery(
@@ -189,10 +189,10 @@ def test_a_figure_of_two_outer_ones_by_a_bucket_of_an_inner_value_walks_no_calen
 
 
 def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_the_definition():
-    """over step 1 (b1, 2026-10-03; the repeat buyers' shape, 15 stored specs): the share
-    of the inner rows whose figure is at least k was plan.unplanned while phase 1 answered.
-    A figure of two outer ones in a group is planned as a table's (D20), with the
-    interpreter's own definition beside it; one read along time stays unplanned."""
+    """The repeat buyers' shape: the share of the inner rows whose figure is at least k is
+    planned, as phase 1 answers it. A figure of two outer ones in a group is planned as a
+    table's (D20), with the interpreter's own definition beside it; one read along time
+    stays unplanned."""
     from oracle.engine import differ
     from oracle.generator import RandomChooser, over_example
     from oracle.shapes import shapes_of
@@ -224,10 +224,9 @@ def test_a_ratio_of_two_outer_counts_over_an_inner_query_answers_as_the_definiti
 
 
 def test_an_outer_column_is_read_by_its_inner_position_whatever_table_is_written():
-    """정의 표 over.inner: d1 with no table, or with the inner one's written beside it, is
-    the inner result's d1, as phase 1 read it (over_columns); a table written is said not
-    read (over.table_ignored). The plan refused it (over.column) where phase 1 answered
-    right (csv player_total_bins, 6.2)."""
+    """Definition table over.inner: d1 with no table, or with the inner one's written
+    beside it, is the inner result's d1, as phase 1 read it (over_columns); a table written
+    is said not read (over.table_ignored), never refused (over.column)."""
 
     expected = [("aos", 1), ("ios", 2)]
     for written in (None, "dw.pay"):
@@ -244,7 +243,7 @@ def test_an_outer_column_is_read_by_its_inner_position_whatever_table_is_written
 
 
 def test_new_subjects_by_their_first_day_are_added_up_along_the_days_their_rows_bound():
-    """2026-10-07 (golden, phase 1 answered and the plan refused): new payers by the day of
+    """A golden case phase 1 answers, which the plan must not refuse: new payers by the day of
     their first payment, an inner query's, and their running total. A figure read along
     the bucket walks the calendar the inner rows bound (D20): a day no one first paid on
     is a row of 0, its running total carried. No note says the inner result's first day
@@ -275,7 +274,7 @@ def test_new_subjects_by_their_first_day_are_added_up_along_the_days_their_rows_
 
 
 def test_a_share_of_an_inner_column_s_distinct_subjects_reads_them_one_row_each():
-    """2026-10-07 (golden, phase 1 answered and the plan refused): payers by platform,
+    """A golden case phase 1 answers, which the plan must not refuse: payers by platform,
     each of them once a platform (the inner rows are one per payer and platform), as a
     share of all. Their distinct count adds up across the platforms the outer breakdown
     keeps (D20, phase 1's _one_row_each); one it does not keep would not, and is refused."""
@@ -307,10 +306,11 @@ def test_a_share_of_an_inner_column_s_distinct_subjects_reads_them_one_row_each(
 
 
 def test_the_inner_rows_are_the_subjects_its_figures_count_of_their_own_conditions():
-    """정의 표 over.inner (over.population): u1 paid on aos and ios, u2 on ios. An inner
-    figure of aos alone has u1 alone as its rows; two figures, of aos and of a platform no
-    one paid on, have the rows either counts (u1), each its own among them; of aos and of
-    ios, both payers (planned as the rows any figure counts, was plan.unplanned)."""
+    """Definition table over.inner (over.population): u1 paid on aos and ios, u2 on ios. An
+    inner figure of aos alone has u1 alone as its rows; two figures, of aos and of a
+    platform no one paid on, have the rows either counts (u1), each its own among them; of
+    aos and of ios, both payers (planned as the rows any figure counts, was
+    plan.unplanned)."""
     aos, ios, web = (
         Condition(table="dw.pay", column="platform", op="=", value=v) for v in ("aos", "ios", "web")
     )

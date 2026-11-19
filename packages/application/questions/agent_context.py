@@ -8,9 +8,9 @@ its ids, and every cut says where it is. Compaction replaces the oldest results 
 goes well below the trigger, so it happens rarely in a turn and a cached transcript prefix
 is rewritten once from the oldest compacted result, not on every model call. A small data
 answer keeps its rows through the first round (documents and large results go first): an
-answer composed after compaction still reads the figures it fetched (O review 2026-10-23,
-fix 5: a 2-row license answer compacted to its row count, and the answer said it could not
-see them). Only when that is not enough are those rows dropped as well.
+answer composed after compaction still reads the figures it fetched (a 2-row answer
+compacted to its row count left the answer saying it could not see them). Only when that
+is not enough are those rows dropped as well.
 """
 
 import json
@@ -352,7 +352,7 @@ def gathered(messages: list[dict[str, Any]]) -> list[str]:
 
 def answered_text(result: dict[str, Any]) -> str:
     """What an answered data result says: its message, else its rows (_rows_text: an
-    answered ask's message is empty, Q review No 7); "" for any other result."""
+    answered ask's message is empty); "" for any other result."""
     if result.get("status") != "answered":
         return ""
     if str(result.get("message") or "").strip():

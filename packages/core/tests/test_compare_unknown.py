@@ -1,8 +1,8 @@
-"""A compare is over values known (ruled 2026-10-03): an additive figure of a group with no
-rows is 0 (D6's empty cell) and compared as 0; a figure whose value is unknown (a sum of
-values all NULL) is compared with nothing, so no compare keeps it. Phase 1 compared with IS
-[NOT] DISTINCT FROM: an unknown stored count against 6 was kept as "different" (live
-golden, csv guilds), two unknowns kept as "equal"."""
+"""A compare is over values known: an additive figure of a group with no rows is 0 (D6's
+empty cell) and compared as 0; a figure whose value is unknown (a sum of values all
+NULL) is compared with nothing, so no compare keeps it. Compared with IS [NOT] DISTINCT
+FROM, an unknown stored count against 6 would be kept as "different", two unknowns as
+"equal"."""
 
 from datetime import date
 

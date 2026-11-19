@@ -391,8 +391,8 @@ def test_a_replayed_metric_added_before_the_rule_is_named_by_its_name():
 
 
 def test_a_condition_on_a_missing_value_types_no_value():
-    """2026-10-26 flights: a count of the rows with no time ("x is null") on a number
-    column was refused as the empty value not being a number."""
+    """A count of the rows with no time ("x is null") on a number column is not refused
+    as the empty value not being a number."""
     added = apply_changes(
         snapshot(),
         [

@@ -106,8 +106,7 @@ def in_period(column: BoundColumn, ref: exp.Expr, start: date, end: date) -> exp
     if kind.startswith("timestamp"):
         # Half-open, the end the next day's midnight as a literal: an end written as the
         # last day's midnight plus a day was read (the answer's read, a person) as an end
-        # before the last day (live 2026-10-22, "2024년"). Through the last day a date
-        # holds, no end.
+        # before the last day (asked of "2024년"). Through the last day a date holds, no end.
         low = exp.GTE(this=ref.copy(), expression=cast(string(f"{start} 00:00:00"), "TIMESTAMP"))
         if end >= date.max:
             return low
@@ -154,7 +153,7 @@ def compare(p: BoundPredicate, ref: exp.Expr) -> exp.Expr:
         return exp.Between(this=ref.copy(), low=low, high=high)
     if p.op == "like":
         # A text's containment whatever its letters' case: '%Diabetes%' read "... type 2
-        # diabetes mellitus" too (2026-10-22). One term contained (%term%) is that term as
+        # diabetes mellitus" too. One term contained (%term%) is that term as
         # a word (query/words.py): not "Prediabetes". An exact value (=, in) stays exact.
         from core.query.words import bounded, contained_term, word_pattern
 
@@ -176,8 +175,8 @@ def _whole_days(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
     """§2.3: a condition of days (YYYY-MM-DD) on a time-of-day column reads whole days,
     as a period does (in_period): `= d` is [d, d+1), `between a and b` [a, b+1), `<= d`
     before d+1, `> d` from d+1; `<` and `>=` are at d's midnight already. A day as an
-    instant (its 00:00) left the last day's rows out (eval 2026-10-20). None: not such
-    a condition (a value with a time of day is the instant it says)."""
+    instant (its 00:00) left the last day's rows out. None: not such a condition (a value
+    with a time of day is the instant it says)."""
     if not p.column.type.lower().startswith(_INSTANTS) or p.op not in _DAY_OPS:
         return None
     if not p.values or not all(_DAY.fullmatch(v) for v in p.values):
@@ -216,8 +215,7 @@ def _text_days(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
     ("2026-07-31 04:58:44", "20260731045844", either when not measured) as its DATE; a
     compact day's text with the days written compact, as text, so a partition prunes. An
     ISO day's text compares as written already. Compared as text, BETWEEN '2026-07-31'
-    AND '2026-07-31' left that day's rows out (N review 2026-10-22, No 43). None: not
-    such a condition."""
+    AND '2026-07-31' left that day's rows out. None: not such a condition."""
     form = p.column.form
     if form not in (*_READ_AS_DAY, "compact_date") or p.op not in _TEXT_DAY_OPS:
         return None
@@ -265,9 +263,9 @@ def _text_instants(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
     """§2.3: a condition of times of day on a text column written as ISO times compares
     instants, both sides read as TIMESTAMPs (iso_instant), never as text: '2026-07-31
     00:00:30' against 2026-07-31T00:00:10Z as strings compares ' ' with 'T', and a bound
-    is kept to its second (bc73f5177 review: a range read as its whole day counted 5, not
-    3). A literal with an offset is its UTC instant (7a258b7f6 review: a +09:00 day read
-    as UTC's counted 2, not 3); every value of a list is one of its instants (= or in).
+    is kept to its second (a range read as its whole day counted 5, not 3). A literal
+    with an offset is its UTC instant (a +09:00 day read as UTC's counted 2, not 3); every
+    value of a list is one of its instants (= or in).
     None: not such a condition."""
     if p.column.form != "iso_time" or p.op not in _INSTANT_OPS or not p.values:
         return None

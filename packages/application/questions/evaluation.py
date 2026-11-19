@@ -544,8 +544,8 @@ def evaluate(
     report, so two runs compare only when they were asked on the same day.
 
     `later_at(day)`: the later paths (by name) as they are asked on `day`; each case's are
-    of its own day (`as_of`, else the run's), as its QuerySpec is (2026-10-05: a case of
-    07-29 told the later paths the run's day as today). Without it, `ontop` and `direct`
+    of its own day (`as_of`, else the run's), as its QuerySpec is (else a case of its own
+    day told the later paths the run's day as today). Without it, `ontop` and `direct`
     are asked as they are, whatever the case's day."""
     snapshot = runner.snapshot(project_id)
     started = datetime.now(UTC)

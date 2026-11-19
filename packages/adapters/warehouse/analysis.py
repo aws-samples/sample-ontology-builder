@@ -29,7 +29,7 @@ def profile_source_table(source: Source, table: Table, meter: ScanMeter) -> Tabl
 
 # A source's session (and so its Athena client) is kept this long and shared by every
 # query of the source and policy: credentials a session assumes last 900 s or more, and
-# making one took about 0.4 s a query (2026-10-23 review S, F).
+# making one took about 0.4 s a query.
 SESSION_KEPT_S = 600.0
 _SESSIONS: dict[tuple[Any, ...], tuple[float, Any]] = {}
 _SESSIONS_LOCK = threading.Lock()

@@ -1,7 +1,7 @@
 """A read after a write sees the write: every read of the table's own items is strongly
 consistent (ConsistentRead), so a status the API has just written is what it answers and
-what the screen's next poll reads. After 다시 분석, the document's POST answered the
-analyzed record it had just replaced, and the screen stopped polling (2026-10-01).
+what the screen's next poll reads. After a re-analysis ("다시 분석"), the document's POST
+answered the analyzed record it had just replaced, and the screen stopped polling.
 
 Only a secondary index cannot be read so (DynamoDB refuses it); its readers are named
 here. Fake tables cannot show eventual consistency, so the reads' arguments are checked:

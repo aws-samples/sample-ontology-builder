@@ -37,7 +37,7 @@ _STEPS = {
 
 # The most entries one Trino sequence() holds: past it the query fails
 # (INVALID_FUNCTION_ARGUMENT: result of sequence function must not have more than 10000
-# entries; 2026-10-20, five definition pairs of tables whose rows' dates span decades).
+# entries), as on definition pairs of tables whose rows' dates span decades.
 SEQUENCE_MOST = 10_000
 # The most runs written out between days known when compiled; past it they are counted by
 # the query as between days the rows say (a calendar of centuries of days).
@@ -55,7 +55,7 @@ def _sequence(spine: TimeSpine, low: exp.Expr, high: exp.Expr) -> exp.Expr:
     while starts and len(starts) <= RUNS_WRITTEN:
         # None past the last day a date holds: a calendar ending on a 9999-12-31 sentinel
         # starts no run after it (held at date.max, the run after never passed it and the
-        # loop never ended; review 2026-10-22, F30).
+        # loop never ended).
         after = _shifted(starts[-1], spine.grain, SEQUENCE_MOST)
         if after is None or hi is None or after > hi:
             break
@@ -136,8 +136,8 @@ def _laid(spine: TimeSpine, day: exp.Expr) -> exp.Expr:
 def _rows_on_calendar(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> _Rel:
     """A calendar of one group: every bucket, its row of the figures joined. A row outside
     the calendar (a bucket past the cover the calendar is bounded by: a date other than
-    the one the cover is of, 2026-10-07, oracle 1359) or of no date keeps its own bucket:
-    the calendar adds buckets, it never takes a row away (D9)."""
+    the one the cover is of, oracle seed 1359) or of no date keeps its own bucket: the
+    calendar adds buckets, it never takes a row away (D9)."""
     periods, r = ctx.names("c"), ctx.names("r")
     axis = spine.axis
     own = cast(col(r, axis), "DATE")

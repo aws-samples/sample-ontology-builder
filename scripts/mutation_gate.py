@@ -17,9 +17,9 @@ gate until it is removed.
 
     mise run mutation                  the plan modules changed from main (git), each at
                                        or above its baseline (mutation_baseline.json)
-    mise run mutation --full           every module (3 h 26 min on 12 cores in 2026-09; 14.5k
-                                       mutants and about 8 h in 2026-10): at a release of
-                                       the plan, and after a module is split or renamed
+    mise run mutation --full           every module (about 14.5k mutants and hours on 12
+                                       cores): at a release of the plan, and after a
+                                       module is split or renamed
     ... --modules lower,resolve        these modules, changed or not (tests added for them)
     ... --raise-baseline               the modules run written as the new baseline, where
                                        they rose (a reviewed change of the JSON)
@@ -31,8 +31,8 @@ names: test_plan_types, which runs mypy (minutes a mutant, and it judges types, 
 answers); the oracle package, whose surveys run only with KNORIA_ORACLE=1; and the two
 sweeps over the compiler's answers, trino_conformance and figures_metamorphic (13-16 s a
 run, which each of the thousands of mutants reaching the compilers would run again; the
-normal suite and the oracle hold them), and the golden corpus, the plan's since
-2026-10-07 (310 cases, 2.5 min a run). The list is derived, written to
+normal suite and the oracle hold them), and the plan's golden corpus (310 cases, 2.5
+min a run). The list is derived, written to
 [mutmut] (`--write-selection`), and lint and the commit hook fail when it is not the
 derived one (`--check-selection`): a test of the plan left out would kill nothing, silently
 (alike_tables, code_values and row_identity were, each found late). Any change to the list
@@ -42,8 +42,8 @@ makes mutmut run every mutant again.
     ... --check-selection              exit 1 when the written list is not the derived one
 
 A unit that changes a file under plan/ hands off with `--modules` of the plan modules it
-changed at or above their baselines, beside its oracle (d5, 2026-10-05: step 4/5 changed
-single and __init__ unmutated, and the flip found them under their baselines). A test
+changed at or above their baselines, beside its oracle (modules changed unmutated are
+otherwise found under their baselines only when a shape is switched). A test
 module that drives the plan is in the selection ([mutmut]), or its kills are not
 counted.
 
@@ -55,7 +55,7 @@ tests became, so a full run also judges again each function whose tests changed 
 reach it): a weakened or deleted test no longer leaves its mutants killed. A module
 named, or changed, is run again whole by mutmut itself.
 
-Before a shape is switched (d5, 2026-10-03): every module on the switched path, run on
+Before a shape is switched: every module on the switched path, run on
 the commit that switches it (an earlier --full, then the incremental run on that commit);
 the rest of the full run follows and a failure there is a finding, not a block. The
 switched path is wider than what this gate mutates: [mutmut] only_mutate is the plan
@@ -432,7 +432,7 @@ def _mutants(modules: set[str] | None) -> list[Mutant]:
 
 # mutmut keeps a mutant's verdict while its function's code is unchanged, whatever its
 # tests became: a test weakened or deleted leaves a killed mutant killed (the gate reads
-# high), a test added kills no survivor kept (2026-10-06: nodes' own_time_key). Each
+# high), a test added kills no survivor kept. Each
 # function's verdicts are kept here with a digest of the test files that reach it, and
 # judged again when they change.
 DIGESTS = "gate-test-digests.json"  # in MUTMUT/mutants/, beside mutmut's own

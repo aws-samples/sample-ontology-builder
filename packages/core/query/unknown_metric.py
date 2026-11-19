@@ -1,13 +1,12 @@
 """What the model's retry is told beside an unknown metric id: the real ids it may have
 meant to copy.
 
-Metric ids are long random hex. The model sometimes writes one whose start is one real
-metric's and whose end is another's (2026-11-06, an AdventureWorks catalog: the start of
-the internet sales metric joined to the end of another metric's id, in 2 of 13 answers).
-Its retry was told only "[metric.unknown] 없는 지표 <id>", and wrote a blend again. The
-retry is now also shown the real metrics whose id shares a start or an end with what it
-wrote, by id and label, and picks again itself. The server picks none: an unknown id
-is still refused, and nothing is matched to a metric on the server's own guess.
+Metric ids are long random hex. The model sometimes writes one whose start is one real metric's and
+whose end is another's (the start of the internet sales metric joined to the end of another metric's
+id). Told only "[metric.unknown] 없는 지표 <id>", its retry writes a blend again. So the retry is
+also shown the real metrics whose id shares a start or an end with what it wrote, by id and label,
+and picks again itself. The server picks none: an unknown id is still refused, and nothing is
+matched to a metric on the server's own guess.
 """
 
 from core.knowledge.model import KnowledgeSnapshot

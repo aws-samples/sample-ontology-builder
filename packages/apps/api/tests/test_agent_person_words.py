@@ -37,8 +37,8 @@ def test_earlier_turns_of_the_conversation_are_the_person_s_words_too():
 
 
 def test_an_unrelated_later_question_is_read_by_its_own_words():
-    """2026-10-28: two earlier turns naming one service carried it into a question
-    about another service's devices."""
+    """Two earlier turns naming one service do not carry it into a question about
+    another service's devices."""
     first = turn("t1", "I am user-0042. Which Bravo licenses are nearly full?", 0)
     second = turn("t2", "I am user-0042. Bravo 다운로드 대기 조건은?", 1)
     now = turn(

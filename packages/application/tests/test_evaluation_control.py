@@ -99,7 +99,7 @@ def test_pinning_can_write_only_a_private_cache_and_never_an_operational_artifac
 
 
 def test_queries_run_together_holding_the_lock_only_to_reserve_and_settle_the_budget():
-    """Review S, A: the run lock held across a query made every query of an evaluation
+    """The run lock held across a query made every query of an evaluation
     wait for the one before it. Two now run at once, their caps within what is left; a
     third that would start with less than it gets once they settle waits for them."""
     import threading

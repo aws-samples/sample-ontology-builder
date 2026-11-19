@@ -28588,7 +28588,7 @@
     },
     "type": "object",
     "title": "QuestionSpend",
-    "description": "What a question spent that ended with no answer to carry it (failed): its model\ncalls' tokens and its queries' billed bytes (db2943084 review 6). A failure is no\nanswer: kept beside its error, never as one."
+    "description": "What a question spent that ended with no answer to carry it (failed): its model\ncalls' tokens and its queries' billed bytes. A failure is no answer: kept beside its\nerror, never as one."
    },
    "RaiseCaps": {
     "properties": {

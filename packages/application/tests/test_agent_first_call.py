@@ -1,7 +1,7 @@
 """The first response is asked after one check and one save of the turn: a check is a few
 reads (turn, question, scope, knowledge), and the loop made four and two saves with no
-work between them before the first model call (2026-10-28: 0.55 s of the turn's first
-event, locally against the deployed tables)."""
+work between them before the first model call (0.55 s of the turn's first event,
+locally against the deployed tables)."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta

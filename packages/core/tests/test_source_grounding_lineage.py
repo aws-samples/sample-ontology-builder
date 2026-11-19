@@ -276,7 +276,7 @@ def _defined_on_the_root(revision):
 
 
 def test_a_term_defined_on_the_root_is_not_read_through_its_child_alone(case):
-    """04ad3d533 review 4: the child is the root's data for the term's records, never for
+    """The child is the root's data for the term's records, never for
     a condition the term is defined by on the root's own columns."""
     snapshot, revision, ids = case
     _defined_on_the_root(revision)

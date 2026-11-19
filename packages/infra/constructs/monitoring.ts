@@ -108,7 +108,7 @@ export class Monitoring extends Construct {
       label: 'failed %',
       period: HOUR,
     });
-    // Two weeks to 2026-10-10: 77 runs, none raised; p90 43 s, the slowest 75 s; the
+    // Over two weeks: 77 runs, none raised; p90 43 s, the slowest 75 s; the
     // dearest day $6.5 (knoria_ops cost). Each threshold is well past what is usual.
     this.alarm(
       'AnswerFailureRate',

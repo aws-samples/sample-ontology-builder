@@ -59,7 +59,7 @@ class ReuseContext(Input):
 class ReviewInput(VersionInput):
     choices: list[CollectionChoice] | None = Field(default=None, max_length=2000)
     # The person's whole term list replaces the draft's (the review body is in S3, not the
-    # draft's item). A customer's three specs gave 821 terms (2026-10-17): 300 refused
+    # draft's item). Three specs gave 821 terms: a limit of 300 refused
     # every save of them, the person's dropping of conflicting ones included.
     terms: list[TermChoice] | None = Field(default=None, max_length=MAX_REVIEW_TERMS)
     accepted: list[str] | None = Field(default=None, max_length=30000)

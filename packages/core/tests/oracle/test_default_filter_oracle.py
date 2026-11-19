@@ -1,4 +1,4 @@
-"""정의 표 scope.default_filter on the plan compiler: a person's default filter, applied
+"""Definition table scope.default_filter on the plan compiler: a person's default filter, applied
 by the code to a drawn spec naming no value of its column, answers as the interpreter
 counts the spec it made, and as the interpreter counts the drawn spec with the condition
 written by hand where the rows of that table are counted (the spec's conditions, the
@@ -72,8 +72,8 @@ def _another_value(condition: dict, ref: TermRef) -> bool:
     column held (= or in, no code set) to exactly the refer's values. One holding it to
     them is the asker's own scope said again, not another: the default still holds
     everywhere its table's rows are counted (draw 418: a figure's own iOS condition, the
-    default iOS). A test of its nulls holds no value and names none other (review
-    2026-10-22 F11): neither another scope nor the asker's."""
+    default iOS). A test of its nulls holds no value and names none other: neither
+    another scope nor the asker's."""
     if condition["op"] in ("is null", "is not null"):
         return False
     value = condition["value"]

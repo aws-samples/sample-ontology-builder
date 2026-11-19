@@ -1,5 +1,5 @@
 """A question saying who asks, of a default filter that would decide whose rows it counts
-(query/scope_choice.py; user ruling 2026-10-23): asked back, the default's reading against
+(query/scope_choice.py): asked back, the default's reading against
 every customer's, each with its figure; a plain question keeps the default; the person's
 pick is the conversation's. Synthetic: the devices of test_default_filter, by hand:
 svc-x devices of c-001: 2; of every customer: 4."""
@@ -79,9 +79,9 @@ def test_the_person_s_pick_is_carried_in_the_conversation():
 
 
 def test_picking_every_customer_lifts_only_that_default_every_other_kept():
-    """Review b94768e6c (the draft): a second default (active items only) stayed on the
-    rows though the person picked only every customer. By hand, svc-x and ACTIVE: c-001 2,
-    every customer 4; with the inactive d6 (c-001) and d7 (c-002) unlifted: 6."""
+    """A second default (active items only) stays on the rows when the person picks only
+    every customer. By hand, svc-x and ACTIVE: c-001 2, every customer 4; with the
+    inactive d6 (c-001) and d7 (c-002) unlifted: 6."""
     active = TermKnowledge(
         term="활성 항목만", meaning="기본 집계는 활성 상태인 항목만 포함한다.",
         refers=[TermRef(table=DEVICES, column="state", values=["ACTIVE"])],
@@ -102,8 +102,8 @@ def test_picking_every_customer_lifts_only_that_default_every_other_kept():
 
 
 def test_picking_every_customer_keeps_another_identifier_s_default():
-    """Review 363ff596b: with a branch default beside the customer's, picking every
-    customer lifted both (4 rows, not 2). By hand, svc-x ACTIVE devices of branch-1
+    """With a branch default beside the customer's, picking every customer lifts the
+    customer's alone (2 rows, not 4). By hand, svc-x ACTIVE devices of branch-1
     (d1, d3, d4; d3 is svc-y): c-001 d1 -> 1; every customer d1, d4 -> 2."""
     from core.knowledge.model import ColumnKnowledge
 
@@ -138,8 +138,8 @@ def test_picking_every_customer_keeps_another_identifier_s_default():
 
 
 def test_a_question_naming_the_default_s_own_customer_is_not_asked_whose_rows():
-    """2026-10-28: "(관리자 계정 기준)" beside the default customer's own id asked ours or
-    every customer; the question said whose rows. Answered within the default."""
+    """The words "(관리자 계정 기준)" beside the default customer's own id says whose rows: answered
+    within the default, not asked ours or every customer."""
     known = knowing()
     for question in (
         "(관리자 계정 기준) c-001 고객의 서비스 svc-x 디바이스 수",

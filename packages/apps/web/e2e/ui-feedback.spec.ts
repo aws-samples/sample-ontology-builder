@@ -2,7 +2,7 @@ import { conversationHistory, answerExplorer } from './conversation-navigation';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { showcase, showcaseQuestions, showcaseSnapshot, knowledgePage } from './showcase';
 
-// The user's four notes on the live site (2026-10-04), over the made-up shop: the
+// Four fixes on the live screens, over the made-up shop: the
 // exclusion picked from a column's values, the no-value proposals kept to one line, and
 // the answer's model framed and centred, a tall table too. UIFB_SHOTS=dir keeps pictures.
 

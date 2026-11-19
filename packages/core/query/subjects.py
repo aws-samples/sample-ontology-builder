@@ -1,8 +1,7 @@
-"""Whose rows another table's are: the one decision of the counted rows' subject, for
-the compiler (the plan's rows_in and point.pick; the
-same graph-sharing as the rule graph, e5's ruling of 2026-10-02). The subject is the
-one the question states, else the one the counted columns name, else the nearest by
-join path; two left equally near are not chosen between."""
+"""Whose rows another table's are: the one decision of the counted rows' subject, for the compiler
+(the plan's rows_in and point.pick; the same graph-sharing as the rule graph). The subject is the
+one the question states, else the one the counted columns name, else the nearest by join path; two
+left equally near are not chosen between."""
 
 from collections.abc import Callable, Set
 from typing import NamedTuple

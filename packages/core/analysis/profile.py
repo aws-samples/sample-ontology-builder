@@ -118,8 +118,8 @@ class TableProfile(BaseModel):
     error: str = ""
     # Why a read of it failed when the cause is outside the data, coded (athena.
     # outside_the_data: access.denied, engine.busy); "" when none did, or the data's own.
-    # A run with one fails, rather than publish what was not read (2026-10-06: 11 of 17
-    # tables refused a grant, and the version was published active).
+    # A run with one fails, rather than publish what was not read (a version whose tables
+    # mostly refused a grant would be published active).
     cause: str = ""
 
 
@@ -234,8 +234,8 @@ def profile_sql(
 
 # A column whose sample shows at most this many distinct values is a code or a flag:
 # its values are read over the whole pinned partition, for those the sample missed. A
-# sample of 5,000 rows misses a value a few rows hold: measured on a warehouse copy
-# (2026-10-09), 6 of 188,786 rows held a new-user flag's 1, 37 a status code's other
+# sample of 5,000 rows misses a value a few rows hold: measured on a warehouse copy,
+# 6 of 188,786 rows held a new-user flag's 1, 37 a status code's other
 # value, and 26 code columns knew one value only.
 FEW_VALUES = 40
 

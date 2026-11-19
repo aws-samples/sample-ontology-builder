@@ -1,11 +1,11 @@
 """What the compiled SQL of the real questions weighs (docs/local/golden/live.json, not
 committed: it names a customer's tables; skipped without it): the tables each reads and
-the EXISTS checks the row rules add, against the release deployed before 1.1 (e945403).
+the EXISTS checks the row rules add, against the release deployed before 1.1.
 
 Release 1.1 applies every ancestor's rule (COMPILER-DESIGN.md 2.3), which reads more by
 definition: one check per reference to an entity whose rule passes down, its tables read
-together. It must not read the same rule twice along one path (8537c6e did: 37 table
-reads and 29 EXISTS in one question, the same exclusion ten times).
+together. It must not read the same rule twice along one path (which made 37 table reads
+and 29 EXISTS in one question, the same exclusion ten times).
 """
 
 import json
@@ -27,8 +27,8 @@ from core.query.plan import PlanRefusal
 
 LIVE = live_corpus()
 
-# e945403 over the same 81 compiled questions (/tmp/c2_cost.py, 2026-09-27): table reads
-# per query, mean and most; EXISTS per query, most.
+# The release before 1.1 over the same compiled questions: table reads per query, mean and
+# most; EXISTS per query, most.
 BEFORE_READS_MEAN = 1.28
 BEFORE_READS_MAX = 11
 BEFORE_EXISTS_MAX = 3
@@ -36,8 +36,9 @@ BEFORE_EXISTS_MAX = 3
 # to an entity is a check of its own (a buyer and a seller): the heaviest question counts
 # a character's goods, which refer to their character by client_ref and to their user by guid
 # and through the character, beside another table's goods of the user. 1.4x the mean,
-# 1.6x the most and one check more leave room for one more reference; 8537c6e (2.54, 37,
-# 29) and 08feb70's top-character pointer (1.86, 20, 6) fail them.
+# 1.6x the most and one check more leave room for one more reference; a rule read twice
+# along a path (2.54, 37, 29) and a top-character pointer carrying the rule (1.86, 20, 6)
+# fail them.
 READS_MEAN_ALLOWED = 1.4
 READS_MAX_ALLOWED = 1.6
 EXISTS_MAX_ALLOWED = 5

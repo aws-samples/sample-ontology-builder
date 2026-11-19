@@ -117,7 +117,7 @@ def test_an_answer_matching_the_reviewer_s_other_answer_is_a_match_that_says_whi
 
 
 def test_a_stored_report_s_ask_backs_are_scored_again_and_nothing_else_moves():
-    """A report kept before options were (a release's N=3): its asks back on a case that
+    """A report kept before options were (an earlier release's): its asks back on a case that
     allows them are taken as right, counted apart as unverified; every other case reads
     as it did."""
     from datetime import UTC, datetime
@@ -201,7 +201,7 @@ def test_a_case_a_compiler_refused_records_the_refusal_s_code_and_values(
 
 def test_each_case_s_later_paths_are_asked_on_its_own_day(app, project_id, source_queries):
     """A case of 07-29 tells the later paths 07-29 as today, as its QuerySpec reads it; the
-    others the run's day (2026-10-05: one day for every path told a case of 07-29 the
+    others the run's day (not one day for every path, which told a case of 07-29 the
     run's). Each day's paths are made once."""
     from core.query.path import PathAnswer
 

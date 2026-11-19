@@ -1,7 +1,7 @@
 """The operator-only worker actions are reached from the ops script alone: no route of the
 API calls them, directly, through a function it calls, or by invoking the worker.
 
-Since 2026-10-12 an editor of all of the data applies or discards a candidate from the
+An editor of all of the data applies or discards a candidate from the
 screen (knoria_api.knowledge promote_candidate, discard_candidate): those two routes alone
 reach promote_version and discard_version, and never with what stays the operator's: the
 force that drops versions published since, evaluation keys, a comparison, a measurement

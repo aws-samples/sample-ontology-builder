@@ -1,6 +1,6 @@
 """No request a question path sends the model holds an empty text block: Bedrock refuses
-the whole request (ValidationException: text content blocks must be non-empty), and a
-real question failed so on the SQL the model writes (2026-09-30)."""
+the whole request (ValidationException: text content blocks must be non-empty), as a
+question on the SQL the model writes did."""
 
 import sys
 from datetime import date

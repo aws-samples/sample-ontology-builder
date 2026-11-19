@@ -173,7 +173,7 @@ test('CSV and JSON child tables are confirmed together in the file upload dialog
   expect(submitted!.tables[0].spec.columns[0].type).toBe('bigint');
   await expect(page.getByText(/파일 2개.*테이블 3개/)).toBeVisible();
   await page.getByRole('tab', { name: '분석', exact: true }).click();
-  // The files beside one list of the tables, filtered by stage (0fc38277).
+  // The files beside one list of the tables, filtered by stage.
   const stages = page.locator('.analysis-flow-filters > button');
   await expect(page.locator('.analysis-flow-column')).toHaveCount(1);
   await expect(stages).toHaveCount(4);

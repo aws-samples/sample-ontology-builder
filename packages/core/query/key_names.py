@@ -2,9 +2,9 @@
 
 The QuerySpec path names a code it groups by itself (plan.resolve_fields._name_beside): the
 name of the table of names its column joins, else its own row's name. SQL another path
-wrote (Ontop's, a model's) groups by what it chose: on Pagila (2026-10-26, v4) the same
-question grouped rentals by film_category.category_id, and one run's SPARQL named the
-category, the next did not, so "1위" was 13 rather than New.
+wrote (Ontop's, a model's) groups by what it chose: on Pagila the same question grouped
+rentals by film_category.category_id, and one run's SPARQL named the category, the next
+did not, so "1위" was 13 rather than New.
 
 After such an answer, each of its columns read plainly from a table's column (through the
 subqueries and CTEs selecting it as it is: sql_reads._origin) that the knowledge names the

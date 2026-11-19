@@ -8,7 +8,7 @@ the catalog already holds (its totalSize), else the objects under its location l
 S3, less those the engine does not read. A dated table's is the largest of its newest
 RECENT_PARTITIONS partitions, the window its partition lags are measured over: an upper
 bound a growing table's newest day does not pass, as the mean did (a read scanned 1.044
-times its bound on a warehouse, 2026-10-04), and the semantics budget and the in-flight
+times its bound on a warehouse), and the semantics budget and the in-flight
 cap lean on.
 
 Any failure (a location the role may not list, a part with no location, no partitions)

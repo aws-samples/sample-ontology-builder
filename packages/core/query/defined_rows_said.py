@@ -1,13 +1,12 @@
 """The model's words for a denominator the plan narrowed, made the plan's (D32
 ratio.defined: a share of a compared measure divides by the rows that hold a value).
 
-The spec's reason is written before the plan reads it: "도착 지연 운항 건수를 전체 운항
-건수로 나눴습니다", while the SQL divides by the flights with an arrival delay (2026-10-24
-flights v4). Shown beside the ratio.defined_rows note, it says the opposite of what was
-counted. As a bare "최근" rewrites the lengths it contradicts (relative_days._lengths_
-unsaid): a phrase naming the whole denominator ("전체 운항 건수", "all flights") says the
-rows counted instead; a sentence that still says the whole count as the denominator goes;
-an assumed term's meaning saying it is the note.
+The spec's reason is written before the plan reads it: "도착 지연 운항 건수를 전체 운항 건수로
+나눴습니다", while the SQL divides by the flights with an arrival delay. Shown beside the
+ratio.defined_rows note, it says the opposite of what was counted. As a bare "최근" rewrites the
+lengths it contradicts (relative_days._lengths_ unsaid): a phrase naming the whole denominator
+("전체 운항 건수", "all flights") says the rows counted instead; a sentence that still says the
+whole count as the denominator goes; an assumed term's meaning saying it is the note.
 """
 
 import re

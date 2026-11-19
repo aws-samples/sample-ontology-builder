@@ -1575,7 +1575,7 @@ def dispatch(
     finally:
         # What this job left is not the next one's to start from: a warm container ran a
         # publish's four rounds from 1617 to 2047 of 2048 MB, the last one thrashing past
-        # its 15 minutes inside the version's write (2026-10-22, v80).
+        # its 15 minutes inside the version's write.
         process_memory.release()
     log.info(
         "action",

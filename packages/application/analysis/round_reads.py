@@ -4,11 +4,11 @@ round resumed asks none again.
 A publish reads the source for minutes: the plans and keys it verifies, then the
 measurements (time semantics, scope values, row identities, definition pairs), one after
 another, each up to athena.QUERY_TIMEOUT_S. Within one worker invocation (15 minutes) a
-large source's do not all fit (2026-10-08: 142 reads, 13 minutes of them before the scope
-values; the invocation was cut off in the middle of a 99 GiB read, which ran on unbilled).
+large source's do not all fit (142 reads, 13 minutes of them before the scope values;
+the invocation was cut off in the middle of a 99 GiB read, which ran on unbilled).
 A link reads as long over many tables: the sketches and lookups, a dictionary's rows one
-after another, the fan-out and alignment of every relationship (2026-10-11: 127 tables of
-one JSON source, 278 reads, cut off among the dictionaries). So no read is started with
+after another, the fan-out and alignment of every relationship (127 tables of one JSON
+source, 278 reads, cut off among the dictionaries). So no read is started with
 less of the invocation left than ROUND_RESERVE_S: the stage stops there (RoundPaused)
 and the state machine runs it again, the next round.
 

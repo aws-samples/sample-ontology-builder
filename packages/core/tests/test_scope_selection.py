@@ -53,7 +53,7 @@ def test_split_prompt_uses_selected_language_and_preserves_source_queries(langua
 
 @pytest.mark.parametrize("count", [2, 3, 4])
 def test_up_to_most_parts_are_all_run_without_asking(count):
-    """2026-11-19: the person asked them all; splitting is how they are run."""
+    """The person asked them all; splitting is how they are run."""
     result = Answer(question="q", status="running", knowledge_version=1)
     parts = [f"Query {index}" for index in range(count)]
     run = _split(result, parts, True)
@@ -237,7 +237,7 @@ def test_scope_plan_does_not_refresh_data_clocks_before_the_user_selects():
 
 @pytest.mark.parametrize("parts", [["첫 조회", " "], ["첫 조회", "가" * 1001]])
 def test_an_unofferable_part_is_said_as_such_not_as_too_many(parts):
-    """04ad3d533 review 5: two parts, one empty or too long, are not 'at most 16'."""
+    """Two parts, one empty or too long, are not 'at most 16'."""
     asked = _split(
         Answer(question="질문", status="answered", knowledge_version=1), parts, split=True
     )

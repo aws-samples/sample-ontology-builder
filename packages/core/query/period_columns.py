@@ -1,10 +1,9 @@
-"""The date columns a SQL holds to a period's days: those compared with a literal of the
-period's first day, its last, or the day after it (a half-open end), each as the table it
-is of and its name. A later path's SQL is checked by it against the column the QuerySpec
-path stated the period on, and the answer says the column its SQL read (2026-10-22: an
-Ontop answer held the detail's due date to the quarter its explanation said was the
-header's order date). A column is told by its table, through the aliases and derived
-tables the SQL reads it by: two tables' created_at are two columns (review 2c55ed332 F7).
+"""The date columns a SQL holds to a period's days: those compared with a literal of the period's
+first day, its last, or the day after it (a half-open end), each as the table it is of and its name.
+A later path's SQL is checked by it against the column the QuerySpec path stated the period on, and
+the answer says the column its SQL read (an Ontop answer may hold the detail's due date to the
+quarter its explanation says is the header's order date). A column is told by its table, through the
+aliases and derived tables the SQL reads it by: two tables' created_at are two columns.
 """
 
 from collections.abc import Collection, Mapping

@@ -40,7 +40,7 @@ def test_an_omitted_requested_service_is_replanned_once_before_any_query():
         QuerySpec(answerable=False, parts=PARTS),
     )
     result = _answer(model)
-    # Run as all its parts, nothing asked (answer._split, 2026-11-19).
+    # Run as all its parts, nothing asked (answer._split).
     assert result.status == "split" and result.scope_selection is None
     assert result.parts == PARTS
     assert len(model.calls) == 2

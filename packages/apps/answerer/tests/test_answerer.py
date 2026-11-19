@@ -517,8 +517,8 @@ def test_an_answer_whose_reader_was_narrowed_while_it_ran_is_streamed_withheld(
     model.spec = COUNTED
     source_queries.result = QueryResult(["n"], [["424242"]], 0)
     # Narrowed while it is answered (after the run read its scope, before its answer is
-    # kept): narrowed after the run returned, the stream could read the answer first (CI
-    # 2026-10-11).
+    # kept): narrowed after the run returned, the stream could read the answer first
+    # (seen on CI).
     converse = model.converse
 
     def narrowed_while_answering(**request):

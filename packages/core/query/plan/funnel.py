@@ -1,4 +1,4 @@
-"""A funnel: BoundSpec -> LogicalPlan (COMPILER-DESIGN.md §2.3 퍼널 단계와 행, D7).
+"""A funnel: BoundSpec -> LogicalPlan (COMPILER-DESIGN.md §2.3, funnel steps and rows, D7).
 
 Each step table's rows are read once, as that table counts them (its rules, the
 question's conditions and period), each row told apart; a step picks, per subject, the

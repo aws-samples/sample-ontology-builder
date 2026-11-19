@@ -25,7 +25,7 @@ def test_stdio_cli_speaks_mcp_and_reads_the_same_scoped_document(api_app):
                         await task
                     await asyncio.sleep(0.01)
             # A new Python process imports the whole MCP package before it answers: on a
-            # loaded CI runner that alone passed 20 s twice (2026-10-17). The session gets its
+            # loaded CI runner that alone passed 20 s. The session gets its
             # own, longer bound; a hang still fails.
             async with asyncio.timeout(120):
                 parameters = StdioServerParameters(

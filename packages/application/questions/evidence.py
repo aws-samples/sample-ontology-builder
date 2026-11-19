@@ -51,7 +51,7 @@ PREVIEW_GRACE_S = 0.15
 class EarlyEvidence:
     """The documents' evidence of an answer, begun as each spec's SQL starts to run
     (core.query.spec_running), not after the answer: the graph reads run beside its query
-    and review (2026-10-23 eval S review: 5-30 s after each answered question, in series).
+    and review (after the answer, they took 5-30 s after each answered question, in series).
     The answer's own spec is read from the read begun for it, else read then; a spec
     asked again (a correction) begins another read, the first left to end alone."""
 

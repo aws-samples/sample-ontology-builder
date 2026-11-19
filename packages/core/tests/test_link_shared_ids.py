@@ -1,7 +1,7 @@
 """One id space many tables share: a business entity's id is the key of vendors, people
 and stores alike, and of their addresses (one row an address type).
 
-2026-10-21 (the purchasing test project's v2): a purchase order's vendor_id joined the
+On a purchasing test project, a purchase order's vendor_id joined the
 addresses of address type 3, not the vendor. Its catalog comment named the vendor
 ("Foreign key to Vendor.BusinessEntityID."), but as the source system writes names,
 CamelCase, where the warehouse copy wrote vendor.business_entity_id. Synthetic tables of
@@ -179,7 +179,7 @@ def test_comments_are_read_as_the_source_writes_names():
     ]
     # The table's name before a bare ID (Shift.Shift.ID). A key the copy renamed
     # (SalesTerritoryID as territory_id) is no declaration: the child's own name in the
-    # table is a guess (review F8, 2026-10-22: store_sales.vendor_id for Sales.Vendor).
+    # table is a guess (store_sales.vendor_id for Sales.Vendor).
     assert proposed("employee_history", "shift_id", "Foreign key to Shift.Shift.ID.") == [
         ("aw.shift", "shift_id")
     ]
@@ -263,10 +263,10 @@ def order_lines(db) -> None:
 
 def test_an_order_line_reaches_its_vendor_through_its_order_and_is_summed_by_vendor():
     """Two hops: purchase_order_detail -> purchase_order_header -> vendor, keys named as
-    the copy writes them and commented as the source does. v1 of the purchasing project
-    joined the header's vendor_id to the addresses of type 3 and the lines' order id to
-    the work orders too: no chain of N:1 joins reached a vendor from a line, so a sum of
-    lines by vendor (or rejected quantity by vendor) had no path."""
+    the copy writes them and commented as the source does. Joining the header's vendor_id
+    to the addresses of type 3 and the lines' order id to the work orders too left no chain
+    of N:1 joins from a line to a vendor, so a sum of lines by vendor (or rejected quantity
+    by vendor) had no path."""
     from core.knowledge.assemble import assemble
     from core.query.plan import compile_plan
     from core.query.plan.resolve_tables import join_path
@@ -339,7 +339,7 @@ def test_an_order_line_reaches_its_vendor_through_its_order_and_is_summed_by_ven
 def test_a_schema_table_named_alone_is_read_as_one_never_as_table_and_column():
     """ "FK to Purchasing.Vendor table" names the table purchasing_vendor, not a column
     Vendor of a table Purchasing; a schema no table is of ("Sales.Vendor") names none,
-    not a table its name ends (store_sales) by the child's own column (review F8)."""
+    not a table its name ends (store_sales) by the child's own column."""
 
     def profile(table: str, *names: str) -> TableProfile:
         return TableProfile(

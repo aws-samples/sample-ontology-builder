@@ -1,8 +1,8 @@
 """A sum of a measure over a count of the rows is their average, and a rate the spec
-divides by its own denominator again is the rate (2026-10-26 flights v9: "항공사별 평균
-출발 지연은?" and "풍속이 20 이상일 때 평균 출발 지연은?" asked which of the delays' average
-and their sum per flight, one figure; "지연된 항공편 비율은?" answered one side at one
-threshold, never asked). Synthetic tables only."""
+divides by its own denominator again is the rate ("항공사별 평균 출발 지연은?" and "풍속이
+20 이상일 때 평균 출발 지연은?" are not asked which of the delays' average and their sum
+per flight, one figure; "지연된 항공편 비율은?" is not answered one side at one threshold,
+never asked). Synthetic tables only."""
 
 import sys
 from pathlib import Path

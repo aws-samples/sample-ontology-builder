@@ -29,7 +29,7 @@ from core.sqltree import column as col
 
 
 def who_shown(q: _Query, column: BoundColumn, part: str, output_type: str) -> exp.Expr:
-    """정의 표 id.per_group, shown: who the row is as the identifier's own value ("value")
+    """Definition table id.per_group, shown: who the row is as the identifier's own value ("value")
     and which identifier it is ("kind"), the two together a key (never one string)."""
     found = row_identity_of(column.table.knowledge, column.name)
     assert found is not None
@@ -59,7 +59,7 @@ def _unless(q: _Query, column: BoundColumn, value: exp.Expr) -> exp.Expr:
 
 
 def _bins(ref: exp.Expr, edges: tuple[float, ...]) -> exp.Expr:
-    """A number as the range among the edges it falls in (정의 표 dim.bins)."""
+    """A number as the range among the edges it falls in (definition table dim.bins)."""
     names = [f"{e:g}" for e in edges]
     ifs = [exp.If(this=exp.Is(this=ref.copy(), expression=exp.Null()), true=exp.Null())]
     ifs.append(
@@ -88,7 +88,7 @@ def _aggregate(
     input_type: str = "",
 ) -> exp.Expr:
     if kind in ("first", "last"):
-        # The value on the row of the smallest (largest) `by` (정의 표 agg.first_last).
+        # The value on the row of the smallest (largest) `by` (definition table agg.first_last).
         # Wrapped in an array so that a NULL value on that row is the answer rather
         # than skipped for the next row: engines differ on NULL `x` in min_by.
         assert target is not None and by is not None

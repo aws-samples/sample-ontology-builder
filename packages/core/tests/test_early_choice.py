@@ -147,9 +147,9 @@ def test_cache_experiments_keep_an_early_choice_without_a_model_call(cache, ttl)
 
 
 def test_metrics_apart_by_their_service_alone_are_asked_as_a_service_without_the_unable():
-    """I-review fix 6: one word names a metric in each service's table: which service is
-    asked, after the spec, among those whose table holds the spec's breakdown; one left
-    is answered."""
+    """One word names a metric in each service's table: which service is asked, after
+    the spec, among those whose table holds the spec's breakdown; one left is
+    answered."""
     from core.knowledge.model import ColumnKnowledge, NameCollision
     from core.query.metric_choice import metric_choice
     from core.query.spec import Dimension
@@ -206,8 +206,8 @@ def test_metrics_apart_by_their_service_alone_are_asked_as_a_service_without_the
 
 
 def test_a_question_naming_a_member_s_condition_tells_it_apart():
-    """R review No 16: a part saying the column and value of one member's condition
-    ("단말 상태(state)" and its value) was still asked which "등록 단말 수" it meant."""
+    """A part saying the column and value of one member's condition ("단말 상태(state)"
+    and its value) is not asked which "등록 단말 수" it means."""
     from core.query.metric_choice import metric_choice
 
     known = collided(ON, ALL)

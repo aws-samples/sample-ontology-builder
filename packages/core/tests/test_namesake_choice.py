@@ -1,7 +1,7 @@
-"""A spec's metric beside others of its table the question names too (2026-10-22 N
-review, No 6: one table's "구성 성공률" read as 89.7% or 87.96% by the model's pick): a
-decided pair or a term picks; else asked, and answered with a note when the readings
-give one figure. Synthetic tables only."""
+"""A spec's metric beside others of its table the question names too (one table's
+"구성 성공률" read as one figure or another by the model's pick): a decided pair or a term
+picks; else asked, and answered with a note when the readings give one figure. Synthetic
+tables only."""
 
 import sys
 from datetime import UTC, date, datetime
@@ -102,7 +102,7 @@ def test_readings_giving_one_figure_are_answered_with_a_note_and_two_figures_ask
 
 
 def test_namesake_readings_keep_the_spec_s_conditions_and_compare_whole_results():
-    """Review 2c55ed332 F3-F4 through namesake_choice: each reading's run keeps the spec's
+    """Through namesake_choice: each reading's run keeps the spec's
     own condition, and readings cut to the rows shown are asked, never agreed."""
     from core.query.spec import Condition, Dimension
 

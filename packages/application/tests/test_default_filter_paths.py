@@ -198,7 +198,7 @@ def test_empty_customer_result_cannot_fall_back_to_another_customers_total(datab
         later=paths,
     )
     # The direct path held the default and found nothing: never the other customer's
-    # 1428 as the answer, but asked back with what each reading counts (2026-10-28).
+    # 1428 as the answer, but asked back with what each reading counts.
     assert result.status == "needs_clarification" and result.rows == []
     ours, every = result.clarification.options
     assert "customer-a" in ours.label and every.description.endswith("1428")

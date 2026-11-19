@@ -124,7 +124,7 @@ class Settings(BaseSettings):
     # items (application/knowledge/knowledge_search.py) beside its approved names.
     knowledge_search: bool = False
     # Which questions are sent a selection of the knowledge: every one ("all"), or only
-    # those whose whole catalog is past the target ("large", as before 2026-11-18). A
+    # those whose whole catalog is past the target ("large", the earlier behavior). A
     # project of any size is sent the knowledge its question needs, not all of it.
     knowledge_selection: Literal["large", "all"] = "all"
     # How a question past the target is linked: "wide", BM25's tables beside the model's

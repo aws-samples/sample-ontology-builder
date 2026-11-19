@@ -1,5 +1,5 @@
-"""What only the plan compiler answers (e5, 2026-10-02): a construct phase 1 would read
-the way ruled wrong, or not read at all, and a path after it would read the same way.
+"""What only the plan compiler answers: a construct phase 1 would read the way ruled wrong, or not
+read at all, and a path after it would read the same way.
 
 A spec carrying one goes to no later path, whatever stopped the plan's answer (answer.
 _held): a refusal of the plan, or its own mistake, is the answer, never a later path's.
@@ -126,7 +126,6 @@ def _entered(spec: QuerySpec) -> bool:
     )
 
 
-# C1 (customer-012, ruled 2026-10-02): those who entered a value held on day after day
-# that day, its holders on the day before left out (query/sticky.py); phase 1 has no
-# reading of the day before.
+# C1: those who entered a value held on day after day that day, its holders on the day before left
+# out (query/sticky.py); phase 1 has no reading of the day before.
 register(PlanOnly("entered", ("Condition.reading", "Measure.reading"), _entered))

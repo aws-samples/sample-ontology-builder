@@ -1,6 +1,6 @@
 """A question back of rows outside the default, settled by the question's other parts
-(application/questions/outside_parts.py; 2026-10-29: a license found within the default
-in one region's table was asked back of the other region's, "0건 / 1건").
+(application/questions/outside_parts.py; a license found within the default in one
+region's table was asked back of the other region's, "0건 / 1건").
 
 Synthetic region copies of one licenses table, by hand (customer-a the default):
     EU: LIC-NAME-0002 customer-a (remaining 236), LIC-NAME-0007 customer-b
@@ -167,7 +167,7 @@ def test_source_labels_do_not_change_the_language_of_a_settled_part(database, la
     assert "LIC-NAME-0002" in result["message"]
 
 
-# The shape of 2026-10-29 eval AF: the QuerySpec path, the split's parts naming each
+# The QuerySpec path, the split's parts naming each
 # region's table, the license looked up by its name (a column of no identifier role),
 # each part's rows a document id, its expiry and the sum of what remains.
 NAMED_COLUMNS = [
@@ -263,7 +263,7 @@ def test_a_split_by_region_copies_answers_what_one_region_found(named_database, 
     assert found.status == "answered" and found.engine == "queryspec", found.message
     if name == "license-name-0002":
         # A lookup: the US part reads the EU copy within the default and says it holds
-        # it, its own nothing kept, nothing asked (2026-10-29 eval AH).
+        # it, its own nothing kept, nothing asked.
         assert alone.status == "answered" and alone.rows == [], alone.message
         said = next(n for n in alone.notes if n.code == "scope.lookup_found_in_copy")
         assert name in said.text and "named_eu" in said.text
@@ -278,8 +278,8 @@ def test_a_split_by_region_copies_answers_what_one_region_found(named_database, 
 
 
 def lookup(database, region, name, *, part=False, sql=False):
-    """One question looking `name` up in one region's copy, not split (eval AH: the US
-    copy read alone), by the QuerySpec path or (`sql`) a later path's SQL."""
+    """One question looking `name` up in one region's copy, not split (the US copy read
+    alone), by the QuerySpec path or (`sql`) a later path's SQL."""
     from test_query import FakeModel
     from trino_duckdb import to_duckdb
 
@@ -409,7 +409,7 @@ def test_found_in_no_copy_within_the_default_is_asked_as_before(named_database):
 
 
 def test_a_copy_whose_metric_of_the_figure_is_named_otherwise_is_read_too(named_database):
-    """Eval AI: the US copy's sum of what remains was remaining_quantity_total, the EU
+    """The US copy's sum of what remains was remaining_quantity_total, the EU
     copy's remaining_quantity; the figure read as its metric computes it in the copy."""
     from test_query import FakeModel
     from trino_duckdb import to_duckdb

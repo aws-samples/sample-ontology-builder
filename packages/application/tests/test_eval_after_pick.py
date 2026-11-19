@@ -117,7 +117,7 @@ def test_the_report_counts_the_answers_right_after_the_pick():
     assert (report.clarify_matched, report.answered_after_pick) == (1, 1)
 
 
-# A compound case whose parts ask back (customer-002's shape: each part asks which game):
+# A compound case whose parts ask back (each part asks which game):
 # a part's ask-back is read as a whole question's is.
 DAY = date(2026, 7, 29)
 

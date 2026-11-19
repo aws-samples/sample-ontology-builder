@@ -1,16 +1,15 @@
 """Rows a person's default filter left out of an answer: counted, and asked back.
 
-A person's default filter (default_filter.py) holds a question naming no customer to the
-asker's own ("우리 회사"). An answer that held it may say nothing only because what it
-looks for is another customer's (2026-10-28: a device's serial hash the person typed
-belonged to one other customer; the answer held to the asker's customer came back
-empty, and said only that no path answered within the default). So an answer that held
-such a default and came back empty, or that looks one entity up by a value naming it
-(a column of role identifier held to a value the question itself writes: an id, a hash,
-a serial), has the same query counted once without that default (the answer path
-counts it: the same runner, firewall, row rules, scan caps and billing). Rows there
-beyond the answer's are asked back, as scope_choice asks: the default's reading against
-every one of its kind, each with its count. None there: the answer as it is.
+A person's default filter (default_filter.py) holds a question naming no customer to the asker's own
+("우리 회사"). An answer that held it may say nothing only because what it looks for is another
+customer's (a device's serial hash the person typed may belong to another customer: the answer held
+to the asker's customer comes back empty, and would say only that no path answered within the
+default). So an answer that held such a default and came back empty, or that looks one entity up by
+a value naming it (a column of role identifier held to a value the question itself writes: an id, a
+hash, a serial), has the same query counted once without that default (the answer path counts it:
+the same runner, firewall, row rules, scan caps and billing). Rows there beyond the answer's are
+asked back, as scope_choice asks: the default's reading against every one of its kind, each with its
+count. None there: the answer as it is.
 
 The pick is the conversation's: answering makes the asked word (the value looked up,
 else the question itself) a term of the conversation meaning one of the two readings
@@ -20,12 +19,11 @@ as picked (`picks`). "All" lifts that one default for the question, on every pat
 with (their data access), the rows their rules leave out, and every other default stay.
 Never asked when the question says the default's own word: the person named the scope.
 
-Who the person said they are in the conversation ("I am <user>", "저는 <user>":
-query/asker.py) is asked of the same way, whatever the answer holds: the user named may
-not be the default's (ruling No 16: asked, never widened silently; a self-declared
-identity grants nothing). Their words are the asked word when no value is looked up,
-and the pick of them holds for the conversation's later questions (`picks`), the agent's
-calculation leaving the words out or not.
+Who the person said they are in the conversation ("I am <user>", "저는 <user>": query/asker.py) is
+asked of the same way, whatever the answer holds: the user named may not be the default's (asked,
+never widened silently; a self-declared identity grants nothing). Their words are the asked word
+when no value is looked up, and the pick of them holds for the conversation's later questions
+(`picks`), the agent's calculation leaving the words out or not.
 """
 
 import re

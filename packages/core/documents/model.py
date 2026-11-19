@@ -14,7 +14,7 @@ from core.knowledge.model import TextForm
 
 DocumentStatus = Literal["uploaded", "processing", "analyzed", "failed"]
 # A stored stage is one the release before reads too: one it does not know fails every
-# document of the project as it lists them (10ddcd62 takes these five). Steps added
+# document of the project as it lists them (the release before takes these five). Steps added
 # since are said beside it (Document.step).
 DocumentStage = Literal["prepare", "extract", "resolve", "publish", "done"]
 # Within "resolve": the document read whole, then its search index made.
@@ -215,7 +215,7 @@ class PageAnalysis(BaseModel):
 
     # A blank or decorative page (a divider, a background) is described, not read.
     kind: PageKind = "content"
-    document_type: str = ""  # 운영 계획서, 매출 보고서, 계약서 …
+    document_type: str = ""  # e.g. 운영 계획서, 매출 보고서, 계약서
     purpose: str = ""
     summary: str
     figures: list[Figure] = []
@@ -319,7 +319,7 @@ class EntityLink(BaseModel):
     # entity/{concept}/{key}: the same IRI as the database's, or a document entity's.
     iri: str | None = None
     by: Resolution = "none"
-    # What matched: "dim_common_code 게임 코드 PC_ASTRARI", "용어 하늘별".
+    # What matched: "dim_common_code 게임 코드 G001", "용어 하늘별".
     reason: str = ""
     # The words that matched were the model's (it read a name it knew), not the
     # document's; the data confirmed the value.

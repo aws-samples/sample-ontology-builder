@@ -75,7 +75,7 @@ for (const width of [1440, 390]) {
           },
         }),
       );
-      // The deck counts the source graph; the map reads the one project graph (5a89e6a1),
+      // The deck counts the source graph; the map reads the one project graph,
       // whose node detail carries the original evidence.
       const proof = (quote: string) => ({
         kind: 'source',

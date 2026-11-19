@@ -66,8 +66,8 @@ def with_refusal_status(reference: DraftReference) -> DraftReference:
 
 
 # Drafts one propose_cases call may carry. Each draft repeats its expected answer in its
-# checks: 25 long ones passed the 10,000 output tokens (2026-10-18, a 51-row sheet whose
-# answers ran to 1,200 characters), the call was cut off and nothing was saved.
+# checks: 25 long ones passed the 10,000 output tokens (a 51-row sheet whose answers ran
+# to 1,200 characters), the call was cut off and nothing was saved.
 PROPOSE_AT_ONCE = 8
 
 

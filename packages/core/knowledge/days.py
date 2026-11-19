@@ -16,8 +16,8 @@ _COMPACT_DAY = re.compile(r"^\d{8}$")
 def day_of(text: str) -> date | None:
     """A partition value or a measured date as its day: 2026-07-01 (a time after it or
     not) or 20260701 (or 20260701123000); else None, a day no calendar has too
-    (00000000, 2026-13-01: a dictionary's placeholder, measured as its oldest day, crashed
-    a plan on 2026-10-16)."""
+    (00000000, 2026-13-01: a dictionary's placeholder, measured as its oldest day, would
+    crash a plan)."""
     try:
         if _ISO_DAY.match(text[:10]) and (len(text) == 10 or not text[10:11].isdigit()):
             return date.fromisoformat(text[:10])
@@ -66,7 +66,7 @@ def clock_column(metrics: Iterable[MetricKnowledge], table: TableKnowledge) -> s
     on when it has no dated partition (application/questions/newest_data.py): the time
     column of its valid metrics (the last one's, as measured), else its first time
     column. The one axis its cover is of: a range on another date of its rows is no period
-    of its data (review 2c55ed332 F8)."""
+    of its data."""
     timed = None
     for m in metrics:
         if (

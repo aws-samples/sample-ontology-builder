@@ -1,7 +1,7 @@
 """A published analysis is never made failed by its own record: a record its store
 refuses is written with its counts and version alone, and a failure after the version is
-written leaves the run succeeded, the failure said (2026-10-26: a 69-table source's run
-ended failed though knowledge v1 was published)."""
+written leaves the run succeeded, the failure said (a 69-table source's run had ended
+failed though its knowledge version was published)."""
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",

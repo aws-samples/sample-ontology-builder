@@ -40,8 +40,8 @@ def test_each_request_is_logged_by_its_route_not_its_ids(client, as_user, caplog
 
 
 def test_a_warning_keeps_the_document_and_the_kind_of_error_it_names():
-    """expansion.observe_pending said only its project (2026-10-16: 1,221 of them, the
-    cause unread): the document and the error's kind are kept."""
+    """expansion.observe_pending said only its project (1,221 of them, the cause
+    unread): the document and the error's kind are kept."""
     record = logging.LogRecord(
         "application.knowledge.expansion_intake",
         logging.WARNING,

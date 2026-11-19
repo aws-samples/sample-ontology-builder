@@ -1,5 +1,5 @@
 """The approval cdk deploys with: `broadening` (the default) unless the deploy is asked
-`never` (KNORIA_APPROVAL=never), which is refused unless docs/PROGRESS.md has gained a
+`never` (KNORIA_APPROVAL=never), which is refused unless docs/SECURITY-CHANGES.md has gained a
 security-diff row since the deployed commit (the `deployed-app` tag).
 
 cdk's `broadening` asks on a terminal, and the deploy tasks run with no terminal: an IAM
@@ -34,7 +34,7 @@ def approval(asked: str, diff: str) -> tuple[str, str]:
         return "", f"KNORIA_APPROVAL={asked}: one of {', '.join(APPROVALS)}"
     if asked == "never" and not added_rows(diff):
         return "", (
-            "KNORIA_APPROVAL=never: docs/PROGRESS.md has no security-diff row "
+            "KNORIA_APPROVAL=never: docs/SECURITY-CHANGES.md has no security-diff row "
             f"('{MARKER}') added since the deployed commit; write the diff down first"
         )
     return asked, ""
@@ -45,7 +45,7 @@ def main() -> int:
     diff = ""
     if asked == "never":
         diff = subprocess.run(
-            ["git", "diff", "deployed-app..HEAD", "--", "docs/PROGRESS.md"],
+            ["git", "diff", "deployed-app..HEAD", "--", "docs/SECURITY-CHANGES.md"],
             capture_output=True,
             text=True,
             check=True,

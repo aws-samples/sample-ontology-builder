@@ -53,8 +53,8 @@ log = logging.getLogger(__name__)
 # How often the agent's host reads its data questions while they are answered here. A
 # read is a whole in-process request (ASGI, the question's JSON, its model view): about
 # 0.1 s of the one interpreter's time. At 0.05 s four lanes' reads took most of it from
-# the questions they waited on (eval-20261019025614: 17,007 reads in 22 minutes, a
-# question read 2 to 10 times a second); a second is nothing beside a question's 30 s+.
+# the questions they waited on (17,007 reads in 22 minutes, a question read 2 to 10 times
+# a second); a second is nothing beside a question's 30 s+.
 POLL_SECONDS = 1.0
 
 
@@ -350,8 +350,8 @@ def _asked_back(runner: CaseRunner, turn: AgentTurn) -> str | None:
         return turn.id
     if not ended_asking(turn):
         # The turn answered past every card a data question showed (one settled by the
-        # turn's other results, outside_parts): nothing is asked back (2026-10-29 eval
-        # AI graded an answered turn as asking, a part's stored card beside its text).
+        # turn's other results, outside_parts): nothing is asked back (otherwise an
+        # answered turn grades as asking, a part's stored card beside its text).
         return None
     waiting = [q for q in _questions(runner, turn) if q.status == "needs_clarification"]
     return waiting[-1].id if waiting else None

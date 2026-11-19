@@ -1,12 +1,11 @@
 """A period the question says relative to now ("지난주", "최근 2주", "올해") is found on the
-calendar by code, never written by the model (BRIEF; e5, 2026-10-02: customer-004 and
--007 had their days written by the model, a week early and a day late). The model names
-its kind (QuerySpec.period_relative); this resolves it, on the answer path before either
-compiler, with plan.periods.relative_days (the definition table of §2.1), against the
-calendar day the question was asked (`clock_of`). Availability never changes what
-"yesterday" means. The spec the compilers read, and the one stored, says
-its days; the answer says them with the words asked ("지난주(07-20~07-26) 기준입니다"),
-and of a period by name the data does not wholly hold, the part it does.
+calendar by code, never written by the model (days the model wrote came out a week early or a day
+late). The model names its kind (QuerySpec.period_relative); this resolves it, on the answer path
+before either compiler, with plan.periods.relative_days (the definition table of §2.1), against the
+calendar day the question was asked (`clock_of`). Availability never changes what "yesterday" means.
+The spec the compilers read, and the one stored, says its days; the answer says them with the words
+asked ("지난주(07-20~07-26) 기준입니다"), and of a period by name the data does not wholly hold, the
+part it does.
 
 Stated days are the question's own words naming a year (Period.quote, checked as the plan
 checks it: plan.periods.check_quote). A spec writing days the question does not state so
@@ -66,10 +65,10 @@ def _quoted_at(quote: str, question: str) -> re.Match[str] | None:
 
 
 def _dated_words_removed(question: str, spec: QuerySpec) -> str:
-    """The question without each relative word the spec's stated date stands beside or
-    holds: "어제(2026-07-31)" says the day 2026-07-31 (O review 2026-10-23, fix 6). The
-    date is the spec's quote, the question's words, naming its year once its relative
-    words are set aside ("작년 7월" names none: still relative)."""
+    """The question without each relative word the spec's stated date stands beside or holds:
+    "어제(2026-07-31)" says the day 2026-07-31. The date is the spec's quote, the question's words,
+    naming its year once its relative words are set aside ("작년 7월" names none: still
+    relative)."""
     quote = spec.period.quote if spec.period is not None else None
     if not quote:
         return question
@@ -105,14 +104,14 @@ def stated_for_relative(question: str, spec: QuerySpec) -> bool:
 
 
 def days_not_stated(question: str, spec: QuerySpec) -> bool:
-    """The spec writes days the question does not state: for a relative phrase, or with no
-    quote of the question's words naming their year (2026-10-05: "7월" written as
-    07-01..07-29, the data's days, not the question's). A month's last week is code's
-    to find whatever the model wrote for it (month_last_week).
+    """The spec writes days the question does not state: for a relative phrase, or with no quote of
+    the question's words naming their year ("7월" written as 07-01..07-29, the data's days, not the
+    question's). A month's last week is code's to find whatever the model wrote for it
+    (month_last_week).
 
     An agent's calculation (its question its own rewording) states the days the person's
     words state: "어제(2026-07-31)" asked by the agent as "어제" is the person's 07-31,
-    not a relative day to find (2026-11-18)."""
+    not a relative day to find."""
     from core.query.service_choice import person_words
 
     found = _days_not_stated(question, spec)
@@ -164,7 +163,7 @@ def _asked(r: RelativePeriod) -> Note:
     said = _asked_now(r)
     if r.from_day is None:
         return said
-    # 정의 표 period.from_day: said from the stated day, not today.
+    # The definition table's period.from_day: said from the stated day, not today.
     return note("relative.from_day", day=str(r.from_day.start), asked=said)
 
 
@@ -187,8 +186,8 @@ def _asked_now(r: RelativePeriod) -> Note:
 
 
 # "최근" said with no length (최근 주문, recent orders): one reading, the last RECENT_DAYS
-# days, said in a note, so that runs do not read it as 7 days one time and 30 the next
-# (K review 2026-10-22, fix 3; No 44). A length said in words or digits is its own.
+# days, said in a note, so that runs do not read it as 7 days one time and 30 the next.
+# A length said in words or digits is its own.
 RECENT_DAYS = 30
 _COUNTED = r"(?:\d+|[일이삼사오육칠팔구십백]+|한|두|세|네|몇|하루|이틀|사흘|일주일|보름)"
 _BARE_RECENT = re.compile(
@@ -236,9 +235,9 @@ def _says_days(text: str, days: int) -> bool:
 
 
 def _lengths_unsaid(spec: QuerySpec, days: int, said: Note) -> QuerySpec:
-    """`spec` without the model's words for a length the code did not read (S review
-    section 2: "최근 7일로 가정" shown beside the code's 30 days): its reason's sentences
-    stating another length go, and an assumed term's meaning stating one is the note."""
+    """`spec` without the model's words for a length the code did not read ("최근 7일로 가정" shown
+    beside the code's 30 days): its reason's sentences stating another length go, and an assumed
+    term's meaning stating one is the note."""
 
     def other(text: str) -> bool:
         return bool(_A_LENGTH.search(text)) and not _says_days(text, days)
@@ -252,14 +251,14 @@ def _lengths_unsaid(spec: QuerySpec, days: int, said: Note) -> QuerySpec:
 
 
 # "N월 마지막 주": the calendar week (Monday to Sunday, the one week every project counts,
-# plan/periods.py) holding the month's last day; "그 전주", the week before it (L review
-# 2026-10-22, fix 7; No 25: read as the last 7 days).
+# plan/periods.py) holding the month's last day; "그 전주", the week before it (not the
+# last 7 days).
 _MONTH_LAST_WEEK = re.compile(
     r"(?:(?:(\d{4})\s*년|(재작년|작년|지난\s*해|전년|올해|금년|이번\s*해))\s*(?:의\s*)?)?"
     r"(\d{1,2})\s*월\s*(?:의\s*)?마지막\s*주"
 )
-# A year said relative to today's, before the month (4dbaad930 review F3: "작년 9월
-# 마지막 주" was read in this year): how many years back.
+# A year said relative to today's, before the month ("작년 9월 마지막 주" is last year's,
+# not this year's): how many years back.
 _YEARS_BACK = {"재작년": 2, "작년": 1, "지난해": 1, "전년": 1, "올해": 0, "금년": 0, "이번해": 0}
 _WEEK_BEFORE = re.compile(r"(?:그\s*)?전\s*주|그\s*앞\s*주|지난\s*주")
 
@@ -279,8 +278,8 @@ def month_last_weeks(question: str | None, today: date) -> list[Note]:
         return []
     month = int(found.group(3))
     if found.group(1):
-        # A year the question states is its own, never moved to today's (review
-        # 2c55ed332 F6: "2025년 9월 마지막 주" read as 2026's).
+        # A year the question states is its own, never moved to today's ("2025년 9월
+        # 마지막 주" is 2025's in 2026).
         year = int(found.group(1))
     elif found.group(2):
         year = today.year - _YEARS_BACK[re.sub(r"\s", "", found.group(2))]
@@ -306,23 +305,21 @@ def month_last_week(
     today: date,
     snapshot: KnowledgeSnapshot | None = None,
 ) -> tuple[QuerySpec, list[Note]]:
-    """`spec` with its period the week month_last_weeks finds, and its notes; as it was
-    otherwise. A measure's own range of days (the model's weeks written as its filters,
-    eval P case 2: 09-24~30 and 09-17~23 kept beside the period, ANDed, the week before
-    always 0) moves with it: the latest range's measures read the period, the one
-    before's the week before it (period_shift previous). Ranges that map onto no such
-    pair (more than two, two without the week before said, two beside a time breakdown)
-    keep the spec as it was: the period is never laid over them. Only ranges on a column
-    the period is read on move (_period_columns); a condition on any other date column
-    is the person's own and stays (4dbaad930 review F2: a signup-date bound was
-    dropped)."""
+    """`spec` with its period the week month_last_weeks finds, and its notes; as it was otherwise. A
+    measure's own range of days (the model's weeks written as its filters: 09-24~30 and 09-17~23
+    kept beside the period, ANDed, the week before always 0) moves with it: the latest range's
+    measures read the period, the one before's the week before it (period_shift previous). Ranges
+    that map onto no such pair (more than two, two without the week before said, two beside a time
+    breakdown) keep the spec as it was: the period is never laid over them. Only ranges on a column
+    the period is read on move (_period_columns); a condition on any other date column is the
+    person's own and stays (a signup-date bound is not dropped)."""
     said = month_last_weeks(question, today) if spec.answerable else []
     if not said:
         return spec, []
     start = date.fromisoformat(str(said[0].params["start"]))
     end = date.fromisoformat(str(said[0].params["end"]))
     # A range on that column the question states ("9월 29일부터") is the person's own
-    # restriction within the week: kept, read with the period (b94768e6c review #3).
+    # restriction within the week: kept, read with the period.
     measures = _ranges_moved(
         spec, start, _period_columns(spec, snapshot), question or "", before=len(said) > 1
     )
@@ -414,7 +411,7 @@ def stated_bound(value: str, op: str, question: str) -> bool:
     """Whether a date bound is the question's own: the day it writes, in any form a bound
     takes for it (on or before it, before the day after it, after the day before it:
     "6월 1일까지" written < 06-02). A day the person stated is their condition, never one
-    a rewrite moves or drops (4dbaad930 review F1, b94768e6c review #2, #3)."""
+    a rewrite moves or drops."""
     from datetime import timedelta
 
     day = _day(value)
@@ -551,8 +548,8 @@ def resolved(
     question: str | None = None,
     chosen: Sequence[str] = (),
 ) -> tuple[QuerySpec, list[Note]]:
-    """The spec with its relative period as the days it is, and the note saying them. A
-    period said from a stated day (정의 표 period.from_day) is found from that day, the
+    """The spec with its relative period as the days it is, and the note saying them. A period said
+    from a stated day (the definition table's period.from_day) is found from that day, the
     question's words naming it (`question`) as a stated period's are."""
     spec, weeks = month_last_week(spec, question, today, snapshot)
     if weeks:
@@ -680,15 +677,14 @@ def _in_data_year(
     start: date,
     chosen: Sequence[str] = (),
 ) -> tuple[date, date, Note] | None:
-    """A month, a day or a range of days said without a year, read in a year the data
-    holds when the calendar's year (the latest begun by today) lies outside the data's
-    years altogether (nycflights13, 2026-10-28: "7월 평균 도착 지연" read as July 2026
-    over data of 2013 alone, not answerable). Held in one year, that year is read and said
-    (period.data_year); in several, the year the person picked earlier in the
-    conversation (`chosen`, YEAR_PICKED), else asked back (PeriodAsked: the user's ruling
-    of 2026-10-28, a concrete either-or ask on a real ambiguity is good). None when the
-    calendar's year is a year of the data, the data's span is not measured, or no year of
-    it holds the days (the coverage note says so then)."""
+    """A month, a day or a range of days said without a year, read in a year the data holds when the
+    calendar's year (the latest begun by today) lies outside the data's years altogether ("7월 평균
+    도착 지연" over nycflights13, data of 2013 alone, read as July 2026 is not answerable). Held in
+    one year, that year is read and said (period.data_year); in several, the year the person picked
+    earlier in the conversation (`chosen`, YEAR_PICKED), else asked back (PeriodAsked: a concrete
+    either-or ask on a real ambiguity). None when the calendar's year is a year of the data, the
+    data's span is not measured, or no year of it holds the days (the coverage note says so
+    then)."""
     if r.relative not in ("named", "named_range") or r.from_day is not None:
         return None
     span = data_span(snapshot, spec)
@@ -739,8 +735,8 @@ def as_written(spec: QuerySpec, written: QuerySpec) -> QuerySpec:
     period as the model wrote it: the kind of a relative one, the days and quote of a
     stated one. A spec sent back is the model's call as made: echoed with the days code
     found and no quote, the model copied them, the copy read as days the question does not
-    state, and the question went unanswered (period.unstated; 2026-10-08, r95 after the
-    population unit: 9 to 20, each after a compile error's send-back on "어제", "최근 2주")."""
+    state, and the question went unanswered (period.unstated, after a compile error's
+    send-back on "어제", "최근 2주")."""
     return spec.model_copy(
         update={"period": written.period, "period_relative": written.period_relative}
     )

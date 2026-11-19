@@ -141,7 +141,7 @@ KO = {
     "rows_in.ever": "{other}의 행은 기간과 상관없이 모두 봤습니다.",
     "rows_in.latest": "{other}의 행은 기간을 지정하지 않아 최신 데이터({latest})만 봤습니다.",
     "rows_in.undated": "{other}에는 날짜가 없어 기간으로 거르지 않고 모든 행을 봤습니다.",
-    # Whom a population picked first is (정의 표 rows_in.period, rows_in.having).
+    # Whom a population picked first is (the definition table's rows_in.period, rows_in.having).
     "rows_in.conditions": "{other}의 행은 {conditions}인 것만 봤습니다.",
     "rows_in.own_period": "{other}의 행은 질문 기간과 따로 {start}~{end}의 것만 봤습니다.",
     "rows_in.period_partial": (
@@ -344,7 +344,8 @@ KO = {
         "질문이 {others} 중 어느 것인지 말하지 않아, 기본으로 정해 둔 {table} 기준으로 "
         "답했습니다(용어 '{term}')."
     ),
-    # 정의 표 family.combined: a family a person confirmed is one population in parts.
+    # The definition table's family.combined: a family a person confirmed is one
+    # population in parts.
     "table.combined": (
         "같은 모집단을 나눈 테이블 {n}개({tables})의 행을 합쳐 셌습니다. 하나만 보려면 질문에 "
         "그 이름을 넣어 주세요."
@@ -354,8 +355,8 @@ KO = {
         "{table}은(는) 같은 모집단을 나눈 테이블 중 하나라, 이 답은 그 일부만 셉니다. "
         "{others}의 행과 합쳐 세는 답이 필요합니다. 하나만 보려면 질문에 그 이름을 넣어 주세요."
     ),
-    # 정의 표 scope.default_filter: a person's default filter, for a question naming no
-    # value of its column (query/default_filter.py).
+    # The definition table's scope.default_filter: a person's default filter, for a
+    # question naming no value of its column (query/default_filter.py).
     "scope.default_filter": (
         "질문이 {column}을(를) 말하지 않아, 기본 필터로 정해 둔 '{term}'({values})의 행만 "
         "셌습니다. 다른 값이나 전체를 보려면 질문에 넣어 주세요."
@@ -561,7 +562,7 @@ KO = {
         "그 전은 기간을 정해 물어 주세요."
     ),
     # Beside a truncated note: how many rows there are, the shown ones never said as the
-    # count (2026-10-28: "1,000건입니다" of 14,181 rows cut at 1,000).
+    # count (never "1,000건입니다" of 14,181 rows cut at 1,000).
     "answer.rows_counted": "조건에 맞는 행은 모두 {total}행이며, 그중 {limit}행만 보였습니다.",
     "answer.rows_uncounted": (
         "전체 행 수는 세지 못했습니다. {limit}행보다 많으며, {limit}행이 전체 수는 아닙니다."

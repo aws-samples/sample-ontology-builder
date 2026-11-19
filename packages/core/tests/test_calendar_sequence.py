@@ -1,6 +1,6 @@
 """A calendar's buckets past Trino's sequence() bound (10,000 entries) laid in runs, each
-within it, as many as one sequence would lay (2026-10-20: five definition pairs failed
-on Athena, a calendar of decades of days)."""
+within it, as many as one sequence would lay (a calendar of decades of days fails on
+Athena otherwise)."""
 
 import sys
 from datetime import date
@@ -96,7 +96,7 @@ def _within(seconds: int):
 )
 def test_a_calendar_ending_on_the_last_day_a_date_holds_ends(grain, low):
     """9999-12-31 is a common partition sentinel: the run after it, held at date.max,
-    never passed it (review 2026-10-22, F30)."""
+    never passed it."""
     _within(10)
     try:
         series = _sequence(

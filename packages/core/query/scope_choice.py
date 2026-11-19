@@ -1,13 +1,12 @@
 """Whose rows a question asked as someone means, when a default filter would decide it.
 
-A person's default filter (query/default_filter.py) holds a question naming no customer
-to the asker's own ("우리 회사"). A question saying who asks or as whom ("(관리자 계정으로)":
-the spec's `asked_as`, the question's own words the intent wrote down) states a view the
-default may not be: an administrator sees every customer, or only theirs. That is the
-person's to say, never read silently either way (user ruling 2026-10-23: "관리자여도
-물어봐야지"): asked back, the default's reading against every customer's, each with its
-figure where the answer is one figure (the same spec, compiled and run as the answer is).
-Two readings giving one figure decide nothing and are not asked.
+A person's default filter (query/default_filter.py) holds a question naming no customer to the
+asker's own ("우리 회사"). A question saying who asks or as whom ("(관리자 계정으로)": the spec's
+`asked_as`, the question's own words the intent wrote down) states a view the default may not be: an
+administrator sees every customer, or only theirs. That is the person's to say, never read silently
+either way, even for an administrator: asked back, the default's reading against every customer's,
+each with its figure where the answer is one figure (the same spec, compiled and run as the answer
+is). Two readings giving one figure decide nothing and are not asked.
 
 The pick is the conversation's: answering makes the asked words a term of the
 conversation (query/terms.term_from_option), whose meaning is one of the two this module
@@ -76,8 +75,7 @@ def every_reading(
 ) -> QuerySpec:
     """`spec` read over every one of the asked default's kind: the spec before the
     defaults, given every other default again (another identifier's, a branch, too) and
-    every condition of its own: only the default the question back names is lifted
-    (363ff596b review)."""
+    every condition of its own: only the default the question back names is lifted."""
     defaults = _defaults(snapshot, spec)
     lifted = {defaults[0][0].term} if defaults else set()
     others = snapshot.model_copy(
@@ -154,7 +152,7 @@ def scope_choice(
         == "own"
     ):
         # The question names the default's own customer: whose rows is said, not asked
-        # (2026-10-28: "(관리자 계정 기준)" beside the customer's own id asked ours or all).
+        # ("(관리자 계정 기준)" beside the customer's own id is not asked ours or all).
         return None
     figures: dict[Reading, str] = {}
     if rows is not None and not spec.dimensions and len(spec.measures) == 1:
@@ -209,7 +207,7 @@ def uncovered_choice(
     (default_filter.uncovered_reads): which of that table's columns of the term's kind is
     the asker's, one option each (an upload's customer, its uploader's), the term's values
     held on it. Every customer is no option: it is the person's to ask for, by its words,
-    never a default left unapplied made good (2026-11-19)."""
+    never a default left unapplied made good."""
     term, ref = missing[0]
     table = snapshot.table(ref.table or "")
     shown = note_names(snapshot).get(table.id, table.label or table.name)
