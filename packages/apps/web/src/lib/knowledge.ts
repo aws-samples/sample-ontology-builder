@@ -678,7 +678,10 @@ export function reviewReading(read: ReviewedImpact) {
           evaluation_revision: read.evaluation_revision,
           acknowledge_unverified: read.acknowledge_unverified ?? false,
         }
-      : {}),
+      : // Said meant with no evaluation: a held answer that changes (impact_reading).
+        read.acknowledge_unverified
+        ? { acknowledge_unverified: true }
+        : {}),
   };
 }
 
@@ -719,7 +722,10 @@ export const knowledgeApi = {
   translate: (projectId: string) =>
     request<null>(`${project(projectId)}/knowledge/translations`, { method: 'POST' }),
   /** What `changes`, with the waiting sets `applies`, would do; `run` compares results too. */
-  impact: (projectId: string, body: { changes: Change[]; applies: string[]; run: boolean }) =>
+  impact: (
+    projectId: string,
+    body: { changes: Change[]; applies: string[]; run: boolean; candidate?: number },
+  ) =>
     request<Impact>(`${project(projectId)}/knowledge/impact`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -732,10 +738,11 @@ export const knowledgeApi = {
       method: 'POST',
     }),
   /** Apply a candidate: it becomes the active version, recorded with the reason. */
-  promote: (projectId: string, version: number, reason: string) =>
+  /** Apply a candidate on the impact its editor read (reviewReading). */
+  promote: (projectId: string, version: number, reason: string, read: ReviewedImpact) =>
     request<KnowledgeVersion>(`${project(projectId)}/knowledge/versions/${version}/promote`, {
       method: 'POST',
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ reason, ...reviewReading(read) }),
     }),
   /** Discard a candidate, recorded with the reason: the active version stays. */
   discard: (projectId: string, version: number, reason: string) =>

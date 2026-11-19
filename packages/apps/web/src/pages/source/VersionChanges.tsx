@@ -2,7 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, RotateCcw, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { knowledgeApi, type KnowledgeSnapshot, type Reached } from '../../lib/knowledge';
+import {
+  knowledgeApi,
+  type Change,
+  type KnowledgeSnapshot,
+  type Reached,
+  type ReviewedImpact,
+} from '../../lib/knowledge';
+import { ImpactView } from './ImpactView';
 import { locale } from '../../i18n';
 import './impact.css';
 import { keys } from '../../lib/query-keys';
@@ -34,6 +41,8 @@ function tally(
 
 /** What a candidate's review decides: it becomes the knowledge, or it is set aside. */
 type Decision = 'promote' | 'discard';
+// A candidate is read as it is: no changes beside it.
+const NO_CHANGES: Change[] = [];
 
 const when = (at: string) =>
   new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(
@@ -86,9 +95,16 @@ export function VersionChanges({
     mutationFn: () => knowledgeApi.restore(projectId, version),
     onSuccess: (restored) => settled(restored.version),
   });
+  // Promoting goes on the impact read of it, as an apply does (ImpactView).
+  const [reading, setReading] = useState<ReviewedImpact | null>(null);
+  const [allowed, setAllowed] = useState(false);
   const decide = useMutation({
-    mutationFn: (action: Decision) =>
-      knowledgeApi[action](projectId, version, reason.trim() || t(`versions.${action}Reason`)),
+    mutationFn: (action: Decision) => {
+      const why = reason.trim() || t(`versions.${action}Reason`);
+      return action === 'promote'
+        ? knowledgeApi.promote(projectId, version, why, reading!)
+        : knowledgeApi.discard(projectId, version, why);
+    },
     onSuccess: (decidedOn, action) => settled(action === 'promote' ? decidedOn.version : current),
   });
   const labelFor = useMemo(
@@ -228,6 +244,15 @@ export function VersionChanges({
           }}
         >
           <p>{t(`versions.${deciding}Confirm`, { version, current })}</p>
+          {deciding === 'promote' && (
+            <ImpactView
+              projectId={projectId}
+              changes={NO_CHANGES}
+              candidate={version}
+              onAllowed={setAllowed}
+              onRead={setReading}
+            />
+          )}
           <label className="field version-reason">
             {t('versions.reason')}
             <input
@@ -239,7 +264,7 @@ export function VersionChanges({
           <button
             type="submit"
             className={`draft-button ${deciding === 'promote' ? 'accept' : 'reject'}`}
-            disabled={decide.isPending}
+            disabled={decide.isPending || (deciding === 'promote' && (!allowed || !reading))}
           >
             {t(`versions.${deciding}Yes`, { version })}
           </button>
