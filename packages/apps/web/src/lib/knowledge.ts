@@ -1045,12 +1045,30 @@ export function describeMetric(
  * a description ("ASR 공통캐릭터마스터 - 캐릭터 생성일, ..."); the title is the part before.
  */
 export function tableTitle(table: TableKnowledge): string {
+  const name = labelTitle(table);
+  return table.source_name ? `${name} · ${table.source_name}` : name;
+}
+
+/**
+ * The table's title where its source and raw name are shown around it already (the
+ * source's own tables tab): neither the source's name nor its raw name in brackets
+ * ("고객사 그룹 (ams_customers_groups)") is said again.
+ */
+export function tableOwnTitle(table: TableKnowledge): string {
+  const title = labelTitle(table)
+    .replace(/\s*\(([^()]*)\)$/, (whole, inner: string) =>
+      inner.trim().toLowerCase() === table.name.toLowerCase() ? '' : whole,
+    )
+    .trim();
+  return title || table.name;
+}
+
+function labelTitle(table: TableKnowledge): string {
   const label = shownLabel(table, table.name)
     .split(/\s[-—–:]\s|,\s|\.\s/)[0]
     .trim();
   // A trailing "테이블" ("table", as the model often writes it in Korean) is not the title.
-  const name = label.replace(/ ?\uD14C\uC774\uBE14(\uB85C)?$/, '') || table.name;
-  return table.source_name ? `${name} · ${table.source_name}` : name;
+  return label.replace(/ ?\uD14C\uC774\uBE14(\uB85C)?$/, '') || table.name;
 }
 
 /** "제외유저여부(excl_user_yn)" — a column as people read it, with the name it has. */

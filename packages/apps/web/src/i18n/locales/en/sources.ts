@@ -3,8 +3,6 @@ import type ko from '../ko/sources';
 
 export default {
   sample: {
-    open: 'Run sample SQL',
-    title: '{{table}} · Sample SQL',
     hint: 'Query raw data from the selected table. Knowledge exclusion rules are not applied.',
     partitionHint: 'The latest partition is unknown. Add partition conditions to your SQL.',
     sql: 'Sample SQL',
@@ -18,6 +16,8 @@ export default {
     result: 'Sample query results',
     noRows: 'No rows match the conditions.',
     executed: 'Executed SQL',
+    sqlSummary: 'See or edit the SQL',
+    resultFrame: 'Sample query results table',
     beforeRun: 'Review or edit the SQL, then run it. You can also use ⌘/Ctrl + Enter.',
   },
   stage: {
@@ -62,6 +62,7 @@ export default {
   },
   analysis: {
     flow: {
+      openTable: 'See its columns and sample in the Tables tab',
       search: 'Find a table by name',
       needsAttention: 'Needs attention {{count}}',
       noMatches: 'No tables match these filters.',
@@ -164,6 +165,18 @@ export default {
     latest: 'Latest',
     lane: { event: 'Events', snapshot: 'State', reference: 'Reference' },
     notRead: 'The analysis has not read this table yet. Its columns are as the catalog has them.',
+    tabs: 'Table contents',
+    tab: { columns: 'Columns', sample: 'Sample data', joins: 'Joins', metrics: 'Metrics' },
+    group: {
+      identifier: 'Identifiers',
+      category: 'Groupings',
+      measure: 'Measures',
+      time: 'Time',
+      other: 'Other',
+    },
+    columnsFind: 'Find a column',
+    noColumnMatch: 'No column matches.',
+    elsewhere: "Another source's table",
     columns: '{{count}} columns',
     role: {
       identifier: 'Identifier',

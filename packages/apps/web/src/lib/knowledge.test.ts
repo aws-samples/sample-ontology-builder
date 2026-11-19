@@ -13,6 +13,7 @@ import {
   describeMetric,
   metricDifferences,
   type KnowledgeSnapshot,
+  tableOwnTitle,
   tableTitle,
   type MetricKnowledge,
   type TableKnowledge,
@@ -25,6 +26,18 @@ test('a label that runs into a description is cut to its name', () => {
   expect(titled('공통환불내역 테이블로, 결제 취소를 담는다')).toBe('공통환불내역');
   expect(titled('매출 트랜잭션')).toBe('매출 트랜잭션');
   expect(titled('')).toBe('raw_name');
+});
+
+test("a table's own title leaves out the source it is of", () => {
+  const table = { name: 'raw_name', label: '주문', source_name: 'Shop' } as TableKnowledge;
+  expect(tableTitle(table)).toBe('주문 · Shop');
+  expect(tableOwnTitle(table)).toBe('주문');
+  // Its raw name in brackets is not repeated (it is shown beside the title); other words are.
+  const own = (label: string) => tableOwnTitle({ name: 'raw_name', label } as TableKnowledge);
+  expect(own('고객사 그룹 (RAW_NAME)')).toBe('고객사 그룹');
+  expect(titled('고객사 그룹 (RAW_NAME)')).toBe('고객사 그룹 (RAW_NAME)');
+  expect(own('고객사 그룹 (본사)')).toBe('고객사 그룹 (본사)');
+  expect(own('(raw_name)')).toBe('raw_name');
 });
 
 test('a proposal shows the parts it changes, even when the one-line definition reads the same', () => {

@@ -161,6 +161,8 @@ export function SourceDetail({
   const latest = useLatestAnalysis(projectId, sourceId).data;
   const running = latest?.status === 'running' ? latest : undefined;
   const [chosen, setChosen] = useState<Tab | null>(null);
+  // The table shown in the tables tab, held here so the analysis's list can open one there.
+  const [table, setTable] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [managingFiles, setManagingFiles] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -289,6 +291,10 @@ export function SourceDetail({
                 source={data}
                 budget={data.analysis_budget}
                 preparation={preparation}
+                onOpenTable={(id) => {
+                  setTable(id);
+                  setChosen('tables');
+                }}
               />
             )}
           </SourceContextPanel>
@@ -299,6 +305,8 @@ export function SourceDetail({
             source={data}
             snapshot={knowledge.data?.snapshot}
             onAsk={onAsk}
+            picked={table}
+            onPick={setTable}
           />
         )}
       </div>

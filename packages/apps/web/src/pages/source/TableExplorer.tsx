@@ -1,38 +1,29 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUp, CalendarRange, Hash, KeyRound, Search, Sparkles, Tag, Type } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { ArrowUp, Search, Sparkles } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { spring } from '../../components/motion';
+import { panelId, TabList, tabId } from '../../components/Tabs';
 import { locale } from '../../i18n';
 import { compactKo, fullKo } from '../../lib/format';
-import type {
-  CodeDomain,
-  ColumnKnowledge,
-  KnowledgeSnapshot,
-  TableKnowledge,
-} from '../../lib/knowledge';
-import { tableTitle } from '../../lib/knowledge';
+import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
+import { tableOwnTitle, tableTitle } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
 import { keys } from '../../lib/query-keys';
 import type { TableResult } from '../../lib/analyses';
 import { sourcesApi, type Source, type Table } from '../../lib/sources';
 import { useLatestAnalysis } from './AnalysisProgress';
 import './explorer.css';
-import { TableSampleDialog } from './TableSampleDialog';
+import { TableColumns, tableColumns } from './TableColumns';
+import { TableJoins, TableMetrics } from './TableJoinsMetrics';
+import { TableSample, useTableSample } from './TableSample';
 
-const ROLE_ICON: Record<ColumnKnowledge['role'], LucideIcon> = {
-  identifier: KeyRound,
-  time: CalendarRange,
-  measure: Hash,
-  code: Tag,
-  dimension: Tag,
-  attribute: Type,
-  other: Type,
-};
+/** What a table shows, a tab each; joins and metrics only where the knowledge read it. */
+const VIEWS = ['columns', 'sample', 'joins', 'metrics'] as const;
+type View = (typeof VIEWS)[number];
 
 const PERIODS = ['all', 'lastMonth', 'last7'] as const;
 type Period = (typeof PERIODS)[number];
@@ -43,26 +34,38 @@ type Row = { table: Table; known?: TableKnowledge; status?: TableResult };
 /**
  * A source's tables to explore and ask from. On the left each table, its rows drawn on
  * one scale beside the others, marked by what it is and whether the analysis read it; on
- * the right the table chosen: its columns by what each is, with values seen, and a
- * question put together from what it measures and what it can be broken down by, asked
- * in the conversation (through the path every question takes: its checks, its scope, its
- * budget).
+ * the right the table chosen, in tabs: its columns grouped by what each is, with values
+ * seen; a sample of its rows run in place; the tables it joins and the metrics defined on
+ * it; and a question put together from what it measures and what it can be broken down
+ * by, asked in the conversation (through the path every question takes: its checks, its
+ * scope, its budget).
+ *
+ * `picked` / `onPick`: the table chosen (`database.table`), held by whoever opens a table
+ * here from elsewhere (the analysis's list of tables); not given, it is held here.
  */
 export function TableExplorer({
   projectId,
   source,
   snapshot,
   onAsk,
+  picked: held,
+  onPick,
 }: {
   projectId: string;
   source: Source;
   snapshot: KnowledgeSnapshot | undefined;
   /** Asks a question in the conversation; not given, the question cannot be asked here. */
   onAsk?: (question: string) => void;
+  picked?: string | null;
+  onPick?: (id: string) => void;
 }) {
   const { t } = useTranslation('sources');
   const [filter, setFilter] = useState('');
-  const [picked, setPicked] = useState<string | null>(null);
+  const [pickedHere, setPickedHere] = useState<string | null>(null);
+  const picked = held !== undefined ? held : pickedHere;
+  const setPicked = onPick ?? setPickedHere;
+  const [view, setView] = useState<View>('columns');
+  const list = useRef<HTMLUListElement>(null);
   const catalogKey = source.capture?.catalog_key;
   const catalog = useQuery({
     queryKey: keys.catalog(projectId, source.id, catalogKey),
@@ -70,6 +73,12 @@ export function TableExplorer({
     enabled: Boolean(catalogKey),
   });
   const latest = useLatestAnalysis(projectId, source.id);
+  // A table opened from elsewhere is brought into view in the list (the list may be long).
+  useEffect(() => {
+    list.current
+      ?.querySelector<HTMLElement>('button[aria-pressed="true"]')
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [picked, catalog.data]);
   if (!source.capture) return <p className="sources-empty-copy">{t('detail.notCaptured')}</p>;
   if (catalog.isPending) return <p className="page-status">{t('detail.loadingTables')}</p>;
   if (catalog.isError) {
@@ -133,7 +142,7 @@ export function TableExplorer({
         {shown.length === 0 ? (
           <p className="field-hint">{search ? t('detail.noMatch') : t('detail.noTables')}</p>
         ) : (
-          <ul aria-label={t('explore.tables')}>
+          <ul ref={list} aria-label={t('explore.tables')}>
             {shown.map(({ table, known, status }, i) => {
               const id = `${table.database}.${table.name}`;
               return (
@@ -145,7 +154,7 @@ export function TableExplorer({
                     onClick={() => setPicked(id)}
                   >
                     <span className="explorer-name">
-                      <strong>{known ? tableTitle(known) : table.name}</strong>
+                      <strong>{known ? tableOwnTitle(known) : table.name}</strong>
                       <small>
                         <code>{table.name}</code>
                         {(byColumn.get(id) ?? []).length > 0 && (
@@ -192,7 +201,7 @@ export function TableExplorer({
           <motion.section
             key={chosenId}
             className="explorer-detail"
-            aria-label={chosen.known ? tableTitle(chosen.known) : chosen.table.name}
+            aria-label={chosen.known ? tableOwnTitle(chosen.known) : chosen.table.name}
             initial={{ opacity: 0, x: 12 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -8, transition: { duration: 0.12 } }}
@@ -204,6 +213,12 @@ export function TableExplorer({
               row={chosen}
               snapshot={snapshot}
               onAsk={onAsk}
+              view={view}
+              onView={setView}
+              onOpen={(other) => {
+                setFilter('');
+                setPicked(`${other.database}.${other.name}`);
+              }}
             />
           </motion.section>
         )}
@@ -218,25 +233,46 @@ function TableView({
   row,
   snapshot,
   onAsk,
+  view,
+  onView,
+  onOpen,
 }: {
   projectId: string;
   sourceId: string;
   row: Row;
   snapshot: KnowledgeSnapshot | undefined;
   onAsk?: (question: string) => void;
+  view: View;
+  onView: (view: View) => void;
+  /** Opens another table of this source in its place (one it joins). */
+  onOpen: (other: TableKnowledge) => void;
 }) {
   const { t } = useTranslation('sources');
+  const tabsId = useId();
   const { table, known } = row;
-  const columns: { name: string; type: string; about?: ColumnKnowledge; partition: boolean }[] = [
-    ...table.columns.map((c) => ({ ...c, partition: false })),
-    ...table.partition_keys.map((c) => ({ ...c, partition: true })),
-  ].map((c) => ({ ...c, about: known?.columns.find((k) => k.name === c.name) }));
+  const sample = useTableSample(projectId, sourceId, table, known);
+  const views: readonly View[] = known
+    ? VIEWS
+    : VIEWS.filter((v) => v === 'columns' || v === 'sample');
+  const shownView = views.includes(view) ? view : 'columns';
+  const joins = known
+    ? (snapshot?.joins ?? []).filter(
+        (j) => j.child_table === known.id || j.parent_table === known.id,
+      )
+    : [];
+  const counts: Partial<Record<View, number>> = {
+    columns: tableColumns(table, known).length,
+    joins: joins.length,
+    metrics: known
+      ? (snapshot?.metrics ?? []).filter((m) => m.table === known.id && m.status === 'valid').length
+      : 0,
+  };
   const latest = known ? Object.values(known.latest_partition).join(' · ') : '';
   return (
     <>
       <header className="explorer-head">
         <div>
-          <h3>{known ? tableTitle(known) : table.name}</h3>
+          <h3>{known ? tableOwnTitle(known) : table.name}</h3>
           <code>
             {table.database}.{table.name}
           </code>
@@ -263,44 +299,48 @@ function TableView({
         </dl>
       </header>
       {!known && <p className="field-hint">{t('explore.notRead')}</p>}
-      <div className="explorer-actions">
-        <TableSampleDialog projectId={projectId} sourceId={sourceId} table={table} known={known} />
+      <div className="explorer-bar">
+        <TabList
+          className="source-tabs explorer-tabs"
+          label={t('explore.tabs')}
+          idBase={tabsId}
+          tabs={views}
+          value={shownView}
+          onChange={onView}
+          render={(key) => (
+            <>
+              {t(`explore.tab.${key}`)}
+              {counts[key] !== undefined && (
+                <span className="explorer-tab-count">{counts[key]}</span>
+              )}
+            </>
+          )}
+        />
         {known && onAsk && <AskDialog table={known} snapshot={snapshot} onAsk={onAsk} />}
       </div>
-      <h4 className="explorer-sub">{t('explore.columns', { count: columns.length })}</h4>
-      <ul className="explorer-columns">
-        {columns.map(({ name, type, about, partition }, i) => {
-          const Icon = ROLE_ICON[about?.role ?? 'other'];
-          return (
-            <li key={name} data-role={about?.role} style={{ ['--i' as string]: i }}>
-              <span className="explorer-role" aria-hidden="true">
-                <Icon size={13} />
-              </span>
-              <span className="explorer-column">
-                <strong>{about?.label || name}</strong>
-                <small>
-                  <code>{name}</code> · <code>{type}</code>
-                  {partition && ` · ${t('detail.partition')}`}
-                  {about && ` · ${t(`explore.role.${about.role}`)}`}
-                </small>
-                {about?.excludes_rows_when && (
-                  <em className="explorer-rule">
-                    {t('explore.excluded', { value: about.excludes_rows_when })}
-                  </em>
-                )}
-              </span>
-              {about && (
-                <ColumnValues
-                  column={about}
-                  domain={snapshot?.code_domains?.find(
-                    (d) => d.table === known?.id && d.code_column === about.name,
-                  )}
-                />
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      <div
+        role="tabpanel"
+        className="explorer-panel"
+        data-view={shownView}
+        id={panelId(tabsId, shownView)}
+        aria-labelledby={tabId(tabsId, shownView)}
+      >
+        {shownView === 'columns' && (
+          <TableColumns table={table} known={known} snapshot={snapshot} />
+        )}
+        {shownView === 'sample' && <TableSample sample={sample} />}
+        {shownView === 'joins' && known && (
+          <TableJoins
+            table={known}
+            joins={joins}
+            tables={new Map((snapshot?.tables ?? []).map((k) => [k.id, k]))}
+            onOpen={onOpen}
+          />
+        )}
+        {shownView === 'metrics' && known && (
+          <TableMetrics table={known} metrics={snapshot?.metrics ?? []} />
+        )}
+      </div>
     </>
   );
 }
@@ -450,90 +490,5 @@ function Ask({
       </form>
       <p className="field-hint">{t('explore.askNote')}</p>
     </div>
-  );
-}
-
-/**
- * The values a column holds, as the analysis saw them, and what each code means when the
- * knowledge has a code list for it: behind a button that says how many, in a window of
- * their own (there may be very many), found by what one types.
- */
-function ColumnValues({ column, domain }: { column: ColumnKnowledge; domain?: CodeDomain }) {
-  const { t } = useTranslation('sources');
-  const [open, setOpen] = useState(false);
-  const [find, setFind] = useState('');
-  const pairs: [string, string | undefined][] = domain
-    ? Object.entries(domain.values)
-    : column.values.map((v) => [v, undefined]);
-  if (!pairs.length) return null;
-  const words = find.trim().toLocaleLowerCase(locale());
-  const shown = pairs.filter(([code, label]) =>
-    `${code} ${label ?? ''}`.toLocaleLowerCase(locale()).includes(words),
-  );
-  const name = column.label || column.name;
-  return (
-    <>
-      <button
-        type="button"
-        className="explorer-values-open"
-        aria-haspopup="dialog"
-        aria-label={t('explore.valuesOf', { column: name, count: pairs.length })}
-        onClick={() => setOpen(true)}
-      >
-        {t('explore.values', { count: pairs.length })}
-      </button>
-      <Dialog
-        open={open}
-        title={t('explore.valuesTitle', { column: name })}
-        onClose={() => setOpen(false)}
-        className="explorer-values-dialog"
-      >
-        <div className="explorer-values-body">
-          <p className="explorer-values-about">
-            <span>{domain ? t('explore.valuesDomain') : t('explore.valuesSeen')}</span>
-            <strong>{t('explore.values', { count: pairs.length })}</strong>
-          </p>
-          {pairs.length > 12 && (
-            <div className="source-search">
-              <Search size={16} aria-hidden="true" />
-              <input
-                type="search"
-                aria-label={t('explore.valuesFind')}
-                placeholder={t('explore.valuesFind')}
-                value={find}
-                onChange={(event) => setFind(event.target.value)}
-              />
-            </div>
-          )}
-          {domain ? (
-            // A code list reads as a dictionary: each code, then what it means.
-            <ol
-              className="explorer-codes"
-              aria-label={name}
-              style={{
-                ['--code' as string]: `${Math.min(18, Math.max(4, ...shown.map(([c]) => c.length)))}ch`,
-              }}
-            >
-              {shown.map(([code, label], i) => (
-                <li key={code} style={{ ['--i' as string]: i }}>
-                  <code>{code}</code>
-                  <span className="explorer-code-line" aria-hidden="true" />
-                  <span className="explorer-code-meaning">{label}</span>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <ul className="explorer-seen" aria-label={name}>
-              {shown.map(([code], i) => (
-                <li key={code} style={{ ['--i' as string]: i }}>
-                  {code}
-                </li>
-              ))}
-            </ul>
-          )}
-          {shown.length === 0 && <p className="field-hint">{t('detail.noMatch')}</p>}
-        </div>
-      </Dialog>
-    </>
   );
 }

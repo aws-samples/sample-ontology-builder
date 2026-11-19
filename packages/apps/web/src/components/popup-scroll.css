@@ -1,5 +1,5 @@
-/* The history list, process steps, source blocks, a source's analysis lists and the
-   connection documents review share one scrollbar treatment. */
+/* The history list, process steps, source blocks, a source's analysis lists, its tables
+   tab and the connection documents review share one scrollbar treatment. */
 :is(
   .conversation-history-dialog .conversation-history-list,
   .evidence-dialog .pipeline,
@@ -7,6 +7,9 @@
   .sources-modal-wide .analysis-flow > .analysis-flow-attachments,
   .sources-modal-wide .analysis-flow > .analysis-table-browser,
   .sources-modal-wide .analysis-problems,
+  .sources-modal-wide .explorer-list ul,
+  .sources-modal-wide .explorer-panel,
+  .sources-modal-wide .table-sample-scroll,
   .source-context-dialog .context-review-body
 ) {
   scrollbar-width: auto;
@@ -21,6 +24,9 @@
   .sources-modal-wide .analysis-flow > .analysis-flow-attachments,
   .sources-modal-wide .analysis-flow > .analysis-table-browser,
   .sources-modal-wide .analysis-problems,
+  .sources-modal-wide .explorer-list ul,
+  .sources-modal-wide .explorer-panel,
+  .sources-modal-wide .table-sample-scroll,
   .source-context-dialog .context-review-body
 )::-webkit-scrollbar {
   display: block;
@@ -35,6 +41,9 @@
   .sources-modal-wide .analysis-flow > .analysis-flow-attachments,
   .sources-modal-wide .analysis-flow > .analysis-table-browser,
   .sources-modal-wide .analysis-problems,
+  .sources-modal-wide .explorer-list ul,
+  .sources-modal-wide .explorer-panel,
+  .sources-modal-wide .table-sample-scroll,
   .source-context-dialog .context-review-body
 )::-webkit-scrollbar-track {
   margin: 8px 4px;
@@ -48,6 +57,9 @@
   .sources-modal-wide .analysis-flow > .analysis-flow-attachments,
   .sources-modal-wide .analysis-flow > .analysis-table-browser,
   .sources-modal-wide .analysis-problems,
+  .sources-modal-wide .explorer-list ul,
+  .sources-modal-wide .explorer-panel,
+  .sources-modal-wide .table-sample-scroll,
   .source-context-dialog .context-review-body
 )::-webkit-scrollbar-thumb {
   min-height: 32px;
@@ -62,6 +74,9 @@
     .sources-modal-wide .analysis-flow > .analysis-flow-attachments,
     .sources-modal-wide .analysis-flow > .analysis-table-browser,
     .sources-modal-wide .analysis-problems,
+    .sources-modal-wide .explorer-list ul,
+    .sources-modal-wide .explorer-panel,
+    .sources-modal-wide .table-sample-scroll,
     .source-context-dialog .context-review-body
   )::-webkit-scrollbar-thumb:hover {
   background-color: rgb(var(--teal-rgb) / 52%);
@@ -73,6 +88,9 @@
     .sources-modal-wide .analysis-flow > .analysis-flow-attachments,
     .sources-modal-wide .analysis-flow > .analysis-table-browser,
     .sources-modal-wide .analysis-problems,
+    .sources-modal-wide .explorer-list ul,
+    .sources-modal-wide .explorer-panel,
+    .sources-modal-wide .table-sample-scroll,
     .source-context-dialog .context-review-body
   )::-webkit-scrollbar-thumb:active {
   background-color: rgb(var(--teal-rgb) / 68%);
@@ -84,6 +102,9 @@
   .sources-modal-wide .analysis-flow > .analysis-flow-attachments,
   .sources-modal-wide .analysis-flow > .analysis-table-browser,
   .sources-modal-wide .analysis-problems,
+  .sources-modal-wide .explorer-list ul,
+  .sources-modal-wide .explorer-panel,
+  .sources-modal-wide .table-sample-scroll,
   .source-context-dialog .context-review-body
 )::-webkit-scrollbar-corner {
   background: transparent;
@@ -96,6 +117,9 @@
     .sources-modal-wide .analysis-flow > .analysis-flow-attachments,
     .sources-modal-wide .analysis-flow > .analysis-table-browser,
     .sources-modal-wide .analysis-problems,
+    .sources-modal-wide .explorer-list ul,
+    .sources-modal-wide .explorer-panel,
+    .sources-modal-wide .table-sample-scroll,
     .source-context-dialog .context-review-body
   ) {
     scrollbar-width: thin;
