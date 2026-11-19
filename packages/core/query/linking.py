@@ -32,6 +32,7 @@ from core.knowledge.model import (
     TableKnowledge,
     TermKnowledge,
 )
+from core.prompts import text
 from core.query.context import ContextTooLarge, converse_within, estimated_tokens
 from core.query.seeds import Seeds
 from core.query.table_pick_cache import TablePickCache, digest, request_key
@@ -279,12 +280,10 @@ def restricted(snapshot: KnowledgeSnapshot, ids: Iterable[str]) -> KnowledgeSnap
 # A generated table id (scoped-v1: table_ and 32 hex), offered to the pick by an alias.
 _RANDOM_ID = re.compile(r"table_[0-9a-f]{32}")
 
+
 # R2: the model picks the tables, reading one line of each (tier 0).
-PICK_SYSTEM = """You choose, from a warehouse's tables, the ones a question needs.
-Each table is listed once: [id, label, role, description]. Pick the tables whose rows
-the question counts, sums or lists, and the tables it breaks down or filters by (a
-dimension, a code list). Most relevant first, at most the number asked for. Only ids from
-the list; none you are unsure of beyond the ones you need."""
+def pick_system() -> str:
+    return text("query/linking/pick")
 
 
 def tier0(snapshot: KnowledgeSnapshot, *, described: bool = True) -> list[list[str]]:
@@ -347,7 +346,7 @@ def pick_tables(
     request = dict(
         modelId=model_id,
         system=[
-            {"text": PICK_SYSTEM},
+            {"text": pick_system()},
             {"text": "TABLES " + json.dumps(offered, ensure_ascii=False)},
             {"cachePoint": {"type": "default"}},
         ],
@@ -465,7 +464,7 @@ def needed(snapshot: KnowledgeSnapshot) -> bool:
     from core.query import intent, trim
 
     whole = "CATALOG " + json.dumps(intent.catalog(snapshot), ensure_ascii=False)
-    around = intent.SYSTEM + BLOCK["text"] + json.dumps(intent.tool_spec(), ensure_ascii=False)
+    around = intent.system() + BLOCK["text"] + json.dumps(intent.tool_spec(), ensure_ascii=False)
     tokens = estimated_tokens(around + whole)
     # Once a question: how near the knowledge is to where linking turns on. Past
     # NEAR_TOKENS a project is measured on its own knowledge before it crosses.

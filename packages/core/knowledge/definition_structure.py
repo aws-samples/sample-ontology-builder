@@ -33,6 +33,7 @@ from core.analysis.interpret import Aggregation, Filter, FilterOp
 from core.bedrock import SHORT_ANSWER_TOKENS
 from core.knowledge.model import MODEL, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from core.literals import exact_literal
+from core.prompts import text
 from core.query.context import converse_within
 from core.untrusted import BLOCK
 
@@ -45,39 +46,9 @@ TOLERANCE = 0.005
 
 Outcome = Literal["equivalent", "different", "measure", "pending", "unrelated"]
 
-SYSTEM = """You read one business document's definition of a figure onto a data catalog.
-Record it through `record_definition` as a structure of the catalog, as the definition
-itself says, never as a column's name suggests:
-- table, aggregation, column: the table whose rows the figure counts or adds up, the
-  function (count_distinct of an identifier for a number of things; sum of an amount
-  column), and the column.
-- conditions: each condition the definition puts on those rows, as a column of the
-  catalog, an operator and the value as the catalog writes it (one of its values when
-  they are listed). A flag described in words ("marked as preferred", "사용 상태") is
-  that column = its value.
-- comparisons: a condition of one column against another of the same row, as a share
-  ("rejected quantity over 5% of the ordered quantity": rejected > 0.05 * ordered).
-- A classification ("an order line is a quality issue when …") is a figure too: the rows
-  of the table it classifies (count), under its conditions.
-- code_labels: where the definition lists what a column's codes mean ("상태코드는
-  1=승인 대기, 2=승인"), each code as the catalog writes it and its meaning. A list of
-  codes alone is mapped (no figure: table, no aggregation).
-- assigns: given a rule and no word ("구매오더 총액이 5만 달러 이상이면 구매본부장이
-  승인한다"), the class or the assignee the rule puts the rows meeting its conditions in,
-  a short noun phrase in the document's words ("구매본부장 승인"); those rows are the
-  figure (count of the table the rule is about, under its conditions). What the rule
-  says follows for those rows (a further review, a procedure after it) is no condition
-  on them and is left out. A rule assigning no class or assignee by conditions (a
-  procedure or a schedule alone) has no assigns: mapped false, its words in unmapped.
-- related_rows: a requirement that rows of another table exist for it ("at least one
-  purchase order in the last 6 months"): that table, its conditions, and within_days
-  with the time column it is counted on.
-What the definition says the figure is used for or reported in ("used for approval",
-"승인 기준", "in the monthly report") is no condition on its rows; nor is a description
-of how it is made up ("the subtotal plus tax and freight") when a column holds it.
-Use only the tables and columns given. When any part of the definition has no column
-to say it with, set mapped false and write that part, in the document's words, in
-unmapped; never leave a part out to make it fit."""
+
+def system() -> str:
+    return text("knowledge/definition-structure/system")
 
 
 class DefinedCondition(BaseModel):
@@ -261,7 +232,7 @@ def structured(
         "definitions",
         modelId=model_id,
         system=[
-            {"text": SYSTEM},
+            {"text": system()},
             BLOCK,
             {"text": catalog_text(snapshot, tables)},
             {"cachePoint": {"type": "default"}},

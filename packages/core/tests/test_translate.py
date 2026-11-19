@@ -8,7 +8,7 @@ import pytest
 from core.analysis import interpret
 from core.knowledge.forms import Item
 from core.knowledge.labels import NAME_LENGTH
-from core.knowledge.translate import SYSTEM, request, tool_spec, translate
+from core.knowledge.translate import request, system, tool_spec, translate
 
 COLUMN = Item("column", "dw.sales.amt", "결제 금액", "결제 한 건의 금액(원)", ("금액",), {}, "매출")
 RELATION = Item("relation", "user>country:dw.users.cd", "국가", "", (), {})
@@ -38,7 +38,7 @@ def test_the_request_says_each_items_words_fields_and_languages_and_keeps_ids():
         "languages": ["en", "ja"],
     }
     assert second["fields"] == ["label"] and "description" not in second
-    assert "never translated" in SYSTEM
+    assert "never translated" in system()
     assert tool_spec()["toolSpec"]["name"] == "record_forms"
 
 
@@ -196,7 +196,7 @@ def test_an_omitted_item_is_retried_and_good_forms_survive_a_second_failure():
 
 def test_an_analysis_writes_its_words_in_the_projects_base_language():
     # Korean's request is the one it was.
-    assert interpret.system_for("ko") == interpret.SYSTEM
+    assert interpret.system_for("ko") == interpret.system()
     assert interpret.tool_spec("ko") == interpret.tool_spec()
     english = interpret.system_for("en")
     assert "descriptions in English." in english and "2-5 English" in english

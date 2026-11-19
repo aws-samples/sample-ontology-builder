@@ -27,7 +27,7 @@ LONG_OUTPUT_TOKENS = 32_000
 # A page's reading, which ends in no extraction (a page image read as a whole: its
 # summary, key information, figures): measured (2026-10-14, Sonnet 5.5, 171 page reads of
 # a synthetic collection) at 1,099 tokens on average, 2,720 at p95, 5,956 at most, none
-# over 8k. One cut is described again compactly (pages.COMPACT). 30 at once reserve some
+# over 8k. One cut is described again compactly (pages.compact). 30 at once reserve some
 # 0.4M of the 6M a minute at it, 1.1M at LONG_OUTPUT_TOKENS.
 PAGE_OUTPUT_TOKENS = 8_000
 # A page image's transcription (its words as written, no compact form to fall back to):

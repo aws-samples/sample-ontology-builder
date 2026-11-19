@@ -13,7 +13,7 @@ from botocore.exceptions import ClientError
 from adapters.models.agent_chat import ClaudeAgentModel, cached, provider_error, tool_effort
 from adapters.models.forced_tool import asked_as, cut
 from application.questions.agent_errors import ModelUnavailable, ModelUsage
-from application.questions.agent_loop import SYSTEM, ModelReply
+from application.questions.agent_loop import ModelReply, system
 from application.questions.answer_grounding import AnswerPiece
 from application.questions.cost_metrics import spent, unmeasured
 from core.bedrock import model, tokens_of, usd
@@ -324,7 +324,7 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
         request = cached(
             {
                 "modelId": model_id,
-                "system": SYSTEM,
+                "system": system(),
                 "messages": messages,
                 "toolConfig": {"tools": tools, "toolChoice": {"auto": {}}},
                 "inferenceConfig": {"maxTokens": output_tokens},
@@ -374,7 +374,7 @@ class StreamingClaudeAgentModel(ClaudeAgentModel):
         request = cached(
             {
                 "modelId": model_id,
-                "system": SYSTEM,
+                "system": system(),
                 "messages": messages,
                 "toolConfig": {
                     "tools": [{"toolSpec": specs[0]}],

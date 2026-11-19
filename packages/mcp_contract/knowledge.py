@@ -4,7 +4,7 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from core.query.grounding import RULES
+from core.query.grounding import rules
 from mcp_contract.api import Api, bounded, project_path
 from mcp_contract.data import api_pages
 from mcp_contract.views import metric_view
@@ -73,7 +73,7 @@ async def source_context(
     return bounded(
         {
             **selected,
-            "rules": RULES,
+            "rules": rules(),
             "tables": tables[offset : offset + limit],
             "terms": terms[offset : offset + limit],
             "collections": collections[offset : offset + limit],
