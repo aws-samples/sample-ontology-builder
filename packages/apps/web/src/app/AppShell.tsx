@@ -10,6 +10,7 @@ import { useRealtimeQuery } from '../lib/useRealtime';
 import { AccountMenu } from './AccountMenu';
 import { SidebarAccountMenu } from './SidebarAccountMenu';
 import { LanguageMenu } from './LanguageMenu';
+import { PromptShortcut } from './PromptShortcut';
 import { HeaderSlotContext, WorkspaceChromeContext } from './HeaderSlot';
 import './app-shell.css';
 import { keys } from '../lib/query-keys';
@@ -109,6 +110,7 @@ export function AppShell() {
           <main id="main-content">
             <Outlet />
           </main>
+          <PromptShortcut />
         </div>
       </WorkspaceChromeContext.Provider>
     </HeaderSlotContext.Provider>
