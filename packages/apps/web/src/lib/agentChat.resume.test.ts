@@ -5,7 +5,7 @@ import type { Following } from './answerStream';
 import type { Question } from './questions';
 import { waitUntil } from '../test-wait';
 
-// A screen that leaves while its turn's stream lives, and comes back (REVIEW d035bb96e #8).
+// A screen that leaves while its turn's stream lives, and comes back.
 const question = {
   id: 'turn-back',
   question: '매장 수',

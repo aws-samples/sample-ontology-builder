@@ -2,8 +2,8 @@ import { conversationHistory } from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { showcase } from './showcase';
 
-// A question on its way, as the server reported it (2026-10-04, the user: "질문 하자마자
-// 이거 뜨는거 별로다"): before the path is known, only that it is being read; then the path
+// A question on its way, as the server reported it, without a premature detail the moment
+// it is asked: before the path is known, only that it is being read; then the path
 // that runs and the steps it has reached, never a step ahead, never a path it is not on;
 // in the same compact horizontal timeline as an agent turn's work.
 // PROGRESS_SHOTS=dir keeps a picture of each.

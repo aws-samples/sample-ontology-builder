@@ -85,8 +85,9 @@ test('web redirects must match the current origin and exact registered callback'
 
 test('an isolated popup does not end the Quick sign-in: Cognito sends COOP same-origin', async () => {
   // Cognito's page isolates the popup (it reads as closed here, and the callback has no
-  // opener); the response returns on oidc-client's BroadcastChannel. 2026-11-16 every
-  // Quick sign-in ended with "로그인을 완료하지 못했습니다" while the popup was still open.
+  // opener); the response returns on oidc-client's BroadcastChannel. Waiting on the
+  // popup instead, every Quick sign-in ended with "로그인을 완료하지 못했습니다" while the
+  // popup was still open.
   const { UserManager } = await import('oidc-client-ts');
   const { loginForQuick } = await import('./mcp-browser-login');
   const popup = vi

@@ -171,7 +171,7 @@ export function CalculationResult({
     );
   }
 
-  // One row of a few measures and nothing else (표준 AU and 사업 AU): figures side by side,
+  // One row of a few measures and nothing else (two user counts, say): figures side by side,
   // not a table of one row whose every bar is full.
   if (
     answer.rows.length === 1 &&

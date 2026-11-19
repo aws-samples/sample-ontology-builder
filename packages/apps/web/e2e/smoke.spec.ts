@@ -71,7 +71,7 @@ test('opening a project waits in one place, never showing the way to begin befor
   ).toBeAttached();
   await page.waitForTimeout(400);
   await expect(page.getByRole('region', { name: '먼저 데이터를 이어 주세요' })).toHaveCount(0);
-  // Laid out in its places, not to be sent until its sources are read (0fc38277: the
+  // Laid out in its places, not to be sent until its sources are read (the
   // panel is not held inert for them).
   await expect(page.getByLabel('질문', { exact: true })).toBeDisabled();
   release();

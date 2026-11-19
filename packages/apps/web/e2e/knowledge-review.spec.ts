@@ -79,7 +79,7 @@ test('187 proposals are navigable as decisions, with a single readable detail an
   await inbox.getByRole('button', { name: /^분석이 제안한 변경/ }).click();
   const dialog = inbox.locator('.review-workspace-detail');
   await expect(dialog).toBeVisible();
-  // One group of all 187, read 25 more at a time (0fc38277: no pages).
+  // One group of all 187, read 25 more at a time (no pages).
   const items = dialog.getByRole('button', { name: /^방문 사용자 \d+ 검토$/ });
   await expect(items).toHaveCount(25);
   await expect(dialog.locator('.decision-detail li.proposal')).toHaveCount(1);
@@ -106,7 +106,7 @@ test('187 proposals are navigable as decisions, with a single readable detail an
   await expect(model.locator('canvas')).toBeVisible();
   await expect(model.getByRole('navigation')).toBeVisible();
   await page.screenshot({ path: info.outputPath('review-model.png'), fullPage: true });
-  // The modes are named by an icon and their words since 3d252b6c4, no longer numbered.
+  // The modes are named by an icon and their words, not numbered.
   await model
     .getByRole('navigation', { name: '모형 보기 방식' })
     .getByRole('button', { name: '개념 분해', exact: true })

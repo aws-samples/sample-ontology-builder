@@ -311,7 +311,7 @@ test("a source's tables are explored and asked from, the question going to the c
   await page.getByRole('tab', { name: '테이블', exact: true }).click();
   const orders = page.getByRole('region', { name: 'Orders', exact: true });
   await expect(orders.getByText('4,812,330')).toBeVisible();
-  // The question is put together in a window of its own (4e6d1958), opened from the table.
+  // The question is put together in a window of its own, opened from the table.
   await orders.getByRole('button', { name: '이 테이블로 물어보기' }).click();
   const ask = page.getByRole('dialog', { name: '이 테이블로 물어보기' });
   await ask.getByRole('button', { name: 'Channel', exact: true }).click();

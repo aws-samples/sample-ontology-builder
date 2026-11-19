@@ -52,7 +52,7 @@ for (const width of [1440, 390]) {
           },
         ],
       }));
-      // The 30 `_` markers are observations, a decision to no one (f88fba4b). What opens the
+      // The 30 `_` markers are observations, a decision to no one. What opens the
       // analysis's window is a real one: visitors counted by a different column.
       const metrics = showcaseSnapshot.metrics.map((m) =>
         m.id === 'shop.sessions:visitors'
