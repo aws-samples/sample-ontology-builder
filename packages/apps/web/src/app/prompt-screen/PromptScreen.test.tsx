@@ -100,8 +100,11 @@ test('nothing shows the screen until its shortcut, Ctrl or Cmd with Shift+S', as
   fireEvent.keyDown(window, { key: 'S', code: 'KeyS', metaKey: true, shiftKey: true });
   const dialog = await screen.findByRole('dialog', { name: '프롬프트' });
   // Grouped by part, the repository's set running, and the next deploy said.
-  expect(await within(dialog).findByRole('region', { name: '질문' })).toBeInTheDocument();
-  expect(within(dialog).getByRole('region', { name: '질의' })).toBeInTheDocument();
+  // One card per prompt, named by what it is.
+  expect(
+    await within(dialog).findByRole('button', { name: /답변 에이전트 지침/ }),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: /query\/review\/system/ })).toBeInTheDocument();
   expect(
     within(dialog).getByText('다음 코드 배포 때 레포의 프롬프트로 자동으로 돌아갑니다.'),
   ).toBeInTheDocument();
@@ -160,7 +163,7 @@ test('a refused save says, per prompt, what its text must keep', async () => {
   // In the list of refusals by the save button, and in the refused prompt's editor.
   expect(message.closest('[role="alert"]')).toHaveTextContent(`question/agent/system: ${said}`);
   expect(screen.getByText(said)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /agent\/system.*고쳐야 함/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /답변 에이전트 지침.*고쳐야 함/ })).toBeInTheDocument();
   // The edit is kept to be fixed.
   expect(screen.getByRole('textbox', { name: 'question/agent/system' })).toHaveValue('Answer.');
 });

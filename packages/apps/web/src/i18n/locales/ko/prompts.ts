@@ -36,6 +36,11 @@ export default {
   sameLines: '같은 줄 {{count}}개',
   discard: '변경 취소',
   keep: '바꾸지 말아야 할 부분: {{parts}}',
+  about: {
+    'question/agent/system': '질문에 답하는 에이전트의 말투, 되묻기, 답 쓰는 법',
+    'knowledge/steward/system': '지식을 정리하고 제안하는 에이전트의 행동',
+    'mcp/server/instructions': '외부 MCP 클라이언트가 Knoria 도구를 쓰는 법',
+  },
   labels: {
     'question/agent/system': '답변 에이전트 지침',
     'knowledge/steward/system': '지식 관리 에이전트 지침',

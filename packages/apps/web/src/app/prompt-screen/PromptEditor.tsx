@@ -61,9 +61,16 @@ export function PromptEditor({
               {t('discard')}
             </Button>
           )}
-          <Button variant="secondary" aria-pressed={diff} onClick={() => onDiff(!diff)}>
-            {t('diff')}
-          </Button>
+          <label className="prompt-switch">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={diff}
+              onChange={(event) => onDiff(event.target.checked)}
+            />
+            <span className="prompt-switch-track" aria-hidden="true" />
+            <span>{t('diff')}</span>
+          </label>
         </span>
       </header>
       {diff ? (

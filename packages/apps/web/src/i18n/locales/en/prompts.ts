@@ -40,6 +40,11 @@ export default {
   sameLines_one: '1 unchanged line',
   discard: 'Discard change',
   keep: 'Keep these as they are: {{parts}}',
+  about: {
+    'question/agent/system': 'How the answering agent speaks, asks back and writes answers',
+    'knowledge/steward/system': 'How the agent that curates and proposes knowledge behaves',
+    'mcp/server/instructions': 'How external MCP clients use Knoria tools',
+  },
   labels: {
     'question/agent/system': 'Answering agent instructions',
     'knowledge/steward/system': 'Knowledge steward instructions',
