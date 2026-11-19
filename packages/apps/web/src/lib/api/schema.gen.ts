@@ -9511,6 +9511,8 @@ export interface components {
             kind: string;
             /** Text */
             text: string;
+            /** At */
+            at?: string | null;
         };
         /** Note */
         Note: {
