@@ -93,6 +93,13 @@ def _no_reader(set_id_: str) -> bytes:
 reader: Callable[[str], bytes] = _no_reader
 
 
+def install_reader(read: Callable[[str], bytes]) -> None:
+    """The runtime's reader of stored sets, unless one is installed already (a test's)."""
+    global reader
+    if reader is _no_reader:
+        reader = read
+
+
 @cache
 def _stored(set_id_: str) -> Mapping[str, str]:
     try:
