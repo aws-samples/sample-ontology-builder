@@ -180,6 +180,17 @@
 .source-context-dialog[open] {
   display: flex;
   flex-direction: column;
+  /* The size it opens at, kept while its review loads: the window does not collapse
+     to a line and grow back. */
+  min-height: min(72dvh, 680px);
+}
+
+.context-review-loading {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+  padding-bottom: 1.25rem;
 }
 
 .source-context-dialog .dialog-header {
