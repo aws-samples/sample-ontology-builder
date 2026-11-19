@@ -2460,13 +2460,16 @@ button.sources-panel-preview:hover .mini-graph circle {
   overflow: visible;
 }
 
+/* The table search stays at the top of the list as it scrolls: an opaque band the
+   width of the column (over its padding too), so no row shows through or above it. */
 .sources-modal-wide .analysis-table-tools {
   position: sticky;
-  top: 0;
+  top: -14px;
   z-index: 1;
-  padding-block: 8px;
-  background: rgb(var(--surface-rgb) / 92%);
-  backdrop-filter: blur(12px);
+  margin-inline: -14px;
+  padding: 10px 14px;
+  background: var(--surface);
+  box-shadow: 0 1px 0 var(--line);
 }
 
 @media (min-width: 800px) and (min-height: 720px) {
