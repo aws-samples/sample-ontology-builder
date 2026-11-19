@@ -1,7 +1,7 @@
 """Chinese or Japanese characters a Korean reply slipped into, found and put back in Hangul.
 
 Asked for a device's services, the agent's reply began "该기기는" (Chinese) or "該当する기기는"
-(Japanese) instead of "해당 기기는" in 5 of 10 runs of one captured request (2026-11-18): a
+(Japanese) instead of "해당 기기는" in 5 of 10 runs of one captured request: a
 Sino-Korean word (해당, 該當) written in another language's characters. A language rule in
 the prompt halved it (11 of 20 to 6 of 20), not more.
 

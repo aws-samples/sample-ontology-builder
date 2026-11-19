@@ -1,4 +1,4 @@
-"""A purchasing project as a user tested it (2026-10-21): Korean documents over a
+"""A purchasing project: Korean documents over a
 warehouse whose columns are English, each definition read onto the catalog (given here
 as the model would read it) and compared by structure, measured where two may agree.
 
@@ -425,7 +425,7 @@ def test_a_documents_code_list_is_kept_usable_and_labels_the_column_cited():
     from core.knowledge.document_definitions import still_held, with_document_labels
 
     codes = {"1": "승인 대기", "2": "승인", "3": "반려", "4": "완료"}
-    # As the model reads it (a real call, 2026-10-22): its table, no aggregation.
+    # As the model reads it (taken from a real call): its table, no aggregation.
     structure = StructuredDefinition(
         mapped=True,
         table=HEADER,

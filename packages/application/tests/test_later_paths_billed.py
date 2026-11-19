@@ -1,6 +1,6 @@
 """A later path begun beside the one that answered is billed on the answer: its scan and
-its tokens are counted before QuestionRunner.ask keeps them (363ff596b review 5: the
-answer said 300 bytes of the 1,000 its paths scanned)."""
+its tokens are counted before QuestionRunner.ask keeps them (else the answer said 300
+bytes of the 1,000 its paths scanned)."""
 
 import sys
 import threading

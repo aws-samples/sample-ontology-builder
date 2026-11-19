@@ -1,5 +1,5 @@
 """A conversation's earlier turns, as the next question is read with them: none of them
-an empty text, which the model refuses with the whole request (2026-09-30)."""
+an empty text, which the model refuses with the whole request."""
 
 from datetime import UTC, datetime, timedelta
 

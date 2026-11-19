@@ -1,7 +1,7 @@
 """The newest data laid over the knowledge as the runner reads it (newest_data._with_newest),
 a code dictionary's oldest day measured as a placeholder no calendar has: a question of a
-day's state by a code not in a set still compiles (2026-10-16: it was plan.crash, "year
-must be in 1..9999, not 0"). Synthetic names only."""
+day's state by a code not in a set still compiles (not plan.crash, "year must be in
+1..9999, not 0"). Synthetic names only."""
 
 from datetime import UTC, date, datetime
 

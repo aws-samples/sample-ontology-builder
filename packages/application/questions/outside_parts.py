@@ -5,15 +5,15 @@ Each part of a split question (one region's copy of a table each, or a figure ea
 answered on its own, and so is each data question an agent asks for one turn. A part that
 looked an entity up and found nothing within the person's default asks whether to read
 every customer's rows, though another part found that entity within the default
-(2026-10-29: a license found in one region's table, 잔여 236, was asked back of the
-other region's, "0건 / 1건"). The entity was found as the person may read it: that part's
+(a license found in one region's table, 잔여 236, was asked back of the other region's,
+"0건 / 1건"). The entity was found as the person may read it: that part's
 nothing is its answer, said so, and no question is asked. Asked only when no result found
 it within the default (or when the question back is of who the person said they are,
 which no lookup settles: its word is no value another result read). Found is read by a
 value: one the other result's SQL compares a column with (not the default's own) that the
 asked word writes, the value looked up or, none told apart, the asked question naming it
-(2026-10-29 eval AF: a license looked up by its name, a column of no identifier role,
-was asked of by the whole part's question).
+(a license looked up by its name, a column of no identifier role, is asked of by the
+whole part's question).
 """
 
 import re

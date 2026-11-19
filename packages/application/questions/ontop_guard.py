@@ -1,9 +1,9 @@
-"""Ontop failing fast (N-review fix 9): each translation within its time
+"""Ontop failing fast: each translation within its time
 (QuestionRunner.ontop_timeout_s, said to the translator), and a turn whose translation
 failed on Ontop's side (a server error, a timeout, the translator's own failure) asks
 Ontop nothing more: its other questions and parts go on to the paths after it at once.
-Eval N, 2026-10-22: Ontop failed in all three runs it took (500 on /ontop/reformulate),
-13 to 53 s each, with SQL the model wrote answering after it every time.
+A failing Ontop (500 on /ontop/reformulate) took 13 to 53 s each time, with SQL the model
+wrote answering after it every time.
 
 The turn is the logical task a question answers (an agent's turn, a split question and
 its parts, a reply chain): known in this process, so a question answered in another
@@ -46,8 +46,8 @@ def service_failed(error: str) -> bool:
     """Whether a translation's error is Ontop's side failing, not the question's. A status
     Ontop answered with decides: a 5xx (or 408/429) is the service, any other 4xx the
     question it was asked (a SPARQL it cannot read), whatever its body says, "this query
-    was refused" too (c550633f2 review, 2026-10-22: a 400 of one question skipped Ontop
-    for the turn's valid ones). With none, the request never got an answer: a timeout or
+    was refused" too (else a 400 of one question skipped Ontop for the turn's valid
+    ones). With none, the request never got an answer: a timeout or
     a connection failing is the service."""
     answered = _ANSWERED.match(error)
     if answered:
