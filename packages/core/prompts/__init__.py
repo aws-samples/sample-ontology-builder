@@ -252,6 +252,14 @@ def describe() -> dict[str, Any]:
     return {"prompt_set": active_id(), "bundled": active_id() == bundled_id()}
 
 
+# The prompts a person may change on the prompt screen: an agent's own instructions,
+# its manner and conduct, which no code parses or fills (user, 2026-11-19). The rest
+# hold the engine's logic (a writer's rules, an output's shape, a template's
+# placeholders): those change through the repository, or a stored set an operator
+# applies (scripts/ops/prompts.py), and are measured first.
+SCREEN = frozenset({"question/agent/system", "knowledge/steward/system", "mcp/server/instructions"})
+
+
 # A placeholder a template is filled in by (str.format: "{language}"), not a literal brace.
 PLACEHOLDER = re.compile(r"(?<!\{)\{([a-z_]+)\}(?!\})")
 
@@ -262,6 +270,8 @@ def checked_edit(base: Mapping[str, str], name: str, body: str) -> str | None:
     the code that fills or expands them would not find."""
     if name not in base:
         return "unknown"
+    if name not in SCREEN:
+        return "locked"
     if not body.strip():
         return "empty"
     if set(PLACEHOLDER.findall(body)) != set(PLACEHOLDER.findall(base[name])):

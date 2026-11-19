@@ -40,7 +40,15 @@ export default {
   sameLines_one: '1 unchanged line',
   discard: 'Discard change',
   keep: 'Keep these as they are: {{parts}}',
+  labels: {
+    'question/agent/system': 'Answering agent instructions',
+    'knowledge/steward/system': 'Knowledge steward instructions',
+    'mcp/server/instructions': 'MCP client guidance',
+  },
+  scope:
+    'Only agent instructions are changed here. Engine logic prompts change through the repository or an operator command.',
   reasons: {
+    locked: "This prompt is tied to the engine's logic and cannot be changed on this screen.",
     unknown: 'This set has no prompt by this name.',
     empty: 'The text is empty.',
     placeholders: 'Keep the original text’s placeholders: {{parts}}',

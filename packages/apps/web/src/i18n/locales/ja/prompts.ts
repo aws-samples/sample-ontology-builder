@@ -38,7 +38,15 @@ export default {
   sameLines: '同じ行 {{count}}行',
   discard: '変更を取り消す',
   keep: '変えてはいけない部分: {{parts}}',
+  labels: {
+    'question/agent/system': '回答エージェントの指示',
+    'knowledge/steward/system': 'ナレッジ管理エージェントの指示',
+    'mcp/server/instructions': 'MCP クライアント向け案内',
+  },
+  scope:
+    'ここではエージェントの指示だけを変更します。エンジンのロジックのプロンプトはリポジトリか運用コマンドで変更します。',
   reasons: {
+    locked: 'エンジンのロジックに結びついたプロンプトのため、この画面では変更できません。',
     unknown: 'この版にないプロンプトです。',
     empty: '内容が空です。',
     placeholders: '元のテキストのプレースホルダーをそのまま残してください: {{parts}}',

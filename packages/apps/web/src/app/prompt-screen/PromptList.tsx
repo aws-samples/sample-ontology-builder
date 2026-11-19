@@ -52,7 +52,10 @@ export function PromptList({
                   title={name}
                   onClick={() => onSelect(name)}
                 >
-                  <code>{name.slice(group.length + 1) || name}</code>
+                  <span className="prompt-label">
+                    {t(`labels.${name}` as never, { defaultValue: name })}
+                    <code>{name}</code>
+                  </span>
                   <span className="prompt-marks">
                     {refused[name] ? (
                       <span data-mark="refused">{t('marks.refused')}</span>

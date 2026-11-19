@@ -9,8 +9,14 @@ export type PromptApplication = Schemas['Application'];
 export type PromptSet = Schemas['PromptSet'];
 
 /** Why the API refused an edited prompt (core/prompts.checked_edit). */
-export type PromptRefusal = 'unknown' | 'empty' | 'placeholders' | 'includes';
-const REFUSALS: readonly PromptRefusal[] = ['unknown', 'empty', 'placeholders', 'includes'];
+export type PromptRefusal = 'unknown' | 'locked' | 'empty' | 'placeholders' | 'includes';
+const REFUSALS: readonly PromptRefusal[] = [
+  'unknown',
+  'locked',
+  'empty',
+  'placeholders',
+  'includes',
+];
 
 export const promptKeys = {
   state: ['prompts', 'state'] as const,
