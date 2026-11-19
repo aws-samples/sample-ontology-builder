@@ -23,6 +23,7 @@ import {
   metricUpdate,
   newConceptCheck,
   tableUpdate,
+  termAdd,
   termUpdate,
 } from './knowledge-edits';
 import { LanguageForms, useLanguageForms } from './LanguageForms';
@@ -184,6 +185,123 @@ export function MetricAddButton({ table }: { table: TableKnowledge }) {
           onSave={(metric) => draft.add(metricAdd(table, metric, Date.now()))}
         />
       )}
+    </>
+  );
+}
+
+/**
+ * A word of the project's own added by a person: what it means, the other words for it,
+ * and, if it names some rows, the table, column and values it points at. It goes into
+ * the draft, reviewed with its impact before it applies, as every edit does.
+ */
+export function TermAddButton({
+  tables,
+  taken,
+}: {
+  tables: TableKnowledge[];
+  /** The words the knowledge holds already (an added word replaces one of the same). */
+  taken: string[];
+}) {
+  const { t } = useTranslation('knowledge');
+  const draft = useDraft();
+  const [open, setOpen] = useState(false);
+  const [term, setTerm] = useState('');
+  const [meaning, setMeaning] = useState('');
+  const [synonyms, setSynonyms] = useState('');
+  const [table, setTable] = useState('');
+  const [column, setColumn] = useState('');
+  const [values, setValues] = useState('');
+  if (!draft) return null;
+  const chosen = tables.find((x) => x.id === table);
+  const replaces = taken.some((w) => w.toLowerCase() === term.trim().toLowerCase());
+  const reset = () => {
+    setTerm('');
+    setMeaning('');
+    setSynonyms('');
+    setTable('');
+    setColumn('');
+    setValues('');
+  };
+  return (
+    <>
+      <button type="button" className="edit-button" onClick={() => setOpen(true)}>
+        <Plus size={13} aria-hidden="true" />
+        {t('editor.addTerm')}
+      </button>
+      <EditDialog
+        title={t('editor.addTermTitle')}
+        open={open}
+        onClose={() => {
+          setOpen(false);
+          reset();
+        }}
+        onSave={() => {
+          if (!term.trim() || !meaning.trim()) return;
+          draft.add(termAdd({ term, meaning, synonyms }, { table, column, values }, new Date()));
+          reset();
+        }}
+      >
+        <Field label={t('editor.termWord')}>
+          <input
+            value={term}
+            required
+            placeholder={t('editor.termWordPlaceholder')}
+            onChange={(e) => setTerm(e.target.value)}
+          />
+        </Field>
+        {replaces && <p className="field-hint">{t('editor.termReplaces')}</p>}
+        <Field label={t('editor.meaning')}>
+          <textarea
+            rows={3}
+            value={meaning}
+            required
+            placeholder={t('editor.termMeaningPlaceholder')}
+            onChange={(e) => setMeaning(e.target.value)}
+          />
+        </Field>
+        <Field label={t('editor.otherWords')}>
+          <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
+        </Field>
+        <p className="field-hint">{t('editor.termRefersHint')}</p>
+        <Field label={t('editor.table')}>
+          <select
+            value={table}
+            onChange={(e) => {
+              setTable(e.target.value);
+              setColumn('');
+              setValues('');
+            }}
+          >
+            <option value="">{t('editor.none')}</option>
+            {tables.map((x) => (
+              <option key={x.id} value={x.id}>
+                {tableTitle(x)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {chosen && (
+          <Field label={t('editor.termColumn')}>
+            <select value={column} onChange={(e) => setColumn(e.target.value)}>
+              <option value="">{t('editor.none')}</option>
+              {chosen.columns.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.label || c.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {chosen && column && (
+          <Field label={t('editor.termValues')}>
+            <input
+              value={values}
+              placeholder={t('editor.termValuesPlaceholder')}
+              onChange={(e) => setValues(e.target.value)}
+            />
+          </Field>
+        )}
+      </EditDialog>
     </>
   );
 }
