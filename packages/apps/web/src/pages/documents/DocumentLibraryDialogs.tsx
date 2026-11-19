@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { FileText, FolderOpen, Globe } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowLeft, FileText, Files, FolderOpen, FolderUp, Globe, Settings2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -9,6 +9,38 @@ import type { LibraryEntry } from '../../lib/document-library';
 import { CollectionContents, CollectionUpload, type CollectionTab } from './DocumentCollections';
 import { DocumentUploadDialog } from './DocumentUploadDialog';
 import { WebSourceSteps } from './WebSources';
+
+/**
+ * A folder's or website's window: the glass of the sources window at its wide size, a
+ * way back to the documents list, as a database's has to the databases list.
+ */
+function CollectionWindow({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation('documents');
+  return (
+    <Dialog
+      open
+      title={title}
+      onClose={onClose}
+      className="sources-modal sources-modal-wide collection-dialog"
+    >
+      <div className="sources-modal-view collection-window">
+        <button type="button" className="sources-modal-back" onClick={onClose}>
+          <ArrowLeft size={15} aria-hidden="true" />
+          {t('library.backToDocuments')}
+        </button>
+        {children}
+      </div>
+    </Dialog>
+  );
+}
 
 export function AddDocumentDialog({
   projectId,
@@ -60,19 +92,25 @@ export function AddDocumentDialog({
         />
       )}
       {kind === 'web' && (
-        <Dialog open title={t('web.title')} onClose={onClose} className="web-source-dialog">
+        <Dialog
+          open
+          title={t('web.title')}
+          onClose={onClose}
+          className={`sources-modal web-source-dialog${webId ? ' web-source-dialog-found' : ''}`}
+        >
           <WebSourceSteps projectId={projectId} sourceId={webId} canEdit onCreated={setWebId} />
         </Dialog>
       )}
       {prepared && (
-        <Dialog open title={prepared.name} onClose={onClose} className="collection-dialog">
+        <CollectionWindow title={prepared.name} onClose={onClose}>
           <CollectionContents
             projectId={projectId}
             importId={prepared.id}
             canEdit
             onImport={(id) => setPrepared({ ...prepared, id })}
+            header={<p className="source-meta library-meta">{t('library.folder')}</p>}
           />
-        </Dialog>
+        </CollectionWindow>
       )}
     </>
   );
@@ -106,54 +144,70 @@ export function LibraryDocumentDialog({
   const [contentsTab, setContentsTab] = useState<CollectionTab>(initialTab);
   const [upload, setUpload] = useState<DocumentCollection>();
   const cache = useQueryClient();
+  const meta = (
+    <p className="source-meta library-meta">
+      <span>{t(`library.${entry.kind}`)}</span>
+      {entry.kind === 'web' && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="library-url" title={entry.web.start_url}>
+            {entry.web.start_url}
+          </span>
+        </>
+      )}
+    </p>
+  );
+  const actions = (
+    <>
+      {entry.kind === 'web' && importId && (
+        <Button
+          variant="secondary"
+          onClick={() => {
+            if (settings) setContentsTab('documents');
+            setSettings(!settings);
+          }}
+        >
+          {settings ? (
+            <Files size={15} aria-hidden="true" />
+          ) : (
+            <Settings2 size={15} aria-hidden="true" />
+          )}
+          {t(settings ? 'library.contents' : 'library.webSettings')}
+        </Button>
+      )}
+      {entry.kind === 'folder' &&
+        canEdit &&
+        collection &&
+        !['uploaded', 'preparing', 'ready', 'analyzing'].includes(collection.import.phase) && (
+          <Button variant="secondary" onClick={() => setUpload(collection)}>
+            <FolderUp size={15} aria-hidden="true" />
+            {t('collection.update')}
+          </Button>
+        )}
+    </>
+  );
   return (
     <>
-      <Dialog
-        open
-        title={entry.name}
-        onClose={onClose}
-        className="collection-dialog library-document-dialog"
-      >
-        <div className="library-document-toolbar">
-          <span>{t(`library.${entry.kind}`)}</span>
-          {entry.kind === 'web' && (
-            <span className="library-url" title={entry.web.start_url}>
-              {entry.web.start_url}
-            </span>
-          )}
-          {entry.kind === 'web' && importId && (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                if (settings) setContentsTab('documents');
-                setSettings(!settings);
-              }}
-            >
-              {t(settings ? 'library.contents' : 'library.webSettings')}
-            </Button>
-          )}
-          {entry.kind === 'folder' &&
-            canEdit &&
-            collection &&
-            !['uploaded', 'preparing', 'ready', 'analyzing'].includes(collection.import.phase) && (
-              <Button variant="secondary" onClick={() => setUpload(collection)}>
-                {t('collection.update')}
-              </Button>
-            )}
-        </div>
+      <CollectionWindow title={entry.name} onClose={onClose}>
         {entry.kind === 'web' && (settings || !importId) ? (
-          <div className="library-settings-scroll">
-            <WebSourceSteps
-              projectId={projectId}
-              sourceId={entry.id}
-              canEdit={canEdit}
-              onCreated={() => {}}
-              onReview={() => {
-                setContentsTab('knowledge');
-                setSettings(false);
-              }}
-            />
-          </div>
+          <>
+            <header className="source-header collection-header">
+              {meta}
+              {actions}
+            </header>
+            <div className="library-settings-scroll">
+              <WebSourceSteps
+                projectId={projectId}
+                sourceId={entry.id}
+                canEdit={canEdit}
+                onCreated={() => {}}
+                onReview={() => {
+                  setContentsTab('knowledge');
+                  setSettings(false);
+                }}
+              />
+            </div>
+          </>
         ) : (
           <CollectionContents
             key={`${importId}-${contentsTab}`}
@@ -162,9 +216,15 @@ export function LibraryDocumentDialog({
             canEdit={canEdit}
             onImport={setImportId}
             initialTab={contentsTab}
+            header={
+              <>
+                {meta}
+                {actions}
+              </>
+            }
           />
         )}
-      </Dialog>
+      </CollectionWindow>
       {upload && (
         <CollectionUpload
           projectId={projectId}
