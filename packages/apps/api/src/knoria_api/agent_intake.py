@@ -121,7 +121,7 @@ def person_words(service: AgentService, turn: AgentTurn) -> str:
     questions and replies, then this one's, oldest first, when this turn reads on from
     them (follow_up.refers_back, or a reply to a question asked back); else this turn's
     alone. A service they named earlier is theirs in a follow-up; an unrelated later
-    question is read by its own words (2026-10-28). One only the agent wrote never is."""
+    question is read by its own words. One only the agent wrote never is."""
     earlier = _earlier(service, turn)
     if not (turn.reply or refers_back(turn.question)):
         earlier = []

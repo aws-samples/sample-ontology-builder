@@ -490,7 +490,7 @@ def test_definition_pairs_are_measured_within_what_the_row_identities_left(
 def test_movement_queries_that_spend_all_of_theirs_leave_the_stages_after_their_reserve(
     client, source, as_user, monkeypatch, source_queries
 ):
-    """One movement query stopped at its cap spent the whole measuring share (2026-10-04):
+    """One movement query stopped at its cap spent the whole measuring share, and
     the family pick and the person key were not measured. The movements may spend half;
     the scope values, then the row identities, then the pairs, read the reserved half and
     whatever the stage before left of it, each read stopped past it as always."""
@@ -532,7 +532,7 @@ def test_the_row_identities_are_read_at_publish_on_the_knowledge_as_merged(
     client, source, as_user, monkeypatch, source_queries
 ):
     """Which identifiers are of one thing is the concepts as merged, not one run's grouping
-    of them (2026-10-05: a run put a table's two payment ids in two concepts, the merge in
+    of them (a run put a table's two payment ids in two concepts, the merge in
     one, and no identity was read): the row identities are read in the publish loop, after
     the merge and before the replay (a person's word on them wins), within what the scope
     values left; the scope values leave PUBLISH_SHARE of the reserve to them and the pairs."""

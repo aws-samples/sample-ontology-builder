@@ -1013,8 +1013,8 @@ def test_a_discard_for_wrong_measurements_is_recorded_so_its_samples_leave_the_p
 
 
 def test_two_runs_of_different_builds_are_compared_only_when_the_operator_says_so():
-    """2026-10-05: r72's report named no build, so a form its Ontop wrote could not be
-    told the build's or the sampling's. A report says its build; two of different builds
+    """A report that named no build left a form its Ontop wrote impossible to tell
+    the build's or the sampling's. A report says its build; two of different builds
     compare only when said, and the comparison keeps both."""
     from application.questions.comparison import compare_reports, render
 

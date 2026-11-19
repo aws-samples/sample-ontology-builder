@@ -1,7 +1,7 @@
 """A publish with too little of its invocation left for another read stops, what it read
 kept, and the next round resumes it: no read run twice, none billed twice, the version
-published once and as an uninterrupted publish publishes it (2026-10-08: a 17-table
-source's publish was cut off at 15 minutes in the middle of its scope values)."""
+published once and as an uninterrupted publish publishes it (a 17-table source's
+publish was cut off at 15 minutes in the middle of its scope values)."""
 
 import json
 import math
@@ -294,7 +294,7 @@ def test_the_worker_tells_a_publish_what_is_left_of_its_invocation(monkeypatch):
 def test_definition_pairs_measured_before_a_round_paused_are_resumed_not_measured_again(
     app, client, as_user, monkeypatch
 ):
-    # 2026-10-20: each resumed round compiled every pair measured before it again, and had
+    # Each resumed round once compiled every pair measured before it again, and had
     # less time for new reads than the one before (1827, 43, 11, 4, 2): never finished.
     from application.analysis import analysis
     from core.knowledge.definitions import PairRead
@@ -322,7 +322,7 @@ def test_definition_pairs_measured_before_a_round_paused_are_resumed_not_measure
 def test_scope_coverage_is_measured_before_the_pairs_within_a_time_the_pairs_cannot_spend(
     app, client, as_user, monkeypatch
 ):
-    # 2026-10-21: the pairs, measured first, spent the one time both shared and the
+    # The pairs, measured first, once spent the one time both shared and the
     # coverage, which decides which joins an answer may take, never ran.
     from application.analysis import analysis, publish_measures
 
@@ -396,7 +396,7 @@ class Expansion:
 def test_the_steps_after_the_version_resume_in_the_next_round_and_publish_nothing_again(
     app, client, as_user, monkeypatch, caplog
 ):
-    """2026-10-21: a round wrote its version, then ran out of its 15 minutes registering
+    """A round wrote its version, then ran out of its 15 minutes registering
     it; the run failed with the version written. A round with no time left for a step
     after it stops before that step, and the next does the rest: the version once."""
     caplog.set_level("INFO")
@@ -475,7 +475,7 @@ class Failing(Expansion):
 def test_a_step_failing_after_the_version_is_tried_again_then_deferred_never_the_run_s_failure(
     app, client, as_user, monkeypatch, caplog, times
 ):
-    """Review e4e2c751a R9: a registration error after the version was written failed the
+    """A registration error after the version was written failed the
     run, its knowledge_version 1 active. Once: the next round does it; always: the last
     round defers it, said; the run succeeds either way."""
     from application.analysis.deadlines import PUBLISH_ROUNDS
@@ -494,7 +494,7 @@ def test_a_step_failing_after_the_version_is_tried_again_then_deferred_never_the
 def test_a_republish_changing_nothing_registers_the_version_stored_not_the_next_number(
     app, client, as_user, monkeypatch
 ):
-    """Review e4e2c751a R10: publishing the same knowledge again returns v1, but the steps
+    """Publishing the same knowledge again returns v1, but the steps
     after it were handed the snapshot numbered v2, a version that does not exist."""
     pipeline = app.state.analysis_starter._pipeline
     expansion = Expansion()
@@ -581,7 +581,7 @@ def test_confirmation_history_requires_activation_and_keeps_legacy_ancestry(app,
 def test_a_round_near_the_function_s_memory_does_not_begin_the_version_s_write(
     app, client, as_user, monkeypatch, caplog
 ):
-    """2026-10-22 v80: a round began the version's write at 1.8 of 2 GB and thrashed past
+    """A round began the version's write at 1.8 of 2 GB and thrashed past
     its 15 minutes. Past FINAL_MEMORY_SHARE (after freeing what is unreachable) a round
     stops before the final work; the last one does it whatever."""
     import application.analysis.analysis as analysis_module

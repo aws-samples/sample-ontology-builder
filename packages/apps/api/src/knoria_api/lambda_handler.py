@@ -12,8 +12,8 @@ What it answers is at most LIMIT as the runtime posts it: a larger response is n
 (the runtime's 413) and its caller is told only of an error. One past NEAR is logged
 (response.large) and counted (ApiResponseBytes), while it still goes; one past LIMIT is
 answered as an error that says so (response.too_large). A value that grows with the
-project is read a page at a time (knowledge.py /pages): 2026-10-11 a project's knowledge
-(202 tables in three languages) was 7.5 MB here, and its screen could not load it.
+project is read a page at a time (knowledge.py /pages): a project's knowledge of 202
+tables in three languages was 7.5 MB here, and its screen could not load it.
 """
 
 import hashlib

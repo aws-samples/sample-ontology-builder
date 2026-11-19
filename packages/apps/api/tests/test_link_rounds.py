@@ -1,7 +1,7 @@
 """A link with too little of its invocation left for another read stops, what it read
 kept, and the next round resumes it as a publish does: no read run twice, none billed
-twice, and the relationships written as an uninterrupted link writes them (2026-10-11: a
-JSON source's 127 tables were cut off at 15 minutes among the dictionaries).
+twice, and the relationships written as an uninterrupted link writes them (a JSON
+source's 127 tables were cut off at 15 minutes among the dictionaries).
 
 The source is linkbench's TPC-H shaped schema in DuckDB: its sketches, lookups,
 dictionaries, fan-out and alignment are each read as Athena would answer them.

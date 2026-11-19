@@ -331,7 +331,7 @@ PARTITIONED = Catalog(
 def test_the_scope_probe_reads_a_partition_named_by_its_values_as_the_copy_reader(
     monkeypatch,
 ):
-    """2026-10-06: a query naming a partition's values is read by glue:GetPartition; the
+    """A query naming a partition's values is read by glue:GetPartition; the
     probe asks one, as a scoped person's would be, on a copied warehouse too."""
     from application.projects.source_store import WarehouseCopyConfig
     from application.settings import get_settings
@@ -452,8 +452,8 @@ def test_the_owner_sees_whether_the_engine_holds_each_member_s_scope_where_scope
 
 
 def test_a_table_the_engine_says_is_not_there_under_a_scope_is_out_of_the_person_s_scope():
-    """Athena says a table outside the session's policy does not exist (scope-probe,
-    release 3: TABLE_NOT_FOUND). Told so, the person would read that the table is gone;
+    """Athena says a table outside the session's policy does not exist (the scope
+    probe: TABLE_NOT_FOUND). Told so, the person would read that the table is gone;
     it is theirs not to read, and said so by its code."""
     from core.analysis.athena import QueryFailed
 
