@@ -362,3 +362,45 @@ test('an informational impact view has no ineffective consent checkbox', async (
   await screen.findByText('기존 답변을 비교할 확인 기록이 없습니다.');
   expect(screen.queryByRole('checkbox')).toBeNull();
 });
+
+test('a question a reference case keeps is named as one where it is not confirmed', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes('/evaluations/latest?')
+          ? null
+          : {
+              base_version: 1,
+              impact_token: 't',
+              reached: [],
+              reached_total: 0,
+              questions_read: 1,
+              confirmed_read: 1,
+              counts: { same: 0, changes: 0, breaks: 1, mends: 0 },
+              differing: [
+                {
+                  question_id: 'q',
+                  question: '전체 건수',
+                  confirmed: false,
+                  referenced: true,
+                  how: 'breaks',
+                  before_sql: 'SELECT 1',
+                  after_sql: '',
+                  error: '없는 지표',
+                  compared: null,
+                },
+              ],
+              safe: false,
+            },
+      ),
+    ),
+  );
+  render(
+    <QueryClientProvider client={client()}>
+      <ImpactView projectId="p" changes={[]} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('기준 질문')).toBeInTheDocument();
+  expect(screen.queryByText('확인된 질문')).toBeNull();
+});

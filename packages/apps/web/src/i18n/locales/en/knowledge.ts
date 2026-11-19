@@ -291,6 +291,7 @@ export default {
       'Read {{read}} past questions again · same {{same}} · may answer differently {{changes}} · can no longer answer {{breaks}} · newly answered {{mends}}',
     question: { changes: 'Differs', breaks: 'Breaks', mends: 'Now answered', same: 'Same' },
     confirmed: 'Confirmed',
+    referenced: 'Reference question',
     sameResult: 'Same result',
     compareAgain: 'Compare the uncounted results again',
     resultsTitle: 'Results compared',

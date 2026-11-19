@@ -287,6 +287,7 @@ export default {
       'これまでの質問 {{read}} 件を読み直しました · そのまま {{same}} · 答えが変わる可能性 {{changes}} · 答えられなくなる {{breaks}} · 新たに答えられる {{mends}}',
     question: { changes: '変わる', breaks: '答えられない', mends: '新たに回答', same: 'そのまま' },
     confirmed: '確認済みの質問',
+    referenced: '基準の質問',
     sameResult: '結果は同じです',
     compareAgain: '数えられなかった結果をもう一度比較',
     resultsTitle: '結果の比較',

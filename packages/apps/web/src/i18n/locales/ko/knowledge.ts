@@ -282,6 +282,7 @@ export default {
       '지금까지의 질문 {{read}}개를 다시 읽었습니다 · 그대로 {{same}} · 답이 달라질 수 있음 {{changes}} · 못 답하게 됨 {{breaks}} · 새로 답함 {{mends}}',
     question: { changes: '달라짐', breaks: '못 답함', mends: '새로 답함', same: '그대로' },
     confirmed: '확인된 질문',
+    referenced: '기준 질문',
     sameResult: '결과는 같습니다',
     compareAgain: '못 센 결과 다시 비교',
     resultsTitle: '결과 비교',
