@@ -337,8 +337,7 @@ export default {
     tryingOntop: 'The QuerySpec cannot express this; trying again through Ontop',
     tryingDirect: 'The earlier paths could not answer; the model is writing the SQL',
     byOntop: 'Answered through Ontop, as the QuerySpec could not express this',
-    byDirect:
-      'Answered with SQL the model wrote. This is not the verified path (QuerySpec): check the SQL in the evidence',
+    byDirect: 'Calculated with SQL the model wrote. You can check the SQL in the evidence',
     summaryOntop: 'SPARQL → Ontop → SQL · knowledge v{{version}}',
     summaryDirect: 'SQL written by the model · knowledge v{{version}}',
     before: 'Earlier paths',
@@ -859,6 +858,7 @@ export default {
   },
   details: {
     open: 'View details',
+    progress: 'How it went',
     tabs: { process: 'How this answer was made', basis: 'Evidence flow' },
     next: 'Ask next',
     noProcess: 'A detailed process was not recorded for this answer.',

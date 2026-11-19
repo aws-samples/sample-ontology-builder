@@ -1,3 +1,4 @@
+import { KnowledgeLoader } from '../../components/KnowledgeLoader';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, FileText, RefreshCw, Sparkles } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -24,6 +25,7 @@ import { ContextFields } from './ContextFields';
 import { ContextPreparation } from './ContextPreparation';
 import { ContextTerms, type EditableTerm } from './ContextTerms';
 import './source-context.css';
+import '../../components/popup-scroll.css';
 
 const TABS = ['datasets', 'fields', 'terms'] as const;
 type Tab = (typeof TABS)[number];
@@ -437,7 +439,11 @@ export function SourceContextReviewDialog({
   }
   return (
     <Dialog open title={t('review')} onClose={onClose} wide className="source-context-dialog">
-      {query.isPending && <p role="status">{t('loading')}</p>}
+      {query.isPending && (
+        <div className="context-review-loading">
+          <KnowledgeLoader label={t('loading')} />
+        </div>
+      )}
       {query.isError && (
         <p role="alert" className="form-error">
           {query.error.message}

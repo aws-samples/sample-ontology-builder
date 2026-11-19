@@ -70,7 +70,14 @@ export type AgentTurn = {
   progress_detail?: ProgressEvent | null;
   withheld: string;
   /** What the turn told the person as it worked, kept after it ends (narration lines). */
-  narration?: { sequence: number; source: 'agent' | 'host'; kind: string; text: string }[];
+  narration?: {
+    sequence: number;
+    source: 'agent' | 'host';
+    kind: string;
+    text: string;
+    /** When it was said (server clock, as the steps' `started_at`); absent on older turns. */
+    at?: string | null;
+  }[];
   /** The document passages its ended answer cites, of documents its reader may see now. */
   document_evidence?: DocumentPassage[];
   current_plans?: CurrentCalculation[];

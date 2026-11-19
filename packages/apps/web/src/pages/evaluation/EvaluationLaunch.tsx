@@ -10,6 +10,8 @@ export type LaunchSettings = {
   candidate: string;
   compare: boolean;
   scanGiB: string;
+  /** A stored prompt set's id (from the prompt screen); empty for the one applied now. */
+  promptSet: string;
 };
 
 export const launchDefaults: LaunchSettings = {
@@ -17,7 +19,10 @@ export const launchDefaults: LaunchSettings = {
   candidate: '',
   compare: false,
   scanGiB: '10',
+  promptSet: '',
 };
+
+const SET_ID = /^[0-9a-f]{64}$/;
 
 /** The run settings for the chosen reference questions, and the button that starts the run. */
 export function EvaluationLaunch({
@@ -44,6 +49,8 @@ export function EvaluationLaunch({
   const { t } = useTranslation('evaluation');
   const cache = useQueryClient();
   const { model, candidate, compare, scanGiB } = settings;
+  const promptSet = settings.promptSet.trim();
+  const promptSetValid = !promptSet || SET_ID.test(promptSet);
   const set = (patch: Partial<LaunchSettings>) => onSettings({ ...settings, ...patch });
   const budget = Number(scanGiB);
   const start = useMutation({
@@ -58,6 +65,7 @@ export function EvaluationLaunch({
         applies,
         base_version: snapshot?.version,
         max_scan_bytes: Math.round(budget * 1024 ** 3),
+        ...(promptSet ? { prompt_set: promptSet } : {}),
       }),
     onSuccess: (run) => {
       onStarted(run.id);
@@ -105,6 +113,17 @@ export function EvaluationLaunch({
           />
         </label>
       </div>
+      <label className="evaluation-launch-prompt-set">
+        <span>{t('promptSet')}</span>
+        <input
+          value={settings.promptSet}
+          placeholder={t('promptSetHint')}
+          spellCheck={false}
+          aria-invalid={!promptSetValid || undefined}
+          onChange={(e) => set({ promptSet: e.target.value })}
+        />
+        {!promptSetValid && <small className="form-error">{t('promptSetInvalid')}</small>}
+      </label>
       <label className="reference-checkbox">
         <input
           type="checkbox"
@@ -117,7 +136,11 @@ export function EvaluationLaunch({
         <p className="field-hint">{t('live')}</p>
         <Button
           disabled={
-            chosen.length === 0 || !snapshot || start.isPending || !(budget > 0 && budget <= 100)
+            chosen.length === 0 ||
+            !snapshot ||
+            start.isPending ||
+            !(budget > 0 && budget <= 100) ||
+            !promptSetValid
           }
           onClick={() => start.mutate()}
         >

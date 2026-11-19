@@ -141,7 +141,7 @@ test('term review stays folded until opened and proposes the selected meaning', 
 
 test('an answer the model wrote the SQL for says so, and a running question says which path it tries', () => {
   const { rerender } = render(<AnswerCard question={question({})} />);
-  expect(screen.getByText(/모델이 직접 쓴 SQL로 답했습니다/)).toBeInTheDocument();
+  expect(screen.getByText(/모델이 직접 작성한 SQL로 계산했어요/)).toBeInTheDocument();
 
   rerender(<AnswerCard question={question({ status: 'running', stage: 'ontop', answer: null })} />);
   expect(screen.getByRole('status', { name: '생각 중' })).toBeInTheDocument();

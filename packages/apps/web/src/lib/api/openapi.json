@@ -11590,7 +11590,7 @@
      "prompts"
     ],
     "summary": "Store Set",
-    "description": "A new set: `base` with the changed prompts. Each change keeps the placeholders\nand included passages its prompt had, which the code fills and expands.",
+    "description": "A new set: `base` with the changed prompts, only those the screen may change\n(core/prompts.SCREEN). Each keeps the placeholders and included passages it had.",
     "operationId": "store_set_prompts_sets_post",
     "requestBody": {
      "content": {
@@ -11632,7 +11632,7 @@
      "prompts"
     ],
     "summary": "Apply",
-    "description": "Apply a stored set to every function, or the deployment's own (its id) to go\nback to the repository's prompts.",
+    "description": "Apply a stored set to every function, or the deployment's own (its id) to go\nback to the repository's prompts. A set changing more than the screen's prompts (an\noperator's, scripts/ops/prompts.py) is applied by an operator, not here.",
     "operationId": "apply_prompts_apply_post",
     "requestBody": {
      "content": {
@@ -26187,6 +26187,18 @@
      "text": {
       "type": "string",
       "title": "Text"
+     },
+     "at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "At"
      }
     },
     "type": "object",

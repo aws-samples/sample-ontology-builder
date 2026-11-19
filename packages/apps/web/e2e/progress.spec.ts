@@ -95,7 +95,7 @@ for (const [name, question] of CASES) {
     const status = card.getByRole('status', { name: '생각 중' });
     await expect(status).toHaveAttribute('aria-label', '생각 중');
     await expect(status.locator('img')).toHaveAttribute('src', '/brand-mark.svg');
-    await expect(card.locator('.progress-chips')).toHaveCount(0);
+    await expect(card.locator('.current-stage')).toHaveCount(0);
     expect((await status.boundingBox())!.height).toBe(32);
   });
 }

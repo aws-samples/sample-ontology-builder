@@ -533,6 +533,9 @@ class NarrationView(BaseModel):
     source: Literal["agent", "host"]
     kind: str = ""
     text: str
+    # When it was said, on the server's clock (the steps' `started_at` too), so a reopened
+    # turn places each line under the step it was said in. None: not recorded.
+    at: datetime | None = None
 
 
 class TurnView(BaseModel):
@@ -639,6 +642,7 @@ def narration_views(turn: AgentTurn) -> list[NarrationView]:
             source=line.source,
             kind=line.kind,
             text=text,
+            at=line.at,
         )
         for line in turn.narration
         if line.kind not in PLAN_KINDS and (text := narration_text(line, language))

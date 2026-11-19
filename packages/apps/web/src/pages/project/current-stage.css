@@ -1,0 +1,140 @@
+/* The stage under way, in place (CurrentStage.tsx); the next replaces it. */
+.current-stage {
+  min-width: 0;
+  overflow: hidden;
+  /* Room for the leaving stage's few pixels of rise and the mark's light. */
+  overflow: clip;
+  overflow-clip-margin: 8px;
+}
+
+.current-stage-content {
+  --stage-line: 18px;
+  position: relative;
+  display: flow-root;
+  min-width: 0;
+}
+
+.current-stage-item {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.current-stage-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 28px;
+}
+
+.current-stage-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+}
+
+.current-stage-mark[data-state='done'] {
+  border: 1px solid rgb(var(--teal-rgb) / 30%);
+  border-radius: 50%;
+  background: rgb(var(--teal-rgb) / 10%);
+  color: var(--link);
+}
+
+.current-stage-mark[data-state='failed'] {
+  color: var(--warning-ink);
+}
+
+.current-stage-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.current-stage-elapsed {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Beneath the name, indented to it: what the stage is checking or has read. */
+/* The stage's lines hang on a quiet teal rule, set apart from the reply's prose below. */
+.current-stage-line {
+  position: relative;
+  height: var(--stage-line);
+  margin: 0;
+  padding-left: 32px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: var(--stage-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.current-stage-line::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 22px;
+  width: 2px;
+  background: rgb(var(--teal-rgb) / 34%);
+}
+
+.current-stage-line:first-of-type::before {
+  top: 3px;
+  border-radius: 2px 2px 0 0;
+}
+
+.current-stage-line:last-of-type::before {
+  bottom: 3px;
+  border-radius: 0 0 2px 2px;
+}
+
+.current-stage-line[data-tone='lead'] {
+  color: color-mix(in srgb, var(--ink) 86%, transparent);
+  font-size: var(--text-xs);
+}
+
+/* The agent's own sentence about this work: muted, as said beside the work. */
+.current-stage-line[data-tone='said'] {
+  color: var(--muted);
+}
+
+.current-stage-settled {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.current-stage-settled svg {
+  flex: none;
+  color: var(--link);
+}
+
+.current-stage-item[data-state='interrupted'] .current-stage-settled svg {
+  color: var(--warning-ink);
+}
+
+.current-stage-settled span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

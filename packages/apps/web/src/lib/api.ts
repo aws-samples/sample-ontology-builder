@@ -2,12 +2,17 @@ import i18n from '../i18n';
 import { jobError } from './jobs';
 
 export class ApiError extends Error {
+  /** The server's `detail` as sent, for a screen that reads its structured fields. */
+  declare readonly detail?: unknown;
+
   constructor(
     readonly status: number,
     message: string,
     detail?: unknown,
   ) {
     super(message);
+    // Not enumerable: an error is still equal to one made from its status and message.
+    Object.defineProperty(this, 'detail', { value: detail });
     // Keep the server's structured response so an already displayed error follows a
     // language change, just as a stored job error does.
     if (detail !== undefined) {

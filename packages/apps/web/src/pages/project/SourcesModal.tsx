@@ -15,6 +15,7 @@ import { SourceSettingsButton, SourceSettingsDialog } from '../source/SourceSett
 import type { View } from '../source/knowledge-focus';
 import { CONNECTION_ICON } from './connection-icon';
 import { displayValue, type SourceKind, type SourceSummary } from './KnowledgePanel';
+import '../../components/popup-scroll.css';
 
 const COMING: Partial<Record<SourceKind, 'modal.comingApis'>> = {
   apis: 'modal.comingApis',
@@ -75,12 +76,14 @@ function DatabaseView({
               <span>
                 <span className="database-row-title">
                   <strong>{source.name}</strong>
+                </span>
+                <small>{sourceSummary(source)}</small>
+                <span className="database-row-status">
+                  <SourceStatus projectId={projectId} sourceId={source.id} />
                   <em className="database-kind">
                     {t(`connect.method.${connectionOf(source)}.title`)}
                   </em>
                 </span>
-                <small>{sourceSummary(source)}</small>
-                <SourceStatus projectId={projectId} sourceId={source.id} />
               </span>
               <div className="database-row-actions">
                 <SourceSettingsButton

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
@@ -37,6 +38,7 @@ import { VerifyAnswer } from './AnswerVerification';
 import { SqlDialog } from './SqlDialog';
 import { ReviewLoading } from './ReviewLoading';
 import { AnswerDocumentEvidence } from './AnswerDocumentEvidence';
+import { ProgressSection } from './ProgressTimeline';
 import './answer-explorer.css';
 
 export const ANSWER_EXPLORER_TABS = ['explore', 'process', 'basis'] as const;
@@ -62,6 +64,9 @@ type Props = {
   onCompare?: () => void;
   onVerify?: () => void;
   onOpenKnowledge?: (trace?: AnswerTrace) => void;
+  /** How the turn that made this answer went, step by step: heads its process tab, or
+   * a document answer's evidence. */
+  progress?: ReactNode;
 };
 
 export function AnswerExplorer(props: Props) {
@@ -230,6 +235,7 @@ function Explorer(props: Props) {
           question={props.question}
           passages={props.documentPassages}
           projectId={props.projectId}
+          progress={props.progress}
         />
       ) : (
         <ExplorerContent key={props.question.id} {...props} />
@@ -251,6 +257,7 @@ function ExplorerContent({
   knowledgeLoading,
   knowledgeFailed,
   onRetryKnowledge,
+  progress,
 }: Props) {
   const { t } = useTranslation('project');
   const language = locale();
@@ -773,12 +780,16 @@ function ExplorerContent({
             />
           </>
         )}
-        {tab === 'process' &&
-          (answer.spec || answer.engine === 'direct' || answer.engine === 'ontop' ? (
-            <AnswerProcess question={question} onCompare={onCompare} />
-          ) : (
-            <p className="details-empty">{t('details.noProcess')}</p>
-          ))}
+        {tab === 'process' && (
+          <>
+            {progress && <ProgressSection>{progress}</ProgressSection>}
+            {answer.spec || answer.engine === 'direct' || answer.engine === 'ontop' ? (
+              <AnswerProcess question={question} onCompare={onCompare} />
+            ) : (
+              !progress && <p className="details-empty">{t('details.noProcess')}</p>
+            )}
+          </>
+        )}
         {tab === 'basis' && (
           <AnswerBasisContent
             question={{ ...question, answer: recordedAnswer }}

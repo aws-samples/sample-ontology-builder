@@ -742,14 +742,14 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
   await page.setViewportSize({ width: 1440, height: 1000 });
   const c = await conversation(page);
   try {
-    // The turn's persistent progress: one moving Knoria mark, on the step it is on now,
-    // and a status line beside the timeline that keeps its place as the steps change.
+    // The turn's persistent progress: one moving Knoria mark, on the one stage it is on
+    // now, shown in place: the next stage replaces it where it stands.
     const work = page.locator('.agent-workspace[data-active]');
-    const status = work.locator('.agent-workspace-status');
-    const marks = work.locator('.progress-chips .progress-chip-mark');
+    const status = work.locator('.current-stage');
+    const marks = status.locator('.thinking-mark');
     await expect(agentWorking(page)).toBeVisible();
     await expect(marks).toHaveCount(1);
-    await expect(agentCurrentStep(page).locator('.progress-chip-mark img')).toHaveAttribute(
+    await expect(agentCurrentStep(page).locator('.thinking-mark img')).toHaveAttribute(
       'src',
       '/brand-mark.svg',
     );
@@ -791,29 +791,33 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
     for (const count of [3, 6, 9]) {
       await c.progress({ progress: progress.slice(0, count) });
       await expect(agentWorking(page)).toBeVisible();
-      // The status line keeps its row and right edge; only its words' width may change.
+      // The stage stays where it stands: one stage, never a row of them beside it.
       const now = (await status.boundingBox())!;
       expect(now.y).toBe(before!.y);
-      expect(now.height).toBe(before!.height);
-      expect(now.x + now.width).toBeCloseTo(before!.x + before!.width, 0);
+      expect(now.x).toBe(before!.x);
+      expect(now.width).toBe(before!.width);
+      // These stages say one line each: the box neither grows nor leaves an empty band.
+      expect(now.height).toBeCloseTo(before!.height, 0);
+      await expect(work.locator('.current-stage-item[data-current]')).toHaveCount(1);
       await expect(marks).toHaveCount(1);
     }
     await expect(agentCurrentStep(page)).toContainText('문서 확인');
     await page.screenshot({ path: '/tmp/knoria-chat-live-activity.png' });
-    await expect(page.locator('.progress-chips')).toHaveCount(1);
+    await expect(page.locator('.current-stage')).toHaveCount(1);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(marks.locator('.thinking-light')).toBeHidden();
     await expect(light).toHaveCSS('animation-name', 'none');
     await c.finish();
     await expect(agentWorking(page)).toHaveCount(0);
-    await expect(page.locator('.progress-chips .progress-chip-mark')).toHaveCount(0);
+    await expect(page.locator('.current-stage .thinking-mark')).toHaveCount(0);
+    await expect(page.locator('.current-stage-settled')).toContainText('확인 완료 · 9단계');
     const trigger = page
       .locator('.conversation-activity-entry[data-kind=process] > button')
       .first();
     const cards = await page.locator('.agent-results').boundingBox();
     expect((await trigger.boundingBox())!.y).toBeLessThan(cards!.y);
     const history = await openProcessHistory(page);
-    await expect(history.locator('.progress-step-list li')).toHaveCount(9);
+    await expect(history.locator('.progress-timeline > li')).toHaveCount(9);
   } finally {
     await c.clean();
   }
@@ -1239,7 +1243,9 @@ test('observed work and replaceable criteria precede a certified visible result 
     // the process history, and the surface itself keeps its place.
     const criteria = page.getByRole('region', { name: '현재 계산 기준' });
     await expect(criteria).toContainText('소유 관계');
-    expect(await workspace.boundingBox()).toEqual(before);
+    // The next stage took the last one's place: the surface stands where it stood.
+    await expect(agentCurrentStep(page)).toContainText('데이터 조회');
+    await expect.poll(() => workspace.boundingBox()).toEqual(before);
     const history = await openProcessHistory(page);
     await expect(history.getByRole('region', { name: '현재 계산 기준' })).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -1464,7 +1470,7 @@ test("going straight to another project leaves a running turn's stream to its ow
       window.dispatchEvent(new PopStateEvent('popstate'));
     }, b);
     await expect(page).toHaveURL(new RegExp(`/projects/${b}$`));
-    await expect(page.locator('.sidebar-current-project strong:visible')).toContainText(
+    await expect(page.locator('.sidebar-knowledge .deck-card-title strong:visible')).toContainText(
       'Other project',
     );
     // Said by A's stream while B is shown, never by A's turns list read again.
@@ -1476,7 +1482,7 @@ test("going straight to another project leaves a running turn's stream to its ow
 
     await page.goBack();
     await expect(page).toHaveURL(/conversation=agent-conversation/);
-    await expect(page.locator('.sidebar-current-project strong:visible')).toContainText(
+    await expect(page.locator('.sidebar-knowledge .deck-card-title strong:visible')).toContainText(
       'Agent conversation',
     );
     expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
@@ -1502,7 +1508,7 @@ test('the preface stays in place and final prose follows results across completi
     const prose = page.locator('.agent-prose');
     const thinking = agentWorking(page);
     const explanation = '어제 요청하신 두 활성 사용자 지표의 기준을 확인하고 각각 조회하겠습니다.';
-    await expect(agentCurrentStep(page).locator('.progress-chip-mark img')).toHaveAttribute(
+    await expect(agentCurrentStep(page).locator('.thinking-mark img')).toHaveAttribute(
       'src',
       '/brand-mark.svg',
     );
@@ -2246,7 +2252,7 @@ for (const width of [1440, 390]) {
 }
 
 for (const width of [1440, 390, 320]) {
-  test(`actual steps fold in the middle without overlap or moving the introduction at ${width}px`, async ({
+  test(`only the current stage shows, replaced in place, then settles to one line at ${width}px`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -2257,22 +2263,9 @@ for (const width of [1440, 390, 320]) {
           { sequence: 1, source: 'agent', kind: 'preface', text: '청구지 국가별로 계산합니다.' },
         ],
       });
-      const timeline = page.getByRole('list', { name: '답변 단계', exact: true });
+      const workspace = page.getByRole('region', { name: '답변 진행' });
+      const stage = workspace.locator('.current-stage');
       await page.evaluate(() => document.fonts.ready);
-      const proseTop = () =>
-        page
-          .locator('.agent-prose')
-          .first()
-          .evaluate((node) => {
-            const thread = node.closest('.question-thread')!;
-            return (
-              node.getBoundingClientRect().top -
-              thread.getBoundingClientRect().top +
-              thread.scrollTop
-            );
-          });
-      const before = await proseTop();
-      const height = (await timeline.boundingBox())!.height;
       const codes = [
         'understanding',
         'reading_data',
@@ -2284,13 +2277,21 @@ for (const width of [1440, 390, 320]) {
         'reviewing_results',
         'checking_answer',
       ];
+      const names: Record<string, string> = {
+        understanding: '질문 이해',
+        reading_data: '데이터 조회',
+        reviewing_results: '결과 검토',
+        preparing_knowledge: '프로젝트 지식 준비',
+        interpreting_question: '계산 기준 정리',
+        checking_answer: '답변 점검',
+      };
       const progress = (count: number, elapsed = 2500) => {
         const history = Array.from({ length: count }, (_, index) => ({
           sequence: index + 1,
           step: codes[index % codes.length],
           text: codes[index % codes.length],
           words: {},
-          started_at: c.root.asked_at,
+          started_at: new Date(Date.parse(c.root.asked_at) + index * 500).toISOString(),
           finished_at: index === count - 1 ? null : c.root.asked_at,
           elapsed_ms: elapsed,
         }));
@@ -2306,104 +2307,82 @@ for (const width of [1440, 390, 320]) {
           history,
         };
       };
+      let start = 0;
       for (const count of [1, 3, 9, 18]) {
         await c.emit(progress(count));
-        await expect(timeline.locator('[aria-current="step"]')).toHaveAttribute(
-          'data-step-key',
-          String(count),
-        );
-        await expect(timeline.locator('[data-step-key]').first()).toHaveText('질문 이해');
-        await expect(page.locator('.agent-workspace-status .thinking-mark')).toHaveCount(0);
-        await expect(timeline.locator('.progress-chip-mark')).toHaveCount(1);
-        await expect(timeline.locator('.progress-chip-mark img')).toHaveAttribute(
-          'src',
-          '/brand-mark.svg',
-        );
+        const name = names[codes[(count - 1) % codes.length]];
+        await expect(agentWorking(page)).toContainText(name);
+        // The stage it is on, alone: earlier stages are not stacked beside or above it.
+        await expect(stage.locator('.current-stage-item')).toHaveCount(1);
+        await expect(agentCurrentStep(page).locator('.current-stage-name')).toHaveText(name);
+        await expect(stage.locator('.thinking-mark')).toHaveCount(1);
+        await expect(stage.locator('.thinking-mark img')).toHaveAttribute('src', '/brand-mark.svg');
         if (count === 1) {
-          await expect(page.locator('.agent-workspace-description')).toHaveText(
-            '질문의 지표와 기간을 확인합니다.',
-          );
+          await expect(agentCurrentStep(page)).toContainText('질문의 지표와 기간을 확인합니다.');
         }
-        const dimensions = await timeline.evaluate((node) => {
-          const bounds = [...node.children].map((child) => child.getBoundingClientRect());
-          return {
-            overflow: node.scrollWidth - node.clientWidth,
-            overlaps: bounds.some((rect, i) => i > 0 && rect.left < bounds[i - 1].right - 1),
-          };
-        });
-        expect(dimensions.overflow).toBeLessThanOrEqual(1);
-        expect(dimensions.overlaps).toBe(false);
-        expect((await timeline.boundingBox())!.height).toBe(height);
-        expect(await proseTop()).toBeCloseTo(before, 0);
+        const overflow = await stage.evaluate((node) => node.scrollWidth - node.clientWidth);
+        expect(overflow).toBeLessThanOrEqual(1);
+        // The introduction sits right beneath the stage, at the reply's paragraph rhythm:
+        // no empty band held for lines the stage does not have.
+        await expect(async () => {
+          const [box, prose] = await Promise.all([
+            stage.boundingBox(),
+            page.locator('.agent-prose').first().boundingBox(),
+          ]);
+          const gap = prose!.y - (box!.y + box!.height);
+          expect(gap).toBeGreaterThanOrEqual(6);
+          expect(gap).toBeLessThanOrEqual(16);
+        }).toPass();
+        start = (await stage.boundingBox())!.height;
       }
-      const toggle = timeline.getByRole('button', { name: /접힌/ });
-      await expect(toggle).toBeVisible();
-      await expect(timeline.locator('li').nth(1).locator('.progress-fold-count')).toHaveText(
-        /^\d+$/,
-      );
-      await expect(timeline.locator('[data-current]')).toContainText('답변 점검');
-      const fade = await timeline.locator('[data-current]').evaluate(async (node) => {
-        const animation = node
-          .getAnimations()
-          .find(
-            (item) => item instanceof CSSAnimation && item.animationName === 'progress-item-in',
-          )!;
-        await animation.ready;
-        animation.pause();
-        await animation.ready;
-        animation.currentTime = 0;
-        const start = Number(getComputedStyle(node).opacity);
-        animation.currentTime = 130;
-        const middle = Number(getComputedStyle(node).opacity);
-        animation.finish();
-        return { start, middle, transform: getComputedStyle(node).transform };
+      await page.screenshot({ path: info.outputPath('current-stage.png') });
+      // The swap moves: the arriving stage rises a few pixels as it fades in.
+      await c.emit(progress(19));
+      await expect
+        .poll(() => stage.locator('.current-stage-item').count(), { intervals: [20] })
+        .toBe(2);
+      const opacities = await stage
+        .locator('.current-stage-item')
+        .evaluateAll((nodes) => nodes.map((node) => Number(getComputedStyle(node).opacity)));
+      expect(Math.min(...opacities)).toBeLessThan(1);
+      await expect(stage.locator('.current-stage-item')).toHaveCount(1);
+      await expect(agentCurrentStep(page).locator('.current-stage-name')).toHaveText('질문 이해');
+      // Settling, the box glides down to its one line (the prose with it), not in a snap.
+      await stage.evaluate((node) => {
+        const heights: number[] = [];
+        (window as unknown as { heights: number[] }).heights = heights;
+        const started = performance.now();
+        const sample = () => {
+          heights.push(node.getBoundingClientRect().height);
+          if (performance.now() - started < 1500) requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
       });
-      expect(fade.start).toBe(0);
-      expect(fade.middle).toBeGreaterThan(0);
-      expect(fade.middle).toBeLessThan(1);
-      expect(fade.transform).toBe('none');
-      await page.screenshot({ path: info.outputPath('actual-steps.png') });
-      await toggle.click();
-      const hidden = page.locator('.progress-step-popover');
-      await expect(hidden).toBeVisible();
-      await expect(hidden).toHaveCSS('opacity', '1');
-      const visibleCount = await timeline.locator('[data-step-key]').count();
-      await expect(hidden.getByRole('listitem')).toHaveCount(18 - visibleCount);
-      await expect(hidden).toContainText('데이터 조회');
-      expect(await proseTop()).toBeCloseTo(before, 0);
-      await page.screenshot({ path: info.outputPath('folded-steps.png') });
-      await page.keyboard.press('Tab');
-      await expect(hidden).toBeFocused();
-      await page.keyboard.press('Escape');
-      await expect(hidden).toHaveCount(0);
-      await expect(toggle).toBeFocused();
-      await c.emit(progress(18, 3500));
-      expect(
-        await timeline
-          .locator('[data-current]')
-          .evaluate(
-            (node) =>
-              node
-                .getAnimations()
-                .find(
-                  (item) =>
-                    item instanceof CSSAnimation && item.animationName === 'progress-item-in',
-                )?.playState,
-          ),
-      ).toBe('finished');
-      expect((await timeline.boundingBox())!.height).toBe(height);
-      expect(await proseTop()).toBeCloseTo(before, 0);
       await c.finish([], '청구지 국가별 계산을 확인했습니다.');
-      await expect(timeline.locator('[data-current]')).toHaveAttribute('data-state', 'done');
-      expect((await timeline.boundingBox())!.height).toBe(height);
-      expect(await proseTop()).toBeCloseTo(before, 0);
+      await expect(stage.locator('.current-stage-settled')).toContainText('확인 완료 · 19단계');
+      await page.waitForFunction(
+        () => (window as unknown as { heights: number[] }).heights.length > 60,
+      );
+      const heights = await page.evaluate(
+        () => (window as unknown as { heights: number[] }).heights,
+      );
+      const end = heights.at(-1)!;
+      expect(end).toBeLessThan(start - 1);
+      const between = heights.filter((h) => h < start - 0.5 && h > end + 0.5);
+      expect(between.length).toBeGreaterThanOrEqual(3);
+      expect(heights.every((h, i) => i === 0 || h <= heights[i - 1] + 0.5)).toBe(true);
+      await expect(stage.locator('.current-stage-item')).toHaveCount(1);
+      await expect(stage.locator('.thinking-mark')).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath('settled.png') });
       await page.reload();
-      await expect(timeline).toBeVisible();
-      await expect(timeline.locator('[data-step-key]').first()).toHaveText('질문 이해');
-      await expect(timeline.locator('[data-current]')).toContainText('답변 점검');
+      await expect(page.locator('.current-stage-settled')).toContainText('확인 완료 · 19단계');
       const savedHistory = await openProcessHistory(page);
-      await expect(savedHistory.locator('.progress-step-list li')).toHaveCount(18);
-      await expect(savedHistory).toContainText('3.5초');
+      const rows = savedHistory.locator('.progress-timeline > li');
+      await expect(rows).toHaveCount(19);
+      await expect(rows.first()).toContainText('질문을 이해했습니다');
+      await expect(rows.nth(1).locator('.progress-timeline-at')).toHaveText(/^\+[\d,]+ ms$/);
+      await expect(rows.locator('.progress-timeline-dot')).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath('timeline.png') });
       expect(c.posts()).toBe(1);
     } finally {
       await c.clean();
@@ -2412,7 +2391,7 @@ for (const width of [1440, 390, 320]) {
 }
 
 for (const width of [1440, 390]) {
-  test(`the active history uses the Knoria SVG mark without changing alignment at ${width}px`, async ({
+  test(`the active timeline marks the running step with a dot in aligned columns at ${width}px`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -2441,33 +2420,33 @@ for (const width of [1440, 390]) {
         history,
       });
       const dialog = await openProcessHistory(page);
-      const rows = dialog.locator('.progress-step-list li');
+      const rows = dialog.locator('.progress-timeline > li');
       await expect(rows).toHaveCount(3);
-      const active = rows.locator('.progress-chip-mark');
-      const complete = rows.first().locator('svg');
-      const activeBounds = (await active.boundingBox())!;
-      const completedBounds = (await complete.boundingBox())!;
-      expect(activeBounds.width).toBe(22);
-      expect(activeBounds.height).toBe(22);
-      expect(activeBounds.x).toBeCloseTo(completedBounds.x, 0);
-      expect(activeBounds.width).toBe(completedBounds.width);
+      // A dot while it runs, a check once done, in one column; titles in another.
+      const active = rows.nth(2).locator('.progress-timeline-dot');
+      await expect(active).toHaveCount(1);
+      await expect(rows.locator('.progress-timeline-mark svg')).toHaveCount(2);
+      const marks = await rows
+        .locator('.progress-timeline-mark')
+        .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect()));
+      expect(marks[2].x).toBeCloseTo(marks[0].x, 0);
+      expect(marks[2].width).toBe(marks[0].width);
       const labels = await rows
-        .locator('.progress-step-name')
+        .locator('.progress-timeline-title')
         .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().x));
       expect(labels[2]).toBeCloseTo(labels[0], 0);
       expect(labels[1]).toBeCloseTo(labels[0], 0);
-      await expect(active.locator('img')).toHaveAttribute('src', '/brand-mark.svg');
-      await expect(active.locator('.thinking-flow line').first()).toHaveCSS(
-        'animation-name',
-        'thinking-flow',
-      );
+      // Times since the turn began, right-aligned in their own column.
+      const times = await rows
+        .locator('.progress-timeline-at')
+        .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().right));
+      expect(times[2]).toBeCloseTo(times[0], 0);
+      await expect(rows.nth(2)).toContainText('계산 기준을 정리하고 있습니다');
+      await expect(rows.first()).toContainText('질문을 이해했습니다');
+      await expect(active).toHaveCSS('animation-name', 'progress-timeline-breathe');
       await page.screenshot({ path: info.outputPath('history-loading.png') });
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      await expect(active.locator('.thinking-light')).toBeHidden();
-      await expect(active.locator('.thinking-flow line').first()).toHaveCSS(
-        'animation-name',
-        'none',
-      );
+      await expect(active).toHaveCSS('animation-name', 'none');
     } finally {
       await c.clean();
     }
@@ -2592,23 +2571,19 @@ for (const width of [1440, 390, 320]) {
       // Capture the parsed paragraph, not the lazy markdown loader's plain-text fallback.
       await expect(page.locator('.agent-prose .model-word').first()).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      const stageBounds = (await workspace.locator('.progress-chips').boundingBox())!;
-      const statusBounds = (await workspace.locator('.agent-workspace-status').boundingBox())!;
+      const stageBounds = (await workspace.locator('.current-stage').boundingBox())!;
+      const nameBounds = (await workspace.locator('.current-stage-head').boundingBox())!;
       const proseBounds = (await page.locator('.agent-prose').boundingBox())!;
       const historyBounds = (await workspace
         .getByRole('button', { name: '진행 기록' })
         .boundingBox())!;
-      expect(stageBounds.y + stageBounds.height / 2).toBeCloseTo(
-        statusBounds.y + statusBounds.height / 2,
-        0,
-      );
-      expect(statusBounds.y + statusBounds.height / 2).toBeCloseTo(
+      // The history control rides beside the stage's name; the stage sits above the prose.
+      expect(nameBounds.y + nameBounds.height / 2).toBeCloseTo(
         historyBounds.y + historyBounds.height / 2,
         0,
       );
-      expect(stageBounds.x + stageBounds.width).toBeLessThanOrEqual(statusBounds.x);
-      expect(statusBounds.x + statusBounds.width).toBeLessThanOrEqual(historyBounds.x);
-      expect(statusBounds.y + statusBounds.height).toBeLessThanOrEqual(proseBounds.y);
+      expect(stageBounds.x + stageBounds.width).toBeLessThanOrEqual(historyBounds.x);
+      expect(stageBounds.y + stageBounds.height).toBeLessThanOrEqual(proseBounds.y);
       const surface = await workspace.elementHandle();
       const introductionNode = await page.locator('.agent-prose p').elementHandle();
       const trigger = await workspace.getByRole('button', { name: '진행 기록' }).elementHandle();
@@ -2626,6 +2601,8 @@ for (const width of [1440, 390, 320]) {
               prose.getBoundingClientRect().top -
               thread.getBoundingClientRect().top +
               thread.scrollTop,
+            // The prose follows the surface: what lies between them does not change.
+            gap: prose.getBoundingClientRect().top - node.getBoundingClientRect().bottom,
             overflow: node.scrollWidth - node.clientWidth,
           };
         });
@@ -2683,11 +2660,14 @@ for (const width of [1440, 390, 320]) {
           await expect(basis).toContainText('계산 기준을 확인하고 있습니다.');
           await expect(basis).not.toContainText('총 매출');
         }
-        const current = await geometry();
-        expect(current.top).toBeCloseTo(before.top, 0);
-        expect(current.height).toBeCloseTo(before.height, 0);
-        expect(current.proseTop).toBeCloseTo(before.proseTop, 0);
-        expect(current.overflow).toBeLessThanOrEqual(1);
+        // While it works the surface keeps its place; when a stage says more or fewer lines
+        // its height glides and the prose stays right beneath it, never under a gap.
+        await expect(async () => {
+          const current = await geometry();
+          expect(current.top).toBeCloseTo(before.top, 0);
+          expect(current.gap).toBeCloseTo(before.gap, 0);
+          expect(current.overflow).toBeLessThanOrEqual(1);
+        }).toPass();
       }
       await page.screenshot({ path: info.outputPath('query.png'), animations: 'disabled' });
       const empty = {
@@ -2725,12 +2705,17 @@ for (const width of [1440, 390, 320]) {
       const completedBasis = page.locator('.current-calculation-completed');
       await expect(completedBasis).toBeVisible();
       await expect(completedBasis).toHaveAttribute('open');
-      const after = await geometry();
-      expect(after.top).toBeCloseTo(before.top, 0);
-      expect(after.height).toBeCloseTo(before.height, 0);
-      expect(after.proseTop).toBeCloseTo(before.proseTop, 0);
-      await expect(workspace.getByRole('list', { name: '답변 단계' })).toBeVisible();
-      expect(after.overflow).toBeLessThanOrEqual(1);
+      // Settled to one quiet line: the surface keeps its top and is shorter; the prose has
+      // come up with it, once, and stays right beneath it.
+      await expect(workspace.locator('.current-stage-settled')).toContainText('확인 완료');
+      await expect(async () => {
+        const after = await geometry();
+        expect(after.top).toBeCloseTo(before.top, 0);
+        expect(after.height).toBeLessThan(before.height - 1);
+        expect(after.proseTop).toBeLessThan(before.proseTop - 1);
+        expect(after.gap).toBeCloseTo(before.gap, 0);
+        expect(after.overflow).toBeLessThanOrEqual(1);
+      }).toPass();
       expect(await surface!.evaluate((node) => node.isConnected)).toBe(true);
       expect(await trigger!.evaluate((node) => node.isConnected)).toBe(true);
       expect(await introductionNode!.evaluate((node) => node.isConnected)).toBe(true);

@@ -3134,8 +3134,8 @@ export interface paths {
         put?: never;
         /**
          * Store Set
-         * @description A new set: `base` with the changed prompts. Each change keeps the placeholders
-         *     and included passages its prompt had, which the code fills and expands.
+         * @description A new set: `base` with the changed prompts, only those the screen may change
+         *     (core/prompts.SCREEN). Each keeps the placeholders and included passages it had.
          */
         post: operations["store_set_prompts_sets_post"];
         delete?: never;
@@ -3156,7 +3156,8 @@ export interface paths {
         /**
          * Apply
          * @description Apply a stored set to every function, or the deployment's own (its id) to go
-         *     back to the repository's prompts.
+         *     back to the repository's prompts. A set changing more than the screen's prompts (an
+         *     operator's, scripts/ops/prompts.py) is applied by an operator, not here.
          */
         post: operations["apply_prompts_apply_post"];
         delete?: never;
@@ -9510,6 +9511,8 @@ export interface components {
             kind: string;
             /** Text */
             text: string;
+            /** At */
+            at?: string | null;
         };
         /** Note */
         Note: {

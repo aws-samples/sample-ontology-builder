@@ -12,6 +12,7 @@ import koAgent from './locales/ko/agent';
 import koSourceContext from './locales/ko/sourceContext';
 import koServer from './locales/ko/server';
 import koRefusals from './locales/ko/refusals';
+import koPrompts from './locales/ko/prompts';
 
 export const ko = {
   refusals: koRefusals,
@@ -28,6 +29,7 @@ export const ko = {
   notes: koNotes,
   review: koReview,
   evaluation: koEvaluation,
+  prompts: koPrompts,
 };
 
 /** Korean, always here (it is also what every other language's keys are typed by); the

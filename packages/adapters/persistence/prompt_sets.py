@@ -22,7 +22,7 @@ from core import prompts
 RUNS_AS = {
     "read_set": ("answerer", "api", "steward", "worker"),
     "read_activation": ("answerer", "api", "steward", "worker"),
-    "PromptStore": ("api",),
+    "PromptStore": ("api", "operator"),
 }
 
 PK = "PROMPTS"

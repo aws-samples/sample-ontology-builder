@@ -416,3 +416,57 @@ test('more than three values keep the board', () => {
   expect(container.querySelector('.answer-flat')).toBeNull();
   expect(container.querySelector('.answer-board-viewport')).not.toBeNull();
 });
+
+test('how the turn went heads the process tab, above how the calculation was made', async () => {
+  render(
+    <AnswerExplorer
+      open
+      question={question}
+      snapshot={snapshot}
+      onClose={() => {}}
+      progress={<ol aria-label="확인한 과정" />}
+    />,
+  );
+  expect(screen.queryByRole('region', { name: '진행 흐름' })).toBeNull();
+  await userEvent.click(screen.getByRole('tab', { name: '이 답을 만든 과정' }));
+  const progress = screen.getByRole('region', { name: '진행 흐름' });
+  expect(within(progress).getByRole('list', { name: '확인한 과정' })).toBeInTheDocument();
+  expect(
+    progress.compareDocumentPosition(document.querySelector('.pipeline-step')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test('a document answer heads its evidence with how the turn went', () => {
+  const doc = {
+    ...question,
+    status: 'chat' as const,
+    answer: { ...question.answer!, status: 'chat' as const, message: '자료에 근거한 답변' },
+  };
+  const passages = [
+    {
+      document_id: 'doc-a',
+      document_name: '자료 1',
+      text: '저장된 원문',
+      section: '',
+      path: '',
+      page: null,
+      segment: 0,
+      source_url: '',
+      uri: '',
+      via: 'search_documents',
+    },
+  ] as DocumentPassage[];
+  render(
+    <AnswerExplorer
+      open
+      question={doc}
+      documentPassages={passages}
+      onClose={() => {}}
+      progress={<ol aria-label="확인한 과정" />}
+    />,
+  );
+  const progress = screen.getByRole('region', { name: '진행 흐름' });
+  expect(within(progress).getByRole('list', { name: '확인한 과정' })).toBeInTheDocument();
+  expect(progress.closest('.answer-document-evidence')).not.toBeNull();
+});

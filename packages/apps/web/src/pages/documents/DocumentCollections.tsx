@@ -7,12 +7,15 @@ import {
   FileText,
   FolderOpen,
   LoaderCircle,
+  Network,
+  RefreshCw,
   Search,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import { TabList, panelId, tabId } from '../../components/Tabs';
 import { LoadError } from '../../components/LoadError';
 import {
   MAX_FILES,
@@ -38,6 +41,7 @@ import { useRealtimeQuery } from '../../lib/useRealtime';
 import { DocumentDetail } from './DocumentDetail';
 import { DocumentLoading } from './DocumentLoading';
 import { RejectionMemory } from '../source/RejectionMemory';
+import '../source/source.css';
 import './document-collections.css';
 import { SourceKnowledgeView } from '../source/SourceKnowledgeView';
 import { CanonicalKnowledgeView } from '../source/KnowledgeView';
@@ -197,8 +201,15 @@ function SkippedFiles({ files }: { files: SkippedFile[] }) {
   );
 }
 
-export type CollectionTab =
-  'documents' | 'knowledge' | 'summary' | 'search' | 'proposals' | 'tables';
+const COLLECTION_TABS = [
+  'documents',
+  'knowledge',
+  'summary',
+  'search',
+  'proposals',
+  'tables',
+] as const;
+export type CollectionTab = (typeof COLLECTION_TABS)[number];
 
 export function CollectionContents({
   projectId,
@@ -206,15 +217,19 @@ export function CollectionContents({
   canEdit,
   onImport,
   initialTab = 'documents',
+  header,
 }: {
   projectId: string;
   importId: string;
   canEdit: boolean;
   onImport: (id: string) => void;
   initialTab?: CollectionTab;
+  /** What the window says of the folder or site, and its own actions, beside the tabs. */
+  header?: ReactNode;
 }) {
   const { t } = useTranslation('documents');
   const cache = useQueryClient();
+  const tabsId = useId();
   const [offset, setOffset] = useState(0),
     [query, setQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -231,6 +246,9 @@ export function CollectionContents({
   const [directory, setDirectory] = useState('');
   const [tab, setTab] = useState<CollectionTab>(initialTab);
   const [canonicalOpen, setCanonicalOpen] = useState(false);
+  // Only the documents part carries the import's counts; the strip keeps them on the
+  // other tabs instead of losing half its facts there.
+  const [kept, setKept] = useState<Pick<CollectionView, 'counts' | 'skipped_count'>>();
   const part = tab === 'documents' ? 'documents' : tab === 'tables' ? 'tables' : 'metadata';
   const options: Record<string, string | number | boolean> =
     part === 'documents' ? { part, offset, query, failures, directory } : { part };
@@ -270,6 +288,11 @@ export function CollectionContents({
   if (!read.data) return <DocumentLoading label={t('list.loading')} />;
   const view = read.data,
     item = view.import;
+  if (view.counts && (view.counts !== kept?.counts || view.skipped_count !== kept?.skipped_count))
+    setKept({ counts: view.counts, skipped_count: view.skipped_count });
+  const shown = view.counts ? view : kept;
+  const counts = shown?.counts;
+  const skipped = shown?.skipped_count ?? 0;
   const notices = (
     <>
       {item.error && <p className="form-error">{jobError(item.error)}</p>}
@@ -310,89 +333,134 @@ export function CollectionContents({
       )}
     </>
   );
+  const status = working(item)
+    ? 'running'
+    : item.phase === 'failed'
+      ? 'failed'
+      : item.phase === 'review'
+        ? 'succeeded'
+        : undefined;
+  const fraction = item.total ? Math.min(1, (item.completed + item.failed) / item.total) : 0;
   return (
     <div className="collection-content">
-      <div className="collection-overview">
-        {view.collection.active_import && view.collection.active_import !== item.id && (
-          <Button
-            className="collection-version-link"
-            variant="secondary"
-            onClick={() => onImport(view.collection.active_import)}
-          >
-            {t('collection.currentVersion')}
-          </Button>
+      <header className="source-header collection-header">
+        {!documentId && (
+          <TabList
+            className="source-tabs"
+            label={t('collection.views')}
+            idBase={tabsId}
+            tabs={COLLECTION_TABS}
+            value={tab}
+            onChange={setTab}
+            render={(kind) => t(`collection.tabs.${kind}`)}
+          />
         )}
-        <div className="collection-progress" role="status" data-phase={item.phase}>
-          <div className="collection-progress-heading">
-            {working(item) ? (
-              <LoaderCircle className="collection-working" size={20} aria-hidden="true" />
-            ) : item.failed || item.phase === 'failed' ? (
-              <AlertCircle size={20} aria-hidden="true" />
-            ) : item.phase === 'review' ? (
-              <CheckCircle2 size={20} aria-hidden="true" />
-            ) : (
-              <FolderOpen size={20} aria-hidden="true" />
-            )}
+        {header}
+      </header>
+      {view.collection.active_import && view.collection.active_import !== item.id && (
+        <Button
+          className="collection-version-link"
+          variant="ghost"
+          onClick={() => onImport(view.collection.active_import)}
+        >
+          {t('collection.currentVersion')}
+        </Button>
+      )}
+      <div className="analysis-hero collection-hero" data-status={status ?? 'none'}>
+        <div className="analysis-hero-head">
+          <p className="analysis-status" data-status={status} role="status">
+            <span className="analysis-dot" aria-hidden="true" />
             <strong>{t(`collection.phase.${item.phase}`)}</strong>
-            <span>
-              {t('collection.progress', {
-                done: item.completed,
-                total: item.total,
-                failed: item.failed,
-              })}
-            </span>
-          </div>
-          {working(item) && (
-            <progress
-              aria-label={t('collection.progress', {
-                done: item.completed,
-                total: item.total,
-                failed: item.failed,
-              })}
-              max={Math.max(1, item.total)}
-              value={item.completed + item.failed}
-            />
+          </p>
+          {canEdit && (
+            <div className="analysis-start">
+              {(item.phase === 'review' || item.completed > 0) && tab !== 'knowledge' && (
+                <Button variant="secondary" onClick={() => setTab('knowledge')}>
+                  <Network size={15} aria-hidden="true" />
+                  {t('library.review')}
+                </Button>
+              )}
+              {['ready', 'review'].includes(item.phase) && (
+                <Button
+                  variant="secondary"
+                  disabled={action.isPending || (item.phase === 'review' && !item.failed)}
+                  onClick={() => action.mutate('analyze')}
+                >
+                  <RefreshCw size={15} aria-hidden="true" />
+                  {t(item.phase === 'review' ? 'collection.retry' : 'collection.analyze')}
+                </Button>
+              )}
+              {item.phase === 'failed' && (
+                <Button
+                  variant="secondary"
+                  disabled={action.isPending}
+                  onClick={() => action.mutate('prepare')}
+                >
+                  <RefreshCw size={15} aria-hidden="true" />
+                  {t('collection.retryPrepare')}
+                </Button>
+              )}
+              {['uploaded', 'ready', 'analyzing', 'failed'].includes(item.phase) && (
+                <Button
+                  variant="ghost"
+                  disabled={action.isPending}
+                  onClick={() => action.mutate('cancel')}
+                >
+                  {t('collection.cancel')}
+                </Button>
+              )}
+            </div>
           )}
         </div>
-        {view.counts && (
-          <p className="field-hint">
-            {t('collection.changes', {
-              added: view.counts.new,
-              changed: view.counts.changed,
-              unchanged: view.counts.unchanged,
-              skipped: view.skipped_count ?? 0,
+        {item.total > 0 && (
+          <div
+            className="analysis-bar"
+            role="progressbar"
+            aria-label={t('collection.progress', {
+              done: item.completed,
+              total: item.total,
+              failed: item.failed,
             })}
-          </p>
-        )}
-        {canEdit && (
-          <div className="collection-actions">
-            {(item.phase === 'review' || item.completed > 0) && tab !== 'knowledge' && (
-              <Button onClick={() => setTab('knowledge')}>{t('library.review')}</Button>
-            )}
-            {['ready', 'review'].includes(item.phase) && (
-              <Button
-                disabled={action.isPending || (item.phase === 'review' && !item.failed)}
-                onClick={() => action.mutate('analyze')}
-              >
-                {t(item.phase === 'review' ? 'collection.retry' : 'collection.analyze')}
-              </Button>
-            )}
-            {item.phase === 'failed' && (
-              <Button disabled={action.isPending} onClick={() => action.mutate('prepare')}>
-                {t('collection.retryPrepare')}
-              </Button>
-            )}
-            {['uploaded', 'ready', 'analyzing', 'failed'].includes(item.phase) && (
-              <Button
-                variant="secondary"
-                disabled={action.isPending}
-                onClick={() => action.mutate('cancel')}
-              >
-                {t('collection.cancel')}
-              </Button>
-            )}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(fraction * 100)}
+          >
+            <span style={{ width: `${Math.round(fraction * 100)}%` }} />
           </div>
         )}
+        <dl className="analysis-facts">
+          <div>
+            <dt>{t('collection.fact.analyzed')}</dt>
+            <dd>
+              {item.completed}
+              <small> / {item.total}</small>
+            </dd>
+          </div>
+          <div data-over={item.failed > 0 || undefined}>
+            <dt>{t('collection.fact.failed')}</dt>
+            <dd>{item.failed}</dd>
+          </div>
+          {counts && (
+            <>
+              <div>
+                <dt>{t('collection.fact.added')}</dt>
+                <dd>{counts.new}</dd>
+              </div>
+              <div>
+                <dt>{t('collection.fact.changed')}</dt>
+                <dd>{counts.changed}</dd>
+              </div>
+              <div>
+                <dt>{t('collection.fact.unchanged')}</dt>
+                <dd>{counts.unchanged}</dd>
+              </div>
+              <div title={t('collection.skippedHint')}>
+                <dt>{t('collection.fact.skipped')}</dt>
+                <dd>{skipped}</dd>
+              </div>
+            </>
+          )}
+        </dl>
       </div>
       {documentId ? (
         <div className="collection-detail-scroll">
@@ -405,21 +473,13 @@ export function CollectionContents({
         </div>
       ) : (
         <>
-          <div className="collection-tabs" role="group" aria-label={t('collection.views')}>
-            {(['documents', 'knowledge', 'summary', 'search', 'proposals', 'tables'] as const).map(
-              (kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  aria-pressed={tab === kind}
-                  onClick={() => setTab(kind)}
-                >
-                  {t(`collection.tabs.${kind}`)}
-                </button>
-              ),
-            )}
-          </div>
-          <div className="collection-view" data-tab={tab}>
+          <div
+            className="collection-view"
+            data-tab={tab}
+            role="tabpanel"
+            id={panelId(tabsId, tab)}
+            aria-labelledby={tabId(tabsId, tab)}
+          >
             {tab === 'knowledge' && (
               <SourceKnowledgeView
                 projectId={projectId}
@@ -440,32 +500,32 @@ export function CollectionContents({
             </Dialog>
             {tab === 'documents' && (
               <>
-                <div className="collection-filters">
-                  <label>
-                    <Search size={15} />
-                    <input
-                      type="search"
-                      aria-label={t('collection.find')}
-                      placeholder={t('collection.find')}
-                      value={searchInput}
-                      onChange={(event) => {
-                        setSearchInput(event.target.value);
-                      }}
-                    />
-                  </label>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={failures}
-                      onChange={(event) => {
-                        setFailures(event.target.checked);
-                        setOffset(0);
-                      }}
-                    />
-                    {t('collection.failedOnly')}
-                  </label>
-                </div>
                 <div className="collection-browser">
+                  <div className="collection-filters collection-tools">
+                    <label className="source-search">
+                      <Search size={15} aria-hidden="true" />
+                      <input
+                        type="search"
+                        aria-label={t('collection.find')}
+                        placeholder={t('collection.find')}
+                        value={searchInput}
+                        onChange={(event) => {
+                          setSearchInput(event.target.value);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={failures}
+                        onChange={(event) => {
+                          setFailures(event.target.checked);
+                          setOffset(0);
+                        }}
+                      />
+                      {t('collection.failedOnly')}
+                    </label>
+                  </div>
                   <div className="collection-notices">{notices}</div>
                   <nav className="collection-path" aria-label={t('collection.folderPath')}>
                     <button
@@ -594,7 +654,7 @@ function CollectionDocumentRow({ unit, onOpen }: { unit: BundleUnit; onOpen: () 
     >
       <button type="button" onClick={onOpen}>
         <span className="collection-file-icon" aria-hidden="true">
-          <FileText size={22} />
+          <FileText size={16} />
         </span>
         <span className="collection-file-copy">
           <span className="collection-file-heading">

@@ -1,0 +1,169 @@
+import { AnimatePresence, motion, useReducedMotion, type Variants } from 'motion/react';
+import { Check, TriangleAlert, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ThinkingMark } from '../../components/ThinkingIndicator';
+import './current-stage.css';
+
+/**
+ * What the in-place view shows: the stage under way (its short name, the lines beneath it
+ * and the turn's time so far), or, once the turn ends, its one quiet line.
+ */
+export type StageItem =
+  | {
+      kind: 'stage';
+      key: string;
+      state: 'now' | 'done' | 'failed';
+      name: string;
+      /** At most three, each kept to one line. */
+      lines: { text: string; tone?: 'lead' | 'said' }[];
+      elapsed?: string;
+    }
+  | { kind: 'settled'; key: string; tone: 'done' | 'interrupted'; text: string };
+
+/** How long a finished stage rests on its check before the next takes its place. */
+const SETTLE_MS = 320;
+/** How long one stage's leaving and the next one's arrival take. */
+const SWAP_MS = 440;
+const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+
+const item: Variants = {
+  enter: { opacity: 0 },
+  shown: { opacity: 1, transition: { duration: 0.2, staggerChildren: 0.07 } },
+  leave: { opacity: 0, y: -6, transition: { duration: 0.26, ease: [0.4, 0, 1, 1] } },
+};
+const part: Variants = {
+  enter: { opacity: 0, y: 6 },
+  shown: { opacity: 1, y: 0, transition: { duration: 0.38, ease: EASE_OUT } },
+};
+
+const signature = (shown: StageItem) => JSON.stringify(shown);
+
+function Mark({ state }: { state: 'now' | 'done' | 'failed' }) {
+  if (state === 'now') return <ThinkingMark className="current-stage-mark" />;
+  const Icon = state === 'failed' ? X : Check;
+  return (
+    <span className="current-stage-mark" data-state={state} aria-hidden="true">
+      <Icon size={13} strokeWidth={2.4} />
+    </span>
+  );
+}
+
+/**
+ * The one stage under way, in place: the next replaces it, never beside it. A stage that
+ * ends rests on its check for a moment, then rises away as the next comes up beneath, its
+ * name first and its lines after. Each line keeps to one line; when a stage has more or
+ * fewer of them, or the turn settles to its one line, the box's height glides there (and
+ * what lies beneath with it) rather than jumping. Stages that come
+ * faster than that are not queued: the view moves on to the latest. A reader who asks for
+ * less motion sees a plain cross-fade (MotionConfig reducedMotion="user").
+ * `announce` is said politely when the stage changes, at once, whatever is on screen.
+ */
+export function CurrentStage({ shown, announce }: { shown: StageItem; announce: string }) {
+  const still = useReducedMotion();
+  const [held, setHeld] = useState(shown);
+  const same = shown.key === held.key;
+  // Within one stage its lines and time update in place.
+  if (same && signature(shown) !== signature(held)) setHeld(shown);
+  const latest = useRef(shown);
+  const swapped = useRef(0);
+  useLayoutEffect(() => {
+    latest.current = shown;
+  });
+  useEffect(() => {
+    if (same) return;
+    // A stage just arrived finishes arriving and rests before it gives way.
+    const wait = Math.max(SETTLE_MS, swapped.current + SWAP_MS + SETTLE_MS - Date.now());
+    const timer = window.setTimeout(() => {
+      swapped.current = Date.now();
+      setHeld(latest.current);
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [same]);
+
+  const content = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | 'auto'>('auto');
+  useLayoutEffect(() => {
+    const el = content.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    // To the fraction of a pixel, so a box whose content did not change does not move;
+    // unmeasured (not laid out), the box keeps its own height.
+    const measure = () => setHeight(el.getBoundingClientRect().height || 'auto');
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Leaving, a stage under way is shown done (or stopped, when the turn was).
+  const settling =
+    !same && held.kind === 'stage' && held.state === 'now'
+      ? {
+          ...held,
+          state:
+            shown.kind === 'settled' && shown.tone === 'interrupted'
+              ? ('failed' as const)
+              : ('done' as const),
+        }
+      : held;
+  return (
+    <motion.div
+      className="current-stage"
+      initial={false}
+      animate={{ height }}
+      transition={still ? { duration: 0 } : { duration: 0.36, ease: EASE_OUT }}
+    >
+      <span className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+        {announce}
+      </span>
+      <div ref={content} className="current-stage-content">
+        <AnimatePresence initial={false} mode="popLayout">
+          <motion.div
+            key={settling.key}
+            className="current-stage-item"
+            data-kind={settling.kind}
+            data-state={settling.kind === 'stage' ? settling.state : settling.tone}
+            data-current={same || undefined}
+            variants={item}
+            initial="enter"
+            animate="shown"
+            exit="leave"
+          >
+            {settling.kind === 'stage' ? (
+              <>
+                <motion.div className="current-stage-head" variants={part}>
+                  <Mark state={settling.state} />
+                  <strong className="current-stage-name">{settling.name}</strong>
+                  {settling.elapsed && (
+                    <small className="current-stage-elapsed" aria-hidden="true">
+                      {settling.elapsed}
+                    </small>
+                  )}
+                </motion.div>
+                {settling.lines.map((line, index) => (
+                  <motion.p
+                    key={`${index}:${line.text}`}
+                    className="current-stage-line"
+                    data-tone={line.tone}
+                    title={line.text}
+                    variants={part}
+                  >
+                    {line.text}
+                  </motion.p>
+                ))}
+              </>
+            ) : (
+              <motion.p className="current-stage-settled" variants={part}>
+                {settling.tone === 'interrupted' ? (
+                  <TriangleAlert size={14} aria-hidden="true" />
+                ) : (
+                  <Check size={14} aria-hidden="true" />
+                )}
+                <span>{settling.text}</span>
+              </motion.p>
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </motion.div>
+  );
+}

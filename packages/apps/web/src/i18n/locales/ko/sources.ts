@@ -1,7 +1,5 @@
 export default {
   sample: {
-    open: '샘플 SQL 실행',
-    title: '{{table}} · 샘플 SQL',
     hint: '선택한 테이블의 원본 데이터를 조회합니다. 지식의 제외 규칙은 적용하지 않습니다.',
     partitionHint: '최신 파티션 정보가 없습니다. SQL에 조회할 파티션 조건을 지정해 주세요.',
     sql: '샘플 SQL',
@@ -15,6 +13,8 @@ export default {
     result: '샘플 조회 결과',
     noRows: '조건에 맞는 행이 없습니다.',
     executed: '실제로 실행한 SQL',
+    sqlSummary: 'SQL 보기·고치기',
+    resultFrame: '샘플 조회 결과 표',
     beforeRun: 'SQL을 확인하거나 수정한 뒤 실행하세요. ⌘/Ctrl + Enter로도 실행할 수 있습니다.',
   },
   stage: {
@@ -55,6 +55,7 @@ export default {
   },
   analysis: {
     flow: {
+      openTable: '테이블 탭에서 컬럼과 샘플 보기',
       search: '테이블 이름으로 찾기',
       needsAttention: '확인 필요 {{count}}',
       noMatches: '이 조건에 맞는 테이블이 없습니다.',
@@ -156,6 +157,18 @@ export default {
     latest: '최신',
     lane: { event: '사건', snapshot: '상태', reference: '기준정보' },
     notRead: '분석이 아직 이 테이블을 읽지 않았습니다. 컬럼은 카탈로그에 적힌 대로입니다.',
+    tabs: '테이블 내용',
+    tab: { columns: '컬럼', sample: '샘플 데이터', joins: '연결', metrics: '지표' },
+    group: {
+      identifier: '식별자',
+      category: '구분',
+      measure: '측정',
+      time: '시간',
+      other: '기타',
+    },
+    columnsFind: '컬럼 찾기',
+    noColumnMatch: '일치하는 컬럼이 없습니다.',
+    elsewhere: '다른 소스의 테이블',
     columns: '컬럼 {{count}}',
     role: {
       identifier: '식별자',

@@ -2,7 +2,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
+import {
+  collectionApi,
+  type CollectionImport,
+  type DocumentCollection,
+} from '../../lib/document-collections';
 import type { DocumentAnalysis, DocumentRecord, Segment } from '../../lib/documents';
+import { webApi, type WebSource } from '../../lib/web-sources';
 import { DocumentViewer } from './DocumentViewer';
 import { DocumentsView } from './DocumentsView';
 import { sideKnowledge, knowledgePage } from '../../test-knowledge';
@@ -602,4 +608,68 @@ test('an older API without use metadata does not mislabel a document as general'
   expect(row).not.toHaveTextContent('일반 문서');
   await userEvent.click(screen.getByRole('button', { name: '일반 문서' }));
   expect(screen.queryByRole('button', { name: /memo\.md/ })).not.toBeInTheDocument();
+});
+
+test('a website reads as one more row, and its window holds its knowledge one tab away', async () => {
+  const analyzed = {
+    id: 'i',
+    collection_id: 'c',
+    version: 3,
+    phase: 'review',
+    total: 2,
+    completed: 2,
+    failed: 0,
+    unchanged: 0,
+    error: '',
+    warnings: [],
+    change_ids: [],
+  } as CollectionImport;
+  const collection = {
+    id: 'c',
+    name: 'docs.example.com',
+    active_import: 'i',
+    pending_import: '',
+    documents: 2,
+    import: analyzed,
+  } as DocumentCollection;
+  const site = {
+    id: 'w',
+    start_url: 'https://docs.example.com/admin/',
+    phase: 'imported',
+    collection_id: 'c',
+    import_id: 'i',
+  } as WebSource;
+  vi.spyOn(webApi, 'list').mockResolvedValue({ sources: [site] });
+  vi.spyOn(collectionApi, 'list').mockResolvedValue({ collections: [collection] });
+  vi.spyOn(collectionApi, 'read').mockResolvedValue({
+    collection,
+    import: analyzed,
+    items: [],
+    total: 0,
+    counts: { new: 2, changed: 0, unchanged: 0 },
+  });
+  try {
+    const user = userEvent.setup();
+    renderDocuments();
+    const row = await screen.findByRole('button', { name: /docs\.example\.com/ });
+    // As the file rows: its state in their colours, no button of its own beside it.
+    expect(row.querySelector('.document-status')).toHaveAttribute('data-status', 'analyzed');
+    expect(row).toHaveTextContent('분석 완료 · 사용 가능');
+    expect(row).toHaveTextContent('https://docs.example.com/admin/');
+    expect(screen.queryByRole('button', { name: '분석 지식 보기' })).not.toBeInTheDocument();
+    await user.click(row);
+    const window = await screen.findByRole('dialog', { name: 'docs.example.com' });
+    expect(await within(window).findByRole('tab', { name: '자료' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    const knowledge = within(window).getByRole('tab', { name: '지식 그래프' });
+    const back = within(window).getByRole('button', { name: '문서 목록' });
+    await user.click(within(window).getByRole('button', { name: '분석 지식 보기' }));
+    expect(knowledge).toHaveAttribute('aria-selected', 'true');
+    await user.click(back);
+    expect(screen.queryByRole('dialog', { name: 'docs.example.com' })).not.toBeInTheDocument();
+  } finally {
+    vi.restoreAllMocks();
+  }
 });

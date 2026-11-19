@@ -4,7 +4,6 @@ export default {
   work: {
     loadingResults: 'Loading results',
     title: 'Answer progress',
-    stages: 'Answer stages',
     basis: 'Criteria',
     data: 'Sources',
     answer: 'Answer',
@@ -58,9 +57,52 @@ export default {
   seconds: '{{count}}s',
   disconnected: 'The work continues. Reconnect to follow the answer.',
   moreParts: 'More parts are still being checked',
-  foldedSteps: '{{count}} hidden steps',
-  moreSteps: '{{count}} earlier steps',
-  stepNow: '{{label}}…',
+  trace: {
+    at: '+{{ms}} ms',
+    unfinished: '{{name}} · did not finish',
+    summary: '{{status}} · {{count}} steps · {{seconds}} s',
+    summary_one: '{{status}} · {{count}} step · {{seconds}} s',
+    read: {
+      metric: "Measure '{{label}}'",
+      table: "Table '{{label}}'",
+      document: "Document '{{label}}'",
+    },
+    steps: {
+      understanding: { now: 'Understanding your question', done: 'Understood your question' },
+      retrying_model: { now: 'Retrying the AI connection', done: 'Retried the AI connection' },
+      checking_definition: { now: 'Checking definitions', done: 'Checked definitions' },
+      choosing_service: { now: 'Preparing the choices', done: 'Prepared the choices' },
+      reading_documents: { now: 'Reading documents', done: 'Read documents' },
+      reading_data: { now: 'Reading the data', done: 'Read the data' },
+      waiting_for_data: {
+        now: 'Waiting for an earlier query',
+        done: 'Waited for an earlier query',
+      },
+      reviewing_results: { now: 'Reviewing what was found', done: 'Reviewed what was found' },
+      composing: { now: 'Writing the answer', done: 'Wrote the answer' },
+      checking_answer: {
+        now: 'Checking the answer covers the request',
+        done: 'Checked the answer covers the request',
+      },
+      coverage_repair: { now: 'Filling in what was missing', done: 'Filled in what was missing' },
+      preparing_knowledge: {
+        now: 'Preparing project knowledge',
+        done: 'Prepared project knowledge',
+      },
+      searching_schema: { now: 'Finding relevant knowledge', done: 'Found relevant knowledge' },
+      interpreting_question: {
+        now: 'Setting the calculation criteria',
+        done: 'Set the calculation criteria',
+      },
+      checking_data_dates: {
+        now: "Checking the data's reference dates",
+        done: "Checked the data's reference dates",
+      },
+      running_query: { now: 'Calculating from the data', done: 'Calculated from the data' },
+      verifying_result: { now: 'Verifying the result', done: 'Verified the result' },
+      finding_evidence: { now: 'Checking document evidence', done: 'Checked document evidence' },
+    },
+  },
   steps: {
     retrying_model: { plain: 'Retrying AI connection' },
     preparing_knowledge: { plain: 'Preparing project knowledge' },

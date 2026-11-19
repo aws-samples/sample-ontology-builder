@@ -334,7 +334,7 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
   const beforePopup = await activity.evaluate((node) => node.scrollTop);
   await processButton.click();
   const processDialog = page.getByRole('dialog', { name: '진행 기록', exact: true });
-  await expect(processDialog.locator('.progress-step-list')).toBeVisible();
+  await expect(processDialog.locator('.progress-timeline')).toBeVisible();
   await expect(activityInputs).toHaveCount(0);
   expect(await activity.evaluate((node) => node.scrollTop)).toBe(beforePopup);
   await page.keyboard.press('Escape');
