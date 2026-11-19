@@ -223,24 +223,8 @@ test('four planned queries remain unstarted until one scope submission', async (
   };
   await expect(scope).toBeVisible();
   await expect(page.locator('details.conversation-activity')).toHaveCount(0);
-  const processRecords = activity.locator('.conversation-activity-entry[data-kind=process]');
-  await expect(processRecords).toHaveCount(1);
-  const processButton = processRecords.first().locator(':scope > button');
-  await expect(processButton).toContainText('진행 기록');
-  await processButton.scrollIntoViewIfNeeded();
-  const beforePopup = await activity.evaluate((node) => node.scrollTop);
-  await processButton.click();
-  const processDialog = page.getByRole('dialog', { name: '진행 기록', exact: true });
-  await expect(processDialog.locator('.progress-timeline')).toBeVisible();
-  await expect(activityInputs).toHaveCount(0);
-  expect(await activity.evaluate((node) => node.scrollTop)).toBe(beforePopup);
-  await page.keyboard.press('Escape');
-  await expect(processDialog).not.toBeVisible();
-  await expect(processButton).toBeFocused();
-  await processButton.press('Enter');
-  await expect(processDialog).toBeVisible();
-  await processDialog.getByRole('button', { name: '닫기', exact: true }).click();
-  await expect(processDialog).not.toBeVisible();
+  // No progress popup beside the replies: their steps are read in an answer's 자세히 보기.
+  await expect(activity.locator('.conversation-activity-entry[data-kind=process]')).toHaveCount(0);
   await expect(activity.locator('[data-kind=selection]')).toHaveCount(0);
   expect(posted).toHaveLength(0);
   await expect(history.locator('.choice-history-note')).toHaveCount(0);
@@ -333,7 +317,7 @@ test('four planned queries remain unstarted until one scope submission', async (
   await expect(submittedScope.locator('dialog')).not.toBeVisible();
   await submittedScope.locator(':scope > button').click();
   await expect(submittedScope.locator('.scope-selection-complete')).toBeVisible();
-  await expect(activity.locator('[data-kind=process]')).toHaveCount(2);
+  await expect(activity.locator('[data-kind=process]')).toHaveCount(0);
   await expect(activityInputs).toHaveCount(0);
   await expect(currentChoices).toBeHidden();
   await expect(currentChoices.getByRole('radio')).toHaveCount(0);
@@ -391,7 +375,7 @@ test('four planned queries remain unstarted until one scope submission', async (
   await expect(submittedScope.locator('dialog')).not.toBeVisible();
   await submittedScope.locator(':scope > button').click();
   await expect(submittedScope.locator('.scope-selection-complete')).toBeVisible();
-  await expect(activity.locator('[data-kind=process]')).toHaveCount(2);
+  await expect(activity.locator('[data-kind=process]')).toHaveCount(0);
   await expect(activityInputs).toHaveCount(0);
   await expect(currentChoices).toBeHidden();
   await expect(currentChoices.getByRole('radio')).toHaveCount(0);

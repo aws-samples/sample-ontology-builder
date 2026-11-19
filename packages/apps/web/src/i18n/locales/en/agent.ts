@@ -11,6 +11,7 @@ export default {
   },
   preview: {
     title: 'Calculation result',
+    folded: 'See the checked calculation',
     waiting:
       'The calculation and result checks are complete. Supporting document evidence is still being checked.',
   },
@@ -58,6 +59,9 @@ export default {
   disconnected: 'The work continues. Reconnect to follow the answer.',
   moreParts: 'More parts are still being checked',
   trace: {
+    open: 'See how it went',
+    meta: '{{count}} steps · {{seconds}} s',
+    meta_one: '{{count}} step · {{seconds}} s',
     at: '+{{ms}} ms',
     unfinished: '{{name}} · did not finish',
     summary: '{{status}} · {{count}} steps · {{seconds}} s',

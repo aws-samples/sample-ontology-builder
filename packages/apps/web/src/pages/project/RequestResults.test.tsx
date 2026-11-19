@@ -352,9 +352,11 @@ test('extracted cards and conditions disappear only from their original places; 
   expect(container.querySelectorAll('.applied-conditions')).toHaveLength(0);
   expect(container.querySelectorAll('.empty-results')).toHaveLength(0);
   expect(container.querySelector('[data-result-id="charlie"]')).toBeNull();
+  // Each reply's work settles to its own line; none keeps a progress popup.
+  expect(container.querySelectorAll('.current-stage-settled')).toHaveLength(3);
   expect(
-    container.querySelectorAll('.conversation-activity-entry[data-kind="process"] > button'),
-  ).toHaveLength(3);
+    container.querySelectorAll('.conversation-activity-entry[data-kind="process"]'),
+  ).toHaveLength(0);
   expect(screen.getByText('request', { selector: '.qa-question' })).toBeVisible();
 });
 

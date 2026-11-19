@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
@@ -38,7 +37,7 @@ import { VerifyAnswer } from './AnswerVerification';
 import { SqlDialog } from './SqlDialog';
 import { ReviewLoading } from './ReviewLoading';
 import { AnswerDocumentEvidence } from './AnswerDocumentEvidence';
-import { ProgressSection } from './ProgressTimeline';
+import { ProgressSection, type AnswerProgress } from './ProgressTimeline';
 import './answer-explorer.css';
 
 export const ANSWER_EXPLORER_TABS = ['explore', 'process', 'basis'] as const;
@@ -64,9 +63,9 @@ type Props = {
   onCompare?: () => void;
   onVerify?: () => void;
   onOpenKnowledge?: (trace?: AnswerTrace) => void;
-  /** How the turn that made this answer went, step by step: heads its process tab, or
-   * a document answer's evidence. */
-  progress?: ReactNode;
+  /** The turn that made this answer: how it went heads the process tab (a document
+   * answer's evidence), folded unless the desk opened on the process tab. */
+  progress?: AnswerProgress;
 };
 
 export function AnswerExplorer(props: Props) {
@@ -235,7 +234,13 @@ function Explorer(props: Props) {
           question={props.question}
           passages={props.documentPassages}
           projectId={props.projectId}
-          progress={props.progress}
+          progress={
+            props.progress && {
+              ...props.progress,
+              defaultOpen: props.initialTab === 'process',
+              opening: props.opening,
+            }
+          }
         />
       ) : (
         <ExplorerContent key={props.question.id} {...props} />
@@ -782,7 +787,9 @@ function ExplorerContent({
         )}
         {tab === 'process' && (
           <>
-            {progress && <ProgressSection>{progress}</ProgressSection>}
+            {progress && (
+              <ProgressSection key={opening} {...progress} defaultOpen={initialTab === 'process'} />
+            )}
             {answer.spec || answer.engine === 'direct' || answer.engine === 'ontop' ? (
               <AnswerProcess question={question} onCompare={onCompare} />
             ) : (

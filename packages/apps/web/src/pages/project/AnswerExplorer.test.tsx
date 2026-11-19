@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { initialKnowledge, type KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
-import type { DocumentPassage } from '../../lib/agentChat';
+import type { AgentTurn, DocumentPassage } from '../../lib/agentChat';
 import { AnswerExplorer } from './AnswerExplorer';
 
 const snapshot = {
@@ -417,27 +417,106 @@ test('more than three values keep the board', () => {
   expect(container.querySelector('.answer-board-viewport')).not.toBeNull();
 });
 
-test('how the turn went heads the process tab, above how the calculation was made', async () => {
+const turn: AgentTurn = {
+  id: 'turn',
+  conversation_id: 'c',
+  status: 'completed',
+  cancel_requested: false,
+  created_at: '2026-10-24T03:12:00Z',
+  finished_at: '2026-10-24T03:12:06Z',
+  model_id: 'claude',
+  calls: [],
+  question_ids: ['q1'],
+  model_calls: 1,
+  input_tokens: 0,
+  output_tokens: 0,
+  model_usd: 0,
+  withheld: '',
+  progress_detail: {
+    type: 'progress',
+    turn_id: 'turn',
+    sequence: 2,
+    step: 'reading_data',
+    text: '',
+    words: {},
+    language: 'ko',
+    started_at: '2026-10-24T03:12:02Z',
+    finished_at: '2026-10-24T03:12:06Z',
+    elapsed_ms: 4000,
+    turn_elapsed_ms: 6000,
+    finished: true,
+    first_result_ms: null,
+    total_ms: 6000,
+    history: [
+      {
+        sequence: 1,
+        step: 'understanding',
+        text: '',
+        words: {},
+        started_at: '2026-10-24T03:12:00Z',
+        finished_at: '2026-10-24T03:12:02Z',
+        elapsed_ms: 2000,
+      },
+      {
+        sequence: 2,
+        step: 'reading_data',
+        text: '',
+        words: {},
+        started_at: '2026-10-24T03:12:02Z',
+        finished_at: '2026-10-24T03:12:06Z',
+        elapsed_ms: 4000,
+      },
+    ],
+  },
+};
+
+test('how the turn went heads the process tab, folded, above how the calculation was made', async () => {
   render(
     <AnswerExplorer
       open
       question={question}
       snapshot={snapshot}
       onClose={() => {}}
-      progress={<ol aria-label="확인한 과정" />}
+      progress={{ turn }}
     />,
   );
   expect(screen.queryByRole('region', { name: '진행 흐름' })).toBeNull();
   await userEvent.click(screen.getByRole('tab', { name: '이 답을 만든 과정' }));
   const progress = screen.getByRole('region', { name: '진행 흐름' });
-  expect(within(progress).getByRole('list', { name: '확인한 과정' })).toBeInTheDocument();
+  const toggle = within(progress).getByRole('button', { name: /진행 흐름/ });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(toggle).toHaveTextContent('2단계 · 6.0초');
+  expect(within(progress).queryByRole('list', { name: '확인한 과정' })).toBeNull();
   expect(
     progress.compareDocumentPosition(document.querySelector('.pipeline-step')!) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+  await userEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const steps = within(progress).getByRole('list', { name: '확인한 과정' });
+  expect(steps).toHaveTextContent('+0 ms');
+  expect(steps).toHaveTextContent('데이터를 조회했습니다');
 });
 
-test('a document answer heads its evidence with how the turn went', () => {
+test('opened on how it was made, the progress fold starts open', () => {
+  render(
+    <AnswerExplorer
+      open
+      question={question}
+      snapshot={snapshot}
+      onClose={() => {}}
+      initialTab="process"
+      progress={{ turn }}
+    />,
+  );
+  expect(screen.getByRole('button', { name: /진행 흐름/ })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  expect(screen.getByRole('list', { name: '확인한 과정' })).toBeInTheDocument();
+});
+
+test('a document answer heads its evidence with the same progress fold', async () => {
   const doc = {
     ...question,
     status: 'chat' as const,
@@ -463,10 +542,11 @@ test('a document answer heads its evidence with how the turn went', () => {
       question={doc}
       documentPassages={passages}
       onClose={() => {}}
-      progress={<ol aria-label="확인한 과정" />}
+      progress={{ turn: { ...turn, id: 'q1' } }}
     />,
   );
   const progress = screen.getByRole('region', { name: '진행 흐름' });
-  expect(within(progress).getByRole('list', { name: '확인한 과정' })).toBeInTheDocument();
   expect(progress.closest('.answer-document-evidence')).not.toBeNull();
+  await userEvent.click(within(progress).getByRole('button', { name: /진행 흐름/ }));
+  expect(within(progress).getByRole('list', { name: '확인한 과정' })).toBeInTheDocument();
 });
