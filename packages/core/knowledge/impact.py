@@ -199,6 +199,8 @@ class Reread(BaseModel):
     question: str
     confirmed: bool
     how: Literal["same", "changes", "breaks", "mends"]
+    # A reference case was saved from it (its origin_question): a test someone kept.
+    referenced: bool = False
     before_sql: str = ""
     after_sql: str = ""
     # Where both read: the source that runs them.
@@ -215,6 +217,8 @@ class Asked:
     spec: QuerySpec
     # Confirmed by its person: what the knowledge must keep answering the same way.
     confirmed: bool = False
+    # A reference case was saved from it.
+    referenced: bool = False
 
 
 def _compiled(
@@ -263,6 +267,7 @@ def reread(
                 question_id=question.question_id,
                 question=question.question,
                 confirmed=question.confirmed,
+                referenced=question.referenced,
                 how=how,
                 before_sql=old_sql,
                 after_sql=new_sql,
@@ -273,4 +278,4 @@ def reread(
             )
         )
     order = {"breaks": 0, "changes": 1, "mends": 2, "same": 3}
-    return sorted(found, key=lambda r: (order[r.how], not r.confirmed))
+    return sorted(found, key=lambda r: (order[r.how], not r.confirmed, not r.referenced))

@@ -8091,6 +8091,13 @@ export interface components {
              */
             confirmed_read: number;
             /**
+             * Results
+             * @default {}
+             */
+            results: {
+                [key: string]: number;
+            };
+            /**
              * Results Compared
              * @default 0
              */
@@ -11528,6 +11535,11 @@ export interface components {
              * @enum {string}
              */
             how: "same" | "changes" | "breaks" | "mends";
+            /**
+             * Referenced
+             * @default false
+             */
+            referenced: boolean;
             /**
              * Before Sql
              * @default

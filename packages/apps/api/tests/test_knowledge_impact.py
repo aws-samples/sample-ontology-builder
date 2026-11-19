@@ -369,3 +369,65 @@ def test_a_version_says_what_it_changed_and_where_it_came_from_and_can_be_gone_b
 @pytest.fixture
 def client(reviewed_client, scoped):
     return Named(reviewed_client, scoped)
+
+
+def test_the_results_compared_are_confirmed_questions_first_then_referenced_then_newest():
+    from knoria_api.knowledge_impact import RereadResult, to_compare
+
+    def read(i, confirmed=False, referenced=False, how="changes"):
+        return RereadResult(
+            question_id=f"q{i}", question=f"q{i}", confirmed=confirmed, referenced=referenced,
+            how=how,
+        )  # fmt: skip
+
+    # Newest first as read: three plain questions, a referenced one, then seven confirmed.
+    differing = [
+        read(0), read(1), read(2), read(3, referenced=True),
+        *(read(10 + i, confirmed=True) for i in range(7)), read(20, how="breaks"),
+    ]  # fmt: skip
+    chosen = to_compare(differing)
+    assert len(chosen) == 6 and all(r.confirmed for r in chosen)
+    # Fewer confirmed than places: the referenced ones next, then the newest.
+    few = [read(0), read(1), read(2), read(3, referenced=True), read(10, confirmed=True)]
+    assert [r.question_id for r in to_compare(few)] == ["q10", "q3", "q0", "q1", "q2"]
+
+
+def test_results_are_grouped_and_the_uncounted_are_kept_apart():
+    from knoria_api.knowledge_impact import Compared, RereadResult, result_groups
+
+    def read(i, how, same):
+        compared = None if same == "none" else Compared(same=same)
+        return RereadResult(
+            question_id=f"q{i}", question="q", confirmed=False, how=how, compared=compared
+        )
+
+    groups = result_groups(
+        [read(0, "changes", True), read(1, "changes", False), read(2, "changes", None),
+         read(3, "changes", "none"), read(4, "breaks", "none"), read(5, "mends", "none")]
+    )  # fmt: skip
+    assert groups == {"same": 1, "differs": 1, "unchecked": 2, "breaks": 1}
+
+
+def test_a_question_a_reference_case_was_saved_from_is_read_as_referenced(
+    app, client, project_id, as_user
+):
+    from datetime import UTC, datetime
+
+    from application.knowledge.evaluation_models import EvaluationCheck, ReferenceCase
+
+    [asked] = app.state.questions.list(project_id, 10)
+    app.state.evaluations.save_case(
+        ReferenceCase(
+            id="case-1", project_id=project_id, title="결제 건수", question="결제 건수",
+            checks=[EvaluationCheck(kind="status", value="answered")],
+            origin_question=asked.id, reference_source="existing_answer",
+            created_by="alice", updated_at=datetime.now(UTC),
+        ),
+        0,
+    )  # fmt: skip
+    found = impact_of(
+        client, project_id, as_user, changes=[{"kind": "metric.remove", "metric": ROWS_METRIC}]
+    ).json()
+    [broken] = found["differing"]
+    assert broken["referenced"] is True and broken["confirmed"] is True
+    assert found["results"]["breaks"] == 1

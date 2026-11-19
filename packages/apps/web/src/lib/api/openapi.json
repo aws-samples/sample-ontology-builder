@@ -22689,6 +22689,14 @@
       "title": "Confirmed Read",
       "default": 0
      },
+     "results": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Results",
+      "default": {}
+     },
      "results_compared": {
       "type": "integer",
       "title": "Results Compared",
@@ -30487,6 +30495,11 @@
        "mends"
       ],
       "title": "How"
+     },
+     "referenced": {
+      "type": "boolean",
+      "title": "Referenced",
+      "default": false
      },
      "before_sql": {
       "type": "string",

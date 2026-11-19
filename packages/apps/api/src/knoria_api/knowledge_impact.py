@@ -85,6 +85,9 @@ class Impact(BaseModel):
     # changes are no longer the ones this impact was read for.
     impact_token: str
     confirmed_read: int = 0
+    # The differing questions by their results (result_groups): same, differs,
+    # unchecked, breaks.
+    results: dict[str, int] = {}
     results_compared: int = 0
     results_unchecked: int = 0
     conflicts: list[ReviewConflict] = []
@@ -110,8 +113,11 @@ Questions = Annotated[QuestionRepository, Depends(_questions)]
 Runner = Annotated[QuestionRunner, Depends(_runner)]
 
 
-def _asked(questions: QuestionRepository, project_id: str) -> list[Asked]:
-    """The newest question of each wording that was answered with a QuerySpec."""
+def _asked(
+    questions: QuestionRepository, project_id: str, referenced: frozenset[str] = frozenset()
+) -> list[Asked]:
+    """The newest question of each wording that was answered with a QuerySpec; marked
+    `referenced` where a reference case was saved from one of its askings."""
     found: dict[str, Asked] = {}
     for q in questions.list(project_id, QUESTIONS):
         spec = q.answer.spec if q.answer else None
@@ -120,10 +126,45 @@ def _asked(questions: QuestionRepository, project_id: str) -> list[Asked]:
         key = " ".join(q.question.split())
         if key in found:
             found[key].confirmed = found[key].confirmed or bool(q.verified_id)
+            found[key].referenced = found[key].referenced or q.id in referenced
             continue
         # Remembering an assumption teaches a word; only verifying confirms the answer.
-        found[key] = Asked(q.id, q.question, spec, confirmed=bool(q.verified_id))
+        found[key] = Asked(
+            q.id, q.question, spec, confirmed=bool(q.verified_id), referenced=q.id in referenced
+        )
     return list(found.values())
+
+
+def _referenced(request: Request, project_id: str) -> frozenset[str]:
+    """The questions reference cases were saved from (their origin_question)."""
+    store = getattr(request.app.state, "evaluations", None)
+    if store is None:
+        return frozenset()
+    return frozenset(c.origin_question for c in store.cases(project_id) if c.origin_question)
+
+
+def to_compare(differing: list[RereadResult], most: int = COMPARED) -> list[RereadResult]:
+    """The questions whose SQL differs whose results are run: confirmed ones first, then
+    those a reference case was saved from, then the newest (their reading order)."""
+    changes = [r for r in differing if r.how == "changes"]
+    return sorted(changes, key=lambda r: (not r.confirmed, not r.referenced))[:most]
+
+
+def result_groups(differing: list[RereadResult]) -> dict[str, int]:
+    """The differing questions by what their results say: the same, different, not
+    counted (not run, or not in time: kept apart, never dropped from the total), or no
+    longer answered."""
+    groups = {"same": 0, "differs": 0, "unchecked": 0, "breaks": 0}
+    for r in differing:
+        if r.how == "breaks":
+            groups["breaks"] += 1
+        elif r.how != "changes":
+            continue
+        elif r.compared is None or r.compared.same is None:
+            groups["unchecked"] += 1
+        else:
+            groups["same" if r.compared.same else "differs"] += 1
+    return groups
 
 
 def _compare(
@@ -186,7 +227,7 @@ def impact(
     after = prepare_snapshot(after, before)
 
     found = reached(before, after)
-    asked = _asked(questions, project_id)
+    asked = _asked(questions, project_id, _referenced(request, project_id))
     readings = reread(before, after, asked)
     counts = {
         how: sum(r.how == how for r in readings) for how in ("same", "changes", "breaks", "mends")
@@ -194,7 +235,7 @@ def impact(
     differing = [RereadResult(**r.model_dump()) for r in readings if r.how != "same"]
 
     if body.run:
-        to_run = [r for r in differing if r.how == "changes"][:COMPARED]
+        to_run = to_compare(differing)
         run_before = runner.sql_runner(project_id, before)
         run_after = runner.sql_runner(project_id, after)
         pool = ThreadPoolExecutor(max_workers=COMPARED)
@@ -241,6 +282,7 @@ def impact(
         ),
         confirmed_read=confirmed,
         conflicts=conflicts,
+        results=result_groups(differing),
         results_compared=sum(
             r.compared is not None and r.compared.same is not None for r in differing
         ),
