@@ -135,7 +135,7 @@ class Registration:
     def held(self, session: ImportSession, task: str) -> None:
         """The turn still owns the session; its lease is renewed while it runs, so one
         model call outlasting the turn's own limit cannot let the lease lapse under it
-        (2026-10-18: a 244 s call past the 4-minute lease lost the drafts it wrote)."""
+        (a 244 s call past the 4-minute lease lost the drafts it wrote)."""
         current = self.owned(session.project_id, session.id, session.user)
         if not task or current.task_id != task or current.revision != session.revision:
             raise EvaluationConflict("등록 작업이 취소되었거나 다른 요청에서 바뀌었습니다.")

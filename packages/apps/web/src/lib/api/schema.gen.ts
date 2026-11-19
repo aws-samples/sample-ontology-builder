@@ -10580,8 +10580,8 @@ export interface components {
         /**
          * QuestionSpend
          * @description What a question spent that ended with no answer to carry it (failed): its model
-         *     calls' tokens and its queries' billed bytes (db2943084 review 6). A failure is no
-         *     answer: kept beside its error, never as one.
+         *     calls' tokens and its queries' billed bytes. A failure is no answer: kept beside its
+         *     error, never as one.
          */
         QuestionSpend: {
             /**

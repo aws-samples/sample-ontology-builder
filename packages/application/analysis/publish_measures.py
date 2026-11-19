@@ -6,7 +6,7 @@ published: for each pair, the plan compiler's query, then its read. Their reads 
 by RoundReads, but not the work around them: each pair's query is compiled again every
 round (3 to 6 seconds on a 233-table project, the plan's checks over every table), so a
 resumed round replayed every pair measured before it, and each round had less time for
-new reads than the one before (2026-10-20: 1827, 43, 11, 4, 2 reads in five rounds, the
+new reads than the one before (1827, 43, 11, 4, 2 reads in five rounds, the
 last four spending 4 to 9 minutes replaying pairs before their first new read; the
 publish failed unfinished). What each pair and each coverage found is kept here, under
 the run, so a round resumes them where the last one stopped.
@@ -18,7 +18,7 @@ not yet measured is skipped, said on its read (definitions.TIME_SPENT,
 scope_coverage.TIME_SPENT), and the version is published. Each has its own because they
 are not worth the same: the scope coverage decides which joins a question's rows may take,
 and so its answer; a pair only adds a note. Sharing one time, the pairs measured first spent
-all of it on a large source and the coverage never ran (2026-10-21).
+all of it on a large source and the coverage never ran.
 """
 
 import json
@@ -38,8 +38,8 @@ from core.knowledge.scope_coverage import ScopeCoverageRead
 Measure = Literal["scope_coverage", "definition_pairs"]
 # What each optional measurement may take of a publish, over all its rounds, measured in
 # this order: the coverage first, for the answers it decides. Both, half an hour of a
-# worker's 15-minute runs, with the required phases of a large source (6 minutes on
-# 2026-10-20) still well inside the five rounds' 75 minutes.
+# worker's 15-minute runs, with the required phases of a large source (about 6 minutes)
+# still well inside the five rounds' 75 minutes.
 LIMITS_S: dict[Measure, float] = {"scope_coverage": 600.0, "definition_pairs": 1200.0}
 
 

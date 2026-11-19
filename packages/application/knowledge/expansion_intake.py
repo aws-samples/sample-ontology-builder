@@ -34,7 +34,7 @@ RECEIPT_RESERVE_S = 60.0
 # when the publish resumes (application/analysis: a round of its own), never lost.
 DECISION_RESERVE_S = 20.0
 # Input versions kept: each a whole snapshot (hundreds of MB on a large source); the worker
-# reads the active one and the one it publishes (2026-10-21: 2047 of 2048 MB).
+# reads the active one and the one it publishes (more came to 2047 of 2048 MB).
 INPUTS_KEPT = 2
 
 
@@ -245,8 +245,8 @@ class ExpansionIntake:
         want of time (0: all written). Writing them again (a resumed publish) writes none
         twice: each is keyed by the run and its locator (ExpansionRegistry.observe_raw).
 
-        Indexed and written in parallel, decisions first: on 2026-10-21 one source's 6,000
-        metrics wrote their receipts one by one (25,000 remote calls), and the worker ran
+        Indexed and written in parallel, decisions first: written one by one, one
+        source's 6,000 metrics' receipts (25,000 remote calls) ran the worker
         out of its 15 minutes after the version was published. Receipts are information,
         not decisions: those not written before `remaining_s` (what is left of the
         invocation) falls under RECEIPT_RESERVE_S are left, said in the log."""
@@ -444,7 +444,7 @@ class ExpansionIntake:
     ) -> list[tuple[str, Any, dict[str, str], DecisionNeed | None]]:
         """For each default filter (a person's opt-in scope) that does not reach this
         source's tables holding its kind of column (default_filter.uncovered): those
-        columns added to it, as one decision for a person (Q review No 47). Never applied
+        columns added to it, as one decision for a person. Never applied
         unasked: a default filter is the person's."""
         from core.knowledge.edit import TermUpdate
         from core.query.default_filter import uncovered

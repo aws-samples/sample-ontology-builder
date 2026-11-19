@@ -280,8 +280,8 @@ def _cosine(a: list[float], b: list[float]) -> float:
 
 def found_now(visible: Callable[[], bool]) -> bool:
     """Whether a search finds the records now; a search that did not answer (a collection
-    busy with the writes just made, 2026-11-17: three 4 s reads timed out after 6,007
-    records) is "not yet", asked again until the caller's deadline, not a failed write."""
+    busy with the writes just made: three 4 s reads timed out after 6,007 records) is
+    "not yet", asked again until the caller's deadline, not a failed write."""
     try:
         return visible()
     except Exception as error:

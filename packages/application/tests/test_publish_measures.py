@@ -1,6 +1,6 @@
 """A publish's optional measurements kept across its rounds, within their time in all
-(2026-10-20: a 233-table publish replayed every definition pair each round and never
-finished in five)."""
+(a 233-table publish replayed every definition pair each round and never finished in
+five)."""
 
 import json
 from datetime import UTC, datetime

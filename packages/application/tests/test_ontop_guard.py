@@ -1,4 +1,4 @@
-"""N-review fix 9: Ontop fails fast. A translation is given a time, and a turn whose
+"""Ontop fails fast. A translation is given a time, and a turn whose
 translation failed on Ontop's side (a 5xx, a timeout, the translator failing) asks Ontop
 nothing more; a refusal of the question itself trips nothing. Synthetic."""
 
@@ -76,7 +76,7 @@ def test_the_translator_is_given_its_time_and_waited_for_that_long(monkeypatch):
 
 
 def test_a_4xx_is_the_questions_own_whatever_its_body_says():
-    """c550633f2 review: a 400 whose body said "refused" tripped the turn, and a valid
+    """A 400 whose body said "refused" tripped the turn, and a valid
     question after it was never asked. A status Ontop answered with decides."""
     from application.questions.ontop_guard import service_failed
 

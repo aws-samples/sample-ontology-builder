@@ -543,7 +543,7 @@ def test_a_document_analyzed_again_meanwhile_is_left_to_its_own_preparation():
 
 
 def test_a_language_added_since_a_decision_was_prepared_is_asked_by_the_backfill():
-    """Review db2943084 #7: a decision prepared in English before Japanese was added is
+    """A decision prepared in English before Japanese was added is
     missing Japanese, though its kept texts are there: the backfill asks for it."""
     import json
 
@@ -603,7 +603,7 @@ def test_a_language_added_since_a_decision_was_prepared_is_asked_by_the_backfill
 
 
 def test_a_carry_that_failed_after_the_words_were_kept_is_done_by_the_next_backfill():
-    """Review db2943084 #7: the words kept on the analysis, carrying them to its cards
+    """The words kept on the analysis, carrying them to its cards
     failed; the next backfill carries them (the analysis itself misses nothing)."""
     from application.documents.document_store import load_analysis
     from application.documents.texts_backfill import backfill
@@ -656,7 +656,7 @@ def test_a_carry_that_failed_after_the_words_were_kept_is_done_by_the_next_backf
 
 
 def test_a_graph_that_failed_after_the_words_were_kept_is_written_by_the_next_run():
-    """Review db2943084 #7: the analysis's words saved, its graph load failed; the next
+    """The analysis's words saved, its graph load failed: the next
     preparation writes the graph, asking nothing again."""
     _documents, _files, pipeline, translate, loaded = stored_document()
     pipeline.graph_loader = lambda *args: (_ for _ in ()).throw(RuntimeError("load failed"))

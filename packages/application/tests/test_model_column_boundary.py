@@ -1,4 +1,4 @@
-"""Model wire fixtures captured from bd212e22c before column roles were added."""
+"""Model wire fixtures captured before column roles were added."""
 
 import asyncio
 import copy
