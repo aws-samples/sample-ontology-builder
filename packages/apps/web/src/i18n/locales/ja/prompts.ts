@@ -34,7 +34,11 @@ export default {
     refused: '保存不可: 修正が必要',
   },
   diff: 'リポジトリの版と比較',
-  noDiff: 'リポジトリの版と同じです。',
+  noDiff: 'リポジトリの版と同じです',
+  noDiffHint:
+    'まだ変更した行はありません。スイッチをオフにして編集すると、変わった行をここでリポジトリの版と比べられます。',
+  textSize: '{{lines}} 行 · {{chars}} 文字',
+  changedLines: '行がリポジトリの版と異なります',
   sameLines: '同じ行 {{count}}行',
   discard: '変更を取り消す',
   keep: '変えてはいけない部分: {{parts}}',

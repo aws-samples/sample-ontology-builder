@@ -1,3 +1,4 @@
+import { GitCompareArrows } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -102,21 +103,42 @@ function LineDiffView({ before, after }: { before: string | undefined; after: st
     [before, after],
   );
   if (before === undefined) return <p className="prompt-diff-empty">{common('loading')}</p>;
-  if (before === after) return <p className="prompt-diff-empty">{t('noDiff')}</p>;
+  if (before === after)
+    return (
+      <div className="prompt-diff-same" role="status">
+        <span className="prompt-diff-same-mark" aria-hidden="true">
+          <GitCompareArrows size={22} strokeWidth={1.6} />
+        </span>
+        <strong>{t('noDiff')}</strong>
+        <span>{t('noDiffHint')}</span>
+        <span className="prompt-diff-same-size">
+          {t('textSize', { lines: after.split('\n').length, chars: after.length })}
+        </span>
+      </div>
+    );
+  const added = hunks.filter((hunk) => hunk.op === 'add').length;
+  const removed = hunks.filter((hunk) => hunk.op === 'del').length;
   return (
-    <pre className="prompt-diff" aria-label={t('diff')}>
-      {hunks.map((hunk, at) =>
-        hunk.op === 'skip' ? (
-          <span key={at} data-op="skip">
-            {t('sameLines', { count: hunk.count })}
-          </span>
-        ) : (
-          <span key={at} data-op={hunk.op}>
-            {hunk.op === 'add' ? '+ ' : hunk.op === 'del' ? '- ' : '  '}
-            {hunk.text}
-          </span>
-        ),
-      )}
-    </pre>
+    <>
+      <p className="prompt-diff-summary">
+        <span data-op="add">+{added}</span>
+        <span data-op="del">−{removed}</span>
+        {t('changedLines')}
+      </p>
+      <pre className="prompt-diff" aria-label={t('diff')}>
+        {hunks.map((hunk, at) =>
+          hunk.op === 'skip' ? (
+            <span key={at} data-op="skip">
+              {t('sameLines', { count: hunk.count })}
+            </span>
+          ) : (
+            <span key={at} data-op={hunk.op}>
+              {hunk.op === 'add' ? '+ ' : hunk.op === 'del' ? '- ' : '  '}
+              {hunk.text}
+            </span>
+          ),
+        )}
+      </pre>
+    </>
   );
 }
