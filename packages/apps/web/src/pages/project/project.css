@@ -2533,6 +2533,17 @@ button.sources-panel-preview:hover .mini-graph circle {
     min-height: 0;
     overflow-y: auto;
   }
+
+  /* The documents' card fills its column to the bottom, as the tables' does; a short
+     list leaves the room empty inside it. */
+  .sources-modal-wide .analysis-flow > .analysis-flow-attachments {
+    grid-template-rows: minmax(min-content, 1fr);
+  }
+
+  .sources-modal-wide .analysis-flow-attachments .analysis-flow-column {
+    grid-template-rows: auto 1fr;
+    align-content: start;
+  }
 }
 
 /* A table's row is its name and a state: several rows to a line where there is room. */
