@@ -1,4 +1,4 @@
-import { ArrowUpRight, ListTree, RotateCcw } from 'lucide-react';
+import { ChevronDown, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useState, type ReactNode } from 'react';
 import { useNow } from '../../components/useNow';
@@ -6,27 +6,24 @@ import { locale } from '../../i18n';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
 import { ThinkingIndicator } from '../../components/ThinkingIndicator';
-import { ModelMarkdown } from '../../components/ModelMarkdown';
-import { HistoryRecord } from './ConversationActivity';
 import { CurrentCalculation, completedCalculationPlans } from './CurrentCalculation';
 import { CurrentStage, type StageItem } from './CurrentStage';
-import { ProgressTimeline } from './ProgressTimeline';
-import { activityKeys, phaseActivity, turnMs, turnTrace } from './progress-trace';
+import { activityKeys, phaseActivity, turnSeconds, turnTrace } from './progress-trace';
 import type { Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import './agent-turn.css';
 
-/** Live work stays in place; completed steps open from that reply's history button. */
+/**
+ * A turn's work, in place: the stage under way while it works, then one quiet line. Its
+ * steps are read in the answer's 자세히 보기 (`onOpenProgress` opens it there).
+ */
 export function AgentTurnPanel({
   turn,
   onResume,
   connection,
   live,
   forceActive = false,
-  subject,
-  completedUpdates = [],
-  evidence = [],
-  onEvidence,
+  onOpenProgress,
   persistent = false,
   previewContent,
   workQuestion,
@@ -38,21 +35,17 @@ export function AgentTurnPanel({
   /** What the turn's stream says it is doing: its steps, with their names and times. */
   live?: LiveTurn;
   forceActive?: boolean;
-  subject?: string;
-  /** The owner has applied current question, language and access checks. */
-  completedUpdates?: readonly { sequence: number; text: string }[];
-  evidence?: readonly { id: string; label: string }[];
-  onEvidence?: (id: string) => void;
+  /** Opens the answer's details on how it went; absent where no answer has details. */
+  onOpenProgress?: () => void;
   /** A live exchange keeps this surface mounted when results and final prose arrive. */
   persistent?: boolean;
-  /** Checked calculations remain in the process record until certified for the answer. */
+  /** Checked calculations, folded beneath the stage until certified for the answer. */
   previewContent?: ReactNode;
   workQuestion?: Question;
   /** The model finished, but the conversation is still loading its result records. */
   awaitingResults?: boolean;
 }) {
   const { t } = useTranslation('agent');
-  const { t: projectText } = useTranslation('project');
   const active =
     (forceActive || ['queued', 'running'].includes(turn.status)) && !turn.cancel_requested;
   const now = useNow(active);
@@ -70,44 +63,36 @@ export function AgentTurnPanel({
     workQuestion?.step ?? told?.history.at(-1)?.step ?? told?.step ?? turn.progress?.at(-1)?.step;
   const steps = turnTrace(t, turn, live, active, locale());
   const current = steps.at(-1);
-  const historyActions =
-    evidence.length && onEvidence
-      ? (close: () => void) => (
-          <div
-            className="agent-evidence-links"
-            role="group"
-            aria-label={projectText('activity.evidence')}
-          >
-            {evidence.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                aria-label={projectText('activity.evidenceFor', { question: item.label })}
-                onClick={() => {
-                  close();
-                  onEvidence(item.id);
-                }}
-              >
-                <ListTree size={15} aria-hidden="true" />
-                <span>
-                  {evidence.length > 1 && <strong>{item.label}</strong>}
-                  <span>{projectText('activity.viewEvidence')}</span>
-                </span>
-                <ArrowUpRight size={14} aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        )
-      : undefined;
+  const interrupted = turn.cancel_requested || ['failed', 'cancelled'].includes(turn.status);
+  const status = interrupted
+    ? turn.cancel_requested || turn.status === 'cancelled'
+      ? 'cancelled'
+      : 'failed'
+    : turn.status === 'waiting'
+      ? 'work.waiting'
+      : 'completed';
+  const settled: StageItem = {
+    kind: 'settled',
+    key: 'settled',
+    tone: interrupted ? 'interrupted' : 'done',
+    text: t('trace.summary', {
+      status: t(status),
+      count: steps.length,
+      seconds: turnSeconds(turn, now, locale()),
+    }),
+    onOpen: onOpenProgress,
+    openLabel: t('trace.open'),
+  };
+  const recovery = reconnect && (
+    <div className="agent-connection" role="status">
+      <span>{t('disconnected')}</span>
+      <button type="button" onClick={onResume}>
+        <RotateCcw size={13} aria-hidden="true" />
+        {t('resume')}
+      </button>
+    </div>
+  );
   if (persistent) {
-    const interrupted = turn.cancel_requested || ['failed', 'cancelled'].includes(turn.status);
-    const status = interrupted
-      ? turn.cancel_requested || turn.status === 'cancelled'
-        ? 'cancelled'
-        : 'failed'
-      : turn.status === 'waiting'
-        ? 'work.waiting'
-        : 'completed';
     const activity =
       currentStep && currentStep in activityKeys
         ? activityKeys[currentStep as keyof typeof activityKeys]
@@ -115,10 +100,6 @@ export function AgentTurnPanel({
           'activity.understanding');
     const description = awaitingResults ? t('work.loadingResults') : t(activity);
     const name = current?.name ?? t('steps.understanding.plain');
-    const took = new Intl.NumberFormat(locale(), {
-      minimumFractionDigits: 1,
-      maximumFractionDigits: 1,
-    }).format(turnMs(turn, now) / 1000);
     // At most three lines beneath the name, each kept to one line:
     // what the agent said of this work (said as it began, so perhaps in the step before),
     // what the stage is for, and the latest it read or a data result reported.
@@ -139,12 +120,7 @@ export function AgentTurnPanel({
           ],
           elapsed: t('seconds', { count: seconds }),
         }
-      : {
-          kind: 'settled',
-          key: 'settled',
-          tone: interrupted ? 'interrupted' : 'done',
-          text: t('trace.summary', { status: t(status), count: steps.length, seconds: took }),
-        };
+      : settled;
     return (
       <section
         className="agent-turn agent-workspace"
@@ -155,95 +131,57 @@ export function AgentTurnPanel({
       >
         <CurrentStage
           shown={shown}
-          announce={shown.kind === 'stage' ? `${name} · ${description}` : shown.text}
+          announce={shown.kind === 'stage' ? `${name} · ${description}` : settled.text}
         />
-        <HistoryRecord kind="process" id={turn.id} label={subject} actions={historyActions} compact>
-          <div className="agent-turn-history">
-            <ProgressTimeline steps={steps} label={t('title')} />
-            {active && previewContent}
-            {!active &&
-              turn.status === 'completed' &&
-              !turn.cancel_requested &&
-              completedUpdates.length > 0 && (
-                <div className="agent-update-history">
-                  {completedUpdates.map((line) => (
-                    <div key={line.sequence}>
-                      <ModelMarkdown text={line.text} />
-                    </div>
-                  ))}
-                </div>
-              )}
-          </div>
-        </HistoryRecord>
-        {reconnect && (
-          <div className="agent-connection" role="status">
-            <span>{t('disconnected')}</span>
-            <button type="button" onClick={onResume}>
-              <RotateCcw size={13} aria-hidden="true" />
-              {t('resume')}
-            </button>
-          </div>
-        )}
+        {active && previewContent && <CheckedCalculations>{previewContent}</CheckedCalculations>}
+        {recovery}
       </section>
     );
   }
   return (
-    <HistoryRecord
-      kind="process"
-      id={turn.id}
-      label={subject}
-      detail={t('seconds', { count: seconds })}
-      active={!active}
-      actions={historyActions}
+    <div
+      className="agent-turn"
+      data-active={active || undefined}
+      data-history={!active || undefined}
+      data-response-step={active ? (currentStep ?? turn.progress?.at(-1)?.step) : undefined}
+      data-response-sequence={active ? told?.sequence : undefined}
     >
-      <div
-        className="agent-turn"
-        data-active={active || undefined}
-        data-history={!active || undefined}
-        data-response-step={active ? (currentStep ?? turn.progress?.at(-1)?.step) : undefined}
-        data-response-sequence={active ? told?.sequence : undefined}
-      >
-        {active ? (
-          <>
-            <ThinkingIndicator
-              activity={current?.name}
-              detail={current?.details.find((line) => line.source === 'read')?.text}
-              elapsed={seconds >= 8 ? t('seconds', { count: seconds }) : undefined}
-            />
-            {currentStep && currentStep in activityKeys && (
-              <p className="agent-work-note" aria-live="polite" aria-atomic="true">
-                {t(activityKeys[currentStep as keyof typeof activityKeys])}
-              </p>
-            )}
-            <CurrentCalculation plans={turn.current_plans ?? []} />
-          </>
-        ) : (
-          <div className="agent-turn-history">
-            <ProgressTimeline steps={steps} label={t('title')} />
-            {turn.status === 'completed' &&
-              !turn.cancel_requested &&
-              completedUpdates.length > 0 && (
-                <div className="agent-update-history">
-                  {completedUpdates.map((line) => (
-                    <div key={line.sequence}>
-                      <ModelMarkdown text={line.text} />
-                    </div>
-                  ))}
-                </div>
-              )}
-          </div>
-        )}
-        {reconnect && (
-          <div className="agent-connection" role="status">
-            <span>{t('disconnected')}</span>
-            <button type="button" onClick={onResume}>
-              <RotateCcw size={13} aria-hidden="true" />
-              {t('resume')}
-            </button>
-          </div>
-        )}
-      </div>
-    </HistoryRecord>
+      {active ? (
+        <>
+          <ThinkingIndicator
+            activity={current?.name}
+            detail={current?.details.find((line) => line.source === 'read')?.text}
+            elapsed={seconds >= 8 ? t('seconds', { count: seconds }) : undefined}
+          />
+          {currentStep && currentStep in activityKeys && (
+            <p className="agent-work-note" aria-live="polite" aria-atomic="true">
+              {t(activityKeys[currentStep as keyof typeof activityKeys])}
+            </p>
+          )}
+          <CurrentCalculation plans={turn.current_plans ?? []} />
+        </>
+      ) : (
+        <CurrentStage shown={settled} announce={settled.text} />
+      )}
+      {recovery}
+    </div>
+  );
+}
+
+/**
+ * Calculations checked while the turn still works (its documents' evidence pending):
+ * folded beneath the stage, so they never stand in the thread as an answer card.
+ */
+function CheckedCalculations({ children }: { children: ReactNode }) {
+  const { t } = useTranslation('agent');
+  return (
+    <details className="agent-checked-calculations">
+      <summary>
+        <span>{t('preview.folded')}</span>
+        <ChevronDown size={12} aria-hidden="true" />
+      </summary>
+      <div className="agent-checked-calculations-body">{children}</div>
+    </details>
   );
 }
 

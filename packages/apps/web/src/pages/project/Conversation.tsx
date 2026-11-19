@@ -36,7 +36,6 @@ import type { AnswerTrace } from '../source/knowledge-search';
 import { useKnowledge } from '../../lib/useKnowledge';
 import { useAgentAvailability } from '../../lib/useAgentAvailability';
 import { AnswerExplorer } from './AnswerExplorer';
-import { TurnTimeline } from './ProgressTimeline';
 import { documentAnswerPassages } from './document-references';
 import type { SlotActions } from './AnswerSlot';
 import { AgentExchange } from './AgentExchange';
@@ -802,8 +801,7 @@ export function Conversation({
           initialRow={deskRow}
           onClose={closeDesk}
           progress={
-            deskTurn &&
-            !deskTurn.withheld && <TurnTimeline turn={deskTurn} live={live[deskTurn.id]} />
+            deskTurn && !deskTurn.withheld ? { turn: deskTurn, live: live[deskTurn.id] } : undefined
           }
         />
       )}

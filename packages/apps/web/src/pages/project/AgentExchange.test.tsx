@@ -17,14 +17,15 @@ import type { SlotActions } from './AnswerSlot';
 import { AnswerWordingProject, answerTexts } from './AnswerWording';
 
 const nothing = () => {};
-const openProcessHistory = async (container: HTMLElement) => {
-  await userEvent.click(
-    container.querySelector<HTMLButtonElement>(
-      '.conversation-activity-entry[data-kind="process"] > button',
-    )!,
-  );
-  return screen.getByRole('dialog');
+/** The checked calculations folded beneath the stage, opened. */
+const openCheckedCalculations = async (container: HTMLElement) => {
+  const fold = container.querySelector<HTMLDetailsElement>('details.agent-checked-calculations')!;
+  await userEvent.click(fold.querySelector('summary')!);
+  return fold;
 };
+/** The settled progress line, when it opens the answer's details. */
+const progressLine = (container: HTMLElement) =>
+  container.querySelector<HTMLButtonElement>('button.current-stage-settled');
 const actions: SlotActions = {
   trace: nothing,
   untrace: nothing,
@@ -382,7 +383,7 @@ const calculation = (): CalculationReadyEvent => ({
   },
 });
 
-test('a checked calculation is available in progress history without becoming a temporary answer card', async () => {
+test('a checked calculation is folded beneath the stage without becoming a temporary answer card', async () => {
   const event = calculation();
   const active = {
     ...turn,
@@ -413,8 +414,10 @@ test('a checked calculation is available in progress history without becoming a 
       act={actions}
     />,
   );
-  expect(container.querySelector('.calculation-preview')).toBeNull();
-  const history = await openProcessHistory(container);
+  expect(container.querySelector('details.agent-checked-calculations')).not.toHaveAttribute('open');
+  expect(container.querySelector('.agent-results .calculation-preview')).toBeNull();
+  const history = await openCheckedCalculations(container);
+  expect(history).toHaveAttribute('open');
   expect(history.querySelector('.calculation-preview')).toHaveTextContent('12');
   expect(history).toHaveTextContent('문서 근거를 확인하고 있습니다.');
   expect(history.querySelector('.calculation-preview .answer-open-desk')).toBeNull();
@@ -434,7 +437,8 @@ test('preview revocation, reclaim, expiry and final replacement override a repla
   const running = { ...parent, status: 'running' as const, answer: null };
   const live = advanceLive(undefined, event, 0);
   const { container, rerender } = render(view(running, active, [], live));
-  const history = await openProcessHistory(container);
+  await openCheckedCalculations(container);
+  const history = container;
   expect(history.querySelector('[data-calculation-preview]')).not.toBeNull();
   for (const current of [
     { ...event.question, revision: 3, calculation_preview: null },
@@ -463,7 +467,7 @@ test('preview revocation, reclaim, expiry and final replacement override a repla
   expect(history.querySelector('[data-calculation-preview]')).toBeNull();
   rerender(view(running, { ...active, cancel_requested: true }, [], live));
   expect(history.querySelector('[data-calculation-preview]')).toBeNull();
-  await userEvent.keyboard('{Escape}');
+  expect(history.querySelector('details.agent-checked-calculations')).toBeNull();
   const completed = { ...parent, status: 'chat' as const };
   const final = advanceLive(
     live,
@@ -521,9 +525,8 @@ test('certified results appear before the final reply and retain arrival order',
   expect(
     container
       .querySelector('.agent-results')!
-      .compareDocumentPosition(
-        container.querySelector('.conversation-activity-entry[data-kind="process"]')!,
-      ) & Node.DOCUMENT_POSITION_PRECEDING,
+      .compareDocumentPosition(container.querySelector('.current-stage')!) &
+      Node.DOCUMENT_POSITION_PRECEDING,
   ).toBeTruthy();
   expect(screen.getByRole('region', { name: '답변 진행' })).toBe(workspace);
 });
@@ -566,20 +569,14 @@ test('a visible result keeps earlier narration above and new narration and prose
   }
   const completed = { ...later, status: 'completed' as const, draft: '' };
   rerender(view(parent, completed, [event.question], ready(event)));
-  await openProcessHistory(container);
+  // The later sentence leaves the reply once it settles; the answer's details keep it.
   await waitFor(() =>
-    expect(container.querySelector('.agent-update-history')).toHaveTextContent(next.text),
+    expect(container.querySelector('.agent-answer-tail')).not.toHaveTextContent(next.text),
   );
-  expect(container.querySelector('.agent-answer-tail')).not.toHaveTextContent(next.text);
-  expect(container.querySelector('details.agent-turn-history')).toBeNull();
   expect(container.querySelector('[data-result-id="east"]')).toBe(card);
   expect(completed.narration).toEqual([first, next]);
-  await flush(() => i18n.changeLanguage('ja'));
-  expect(container.querySelector('.agent-update-history')).toBeNull();
-  await flush(() => i18n.changeLanguage('en'));
   rerender(view(running, { ...later, withheld: 'access.narrowed' }, [], ready(event)));
   expect(container.querySelector('.agent-prose')).toBeNull();
-  expect(container.querySelector('.agent-update-history')).toBeNull();
   expect(container.querySelector('[data-result-id]')).toBeNull();
 });
 
@@ -652,19 +649,17 @@ test.each([false, true])(
       await waitFor(() =>
         expect(container.querySelector('.agent-prose')).toHaveTextContent(later.text),
       );
-      expect(container.querySelector('.agent-update-history')).toBeNull();
       rerender(draw(false));
     }
-    await openProcessHistory(container);
     await waitFor(() =>
-      expect(container.querySelector('.agent-update-history')).toHaveTextContent(later.text),
+      expect(container.querySelector('.agent-answer-tail')).toHaveTextContent(
+        parent.answer!.message,
+      ),
     );
     for (const node of container.querySelectorAll('.agent-prose')) {
       expect(node).not.toHaveTextContent(first.text);
       expect(node).not.toHaveTextContent(later.text);
     }
-    expect(container.querySelector('.agent-answer-tail')).toHaveTextContent(parent.answer!.message);
-    expect(container.querySelector('details.agent-turn-history')).toBeNull();
   },
 );
 
@@ -1387,47 +1382,39 @@ const evidenceResult = (id: string): Question => ({
   answer: { ...result.answer!, engine: 'direct', sql: `SELECT '${id}' AS result` },
 });
 
-test('progress opens the answer explorer on how the calculation was made, with no popup of its own', async () => {
+test('the settled line opens the answer explorer on how the calculation was made, with no popup', async () => {
   const calculation = evidenceResult('A');
   const openDesk = vi.fn();
   const { container } = render(
     view(parent, turn, [calculation], undefined, { ...actions, openDesk }),
   );
-  const history = await openProcessHistory(container);
-  expect(history).not.toHaveTextContent(calculation.answer!.sql);
-  await userEvent.click(
-    within(history).getByRole('button', { name: 'Calculation A 계산 근거 보기' }),
-  );
-  expect(screen.queryByRole('dialog', { name: '진행 기록' })).toBeNull();
+  const line = progressLine(container)!;
+  expect(line).toHaveAccessibleName(/진행 흐름 보기/);
+  expect(container).not.toHaveTextContent(calculation.answer!.sql);
+  await userEvent.click(line);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(openDesk).toHaveBeenCalledExactlyOnceWith('A', 'process');
 });
 
-test('multiple calculations keep distinct evidence targets', async () => {
-  const first = evidenceResult('A');
-  const second = evidenceResult('B');
+test('with several calculations the line opens the first one with details', async () => {
   const openDesk = vi.fn();
   const { container } = render(
-    view(parent, turn, [first, second], undefined, { ...actions, openDesk }),
+    view(parent, turn, [evidenceResult('A'), evidenceResult('B')], undefined, {
+      ...actions,
+      openDesk,
+    }),
   );
-  const history = await openProcessHistory(container);
-  const links = within(history).getByRole('group', { name: '계산 결과의 근거' });
-  expect(within(links).getAllByRole('button')).toHaveLength(2);
-  await userEvent.click(
-    within(links).getByRole('button', { name: 'Calculation B 계산 근거 보기' }),
-  );
-  expect(openDesk).toHaveBeenCalledExactlyOnceWith('B', 'process');
+  await userEvent.click(progressLine(container)!);
+  expect(openDesk).toHaveBeenCalledExactlyOnceWith('A', 'process');
 });
 
 test.each(['child', 'turn'] as const)(
-  'losing access to the %s withdraws its evidence link and reuses no cached ready result',
-  async (kind) => {
+  'losing access to the %s withdraws its details link and reuses no cached ready result',
+  (kind) => {
     const calculation = evidenceResult('A');
     const cached = part(calculation.id, '999', 0);
     const { container, rerender } = render(view(parent, turn, [calculation], ready(cached)));
-    const history = await openProcessHistory(container);
-    expect(within(history).getByRole('group', { name: '계산 결과의 근거' })).toBeVisible();
-    await userEvent.keyboard('{Escape}');
+    expect(progressLine(container)).not.toBeNull();
     rerender(
       view(
         parent,
@@ -1437,25 +1424,22 @@ test.each(['child', 'turn'] as const)(
       ),
     );
     expect(screen.queryByText('999', { exact: true })).toBeNull();
-    if (kind === 'child') {
-      const again = await openProcessHistory(container);
-      expect(within(again).queryByRole('group', { name: '계산 결과의 근거' })).toBeNull();
-    }
+    expect(progressLine(container)).toBeNull();
   },
 );
 
-test('progress has no details link for unfinished or withheld calculations', async () => {
+test('progress has no details link for unfinished or withheld calculations', () => {
   const { container } = render(
     view(parent, turn, [
       { ...evidenceResult('running'), status: 'running' },
       { ...evidenceResult('private'), withheld: 'access.narrowed' },
     ]),
   );
-  const history = await openProcessHistory(container);
-  expect(within(history).queryByRole('group', { name: '계산 결과의 근거' })).toBeNull();
+  expect(container.querySelector('.current-stage-settled')).not.toBeNull();
+  expect(progressLine(container)).toBeNull();
 });
 
-test('a request holding its results cannot expose their evidence through progress', async () => {
+test('a request holding its results cannot open their details through progress', () => {
   const { container } = render(
     <AgentExchange
       exchange={{ question: parent, turn, results: [evidenceResult('held')] }}
@@ -1467,8 +1451,7 @@ test('a request holding its results cannot expose their evidence through progres
       act={actions}
     />,
   );
-  const history = await openProcessHistory(container);
-  expect(within(history).queryByRole('group', { name: '계산 결과의 근거' })).toBeNull();
+  expect(progressLine(container)).toBeNull();
 });
 
 test('a held request waiting on the person says it waits for the choice, not that results load', () => {

@@ -558,9 +558,6 @@ export default {
   },
   activity: {
     selection: '선택 기록',
-    evidence: '계산 결과의 근거',
-    viewEvidence: '계산 근거 보기',
-    evidenceFor: '{{question}} 계산 근거 보기',
   },
   progress: {
     finished: '처리 종료 {{count}}개',
@@ -583,7 +580,6 @@ export default {
     unavailable: '접근 제한 {{count}}개',
     viewAnswers: '결과 보기',
     choose: '선택하기',
-    history: '진행 기록',
   },
   clarificationGroup: {
     applySame: '같은 답을 {{count}}개 항목에도 적용',

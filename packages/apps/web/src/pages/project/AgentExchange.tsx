@@ -21,7 +21,8 @@ import { useResponseTiming } from './useResponseTiming';
 import { calculationPreviews } from './calculation-previews';
 import { CalculationPreview } from './CalculationPreview';
 import { usePreviewClock } from './usePreviewClock';
-import { draftIsConsumed, isCompletedResultUpdate, publicNarration } from './AgentResponse';
+import { draftIsConsumed, publicNarration } from './AgentResponse';
+import { documentAnswerPassages } from './document-references';
 import { CompletedCalculation } from './CurrentCalculation';
 
 type Shared = Pick<
@@ -98,6 +99,12 @@ export function AgentExchange({
           hasAnswerDetails,
         )
       : [];
+  // Its steps are read in an answer's 자세히 보기: the first calculation with details, or
+  // the reply itself when it answered from documents.
+  const progressOn =
+    evidence[0]?.id ??
+    (!question.withheld && documentAnswerPassages(question, turn).length ? question.id : undefined);
+  const openProgress = progressOn ? () => shared.act.openDesk(progressOn, 'process') : undefined;
   const timingRef = useResponseTiming(
     question.id,
     question.status === 'running',
@@ -245,10 +252,6 @@ export function AgentExchange({
     setPrefaceThrough(boundary);
   const responseBelow =
     readable && ['running', 'chat'].includes(question.status) && boundary !== undefined;
-  const completedUpdates =
-    responseBelow && !holdReply
-      ? prefaces.filter((line) => isCompletedResultUpdate(line, question, turn, boundary))
-      : [];
   const pendingIds = shown
     .filter((result) => isPendingClarification(result) && clarificationOffer(result))
     .map((result) => result.id);
@@ -345,17 +348,10 @@ export function AgentExchange({
         !turn.withheld && (
           <AgentTurnPanel
             turn={turn}
-            completedUpdates={completedUpdates}
-            subject={questionLabels(question.question, shared.snapshot)}
             live={live}
             connection={shared.connection}
             onResume={() => shared.act.resume(question.id)}
-            evidence={evidence.map((item) => ({
-              id: item.id,
-              label: questionLabels(item.question, shared.snapshot),
-            }))}
-            // The calculation's evidence opens in the answer explorer, on how it was made.
-            onEvidence={(id) => shared.act.openDesk(id, 'process')}
+            onOpenProgress={openProgress}
           />
         )}
     </>
@@ -390,24 +386,21 @@ export function AgentExchange({
                 (question.status === 'running' && turn.status === 'completed' && !needsChoice)
               }
               awaitingResults={awaitingResults}
-              completedUpdates={completedUpdates}
               workQuestion={requestWork?.question}
-              previewContent={previews.map((preview) => (
-                <CalculationPreview
-                  key={`${preview.id}:${preview.calculation_preview!.id}`}
-                  question={preview}
-                  snapshot={shared.snapshot}
-                />
-              ))}
-              subject={questionLabels(question.question, shared.snapshot)}
+              previewContent={
+                previews.length > 0 &&
+                previews.map((preview) => (
+                  <CalculationPreview
+                    key={`${preview.id}:${preview.calculation_preview!.id}`}
+                    question={preview}
+                    snapshot={shared.snapshot}
+                  />
+                ))
+              }
               live={requestWork ? requestWork.live : live}
               connection={requestWork ? requestWork.connection : shared.connection}
               onResume={() => shared.act.resume(requestWork?.turn?.id ?? question.id)}
-              evidence={evidence.map((item) => ({
-                id: item.id,
-                label: questionLabels(item.question, shared.snapshot),
-              }))}
-              onEvidence={(id) => shared.act.openDesk(id, 'process')}
+              onOpenProgress={openProgress}
             />
           )
         }

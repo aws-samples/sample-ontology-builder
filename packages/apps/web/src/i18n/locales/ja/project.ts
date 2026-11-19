@@ -560,9 +560,6 @@ export default {
   },
   activity: {
     selection: '選択の記録',
-    evidence: '計算結果の根拠',
-    viewEvidence: '計算の根拠を見る',
-    evidenceFor: '{{question}}の計算の根拠を見る',
   },
   progress: {
     finished: '処理終了 {{count}}件',
@@ -585,7 +582,6 @@ export default {
     unavailable: 'アクセス制限 {{count}}件',
     viewAnswers: '結果を見る',
     choose: '選択する',
-    history: '進行の記録',
   },
   clarificationGroup: {
     applySame: '同じ回答を一致する{{count}}項目にも適用',

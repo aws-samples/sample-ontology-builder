@@ -252,8 +252,23 @@ export function turnTrace(
 export function turnMs(turn: AgentTurn, now: number): number {
   const total = turn.progress_detail?.total_ms;
   if (typeof total === 'number') return total;
-  const end = turn.finished_at ? Date.parse(turn.finished_at) : now;
+  // Ended without its end time read yet: the last recorded step's end, not the clock.
+  const lastStep = turn.progress_detail?.history.at(-1)?.finished_at;
+  const ended = !['queued', 'running'].includes(turn.status);
+  const end = turn.finished_at
+    ? Date.parse(turn.finished_at)
+    : ended && lastStep
+      ? Date.parse(lastStep)
+      : now;
   return Math.max(0, end - Date.parse(turn.created_at));
+}
+
+/** The turn's time in seconds, to a tenth, as the reader's language writes numbers. */
+export function turnSeconds(turn: AgentTurn, now: number, language: string): string {
+  return new Intl.NumberFormat(language, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(turnMs(turn, now) / 1000);
 }
 
 export const phaseActivity = {
