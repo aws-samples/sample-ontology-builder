@@ -404,12 +404,18 @@ test('verification remains available inside the explorer only for an editor', as
   const direct = { ...question, answer: { ...question.answer!, engine: 'direct' as const } };
   const verify = vi.fn();
   const { rerender } = render(<AnswerExplorer question={direct} open onClose={() => {}} />);
-  expect(screen.queryByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: '이 답이 맞아요 · 확인한 답으로 남기기' }),
+  ).toBeNull();
   rerender(<AnswerExplorer question={direct} open onClose={() => {}} onVerify={verify} />);
-  await userEvent.click(screen.getByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' }));
+  await userEvent.click(
+    screen.getByRole('button', { name: '이 답이 맞아요 · 확인한 답으로 남기기' }),
+  );
   expect(verify).toHaveBeenCalledOnce();
   rerender(<AnswerExplorer question={direct} open onClose={() => {}} />);
-  expect(screen.queryByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: '이 답이 맞아요 · 확인한 답으로 남기기' }),
+  ).toBeNull();
 });
 
 test('the explorer opens on the tab asked for, and every opening starts there again', async () => {

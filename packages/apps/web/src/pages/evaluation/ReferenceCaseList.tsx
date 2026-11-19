@@ -2,6 +2,15 @@ import { useTranslation } from 'react-i18next';
 import type { ReferenceCase } from '../../lib/evaluations';
 import { ReferenceHistory } from './ReferenceHistory';
 
+/** A case kept by confirming an answer (application/questions/verified_reference.py). */
+function confirmedAnswer(c: ReferenceCase) {
+  return (
+    c.reference_source === 'existing_answer' &&
+    c.observed_outcome === 'correct' &&
+    Boolean(c.origin_question)
+  );
+}
+
 export function ReferenceCaseList({
   projectId,
   items,
@@ -11,6 +20,7 @@ export function ReferenceCaseList({
   onEdit,
   onArchive,
   busy,
+  unpaired,
 }: {
   projectId: string;
   items: ReferenceCase[];
@@ -20,6 +30,8 @@ export function ReferenceCaseList({
   onEdit: (case_: ReferenceCase) => void;
   onArchive: (case_: ReferenceCase) => void;
   busy: boolean;
+  /** The cases kept from a confirmed answer whose example was taken away. */
+  unpaired?: ReadonlySet<string>;
 }) {
   const { t } = useTranslation('evaluation');
   return (
@@ -40,9 +52,13 @@ export function ReferenceCaseList({
             {c.question !== c.title && <p>{c.question}</p>}
             <small>
               {c.suite === 'default' ? t('cases') : c.suite} ·{' '}
-              {t(`source.${c.reference_source ?? 'business'}`)} ·{' '}
-              {c.checks.map((v) => t(`types.${v.kind}`)).join(' · ')}
+              {t(
+                `source.${confirmedAnswer(c) ? 'confirmed_answer' : (c.reference_source ?? 'business')}`,
+              )}{' '}
+              · {c.checks.map((v) => t(`types.${v.kind}`)).join(' · ')}
+              {c.as_of && <> · {t('asOfDay', { day: c.as_of })}</>}
             </small>
+            {unpaired?.has(c.id) && <small className="reference-unpaired">{t('unpaired')}</small>}
             {(c.category || c.subcategory) && (
               <small>{[c.category, c.subcategory].filter(Boolean).join(' / ')}</small>
             )}
@@ -53,10 +69,17 @@ export function ReferenceCaseList({
                   <li key={i}>
                     <strong>{t(`types.${check.kind}`)}</strong>
                     {check.value && <pre>{check.value}</pre>}
-                    {(check.minimum != null || check.maximum != null) && (
+                    {check.minimum != null && check.minimum === check.maximum ? (
                       <p>
-                        {check.minimum ?? '−∞'} ≤ {check.column || '…'} ≤ {check.maximum ?? '∞'}
+                        {check.column || '…'} = {check.minimum}
+                        {check.tolerance ? ` ± ${check.tolerance}` : ''}
                       </p>
+                    ) : (
+                      (check.minimum != null || check.maximum != null) && (
+                        <p>
+                          {check.minimum ?? '−∞'} ≤ {check.column || '…'} ≤ {check.maximum ?? '∞'}
+                        </p>
+                      )
                     )}
                   </li>
                 ))}

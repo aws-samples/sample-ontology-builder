@@ -94,7 +94,7 @@ test('document references stay compact and open only the selected document excer
   expect(within(card).getByText('[2]')).toBeInTheDocument();
   expect(within(card).queryByText(passage({}).text)).not.toBeInTheDocument();
   expect(within(card).queryByRole('link')).not.toBeInTheDocument();
-  expect(screen.queryByText('이 답이 맞아요 · 예시로 남기기')).not.toBeInTheDocument();
+  expect(screen.queryByText('이 답이 맞아요 · 확인한 답으로 남기기')).not.toBeInTheDocument();
   expect(screen.queryByText('기준으로 저장')).not.toBeInTheDocument();
   await user.click(
     within(card).getByRole('button', { name: '[2] Enrollment page 인용한 구절 보기' }),
@@ -230,7 +230,7 @@ test('an editor may still keep the document answer as an evaluation reference', 
   );
   const card = screen.getByRole('region', { name: '자료에서 찾은 답' });
   expect(within(card).getByRole('button', { name: '기준으로 저장' })).toBeInTheDocument();
-  expect(within(card).queryByText('이 답이 맞아요 · 예시로 남기기')).not.toBeInTheDocument();
+  expect(within(card).queryByText('이 답이 맞아요 · 확인한 답으로 남기기')).not.toBeInTheDocument();
 });
 
 test('body and footer use the same document numbers and open the same selected source popup', async () => {

@@ -319,8 +319,9 @@ export default {
   paths: {
     doubtedKept:
       '검토에서 질문과 다른 계산일 수 있다고 봤지만 다른 경로도 답하지 못했습니다: {{problem}}',
-    verify: '이 답이 맞아요 · 예시로 남기기',
-    verified: '예시로 남김: 비슷한 질문에 참고합니다',
+    verify: '이 답이 맞아요 · 확인한 답으로 남기기',
+    verified: '확인한 답: 비슷한 질문에 참고하고, 지식이 바뀔 때 이 값이 그대로인지 봅니다',
+    unpaired: '기준 질문이 없습니다 · 다시 남기기',
     tryingOntop: 'QuerySpec로 표현되지 않아 Ontop으로 다시 풀어보는 중',
     tryingDirect: '앞선 경로로 답하지 못해 모델이 SQL을 직접 쓰는 중',
     byOntop: 'QuerySpec로 표현되지 않아 Ontop 경로로 답했습니다',
