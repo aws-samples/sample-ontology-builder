@@ -131,6 +131,9 @@ def test_first_activation_is_after_approval_before_cdk_and_survives_deploy_failu
         + "    event('admission')\n"
         + "    if os.environ['TEST_RELEASE_FAILURE']=='admission': sys.exit(3)\n"
         + "    Path(os.environ['TEST_RELEASE_ACTIVATION']).touch()\n"
+        + "elif args==['run','python','scripts/knoria_ops.py','prompts-push']:\n"
+        + "    event('prompts')\n"
+        + "    print('b'*64)\n"
         + "else: sys.exit(90)\n",
     )
     _release_fake(
@@ -149,6 +152,8 @@ def test_first_activation_is_after_approval_before_cdk_and_survives_deploy_failu
         + "assert sys.argv[1:5]==['exec','cdk','deploy','Knoria-App']\n"
         + "assert Path(os.environ['TEST_RELEASE_ACTIVATION']).exists()\n"
         + "assert os.environ['KNORIA_COMMIT']=='a'*40\n"
+        # The functions are pinned to the prompt set stored just before (core/prompts).
+        + "assert os.environ['KNORIA_PROMPT_SET']=='b'*64\n"
         + "event('cdk')\n"
         + "if os.environ['TEST_RELEASE_FAILURE']=='cdk': sys.exit(4)\n",
     )
@@ -182,7 +187,7 @@ def test_first_activation_is_after_approval_before_cdk_and_survives_deploy_failu
     if failure != "approval":
         expected.append("admission")
     if failure not in ("approval", "admission"):
-        expected.append("cdk")
+        expected += ["prompts", "cdk"]
     if not failure:
         expected.append("deployed-app")
     assert events.exists(), result.stderr

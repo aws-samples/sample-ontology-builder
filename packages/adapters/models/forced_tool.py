@@ -37,6 +37,7 @@ import logging
 from typing import Any
 
 from application.questions.emf import say
+from core.prompts import text
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
@@ -214,10 +215,7 @@ def as_chosen_call(request: dict[str, Any], spec: dict[str, Any]) -> dict[str, A
     before it are as sent, so are their cache points; the calls and results sent back
     stay calls and results. The input is not constrained: the path's validation is what
     holds it, as it was of a forced call."""
-    told = {
-        "text": f"Answer by calling the `{spec['name']}` tool exactly once, with the whole "
-        "answer as its input. Write no answer outside the call."
-    }
+    told = {"text": text("question/forced-tool/told").format(tool=spec["name"])}
     return request | {
         "toolConfig": request["toolConfig"] | {"toolChoice": {"auto": {}}},
         "system": [*request.get("system", []), told],

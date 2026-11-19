@@ -38,15 +38,12 @@ from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowle
 from core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from core.knowledge.rdf import column_property, join_property, table_class
 from core.knowledge.semantics import (
-    COVERED,
-    PER_BUCKET,
-    READING,
-    STICKY,
     catalog_counts,
     dynamics_shown,
     shows_dynamics,
 )
 from core.knowledge.sql import date_form, entity_rules, is_time, row_rules
+from core.prompts import text, without
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
@@ -59,122 +56,32 @@ from core.untrusted import BLOCK
 if TYPE_CHECKING:
     from core.query.spec import QuerySpec
 
-# How a thing a table's rows repeat is counted: the SPARQL path's alone. Direct was told
-# it too and measured worse for it (2026-10-02, gold-r7 N=2: it joined the code dictionary
-# and grouped by the code's name on 3 of 4 runs of two by-type questions, base 0 of 4),
-# and no row miscount of Direct's was ever measured.
-COUNTED = """- A count of rows counts the table's rows. A count of something its rows repeat (an
-  order written as several lines counts orders by its order id) is COUNT(DISTINCT that
-  id), as the metric counting it does: never the rows."""
 
-# The rule of a person's default filter: sent only to knowledge that marks one (a project
-# with none is sent the prompt as it was). prompt-ab 2026-10-28 on a synthetic default:
-# held in 20/22 SPARQL reading its table (base 0/22; the two others broke down by it).
-DEFAULTED = """- A term marked `default_filter` is the asker's own scope: a question naming no other
-  value of its property (nor all of them) reads only the rows its `refers` hold. Every
-  row of its class the query reads is held to those values in the main pattern
-  (FILTER(?v = "value") or IN), required: never left out, nor under OPTIONAL, UNION or ||.
-"""
-SYSTEM_ALL = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
-virtual knowledge graph of a data warehouse. Answer only through the `record_sparql` tool.
+def system_all() -> str:
+    """Every rule the writer may be sent. Two are this path's alone. How a thing a table's
+    rows repeat is counted (query/sparql/counted): Direct was told it too and measured
+    worse for it (2026-10-02, gold-r7 N=2: it joined the code dictionary and grouped by
+    the code's name on 3 of 4 runs of two by-type questions, base 0 of 4), and no row
+    miscount of Direct's was ever measured. The rule of a person's default filter
+    (query/sparql/defaulted), sent only to knowledge that marks one (a project with none
+    is sent the prompt as it was): prompt-ab 2026-10-28 on a synthetic default held it in
+    20/22 SPARQL reading its table (base 0/22; the two others broke down by it)."""
+    return text("query/sparql/system-all")
 
-You get a vocabulary: for each table its class IRI, its columns as property IRIs (with
-Korean labels and, for a few, their values), its joins to other tables as property IRIs,
-and metric definitions (aggregation, column, filters) that say what business terms mean.
 
-Rules:
-- `terms` are this project's own words, defined by its users: read the question with
-  them first (a term's `refers` name the property and value it means).
-{DEFAULTED}- Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
-  IRIs contain "/", which prefixed names cannot). Every row of a table is an instance
-  of its class; `?row <column property> ?value` reads a column.
-- Values are written as each column's `type` says: a `number` unquoted (?flag = 1, not
-  "1"), an `xsd:date` typed ("2026-07-01"^^xsd:date), `text` quoted. A `text date`
-  column holds its days as text: compare it with a plain quoted string written as its
-  example writes days ("2026-07-01", never typed with ^^xsd:date). A day alone bounds a
-  time only with >= and <.
-- A metric named in the question is computed as its definition says: same aggregation,
-  column and filters. A count of rows is COUNT(?row).
-{COUNTED}
-{READING}
-{STICKY}
-  On such a column, entries are the rows holding it whose entity has no row of the day
-  before holding it: FILTER NOT EXISTS on that row, its day written as the partition writes days.
-{PER_BUCKET}
-- Tables with a `partition` column hold every day up to `newest`, the latest one.
-  Event tables: a period filters the event's time column and the partition. Snapshot
-  tables hold one row per entity per day: without a period, read the `newest` day.
-- A join property reaches the parent's row of the same day, or of the parent's newest
-  day: do not filter the parent's day.
-- Periods: `periods`, when given, are the question's relative periods with their days,
-  found from the question's calendar reference day: filter those days as written, never
-  read those words again. Any other relative date: resolve it against `today`, the
-  question's calendar reference day, never the newest data date. Do not substitute older
-  days when the requested period has no data.
-{COVERED}
-- Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
-  filter them out yourself.
-- A ratio (one figure per another) is one expression over two aggregates, divided as
-  they are: never multiplied by 1.0 or cast first.
-- Group by a computed value as GROUP BY (expression AS ?name), and SELECT ?name. Every
-  variable the SELECT reads outside an aggregate is a GROUP BY key; with aggregates and
-  no key, the SELECT reads aggregates alone.
-- A breakdown is one row per group, never the groups' figures side by side in one row.
-  A number split into ranges is labelled "< a", "a~b" and "≥ c" (the question's edges),
-  a missing value its own group; a split by whether rows exist elsewhere is "있음" and
-  "없음".
-  No metric for what is asked is no reason to refuse: aggregate the column directly.
-- When one table answers the question as asked (a total over every value of a column
-  the question does not narrow), answer from it and state the assumption in `reason`.
-- Group, order and limit as the question asks. Return codes, not names, unless the
-  question asks for names: then read them through the join's `reads`.
-- For a simple GROUP BY selecting all directly bound scalar group variables and plain
-  aggregates (including COUNT(DISTINCT ?id)), omit ORDER BY and display-only LIMIT
-  unless the question explicitly requests order, top/bottom N or an offset.
-  With time_axis=null, the host orders the first selected aggregate descending,
-  then every group key ascending, including dates used as categories. With
-  time_axis, the host uses the chronological window described below.
-  Keep computed groups, arithmetic over aggregates, HAVING, subselects and their own
-  ordering; never simplify a calculation to obtain this default.
-- `time_axis` requests the host's default time window, only for a simple GROUP BY
-  exposing every group key, directly bound to a native DATE/TIMESTAMP property.
-  Set it when the question asks for a sequence over time (daily, monthly, a trend;
-  일별, 추이; 日別, 推移), naming the exact projected group variable without `?`.
-  Use null when no host window is requested: date categories such as date of birth,
-  computed/string date groups (STR, SUBSTR, CONCAT, YEAR/MONTH labels), subselects,
-  HAVING or complex time series. Preserve those computations and write their ORDER BY
-  in SPARQL itself; do not remove features to fit time_axis.
-  A date type or a period filter alone does not request a temporal axis.
-  For a supported native-date simple time series with no explicit order/top/bottom/
-  offset request, set time_axis and omit ORDER BY/display LIMIT. The host keeps the
-  newest rows and displays them chronologically; never substitute an ascending slice.
-- `unmapped` tables have no rows in the graph. A question counting their rows or
-  computing one of their metrics is not answerable here: set answerable=false and name
-  the table. Never answer it from another table instead. But a join `to_unmapped`
-  reaches the columns it `reads` of that table for the rows joined (a name for a code):
-  a question asking for those names is answerable through it; group or filter by them,
-  never count or aggregate them.
-- If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
-"""
-# The path's lifecycle rule: STICKY and how this path writes entries.
-LIFECYCLE = (
-    STICKY
-    + """
-  On such a column, entries are the rows holding it whose entity has no row of the day
-  before holding it: FILTER NOT EXISTS on that row, its day written as the partition writes days.
-"""
-)
-# The prompt of a project whose knowledge shows no `dynamics`: without the lifecycle rule.
-SYSTEM = SYSTEM_ALL.replace(LIFECYCLE, "", 1).replace(DEFAULTED, "", 1)
+def system() -> str:
+    """The prompt of a project whose knowledge shows no `dynamics` and marks no default."""
+    return without("query/sparql/system-all", "query/sparql/lifecycle", "query/sparql/defaulted")
 
 
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
     column shows `dynamics`, the default filter's only where a term is marked one."""
-    sent = SYSTEM_ALL if shows_dynamics(snapshot) else SYSTEM_ALL.replace(LIFECYCLE, "", 1)
-    if not any(t.default_filter for t in snapshot.terms):
-        sent = sent.replace(DEFAULTED, "", 1)
-    return sent
+    return without(
+        "query/sparql/system-all",
+        *([] if shows_dynamics(snapshot) else ["query/sparql/lifecycle"]),
+        *([] if any(t.default_filter for t in snapshot.terms) else ["query/sparql/defaulted"]),
+    )
 
 
 class SparqlAnswer(BaseModel):
@@ -318,7 +225,8 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         {
             "term": t.term,
             "meaning": t.meaning,
-            # The asker's scope, required where the question names no other (SYSTEM).
+            # The asker's scope, required where the question names no other
+            # (query/sparql/defaulted).
             **({"default_filter": True} if t.default_filter else {}),
             "refers": [
                 {

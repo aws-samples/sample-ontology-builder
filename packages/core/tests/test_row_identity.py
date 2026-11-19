@@ -353,12 +353,12 @@ def test_the_plan_counts_breaks_down_and_counts_over_who_each_row_is():
 
 
 def test_the_direct_catalog_says_who_a_column_s_rows_are_and_how_to_count_them():
-    from core.query.direct import SYSTEM, catalog
+    from core.query.direct import catalog, system
 
     [table] = [t for t in catalog(_known_with_identity())["tables"] if t["table"] == "dw.sales"]
     [user] = [c for c in table["columns"] if c["name"] == "account_ref"]
     assert user["who"] == "account_ref, or alt_ref where account_ref = '-'"
-    assert "never the column alone" in SYSTEM
+    assert "never the column alone" in system()
 
 
 def _people():

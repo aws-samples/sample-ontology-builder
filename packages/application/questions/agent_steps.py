@@ -467,7 +467,7 @@ _PAST_ONE_SENTENCE = re.compile(
 
 def writing_answer(draft: str) -> bool:
     """Whether a response's streamed text is the answer being written, not the one brief
-    sentence the prompt asks for before tools (agent_loop.SYSTEM): a response's first
+    sentence the prompt asks for before tools (agent_loop.system): a response's first
     sentence may be either, so it is said as the step it is in until text goes past it
     (2026-10-30 live: each turn's first preface showed "composing" before any tool ran)."""
     return bool(_PAST_ONE_SENTENCE.search(draft.strip()))

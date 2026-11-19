@@ -200,7 +200,9 @@ def test_plain_text_is_not_rendered_as_markdown():
 def test_a_section_s_pictures_not_uploaded_are_told_to_its_reader_up_front():
     from PIL import Image
 
-    from core.documents.pages import IMAGES_NOT_INCLUDED, TEXT_ONLY, analyze_page, prompt_for
+    from core.documents.pages import analyze_page, images_not_included, prompt_for, text_only
+
+    IMAGES_NOT_INCLUDED, TEXT_ONLY = images_not_included(), text_only()
     from core.untrusted import BLOCK
 
     asked = []

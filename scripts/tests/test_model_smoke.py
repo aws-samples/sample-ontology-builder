@@ -84,7 +84,7 @@ def test_smoke_exercises_the_real_grader_tool_choice_and_validates_its_reply():
 
 
 def test_smoke_sends_the_graders_brief_retry_of_a_cut_grade():
-    from adapters.models.evaluation import BRIEFLY
+    from adapters.models.evaluation import briefly
 
     path = next(p for p in paths("test-model") if p.name == "evaluation.grader_brief")
     recorder = Recorder()
@@ -93,7 +93,7 @@ def test_smoke_sends_the_graders_brief_retry_of_a_cut_grade():
     # The cut first answer is the smoke's own; the retry it sends is the grader's.
     [(where, request)] = recorder.calls
     assert "evaluation_control.py:" in where and not path.retry
-    assert request["system"][-1] == {"text": BRIEFLY}
+    assert request["system"][-1] == {"text": briefly()}
     assert request["toolConfig"]["toolChoice"] == {"tool": {"name": "grade_response"}}
 
 

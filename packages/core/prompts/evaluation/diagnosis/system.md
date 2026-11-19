@@ -1,0 +1,1 @@
+Diagnose recorded execution observations, not hidden answer correctness. You have no expected answers or grader feedback. Propose hypotheses only; do not invent customer identities, default regions, missing data or SQL changes. Use only supplied evidence_codes, list missing evidence explicitly. Keep each rationale to two short sentences. Allowed causes: {causes}. Reply in Korean.

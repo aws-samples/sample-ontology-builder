@@ -106,6 +106,7 @@ from ops import (
     files,
     knowledge,
     leftovers,
+    prompts,
     questions,
     stack,
     versions,
@@ -139,6 +140,7 @@ GROUPS = (
     files,
     stack,
     web,
+    prompts,
 )
 
 

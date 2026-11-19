@@ -12,7 +12,7 @@ from application.knowledge.evaluation_import_store import InMemoryImportReposito
 from application.projects.access import Role
 from application.projects.repository import InMemoryProjectRepository, Project
 from core.untrusted import RULE
-from knoria_evaluator.agent import SYSTEM, Desk, ProposedDraft
+from knoria_evaluator.agent import Desk, ProposedDraft, system
 from knoria_evaluator.conversation import turn
 
 
@@ -110,7 +110,7 @@ def test_conversation_prepares_expectations_and_latency_without_a_publish_tool(s
         "get_draft",
         "propose_cases",
     }
-    assert RULE in SYSTEM
+    assert RULE in system()
 
 
 def test_file_mode_requires_real_rows_and_preserves_wrong_sql_as_an_observation(services):
@@ -283,7 +283,9 @@ def test_a_batch_cut_off_at_the_output_limit_says_so_and_a_batch_is_small(servic
     failed = services.sessions.get("p", session.id)
     assert failed.status == "failed"
     assert "너무 길어" in failed.error and "나눠" in failed.error
-    assert PROPOSE_AT_ONCE == 8 and "at most 8 per propose_cases call" in SYSTEM.replace("\n", " ")
+    assert PROPOSE_AT_ONCE == 8 and "at most 8 per propose_cases call" in system().replace(
+        "\n", " "
+    )
     held = services.sessions.get("p", session.id)
     task = services.begin(held, "running")
     desk = Desk(services, services.sessions.get("p", session.id), task, {})
@@ -358,4 +360,4 @@ def test_a_draft_expecting_a_refusal_requires_the_refusal_status(services):
     }
     with pytest.raises(ValueError, match="not_answerable"):
         desk.propose([ProposedDraft.model_validate({**body, "reference": wrong})])
-    assert "expects_refusal" in SYSTEM and "not_answerable" in SYSTEM
+    assert "expects_refusal" in system() and "not_answerable" in system()

@@ -34,14 +34,21 @@ def local_revision() -> str:
 
 
 def execution_config(
-    runner: QuestionRunner, settings: Settings, answer_path: AnswerPath = "engine"
+    runner: QuestionRunner,
+    settings: Settings,
+    answer_path: AnswerPath = "engine",
+    prompt_set: str = "",
 ) -> tuple[str, dict[str, str | int | bool]]:
     """The run's fingerprint and what it is of. `answer_path`: how its cases are answered,
     as the deployment answers the project's questions (the agent, or the engine): a run
-    is never resumed on the other."""
+    is never resumed on the other. `prompt_set`: the prompts it runs (core/prompts), the
+    pinned ones by default; a run is never resumed on others."""
+    from core.prompts import pinned_id
+
     values: dict[str, str | int | bool] = {
         "answer_path": answer_path,
         "code": settings.commit or local_revision(),
+        "prompt_set": prompt_set or pinned_id(),
         "spec_engine": runner.spec_engine,
         "split": runner.split_questions,
         "direct": runner.direct,

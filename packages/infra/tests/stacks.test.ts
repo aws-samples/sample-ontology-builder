@@ -1184,11 +1184,12 @@ describe('app', () => {
     expect(actions.filter((a) => a.startsWith('s3vectors:'))).toEqual([]);
     expect(actions).not.toContain('dynamodb:DeleteItem');
     expect(actions).not.toContain('dynamodb:ConditionCheckItem');
-    // It reads knowledge, questions and documents, not the whole artifacts bucket the
-    // previous image (which answered in place) read.
+    // It reads knowledge, questions and documents, and the prompt set it is pinned to
+    // (core/prompts), not the whole artifacts bucket the previous image (which answered
+    // in place) read.
     for (const resource of resourcesOf(statements, 's3:GetObject'))
       expect(resource).toMatch(
-        /\/projects\/\*\/(?:(knowledge|questions|documents)\/\*|sources\/\*\/context\/\*\/revision\.json|document-collections\/\*\/imports\/\*\/(?:manifest\.json|summary\.json|proposals\.json|tables\/\*))"/,
+        /\/(?:projects\/\*\/(?:(knowledge|questions|documents)\/\*|sources\/\*\/context\/\*\/revision\.json|document-collections\/\*\/imports\/\*\/(?:manifest\.json|summary\.json|proposals\.json|tables\/\*))|prompts\/sets\/\*)"/,
       );
   });
 

@@ -8,7 +8,7 @@ from botocore.config import Config
 from adapters.models.bedrock import model_client
 from adapters.models.reasoning import without_reasoning
 from application.questions.agent_errors import ModelUnavailable
-from application.questions.agent_loop import SYSTEM, ModelReply
+from application.questions.agent_loop import ModelReply, system
 from application.questions.cost_metrics import spent, unmeasured
 from application.questions.question_models import claude_only
 from core.bedrock import model, tokens_of, usd
@@ -152,7 +152,7 @@ class ClaudeAgentModel:
         request = cached(
             {
                 "modelId": model_id,
-                "system": SYSTEM,
+                "system": system(),
                 "messages": messages,
                 "toolConfig": {"tools": tools, "toolChoice": choice},
                 "inferenceConfig": {"maxTokens": output_tokens},

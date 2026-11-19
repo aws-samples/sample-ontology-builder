@@ -208,10 +208,10 @@ def test_an_answer_composed_after_compaction_still_reads_the_rows_it_fetched():
     model = Script(obeys=True)
     # Roomy enough for the rows beside the system prompt, whatever its length, still
     # small enough that the documents are compacted.
-    from application.questions.agent_loop import SYSTEM
+    from application.questions.agent_loop import system
 
     roomy = LIMITS.model_copy(
-        update={"context_bytes": 36_000 + len(json.dumps(SYSTEM, ensure_ascii=False).encode())}
+        update={"context_bytes": 36_000 + len(json.dumps(system(), ensure_ascii=False).encode())}
     )
     loop, turn = loop_for(model, roomy, data=licenses())
     asyncio.run(loop._run(turn))
