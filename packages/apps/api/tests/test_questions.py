@@ -934,9 +934,81 @@ def test_an_answer_an_editor_confirms_becomes_an_example_for_questions_alike(
     assert '"examples"' not in model.questions[-1]
 
     client.delete(f"/projects/{project_id}/verified/{kept['id']}", headers=as_user("alice"))
-    assert client.get(f"/projects/{project_id}/verified", headers=as_user("alice")).json() == {
-        "verified": []
-    }
+    assert (
+        client.get(f"/projects/{project_id}/verified", headers=as_user("alice")).json()["verified"]
+        == []
+    )
+
+
+def test_a_confirmed_answer_is_kept_as_a_reference_case_expecting_the_values_it_gave(
+    app, client, project_id, as_user, model, source_queries
+):
+    from core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    sql = f'SELECT count(*) AS "건수" FROM {table}'
+    by_tool(
+        model,
+        record_query={"answerable": False, "reason": "못 함", "unsupported": "재집계"},
+        record_sql={"answerable": True, "sql": sql},
+    )
+    source_queries.result = QueryResult(["건수"], [["1250"]], 0)
+    first = ask(client, project_id, as_user("alice"), "전체 건수").json()
+    root = f"/projects/{project_id}"
+    client.post(f"{root}/questions/{first['id']}/verify", headers=as_user("alice"))
+
+    listed = client.get(f"{root}/evaluations/cases", headers=as_user("alice")).json()
+    [case] = listed["cases"]
+    assert (case["origin_question"], case["reference_source"], case["observed_outcome"]) == (
+        first["id"],
+        "existing_answer",
+        "correct",
+    )
+    assert case["as_of"] and case["tables"] == [table]
+    status, number = case["checks"]
+    assert (status["kind"], status["value"]) == ("status", "answered")
+    assert (number["kind"], number["minimum"], number["maximum"]) == ("number", 1250, 1250)
+    assert number["tolerance"] == 0.125
+    assert listed["unpaired"] == []
+    verified = client.get(f"{root}/verified", headers=as_user("alice")).json()
+    assert verified["unpaired"] == []
+
+    # Confirming again keeps no second case.
+    client.post(f"{root}/questions/{first['id']}/verify", headers=as_user("alice"))
+    assert (
+        len(client.get(f"{root}/evaluations/cases", headers=as_user("alice")).json()["cases"]) == 1
+    )
+
+    # Either half taken away: the other says it has no pair.
+    client.delete(f"{root}/verified/{verified['verified'][0]['id']}", headers=as_user("alice"))
+    listed = client.get(f"{root}/evaluations/cases", headers=as_user("alice")).json()
+    assert listed["unpaired"] == [case["id"]]
+
+
+def test_a_member_kept_to_part_of_the_data_confirms_the_example_alone(
+    app, client, project_id, as_user, model, source_queries
+):
+    from core.analysis.athena import QueryResult
+    from core.query.firewall import DataScope
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    model.converse = model.answering
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    first = ask(client, project_id, as_user("alice"), "전체 건수").json()
+    assert first["answer"]["sql"]
+    app.state.projects.add_member(project_id, "edna", Role.EDITOR)
+    app.state.projects.set_scope(project_id, "edna", DataScope(tables=frozenset({table})))
+    verify = f"/projects/{project_id}/questions/{first['id']}/verify"
+    assert client.post(verify, headers=as_user("edna")).status_code == 200
+    assert app.state.questions.get(project_id, first["id"]).verified_id
+    assert app.state.evaluations.cases(project_id) == []
+    # One who reads all the data confirming it again keeps the case.
+    client.post(verify, headers=as_user("alice"))
+    [case] = app.state.evaluations.cases(project_id)
+    assert case.origin_question == first["id"]
 
 
 def test_ontop_is_asked_about_the_questions_own_project(
