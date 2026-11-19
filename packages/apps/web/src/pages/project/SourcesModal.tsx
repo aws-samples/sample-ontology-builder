@@ -75,12 +75,14 @@ function DatabaseView({
               <span>
                 <span className="database-row-title">
                   <strong>{source.name}</strong>
+                </span>
+                <small>{sourceSummary(source)}</small>
+                <span className="database-row-status">
+                  <SourceStatus projectId={projectId} sourceId={source.id} />
                   <em className="database-kind">
                     {t(`connect.method.${connectionOf(source)}.title`)}
                   </em>
                 </span>
-                <small>{sourceSummary(source)}</small>
-                <SourceStatus projectId={projectId} sourceId={source.id} />
               </span>
               <div className="database-row-actions">
                 <SourceSettingsButton

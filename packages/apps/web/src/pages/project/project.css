@@ -706,12 +706,15 @@
 }
 
 .sources-modal-back:hover {
+  background: var(--hover);
   color: var(--ink);
 }
 
+/* Focused when its view opens (the dialog focuses its first control): a ring, never
+   a fill that reads as a selected state. */
 .sources-modal-back:focus-visible {
-  outline: none;
-  background: var(--brand-soft);
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
   color: var(--ink);
 }
 
@@ -817,6 +820,18 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.database-row-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 3px;
+}
+
+.database-row-status .source-status {
+  margin-top: 0;
 }
 
 .database-kind {
