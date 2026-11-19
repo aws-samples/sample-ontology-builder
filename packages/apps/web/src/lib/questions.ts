@@ -324,7 +324,7 @@ export function sending(question: string, conversationId: string | null): Questi
 /** Still being answered: the question, or the Ontop reading compared with it. */
 /**
  * How often a running question is read again: twice a second for its first ten seconds,
- * when most answers and every step change come, then every two seconds (2026-10-05: at two
+ * when most answers and every step change come, then every two seconds (at two
  * seconds throughout, an answer stored waited a second on average to be shown).
  */
 export const POLL_FAST_MS = 500;
