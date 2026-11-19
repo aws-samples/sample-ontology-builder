@@ -47,14 +47,14 @@ export async function expectQuietDeck(deck: Locator) {
 }
 
 /**
- * The agent's work in progress, said as a status: the running line of the answer's
- * persistent progress surface. Gone once the turn has finished.
+ * The agent's work in progress, said as a status: the polite announcement of the answer's
+ * persistent progress surface (its current stage). Gone once the turn has finished.
  */
 export function agentWorking(scope: Page | Locator): Locator {
-  return scope.locator('.agent-workspace[data-active] .agent-workspace-running[role="status"]');
+  return scope.locator('.agent-workspace[data-active] .current-stage [role="status"]');
 }
 
-/** The step the agent is on now: the timeline chip that carries the one moving mark. */
+/** The stage the agent is on now: the one stage the in-place view shows, with its mark. */
 export function agentCurrentStep(scope: Page | Locator): Locator {
-  return scope.locator('.agent-workspace[data-active] .progress-chips [aria-current="step"]');
+  return scope.locator('.agent-workspace[data-active] .current-stage-item[data-current]');
 }
