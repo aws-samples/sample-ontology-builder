@@ -11,10 +11,9 @@ shown (`impact_token`), is refused with a coded 409 when the knowledge moved und
 so a draft reviewed on one version never lands silently on another.
 """
 
-import hashlib
 import json
 import logging
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
@@ -34,6 +33,7 @@ from application.knowledge.change_store import (
 )
 from application.knowledge.evidence_review import EvidenceReview, EvidenceUnavailable
 from application.knowledge.identifier_manifest import first_snapshot
+from application.knowledge.impact_reading import impact_token
 from application.knowledge.knowledge_store import (
     KnowledgeRepository,
     load_snapshot,
@@ -102,34 +102,6 @@ def _active(
     if version is None:
         return first_snapshot(project_id)
     return load_snapshot(artifacts, version)
-
-
-def impact_token(
-    project_id: str,
-    version: int,
-    changes: Iterable[Change],
-    applies: Iterable[str] = (),
-    *,
-    source_revision: int = 0,
-) -> str:
-    """The token of the impact of `changes` (with the waiting sets `applies`) on `version`
-    of `project_id`: the same inputs give the same token, any other change or version
-    another. A staleness check ("you saw the impact of exactly this draft on exactly this
-    version"), not an authorization: a client can compute it without asking for the
-    impact. It stops a blind apply from the screen, nothing more."""
-    canonical = json.dumps(
-        {
-            "project_id": project_id,
-            "version": version,
-            "changes": [c.model_dump(mode="json") for c in changes],
-            "applies": sorted(set(applies)),
-            **({"source_revision": source_revision} if source_revision else {}),
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
-    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _refuse_moved(

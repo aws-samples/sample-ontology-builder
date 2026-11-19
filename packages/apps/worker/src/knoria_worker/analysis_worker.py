@@ -81,6 +81,7 @@ from application.knowledge.candidate_texts import CandidateTexts
 from application.knowledge.display_texts import TextPreparer
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
+from application.knowledge.impact_reading import held_message
 from application.knowledge.knowledge_search import KnowledgeSearch
 from application.knowledge.knowledge_store import (
     DecisionRefused,
@@ -978,6 +979,10 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
         except ValueError as error:  # another project, or days the operator did not say
             return {"refused": str(error)}
         evaluations = [*dict.fromkeys([*evaluations, candidate_key])]
+    if not event.get("force") and not event.get("meant"):
+        found = _held_by_candidate(runner, project_id, int(event["version"]))
+        if found:
+            return {"refused": held_message(found)}
     try:
         promoted = promote_version(
             runner.artifacts,
@@ -996,6 +1001,39 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
     # A candidate holds the forms of the version it was made from: what it adds is written.
     _start_translation(project_id)
     return {"version": promoted.version, **promoted.decisions[-1].model_dump(mode="json")}
+
+
+def _evaluation_store(runner: QuestionRunner) -> Any:
+    """The project's reference cases and evaluation runs."""
+    from adapters.persistence.evaluation_store import DynamoEvaluationRepository
+
+    return DynamoEvaluationRepository(get_settings().table_name, runner.artifacts)
+
+
+def _held_by_candidate(runner: QuestionRunner, project_id: str, number: int) -> list[Any]:
+    """The held answers a candidate would break or change, read as the screen reads them
+    (impact_reading.held_back); none for a version that is not a candidate (going back
+    to one is a rollback, not a review)."""
+    from application.knowledge.impact_reading import (
+        asked_questions,
+        held_back,
+        referenced_questions,
+    )
+
+    candidate = runner.knowledge.get(project_id, number)
+    active = runner.knowledge.active(project_id)
+    if candidate is None or candidate.status != "candidate" or active is None:
+        return []
+    store = _evaluation_store(runner)
+    asked = asked_questions(
+        runner.questions, project_id, referenced_questions(store.cases(project_id))
+    )
+    return held_back(
+        load_snapshot(runner.artifacts, active),
+        load_snapshot(runner.artifacts, candidate),
+        asked,
+        lambda snapshot: runner.sql_runner(project_id, snapshot),
+    )
 
 
 def _discard_version(event: dict[str, Any]) -> dict[str, Any]:

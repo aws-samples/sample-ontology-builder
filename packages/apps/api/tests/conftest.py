@@ -348,8 +348,8 @@ class ReviewedClient:
 
         from pydantic import TypeAdapter, ValidationError
 
+        from application.knowledge.impact_reading import impact_token
         from core.knowledge.edit import Change
-        from knoria_api.knowledge_changes import impact_token
 
         match = re.match(r"/projects/([^/]+)/knowledge/(changes|chats)(.*)", url)
         if not match:

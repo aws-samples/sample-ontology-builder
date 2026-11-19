@@ -902,6 +902,10 @@ export interface paths {
          *     back to. Only a candidate made from the active version: one made from an earlier
          *     version lacks what was published since (people's edits among them), and is refused,
          *     never forced from here; its analysis run again makes one over the active version.
+         *
+         *     As a change applied from the screen is, only on the impact its editor read (its
+         *     token), past the evaluation of it, and never breaking or changing a held answer
+         *     (impact_reading.held_back) unless the editor said it is meant.
          */
         post: operations["promote_candidate_projects__project_id__knowledge_versions__number__promote_post"];
         delete?: never;
@@ -8137,6 +8141,8 @@ export interface components {
              * @default true
              */
             run: boolean;
+            /** Candidate */
+            candidate?: number | null;
         };
         /** ImportMessage */
         ImportMessage: {
@@ -10197,6 +10203,29 @@ export interface components {
             /** Knowledge Languages */
             knowledge_languages: string[];
             role: components["schemas"]["Role"];
+        };
+        /**
+         * Promotion
+         * @description A candidate applied on the impact its editor read (knowledge_impact, `candidate`):
+         *     the reading's token, the evaluation of it if one ran, and whether a held answer that
+         *     changes is meant (`acknowledge_unverified`).
+         */
+        Promotion: {
+            /** Evaluation Id */
+            evaluation_id?: string | null;
+            /** Evaluation Revision */
+            evaluation_revision?: number | null;
+            /**
+             * Acknowledge Unverified
+             * @default false
+             */
+            acknowledge_unverified: boolean;
+            /** Base Version */
+            base_version: number;
+            /** Impact Token */
+            impact_token: string;
+            /** Reason */
+            reason: string;
         };
         /** PromptSet */
         PromptSet: {
@@ -16070,7 +16099,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Decision"];
+                "application/json": components["schemas"]["Promotion"];
             };
         };
         responses: {

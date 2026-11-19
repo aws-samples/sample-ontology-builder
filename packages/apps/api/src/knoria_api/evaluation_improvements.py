@@ -21,6 +21,7 @@ from application.knowledge.evaluation_improvement_models import (
 from application.knowledge.evaluation_improvement_store import ImprovementStore
 from application.knowledge.evaluation_publication import EvaluationPublication
 from application.knowledge.expansion_store import ExpansionConflict
+from application.knowledge.impact_reading import impact_token
 from application.projects.access import Role, require_whole_data
 from application.questions.calculation_reuse import data_revision
 from core.query.execution_trace import fingerprint
@@ -39,7 +40,6 @@ from knoria_api.knowledge_changes import (
     _verify,
     applied_in,
     applied_once,
-    impact_token,
     reject_rolled_back,
 )
 from knoria_api.knowledge_evidence import service as evidence_service

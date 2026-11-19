@@ -51,7 +51,7 @@ test('a confirmed question that would answer differently holds applying until it
   );
   expect(await screen.findByText('어제 결제 건수')).toBeInTheDocument();
   expect(screen.getByText('적용하면 (v8)')).toBeInTheDocument();
-  expect(sent[0]).toEqual({ changes: [], applies: ['change-1'], run: false });
+  expect(sent[0]).toEqual({ changes: [], applies: ['change-1'], run: true });
   expect(allowed).toHaveBeenLastCalledWith(false);
   await userEvent.click(screen.getByRole('checkbox'));
   expect(allowed).toHaveBeenLastCalledWith(true);
@@ -121,10 +121,44 @@ test('a version tells what it changed, and an editor goes back to it after confi
   expect(posted).toEqual(['/api/projects/p1/knowledge/versions/5/restore']);
 });
 
-function candidateChanges(posted: { url: string; body: unknown }[], refused?: string) {
+const candidateImpact = (held: boolean) => ({
+  base_version: 8,
+  impact_token: 'candidate-9',
+  reached: [],
+  reached_total: 0,
+  questions_read: 3,
+  confirmed_read: 1,
+  counts: { same: held ? 2 : 3, changes: 0, breaks: held ? 1 : 0, mends: 0 },
+  differing: held
+    ? [
+        {
+          question_id: 'q1',
+          question: '어제 결제 건수',
+          confirmed: true,
+          how: 'breaks',
+          before_sql: 'SELECT 1',
+          after_sql: '',
+          error: '없는 지표',
+          compared: null,
+        },
+      ]
+    : [],
+  safe: !held,
+});
+
+function candidateChanges(
+  posted: { url: string; body: unknown }[],
+  refused?: string,
+  held = false,
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/evaluations/latest?')) return Response.json(null);
+      if (url.endsWith('/knowledge/impact')) {
+        posted.push({ url, body: JSON.parse(String(init?.body)) });
+        return Response.json(candidateImpact(held));
+      }
       if (init?.method === 'POST') {
         posted.push({ url, body: JSON.parse(String(init.body)) });
         if (refused) return Response.json({ detail: refused }, { status: 409 });
@@ -160,14 +194,53 @@ test('a candidate is read against the current version and applied with a reason'
   expect(screen.queryByRole('button', { name: /v9로 되돌리기/ })).toBeNull();
 
   await user.click(screen.getByRole('button', { name: '적용' }));
-  expect(posted).toEqual([]);
   expect(screen.getByText(/후보 v9을 지금 지식\(v8\) 대신 적용합니다/)).toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: '이유 (선택)' })).toHaveValue('검토 후 적용');
-  await user.click(screen.getByRole('button', { name: 'v9 적용' }));
+  // What applying it would do is read first, as for any change: applied on that reading.
+  const apply = screen.getByRole('button', { name: 'v9 적용' });
+  await waitUntil(() => expect(apply).toBeEnabled());
+  await user.click(apply);
   await waitUntil(() => expect(settled).toHaveBeenCalledWith(9));
-  expect(posted).toEqual([
-    { url: '/api/projects/p1/knowledge/versions/9/promote', body: { reason: '검토 후 적용' } },
+  // (Settled, the knowledge is read again: what follows is not this decision's.)
+  expect(posted.slice(0, 2)).toEqual([
+    {
+      url: '/api/projects/p1/knowledge/impact',
+      body: { changes: [], applies: [], run: true, candidate: 9 },
+    },
+    {
+      url: '/api/projects/p1/knowledge/versions/9/promote',
+      body: { reason: '검토 후 적용', base_version: 8, impact_token: 'candidate-9' },
+    },
   ]);
+});
+
+test('a candidate that breaks a confirmed answer is applied only once the person says it is meant', async () => {
+  const user = userEvent.setup();
+  const posted: { url: string; body: unknown }[] = [];
+  candidateChanges(posted, undefined, true);
+  const settled = vi.fn();
+  render(
+    <QueryClientProvider client={client()}>
+      <VersionChanges projectId="p1" version={9} current={8} canEdit onSettled={settled} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole('button', { name: '적용' }));
+  expect(await screen.findByText('어제 결제 건수')).toBeInTheDocument();
+  const apply = screen.getByRole('button', { name: 'v9 적용' });
+  expect(apply).toBeDisabled();
+  await user.click(screen.getByRole('checkbox'));
+  await waitUntil(() => expect(apply).toBeEnabled());
+  await user.click(apply);
+  await waitUntil(() => expect(settled).toHaveBeenCalledWith(9));
+  expect(posted.find((p) => p.url.endsWith('/promote'))).toEqual({
+    url: '/api/projects/p1/knowledge/versions/9/promote',
+    body: {
+      reason: '검토 후 적용',
+      base_version: 8,
+      impact_token: 'candidate-9',
+      acknowledge_unverified: true,
+    },
+  });
 });
 
 test('a candidate is discarded with the reason written, or the default when left empty', async () => {
@@ -208,7 +281,9 @@ test('a candidate the API will not apply says why and stays', async () => {
     </QueryClientProvider>,
   );
   await user.click(await screen.findByRole('button', { name: '적용' }));
-  await user.click(screen.getByRole('button', { name: 'v9 적용' }));
+  const apply = screen.getByRole('button', { name: 'v9 적용' });
+  await waitUntil(() => expect(apply).toBeEnabled());
+  await user.click(apply);
   expect(await screen.findByRole('alert')).toHaveTextContent('v7에서 만들어졌고');
   expect(settled).not.toHaveBeenCalled();
 });
@@ -270,12 +345,15 @@ test('waiting change sets that say the same thing are found together', () => {
   ).toEqual(['a', 'c']);
 });
 
-test('comparing results invalidates earlier consent even when the input token is unchanged', async () => {
+test('the results are compared from the start, grouped, and those not counted can be compared again', async () => {
+  const runs: boolean[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes('/evaluations/latest?')) return Response.json(null);
       const { run } = JSON.parse(String(init?.body));
+      runs.push(run);
+      const counted = runs.length > 1;
       return Response.json({
         base_version: 1,
         impact_token: 'same-input',
@@ -285,6 +363,9 @@ test('comparing results invalidates earlier consent even when the input token is
         confirmed_read: 1,
         safe: false,
         counts: { same: 0, changes: 1, breaks: 0, mends: 0 },
+        results: counted
+          ? { same: 0, differs: 1, unchecked: 0, breaks: 0 }
+          : { same: 0, differs: 0, unchecked: 1, breaks: 0 },
         differing: [
           {
             question_id: 'q',
@@ -293,9 +374,16 @@ test('comparing results invalidates earlier consent even when the input token is
             how: 'changes',
             before_sql: 'SELECT 1',
             after_sql: 'SELECT 2',
-            compared: run
+            // The first reading ran out of time before this one was counted.
+            compared: counted
               ? { columns: ['n'], before: [['1']], after: [['2']], same: false, error: '' }
-              : null,
+              : {
+                  columns: [],
+                  before: [],
+                  after: [],
+                  same: null,
+                  error: '시간 안에 세지 못했습니다.',
+                },
           },
         ],
       });
@@ -307,12 +395,18 @@ test('comparing results invalidates earlier consent even when the input token is
       <ImpactView projectId="p" changes={[]} onAllowed={allowed} />
     </QueryClientProvider>,
   );
-  await userEvent.click(await screen.findByRole('checkbox'));
+  expect(await screen.findByText('못 셈 1')).toBeInTheDocument();
+  expect(runs).toEqual([true]);
+  await userEvent.click(screen.getByRole('checkbox'));
   await waitUntil(() => expect(allowed).toHaveBeenLastCalledWith(true));
-  await userEvent.click(screen.getByRole('button', { name: '데이터로 결과까지 비교' }));
+  // A new reading of the results: consent given to the earlier one does not carry over.
+  await userEvent.click(screen.getByRole('button', { name: '못 센 결과 다시 비교' }));
   await waitUntil(() => expect(document.querySelector('.impact-diff')).toHaveTextContent('1 → 2'));
+  expect(screen.getByText('달라짐 1')).toBeInTheDocument();
+  expect(runs).toEqual([true, true]);
   expect(screen.getByRole('checkbox')).not.toBeChecked();
   expect(allowed).toHaveBeenLastCalledWith(false);
+  expect(screen.queryByRole('button', { name: '못 센 결과 다시 비교' })).toBeNull();
 });
 
 test('an informational impact view has no ineffective consent checkbox', async () => {
@@ -342,4 +436,46 @@ test('an informational impact view has no ineffective consent checkbox', async (
   );
   await screen.findByText('기존 답변을 비교할 확인 기록이 없습니다.');
   expect(screen.queryByRole('checkbox')).toBeNull();
+});
+
+test('a question a reference case keeps is named as one where it is not confirmed', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes('/evaluations/latest?')
+          ? null
+          : {
+              base_version: 1,
+              impact_token: 't',
+              reached: [],
+              reached_total: 0,
+              questions_read: 1,
+              confirmed_read: 1,
+              counts: { same: 0, changes: 0, breaks: 1, mends: 0 },
+              differing: [
+                {
+                  question_id: 'q',
+                  question: '전체 건수',
+                  confirmed: false,
+                  referenced: true,
+                  how: 'breaks',
+                  before_sql: 'SELECT 1',
+                  after_sql: '',
+                  error: '없는 지표',
+                  compared: null,
+                },
+              ],
+              safe: false,
+            },
+      ),
+    ),
+  );
+  render(
+    <QueryClientProvider client={client()}>
+      <ImpactView projectId="p" changes={[]} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('기준 질문')).toBeInTheDocument();
+  expect(screen.queryByText('확인된 질문')).toBeNull();
 });
