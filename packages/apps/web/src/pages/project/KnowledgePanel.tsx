@@ -96,7 +96,11 @@ export function KnowledgePanel({
   onOpenKnowledge,
   onOpenSources,
   onOpenReview,
+  projectName,
 }: {
+  /** The project's name, heading its knowledge card (the shell's back link no longer
+   * names it); the card says "knowledge" until the name is known. */
+  projectName?: string;
   sourceKnowledge?: SourceGraphPage;
   loading?: boolean;
   snapshot: KnowledgeSnapshot | undefined;
@@ -214,8 +218,8 @@ export function KnowledgePanel({
             >
               <span className="deck-card-head">
                 <DeckSymbol icon={GitBranch} />
-                <span>
-                  <strong>{t('panel.knowledge')}</strong>
+                <span className="deck-card-title">
+                  <strong title={projectName}>{projectName ?? t('panel.knowledge')}</strong>
                   <small>{t('panel.knowledgeCaption')}</small>
                 </span>
                 <ArrowUpRight size={16} aria-hidden="true" />
