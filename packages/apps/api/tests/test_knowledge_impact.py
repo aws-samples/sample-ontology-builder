@@ -431,3 +431,38 @@ def test_a_question_a_reference_case_was_saved_from_is_read_as_referenced(
     [broken] = found["differing"]
     assert broken["referenced"] is True and broken["confirmed"] is True
     assert found["results"]["breaks"] == 1
+
+
+def test_a_question_a_reference_case_keeps_is_held_as_a_confirmed_one(
+    app, client, project_id, as_user
+):
+    from datetime import UTC, datetime
+
+    from application.knowledge.evaluation_models import EvaluationCheck, ReferenceCase
+
+    [asked] = app.state.questions.list(project_id, 10)
+    app.state.questions.put(asked.model_copy(update={"verified_id": ""}))
+    removed = [{"kind": "metric.remove", "metric": ROWS_METRIC}]
+    unheld = impact_of(client, project_id, as_user, changes=removed).json()
+    assert (unheld["confirmed_read"], unheld["safe"]) == (0, False)
+
+    def keep(archived: bool) -> None:
+        app.state.evaluations.save_case(
+            ReferenceCase(
+                id="case-1", project_id=project_id, title="결제 건수", question="결제 건수",
+                checks=[EvaluationCheck(kind="number", minimum=3, maximum=3)],
+                origin_question=asked.id, reference_source="existing_answer",
+                observed_outcome="correct", archived=archived, revision=1 + archived,
+                created_by="alice", updated_at=datetime.now(UTC),
+            ),
+            int(archived),
+        )  # fmt: skip
+
+    keep(archived=False)
+    held = impact_of(client, project_id, as_user, changes=removed).json()
+    [broken] = held["differing"]
+    assert (broken["confirmed"], broken["referenced"]) == (False, True)
+    assert (held["confirmed_read"], held["safe"]) == (1, False)
+    # An archived case keeps nothing.
+    keep(archived=True)
+    assert impact_of(client, project_id, as_user, changes=removed).json()["confirmed_read"] == 0

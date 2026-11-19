@@ -31,6 +31,7 @@ from application.knowledge.evaluation_validation import validate_reference
 from application.knowledge.knowledge_store import same_knowledge
 from application.projects.access import Role, require_whole_data
 from application.questions.local_time import today_here
+from application.questions.verified_reference import unpaired
 from core.knowledge.edit import Change, EditError, apply_changes, minted
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge_changes import checked_sources, impact_token, pending_set
@@ -58,6 +59,9 @@ class Cases(BaseModel):
     cases: list[ReferenceCase]
     next: str | None = None
     total: int = 0
+    # Of these, the cases made by confirming an answer whose example was taken away
+    # (verified_reference.unpaired).
+    unpaired: list[str] = []
 
 
 class UpdateCase(ReferenceInput):
@@ -164,6 +168,7 @@ def _save(
 @router.get("/cases")
 def list_cases(
     project_id: str,
+    request: Request,
     principal: CurrentPrincipal,
     projects: Projects,
     store: Store,
@@ -173,7 +178,9 @@ def list_cases(
 ) -> Cases:
     require_whole_data(projects, project_id, principal.sub)
     cases, following = store.case_page(project_id, before, words, archived)
-    return Cases(cases=cases, next=following, total=store.case_count(project_id))
+    runner = getattr(request.app.state, "question_runner", None)
+    alone, _ = unpaired(cases, runner.verified.list(project_id) if runner else [])
+    return Cases(cases=cases, next=following, total=store.case_count(project_id), unpaired=alone)
 
 
 @router.post("/cases", status_code=201)

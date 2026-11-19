@@ -79,7 +79,7 @@ class Impact(BaseModel):
     counts: dict[str, int]
     # Questions whose reading differs, most serious first; confirmed ones before others.
     differing: list[RereadResult]
-    # No confirmed question breaks or answers differently.
+    # No confirmed question, nor one a reference case keeps, breaks or answers differently.
     safe: bool
     # Sent back with the changes when applying them: refused if the knowledge or the
     # changes are no longer the ones this impact was read for.
@@ -140,7 +140,9 @@ def _referenced(request: Request, project_id: str) -> frozenset[str]:
     store = getattr(request.app.state, "evaluations", None)
     if store is None:
         return frozenset()
-    return frozenset(c.origin_question for c in store.cases(project_id) if c.origin_question)
+    return frozenset(
+        c.origin_question for c in store.cases(project_id) if c.origin_question and not c.archived
+    )
 
 
 def to_compare(differing: list[RereadResult], most: int = COMPARED) -> list[RereadResult]:
@@ -249,12 +251,14 @@ def impact(
             )
         pool.shutdown(wait=False, cancel_futures=True)
 
-    confirmed = sum(q.confirmed for q in asked)
+    # A question a reference case keeps is held as a confirmed one is: its expected
+    # result is written down (verified_reference).
+    confirmed = sum(q.confirmed or q.referenced for q in asked)
     safe = (
         not conflicts
         and confirmed > 0
         and not any(
-            r.confirmed
+            (r.confirmed or r.referenced)
             and (
                 r.how == "breaks"
                 or (r.how == "changes" and (r.compared is None or r.compared.same is not True))
