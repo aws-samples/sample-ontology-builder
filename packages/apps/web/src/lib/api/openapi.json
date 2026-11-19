@@ -6728,7 +6728,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/Apply"
+        "$ref": "#/components/schemas/knoria_api__expansion__Apply"
        }
       }
      }
@@ -11520,6 +11520,154 @@
     }
    }
   },
+  "/prompts": {
+   "get": {
+    "tags": [
+     "prompts"
+    ],
+    "summary": "State",
+    "operationId": "state_prompts_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PromptState"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prompts/sets/{set_id}": {
+   "get": {
+    "tags": [
+     "prompts"
+    ],
+    "summary": "Read Set",
+    "operationId": "read_set_prompts_sets__set_id__get",
+    "parameters": [
+     {
+      "name": "set_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{64}$",
+       "title": "Set Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PromptSet"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prompts/sets": {
+   "post": {
+    "tags": [
+     "prompts"
+    ],
+    "summary": "Store Set",
+    "description": "A new set: `base` with the changed prompts. Each change keeps the placeholders\nand included passages its prompt had, which the code fills and expands.",
+    "operationId": "store_set_prompts_sets_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Edit"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Stored"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prompts/apply": {
+   "post": {
+    "tags": [
+     "prompts"
+    ],
+    "summary": "Apply",
+    "description": "Apply a stored set to every function, or the deployment's own (its id) to go\nback to the repository's prompts.",
+    "operationId": "apply_prompts_apply_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/knoria_api__prompt_screen__Apply"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PromptState"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/evaluations/improvements/runs/{run_id}": {
    "get": {
     "tags": [
@@ -13320,53 +13468,33 @@
     "title": "AnsweredScope",
     "description": "The data scope a question's answer was made within (core.query.firewall.DataScope,\nas it is stored): what its asker could read when the answer was computed, the reach\nof everything it says beside its SQL (its message, its reading of the question, a\nchoice asked back). answer_scope shows it again only while the reader's scope now\ncovers this one."
    },
-   "Apply": {
+   "Application": {
     "properties": {
-     "evaluation_id": {
-      "anyOf": [
-       {
-        "type": "string",
-        "maxLength": 240
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Evaluation Id"
-     },
-     "evaluation_revision": {
-      "anyOf": [
-       {
-        "type": "integer",
-        "minimum": 1.0
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Evaluation Revision"
-     },
-     "acknowledge_unverified": {
-      "type": "boolean",
-      "title": "Acknowledge Unverified",
-      "default": false
-     },
-     "base_version": {
-      "type": "integer",
-      "title": "Base Version"
-     },
-     "impact_token": {
+     "set_id": {
       "type": "string",
-      "title": "Impact Token"
+      "title": "Set Id"
+     },
+     "by": {
+      "type": "string",
+      "title": "By",
+      "default": ""
+     },
+     "at": {
+      "type": "string",
+      "title": "At",
+      "default": ""
+     },
+     "previous": {
+      "type": "string",
+      "title": "Previous",
+      "default": ""
      }
     },
-    "additionalProperties": false,
     "type": "object",
     "required": [
-     "base_version",
-     "impact_token"
+     "set_id"
     ],
-    "title": "Apply"
+    "title": "Application"
    },
    "ApplyInput": {
     "properties": {
@@ -20525,6 +20653,32 @@
     "title": "During",
     "description": "Rows counted while a row of another table lasts (sales during a game's events),\nread with that row's columns: the other table's rows are periods, from a start date to\nan end date, of the same subject as the counted rows."
    },
+   "Edit": {
+    "properties": {
+     "base": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Base"
+     },
+     "changes": {
+      "additionalProperties": {
+       "type": "string",
+       "maxLength": 200000
+      },
+      "type": "object",
+      "maxProperties": 60,
+      "minProperties": 1,
+      "title": "Changes"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "base",
+     "changes"
+    ],
+    "title": "Edit"
+   },
    "EntityLink": {
     "properties": {
      "iri": {
@@ -27408,6 +27562,77 @@
     ],
     "title": "ProjectOut"
    },
+   "PromptSet": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "texts": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Texts"
+     },
+     "edited": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Edited"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "texts",
+     "edited"
+    ],
+    "title": "PromptSet"
+   },
+   "PromptState": {
+    "properties": {
+     "live": {
+      "type": "string",
+      "title": "Live"
+     },
+     "deployed": {
+      "type": "string",
+      "title": "Deployed"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision"
+     },
+     "applied": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Application"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "history": {
+      "items": {
+       "$ref": "#/components/schemas/Application"
+      },
+      "type": "array",
+      "title": "History"
+     }
+    },
+    "type": "object",
+    "required": [
+     "live",
+     "deployed",
+     "revision",
+     "applied",
+     "history"
+    ],
+    "title": "PromptState"
+   },
    "Proposal": {
     "properties": {
      "id": {
@@ -32467,6 +32692,19 @@
     ],
     "title": "Step"
    },
+   "Stored": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "title": "Stored"
+   },
    "SummaryMatch": {
     "properties": {
      "column": {
@@ -35889,6 +36127,75 @@
      "files"
     ],
     "title": "Create"
+   },
+   "knoria_api__expansion__Apply": {
+    "properties": {
+     "evaluation_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 240
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Id"
+     },
+     "evaluation_revision": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Revision"
+     },
+     "acknowledge_unverified": {
+      "type": "boolean",
+      "title": "Acknowledge Unverified",
+      "default": false
+     },
+     "base_version": {
+      "type": "integer",
+      "title": "Base Version"
+     },
+     "impact_token": {
+      "type": "string",
+      "title": "Impact Token"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "base_version",
+     "impact_token"
+    ],
+    "title": "Apply"
+   },
+   "knoria_api__prompt_screen__Apply": {
+    "properties": {
+     "set_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Set Id"
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Revision"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "set_id",
+     "revision"
+    ],
+    "title": "Apply"
    },
    "knoria_api__web_sources__Create": {
     "properties": {

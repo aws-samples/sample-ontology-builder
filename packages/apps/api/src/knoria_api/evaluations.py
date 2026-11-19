@@ -479,10 +479,10 @@ def start_run(
     if any(m not in runner.choices for m in (model, candidate_model)):
         raise HTTPException(422, "프로젝트에서 허용한 모델을 선택하세요.")
     from adapters.persistence.prompt_sets import install
-    from core.prompts import PromptSetError, available, pinned_id
+    from core.prompts import PromptSetError, available, live_id
 
     install()
-    prompt_set = body.prompt_set or pinned_id()
+    prompt_set = body.prompt_set or live_id()
     try:
         available(prompt_set)
     except PromptSetError as error:

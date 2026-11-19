@@ -649,7 +649,7 @@ def _evaluate_registered(
     install()
     try:
         # The run's prompts, a candidate's set too, for this invocation only.
-        prompts.use(run.prompt_set if run.prompt_set != prompts.pinned_id() else None)
+        prompts.use(run.prompt_set or None)
         execute(
             store,
             runner,

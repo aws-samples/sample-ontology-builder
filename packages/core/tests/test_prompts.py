@@ -134,3 +134,64 @@ def test_every_prompt_the_code_names_is_in_the_set():
 def test_every_bundled_prompt_expands():
     for name in prompts.bundled():
         assert prompts.text(name)
+
+
+def test_an_applied_set_is_run_over_its_deployment_only_and_read_again_after_a_while(
+    monkeypatch,
+):
+    from core import prompts
+
+    texts = {**prompts.bundled(), "test/applied": "applied"}
+    body, applied = prompts.encoded(texts), prompts.set_id(texts)
+    monkeypatch.setattr(prompts, "reader", lambda i: body)
+    monkeypatch.delenv(prompts.PINNED, raising=False)
+    prompts._stored.cache_clear()
+    seen = []
+
+    def read():
+        seen.append(1)
+        return prompts.Activation(set_id=applied, base=prompts.pinned_id())
+
+    monkeypatch.setattr(prompts, "activation", read)
+    prompts.forget_activation()
+    try:
+        assert prompts.live_id() == applied and prompts.text("test/applied") == "applied"
+        prompts.live_id()
+        assert len(seen) == 1  # kept FRESH_SECONDS, not read on every prompt
+        # Made over another deployment's pin: this one runs its own.
+        monkeypatch.setattr(
+            prompts, "activation", lambda: prompts.Activation(set_id=applied, base="0" * 64)
+        )
+        prompts.forget_activation()
+        assert prompts.live_id() == prompts.pinned_id()
+    finally:
+        prompts.forget_activation()
+        prompts._stored.cache_clear()
+
+
+def test_an_activation_or_applied_set_that_cannot_be_read_leaves_the_pin(monkeypatch):
+    from core import prompts
+
+    monkeypatch.delenv(prompts.PINNED, raising=False)
+
+    def broken():
+        raise RuntimeError("table unreachable")
+
+    monkeypatch.setattr(prompts, "activation", broken)
+    prompts.forget_activation()
+    assert prompts.live_id() == prompts.pinned_id()
+
+    def missing(set_id):
+        raise KeyError(set_id)
+
+    monkeypatch.setattr(prompts, "reader", missing)
+    monkeypatch.setattr(
+        prompts, "activation", lambda: prompts.Activation(set_id="1" * 64, base=prompts.pinned_id())
+    )
+    prompts._stored.cache_clear()
+    prompts.forget_activation()
+    try:
+        assert prompts.live_id() == prompts.pinned_id()
+    finally:
+        prompts.forget_activation()
+        prompts._stored.cache_clear()

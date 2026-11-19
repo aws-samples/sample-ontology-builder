@@ -3089,6 +3089,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** State */
+        get: operations["state_prompts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/prompts/sets/{set_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Set */
+        get: operations["read_set_prompts_sets__set_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/prompts/sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Store Set
+         * @description A new set: `base` with the changed prompts. Each change keeps the placeholders
+         *     and included passages its prompt had, which the code fills and expands.
+         */
+        post: operations["store_set_prompts_sets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/prompts/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply
+         * @description Apply a stored set to every function, or the deployment's own (its id) to go
+         *     back to the repository's prompts.
+         */
+        post: operations["apply_prompts_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/evaluations/improvements/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -3796,21 +3872,25 @@ export interface components {
              */
             no_star: string[];
         };
-        /** Apply */
-        Apply: {
-            /** Evaluation Id */
-            evaluation_id?: string | null;
-            /** Evaluation Revision */
-            evaluation_revision?: number | null;
+        /** Application */
+        Application: {
+            /** Set Id */
+            set_id: string;
             /**
-             * Acknowledge Unverified
-             * @default false
+             * By
+             * @default
              */
-            acknowledge_unverified: boolean;
-            /** Base Version */
-            base_version: number;
-            /** Impact Token */
-            impact_token: string;
+            by: string;
+            /**
+             * At
+             * @default
+             */
+            at: string;
+            /**
+             * Previous
+             * @default
+             */
+            previous: string;
         };
         /** ApplyInput */
         ApplyInput: {
@@ -7040,6 +7120,15 @@ export interface components {
              */
             filters: components["schemas"]["Condition"][];
         };
+        /** Edit */
+        Edit: {
+            /** Base */
+            base: string;
+            /** Changes */
+            changes: {
+                [key: string]: string;
+            };
+        };
         /**
          * EntityLink
          * @description Which instance of the ontology this is, and why that one.
@@ -10085,6 +10174,29 @@ export interface components {
             knowledge_languages: string[];
             role: components["schemas"]["Role"];
         };
+        /** PromptSet */
+        PromptSet: {
+            /** Id */
+            id: string;
+            /** Texts */
+            texts: {
+                [key: string]: string;
+            };
+            /** Edited */
+            edited: string[];
+        };
+        /** PromptState */
+        PromptState: {
+            /** Live */
+            live: string;
+            /** Deployed */
+            deployed: string;
+            /** Revision */
+            revision: number;
+            applied: components["schemas"]["Application"] | null;
+            /** History */
+            history: components["schemas"]["Application"][];
+        };
         /** Proposal */
         Proposal: {
             /** Id */
@@ -12344,6 +12456,11 @@ export interface components {
              */
             subject?: string | null;
         };
+        /** Stored */
+        Stored: {
+            /** Id */
+            id: string;
+        };
         /**
          * SummaryMatch
          * @description What was measured of a pre-aggregated table and the row table it summarizes
@@ -13962,6 +14079,29 @@ export interface components {
             collection_id: string;
             /** Files */
             files: components["schemas"]["PickedFile"][];
+        };
+        /** Apply */
+        knoria_api__expansion__Apply: {
+            /** Evaluation Id */
+            evaluation_id?: string | null;
+            /** Evaluation Revision */
+            evaluation_revision?: number | null;
+            /**
+             * Acknowledge Unverified
+             * @default false
+             */
+            acknowledge_unverified: boolean;
+            /** Base Version */
+            base_version: number;
+            /** Impact Token */
+            impact_token: string;
+        };
+        /** Apply */
+        knoria_api__prompt_screen__Apply: {
+            /** Set Id */
+            set_id: string;
+            /** Revision */
+            revision: number;
         };
         /** Create */
         knoria_api__web_sources__Create: {
@@ -17974,7 +18114,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Apply"];
+                "application/json": components["schemas"]["knoria_api__expansion__Apply"];
             };
         };
         responses: {
@@ -20614,6 +20754,123 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    state_prompts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptState"];
+                };
+            };
+        };
+    };
+    read_set_prompts_sets__set_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptSet"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    store_set_prompts_sets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Edit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Stored"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_prompts_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["knoria_api__prompt_screen__Apply"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptState"];
                 };
             };
             /** @description Validation Error */
