@@ -315,3 +315,15 @@ def test_numbers_close_together_are_two_conditions():
         filters=[Filter(column="size", op=">=", value="1000002")],
     )
     assert [c.metrics for c in name_collisions(known(over, other))] != []
+
+
+def test_an_abbreviation_in_parentheses_is_a_name_a_qualifier_is_not():
+    from core.knowledge.name_collisions import names_of
+
+    arppu = metric("dw.pay", "arppu", "결제자당 평균 결제 금액(ARPPU)", synonyms=[])
+    assert "arppu" in names_of(arppu)
+    per_case = metric("dw.flights", "dep", "평균 출발 지연(건당)", synonyms=[])
+    over = metric("dw.flights", "late", "출발 지연 편수(15분 초과)", synonyms=[])
+    # A question saying "건당" or "15분 초과" names no figure apart by it.
+    assert names_of(per_case) == {"평균 출발 지연(건당)"}
+    assert names_of(over) == {"출발 지연 편수(15분 초과)"}
