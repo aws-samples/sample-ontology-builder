@@ -119,8 +119,13 @@ export function AgentTurnPanel({
       minimumFractionDigits: 1,
       maximumFractionDigits: 1,
     }).format(turnMs(turn, now) / 1000);
-    // The stage view says what the stage checks and reads; the agent's own sentences are
-    // already the reply's prose beneath it, so only the timeline repeats them.
+    // At most three lines beneath the name, each kept to one line:
+    // what the agent said of this work (said as it began, so perhaps in the step before),
+    // what the stage is for, and the latest it read or a data result reported.
+    const commentary = [...(steps.at(-2)?.details ?? []), ...(current?.details ?? [])]
+      .filter((line) => line.source === 'agent')
+      .at(-1);
+    const read = (current?.details ?? []).filter((line) => line.source !== 'agent').at(-1);
     const shown: StageItem = active
       ? {
           kind: 'stage',
@@ -128,11 +133,9 @@ export function AgentTurnPanel({
           state: 'now',
           name,
           lines: [
-            { text: description, tone: 'lead' },
-            ...(current?.details ?? [])
-              .filter((line) => line.source !== 'agent')
-              .slice(-3)
-              .map((line) => ({ text: line.text })),
+            ...(commentary ? [{ text: commentary.text, tone: 'said' as const }] : []),
+            { text: description, tone: 'lead' as const },
+            ...(read ? [{ text: read.text }] : []),
           ],
           elapsed: t('seconds', { count: seconds }),
         }

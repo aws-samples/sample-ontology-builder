@@ -234,7 +234,7 @@ test('a reopened failed turn settles as interrupted and crosses its last step', 
   expect(row).toHaveTextContent('답변 점검 · 끝나지 않음');
 });
 
-test('what was said goes under the step it was said in; the stage view leaves the reply prose out', async () => {
+test('what was said goes under the step it was said in, and the stage view says it first', async () => {
   const at = (seconds: number) => new Date(Date.UTC(2026, 9, 24, 3, 12, seconds)).toISOString();
   const line = (sequence: number, source: 'agent' | 'host', text: string, seconds: number) =>
     ({
@@ -269,8 +269,15 @@ test('what was said goes under the step it was said in; the stage view leaves th
   );
   const stage = container.querySelector('.current-stage-item')!;
   expect(stage).toHaveTextContent('데이터 조회');
-  expect(stage).toHaveTextContent('결과 12행을 받았습니다');
-  expect(stage).not.toHaveTextContent('통화 건수 합계로 보겠습니다');
+  // At most three one-line lines: the agent's sentence first, muted; then the purpose and
+  // what a data result reported.
+  const lines = [...stage.querySelectorAll('.current-stage-line')];
+  expect(lines.map((line) => line.textContent)).toEqual([
+    "'총 통화 수'를 통화 건수 합계로 보겠습니다.",
+    '정리한 기준으로 데이터를 조회하고 있습니다.',
+    '결과 12행을 받았습니다',
+  ]);
+  expect(lines[0]).toHaveAttribute('data-tone', 'said');
   await userEvent.click(screen.getByRole('button', { name: /진행 기록/ }));
   const rows = screen.getByRole('dialog').querySelectorAll('.progress-timeline > li');
   expect(rows[0]).toHaveTextContent("'총 통화 수'를 통화 건수 합계로 보겠습니다.");
@@ -517,4 +524,41 @@ test('a turn that never started reads as failed history, its time stopped where 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('a reopened turn places its stored lines under their steps by when they were said', async () => {
+  const at = (seconds: number) => new Date(Date.UTC(2026, 9, 24, 3, 12, seconds)).toISOString();
+  const saved = told(
+    2,
+    '완료',
+    [
+      { ...earlier, started_at: at(0), finished_at: at(1) },
+      { ...done(2, 'reading_data'), started_at: at(2), finished_at: at(5) },
+    ],
+    { finished: true, finished_at: at(5), total_ms: 5000 },
+  ).progress!;
+  render(
+    <AgentTurnPanel
+      persistent
+      turn={{
+        ...turn,
+        created_at: at(0),
+        status: 'completed',
+        finished_at: at(5),
+        progress_detail: saved,
+        narration: [
+          { sequence: 1, source: 'agent', kind: 'preface', text: '합계로 보겠습니다.', at: at(0) },
+          { sequence: 2, source: 'host', kind: 'rows', text: '결과 3행을 받았습니다', at: at(4) },
+          // Stored before turns kept the time: no step to sit under.
+          { sequence: 3, source: 'host', kind: 'rows', text: '시간 없는 줄' },
+        ],
+      }}
+      onResume={vi.fn()}
+    />,
+  );
+  await userEvent.click(screen.getByRole('button', { name: /진행 기록/ }));
+  const rows = screen.getByRole('dialog').querySelectorAll('.progress-timeline > li');
+  expect(rows[0]).toHaveTextContent('합계로 보겠습니다.');
+  expect(rows[1]).toHaveTextContent('결과 3행을 받았습니다');
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('시간 없는 줄');
 });

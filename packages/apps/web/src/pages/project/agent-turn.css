@@ -184,7 +184,6 @@
 .agent-workspace > .conversation-activity-entry {
   grid-area: 1 / 2;
   min-height: 26px;
-  margin-top: 2px;
 }
 .agent-workspace > .agent-connection {
   grid-column: 1 / -1;

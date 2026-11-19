@@ -38,6 +38,7 @@ import { VerifyAnswer } from './AnswerVerification';
 import { SqlDialog } from './SqlDialog';
 import { ReviewLoading } from './ReviewLoading';
 import { AnswerDocumentEvidence } from './AnswerDocumentEvidence';
+import { ProgressSection } from './ProgressTimeline';
 import './answer-explorer.css';
 
 export const ANSWER_EXPLORER_TABS = ['explore', 'process', 'basis'] as const;
@@ -63,7 +64,8 @@ type Props = {
   onCompare?: () => void;
   onVerify?: () => void;
   onOpenKnowledge?: (trace?: AnswerTrace) => void;
-  /** How the turn that made this answer went, step by step: heads its process tab. */
+  /** How the turn that made this answer went, step by step: heads its process tab, or
+   * a document answer's evidence. */
   progress?: ReactNode;
 };
 
@@ -233,6 +235,7 @@ function Explorer(props: Props) {
           question={props.question}
           passages={props.documentPassages}
           projectId={props.projectId}
+          progress={props.progress}
         />
       ) : (
         <ExplorerContent key={props.question.id} {...props} />
@@ -779,12 +782,7 @@ function ExplorerContent({
         )}
         {tab === 'process' && (
           <>
-            {progress && (
-              <section className="answer-explorer-progress" aria-labelledby={`${ids}-progress`}>
-                <h3 id={`${ids}-progress`}>{t('details.progress')}</h3>
-                {progress}
-              </section>
-            )}
+            {progress && <ProgressSection>{progress}</ProgressSection>}
             {answer.spec || answer.engine === 'direct' || answer.engine === 'ontop' ? (
               <AnswerProcess question={question} onCompare={onCompare} />
             ) : (

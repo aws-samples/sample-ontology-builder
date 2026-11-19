@@ -8,6 +8,7 @@
 }
 
 .current-stage-content {
+  --stage-line: 18px;
   position: relative;
   display: flow-root;
   min-width: 0;
@@ -15,9 +16,9 @@
 
 .current-stage-item {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
-  padding: 4px 0;
+  padding-top: 2px;
 }
 
 .current-stage-head {
@@ -67,16 +68,25 @@
 
 /* Beneath the name, indented to it: what the stage is checking or has read. */
 .current-stage-line {
+  height: var(--stage-line);
   margin: 0;
   padding-left: 32px;
+  overflow: hidden;
   color: var(--muted);
   font-size: var(--text-2xs);
-  line-height: 1.55;
-  overflow-wrap: anywhere;
+  line-height: var(--stage-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .current-stage-line[data-tone='lead'] {
+  color: color-mix(in srgb, var(--ink) 86%, transparent);
   font-size: var(--text-xs);
+}
+
+/* The agent's own sentence about this work: muted, as said beside the work. */
+.current-stage-line[data-tone='said'] {
+  color: var(--muted);
 }
 
 .current-stage-settled {

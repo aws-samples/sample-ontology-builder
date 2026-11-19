@@ -796,6 +796,8 @@ test('thinking uses the Knoria mark without changing layout and keeps all steps 
       expect(now.y).toBe(before!.y);
       expect(now.x).toBe(before!.x);
       expect(now.width).toBe(before!.width);
+      // These stages say one line each: the box neither grows nor leaves an empty band.
+      expect(now.height).toBeCloseTo(before!.height, 0);
       await expect(work.locator('.current-stage-item[data-current]')).toHaveCount(1);
       await expect(marks).toHaveCount(1);
     }
@@ -1468,7 +1470,7 @@ test("going straight to another project leaves a running turn's stream to its ow
       window.dispatchEvent(new PopStateEvent('popstate'));
     }, b);
     await expect(page).toHaveURL(new RegExp(`/projects/${b}$`));
-    await expect(page.locator('.sidebar-current-project strong:visible')).toContainText(
+    await expect(page.locator('.sidebar-knowledge .deck-card-title strong:visible')).toContainText(
       'Other project',
     );
     // Said by A's stream while B is shown, never by A's turns list read again.
@@ -1480,7 +1482,7 @@ test("going straight to another project leaves a running turn's stream to its ow
 
     await page.goBack();
     await expect(page).toHaveURL(/conversation=agent-conversation/);
-    await expect(page.locator('.sidebar-current-project strong:visible')).toContainText(
+    await expect(page.locator('.sidebar-knowledge .deck-card-title strong:visible')).toContainText(
       'Agent conversation',
     );
     expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
@@ -2305,6 +2307,7 @@ for (const width of [1440, 390, 320]) {
           history,
         };
       };
+      let start = 0;
       for (const count of [1, 3, 9, 18]) {
         await c.emit(progress(count));
         const name = names[codes[(count - 1) % codes.length]];
@@ -2319,22 +2322,18 @@ for (const width of [1440, 390, 320]) {
         }
         const overflow = await stage.evaluate((node) => node.scrollWidth - node.clientWidth);
         expect(overflow).toBeLessThanOrEqual(1);
-        // Its height follows the content, never cut short: the box is as tall as the stage.
-        await expect
-          .poll(async () => {
-            const [box, item] = await Promise.all([
-              stage.boundingBox(),
-              agentCurrentStep(page).boundingBox(),
-            ]);
-            return Math.abs(box!.height - item!.height);
-          })
-          .toBeLessThanOrEqual(1);
-        // The surface sits above the introduction, never over it.
-        const [surface, prose] = await Promise.all([
-          workspace.boundingBox(),
-          page.locator('.agent-prose').first().boundingBox(),
-        ]);
-        expect(surface!.y + surface!.height).toBeLessThanOrEqual(prose!.y + 1);
+        // The introduction sits right beneath the stage, at the reply's paragraph rhythm:
+        // no empty band held for lines the stage does not have.
+        await expect(async () => {
+          const [box, prose] = await Promise.all([
+            stage.boundingBox(),
+            page.locator('.agent-prose').first().boundingBox(),
+          ]);
+          const gap = prose!.y - (box!.y + box!.height);
+          expect(gap).toBeGreaterThanOrEqual(6);
+          expect(gap).toBeLessThanOrEqual(16);
+        }).toPass();
+        start = (await stage.boundingBox())!.height;
       }
       await page.screenshot({ path: info.outputPath('current-stage.png') });
       // The swap moves: the arriving stage rises a few pixels as it fades in.
@@ -2348,8 +2347,30 @@ for (const width of [1440, 390, 320]) {
       expect(Math.min(...opacities)).toBeLessThan(1);
       await expect(stage.locator('.current-stage-item')).toHaveCount(1);
       await expect(agentCurrentStep(page).locator('.current-stage-name')).toHaveText('질문 이해');
+      // Settling, the box glides down to its one line (the prose with it), not in a snap.
+      await stage.evaluate((node) => {
+        const heights: number[] = [];
+        (window as unknown as { heights: number[] }).heights = heights;
+        const started = performance.now();
+        const sample = () => {
+          heights.push(node.getBoundingClientRect().height);
+          if (performance.now() - started < 1500) requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
       await c.finish([], '청구지 국가별 계산을 확인했습니다.');
       await expect(stage.locator('.current-stage-settled')).toContainText('확인 완료 · 19단계');
+      await page.waitForFunction(
+        () => (window as unknown as { heights: number[] }).heights.length > 60,
+      );
+      const heights = await page.evaluate(
+        () => (window as unknown as { heights: number[] }).heights,
+      );
+      const end = heights.at(-1)!;
+      expect(end).toBeLessThan(start - 1);
+      const between = heights.filter((h) => h < start - 0.5 && h > end + 0.5);
+      expect(between.length).toBeGreaterThanOrEqual(3);
+      expect(heights.every((h, i) => i === 0 || h <= heights[i - 1] + 0.5)).toBe(true);
       await expect(stage.locator('.current-stage-item')).toHaveCount(1);
       await expect(stage.locator('.thinking-mark')).toHaveCount(0);
       await page.screenshot({ path: info.outputPath('settled.png') });
@@ -2639,8 +2660,8 @@ for (const width of [1440, 390, 320]) {
           await expect(basis).toContainText('계산 기준을 확인하고 있습니다.');
           await expect(basis).not.toContainText('총 매출');
         }
-        // The stage's height follows its content (a line may wrap); the surface keeps its top
-        // and the prose stays right beneath it.
+        // While it works the surface keeps its place; when a stage says more or fewer lines
+        // its height glides and the prose stays right beneath it, never under a gap.
         await expect(async () => {
           const current = await geometry();
           expect(current.top).toBeCloseTo(before.top, 0);
@@ -2684,13 +2705,14 @@ for (const width of [1440, 390, 320]) {
       const completedBasis = page.locator('.current-calculation-completed');
       await expect(completedBasis).toBeVisible();
       await expect(completedBasis).toHaveAttribute('open');
-      // Settled to one quiet line: the surface keeps its top, no taller than while it
-      // worked, and the prose stays right beneath it.
+      // Settled to one quiet line: the surface keeps its top and is shorter; the prose has
+      // come up with it, once, and stays right beneath it.
       await expect(workspace.locator('.current-stage-settled')).toContainText('확인 완료');
       await expect(async () => {
         const after = await geometry();
         expect(after.top).toBeCloseTo(before.top, 0);
-        expect(after.height).toBeLessThanOrEqual(before.height + 1);
+        expect(after.height).toBeLessThan(before.height - 1);
+        expect(after.proseTop).toBeLessThan(before.proseTop - 1);
         expect(after.gap).toBeCloseTo(before.gap, 0);
         expect(after.overflow).toBeLessThanOrEqual(1);
       }).toPass();
