@@ -292,7 +292,7 @@ def test_a_word_taught_from_the_answer_in_the_wider_scope_is_not_served_narrowed
 ):
     """vera confirmed how the answer read a word (an assumption naming the other table's
     column) while she could read it: the term taught (knowledge_added) names it, and was
-    served after she was narrowed, beside the answer's rows (2026-10-11 review)."""
+    served after she was narrowed, beside the answer's rows."""
     project_id, other, hidden = wider
     vera = as_user("vera")
     column = hidden.rsplit(".", 1)[1]
@@ -349,7 +349,7 @@ def test_what_the_comparison_said_in_the_wider_scope_is_not_served_narrowed(
 ):
     """The comparison, asked while vera could read both tables, found no answer and said
     why naming the other's column: its message was served with the answer's rows after
-    she was narrowed (2026-10-11 review)."""
+    she was narrowed."""
     project_id, _, hidden = wider
     question = ask(client, project_id, as_user("vera"))
     said = {"answerable": False, "reason": f"{hidden}의 뜻을 확인해야 합니다.", "sparql": ""}
@@ -363,8 +363,8 @@ def test_the_comparisons_sparql_is_not_served_narrowed(
     app, client, as_user, model, monkeypatch, wider
 ):
     """The comparison's SQL read the answer's table alone, and its SPARQL named the other
-    table's column (a prefix): checked by no read, it was served after vera was narrowed
-    (2026-10-11 review). Its SQL and rows, which the scope check read, are."""
+    table's column (a prefix): checked by no read, it was served after vera was narrowed.
+    Its SQL and rows, which the scope check read, are."""
     project_id, _, hidden = wider
     question = ask(client, project_id, as_user("vera"))
     sparql = (
