@@ -72,7 +72,7 @@ def test_the_system_prompt_asks_for_labels_markdown_and_an_ask_back_over_a_guess
     words = system()[0]["text"]
     assert "labels" in words and "Never write metric, table, column" in words
     # A definition is asked back with choice buttons; a calculation is the engine's to ask.
-    assert "never guess" in words and "Ask with clarify (kind term)" in words
-    assert "Never write candidates as a list asking which one in prose" in words
+    assert "Never guess a shared default" in words and "Ask with clarify (kind term)" in words
+    assert "Never write the candidates as a list in prose asking which one" in words
     assert "pass it to ask, even when one of its words matches no definition" in words
     assert "Markdown" in words and "No headings, tables, code or HTML" in words
