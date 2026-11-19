@@ -6,7 +6,7 @@ import type { Question } from '../../lib/questions';
 import { AnswerBasisDialog } from './AnswerBasisDialog';
 
 // What a reader sees in an answer's basis never names the SQL's own aliases (m0, d0, b0):
-// 2026-10-03, a ratio card on the deployed app was titled "m0: 무엇을 무엇으로 나눴나".
+// a ratio card must not be titled "m0: 무엇을 무엇으로 나눴나".
 const ALIAS = /\b[mdb]\d+\b/;
 
 afterEach(cleanup);

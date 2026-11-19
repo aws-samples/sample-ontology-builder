@@ -201,8 +201,8 @@ def _resolved(
     """The table and column a reading names among the profiles: the column named (as
     _norm compares names: BusinessEntityID is business_entity_id; Shift.ID, shift_id),
     or for a table named alone its column of the child's name or the table's id. A
-    column named that the table lacks is no declaration: never guessed (2026-10-22, a
-    child's own name found in a table a schema's name ended: store_sales.vendor_id)."""
+    column named that the table lacks is no declaration: never guessed (a child's own
+    name found in a table a schema's name ended: store_sales.vendor_id)."""
     qualifier, name, parent_column = reading
     parent = _named(qualifier, name, profiles, home)
     if parent is None:

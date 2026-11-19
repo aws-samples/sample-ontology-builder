@@ -347,7 +347,7 @@ def list_documents(
     if purpose == "answer":
         from application.documents.collection_store import answer_metadata
 
-        # The block records listed once, not read twice a document (eval S review: 5-14 s).
+        # The block records listed once, not read twice a document (that cost 5-14 s).
         blocked = request.app.state.source_knowledge.blocking(project_id)
         shown = [answer_metadata(document, blocked) for document in shown]
     # Clients using only source evidence can skip connection display metadata. An

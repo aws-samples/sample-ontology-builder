@@ -1,7 +1,7 @@
-"""Adding a figure leaves the other figures' rows as they were (COMPILER-DESIGN §2.3 rule
-1, ruled 2026-10-01): a breakdown's groups are the question's rows', never those of the
-figures asked, so a figure with its own condition shows the same groups and values alone
-and beside an unconditioned one. Held for the plan compiler, on DuckDB.
+"""Adding a figure leaves the other figures' rows as they were (COMPILER-DESIGN §2.3
+rule 1): a breakdown's groups are the question's rows', never those of the figures
+asked, so a figure with its own condition shows the same groups and values alone and
+beside an unconditioned one. Held for the plan compiler, on DuckDB.
 
 A condition on a partition key is the figure's period, the one defined exception (a
 figure without one widens what is read): the generator leaves the partition key out by

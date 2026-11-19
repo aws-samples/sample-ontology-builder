@@ -1,7 +1,7 @@
 """A bucket before a figure's own table's first known partition is not covered, a period
-asked or not (D6, decided 2026-10-02): a count or sum there is empty, not 0, and the answer
-says from when the table holds data. The exception D6 once made for a question of no period
-was for a first day the knowledge did not know; it knows it now (earliest_partition)."""
+asked or not (D6): a count or sum there is empty, not 0, and the answer says from when the
+table holds data. A question of no period has no exception: the knowledge knows the first
+day (earliest_partition)."""
 
 import sys
 from pathlib import Path

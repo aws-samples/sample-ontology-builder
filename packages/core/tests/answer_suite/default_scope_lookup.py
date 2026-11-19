@@ -1,12 +1,12 @@
 """An entity looked up by its identifier, under a person's default filter.
 
-2026-10-28 (a device-security eval): a serial hash the person typed belonged to one other
-customer; the answer held to the asker's customer (the project's default filter) came
-back empty and said only that no path answered within the default. Here a synthetic
-device table holds one serial of another customer and one of the asker's: the first is
-asked back with what each reading finds (0 and 1), never answered empty nor with the
-other customer's row unasked; picked "all", it is answered without that default only,
-the row rule still applied; the second is answered as found.
+A serial hash the person typed can belong to another customer: held to the asker's
+customer (the project's default filter), the answer would come back empty and say only
+that no path answered within the default. Here a synthetic device table holds one serial
+of another customer and one of the asker's: the first is asked back with what each
+reading finds (0 and 1), never answered empty nor with the other customer's row unasked;
+picked "all", it is answered without that default only, the row rule still applied; the
+second is answered as found.
 """
 
 from datetime import UTC, date, datetime

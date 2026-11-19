@@ -1,6 +1,5 @@
 """The shapes a spec is made of, read from the plan the plan compiler makes: what the
-oracle's coverage cells are keyed by (coverage.py). They named the shapes switched to the
-plan one by one until phase 1 went (2026-10-07); only the oracle reads them now."""
+oracle's coverage cells are keyed by (coverage.py). Only the oracle reads them."""
 
 from core.query.plan import PlanCompiled
 from core.query.plan.nodes import (

@@ -475,7 +475,7 @@ def test_every_query_a_question_runs_is_billed_to_its_answer_answered_or_stopped
     app, client, project_id, as_user, model, source_queries
 ):
     """A query stopped at its cap answers nothing and is billed what Athena counted once
-    it ended (2026-10-06: 66.0 GB at a 5 GB cap): the answer says what its queries were
+    it ended (66.0 GB at a 5 GB cap): the answer says what its queries were
     billed in all, not only what its answering query scanned."""
     from core.analysis.athena import QueryResult, ScanStopped
 
@@ -972,7 +972,7 @@ def test_ontop_is_asked_about_the_questions_own_project(
 def test_a_plan_crash_is_kept_counted_and_ontop_asked_after_it(
     app, client, project_id, as_user, model, source_queries, monkeypatch
 ):
-    """5b (d5, 2026-10-07): the plan alone compiles; its crash ends the QuerySpec path,
+    """The plan alone compiles; its crash ends the QuerySpec path,
     coded plan.crash, the record stored with the question, and Ontop asked after it. A
     later path answering well must not hide the crash: it is counted in the fall-throughs."""
     from core.analysis.athena import QueryResult
@@ -1013,9 +1013,9 @@ def test_a_plan_crash_is_kept_counted_and_ontop_asked_after_it(
 def test_a_date_picked_among_no_row_sends_the_spec_back_through_ask(
     app, client, project_id, as_user, model, monkeypatch
 ):
-    """Unit (f), 2026-10-07 (d5: since the flip live answered 0s where the date picked
-    matched no row): the plan's point check runs when the answer says nothing, and a date
-    of no row sends the spec back once with the conditions that chose none."""
+    """An answer of 0s where the date picked matched no row: the plan's point check
+    runs when the answer says nothing, and a date of no row sends the spec back once
+    with the conditions that chose none."""
     sys.path.insert(0, str(Path(__file__).parents[3] / "core" / "tests"))
     try:
         from test_query_release_1_2 import MEMBER_ROWS, MEMBERS_SHOP, _after_first
@@ -1199,8 +1199,8 @@ def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
 def test_the_documents_evidence_is_read_beside_the_answers_query(
     app, client, project_id, as_user, model, source_queries, monkeypatch
 ):
-    # Begun as the spec's SQL starts to run, not once the answer is done (2026-10-23 eval
-    # S review: 5-30 s after each answered question, in series).
+    # Begun as the spec's SQL starts to run, not once the answer is done (after
+    # each answered question, in series, it began 5-30 s late).
     import threading
 
     from application.questions.evidence import with_evidence
@@ -2340,7 +2340,7 @@ def test_a_reply_in_words_never_starts_a_data_clock_measurement(
 def test_a_source_not_reached_is_said_in_its_own_words_and_no_later_path_tries(
     app, client, project_id, as_user, model, monkeypatch
 ):
-    """2026-10-08: an AssumeRole denied raised past the QuerySpec path, said as its crash
+    """An AssumeRole denied once raised past the QuerySpec path, said as its crash
     ("질문을 계산하는 중 오류가 나…"), and the later paths reached the same source. The
     answer says the source's words, coded (source.unreachable), and goes no further."""
     from core.query.path import Path as LaterPath

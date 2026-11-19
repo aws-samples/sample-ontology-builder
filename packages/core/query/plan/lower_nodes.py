@@ -204,7 +204,7 @@ def _elapsed(q: _Query, e: Elapsed) -> exp.Expr:
 
 
 def _come_to(q: _Query, s: SemiJoin) -> exp.Expr:
-    """정의 표 rows_in.having: that the counted row's subject is one whose rows of s.other
+    """Definition table rows_in.having: that the counted row's subject is one whose rows of s.other
     come to so much: those rows grouped by who their subject is, each group's figure
     compared, met on the tie (EXISTS over the groups; a subject of no rows has no group,
     a figure of NULL compares true with nothing)."""
@@ -303,7 +303,7 @@ def _found(q: _Query, s: SemiJoin) -> exp.Expr:
 
 
 def _with_periods(q: _Query, n: JoinPeriods) -> None:
-    """정의 표 during (each): every period row of the same subject the row's day is in,
+    """Definition table during (each): every period row of the same subject the row's day is in,
     beside it (INNER JOIN on the period rows as their table reads them): a row in two
     periods is two rows, one of none is none. Its columns are reached as `n.join`'s."""
     inner = _Query(q.names, drop_hidden=q.drop_hidden)

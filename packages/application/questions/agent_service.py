@@ -530,7 +530,7 @@ class AgentService:
         turn's children (fixed ids per call) are the new runner's now. An ended turn is
         never claimed again, so the children it stops are no one else's. An end already
         written is never written over: a cleanup error after a completed turn was saved
-        (closing the runtime session) does not turn it failed (4dbaad930 review F9).
+        (closing the runtime session) does not turn it failed.
         Whether written."""
         stored = self.turns.get(turn.project_id, turn.id)
         if stored is not None and stored.status in ENDED and stored.finished_at is not None:

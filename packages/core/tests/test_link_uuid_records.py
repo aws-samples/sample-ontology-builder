@@ -1,8 +1,8 @@
 """A health record's tables keyed by UUIDs and naming what they are of by the bare
 singular (patient, payer, provider), with no comments to say so.
 
-2026-10-22 (a synthetic health-record test project, v1): no `*.patient -> patients.id`
-nor `encounters.payer -> payers.id` was found. A patient's id is held by every table's
+On a synthetic health-record test project, no `*.patient -> patients.id` nor
+`encounters.payer -> payers.id` was found. A patient's id is held by every table's
 patient column, more than SPREAD_MIN of them, and was dropped from comparison as a
 value that says nothing ("0", "Y"). And a provider's gender joined patients within
 the group of providers of 125 encounters: the small providers table was read as a
@@ -111,7 +111,7 @@ def test_identifiers_are_never_values_that_say_nothing():
 
 
 def test_a_json_code_list_stays_a_dictionary_beside_the_importers_row_key():
-    """c550633f2 review: the JSON importer writes its own `_record_id` (j + hex, unique)
+    """The JSON importer writes its own `_record_id` (j + hex, unique)
     into every row. A 4-row code list read from JSON is still a code list: that key
     is the importer's, no identifier of the source's entities."""
 

@@ -1,10 +1,9 @@
-"""A term matched as a word of a text: at a word boundary (the text's start or end, or a
-character that is neither a letter nor a digit of any script), whatever its letters'
-case. "diabetes" is a word of "Type 2 diabetes mellitus" and not of "Prediabetes":
-counting the second as the first made "당뇨병 환자" 35 for 8 (2026-10-22). A script
-written without spaces between words (Hangul, kana, Han) has no such boundary: there a
-term is matched as contained. One rule for the compiler's SQL, the SQL other paths wrote
-and the answer's check of what was matched."""
+"""A term matched as a word of a text: at a word boundary (the text's start or end, or a character
+that is neither a letter nor a digit of any script), whatever its letters' case. "diabetes" is a
+word of "Type 2 diabetes mellitus" and not of "Prediabetes": counting the second as the first
+inflates "당뇨병 환자" several times over. A script written without spaces between words (Hangul,
+kana, Han) has no such boundary: there a term is matched as contained. One rule for the compiler's
+SQL, the SQL other paths wrote and the answer's check of what was matched."""
 
 import re
 

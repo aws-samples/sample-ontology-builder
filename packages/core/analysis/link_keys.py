@@ -32,9 +32,9 @@ def _stem(name: str, table: str) -> str:
 # How far past a sampled domain's ends its values may be: this many sample spacings. The
 # true end lies past the end of n values drawn from the range by more than t spacings
 # about once in e^t: at 3, one end in 20, and a child whose values crowd that end (the
-# newest users' events) fell outside one run in a few (2026-10-09, a warehouse copy: a
-# user master's sampled ids stopped 4.3 spacings short of a child's newest, and its join
-# was lost to a run's sample). At 7, once in 1,100; counts of a row's own (1 to 7 beside
+# newest users' events) fell outside one run in a few (on a warehouse copy, a user
+# master's sampled ids stopped 4.3 spacings short of a child's newest, and its join was
+# lost to a run's sample). At 7, once in 1,100; counts of a row's own (1 to 7 beside
 # keys from 100001) lie thousands of spacings away.
 RANGE_SPACINGS = 7
 

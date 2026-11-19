@@ -1,7 +1,7 @@
-"""The interpreter against the reviewer's hand-computed cases (2026-09-27, p1c: time,
-period, period2, rows, cross): synthetic knowledge and rows, no customer data, each with
-the value the reviewer worked out by hand. It runs no compiler; it is part of the normal
-suite and prints how many cases match.
+"""The interpreter against the reviewer's hand-computed cases (time, period, period2,
+rows, cross): synthetic knowledge and rows, no customer data, each with the value the
+reviewer worked out by hand. It runs no compiler; it is part of the normal suite and
+prints how many cases match.
 
 reviewer_cases.jsonl holds each case as data: the snapshot and spec as the models dump
 them, rows with dates tagged ({"d": ...}, {"t": ...}), the hand value ("refuse" for a

@@ -131,7 +131,7 @@ def evaluate_cases(args: argparse.Namespace) -> None:
         # Split where the gold is one question: wrong, and the split path's own error.
         print(f"false splits: {report['false_splits']} (their gold is one question)")
     if report.get("matched_v2") is not None and total:
-        # The comparison by type (finding 5), beside the six-digit one for a release.
+        # The comparison by type, beside the six-digit one for a release.
         # Each path's, and the same by who wrote each gold: its independence.
         for said in independence_lines(report):
             print(said)
@@ -274,7 +274,7 @@ def golden_capture(args: argparse.Namespace) -> None:
 def write_report(path: str, report: object, command: str) -> None:
     """A report kept whole or not at all: what the worker returned is a report (its cases),
     written beside its place and renamed into it. Otherwise the run fails, saying so, and
-    no file is left that could be read as a run (2026-10-01: a run ended without one)."""
+    no file is left that could be read as a run (a run can end without a report)."""
     if not isinstance(report, dict) or not isinstance(report.get("cases"), list):
         sys.exit(f"{command}: the worker returned no report: {str(report)[:300]}")
     partial = f"{path}.partial"

@@ -94,14 +94,14 @@ class BoundJoin:
     aligned_on: tuple[str, str] | None
     evidence: JoinEvidence
     # An aligned join's parent day as a column (its type, its form): the parent's
-    # partitions read are the child row's days, said on it (정의 표 join.snapshot_day).
+    # partitions read are the child row's days, said on it (definition table join.snapshot_day).
     parent_day: BoundColumn | None = field(default=None, compare=False)
     verified_days: tuple[date, date] | None = None
 
     @property
     def on_newest(self) -> bool:
-        """정의 표 join.snapshot_day: a daily snapshot reached by a join not aligned by day,
-        read on its newest day (D4) whatever the child row's day."""
+        """Definition table join.snapshot_day: a daily snapshot reached by a join not aligned
+        by day, read on its newest day (D4) whatever the child row's day."""
         return self.parent.day_key is not None and self.aligned_on is None
 
 
@@ -127,7 +127,7 @@ class BoundColumn:
 
 @dataclass(frozen=True)
 class BoundCodeSet:
-    """A code set (knowledge.CodeSet) as a condition reads it (정의 표 cond.code_set): the
+    """A code set (knowledge.CodeSet) as a condition reads it (definition table cond.code_set): the
     dictionary at its newest partition (`newest`: its statement of every code's days),
     its rows under the set's `key`, kept by its rules, whose `code` is the row's; a member
     on `day`, the counted row's own (None: the dictionary's newest), between the `valid`
@@ -206,11 +206,11 @@ class TimedMeasure:
     rows_in: tuple[BoundRowsIn, ...] = ()
     # Aggregates each row's time since the subject's row before (D13).
     gap: BoundGap | None = None
-    # first/last: the column rows are ordered by (정의 표 agg.first_last).
+    # first/last: the column rows are ordered by (definition table agg.first_last).
     by: BoundColumn | None = None
-    # Aggregates each row's time between two of its dates (정의 표 between).
+    # Aggregates each row's time between two of its dates (definition table between).
     between: BoundBetween | None = None
-    # Counts only its rows within a window of days of another date (정의 표 window).
+    # Counts only its rows within a window of days of another date (definition table window).
     window: BoundWindow | None = None
 
 
@@ -258,7 +258,7 @@ class BoundLater:
 
 @dataclass(frozen=True)
 class BoundSpan:
-    """rows_in over a range of days (정의 표 `rows_in.range`): the other rows' `date` from
+    """rows_in over a range of days (definition table `rows_in.range`): the other rows' `date` from
     `start_days` (in) to `end_days` (out) days after the counted row's `of`."""
 
     date: BoundColumn
@@ -269,8 +269,8 @@ class BoundSpan:
 
 @dataclass(frozen=True)
 class BoundInside:
-    """정의 표 during: the counted row's date (`own`, its column or one it reaches N:1) from
-    a period row's `start` to its `end`, both in, each read as a day."""
+    """Definition table during: the counted row's date (`own`, its column or one it reaches
+    N:1) from a period row's `start` to its `end`, both in, each read as a day."""
 
     own: BoundColumn
     start: BoundColumn
@@ -279,7 +279,7 @@ class BoundInside:
 
 @dataclass(frozen=True)
 class BoundHaving:
-    """정의 표 rows_in.having: what each subject's other rows come to (`agg` of `column`,
+    """Definition table rows_in.having: what each subject's other rows come to (`agg` of `column`,
     None: their number), compared (`op`) with `value`."""
 
     agg: Literal["sum", "count", "count_distinct", "avg", "min", "max"]
@@ -313,9 +313,9 @@ class BoundRowsIn:
     # The counted table's own rows of the day before (a condition's entries,
     # query/sticky.py): read on the question's days moved one day back, never every one.
     day_before: bool = False
-    # 정의 표 rows_in.period: the other rows read in their own days, not the question's.
+    # Definition table rows_in.period: the other rows read in their own days, not the question's.
     period: BoundPeriod | None = None
-    # 정의 표 rows_in.having: the subjects whose other rows come to so much.
+    # Definition table rows_in.having: the subjects whose other rows come to so much.
     having: BoundHaving | None = None
 
     @property
@@ -327,8 +327,8 @@ class BoundRowsIn:
 
 @dataclass(frozen=True)
 class BoundDuring:
-    """정의 표 during: the counted rows inside another table's periods, of the same subject.
-    `rows`: the period rows, tied and read as a rows_in's other rows are (its rules, its
+    """Definition table during: the counted rows inside another table's periods, of the same
+    subject. `rows`: the period rows, tied and read as a rows_in's other rows are (its rules, its
     conditions, every row); `join`: how a period's columns are reached, beside the row it
     holds (`each`: the answer reads them, a row counted once for each period it is in;
     else once, kept when any period holds it)."""
@@ -344,7 +344,7 @@ class BoundDuring:
 
 @dataclass(frozen=True)
 class BoundPoint:
-    """A date of each counted row (정의 표 point.pick): `column` reached N:1 from it, or
+    """A date of each counted row (definition table point.pick): `column` reached N:1 from it, or
     picked (`pick`) among `rows`, the other table's rows of the row's subject; `moment`:
     read as a time (hour, minute), else as its day."""
 
@@ -356,7 +356,7 @@ class BoundPoint:
 
 @dataclass(frozen=True)
 class BoundBetween:
-    """The time from one date of each row to another, in whole units (정의 표 between)."""
+    """The time from one date of each row to another, in whole units (definition table between)."""
 
     start: BoundPoint
     end: BoundPoint
@@ -366,7 +366,7 @@ class BoundBetween:
 @dataclass(frozen=True)
 class BoundWindow:
     """The rows whose date (`column`, reached N:1) is `start_days` (in) to `end_days`
-    (out) days from the anchor's (정의 표 window)."""
+    (out) days from the anchor's (definition table window)."""
 
     source: SpecPath
     column: BoundColumn
@@ -413,7 +413,7 @@ class BoundTopPerGroup:
 
 @dataclass(frozen=True)
 class BoundShareRank:
-    """정의 표 over.top_share: the inner rows outer measures (`measures`, of one ranking)
+    """Definition table over.top_share: the inner rows outer measures (`measures`, of one ranking)
     count, those in the top share by the inner figure `by`, ranked among the rows their own
     `conditions` keep whose figure is above 0; `name`: the inner rows' column saying so, per
     percent."""
@@ -426,7 +426,7 @@ class BoundShareRank:
 
 @dataclass(frozen=True)
 class BoundTopShare:
-    """정의 표 over.top_share: each percent (exact) a row of the answer, its value in the
+    """Definition table over.top_share: each percent (exact) a row of the answer, its value in the
     inner rows' column `tier`; the ranks within the outer groups (`within`, inner columns),
     ties broken by the inner dimensions in order (`order`)."""
 
@@ -466,7 +466,7 @@ class BoundDimension:
     # Two groups, the rows whose subject has rows elsewhere and those without (`column`:
     # the row's own tie column).
     rows_in: BoundRowsIn | None = None
-    # A number's range among these edges (정의 표 dim.bins).
+    # A number's range among these edges (definition table dim.bins).
     bins: tuple[float, ...] = ()
 
 
@@ -498,7 +498,7 @@ class BoundPeriod:
     relative: RelativePeriod | None = None  # as it was asked, when relative
     # The first day the tables read all hold (their first partitions'; None: not known).
     covered_from: date | None = None
-    # A part's period moved from the question's (정의 표 shift.period).
+    # A part's period moved from the question's (definition table shift.period).
     shift: Shift | None = None
 
 
@@ -563,7 +563,7 @@ class BoundSpec:
     parts: tuple[BoundSpec, ...] = ()
     # The question's rows_in: its rows are those whose subject has (or lacks) rows there.
     rows_in: tuple[BoundRowsIn, ...] = ()
-    # A question over an inner one (정의 표 over.inner): the inner query, whose rows are
+    # A question over an inner one (definition table over.inner): the inner query, whose rows are
     # this one's table ("over", columns d0…, m0…).
     inner: BoundSpec | None = None
     # A funnel (D7): its steps, in order.
@@ -576,9 +576,9 @@ class BoundSpec:
     shares: tuple[tuple[str, ...], ...] = ()
     # The question's windows: every figure's rows within days of another date.
     windows: tuple[BoundWindow, ...] = ()
-    # The counted rows inside another table's periods (정의 표 during).
+    # The counted rows inside another table's periods (definition table during).
     during: BoundDuring | None = None
-    # Of a question over an inner one, the inner rows its ranked figures count (정의 표
+    # Of a question over an inner one, the inner rows its ranked figures count (definition table
     # over.top_share).
     top_share: BoundTopShare | None = None
     membership: BoundMembership | None = None

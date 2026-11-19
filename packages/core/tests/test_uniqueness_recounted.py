@@ -1,7 +1,7 @@
 """A column a re-analysis counts and finds repeating is not held unique from the version
-before (review f8e882776 No 1): a hash list once holding three hashes, now one of them
-twice, its columns and row count unchanged. Held, its distinct count folded into the
-count of the rows and answered 3 for 2. Synthetic DuckDB tables only."""
+before: a hash list once holding three hashes, now one of them
+twice, its columns and row count unchanged. Held, its distinct count would fold into the
+count of the rows and answer 3 for 2. Synthetic DuckDB tables only."""
 
 import sys
 import threading

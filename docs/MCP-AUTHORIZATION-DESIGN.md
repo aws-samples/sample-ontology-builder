@@ -548,7 +548,6 @@ Data 스택의 `KNORIA_MCP_SIGNING_GENERATIONS`는 유지할 키 세대 목록�
 
 ## 독립 재검토 반영: 최종 동작
 
-상세 대응표·검증 근거는 [MCP-OAUTH-REVIEW-FIXES.md](MCP-OAUTH-REVIEW-FIXES.md)를 따른다.
 
 - 동의 HTML·HTTP 공통 응답·CloudFront는 `Referrer-Policy: same-origin`이다. 실제 HTTPS
   Chromium 폼으로 로그인·허용·취소·두 탭 흐름을 검사한다. Origin/CSRF 검사를 유지한다.
@@ -597,7 +596,6 @@ Disable/Enable/Delete CloudTrail 이벤트와 계정 수정 revision 경합을 �
 
 ## 4차 검토 보완
 
-상세 동작·실제 Cognito 검증은 [MCP-OAUTH-REVIEW-4-FIXES.md](MCP-OAUTH-REVIEW-4-FIXES.md)를 따른다.
 
 - `/revoke`는 access JWT를 opaque refresh 길이 제한으로 중단하지 않는다. 유효한 access token의
   연결을 철회하고, 알려지지 않은 token에는 같은 200을 반환한다. 긴 refresh 요청 오류는 JSON이다.
@@ -615,7 +613,6 @@ Disable/Enable/Delete CloudTrail 이벤트와 계정 수정 revision 경합을 �
 ## 5차 검토 보완
 
 현재 브라우저 바인딩과 전체 원점 수신자의 digest 적용, report 회전 창, lease 해제 실패 보존,
-leftovers 분류, Q 결합 문자 검사는 [5차 대응표](MCP-OAUTH-REVIEW-5-FIXES.md)를 따른다.
 API·MCP·인가 함수 모두 같은 origin digest를 받으며 평문 origin secret은 Lambda 환경에서 제거한다.
 
 ## 6차 검토 보완
@@ -623,4 +620,3 @@ API·MCP·인가 함수 모두 같은 origin digest를 받으며 평문 origin s
 이름의 Q 꼬리와 원래 o 표기를 함께 검사한다. 복합 결합 문자와 고리 달린 O도 포함한다.
 report/off 설정을 경보로 알리고, 미검증 원점 요청은 위조 viewer 주소와 무관한 공유 호출
 제한을 사용한다. 회전 중 불일치한 정상 요청도 이 제한을 공유한다.
-구현·검증 범위와 공개 DCR 정책 선택은 [6차 대응표](MCP-OAUTH-REVIEW-6-FIXES.md)를 따른다.

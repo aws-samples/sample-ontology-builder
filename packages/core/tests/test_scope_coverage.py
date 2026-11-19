@@ -281,7 +281,7 @@ def test_a_join_past_the_publish_s_time_is_skipped_and_said_one_measured_before_
 
 def test_a_resumed_round_reads_within_what_the_rounds_before_it_left():
     """The publish's budget is one for all its rounds: what the rounds before billed
-    (`done`) is taken off it, not started again each round (review 2026-10-22, F31)."""
+    (`done`) is taken off it, not started again each round."""
     known = snapshot(
         join("member", "team", "team"),
         join("member", "site", "site"),
@@ -319,8 +319,7 @@ def test_a_resumed_round_reads_within_what_the_rounds_before_it_left():
 
 def test_a_join_not_measured_this_publish_keeps_the_figure_published_before():
     """Unmeasured this time (past the budget, the time, a failure), a join that is what it
-    was keeps the figure it was published with; one changed, or measured empty, does not
-    (review 2026-10-22, F12)."""
+    was keeps the figure it was published with; one changed, or measured empty, does not."""
     within, _ = engine()
     before = snapshot(join("member", "team", "team", scope={KEY: 0.0}), terms=[OURS])
     known = snapshot(join("member", "team", "team", coverage=0.9), terms=[OURS])
@@ -346,8 +345,8 @@ def test_a_join_not_measured_this_publish_keeps_the_figure_published_before():
 
 
 def test_a_figure_of_older_data_or_another_source_is_not_carried():
-    """Review e4e2c751a R8: a 0 measured on 10-01's partition, carried unmeasured onto
-    10-02's, refused the join (data.join_unmet_scope) that the new rows meet 10 of 10.
+    """A 0 measured on 10-01's partition, carried unmeasured onto 10-02's, must not refuse
+    the join (data.join_unmet_scope) that the new rows meet 10 of 10.
     Kept only when it is of the same read: the same partitions, the same source."""
     within, _ = engine()
 

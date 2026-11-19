@@ -1,6 +1,6 @@
 """A calendar's key named in several roles, and a line's key made of two columns.
 
-2026-10-27 (a star schema copied to a warehouse): a calendar keyed by days written as a
+On a star schema copied to a warehouse, a calendar keyed by days written as a
 number (20130101) was joined by none of the facts naming it, each in a role of its own
 (the day a row was placed, sent, due): days were no key candidates at all. And a table
 of what each line of a document is tagged with named its line by the document's number

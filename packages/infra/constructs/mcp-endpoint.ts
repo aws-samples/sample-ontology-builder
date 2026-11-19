@@ -180,7 +180,7 @@ export class McpEndpoint extends Construct {
       tracing: Tracing.ACTIVE,
       timeout: Duration.seconds(28),
       // CPU scales with memory: a cold start's init (6.3 s at 1024 MB) outlasted a client's
-      // tool-listing timeout (about 5 s) on a new instance (2026-11-15).
+      // tool-listing timeout (about 5 s) on a new instance.
       memorySize: 2048,
       reservedConcurrentExecutions: 5,
       retryAttempts: 0,

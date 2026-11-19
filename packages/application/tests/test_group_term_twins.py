@@ -1,5 +1,5 @@
 """A group's term reads the bound collections of its services, and a word the knowledge
-alone refuses is refused before the tables are linked (2026-10-28 serial-hash case: a
+alone refuses is refused before the tables are linked (a serial-hash question: a
 group's term pointed at its group-level collections, which one material named and no
 dataset bound, while another material named the same collections by service and those
 were bound; the refusal came only after a linking model call)."""

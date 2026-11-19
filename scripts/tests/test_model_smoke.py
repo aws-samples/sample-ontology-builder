@@ -116,7 +116,7 @@ def test_coverage_repair_smoke_sends_the_loops_own_request_after_the_repair():
     path = next(p for p in paths(model) if p.name == "agent_chat.coverage_repair")
     recorder = Recorder()
     path.run(recorder, model)
-    # A turn field the loop reads that the smoke's turn lacks sent nothing (bf350f7ff).
+    # A turn field the loop reads that the smoke's turn lacks sent nothing.
     assert len(recorder.calls) == 1
     _, request = recorder.calls[0]
     names = [t["toolSpec"]["name"] for t in request["toolConfig"]["tools"] if "toolSpec" in t]

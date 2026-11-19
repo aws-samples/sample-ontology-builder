@@ -220,8 +220,8 @@ def test_the_movement_queries_are_read_within_the_runs_budget_the_smallest_first
 
 def test_a_movement_query_is_bounded_by_its_newest_partitions_whole_never_its_columns():
     """The engine reads a columnar file by more than its columns (an ORC stripe under 8 MiB
-    whole, reads less than 1 MiB apart merged): a read scanned 10.2 times its columns'
-    bound on a warehouse, 2026-10-05. The bound is the newest PAIRS + 1 partitions whole,
+    whole, reads less than 1 MiB apart merged): a read scanned ten times its columns'
+    bound on a warehouse. The bound is the newest PAIRS + 1 partitions whole,
     whatever columns it reads or the profile measured; unknown without a partition size."""
     GiB = 1024**3
     sized = USERS.model_copy(update={"rows": 1_000_000, "partition_bytes": 4 * GiB})
@@ -235,7 +235,7 @@ def test_a_bound_past_the_budget_is_read_on_one_partition_first_and_run_only_if_
     """Its bound not known but as the partitions whole, over the budget: one partition of
     the columns it reads is read first, within an eighth of what is left, and the query is
     run if twice eight times that fits what is left after it (one partition read the full
-    query short by more than half, 2026-10-04); else not, its probe's bytes said, and a
+    query short by more than half); else not, its probe's bytes said, and a
     probe stopped at its cap is counted for what it scanned."""
     from core.analysis.athena import ScanStopped
 
@@ -322,8 +322,8 @@ def test_a_read_past_what_is_left_never_spends_past_the_budget():
 
 
 def test_a_stopped_read_is_charged_what_athena_billed_once_it_ended_not_what_the_stop_saw():
-    """2026-10-06: a wide scan's count jumps past its cap and goes on past the stop (15.5 GB
-    seen at a 5 GB cap's stop, 66.0 GB billed). The read is run through run_query's own
+    """A wide scan's count jumps past its cap and goes on past the stop (several times the
+    cap billed). The read is run through run_query's own
     stop, on an engine that reads on after it: its record and the budget say the bill."""
     from adapters.warehouse.athena import run_query
     from core.analysis.athena import AthenaTarget

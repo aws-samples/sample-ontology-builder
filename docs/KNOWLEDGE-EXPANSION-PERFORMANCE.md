@@ -36,7 +36,7 @@
 ## 합성 I/O 측정
 
 `uv run python scripts/knowledge_performance.py`로 다시 만들 수 있다.
-전체 결과는 `docs/evals/knowledge-performance.json`이다.
+측정 결과 파일은 저장소 밖(로컬 평가 기록)에 둔다.
 
 | 조건 | 이전 방식 | 이번 방식 |
 |---|---:|---:|

@@ -524,7 +524,7 @@ def check_metric(metric: MetricKnowledge, table: TableKnowledge) -> None:
     for f in metric.filters:
         known(f.column, "조건")
         if f.op in ("is null", "is not null"):
-            continue  # no value to type: 2026-10-26 flights, "dep_time is null" refused
+            continue  # no value to type (else "dep_time is null" is refused)
         for value in f.value if isinstance(f.value, list) else [f.value]:
             try:
                 typed(types[f.column], value)
@@ -1463,7 +1463,7 @@ def _where(change: Change) -> str:
 def lost_edits(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot) -> list[str]:
     """The person edits the active version holds whose effect a candidate does not show,
     each named (its kind and what it edits): a re-analysis that drops a person's ruling in
-    silence is not handed off (d5, 2026-10-05). An edit's effect is shown when applying it
+    silence is not handed off. An edit's effect is shown when applying it
     to the candidate again changes nothing; one that no longer applies there is lost."""
     lost = []
     for raw in active.edits:

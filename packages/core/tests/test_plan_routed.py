@@ -1,5 +1,5 @@
 """A question over an inner query whose figure is bucketed in time is the plan's from the
-start (over.inner_calendar; Q1, e5 2026-10-02): its empty buckets count, which a later
+start (over.inner_calendar): its empty buckets count, which a later
 path would leave out. A refusal of the plan, or its own mistake, is the answer: no later
 path reads it the way ruled wrong."""
 
@@ -68,7 +68,7 @@ def test_a_plan_crash_on_it_is_the_answer_its_record_kept_and_no_later_path_read
     assert found.refusal is not None and found.refusal.code == "plan.crash"
     assert found.plan_crash is not None
     # Said as what it is, an internal error kept with the question: not a reason of the
-    # question's own (2026-10-16: "a count per period bucket", of a code set's crash).
+    # question's own (not "a count per period bucket" said of a code set's crash).
     assert found.message == "이 질문을 계산하는 중 내부 오류가 났습니다. 오류는 기록되었습니다."
     assert "버킷" not in found.message
 

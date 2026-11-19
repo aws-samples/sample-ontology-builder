@@ -153,7 +153,7 @@ def definition_choice(
         shown = list(by_structure.values())
         if spec.period is not None or spec.period_relative is not None:
             # A question of a period: the figures that can read it are the options; one
-            # of no time is no answer to it (2026-10-24 purchasing).
+            # of no time is no answer to it.
             shown = [m for m in shown if m.time_column] or shown
         options = [
             *(_document_option(d, same) for d in meanings),

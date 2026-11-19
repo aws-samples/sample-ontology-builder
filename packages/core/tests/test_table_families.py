@@ -313,8 +313,8 @@ def test_a_member_reached_through_a_table_that_joins_it_is_that_table_s_choice()
 
 
 def test_with_a_default_a_joining_table_decides_the_member_only_if_the_question_picked_it():
-    """2026-10-05, customer-015: a path read a game's own table and, through it, that game's
-    user master, the question naming no game; the table it chose decided the member. With a
+    """A path reading a game's own table and, through it, that game's user master, the
+    question naming no game: the table it chose would decide the member. With a
     default, a joining table decides only if the question picked it: else the default is
     answered and said, another member asked back. Without one, as before."""
     from core.knowledge.model import JoinKnowledge
@@ -405,7 +405,7 @@ def test_a_member_whose_label_is_a_sentence_is_named_by_its_table_name():
 
 
 def test_a_member_picked_earlier_in_the_conversation_answers_the_next_question_and_says_so():
-    """2026-10-05, the user: no silent default; a game-less question is asked back, and the
+    """No silent default: a game-less question is asked back, and the
     game the person picks holds for the questions after it in the conversation (`chosen`),
     said; naming another wins; it never reaches a table the person's view lacks."""
     import sys
@@ -493,7 +493,7 @@ def test_every_member_apart_is_one_figure_each_labelled_and_never_a_total():
 
 
 def test_families_read_again_are_the_caller_s_tables_and_an_edited_table_is_read_anew():
-    # Read several times a compile (2026-10-21: 2.7 s of a pair's 3.4 s on 233 tables),
+    # Read several times a compile (most of a pair's compile time on a few hundred tables),
     # the families of one list of tables are worked out once; a table edited is another.
     tables = [master(g) for g in GAMES]
     first = table_families(tables)

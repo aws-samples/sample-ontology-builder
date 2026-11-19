@@ -1,10 +1,10 @@
-"""A dated partition key's day written as a condition is the figures' day (D4a, e5
-2026-10-02; customer adv-008): read as the period on the key, never ANDed with the newest
-partition. ANDed, a day before the newest returned 0 with no word, of a daily snapshot or
-of an event table alike. Both compilers read it through query/key_days.py; a key condition
-no period can say is refused, coded. A question requiring one column to equal two values
-is refused before any SQL (contradiction.in_spec), and no SQL a compiler writes requires
-it (I17, contradiction.contradiction)."""
+"""A dated partition key's day written as a condition is the figures' day (D4a): read as
+the period on the key, never ANDed with the newest partition. ANDed, a day before the
+newest returned 0 with no word, of a daily snapshot or of an event table alike. Both
+compilers read it through query/key_days.py; a key condition no period can say is
+refused, coded. A question requiring one column to equal two values is refused before
+any SQL (contradiction.in_spec), and no SQL a compiler writes requires it (I17,
+contradiction.contradiction)."""
 
 import sys
 from datetime import date
@@ -182,10 +182,10 @@ def test_a_question_s_condition_against_its_metric_s_own_is_refused_by_both():
 
 
 def test_one_figure_s_own_conditions_asking_one_column_two_values_are_refused_by_both():
-    """4f, refusal-codes step 4 (2026-10-03): two conditions of one measure on one column
-    (= one value and = another) meet no row; the figure was 0, or a PlanBug (I17) in the
-    plan. Refused before SQL like any other contradiction, beside a figure that has none;
-    and a figure's CASE asking it is never run."""
+    """Two conditions of one measure on one column (= one value and = another) meet no
+    row; unrefused, the figure would be 0, or a PlanBug (I17) in the plan. Refused
+    before SQL like any other contradiction, beside a figure that has none; and a
+    figure's CASE asking it is never run."""
     pay = "o.pay"
     two = [
         Condition(table=pay, column="platform", op="=", value="aos"),

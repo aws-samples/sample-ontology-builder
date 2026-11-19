@@ -130,5 +130,6 @@ class PromptStore:
             ExpressionAttributeValues={":pk": PK, ":applied": APPLIED},
             ScanIndexForward=False,
             Limit=limit,
+            ConsistentRead=True,
         )
         return [dict(item) for item in response.get("Items", [])]

@@ -1,4 +1,4 @@
-"""A family confirmed to be one population in parts (knowledge/partitions.py, 정의 표
+"""A family confirmed to be one population in parts (knowledge/partitions.py, definition table
 family.combined): measured, proposed, confirmed by a person, and read combined. Synthetic:
 orders kept in two copies of one table, orders_kr and orders_jp, each region's customers'.
 
@@ -203,7 +203,7 @@ def test_rows_elsewhere_of_a_family_read_combined_are_its_members_rows_together(
 
 
 def test_a_date_picked_among_a_family_s_rows_is_picked_among_them_all_and_checked_so():
-    """정의 표 point.pick over the rows together: each customer's first order, from their
+    """Definition table point.pick over the rows together: each customer's first order, from their
     signup (6-01): k1 7-01 (30 days; the cancelled order is none), k2 7-02 (31), j1 6-30
     (29), j2 7-29 (58), averaged: 37. Read from orders_kr alone: k1 and k2 only, 30.5."""
     from core.query.spec import Between, DatePoint
@@ -363,8 +363,8 @@ def test_through_the_answer_a_later_path_reading_one_part_is_refused_not_asked()
 
 
 def test_a_default_filter_s_value_one_part_holds_is_counted_over_the_parts_together():
-    """Eval J 2026-10-21: the default filter's customer is held by one region's copy only;
-    the value probe picked that member, and the gate refused it as one part. The family
+    """The default filter's customer is held by one region's copy only; the value probe
+    picks that member, and the gate must not refuse it as one part. The family
     read combined, the condition on every member's rows, is the figure (k2's in the
     newest partition: 1.0, orders_kr's only)."""
     from datetime import UTC, datetime
@@ -509,8 +509,8 @@ def test_a_confirmation_outlives_a_re_analysis_and_one_no_longer_true_is_named()
 
 
 def test_a_confirmation_carried_by_a_re_analysis_is_not_named_lost_for_its_place():
-    # 2026-10-22: a candidate holding every confirmed family as the active one did was
-    # said to have lost four of five, each confirmed again moved after the others.
+    # A candidate holding every confirmed family as the active one did is not said to
+    # have lost any, though each confirmed again moved after the others.
     from core.knowledge.edit import lost_edits, recorded
 
     kept = recorded(
@@ -652,8 +652,8 @@ def test_a_column_the_import_wrote_is_never_the_measure_of_who_the_rows_are(writ
 
 
 def test_a_term_assumed_of_every_member_is_no_member_read_and_the_family_is_combined():
-    """N-review fix 2: the spec assumed a term referring to both members and reads one;
-    the term's refers are no table read, so the confirmed family is read combined."""
+    """The spec assumed a term referring to both members and reads one; the term's
+    refers are no table read, so the confirmed family is read combined."""
     from core.knowledge.model import TermRef
     from core.query.alike_tables import _read
     from core.query.spec import AssumedTerm

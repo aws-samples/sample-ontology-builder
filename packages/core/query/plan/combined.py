@@ -1,4 +1,4 @@
-"""정의 표 family.combined: a table read with the other members of its family, a family a
+"""Definition table family.combined: a table read with the other members of its family, a family a
 person confirmed is one population cut in parts (knowledge/partitions.py).
 
 The spec names one member and asks it combined (QuerySpec.combined, set by

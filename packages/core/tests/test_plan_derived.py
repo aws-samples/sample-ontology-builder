@@ -242,8 +242,8 @@ def test_a_day_a_snapshot_was_not_taken_is_null_and_reads_null_after():
 
 
 def test_a_snapshot_taken_in_every_period_says_nothing_of_its_days():
-    """derived step 1 (2026-10-03): the plan said a snapshot's empty periods up front, in
-    21 of 21 specs none was empty; it is said only when the rows count one."""
+    """A snapshot's empty periods are not said up front (in most specs none is empty): one
+    is said only when the rows count one."""
     members = Measure(table="x.taken", aggregation="count", label="인원")
     by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
     asked = spec(
@@ -586,7 +586,7 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
         compile_plan(PAYING, other, today_is=T)
     assert refused.value.code == "derive.fields"
     # Its metric's own table written on it is the same words too, as the base counts
-    # them (2026-10-06, avg_sessions_per_player_by_game): read once, as phase 1 does.
+    # them: read once, as phase 1 does.
     tabled = plain.model_copy(
         update={"measures": [base, running.model_copy(update={"table": "dw.pay"})]}
     )
@@ -603,9 +603,9 @@ def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivati
 
 
 def test_the_periods_after_a_snapshot_s_newest_day_are_its_cover_not_missed_days():
-    """derived step 1 (2026-10-03, a daily figure of July on data to 07-29): the two days
-    after the newest were counted as days no snapshot was taken, beside the note that the
-    data ends there; and phase 1 said neither. Said once, as the cover."""
+    """A daily figure of July on data to 07-29: the two days after the newest are not
+    counted as days no snapshot was taken beside the note that the data ends there (phase
+    1 says neither). Said once, as the cover."""
     members = Measure(table="x.taken", aggregation="count", label="인원")
     by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
     asked = spec([members], [by_day], period=Period(start=date(2026, 3, 2), end=date(2026, 3, 7)))
@@ -616,8 +616,8 @@ def test_the_periods_after_a_snapshot_s_newest_day_are_its_cover_not_missed_days
 
 
 def test_a_period_wholly_after_a_snapshot_s_newest_day_is_said_once_as_no_data():
-    """Live golden f762ce60…: a week asked after the data's newest day was said twice, as
-    no data and as blanks after the newest day; phase 1 was made to say it once."""
+    """A week asked after the data's newest day is said once, not twice as no data and as
+    blanks after the newest day; phase 1 says it once too."""
     members = Measure(table="x.taken", aggregation="count", label="인원")
     by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
     asked = spec([members], [by_day], period=Period(start=date(2026, 3, 10), end=date(2026, 3, 12)))
@@ -630,7 +630,7 @@ def test_a_compare_over_a_series_read_back_in_time_is_not_taken_for_a_lookback_n
     """The count of groups not compared (cmpu) is carried after the answer's columns; a
     plan that reads periods back and carries it is not one that carries the groups only
     the lookback holds (LOOKBACK_ONLY): no note is read from columns it does not carry
-    (oracle 10k on d466061a: KeyError 'lbn')."""
+    (it raised KeyError 'lbn')."""
     asked = spec(
         [TOTAL, derived("previous", of=0)],
         [month()],
@@ -688,10 +688,10 @@ def test_a_ratio_of_two_tables_names_both_in_its_note_not_a_meeting_of_dates():
 
 
 def test_a_breakdown_on_the_bucketed_column_itself_walks_no_calendar():
-    """COMPILER-DESIGN §2.3 (d5, 2026-10-05; oracle 5319): the calendar's groups by buckets
-    runs over the breakdowns apart from its time column; one on the column itself (its
-    raw day beside its month) decides the bucket, and the calendar made groups no row is
-    of (a day of none in a month of rows, 0). The rows' groups, then, and no calendar."""
+    """COMPILER-DESIGN §2.3 (oracle seed 5319): the calendar's groups by buckets run over
+    the breakdowns apart from its time column; one on the column itself (its raw day
+    beside its month) decides the bucket, and a calendar would make groups no row is of (a
+    day of none in a month of rows, 0). The rows' groups, then, and no calendar."""
     from core.query.plan.nodes import TimeSpine
 
     raw = Dimension(table="x.events", column="day", label="날")

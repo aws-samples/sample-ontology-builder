@@ -1,7 +1,7 @@
 """A measure naming a metric id the knowledge does not hold (a model's mistyped id): the
 metric its label names, or the one whose id it begins as, read; never refused as a
-figure of no time before the definition ask (2026-10-24 purchasing: "2025년 7월 공급사별
-구매 금액 상위 5곳은?" refused, "총 결제 금액 합계에는 기간을 읽을 시간이 없습니다").
+figure of no time before the definition ask (as "2025년 7월 공급사별 구매 금액 상위
+5곳은?" would be, "총 결제 금액 합계에는 기간을 읽을 시간이 없습니다").
 Synthetic tables only."""
 
 import sys
@@ -108,7 +108,7 @@ def test_a_mistyped_id_reads_the_metric_only_its_label_its_id_and_the_spec_all_n
     data = known(PO, LINES)
     # Its label names two; its id begins as one's; the spec reads that one's vendor.
     assert settle(data, written(MISTYPED)).measures[0].metric == PO.id
-    # Never guessed (review d035bb96e No 3): the label alone with no id alike, the id
+    # Never guessed: the label alone with no id alike, the id
     # alike with no label naming it, or no other part of the spec read beside it.
     for unrepaired in (
         written("metric_0000"),

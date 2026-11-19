@@ -438,8 +438,8 @@ def test_knowledge_that_changes_between_the_apis_pages_is_read_again_from_the_fi
 
 
 def test_knowledge_read_again_as_the_same_bytes_is_sent_its_first_page_only(monkeypatch):
-    # A large project's knowledge tools read it whole on every call (2026-10-23 eval S
-    # review: 5-12 s a call); the bytes the first page names, joined before, are not
+    # A large project's knowledge tools read it whole on every call (5-12 s
+    # a call); the bytes the first page names, joined before, are not
     # sent again. The first page is read every time: what the reader may see is the API's.
     from mcp_contract import data
     from mcp_contract.data import api_pages

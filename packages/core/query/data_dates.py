@@ -1,12 +1,12 @@
 """The data's dates said in an answer's words are the measured ones, never the model's.
 
-A model writing an answer's words (a spec's reason, a SQL path's explanation, the agent's
-composed answer) may say how far the data goes ("데이터의 최신 구매 주문일은 2025-10-21")
-from what it guessed: on 2026-10-21 it said 2025-10-21 where the data's newest order was
-2025-09-21. Every date such words claim as the data's newest or earliest is checked
-against the days measured (each table's cover, knowledge.sql.table_cover, as the answer
-read it, pins and newest data included); a sentence claiming another is dropped, as the
-measured days are said by the answer's own notes (period.no_data, period.covered_until).
+A model writing an answer's words (a spec's reason, a SQL path's explanation, the agent's composed
+answer) may say how far the data goes ("데이터의 최신 구매 주문일은 2025-10-21") from what it
+guessed (2025-10-21 where the data's newest order was 2025-09-21). Every date such words claim as
+the data's newest or earliest is checked against the days measured (each table's cover,
+knowledge.sql.table_cover, as the answer read it, pins and newest data included); a sentence
+claiming another is dropped, as the measured days are said by the answer's own notes
+(period.no_data, period.covered_until).
 """
 
 import re

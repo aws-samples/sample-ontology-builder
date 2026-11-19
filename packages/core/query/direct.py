@@ -285,9 +285,9 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
 
 
 def _code_sets(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
-    """Each code set a column of the catalog is of, with the condition that keeps a row
-    to its members (정의 표 cond.code_set): {code} the column, {day} the row's own day as
-    a DATE. The dictionary is read at its newest partition and by its rules."""
+    """Each code set a column of the catalog is of, with the condition that keeps a row to its
+    members (the definition table's cond.code_set): {code} the column, {day} the row's own day as a
+    DATE. The dictionary is read at its newest partition and by its rules."""
     by_id = {t.id: t for t in snapshot.tables}
     found: dict[str, dict[str, Any]] = {}
     for s in snapshot.code_sets:

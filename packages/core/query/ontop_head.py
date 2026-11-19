@@ -13,8 +13,7 @@ A variable is an RDF term of a value and a datatype: its value where the datatyp
 not NULL, else unbound (a NULL). Here share's value is v3, kept only where its condition
 holds. The native columns that only decide that, sum3, v0 and v2, are not the answer's.
 Shown by position they came back as six columns, a sum twice, a grand total, a 0, the share.
-Of 1354 stored answered runs on the active versions (2026-10-07), 158 had more native
-columns than projected variables.
+About one stored answered run in nine had more native columns than projected variables.
 
 projected() writes that as SQL over the native SQL, one column per variable, named as the
 SPARQL names it:
@@ -28,8 +27,8 @@ Each variable's value is one native column, under casts and COALESCE2(column, co
 A variable whose value is a constant (players_2plus/"0"^^xsd:integer: Ontop proved it) or
 reads several columns is not shown from the native SQL: projected() raises Unread, as it
 does for a function not read here, and the path passes the question on
-(PROJECTION_UNREAD). The native columns are not shown by position then. Of those 1354
-runs a constant came in 3, none of them matching its gold; several columns came in none.
+(PROJECTION_UNREAD). The native columns are not shown by position then. A constant is
+rare in stored runs and matched no gold; several columns never came.
 """
 
 import re

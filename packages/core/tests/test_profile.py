@@ -278,7 +278,7 @@ def test_a_placeholder_out_of_the_sample_is_found_among_the_frequent_values(mark
 
 
 class RefusedAthena(FakeAthena):
-    """Every query refused for who asked (2026-10-06: a grant missing on our catalog)."""
+    """Every query refused for who asked (a grant missing on our catalog)."""
 
     def __call__(self, session, target, sql):
         raise QueryFailed(
@@ -353,7 +353,7 @@ def test_a_profile_query_that_failed_after_reading_is_charged_what_it_scanned(se
 
 def test_a_few_valued_column_knows_the_values_its_sample_missed(session):
     """A flag whose rare value a few rows hold is in no sample of 5,000 of 190,000 rows
-    (2026-10-09, a warehouse copy: 6 rows of a new-user flag's 1): its values are read
+    (6 rows of a new-user flag's 1): its values are read
     over the whole pinned partition, once for every such column. A column of many values
     is not read so; the sample's counts stay the sample's."""
     athena = FakeAthena(

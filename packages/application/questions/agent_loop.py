@@ -77,8 +77,8 @@ WRAP_UP = (
     "further tool except the offered final-answer tool (begin_answer or compose_answer)."
 )
 # The wrap-up of a turn that has asked no data question: its one ask is still admitted
-# (_admitted), so the model is told it may still ask the data part (eval P case 0: told
-# to call no tool, it composed "the data was not read").
+# (_admitted), so the model is told it may still ask the data part (told to call no
+# tool, it composed "the data was not read").
 WRAP_UP_UNASKED = (
     "This turn is at its limit: its context is nearly full or this is its last response. "
     "If the question asks for figures or records from the database and no ask has run, "
@@ -87,8 +87,8 @@ WRAP_UP_UNASKED = (
     "(begin_answer or compose_answer)."
 )
 # Said once the documents' share of a turn is spent while no data question has run
-# (eval P case 0: ten document calls used up the turn, the wrap-up dropped the data
-# question, and the answer said the data was never read).
+# (ten document calls used up the turn, the wrap-up dropped the data question, and the
+# answer said the data was never read).
 DOCUMENTS_SPENT = (
     "Document reading for this turn is at its limit. If the question asks for figures "
     "or records from the database, call ask now for that part; otherwise answer from what "
@@ -497,7 +497,7 @@ class AgentLoop:
                 turn.messages.append({"role": "user", "content": content})
             # The composed answer stays the fallback: a repair that cannot land (its
             # model calls spent, a tool error) answers with it and says what is missing
-            # (Q review No 7: the repair cleared it and the turn failed on its limit).
+            # (the repair cleared it and the turn failed on its limit).
             turn.composed_fallback = {
                 "text": turn.text,
                 "sections": getattr(turn, "answer_sections", []),
@@ -928,7 +928,7 @@ class AgentLoop:
         outcomes are judged in this order all the same (a lost lease before a cancel,
         before a narrowed scope ...). It runs at each step and each published section,
         and read one after another its five reads, the sources' several among them, were
-        a section's 1-7 s delay on a slow link (2026-10-31 live)."""
+        a section's 1-7 s delay on a slow link."""
 
         async def sources() -> None:
             if self.validate_sources:
@@ -1045,7 +1045,7 @@ class AgentLoop:
                 await self.check(turn)
                 # Checked again only past work since (a reply applied, tools run): a check
                 # is some reads of the turn, its question, scope and knowledge, and the
-                # first response waited on four with nothing between them (2026-10-28).
+                # first response waited on four with nothing between them.
                 checked = True
                 if turn.completion_ready:
                     # The final answer and its review were checkpointed together.
@@ -1328,8 +1328,8 @@ class AgentLoop:
                     )
             if await self._composed_before(turn):
                 # The repair's call failed (a provider timeout, a tool error raised): the
-                # answer composed before it stands, its missing parts said (b94768e6c
-                # review #7), as when the repair runs out of model calls.
+                # answer composed before it stands, its missing parts said, as when the
+                # repair runs out of model calls.
                 turn.status = "completed"
             else:
                 turn.status = "failed"
@@ -1413,7 +1413,7 @@ class AgentLoop:
             return
         if not turn.calls or data_asked(turn):
             return
-        # The coverage review's repair needs its response too (Q review No 7).
+        # The coverage review's repair needs its response too.
         repair = int(self.review_coverage is not None and not turn.coverage_repair_attempted)
         responses = turn.model_calls + reserved(schemas) + 1 + DATA_ROOM + repair
         calls = spent(turn) + 1 + DATA_ROOM
@@ -1507,8 +1507,8 @@ class AgentLoop:
         evidence = 0
         admitted: set[int] = set()
         # A data question is admitted first, wherever the response put it: the documents
-        # beside it never take its room (4dbaad930 review F7: three document calls before
-        # an ask at a limit of three dropped the ask, and with it the whole response).
+        # beside it never take its room (three document calls before an ask at a limit of
+        # three dropped the ask, and with it the whole response).
         order = sorted(
             range(len(content)), key=lambda i: content[i].get("toolUse", {}).get("name") != "ask"
         )
@@ -1770,8 +1770,8 @@ class AgentLoop:
                 if call.name in SETTLED_TOOLS:
                     # Asked of rows outside the default for an entity an earlier data
                     # question of this turn found within it: that one's nothing, said; a
-                    # part read again by its id too (2026-10-29 eval AH: get_question of
-                    # the split's asking part brought its card back).
+                    # part read again by its id too (get_question of the split's asking
+                    # part brought its card back).
                     # Read by what the turn found before it (its results leave the calls
                     # once in the transcript, compacted there: found_values is kept).
                     result = settled_against(result, set(turn.found_values))
@@ -1781,7 +1781,7 @@ class AgentLoop:
                     # The engine's choice card is the person's to answer, as the engine
                     # asked it: the model is not shown it to answer or paraphrase.
                     # A split's parts answered beside the one asking are shown with
-                    # its ask, never dropped (R review No 16).
+                    # its ask, never dropped.
                     answered = [
                         text
                         for part in result.get("part_results") or []

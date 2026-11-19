@@ -1,6 +1,6 @@
 """A window anchored on its own column with nothing picked compares each row's date with
-itself: a window before it holds no row, one around it every row (the 5.1 live answer:
-"before" 0 in every group, "after" the whole period). Refused, coded,
+itself: a window before it holds no row, one around it every row ("before" 0 in every
+group, "after" the whole period). Refused, coded,
 with words the reading sent back can act on; so is a window of no days. The days around
 one date are a measure's conditions on its date (filters, between)."""
 

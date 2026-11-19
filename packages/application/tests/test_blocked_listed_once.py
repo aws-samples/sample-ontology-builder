@@ -1,7 +1,7 @@
 """Whether a listed document's derived claims are withheld, from one listing of the
 project's block records (SourceKnowledgeStore.blocking), as each document's own reads
-say (blocked): list_documents' answer view read two records a document (2026-10-23 eval S
-review: 5-14 s a call)."""
+say (blocked): list_documents' answer view read two records a document (5-14 s a
+call)."""
 
 from datetime import UTC, datetime
 

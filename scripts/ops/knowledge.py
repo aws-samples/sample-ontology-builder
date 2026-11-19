@@ -109,7 +109,7 @@ def accept_proposal(args: argparse.Namespace) -> None:
 
 
 def apply_edits(args: argparse.Namespace) -> None:
-    """A person's edits decided outside the web (a ruling the user gave), as an editor's
+    """A person's edits decided outside the web (a ruling given there), as an editor's
     change set applied through the same code as the API: recorded, a new version,
     loaded into the graph. A metric edited needs the API's verification (its SQL run):
     refused here."""

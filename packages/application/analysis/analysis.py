@@ -202,8 +202,8 @@ ANSWERS_SAMPLED = 500
 # What of a publish round's invocation its last work (labels, floors, the version written,
 # the registry's receipts, the run's record) is begun within at least: it reads nothing and
 # keeps nothing, so a round with less stops before it and the next does it. A 6,000-metric
-# source takes about 30 s of it locally since its quadratic parts went (2026-10-21: over
-# 12 minutes before, past the worker's 15).
+# source takes about 30 s of it locally since its quadratic parts went (over 12 minutes
+# before, past the worker's 15).
 FINAL_RESERVE_S = 300.0
 # The share of the function's memory past which a round does not begin the final work.
 FINAL_MEMORY_SHARE = 0.7
@@ -212,8 +212,8 @@ FINAL_MEMORY_SHARE = 0.7
 class ProfilesRefused(Exception):
     """Tables whose profile failed for a cause outside their data (a grant missing, the
     engine's load): the run fails, coded, the tables listed, and nothing is published, so
-    no knowledge is built on what was not read (2026-10-06: 11 of 17 profiles refused a
-    grant, and the version was published active)."""
+    no knowledge is built on what was not read (a version whose profiles were mostly
+    refused a grant was otherwise published active)."""
 
     code = "analysis.profiles_refused"
 
@@ -827,8 +827,8 @@ class Pipeline:
         measuring = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "semantics")  # noqa: E731
         semantics_budget = int(run.budget_bytes * self.semantics_budget_share)
         # The time semantics may spend MOVEMENT_SHARE of it at most: the rest is reserved for
-        # the stages after it. On 2026-10-04 one movement query stopped at its cap spent the
-        # whole share, and the family pick and the person key were not measured.
+        # the stages after it: one movement query stopped at its cap could spend the whole
+        # share, and the family pick and the person key would not be measured.
         movements_budget = int(semantics_budget * MOVEMENT_SHARE)
         with report.phase("time_semantics"):
             fresh, movements = measure_semantics(
@@ -838,8 +838,8 @@ class Pipeline:
             )
         # The reserve and what the movements left of theirs: the scope values (DAYS partitions
         # a read) leave PUBLISH_SHARE of the reserve to the stages read at publish, on the
-        # knowledge as published, so neither starves the other (2026-10-04: the scope values
-        # took it all, and no row identity was read): the row identities (one partition a
+        # knowledge as published, so neither starves the other (the scope values could take
+        # it all, and no row identity be read): the row identities (one partition a
         # table), then the definition pairs (two tables over their newest days).
         left = semantics_budget - sum(
             (m.scanned_bytes or 0) + (m.probe_bytes or 0) for m in movements
@@ -1085,7 +1085,7 @@ class Pipeline:
                 raise RoundPaused
             # The version's write builds its graphs beside everything read so far: started
             # near the function's memory, it thrashes past the invocation's end without a
-            # word (2026-10-22, v80: 2047 of 2048 MB, 7 minutes in its graph modules). What
+            # word (2047 of 2048 MB, 7 minutes in its graph modules). What
             # the measurements left unreachable is freed first; still past
             # FINAL_MEMORY_SHARE, the round stops here and the next does it from its reads.
             process_memory.release()

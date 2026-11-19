@@ -128,7 +128,7 @@ def main() -> int:
         )
     # File uploads: turned on in local.env (FILE-SOURCES.md), as split questions are. On
     # only after the readers are deployed: an API that has the key at all was deployed
-    # with them (b6f80770), one without it was not.
+    # with them, one without it was not.
     api = _api_env()
     from membership_activation import WRITE_KEY, Unknown, switch
     from membership_release import problems as reader_problems

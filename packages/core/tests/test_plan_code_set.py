@@ -1,4 +1,4 @@
-"""A condition on a code set (정의 표 cond.code_set): the row's code a member of the set a
+"""A condition on a code set (definition table cond.code_set): the row's code a member of the set a
 dictionary lists on the row's own day, the dictionary read at its newest partition and by
 its rules; not a member keeps the rows of no code. Only the plan answers it (plan_only)."""
 
@@ -135,7 +135,7 @@ def test_the_direct_catalogs_member_sql_keeps_the_rows_the_plan_keeps():
         assert [tuple(r) for r in _ran(loaded(KNOWN, ROWS), sql)] == answered(_users(op))
 
 
-# A dictionary of no dated partition, its days its time columns' (2026-10-16): its oldest
+# A dictionary of no dated partition, its days its time columns': its oldest
 # day as the newest data measured it (laid over the knowledge as the runner reads it,
 # application/questions/newest_data, test_newest_data_unreadable_day), a placeholder no
 # calendar has.
@@ -180,7 +180,7 @@ def _a_day_by_country(op: str) -> QuerySpec:
 
 @pytest.mark.parametrize("earliest", [None, "2026-01-01", "0000-01-01", "00000000", "2026-02-30"])
 def test_a_day_s_state_by_code_not_in_a_set_plans_whatever_day_the_dictionary_begins(earliest):
-    """2026-10-16: the dictionary's oldest day measured as 0000-01-01 crashed the plan
+    """The dictionary's oldest day measured as 0000-01-01 must not crash the plan
     (plan.crash, "year must be in 1..9999"): a day no calendar has is a day not known,
     and the question is answered as with none."""
     from core.query.settle import by_sense

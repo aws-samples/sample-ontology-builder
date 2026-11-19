@@ -2,9 +2,9 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 /**
- * How the question was read, on the answer itself (the user, 2026-10-05: "중요한 내용이라서.
- * 근데 색상은 은은하게"): the server's words for the reader (reason_shown), quiet, two lines
- * at most and the rest a click away when there is more.
+ * How the question was read, on the answer itself, because the reading matters to the
+ * answer; in quiet colors so it does not compete with it: the server's words for the reader
+ * (reason_shown), two lines at most and the rest a click away when there is more.
  */
 export function AnswerReason({ text }: { text: string }) {
   const { t } = useTranslation('project');

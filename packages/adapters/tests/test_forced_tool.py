@@ -56,7 +56,7 @@ def test_refused_constraints_are_taken_out_and_said_in_the_description():
     assert p["reason"]["description"] == "(minLength: 1; maxLength: 1500)"
     assert p["day"]["format"] == "date"
     assert "format" not in p["code"] and p["code"]["description"] == "(format: iso-3166)"
-    # Taken as they are (2026-10-11, Haiku 5.5): a pattern, a default, a title.
+    # Taken as they are (Haiku 5.5): a pattern, a default, a title.
     assert p["word"] == schema["properties"]["word"]
 
 

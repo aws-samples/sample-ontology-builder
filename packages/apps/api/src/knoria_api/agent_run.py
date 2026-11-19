@@ -35,7 +35,7 @@ def validate_sources(state: Any, turn: AgentTurn) -> None:
     documents, the reader's access and the block listing; then the documents' collection
     heads and their pending imports. It runs at every check of a turn (each published
     section's among them), and read one after another its eight or so round trips were
-    most of a section's delay (2026-10-31 live: 1-6 s a check at 50-1,500 ms a read)."""
+    most of a section's delay (1-6 s a check at 50-1,500 ms a read)."""
     store = state.source_knowledge
     project = turn.project_id
     access = getattr(state, "document_access", None)

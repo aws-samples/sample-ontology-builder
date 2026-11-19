@@ -2,7 +2,7 @@
 
 A data result the host shows cut at its first rows (views: data_truncated) says how many
 there are in all (total_rows, counted) or that there are more (row_count). The model
-still wrote "단말이 1,000건입니다" of 14,181 rows cut at 1,000 (2026-10-28). Each section
+could still write "단말이 1,000건입니다" of 14,181 rows cut at 1,000. Each section
 citing that calculation, or the whole text when none is cited, is held to it
 (result_claims.count_held): the shown number said as the count becomes the total, or "at
 least" that number when it was not counted.

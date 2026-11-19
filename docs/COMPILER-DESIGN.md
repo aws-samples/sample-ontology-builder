@@ -563,7 +563,7 @@ DECIMAL AVG는 입력을 각각 DOUBLE로 변환한 뒤 평균을 낸다. 컴파
 이는 임의 정밀도 평균이 아니다. 개별 값을 binary64로 읽으므로 큰 값의 하위 자릿수가 사라질 수
 있다. DECIMAL `[10^37+1,-10^37]`의 수학적 평균은 0.5지만 DOUBLE 입력 평균은 0.0이며 실제
 Athena에서도 확인됐다. 이 경계를 테스트에서 0.5로 숨기지 않는다. SUM을 DOUBLE로 바꾸지는
-않는다. 상세 범위와 기록은 [DECIMAL 평균 후속 보완](decimal-average-followup.md)을 본다.
+않는다.
 
 REAL/FLOAT 조건값을 비교할 때에는 유한한 binary64 값이 binary32 왕복 뒤에도 정확히 같은
 부분집합(`0.5`, `5e-1`, `-5E-1` 등)을 지원한다. `0.1`, `1e-1`처럼 SQL literal의 타입 승격에

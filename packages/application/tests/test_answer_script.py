@@ -74,7 +74,7 @@ def test_the_loop_repairs_a_slip_with_one_short_call_only_when_one_is_found():
 
 
 def test_only_the_slip_in_the_prose_is_replaced_never_its_quoted_or_coded_twin():
-    """11-19 review: replaced() changed the whole reply, so "该" quoted or in code was
+    """replaced() once changed the whole reply, so "该" quoted or in code was
     rewritten too. Read and replaced only where it stands outside quotes and code."""
     text = '该기기는 3개 서비스에 등록돼 있습니다. 코드 `该`와 인용 "该"는 원문 그대로입니다.'
     assert stray_runs(text, "ko", READ) == ["该"]

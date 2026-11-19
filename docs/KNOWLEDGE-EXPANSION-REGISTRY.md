@@ -49,7 +49,7 @@ BM25는 업무 정의만 색인하고 원문 메타데이터·시간·사용자 
 ```sh
 uv run python scripts/knowledge_recommendation_eval.py \
   docs/evals/knowledge-synthetic.json \
-  --out docs/evals/knowledge-synthetic-result.json
+  --out docs/local/knowledge-synthetic-result.json
 ```
 
 이 기준선은 검색 10/10, 오동일 판정 0, 동일 의미 추천 누락 1이다.

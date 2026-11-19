@@ -1,6 +1,6 @@
-"""A name the answer filtered by that several rows of its table hold (Chinook, 2026-10-25:
-two playlists named "Music", ids 1 and 8): counted together, as the SQL reads them, and
-said, so the reader knows the name was not one thing.
+"""A name the answer filtered by that several rows of its table hold (two playlists named "Music",
+ids 1 and 8): counted together, as the SQL reads them, and said, so the reader knows the name was
+not one thing.
 """
 
 from collections.abc import Callable
@@ -59,10 +59,10 @@ _NUMERIC = ("tinyint", "smallint", "int", "integer", "bigint", "float", "real", 
 
 
 def _rendered(table: TableKnowledge, c: Condition) -> str | None:
-    """A condition as the probe's SQL holds it, its values literals of the column's type
-    as the plan writes them (plan.lower_values.typed: `score >= 10` a number, never the
-    text '10', 4b350ef47 review 3); None for one it does not say (a code set, a reading
-    of a sticky value, a value not of the column's type, a column the table lacks)."""
+    """A condition as the probe's SQL holds it, its values literals of the column's type as the plan
+    writes them (plan.lower_values.typed: `score >= 10` a number, never the text '10'); None for one
+    it does not say (a code set, a reading of a sticky value, a value not of the column's type, a
+    column the table lacks)."""
     from core.query.plan.lower_values import typed
 
     if c.code_set or c.reading:
@@ -118,9 +118,9 @@ def shared_name_notes(
     for c in _candidates(snapshot, spec):
         table = snapshot.table(c.table)
         key = _key(table)
-        # Read with every condition the spec holds the table to (its rows the answer
-        # kept, "playlist_id 1" beside the name: d035bb96e review 5), never the name
-        # alone; a measure's own condition on it, or one not said, says nothing.
+        # Read with every condition the spec holds the table to (its rows the answer kept,
+        # "playlist_id 1" beside the name), never the name alone; a measure's own condition on it,
+        # or one not said, says nothing.
         if any(f.table == c.table for m in spec.measures for f in m.filters):
             continue
         held = [_rendered(table, f) for f in spec.filters if f.table == c.table]

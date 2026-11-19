@@ -315,7 +315,7 @@ export class DataStack extends Stack {
     const group = new CfnCollectionGroup(this, 'SearchGroup', {
       name: `${collectionName}-group`,
       generation: 'NEXTGEN',
-      // NextGen refuses DISABLED (CreateCollectionGroup, 2026-11-17 in ap-northeast-2).
+      // NextGen refuses DISABLED (CreateCollectionGroup in ap-northeast-2).
       standbyReplicas: 'ENABLED',
       capacityLimits: {
         minIndexingCapacityInOcu: 0,

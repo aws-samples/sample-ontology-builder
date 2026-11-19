@@ -124,8 +124,8 @@ RETRY_TRIES = 3
 
 
 # How long a stopped query is looked at for what it scanned once it ends: Athena goes on
-# counting past StopQueryExecution, and what it counts is billed (2026-10-06, a wide ORC
-# table: 15.5 GB seen at a 5 GB cap's stop, 66.0 GB once cancelled).
+# counting past StopQueryExecution, and what it counts is billed (a wide ORC table: 15.5 GB
+# seen at a 5 GB cap's stop, 66.0 GB once cancelled).
 STOPPED_WAIT_S = 30.0
 
 

@@ -22,12 +22,8 @@
 
 ## 변경과 검토
 
-- [DECIMAL 평균 후속 보완](decimal-average-followup.md): native 확인, 평균 타입, 감사 조회와 로컬 로그 마스킹
-- [2026-11-08 전체 리뷰 보완](project-review-fixes-2026-11-08.md): 수치 경계, 문서 감사, 스트림 인증, 시도 상태와 flow 정리
-- [2026-11-05 리뷰 수정](review-fixes-2026-11-05.md): 변경 내용, 검증 결과, 배포 전 확인 사항
 - [HEAD 대비 저장 spec 영향](COMPILE-IMPACT.json): 같은 입력의 상태 전이와 SQL 변경 집계
-- [새 되묻기의 수동 검토](evals/review-ambiguity-analysis.json): 동일 질문의 spec 변형 5개와 실제 관계 의미
-- [진행·승인 기록](PROGRESS.md): 과거 구현과 보안 변경 근거.
+- [보안 변경 기록](SECURITY-CHANGES.md): IAM·신뢰 관계를 바꾼 배포의 보안 diff와 승인.
   배포 승인 도구는 배포 버전 이후에 추가된 `보안 diff` 행을 확인합니다.
 - `reviews/`: 개별 변경 검토 기록
 - `local/`: 커밋하지 않는 환경별 설정과 측정 결과

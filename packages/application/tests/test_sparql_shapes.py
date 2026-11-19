@@ -104,7 +104,7 @@ def test_a_group_key_the_select_writes_out_again_is_read_by_its_name():
 
 
 def test_the_answer_s_columns_are_the_sparql_s_variables_as_ontop_s_head_makes_them():
-    """2026-10-06: Ontop's SQL shown by position gave item_type_share six columns (a sum
+    """Ontop's SQL shown by position gave item_type_share six columns (a sum
     twice, a grand total, a 0, the share). The translator's head says how each projected
     variable is made: the path runs the SQL over Ontop's that makes those alone, in the
     SPARQL's order and names. With no head it runs Ontop's SQL as it is. A variable the
@@ -165,7 +165,7 @@ def test_the_answer_s_columns_are_the_sparql_s_variables_as_ontop_s_head_makes_t
 
 
 def test_ontop_s_sql_reads_a_containment_as_a_word_whatever_the_case():
-    """2026-10-22: a text's containment is read whatever its letters' case on every path."""
+    """A text's containment is read whatever its letters' case on every path."""
     ran: list[str] = []
     native = 'SELECT r1."d" AS "d1" FROM "dw"."users" r1 WHERE r1."d" LIKE \'%Diabetes%\''
     run, _ = path(

@@ -58,7 +58,7 @@ PHASES: tuple[Phase, ...] = (
 )
 # Phases this release reads and does not yet write: a release before it fails reading a
 # step of a phase it does not know (its AnalysisStepProgress.phase). Written from the
-# release after this one is deployed (2026-10-21: scope_coverage); emptied then.
+# release after this one is deployed; emptied then.
 UNWRITTEN: frozenset[Phase] = frozenset({"scope_coverage"})
 Unit = Literal["tables", "queries", "version"]
 UnitState = Literal["running", "failed", "completed"]

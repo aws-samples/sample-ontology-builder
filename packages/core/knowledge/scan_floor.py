@@ -15,17 +15,17 @@ version before at each publish): the days differ between runs, so their texts ar
 reads. The pool is carried from the source's newest version, candidate or active: a
 candidate's reads were reads, whatever was decided of its answers. A version discarded for
 a defect of its measurements (its sizes or bounds wrong: VersionDecision.
-measurement_defect) takes its samples out of every pool (d5, 2026-10-05). Pooling only
+measurement_defect) takes its samples out of every pool. Pooling only
 lowers a least ratio, so it never makes a floor less safe. A sample
 holds for the file layout it was read under (format and stripe or row group size: the
 engine reads a small ORC stripe whole): one of another layout is dropped. A floor is
-proposed where MIN_SQL distinct texts of MIN_SHAPES kinds of read say it (d5's ruling,
-2026-10-05); with fewer, the table stays unvalidated, its samples said (n, spread).
+proposed where MIN_SQL distinct texts of MIN_SHAPES kinds of read say it; with fewer, the
+table stays unvalidated, its samples said (n, spread).
 
 Before any proposal is promoted to scan_floor (which refuses), an answer whose scanned /
 estimated ratio falls under the table's live floor must disable that floor at answer
 time (logged; the refusal ignores it until the next publish derives it again): an error
-toward answering, never toward a wrong refusal (d5, 2026-10-05). Nothing refuses by a
+toward answering, never toward a wrong refusal. Nothing refuses by a
 proposal, so until then the answers' samples join at publish.
 """
 

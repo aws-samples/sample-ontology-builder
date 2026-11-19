@@ -183,11 +183,11 @@ def test_a_series_longer_than_the_rows_shown_keeps_its_newest_buckets(monkeypatc
 
 
 def test_a_gap_of_a_partition_key_beside_the_period_s_date_reads_every_partition():
-    """Regression (hypothesis, 1.1 gate): a gap by the partition key paid_on, the period on
-    the one event date shipped_on (C3b). It differed while the compiler read the
+    """Regression (found by hypothesis): a gap by the partition key paid_on, the period
+    on the one event date shipped_on (C3b). It differed while the compiler read the
     partitions by the period's range; a lag never measured reads every partition
-    (knowledge/sql.py partition_pin, since 2026-09-29), so a July shipment paid in June's
-    partition is reported as the interpreter counts it."""
+    (knowledge/sql.py partition_pin), so a July shipment paid in June's partition is
+    reported as the interpreter counts it."""
     pay = _table(
         "o.pay",
         [

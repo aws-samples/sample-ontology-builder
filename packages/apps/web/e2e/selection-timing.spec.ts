@@ -601,7 +601,7 @@ for (const order of permutations)
       await publish(3, leaves);
       await expect(page.getByRole('cell', { name: /^CURRENT-/ })).toHaveCount(5);
       await expect(agentWorking(page)).toHaveCount(0);
-      // Results seen live keep their place and order (fa96af1e3: no move into a separate
+      // Results seen live keep their place and order (no move into a separate
       // consolidated block): every result once, the live ones as they were certified, and
       // the held ledger with its own step.
       const finalOrder = (

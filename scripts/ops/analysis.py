@@ -165,9 +165,8 @@ def scope_probe(args: argparse.Namespace) -> None:
 
 def move_run_bodies(args: argparse.Namespace) -> None:
     """Every analysis run record kept whole on its item moved to S3: counted (a dry run)
-    unless --apply (adapters.persistence.analysis_store). Moved all on 2026-10-26; left
-    for runs a release before the move writes after a rollback to it, which the readers
-    refuse until moved."""
+    unless --apply (adapters.persistence.analysis_store). Kept for runs a release before
+    the move writes after a rollback to it, which the readers refuse until moved."""
     from knoria_ops import deployed_settings
 
     from adapters.persistence.analysis_store import move_inline_records

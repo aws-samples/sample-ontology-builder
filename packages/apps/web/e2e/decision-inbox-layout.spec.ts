@@ -65,7 +65,7 @@ test('a short desktop window keeps the whole deck reachable and the conversation
     await page.setViewportSize({ width: 1440, height: 480 });
     await showcase(page, id, { review: true });
     await page.goto(`/projects/${id}`);
-    // The deck sits in the conversation sidebar since e7467aa8b; its last card, the
+    // The deck sits in the conversation sidebar; its last card, the
     // sources, is reached by scrolling the sidebar, never the page.
     const deck = page.locator('.knowledge-deck');
     const last = deck.getByRole('button', { name: '소스 보기', exact: true });

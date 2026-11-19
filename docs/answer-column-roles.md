@@ -133,13 +133,13 @@ Ontop 최소 coverage는 저장된 실제 SPARQL·head·native SQL을 운영 역
 공개 기록에는 집계와 해시만 둔다.
 
 2026-11-07의 첫 실행(v5)과 보완 기록은
-[`answer-column-roles-v1-followup.json`](evals/answer-column-roles-v1-followup.json)에 있다.
+로컬 평가 기록에 있다.
 당시 승인된 58문항 배치를 한 번 실행했으며, 실측 후보는 완료 기준을 충족하지 못했다.
 여기서 발견한 행 제한 단계의 메타데이터 전달 결함은 이후 오프라인 회귀로 수정했다.
 v5 원본과 판정은 그대로 보존했다.
 
 새 동의를 받은 v6는 `bc62b3bf9` 후보로 58문항을 정확히 한 번 실행했다.
-기록은 [`answer-column-roles-v6.json`](evals/answer-column-roles-v6.json)에 있다.
+기록은 로컬 평가 기록에 있다.
 구 검사기는 58 PASS, 새 검사기는 57 PASS·1 UNVERIFIED이며,
 남은 한 건은 미리 정한 `computed_projection` 지원 밖 경로다.
 이 58문항 묶음에서는 기존 검사기가 헤더 추론으로 검증하던 한 건을 v1이
@@ -164,7 +164,7 @@ Ontop 최소 생산자 coverage는 사전에 고정한 오프라인 캡처로
 최종 저장 및 API 재읽기까지 검증한다. 직접 SQL의 명시적 `unknown`도 보존할
 계약이며, 이를 지원하는 지표 역할로 바꿔서 통과시키지 않는다.
 잘못된 모델 작성 `via`의 복구는
-별도 [후속 과제](invalid-via-recovery-backlog.md)로 추적한다.
+별도 후속 과제로 추적한다.
 
 ## 후속 지원: 집계 결과의 상수 배율
 

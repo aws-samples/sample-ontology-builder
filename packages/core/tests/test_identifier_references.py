@@ -7,8 +7,8 @@ from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 
 
 def test_nothing_to_rename_is_the_model_itself_not_a_copy_of_every_node():
-    """2026-10-21: a publish's registration copied its whole active snapshot to rename no
-    table (650 MB, 8 s on a 233-table project), and the worker ran out of time."""
+    """A publish's registration copying its whole active snapshot to rename no table
+    (650 MB, 8 s on a 233-table project) runs the worker out of time."""
     metric = MetricKnowledge(
         id="t.m",
         name="m",

@@ -207,8 +207,8 @@ def test_a_day_as_a_date_is_that_day_at_midnight_as_a_timestamp():
 )
 def test_a_day_keys_alike_as_a_midnight_timestamp_a_date_or_its_text(gold_form, answer_form):
     """A gold's day in any of its forms ('2026-06-01 00:00:00.000', DATE '2026-06-01',
-    '2026-06-01') is one key with a right answer's in any other (gold r2, e5 2026-10-02):
-    a day spine shown with its midnight never fails an answer by its calendar day."""
+    '2026-06-01') is one key with a right answer's in any other: a day spine shown with
+    its midnight never fails an answer by its calendar day."""
     written = {"timestamp(3)": "{} 00:00:00.000", "date": "{}", "varchar": "{}"}
 
     def by(form):

@@ -56,8 +56,8 @@ FAMILY_OWN_COLUMNS = 2
 # (column, type) pairs. Two lists of tables of one shape each are grouped alike.
 _Shape = tuple[str, str, int, frozenset[tuple[str, str]]]
 # The families of the lists of tables read most recently, by their shapes: a compile reads
-# them several times over one knowledge (2026-10-21: 7 times, 2.7 s of a 3.4 s pair's
-# compile on a 233-table project), each the same pairwise comparison of every table. A
+# them several times over one knowledge (7 times, 2.7 s of a 3.4 s pair's compile on a
+# 233-table project), each the same pairwise comparison of every table. A
 # table edited (a column, its type or role) is another shape: computed anew.
 _FAMILIES: OrderedDict[tuple[_Shape, ...], tuple[str, ...]] = OrderedDict()
 _FAMILIES_KEPT = 8
@@ -67,17 +67,17 @@ _FAMILIES_LOCK = threading.Lock()
 def _shape(table: TableKnowledge) -> _Shape:
     """Of its own columns only: a partition key or a column a flattened document export
     writes into every array child (json_files.SYSTEM: its row and parent keys, its position)
-    is in every table of its kind, not a template's. 2026-10-21: 110 array children of one
-    `value` column each, beside their partition keys and _parent_id/_record_id, were one
-    "family", and each child's metrics were carried to the 110 others."""
+    is in every table of its kind, not a template's: else array children of one `value`
+    column each, beside their partition keys and _parent_id/_record_id, are one "family",
+    and each child's metrics are carried to all the others."""
     pairs = frozenset(
         (c.name.lower(), c.type.lower())
         for c in table.columns
         if not c.partition_key and c.name.lower() not in STRUCTURAL
     )
     # Its width, the floor read on (FAMILY_COLUMNS), counts its partition keys: a region's
-    # copy of a four-column template and its date is a whole table's shape (2026-10-22
-    # review F10). Not the export's own columns: an array child is one column wide.
+    # copy of a four-column template and its date is a whole table's shape. Not the
+    # export's own columns: an array child is one column wide.
     keys = sum(1 for c in table.columns if c.partition_key and c.name.lower() not in STRUCTURAL)
     return (table.id, table.role, len(pairs) + keys, pairs)
 
@@ -156,12 +156,11 @@ def table_labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
 
 
 # A label that reads as a sentence (an analysis that wrote a table's description as its
-# label) names nothing. Measured on 2026-10-02 over the Korean knowledge then kept: the
-# tables' names were at most 27 characters, the descriptions written as labels at least
-# 50. Re-measured on 2026-10-18 over every project's active knowledge in ko, en and ja
-# (11,000 labels): the longest label was 55 characters (a field path named as a term),
-# English labels pressed against the old bound of 40 (translations shortened to "Abn."
-# to fit it). The bound is a backstop; the sentence is what names nothing.
+# label) names nothing. Tables' names run to 27 characters and descriptions written as
+# labels from 50; over knowledge in ko, en and ja the longest label was 55 characters (a
+# field path named as a term), and English labels pressed against a bound of 40
+# (translations shortened to "Abn." to fit it). The bound is a backstop; the sentence is
+# what names nothing.
 NAME_LENGTH = 60
 
 # What makes a label a sentence, in any of the knowledge's languages: a final period

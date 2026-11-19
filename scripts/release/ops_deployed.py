@@ -1,6 +1,6 @@
 """knoria_ops with the deployed worker's KNORIA_* settings loaded first: `evaluate` invokes
-the worker asynchronously, which reads them before knoria_ops would load them itself
-(2026-10-06). n3-parallel.sh runs its evaluations through this."""
+the worker asynchronously, which reads them before knoria_ops would load them itself.
+n3-parallel.sh runs its evaluations through this."""
 
 import sys
 

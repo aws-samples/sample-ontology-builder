@@ -1,4 +1,4 @@
-"""The plan compiler alone on the answer path (5b, 2026-10-07): its refusal is the answer's
+"""The plan compiler alone on the answer path: its refusal is the answer's
 reason, and its own mistake (plan.crash, plan.render_mismatch) is coded, logged at ERROR by
 the spec's digest, its record kept with the answer, and passed on to a later path: never
 another compiler's reading, never uncaught."""
@@ -86,8 +86,8 @@ def test_a_refusal_of_the_plan_is_the_answer_s_reason_coded_and_passed_on():
 
 
 def test_a_plan_crash_is_coded_kept_logged_and_passed_on(caplog, monkeypatch):
-    """2026-10-05, b6: a PlanBug could not be reproduced, its spec stored nowhere. The
-    answer keeps the record (the spec compiled, the exception, the plan's frames), logged
+    """A PlanBug must be reproducible, its spec stored somewhere: the answer keeps the
+    record (the spec compiled, the exception, the plan's frames), logged
     at ERROR by its hash alone; the path ends there (no retry reads a crash again) and a
     later path tries."""
     from core.query.plan import check
@@ -201,9 +201,9 @@ def test_a_value_s_digest_is_of_its_json_as_written_unescaped():
 
 
 def test_a_spec_is_answered_on_knowledge_with_connection_descriptions():
-    """2026-10-18: with connection descriptions attached, the grounding check after a
-    compile asked the compiled spec for a `reads` it never had: every QuerySpec answer of
-    such a project crashed into the later paths. The tables it reads are its SQL's."""
+    """With connection descriptions attached, the grounding check after a compile must not
+    ask the compiled spec for a `reads` it never has, crashing every QuerySpec answer of
+    such a project into the later paths. The tables it reads are its SQL's."""
     described = SHOP.model_copy(deep=True)
     described._source_context = {"terms": []}
     found, fell, ran = _asked(BY_STATUS, described)

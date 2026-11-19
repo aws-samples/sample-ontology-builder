@@ -1,7 +1,7 @@
 """One resource of the deployed app stack, by its type and logical-ID prefix.
 
 DescribeStackResources returns at most 100 resources and the app stack holds more
-(220 on 2026-11-05): a function added late (OperatorWorker) was not in that page.
+(about 220): a function added late (OperatorWorker) was not in that page.
 ListStackResources is paged, so every page is read.
 """
 

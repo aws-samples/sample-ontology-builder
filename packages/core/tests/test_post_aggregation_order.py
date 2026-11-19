@@ -1,4 +1,4 @@
-"""After the rows are aggregated, one order (D11, decided 2026-10-02): every derived figure
+"""After the rows are aggregated, one order (D11): every derived figure
 over every group, then compare keeps groups, then the first n per group, then top/offset,
 then the rows shown. A group whose best row fails a compare keeps its best row that holds
 ("the top year per country among years of at most X"), as SQL's HAVING comes before its

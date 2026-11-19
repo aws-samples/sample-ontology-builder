@@ -660,7 +660,7 @@ class QuestionRunner(TermLearning, NewestData):
         stoppable_factory = runner.model_client
         runner = copy(runner)
         # Every model call the question makes, on every path, counted as it returns: what a
-        # question ending without an answer of its own is billed (db2943084 review 6).
+        # question ending without an answer of its own is billed.
         spent = Spent()
         runner.model_client = lambda: StoppedClient(stoppable_factory(), stop.requested, spent)
         # Every query the question runs, on every path, billed to its answer.
@@ -669,7 +669,7 @@ class QuestionRunner(TermLearning, NewestData):
             finished = runner._answered(question, scope, watch, stop, billed)
             # Its tokens are every model response the question received, on every path,
             # counted as each came (Spent): a path that failed, was refused for its
-            # form or was ended by a stop spent them too (2b385c754 review 3).
+            # form or was ended by a stop spent them too.
             said = finished.get("answer")
             if isinstance(said, Answer):
                 finished["answer"] = said.model_copy(update={"tokens": spent.tokens})
@@ -709,8 +709,8 @@ class QuestionRunner(TermLearning, NewestData):
         check_stopped(stop.requested)  # stopped before it began (waiting in the queue)
         if self.knowledge_search is not None and self.version is None:
             # The collection scales to nothing when idle; one question's search woken now
-            # is awake by the time its tables are linked (2026-11-17: a cold search's three
-            # 4 s reads all timed out, a warm one answers in 0.3 s).
+            # is awake by the time its tables are linked (a cold search's three 4 s reads
+            # all timed out, a warm one answers in 0.3 s).
             _SEARCHES.submit(self.knowledge_search.warm, question.project_id)
         # The path now trying and its step, for the person watching the question run, and
         # the paths tried before it that did not answer.
@@ -1098,7 +1098,7 @@ class QuestionRunner(TermLearning, NewestData):
         tables, columns = snapshot._hidden or (frozenset(), frozenset())
         with span("search.knowledge", behind=behind) as record:
             # A help, never a wait: past its budget the question is linked without it
-            # (the largest project's 51 questions, 2026-11-17: p50 0.45 s, one 6.3 s).
+            # (over a large project's questions: p50 0.45 s, the slowest 6.3 s).
             running = _SEARCHES.submit(
                 self.knowledge_search.find,
                 snapshot,
@@ -1262,7 +1262,7 @@ class QuestionRunner(TermLearning, NewestData):
                     fresh=fresh,
                     stopped=stopped,
                     # A relative period past the data's newest day, counted to it too: under
-                    # pins as well, by the pinned newest days (K review fix 3).
+                    # pins as well, by the pinned newest days.
                     count_to_the_data=True,
                     response_language=response_language,
                 )

@@ -118,7 +118,7 @@ class SearchUnavailable(RuntimeError):
 def endpoint_region(host: str) -> str:
     """The region of a collection's endpoint: <id>.<region>.aoss.amazonaws.com, or
     <id>.aoss.<region>.on.aws as a NextGen collection's is (CloudFormation's
-    CollectionEndpoint, measured 2026-11-17)."""
+    CollectionEndpoint)."""
     parts = host.split(".")
     if len(parts) == 5 and parts[1] == "aoss" and parts[3:] == ["on", "aws"]:
         region = parts[2]

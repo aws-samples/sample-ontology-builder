@@ -276,7 +276,7 @@ def upper_bound(table: TableKnowledge) -> int | None:
     reads a columnar file by more than its columns (Trino reads an ORC stripe under 8 MiB
     whole and merges reads less than 1 MiB apart, a Parquet file's alike), so a bound of
     the columns' bytes or widths is no bound; on a warehouse of 30 to 55 columns a stripe,
-    a read scanned 10.2 times its column bound (2026-10-05). A format's columns bound its
+    a read scanned 10.2 times its column bound. A format's columns bound its
     reads only where its measured scanned / estimated ratios show it. None: no partition
     size known. A bound only decides whether a read is tried, its one partition read first
     when past what is left: each read is stopped past what the budget has left
@@ -431,7 +431,7 @@ class _Budget:
             read = read.model_copy(update={"probe_bytes": probed})
             # Run on a probe only with half of what is left to spare: one partition's scan
             # read the full query short by more than half (20.7 GB stopped at its cap on a
-            # table whose probe said it fit, 2026-10-04), and what it spent is gone.
+            # table whose probe said it fit), and what it spent is gone.
             if 2 * (PAIRS + 1) * probed > self.left:
                 return read.model_copy(update={"outcome": "semantics.over_budget"}), None
         try:
@@ -457,7 +457,7 @@ UNMEASURED_SNAPSHOT = "a daily snapshot's figure; how it counts in time is not m
 # The rules the paths that write their own query are sent about time are prompts
 # (core/prompts/query/semantics/): how a namesake is read (reading: the QuerySpec path
 # picks it in code, by the question's sense of time); a mean per bucket (per-bucket: D9 by
-# over.inner, Q1, e5 2026-10-02, what the plan answers, said to the paths after it); a
+# over.inner, Q1, what the plan answers, said to the paths after it); a
 # period the data does not wholly hold yet (covered: over what it holds, said; the answer
 # then says how far).
 
@@ -609,8 +609,8 @@ def propose_labels(snapshot: KnowledgeSnapshot, run: str) -> KnowledgeSnapshot:
 def shows_dynamics(snapshot: KnowledgeSnapshot) -> bool:
     """Whether any column of the knowledge shows `dynamics` (dynamics_shown): the paths
     send their lifecycle rule (query/semantics/sticky) only then. A rule about what no
-    column shows is one more thing for the model to read wrongly (7 lifecycle cases on
-    v30, which has no dynamics measured, asked a reading of a column that has none)."""
+    column shows is one more thing for the model to read wrongly (on knowledge with no
+    dynamics measured, lifecycle questions asked a reading of a column that has none)."""
     return any(dynamics_shown(c) for t in snapshot.tables for c in t.columns)
 
 

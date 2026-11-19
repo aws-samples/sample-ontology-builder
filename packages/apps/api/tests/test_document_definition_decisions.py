@@ -136,7 +136,7 @@ def test_a_question_asks_which_definition_and_the_pick_holds_in_its_conversation
     clarification = asked["answer"]["clarification"]
     assert clarification["kind"] == "choice" and clarification["term"] == "Active vendor"
     labels = [o["label"] for o in clarification["options"]]
-    # An English question is asked back in English (16ef4439e).
+    # An English question is asked back in English.
     assert labels[0] == "Document definition (Purchasing policy.pdf)"
     assert labels[1].startswith("Active vendors") and len(labels) == 2
     assert asked["answer"]["sql"] == ""

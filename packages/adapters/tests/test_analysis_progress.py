@@ -122,7 +122,7 @@ def test_an_observation_failure_does_not_fail_or_repeat_a_query():
 
 
 def test_a_phase_not_yet_written_is_not_written_and_one_not_known_is_not_read(progress):
-    # scope_coverage (2026-10-21) is read by this release and written from the next: a
+    # scope_coverage is read by this release and written from the next: a
     # release before it fails reading a step of a phase it does not know.
     from application.analysis.progress import UNWRITTEN
 

@@ -1,20 +1,18 @@
 """A period of a calendar the data or the project defines (a fiscal year, its quarter,
 a year the business counts its own way) is that definition's, never the writer's.
 
-2026-10-27: "회계연도 2013년 매출" was written as 2012-07-01..2013-06-30, "by the July
-convention" of a well-known sample dataset, while the data's own date table held a
-fiscal-year column defining another FY2013; the sales table did not join it, and the
-answer was a guess said as a figure. The writer said so itself: it listed the period's
-words as its own reading (`assumed_terms`), pointing at that column, and wrote days
+"회계연도 2013년 매출" written as 2012-07-01..2013-06-30, "by the July convention" of a well-known
+sample dataset, while the data's own date table holds a fiscal-year column defining another FY2013
+that the sales table does not join, is a guess said as a figure. The writer says so itself: it lists
+the period's words as its own reading (`assumed_terms`), pointing at that column, and writes days
 instead of reading it.
 
-So a stated period whose words name such a calendar, or that the writer read through a
-column it does not read, has days no one stated: read once more, told to filter on the
-column defining it or ask back; written so again, asked back here. What defines it for
-the question is a project term the spec used (one the knowledge holds: a name the writer
-lists that no term has defines nothing, review f8e882776 #4), what the person said when
-asked (`answered`): read as they say, never asked again, or the days themselves when the
-question writes both whole ("회계연도 2013년(2013-04-01~2014-03-31)", review #5).
+So a stated period whose words name such a calendar, or that the writer read through a column it
+does not read, has days no one stated: read once more, told to filter on the column defining it or
+ask back; written so again, asked back here. What defines it for the question is a project term the
+spec used (one the knowledge holds: a name the writer lists that no term has defines nothing), what
+the person said when asked (`answered`): read as they say, never asked again, or the days themselves
+when the question writes both whole ("회계연도 2013년(2013-04-01~2014-03-31)").
 """
 
 import re

@@ -131,7 +131,7 @@ class RefusingClient(Client):
 
 @pytest.mark.parametrize("status", [400, 403, 422])
 def test_an_ask_refused_before_intake_names_no_result(status):
-    # 2026-11-02: a turn listing an ask that stored no question held its whole request
+    # A turn listing an ask that stored no question held its whole request
     # (the browser waits for every declared result) and hid finished answers beside it.
     async def scenario():
         tools, turn, call, _client, _checks = setup("ask")

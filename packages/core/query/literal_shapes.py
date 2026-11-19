@@ -1,6 +1,6 @@
-"""A condition's literal written unlike every value its column holds: compared as it is,
-it meets no row, and the answer's nothing is the literal's, not the data's (U review No
-43: '2026-07-31 00:00:00' against values written 2026-07-31T04:58:44.921Z).
+"""A condition's literal written unlike every value its column holds: compared as it is, it meets no
+row, and the answer's nothing is the literal's, not the data's ('2026-07-31 00:00:00' against values
+written 2026-07-31T04:58:44.921Z).
 
 A value's shape is its characters' kinds in order (a digit 9, a letter a, every other
 character itself): "2026-07-31T04:58:44.921Z" is "9999-99-99a99:99:99.999a". A literal of

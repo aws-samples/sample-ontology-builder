@@ -14,7 +14,7 @@ from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts, Sources, source_or_404
 
 # The runs a page of a source's analyses holds. A run is one item where it is kept, at
-# most 400 KB (DynamoDB's item limit; one of 202 tables was 129 KB on 2026-10-11): ten
+# most 400 KB (DynamoDB's item limit; one of 202 tables was 129 KB): ten
 # are at most 4 MB, under the 6 MB a Lambda answers (lambda_handler.LIMIT), however many
 # runs the source has had.
 RUNS_PAGE = 10

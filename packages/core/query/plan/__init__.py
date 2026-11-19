@@ -104,7 +104,7 @@ class PlanCompiled:
     column_schema: ColumnSchema | None = None
     code_columns: dict[str, str] = field(default_factory=dict)
     name_columns: dict[str, str] = field(default_factory=dict)
-    # 정의 표 id.per_group: d{i} -> the other identifier its breakdown's rows may be by.
+    # Definition table id.per_group: d{i} -> the other identifier its breakdown's rows may be by.
     kind_columns: dict[str, str] = field(default_factory=dict)
     # A time series longer than an answer kept its newest periods.
     newest_kept: bool = False
@@ -223,7 +223,7 @@ def compile_plan(
     asked = in_spec(snapshot, spec)
     if asked is not None:
         raise Unsupported(SPEC_CODE, column=asked)
-    # 정의 표 family.combined: a table read with its family's members, planned on their
+    # Definition table family.combined: a table read with its family's members, planned on their
     # rows' cover together (plan/combined.py).
     view, members = combined_view(snapshot, spec)
     try:
@@ -412,8 +412,8 @@ def _name_column(bound: BoundSpec, d: BoundDimension) -> str:
 def _base_table(snapshot: KnowledgeSnapshot, bound: BoundSpec) -> str:
     """The table whose source the SQL runs in (the answer path's run_sql reads it from
     the knowledge): the counted table, and of a question over an inner one the inner
-    query's, as phase 1's (compiler/over.py). "over" is no table of the knowledge: the
-    flip of 2026-10-06 failed every over question on it (StopIteration)."""
+    query's, as phase 1's (compiler/over.py). "over" is no table of the knowledge: read as
+    one, every over question failed (StopIteration)."""
     while bound.inner is not None:
         bound = bound.inner
     table = bound.tables[0].id

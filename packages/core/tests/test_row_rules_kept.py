@@ -2,8 +2,7 @@
 (its prompt, its compile, its probes and its guard each read a copy: a document's labels
 added, a person's pick). Kept by what decides them, bound to the copy's own tables and
 joins; walked again when any of that changes. A knowledge that excludes nothing walks
-nothing (2026-10-23 eval S review: 0.15-0.45 s a walk on a 233-table project, several a
-question)."""
+nothing (a walk takes tenths of a second on a few hundred tables, several a question)."""
 
 import sys
 from pathlib import Path

@@ -1,7 +1,7 @@
 """What the SPARQL writer is sent back, and how it ends: once for each kind of wrong, then
 refused by its code with what was wrong, never asked a third time; an answer cut off at
-the output limit is never asked again. Seen in release 5's evaluations: a text-date
-partition bounded with typed dates in most first answers, now and then twice."""
+the output limit is never asked again. A text-date partition bounded with typed dates is
+the common first wrong, now and then twice."""
 
 import hashlib
 from datetime import date
@@ -107,19 +107,16 @@ def test_an_answer_cut_off_at_the_output_limit_is_never_asked_again():
 def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes_the_asked():
     # The SPARQL writer writes its own query, so it narrows a period to the part the data
     # holds (COVERED); the QuerySpec writer writes the period asked and code says the part
-    # held (2026-10-05: COVERED had it write "7월" as 07-01..07-29). Its prompt is byte for
-    # byte as it was
-    # (with 6.1's terse-join contract, 6.2c's relative periods and "A / B", 6.2's code
-    # set rule, the lifecycle rule (STICKY), the time breakdown asked only when the
-    # question asks one, a population picked first, the top percents of subjects, and
-    # the question's calendar reference day instead of the data clock, an ask-back
-    # option saying the words it leaves unread, words saying who asks setting no condition
-    # and written in asked_as, a defined calendar read from the data, each measured by
-    # prompt-ab; explicit record-list sources additionally checked through two
-    # synthetic ledger/upload-history author-to-review cases, 2026-11-01;
-    # explicit denominator populations checked against hand-counted NULL worlds).
-    # The reference-level join-ID rule is covered by test_intent_join_catalog's
-    # synthetic prompt/schema checks; it has not yet had a live-model prompt-ab run.
+    # held (COVERED would have it write "7월" as 07-01..07-29). Its prompt is byte for byte
+    # as pinned (with the terse-join contract, relative periods and "A / B", the code set
+    # rule, the lifecycle rule (STICKY), the time breakdown asked only when the question
+    # asks one, a population picked first, the top percents of subjects, the question's
+    # calendar reference day instead of the data clock, an ask-back option saying the
+    # words it leaves unread, words saying who asks setting no condition and written in
+    # asked_as, a defined calendar read from the data, explicit record-list sources and
+    # explicit denominator populations).
+    # The reference-level join-ID rule is covered by test_intent_join_catalog's synthetic
+    # prompt/schema checks; it has no live-model prompt-ab run.
     # Every rule written (system_all); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
     covered = text("query/semantics/covered")
@@ -237,7 +234,7 @@ def test_the_sparql_writer_alone_is_told_a_repeated_thing_is_counted_by_its_id()
 
 
 def test_words_saying_who_asks_set_no_condition_and_are_not_asked_back():
-    """L review fix 5 (case 35): "(관리자 계정 기준)" was asked back as a term. Who asks is
-    the session's to say; the rule says such words set no row condition."""
+    """The words "(관리자 계정 기준)" are not asked back as a term. Who asks is the
+    session's to say; the rule says such words set no row condition."""
     assert "Words saying who is asking or as whom" in intent.system()
     assert "never asked\n  back" in intent.system()

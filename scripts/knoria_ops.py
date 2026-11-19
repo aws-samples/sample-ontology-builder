@@ -171,7 +171,7 @@ ASYNC_WAIT = 1500
 def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) -> dict[str, Any]:
     """The worker run as invoke does, without holding a connection open while it runs: an
     asynchronous invocation, its result kept by the worker under ops-results/ and polled
-    for (2026-10-06: a 10-minute synchronous response was lost with the worker done)."""
+    for (a synchronous response held ten minutes open can be lost with the worker done)."""
     import uuid
 
     from adapters.persistence.artifacts import S3ArtifactStore
@@ -184,7 +184,7 @@ def invoke_async(function: str, payload: dict[str, Any], *, poll: float = 10.0) 
         return invoke(function, payload)
     lambdas = boto3.client("lambda")
     # Where the invoked function keeps it: its own bucket, read from its configuration (no
-    # Settings here: a command may run before load_deployed_settings, 2026-10-06).
+    # Settings here: a command may run before load_deployed_settings).
     config = lambdas.get_function_configuration(FunctionName=function)
     store = S3ArtifactStore(config["Environment"]["Variables"]["KNORIA_ARTIFACT_BUCKET"])
     lambdas.invoke(FunctionName=function, InvocationType="Event", Payload=body)
