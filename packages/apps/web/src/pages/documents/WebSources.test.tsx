@@ -131,6 +131,20 @@ test('a site is found, its sections chosen with caps, and started only once conf
   });
 });
 
+test('the add window is as small as its address until the pages are found; Enter finds them', async () => {
+  const create = vi.spyOn(webApi, 'create').mockResolvedValue({ source });
+  vi.spyOn(webApi, 'read').mockResolvedValue({ source, preview, report: null });
+  show();
+  await userEvent.click(await screen.findByRole('button', { name: /^웹사이트/ }));
+  const dialog = screen.getByRole('dialog', { name: '웹 사이트' });
+  expect(dialog).toHaveClass('sources-modal', 'web-source-dialog');
+  expect(dialog).not.toHaveClass('web-source-dialog-found');
+  await userEvent.type(screen.getByLabelText('시작 URL'), 'https://docs.example.com/{Enter}');
+  expect(create).toHaveBeenCalledWith('p', 'https://docs.example.com/');
+  expect(await screen.findByText(/페이지 3개/)).toBeVisible();
+  expect(dialog).toHaveClass('web-source-dialog-found');
+});
+
 test('a source read past its caps says by how much and is imported only with larger caps', async () => {
   const over = {
     ...source,

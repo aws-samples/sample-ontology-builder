@@ -30,6 +30,7 @@ import { DocumentLoading } from './DocumentLoading';
 import { AddDocumentDialog, LibraryDocumentDialog } from './DocumentLibraryDialogs';
 import { useCollections, useWebSources } from './useDocumentLibrary';
 import { documentLibrary, type LibraryEntry } from '../../lib/document-library';
+import { webWorking } from '../../lib/web-sources';
 import './documents.css';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
@@ -157,6 +158,62 @@ function DocumentRow({
   );
 }
 
+/** A folder's or website's state, in the colours of a file's: done, working or failed. */
+function rootStatus(entry: Exclude<LibraryEntry, { kind: 'file' }>) {
+  const phase = entry.collection?.import.phase;
+  if (phase)
+    return phase === 'review'
+      ? 'analyzed'
+      : phase === 'failed'
+        ? 'failed'
+        : ['uploaded', 'preparing', 'analyzing'].includes(phase)
+          ? 'processing'
+          : undefined;
+  if (entry.kind !== 'web') return undefined;
+  return entry.web.phase === 'failed' ? 'failed' : webWorking(entry.web) ? 'processing' : undefined;
+}
+
+/** A folder or website reads as one more row of the list; it opens its own window. */
+function LibraryRootRow({
+  entry,
+  onOpen,
+}: {
+  entry: Exclude<LibraryEntry, { kind: 'file' }>;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation('documents');
+  const status = rootStatus(entry);
+  const collection = entry.collection;
+  return (
+    <button type="button" className="document-row" onClick={onOpen}>
+      {entry.kind === 'web' ? <Globe aria-hidden="true" /> : <FolderOpen aria-hidden="true" />}
+      <span className="document-row-name">
+        <strong title={entry.name}>{entry.name}</strong>
+        <small>
+          {t(`library.${entry.kind}`)}
+          {collection &&
+            ` · ${t(entry.kind === 'web' ? 'library.pages' : 'library.files', {
+              count: collection.documents || collection.import.total,
+            })}`}
+        </small>
+        <small className="document-purpose">
+          {entry.kind === 'web' ? entry.web.start_url : t('list.generalDocument')}
+        </small>
+      </span>
+      <span className="document-row-state">
+        <span className="document-status" data-status={status}>
+          {status === 'processing' && <span className="activity-dot" aria-hidden="true" />}
+          {collection
+            ? t(`collection.phase.${collection.import.phase}`)
+            : entry.kind === 'web'
+              ? t(`web.phase.${entry.web.phase}`)
+              : ''}
+        </span>
+      </span>
+    </button>
+  );
+}
+
 /**
  * The project's documents: drop or choose files to have them analysed into the
  * knowledge; open one to read it beside what its analysis found.
@@ -188,7 +245,6 @@ export function DocumentsView({
   useLayoutEffect(() => onOpenedChange?.(opened !== null), [opened, onOpenedChange]);
   const [adding, setAdding] = useState(false);
   const [openedRoot, setOpenedRoot] = useState<Exclude<LibraryEntry, { kind: 'file' }>>();
-  const [rootTab, setRootTab] = useState<'documents' | 'proposals' | 'knowledge'>('documents');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [purpose, setPurpose] = useState<'all' | 'general' | 'connection'>('all');
@@ -292,53 +348,7 @@ export function DocumentsView({
                       current={opened === current.id}
                     />
                   ) : (
-                    <button
-                      type="button"
-                      className="document-row"
-                      onClick={() => {
-                        setRootTab('documents');
-                        setOpenedRoot(current);
-                      }}
-                    >
-                      {current.kind === 'web' ? (
-                        <Globe aria-hidden="true" />
-                      ) : (
-                        <FolderOpen aria-hidden="true" />
-                      )}
-                      <span className="document-row-name">
-                        <strong title={current.name}>{current.name}</strong>
-                        <small>
-                          {t(`library.${current.kind}`)}
-                          {current.collection &&
-                            ` · ${t(current.kind === 'web' ? 'library.pages' : 'library.files', {
-                              count:
-                                current.collection.documents || current.collection.import.total,
-                            })}`}
-                        </small>
-                      </span>
-                      <span className="document-row-state">
-                        <span className="document-status">
-                          {current.collection
-                            ? t(`collection.phase.${current.collection.import.phase}`)
-                            : current.kind === 'web'
-                              ? t(`web.phase.${current.web.phase}`)
-                              : ''}
-                        </span>
-                        <ChevronRight size={16} aria-hidden="true" />
-                      </span>
-                    </button>
-                  )}
-                  {current.kind !== 'file' && current.collection?.import.phase === 'review' && (
-                    <Button
-                      className="library-review-entry"
-                      variant="secondary"
-                      onClick={() => {
-                        setRootTab('knowledge');
-                        setOpenedRoot(current);
-                      }}
-                    >
-                      {t('library.review')}
-                    </Button>
+                    <LibraryRootRow entry={current} onOpen={() => setOpenedRoot(current)} />
                   )}
                 </li>
               ))}
@@ -379,7 +389,6 @@ export function DocumentsView({
           key={root.id}
           projectId={projectId}
           entry={root}
-          initialTab={rootTab}
           canEdit={canEdit}
           onClose={() => setOpenedRoot(undefined)}
         />
