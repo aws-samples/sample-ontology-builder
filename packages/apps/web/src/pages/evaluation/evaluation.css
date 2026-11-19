@@ -216,6 +216,12 @@
 .evaluation-launch .select-control > svg {
   right: 12px;
 }
+.evaluation-launch-prompt-set input {
+  font-family: var(--font-mono);
+}
+.evaluation-launch-prompt-set .form-error {
+  padding: 6px 10px;
+}
 .evaluation-launch > footer {
   display: flex;
   align-items: center;
