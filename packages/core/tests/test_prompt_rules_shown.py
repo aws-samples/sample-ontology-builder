@@ -52,8 +52,12 @@ PLAIN = snapshot(
 # Direct and SPARQL's default result windows and explicit temporal axes were measured
 # with wide synthetic A/B and actual generated queries over fixed data (2026-11-07).
 # Per-path receipts and preserved failures: docs/evals/common-ordering-model-summary.json.
+# Restructured 2026-11-19 into numbered sections with the same rules, its examples taken
+# from evaluation questions and prompt-ab fixtures written as placeholders: prompt-ab on
+# the fixture N=3 equal on every count; compound N=9 refused 6->7, compile_error 2->0,
+# split 57/57; multilingual N=2 equal (docs/local/review/prompt-rewrite).
 BEFORE = {
-    intent: "85058efa3bd669e3195bbe81499ea90f49c247940c7ca0713dec4ae467e714d0",
+    intent: "a48924e7aa0a39a43cd75800c73c2e50a723869178dfa2ed55bbfc553f80bf72",
     sparql: "b277a47d04d6ccdf36907b2a2212505efaff76c0f10d1ead2b6167ca37695fd7",
     direct: "2b0eb8a03917df7bc35ccbd48babd09857e84a7aa2ab1a381ac95ddbfce811ab",
 }
