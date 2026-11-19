@@ -2449,41 +2449,30 @@ button.sources-panel-preview:hover .mini-graph circle {
   overflow-y: auto;
 }
 
-/* Keep the analysis overview still while each table column scrolls independently.
-   Short and narrow windows retain page scrolling so every control stays reachable. */
-@media (min-width: 800px) and (min-height: 720px) {
-  .sources-modal-wide .source-tab-panel[data-tab='analysis'] {
-    overflow: hidden;
-  }
+/* The analysis tab reads as one page: its overview, the attached documents and the
+   table list follow each other and the panel scrolls once. No list is boxed into its
+   own small scroller (the table list pages by 50; its search stays in reach). */
+.sources-modal-wide .analysis-flow-column ul,
+.sources-modal-wide .analysis-flow-attachments .analysis-flow-column,
+.sources-modal-wide .analysis-table-list {
+  max-height: none;
+  overflow: visible;
+}
 
-  .sources-modal-wide .analysis-progress {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-  }
+.sources-modal-wide .analysis-table-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 8px;
+  background: rgb(var(--surface-rgb) / 92%);
+  backdrop-filter: blur(12px);
+}
 
-  .sources-modal-wide .analysis-progress > * {
-    flex-shrink: 0;
-  }
-
-  .sources-modal-wide .analysis-flow {
-    flex: 1;
-    min-height: 110px;
-  }
-
-  .sources-modal-wide .analysis-flow-column ul {
-    max-height: none;
-  }
-
-  .sources-modal-wide .analysis-problems,
-  .sources-modal-wide .analysis-progress > .form-error {
-    flex-shrink: 1;
-    min-height: 0;
-    max-height: 140px;
-    overflow-y: auto;
-    scrollbar-width: thin;
-  }
+.sources-modal-wide .analysis-problems,
+.sources-modal-wide .analysis-progress > .form-error {
+  max-height: 140px;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .dialog,
