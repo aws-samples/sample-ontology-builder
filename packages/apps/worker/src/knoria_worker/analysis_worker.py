@@ -627,7 +627,7 @@ def _evaluate_registered(
     path: AnswerPath = (
         "agent" if _AGENT is not None and _AGENT.enabled(project_id, run.requested_by) else "engine"
     )
-    if run.fingerprint != execution_config(runner, settings, path)[0]:
+    if run.fingerprint != execution_config(runner, settings, path, run.prompt_set)[0]:
         message = "평가 도중 코드나 실행 설정이 변경되었습니다. 현재 조건에서 새 평가를 시작하세요."
         store.fail_queued(project_id, run_id, message)
         return {"failed": message}
@@ -643,7 +643,11 @@ def _evaluate_registered(
         message = "평가를 요청한 사용자의 프로젝트 권한을 확인하지 못했습니다."
         store.fail_queued(project_id, run_id, message)
         return {"failed": message}
+    from core import prompts
+
     try:
+        # The run's prompts, a candidate's set too, for this invocation only.
+        prompts.use(run.prompt_set if run.prompt_set != prompts.pinned_id() else None)
         execute(
             store,
             runner,
@@ -661,6 +665,7 @@ def _evaluate_registered(
         )
     finally:
         # Nothing of this invocation's run is kept by the warm container for the next.
+        prompts.use(None)
         if path == "agent" and hasattr(_AGENT, "release"):
             _AGENT.release()
         process_memory.release()

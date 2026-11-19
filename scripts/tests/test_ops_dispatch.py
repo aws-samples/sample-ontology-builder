@@ -39,6 +39,8 @@ RUNS = {
     "diff-versions": ("versions", "diff_knowledge"),
     "compare-versions": ("versions", "compare_versions"),
     "carried": ("versions", "carried_edits"),
+    "prompts-push": ("prompts", "push_set"),
+    "prompts-list": ("prompts", "list_sets"),
     "promote": ("versions", "decide_version"),
     "discard": ("versions", "decide_version"),
     "inventory": ("copying", "inventory"),

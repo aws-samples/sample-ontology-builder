@@ -68,6 +68,8 @@ elif command == "uv":
             child(["ci_status", *args[2:]])
         if args[:2] == ["python", "scripts/precommit.py"]:
             done(code=settings.get("hook", 0))
+        if args[:2] == ["python", "-c"] and "bundled_id" in args[2]:
+            done("b" * 64)
         if args[:2] == ["python", "scripts/rollback_check.py"]:
             done("object read", settings.get("rollback", 0))
         if args[:2] == ["python", "scripts/release/progress_union.py"]:

@@ -54,7 +54,9 @@ test "$(git rev-parse HEAD)" = "$sha"
 uv sync -q --frozen
 pnpm install --frozen-lockfile >"$logs/install.log" 2>&1
 pnpm --filter @knoria/web build >"$logs/web.log" 2>&1
-(cd packages/infra && KNORIA_COMMIT=$sha pnpm exec cdk diff Knoria-App --exclusively >"$logs/cdkdiff.log" 2>&1)
+# The diff names the prompt set deploy-app will store and pin (scripts/ops/prompts.py).
+prompt_set=$(uv run -q python -c 'from core.prompts import bundled_id; print(bundled_id())')
+(cd packages/infra && KNORIA_PROMPT_SET=$prompt_set KNORIA_COMMIT=$sha pnpm exec cdk diff Knoria-App --exclusively >"$logs/cdkdiff.log" 2>&1)
 if grep -q 'IAM Statement Changes\|IAM Policy Changes' "$logs/cdkdiff.log" && [ "${KNORIA_APPROVAL:-}" != never ]; then
   echo 'IAM CHANGE in the diff: write its security-diff row, then KNORIA_APPROVAL=never'; exit 3
 fi

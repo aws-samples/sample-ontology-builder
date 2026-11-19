@@ -734,6 +734,7 @@ export default {
   '컬럼 이름 {{value0}}은 영문 소문자·숫자·밑줄만 쓸 수 있습니다.':
     'Column name {{value0}} may contain only lowercase letters, numbers, and underscores.',
   '컬럼 이름이 겹칩니다.': 'Column names are duplicated.',
+  '저장된 프롬프트 세트를 찾을 수 없습니다.': 'The stored prompt set was not found.',
   '코드나 실행 설정이 바뀌었습니다. 새 평가를 시작하세요.':
     'The code or execution settings changed. Start a new evaluation.',
   '턴 상태가 바뀌었습니다. 다시 중지해 주세요.': 'The turn status changed. Try stopping it again.',
