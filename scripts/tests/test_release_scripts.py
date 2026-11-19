@@ -72,7 +72,7 @@ elif command == "uv":
             done("b" * 64)
         if args[:2] == ["python", "scripts/rollback_check.py"]:
             done("object read", settings.get("rollback", 0))
-        if args[:2] == ["python", "scripts/release/progress_union.py"]:
+        if args[:2] == ["python", "scripts/release/append_union.py"]:
             child([sys.executable, *args[1:]])
         if args[:3] == ["python", "scripts/release/ops_deployed.py", "evaluate"]:
             out = Path(args[args.index("--out") + 1])
@@ -472,14 +472,14 @@ def test_mise_tasks_forward_arguments_and_lint_shell_when_available():
 
 
 @pytest.mark.parametrize("theirs,code", [("| old |\n| theirs |\n", 0), ("| changed |\n", 1)])
-def test_progress_union_keeps_both_appends_and_refuses_removed_base(tmp_path, theirs, code):
+def test_append_union_keeps_both_appends_and_refuses_removed_base(tmp_path, theirs, code):
     path = tmp_path / "progress.md"
     text = (
         f"<<<<<<< HEAD\n| old |\n| ours |\n||||||| base\n| old |\n=======\n{theirs}>>>>>>> branch\n"
     )
     path.write_text(text)
     done = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/release/progress_union.py"), str(path)],
+        [sys.executable, str(ROOT / "scripts/release/append_union.py"), str(path)],
         capture_output=True,
         text=True,
     )
