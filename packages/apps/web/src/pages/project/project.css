@@ -2449,9 +2449,10 @@ button.sources-panel-preview:hover .mini-graph circle {
   overflow-y: auto;
 }
 
-/* The analysis tab reads as one page: its overview, the attached documents and the
-   table list follow each other and the panel scrolls once. No list is boxed into its
-   own small scroller (the table list pages by 50; its search stays in reach). */
+/* The analysis tab: its overview and the stages stay put; below them the attached
+   documents and the table list scroll together, as one region (no list boxed into
+   its own small scroller; the table list pages by 50, its search stays in reach).
+   Short or narrow windows scroll the whole tab so every control stays reachable. */
 .sources-modal-wide .analysis-flow-column ul,
 .sources-modal-wide .analysis-flow-attachments .analysis-flow-column,
 .sources-modal-wide .analysis-table-list {
@@ -2466,6 +2467,33 @@ button.sources-panel-preview:hover .mini-graph circle {
   padding-block: 8px;
   background: rgb(var(--surface-rgb) / 92%);
   backdrop-filter: blur(12px);
+}
+
+@media (min-width: 800px) and (min-height: 720px) {
+  .sources-modal-wide .source-tab-panel[data-tab='analysis'] {
+    overflow: hidden;
+  }
+
+  .sources-modal-wide .analysis-progress {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .sources-modal-wide .analysis-progress > * {
+    flex-shrink: 0;
+  }
+
+  .sources-modal-wide .analysis-progress > .analysis-flow {
+    grid-template-rows: none;
+    align-content: start;
+    flex: 1 1 auto;
+    min-height: 160px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
 }
 
 .sources-modal-wide .analysis-problems,
