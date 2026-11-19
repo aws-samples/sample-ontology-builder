@@ -3129,7 +3129,7 @@
      "knowledge"
     ],
     "summary": "Promote Candidate",
-    "description": "Apply a candidate: the active version becomes it, recorded with who and why, as an\noperator's promotion is (knoria_ops.py promote); the version it replaces stays, to go\nback to. Only a candidate made from the active version: one made from an earlier\nversion lacks what was published since (people's edits among them), and is refused,\nnever forced from here; its analysis run again makes one over the active version.",
+    "description": "Apply a candidate: the active version becomes it, recorded with who and why, as an\noperator's promotion is (knoria_ops.py promote); the version it replaces stays, to go\nback to. Only a candidate made from the active version: one made from an earlier\nversion lacks what was published since (people's edits among them), and is refused,\nnever forced from here; its analysis run again makes one over the active version.\n\nAs a change applied from the screen is, only on the impact its editor read (its\ntoken), past the evaluation of it, and never breaking or changing a held answer\n(impact_reading.held_back) unless the editor said it is meant.",
     "operationId": "promote_candidate_projects__project_id__knowledge_versions__number__promote_post",
     "parameters": [
      {
@@ -3156,7 +3156,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/Decision"
+        "$ref": "#/components/schemas/Promotion"
        }
       }
      }
@@ -22891,6 +22891,18 @@
       "type": "boolean",
       "title": "Run",
       "default": true
+     },
+     "candidate": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Candidate"
      }
     },
     "type": "object",
@@ -27597,6 +27609,65 @@
      "role"
     ],
     "title": "ProjectOut"
+   },
+   "Promotion": {
+    "properties": {
+     "evaluation_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 240
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Id"
+     },
+     "evaluation_revision": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evaluation Revision"
+     },
+     "acknowledge_unverified": {
+      "type": "boolean",
+      "title": "Acknowledge Unverified",
+      "default": false
+     },
+     "base_version": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Base Version"
+     },
+     "impact_token": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Impact Token"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "base_version",
+     "impact_token",
+     "reason"
+    ],
+    "title": "Promotion",
+    "description": "A candidate applied on the impact its editor read (knowledge_impact, `candidate`):\nthe reading's token, the evaluation of it if one ran, and whether a held answer that\nchanges is meant (`acknowledge_unverified`)."
    },
    "PromptSet": {
     "properties": {

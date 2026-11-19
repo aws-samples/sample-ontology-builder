@@ -21,6 +21,13 @@ from application.analysis.republish import (
 )
 from application.artifacts import ArtifactStore
 from application.knowledge.change_store import ChangeRepository
+from application.knowledge.impact_reading import (
+    asked_questions,
+    held_back,
+    held_message,
+    impact_token,
+    referenced_questions,
+)
 from application.knowledge.knowledge_store import (
     DecisionRefused,
     KnowledgeRepository,
@@ -43,6 +50,8 @@ from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.value_semantics import annotated
 from core.query.firewall import EVERYTHING, DataScope, visible
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.errors import coded
+from knoria_api.evaluation_review import ApplyReading, checked_evaluation
 from knoria_api.knowledge_read_cache import KnowledgeReadCache
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
@@ -380,11 +389,19 @@ class Decision(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
-def _candidate(knowledge: KnowledgeRepository, project_id: str, number: int) -> KnowledgeVersion:
+def candidate_version(
+    knowledge: KnowledgeRepository, project_id: str, number: int
+) -> KnowledgeVersion:
     version = _version(knowledge, project_id, number)
     if version.status != "candidate":
         raise HTTPException(409, "검토를 기다리는 후보 버전이 아닙니다.")
     return version
+
+
+class Promotion(Decision, ApplyReading):
+    """A candidate applied on the impact its editor read (knowledge_impact, `candidate`):
+    the reading's token, the evaluation of it if one ran, and whether a held answer that
+    changes is meant (`acknowledge_unverified`)."""
 
 
 @router.get("/versions/{number}/republish")
@@ -426,7 +443,7 @@ def republish_candidate(
 def promote_candidate(
     project_id: str,
     number: int,
-    body: Decision,
+    body: Promotion,
     request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
@@ -437,9 +454,41 @@ def promote_candidate(
     operator's promotion is (knoria_ops.py promote); the version it replaces stays, to go
     back to. Only a candidate made from the active version: one made from an earlier
     version lacks what was published since (people's edits among them), and is refused,
-    never forced from here; its analysis run again makes one over the active version."""
+    never forced from here; its analysis run again makes one over the active version.
+
+    As a change applied from the screen is, only on the impact its editor read (its
+    token), past the evaluation of it, and never breaking or changing a held answer
+    (impact_reading.held_back) unless the editor said it is meant."""
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
-    _candidate(knowledge, project_id, number)
+    candidate = candidate_version(knowledge, project_id, number)
+    active = knowledge.active(project_id)
+    source_revision = knowledge.source_revision(project_id)
+    token = impact_token(
+        project_id,
+        active.version if active else 0,
+        [],
+        source_revision=source_revision,
+        candidate=number,
+    )
+    if active is None or body.base_version != active.version or body.impact_token != token:
+        raise coded(409, "knowledge.impact_stale", "검토한 후보나 지식 버전이 바뀌었습니다.")
+    checked_evaluation(request, project_id, token, body)
+    if not body.acknowledge_unverified:
+        runner = request.app.state.question_runner
+        store = getattr(request.app.state, "evaluations", None)
+        asked = asked_questions(
+            request.app.state.questions,
+            project_id,
+            referenced_questions(store.cases(project_id) if store else []),
+        )
+        found = held_back(
+            load_snapshot(artifacts, active),
+            load_snapshot(artifacts, candidate),
+            asked,
+            lambda snapshot: runner.sql_runner(project_id, snapshot),
+        )
+        if found:
+            raise coded(409, "knowledge.held_answers", held_message(found))
     try:
         promoted = promote_version(
             artifacts, knowledge, project_id, number, by=principal.sub, reason=body.reason
@@ -474,7 +523,7 @@ def discard_candidate(
     """Discard a candidate, recorded with who and why: the active version stays; the
     candidate's files stay, to be looked at, and it is never made active."""
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
-    _candidate(knowledge, project_id, number)
+    candidate_version(knowledge, project_id, number)
     try:
         return discard_version(knowledge, project_id, number, by=principal.sub, reason=body.reason)
     except DecisionRefused as error:
