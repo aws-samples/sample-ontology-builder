@@ -4,8 +4,13 @@ Two snapshots are compared, the active one and the candidate the change would ma
 every kind of edit is covered the same way, including what the edit sets off (rules
 inherited through joins, date-aligned joins, derived concepts):
 
-- the records that differ, and the records that depend on them (a metric on a changed
-  column, a term that refers to a changed table, a concept bound to it);
+- the records that differ, and every record resting on them, followed to the end (a
+  metric on a changed column, a ratio over that metric, a term that refers to a changed
+  table, a concept bound to it), each said with what it does to answers: it breaks them
+  (a record removed, or one a removed record held up), it may change them (a
+  computation, a condition, a join, a row rule, a denominator), or it changes only how
+  things are said (labels, descriptions, synonyms, other languages' forms), which
+  nothing resting on the record reads;
 - the questions people asked, read again: each saved QuerySpec is compiled on both by the
   plan compiler, which answers questions, and a question whose SQL differs is one whose
   answer may change, or can no longer be given.
@@ -32,6 +37,14 @@ log = logging.getLogger(__name__)
 RecordKind = Literal[
     "table", "column", "join", "code_list", "concept", "relation", "relation_type", "metric", "term"
 ]
+# What a reached record does to answers: "breaks" (it, or a record it rests on, is gone),
+# "answers" (what is computed may differ), "words" (only how it is said).
+Effect = Literal["breaks", "answers", "words"]
+EFFECTS: tuple[Effect, ...] = ("breaks", "answers", "words")
+
+# The fields of a record that say it without computing it: a change to these alone is a
+# change of words (its other languages' forms are under $i18n).
+WORD_FIELDS = frozenset({"label", "description", "synonyms", "$i18n"})
 
 
 class Reached(BaseModel):
@@ -39,8 +52,10 @@ class Reached(BaseModel):
     id: str
     label: str
     how: Literal["added", "removed", "changed", "depends"]
-    # For a record that depends on a changed one: which one.
+    # For a record that depends on a changed one: the changed record it rests on, however
+    # many records lie between (the first cause).
     through: str = ""
+    effect: Effect = "answers"
 
 
 def _records(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, dict[str, Any]]]:
@@ -75,8 +90,9 @@ def _records(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, di
     return found
 
 
-def _without_forms(content: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in content.items() if k != "$i18n"}
+def _computed(content: dict[str, Any]) -> dict[str, Any]:
+    """A record's content without its words (WORD_FIELDS): what answers read of it."""
+    return {k: v for k, v in content.items() if k not in WORD_FIELDS}
 
 
 def _depends_on(snapshot: KnowledgeSnapshot) -> Iterable[tuple[tuple[str, str], str, str]]:
@@ -116,33 +132,64 @@ def _depends_on(snapshot: KnowledgeSnapshot) -> Iterable[tuple[tuple[str, str], 
 
 
 def reached(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list[Reached]:
-    """The records the change adds, removes or changes, then those resting on them."""
+    """The records the change adds, removes or changes, then every record resting on them,
+    followed through records resting on those (a ratio over a metric over a changed
+    column), each once: a cycle of records resting on each other ends where it began."""
     old, new = _records(before), _records(after)
     found: list[Reached] = []
-    touched: dict[str, str] = {}
+    # The records answers may read differently: target -> (first cause's label, effect).
+    touched: dict[str, tuple[str, Effect]] = {}
     for key in dict.fromkeys([*old, *new]):
         kind, record_id = key
+        effect: Effect
         if key not in old:
-            how = "added"
+            how, effect = "added", "answers"
         elif key not in new:
-            how = "removed"
+            how, effect = "removed", "breaks"
         elif old[key][1] != new[key][1]:
             how = "changed"
+            words = _computed(old[key][1]) == _computed(new[key][1])
+            effect = "words" if words else "answers"
         else:
             continue
         label = (new.get(key) or old[key])[0]
-        found.append(Reached(kind=kind, id=record_id, label=label, how=how))
-        if how == "changed" and _without_forms(old[key][1]) == _without_forms(new[key][1]):
-            continue  # its words in another language alone: nothing rests on those
-        touched[f"{kind}:{record_id}"] = label
+        found.append(Reached(kind=kind, id=record_id, label=label, how=how, effect=effect))
+        if effect != "words":
+            touched[f"{kind}:{record_id}"] = (label, effect)
+    # A record that rests on a removed one may itself be gone: both snapshots' edges.
+    resting: dict[str, list[tuple[tuple[str, str], str]]] = {}
+    for snapshot in (after, before):
+        for key, label, target in _depends_on(snapshot):
+            entries = resting.setdefault(target, [])
+            if all(k != key for k, _ in entries):
+                entries.append((key, label))
     seen = {(r.kind, r.id) for r in found}
-    for key, label, target in _depends_on(after):
-        if target in touched and key not in seen:
+    queue = list(touched)
+    while queue:
+        target = queue.pop(0)
+        cause, effect = touched[target]
+        for key, label in resting.get(target, []):
+            if key in seen:
+                continue
             seen.add(key)
             found.append(
-                Reached(kind=key[0], id=key[1], label=label, how="depends", through=touched[target])
+                Reached(
+                    kind=key[0], id=key[1], label=label, how="depends", through=cause, effect=effect
+                )
             )
+            following = f"{key[0]}:{key[1]}"
+            if following not in touched:
+                touched[following] = (cause, effect)
+                queue.append(following)
     return found
+
+
+def effects(found: Iterable[Reached]) -> dict[str, int]:
+    """How many reached records break answers, may change them, or change only words."""
+    counted = dict.fromkeys(EFFECTS, 0)
+    for record in found:
+        counted[record.effect] += 1
+    return counted
 
 
 class Reread(BaseModel):
