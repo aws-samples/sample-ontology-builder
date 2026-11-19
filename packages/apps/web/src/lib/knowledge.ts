@@ -163,6 +163,8 @@ export type CodeDomain = {
 export type MetricFilter = { column: string; op: string; value: string | string[] };
 
 export type MetricKnowledge = {
+  /** The business meaning it is one of (Meaning), linked by a person. */
+  meaning_id?: string | null;
   /** Its words in the knowledge's other languages, by language. */
   i18n?: Record<string, TextForm>;
   id: string;
@@ -189,6 +191,8 @@ export type MetricKnowledge = {
 };
 
 export type TermKnowledge = {
+  /** The business meaning it is one of (Meaning), linked by a person. */
+  meaning_id?: string | null;
   /** Its words in the knowledge's other languages, by language. */
   i18n?: Record<string, TextForm>;
   term: string;
@@ -290,6 +294,18 @@ export type KnowledgeSnapshot = {
   definition_pairs?: DefinitionPair[];
   /** Explicitly confirmed disjoint partitions of one logical population. */
   partitioned_families?: components['schemas']['FamilyPartition'][];
+  /** Business meanings several items name, linked by a person (knowledge/meanings.py). */
+  meanings?: Meaning[];
+};
+
+/** One business meaning several metrics, terms or concepts name (model.Meaning). */
+export type Meaning = {
+  id: string;
+  labels: Record<string, string>;
+  alt_labels?: Record<string, string[]>;
+  definition: string;
+  scope_note?: string;
+  decision: { decided_by: string; decided_at: string; evidence: string[] };
 };
 
 /** An editing basis, not an applied knowledge version. The first approval publishes v1. */
@@ -406,6 +422,28 @@ export type Change =
   | { kind: 'proposal.accept'; metric: string }
   | { kind: 'proposal.reject'; metric: string }
   | { kind: 'term.add'; term: TermKnowledge }
+  | {
+      /** A person's decision these items name one business meaning (edit.MeaningLink). */
+      kind: 'meaning.link';
+      /** Its id, or "new": one is minted by the server. */
+      meaning: string;
+      labels?: Record<string, string>;
+      definition?: string;
+      metrics: string[];
+      terms: string[];
+      concepts: string[];
+      evidence: string[];
+      /** The server's: the person who sent it, when (edit.minted). */
+      decided_by: string;
+      decided_at: string;
+    }
+  | {
+      kind: 'meaning.unlink';
+      meaning: string;
+      metrics: string[];
+      terms: string[];
+      concepts: string[];
+    }
   | { kind: 'term.update'; term: string; meaning?: string; synonyms?: string[] }
   | { kind: 'term.remove'; term: string }
   | { kind: 'join.remove'; join: string }
@@ -595,6 +633,9 @@ function changeKey(change: Change): string {
       return `definition:${change.metrics.join('|')}`;
     case 'form.set':
       return `form:${change.target}:${change.id}:${change.lang}`;
+    case 'meaning.link':
+    case 'meaning.unlink':
+      return `meaning:${change.meaning}:${[...change.metrics, ...change.terms, ...change.concepts].join('|')}`;
     default:
       return `metric:${change.metric}`;
   }
@@ -974,6 +1015,26 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
         what: named,
         language: t(`knowledge:languages.${change.lang}`),
       });
+    }
+    case 'meaning.link':
+    case 'meaning.unlink': {
+      const held = snapshot.meanings?.find((m) => m.id === change.meaning);
+      const name =
+        (change.kind === 'meaning.link' && Object.values(change.labels ?? {})[0]) ||
+        (held && Object.values(held.labels)[0]) ||
+        change.meaning;
+      const items = [
+        ...change.metrics.map(metric),
+        ...change.terms,
+        ...change.concepts.map(concept),
+      ].join(', ');
+      return t(
+        `knowledge:change.${change.kind === 'meaning.link' ? 'meaningLink' : 'meaningUnlink'}`,
+        {
+          name,
+          items,
+        },
+      );
     }
   }
 }
@@ -1392,6 +1453,13 @@ export function changeTables(change: Change, snapshot: KnowledgeSnapshot): strin
         if (change.target === 'metric') return ofMetric(change.id);
         if (change.target === 'concept') return ofConcept(change.id);
         return [];
+      case 'meaning.link':
+      case 'meaning.unlink':
+        return [
+          ...change.metrics.flatMap(ofMetric),
+          ...change.terms.flatMap((w) => ofTerm(snapshot.terms?.find((t) => t.term === w))),
+          ...change.concepts.flatMap(ofConcept),
+        ];
       default:
         return [];
     }

@@ -231,6 +231,7 @@ export function TermAddButton({
       <EditDialog
         title={t('editor.addTermTitle')}
         open={open}
+        ready={Boolean(term.trim() && meaning.trim())}
         onClose={() => {
           setOpen(false);
           reset();
