@@ -427,6 +427,11 @@ export const questionsApi = {
       method: 'POST',
       body: JSON.stringify({ assumption }),
     }),
+  /** The confirmed answers' examples, and those no reference case is kept for. */
+  verified: (projectId: string) =>
+    request<{ verified: { id: string; question_id: string }[]; unpaired: string[] }>(
+      `${base(projectId)}/verified`,
+    ),
   verify: (projectId: string, questionId: string) =>
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/verify`, {
       method: 'POST',

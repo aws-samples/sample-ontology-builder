@@ -332,8 +332,10 @@ export default {
   paths: {
     doubtedKept:
       'The review read this as possibly another calculation than asked, and no other path answered: {{problem}}',
-    verify: 'This is right · keep as an example',
-    verified: 'Kept as an example for questions alike',
+    verify: 'This is right · keep as a confirmed answer',
+    verified:
+      'Confirmed: used for questions alike, and checked to stay the same when the knowledge changes',
+    unpaired: 'No reference case · keep it again',
     tryingOntop: 'The QuerySpec cannot express this; trying again through Ontop',
     tryingDirect: 'The earlier paths could not answer; the model is writing the SQL',
     byOntop: 'Answered through Ontop, as the QuerySpec could not express this',

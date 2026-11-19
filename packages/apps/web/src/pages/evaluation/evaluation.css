@@ -1404,3 +1404,9 @@
   cursor: pointer;
   padding: 8px;
 }
+/* A case kept from a confirmed answer whose example was taken away */
+.reference-unpaired {
+  display: block;
+  margin-top: 4px;
+  color: var(--warning-ink);
+}

@@ -552,8 +552,9 @@ function ExplorerContent({
                         <p className="answer-map-note">{t('explorer.versionUnavailable')}</p>
                       )}
                       <VerifyAnswer
+                        projectId={question.project_id}
                         answer={answer}
-                        verified={Boolean(question.verified_id)}
+                        verifiedId={question.verified_id}
                         onVerify={onVerify}
                       />
                     </div>

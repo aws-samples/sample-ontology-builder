@@ -331,9 +331,12 @@ export default {
   tables: '관련 테이블 (쉼표로 구분)',
   refs: '관련 지식 ID (쉼표로 구분)',
   provenance: '기준의 출처',
+  unpaired: '짝이 없습니다: 확인한 답의 예시가 지워졌습니다',
+  asOfDay: '기준일 {{day}}',
   source: {
     business: '업무 담당자가 정한 기준',
     existing_answer: '기존 답변에서 저장',
+    confirmed_answer: '확인한 답에서 저장',
     model_proposal: '모델이 제안한 기준',
   },
   save: '저장',

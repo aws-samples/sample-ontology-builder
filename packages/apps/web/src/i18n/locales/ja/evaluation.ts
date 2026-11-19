@@ -326,9 +326,12 @@ export default {
   tables: '関連テーブル（カンマ区切り）',
   refs: '関連知識ID（カンマ区切り）',
   provenance: '基準の出典',
+  unpaired: 'ペアがありません: 確認済みの答えの例が削除されました',
+  asOfDay: '基準日 {{day}}',
   source: {
     business: '業務担当者が定めた基準',
     existing_answer: '既存の回答から保存',
+    confirmed_answer: '確認済みの答えから保存',
     model_proposal: 'モデルが提案した基準',
   },
   save: '保存',
