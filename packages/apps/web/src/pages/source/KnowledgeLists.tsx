@@ -10,6 +10,7 @@ import {
   describeMetric,
   proposalsOf,
   tableTitle,
+  type KnowledgeSnapshot,
   type TableKnowledge,
   type TermKnowledge,
 } from '../../lib/knowledge';
@@ -17,6 +18,7 @@ import { LANES, laneOf } from '../../lib/knowledge-map';
 import { CodeValues, Coverage, Filter, matches } from './inspector-parts';
 import { LIST_TITLE, type Focus, type KnowledgeScope, type ListKind } from './knowledge-focus';
 import { ConceptAddButton, TermAddButton, TermEdit } from './KnowledgeEditor';
+import { MeaningLinkButton, MeaningList } from './MeaningLink';
 import { ReviewLauncher } from './ReviewLauncher';
 
 export type Go = (focus: Focus, replace?: boolean) => void;
@@ -266,7 +268,12 @@ export function KnowledgeList({
         </ul>
       )}
       {list === 'terms' && (
-        <Terms terms={scope.snapshot.terms ?? []} tables={tables} onFocus={onFocus} />
+        <Terms
+          terms={scope.snapshot.terms ?? []}
+          tables={tables}
+          snapshot={scope.snapshot}
+          onFocus={onFocus}
+        />
       )}
       {list === 'proposals' && <ReviewLauncher scope={scope} onFocus={onFocus} />}
     </div>
@@ -378,22 +385,26 @@ const learnedAt = () =>
 function Terms({
   terms,
   tables,
+  snapshot,
   onFocus,
 }: {
   terms: TermKnowledge[];
   tables: Map<string, TableKnowledge>;
+  snapshot: KnowledgeSnapshot;
   onFocus: Go;
 }) {
   const { t } = useTranslation('knowledge');
   const adding = (
     <div className="item-list-tools">
       <TermAddButton tables={[...tables.values()]} taken={terms.map((x) => x.term)} />
+      <MeaningLinkButton snapshot={snapshot} />
     </div>
   );
   if (!terms.length) {
     return (
       <>
         {adding}
+        <MeaningList snapshot={snapshot} />
         <p className="inspector-note">{t('lists.noTerms')}</p>
       </>
     );
@@ -401,6 +412,7 @@ function Terms({
   return (
     <>
       {adding}
+      <MeaningList snapshot={snapshot} />
       <ul className="item-list">
         {[...terms].reverse().map((term) => {
           // The term is the project's own word; its meaning and other words in the reader's language.
