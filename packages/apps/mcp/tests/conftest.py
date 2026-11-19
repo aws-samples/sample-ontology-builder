@@ -18,7 +18,7 @@ from knoria_mcp.auth import AuthConfig
 def _no_tool_time_limit(monkeypatch):
     """A tool's time limit (mcp_contract.server.TOOL_SECONDS) is the wall clock's, not a
     test's: an in-memory call that takes 50 ms here reached the 20 s limit once on a
-    stalled CI runner (2026-10-16, test_remote's narrowing test, get_question). No test
+    stalled CI runner (test_remote's narrowing test, get_question). No test
     here but the limit's own (test_server.py) is of the time a tool takes."""
     monkeypatch.setattr(mcp_server, "TOOL_SECONDS", None)
 

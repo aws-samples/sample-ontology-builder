@@ -1,6 +1,6 @@
-"""Evaluation K review (2026-10-22): a family's copies read together for a field's names,
-an early metric ask narrowed to the words said, an ask whose readings agree answered,
-and a literal value never rewritten in a question back. Synthetic tables only."""
+"""A family's copies read together for a field's names, an early metric ask narrowed to
+the words said, an ask whose readings agree answered, and a literal value never
+rewritten in a question back. Synthetic tables only."""
 
 import sys
 from datetime import UTC, date, datetime
@@ -22,7 +22,7 @@ from core.query.spec import Clarification, Measure, Option, QuerySpec
 
 
 def test_a_family_s_copies_read_together_name_the_field_another_service_holds():
-    """Fix 5: the EU copy's synonyms miss what the US copy's say; read together they meet
+    """The EU copy's synonyms miss what the US copy's say; read together they meet
     the other service's field (no false "only this service has it")."""
     ping = ColumnKnowledge(name="serverpingtime", type="date", role="attribute")
 
@@ -46,7 +46,7 @@ def test_a_family_s_copies_read_together_name_the_field_another_service_holds():
 
 
 def test_an_early_metric_ask_counts_the_word_only_as_said_alone():
-    """Fix 6: the collision word inside a longer phrase naming a metric of its own, or
+    """The collision word inside a longer phrase naming a metric of its own, or
     after a word the knowledge names fields by and neither member has, is not asked
     before the spec; said alone it is, as before."""
     assert metric_asked(known(ON, ALL), "지난주 등록 기기 몇 대야?") is not None
@@ -73,7 +73,7 @@ def test_an_early_metric_ask_counts_the_word_only_as_said_alone():
 
 
 def test_an_early_metric_ask_keeps_the_service_the_person_named():
-    """Fix 6: a part asked apart lost the service; the person's words narrow the members
+    """A part asked apart keeps the service: the person's words narrow the members
     to that service's (none here: the spec decides)."""
     service = TermKnowledge(
         term="KC", meaning="자료가 컬렉션을 묶은 서비스 이름: KC",
@@ -111,8 +111,8 @@ class Readings(FakeModel):
 
 
 def test_an_ask_no_spec_edit_reads_is_asked_with_no_run_at_all():
-    """L-review fix 3: a question back whose spec has no figure to edit is asked, with
-    no model call past its own and no query (never a full answer per reading)."""
+    """A question back whose spec has no figure to edit is asked, with no model call
+    past its own and no query (never a full answer per reading)."""
     model = Readings()
     ran: list[str] = []
     got = answer(
@@ -162,8 +162,8 @@ class Asks(FakeModel):
 
 
 def test_readings_a_spec_edit_says_are_compared_with_no_model_call_and_logged(caplog):
-    """Bounded fix 7: a reading naming another metric is the spec with that metric,
-    compiled and run directly: one model call in all, logged with its time."""
+    """A reading naming another metric is the spec with that metric, compiled and run
+    directly: one model call in all, logged with its time."""
     model = Asks(
         [
             {"label": "켜진 기기", "meaning": f"켜진 기기({ON.id})"},
@@ -211,8 +211,8 @@ def _regions() -> object:
 
 
 def test_a_reading_s_metric_and_its_conditions_are_compared_together():
-    """Review 2c55ed332 F3: an option naming a metric and a region keeps the region: EU 10
-    and US 20 differ, asked back (never "agree" on the metric alone)."""
+    """An option naming a metric and a region keeps the region: EU 10 and US 20 differ,
+    asked back (never "agree" on the metric alone)."""
     model = Asks(
         [
             {
@@ -238,7 +238,7 @@ def test_a_reading_s_metric_and_its_conditions_are_compared_together():
 
 
 def test_readings_whose_rows_were_cut_to_what_is_shown_are_never_judged_the_same():
-    """Review 2c55ed332 F4: the first rows shown alike say nothing of the rest: asked."""
+    """The first rows shown alike say nothing of the rest: asked."""
     model = Asks(
         [
             {"label": "켜진 기기", "meaning": f"켜진 기기({ON.id})"},

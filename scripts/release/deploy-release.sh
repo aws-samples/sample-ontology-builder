@@ -16,8 +16,8 @@ if [ "$record" != "$sha" ]; then
   [ "${#parents[@]}" -ge 3 ] && printf '%s\n' "${parents[@]:1}" | grep -qx "$sha" || {
     echo "CI OF RECORD ${record:0:8} does not merge ${sha:0:8}"; exit 2; }
 fi
-# KNORIA_CI_SKIP="<the user's words>": deployed before its CI ends, on the user's say
-# (2026-10-07); every other gate holds, and the CI result is read after.
+# KNORIA_CI_SKIP="<the approver's words>": deployed before its CI ends, on the approver's
+# say; every other gate holds, and the CI result is read after.
 if [ -n "${KNORIA_CI_SKIP:-}" ]; then
   echo "CI NOT AWAITED for ${record:0:8}: $KNORIA_CI_SKIP"
 else
@@ -62,7 +62,7 @@ if grep -q 'IAM Statement Changes\|IAM Policy Changes' "$logs/cdkdiff.log" && [ 
 fi
 # A function that answers questions keeps the split flag it runs with: its value changed,
 # added or removed is refused. One that also drops its question engine (KNORIA_SPEC_ENGINE)
-# no longer answers (2026-10-10: the MCP function handing its questions to a worker of its
+# no longer answers (as when the MCP function hands its questions to a worker of its
 # own), and its flag goes with it.
 if awk '/^\[.\] /{if (s && !e) f=1; s=0; e=0}
          /\.KNORIA_SPLIT_QUESTIONS/{s=1}

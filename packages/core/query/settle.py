@@ -67,14 +67,13 @@ def _named_metric(
     spec: QuerySpec,
 ) -> MetricKnowledge | None:
     """The metric a measure naming an id the knowledge holds no metric of means, never
-    guessed (review d035bb96e No 3: an unknown "...subtotal" read as the table's "total_due",
-    330 for 300): the one valid metric that its label names (a label, alias or synonym),
+    guessed (an unknown "...subtotal" is not read as the table's "total_due", 330 for
+    300): the one valid metric that its label names (a label, alias or synonym),
     whose random id the model's begins as by more than chance (SAME_PREFIX characters after
     "metric_", one in 16^6, and no other alike), and that the rest of the spec reads beside
     (its table one the spec reads, or joined to one). Else None: the plan says the metric is
-    unknown, and a repair reads the question again (2026-10-24 purchasing:
-    "metric_1c24d640d1b5f4bcd0f91b817d1" for the purchase orders' "총 결제 금액 합계",
-    beside their supplier)."""
+    unknown, and a repair reads the question again (a long random id the model made up
+    for the purchase orders' "총 결제 금액 합계", beside their supplier)."""
     from core.knowledge.name_collisions import names_of
 
     wrote = measure.metric or ""
@@ -131,8 +130,8 @@ def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
 
 
 # The question's sense of time as the metric semantics that answer it, and the order a
-# question that says none reads them in (the decision of 2026-09-29: a count of an
-# activity means its events, then a day's state, then a total to date).
+# question that says none reads them in (a count of an activity means its events, then
+# a day's state, then a total to date).
 _SENSE = {"period": "event", "day_state": "state", "to_date": "cumulative"}
 DEFAULT_ORDER = ("event", "state", "cumulative")
 _SAID = {"event": "기간 내 발생", "state": "그날 상태", "cumulative": "그날까지 누적"}
@@ -185,12 +184,12 @@ def _dated(column: ColumnKnowledge) -> bool:
 
 
 def _a_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool:
-    """Whether a daily snapshot's own figure answers what happened over a period without
-    adding its days' states up (정의 표 sense.snapshot_period): (a) split day by day by a
-    time bucket of a day, each value is that day's; (b) a count of distinct values, each
-    held on any day of the period counted once; (c) along another of its dates (the day a
-    subject first did something), the subjects of that date in the period, counted on one
-    day of the snapshot (정의 표 snap.as_of)."""
+    """Whether a daily snapshot's own figure answers what happened over a period without adding its
+    days' states up (the definition table's sense.snapshot_period): (a) split day by day by a time
+    bucket of a day, each value is that day's; (b) a count of distinct values, each held on any day
+    of the period counted once; (c) along another of its dates (the day a subject first did
+    something), the subjects of that date in the period, counted on one day of the snapshot (the
+    definition table's snap.as_of)."""
     tables = {t.id: t for t in snapshot.tables}
     table = tables[measure.table or ""]
     day = table.temporal_partition_keys[0]
@@ -233,12 +232,12 @@ def _split_by_day(
 def _a_day_of_events(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure, entries: bool
 ) -> bool:
-    """Whether the question's own grain is a day for a figure of what happened (an event
-    table's own figure, or a daily snapshot's entries; 정의 표 sense.event_day): a period
-    of one day, or a time bucket of a day splitting it by its date (its table's own, a
-    snapshot's day for its entries, or another figure table's time axis). Each day's
-    events are then the day's; asked "as of a day" with no day grain, its events would
-    be a total running to it, which no definition gives."""
+    """Whether the question's own grain is a day for a figure of what happened (an event table's own
+    figure, or a daily snapshot's entries; the definition table's sense.event_day): a period of one
+    day, or a time bucket of a day splitting it by its date (its table's own, a snapshot's day for
+    its entries, or another figure table's time axis). Each day's events are then the day's; asked
+    "as of a day" with no day grain, its events would be a total running to it, which no definition
+    gives."""
     period = spec.period
     if period is not None and period.start == period.end:
         return True
@@ -255,7 +254,7 @@ def _apart_from_its_day(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: M
     """A daily snapshot the figure's rows reach for a condition or a breakdown (a state of
     the subject) by a join that does not meet each row on its own day (not measured
     aligned: it is read as it is on its newest day), or "": the state of the day asked
-    would be another day's (정의 표 sense.event_day)."""
+    would be another day's (the definition table's sense.event_day)."""
     asked = {c.table for c in [*spec.filters, *measure.filters]}
     asked |= {d.table for d in spec.dimensions if d.table and not d.time_grain}
     for target in sorted(asked - {measure.table}):
@@ -305,10 +304,10 @@ def _over_a_period(
     chosen: MetricKnowledge,
     spec: QuerySpec,
 ) -> MetricKnowledge | None:
-    """The namesake defined over a period for a figure of a daily snapshot whose time
-    semantics was never measured, when the question asks over more than a day and not
-    for the day's state (e5's ruling of 2026-10-01): an event metric of the same label.
-    Unmeasured never qualifies as a period's figure; None keeps the figure as it is."""
+    """The namesake defined over a period for a figure of a daily snapshot whose time semantics was
+    never measured, when the question asks over more than a day and not for the day's state: an
+    event metric of the same label. Unmeasured never qualifies as a period's figure; None keeps the
+    figure as it is."""
     period = spec.period
     if period is None or period.end <= period.start or spec.time_sense == "day_state":
         return None
@@ -592,7 +591,7 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
             elif own is None and (dated := _own_date(snapshot, spec, measure)) is not None:
                 # A count of a table's own rows (the subjects themselves) over a period the
                 # question states on that table's own date (the day a subject enrolled):
-                # the rows dated in it (I review 2026-10-22, fix 4).
+                # the rows dated in it.
                 read.append(index)
                 notes.append(note("sense.own_date", measure=measure.label, column=dated))
             measures.append(measure)
@@ -653,10 +652,9 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         )
         measures.append(measure)
     if spec.time_sense == "day_state" and spec.measures and not read:
-        # A day's state asked of figures of no time (the subjects themselves): their rows
-        # as they are now, the current state, said; not a refusal (N review 2026-10-22,
-        # fix 3; No 42). Over a period or to date it stays one: all of it would be
-        # answered as what happened then.
+        # A day's state asked of figures of no time (the subjects themselves): their rows as they
+        # are now, the current state, said; not a refusal. Over a period or to date it stays one:
+        # all of it would be answered as what happened then.
         named = [m.label for m in spec.measures if not m.derive] or [spec.measures[0].label]
         current = spec.model_copy(update={"time_sense": "unstated", "measures": measures})
         said = note("sense.current_rows", measure=", ".join(named))
@@ -667,12 +665,11 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     held = {m.id for m in snapshot.metrics}
     named_none = any(m.metric and m.metric not in held for m in spec.measures)
     if spec.time_sense != "unstated" and spec.measures and not read and not named_none:
-        # A sense of time stated, and no figure has a time to read it by (a count of a
-        # table of no time, figures made of others): read as all of it, "over the period"
-        # would be answered with everything (d5, 2026-10-03). Refused before either
-        # compiler; the plan's I1 is never reached by a question. A spec of no figure at
-        # all (its breakdowns listed) has none to name: the plan says it does not plan a
-        # sense of time there yet (plan.unplanned time_sense), a later path tries.
+        # A sense of time stated, and no figure has a time to read it by (a count of a table of no
+        # time, figures made of others): read as all of it, "over the period" would be answered with
+        # everything. Refused before either compiler; the plan's I1 is never reached by a question.
+        # A spec of no figure at all (its breakdowns listed) has none to name: the plan says it does
+        # not plan a sense of time there yet (plan.unplanned time_sense), a later path tries.
         named = [m.label for m in spec.measures if not m.derive] or [spec.measures[0].label]
         said = note("sense.no_time", measure=", ".join(named))
         return SenseReading(spec, refused=said.text, code=said.code)

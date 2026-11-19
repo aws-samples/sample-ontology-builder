@@ -1,7 +1,7 @@
 """Every analysis run's record is kept whole in the artifact store, its item holding its
-summary and where the record is (2026-10-26: a 69-table source's run, 1,495 definition
-pairs, ended failed on "Item size has exceeded the maximum allowed size" though its
-knowledge was published; then one path for every record, the user's decision)."""
+summary and where the record is (a 69-table source's run, 1,495 definition pairs, ended
+failed on "Item size has exceeded the maximum allowed size" though its knowledge was
+published); one path for every record."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -196,7 +196,7 @@ def pipeline(runs):
 
 
 def test_a_record_no_stage_can_read_ends_failed_with_its_cause(table):
-    """2026-10-27: a run an operator's older tree wrote without body_key failed its every
+    """A run an operator's older tree wrote without body_key failed its every
     stage, the failure task too, and read "queued" two hours until its deadline, with no
     cause. The failure task writes it failed from the item's summary, the stage's error
     said, its source let go; the record is not read as it was (no legacy reader)."""
@@ -269,7 +269,7 @@ def throttled():
 
 @pytest.mark.parametrize("error", [TimeoutError("read timed out"), throttled()])
 def test_a_read_failing_on_the_way_is_asked_again_not_a_succeeded_run_failed(table, error):
-    """Review f8e882776 No 3: a late failure task whose one read of a succeeded run's
+    """A late failure task whose one read of a succeeded run's
     record timed out wrote it failed from its summary, its tables' record lost from view."""
     bodies = FailingOnce()
     runs = DynamoAnalysisRepository(TABLE, bodies)

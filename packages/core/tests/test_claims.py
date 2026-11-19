@@ -1,6 +1,6 @@
 """A reason's words are held to the SQL that ran (claims.held_to_sql): a sentence denying a
 step the SQL takes is dropped; and a name several rows share is said (shared_names).
-Chinook, 2026-10-25. Synthetic tables and SQL."""
+Chinook-like synthetic tables and SQL."""
 
 import sys
 from datetime import date
@@ -85,8 +85,8 @@ def test_a_later_path_s_reason_is_its_own_words_held_to_its_sql():
                    later=[LaterPath("ontop", ontop)])  # fmt: skip
     assert found.engine == "ontop"
     assert found.reason_shown == "재생 시간 평균을 60000으로 나누어 분으로 환산했습니다."
-    # The QuerySpec's attempt, shown neutrally beside it (fea20f125 follow-up): its words
-    # kept only for the fall-through report.
+    # The QuerySpec's attempt, shown neutrally beside it: its words kept only for the
+    # fall-through report.
     from core.query.claims import OTHER_PATH
     from core.query.notes import KO
 
@@ -148,8 +148,8 @@ def test_a_name_several_rows_share_is_said():
 
 
 def test_a_denial_of_another_step_than_the_sql_s_is_true_and_stays():
-    """d035bb96e review 4: "환율 정보가 없어 원화로 환산하지 않았습니다" beside a SQL turning
-    cents into dollars by / 100 was dropped; it answers a part of the question, truly."""
+    """A sentence "환율 정보가 없어 원화로 환산하지 않았습니다" beside a SQL turning
+    cents into dollars by / 100 is kept: it answers a part of the question, truly."""
     cents = "SELECT SUM(cents) / CAST(100 AS DOUBLE) AS usd FROM shop.invoice"
     said = "센트 단위를 달러로 환산했습니다. 환율 정보가 없어 원화로 환산하지 않았습니다."
     assert held_to_sql(said, cents) == said
@@ -167,8 +167,8 @@ def test_a_denial_of_another_step_than_the_sql_s_is_true_and_stays():
 
 
 def test_a_shared_name_is_read_with_the_rows_the_answer_kept():
-    """d035bb96e review 5: "playlist_id 1인 Music" counted playlist 1 alone, and the note
-    said 1 and 8 were counted together (the probe read the name alone)."""
+    """A question's "playlist_id 1인 Music" counts playlist 1 alone; the note must not
+    say 1 and 8 were counted together (the probe reading the name alone)."""
     asked: list[str] = []
 
     def run(table_id, sql):
@@ -190,8 +190,9 @@ def test_a_shared_name_is_read_with_the_rows_the_answer_kept():
 
 
 def test_a_conversion_between_other_units_than_the_sql_s_is_kept():
-    """4b350ef47 review 2: "환율 정보가 없어 달러를 원화로 환산하지 않았습니다" beside a SQL
-    turning cents into dollars by / 100 was dropped, its "달러" read as the SQL's unit."""
+    """A sentence "환율 정보가 없어 달러를 원화로 환산하지 않았습니다" beside a SQL
+    turning cents into dollars by / 100 is kept: its "달러" is not the SQL's unit
+    converted."""
     cents = "SELECT SUM(cents) / CAST(100 AS DOUBLE) AS usd FROM shop.invoice"
     for kept in (
         "환율 정보가 없어 달러를 원화로 환산하지 않았습니다.",
@@ -212,8 +213,8 @@ SCORED = table(
 
 
 def test_a_numeric_condition_is_read_as_a_number():
-    """4b350ef47 review 3: `score >= 10` was read as text in the name probe ('2' >= '10'),
-    so a playlist the answer left out was said to be counted."""
+    """`score >= 10` is read as a number in the name probe (as text, '2' >= '10'), so a
+    playlist the answer left out is never said to be counted."""
     known = snapshot([SCORED, ENTRY], joins=[join("music.playlist_track", "music.playlist",
                                                   ("playlist_id", "playlist_id"))])  # fmt: skip
     asked: list[str] = []

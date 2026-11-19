@@ -197,7 +197,7 @@ class EvaluationControl:
         # query's cap and to settle what it scanned, never while it runs: the caps of the
         # queries running together never exceed what the run has left, and a query waits
         # for those running to settle rather than start with less than it would get
-        # after them (2026-10-23 review S, A).
+        # after them.
         waited = time.monotonic()
         with self._settled:
             while True:

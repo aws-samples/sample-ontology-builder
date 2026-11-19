@@ -172,8 +172,8 @@ class ContextService:
         # The draft's own jobs past their deadline. An analysis once it has a run is the
         # run's to end (its own deadline, application/analysis/deadlines.py), its status
         # read with the draft (the API's review_view): a run that succeeded hours ago is
-        # not a job that ran out of time (2026-10-12: a candidate's draft would have been
-        # said failed at the first read 2 h 10 m after it was confirmed).
+        # not a job that ran out of time (a candidate's draft would be said failed at the
+        # first read 2 h 10 m after it was confirmed).
         if (
             found.phase in {"waiting_documents", "preparing"}
             or (found.phase == "analyzing" and not found.analysis_id)

@@ -2,9 +2,9 @@
 
 An interpretation says in its words what a column's empty value stands for: "취소된
 항공편(dep_time 없음)", "cancelled flights (dep_time missing)". Said only in a metric's
-caveat, the answering model reads it one time and asks the next (2026-10-24 flights:
-"2013년에 취소된 항공편은 몇 편이야?" answered 8255 by dep_time IS NULL on every run, then
-asked "취소된 항공편을 어떻게 판단할까요?" with the same knowledge).
+caveat, the answering model reads it one time and asks the next ("2013년에 취소된 항공편은
+몇 편이야?" answered 8255 by dep_time IS NULL, then asked "취소된 항공편을 어떻게
+판단할까요?" with the same knowledge).
 
 Here, at publish, each such phrase the knowledge's own words write beside a column of the
 table they describe (a metric's unknowns and description, a column's description; of
@@ -29,8 +29,8 @@ _SAID = re.compile(
     r"\s*[)\uff09]",
     re.IGNORECASE,
 )
-# Words that deny or doubt what a sentence says (review 4b350ef47 No 1: "취소된 운행(left_at
-# 없음)으로 간주하면 안 된다" was made a cancellation count, 3 for 1).
+# Words that deny or doubt what a sentence says (else "취소된 운행(left_at 없음)으로
+# 간주하면 안 된다" is made a cancellation count, 3 for 1).
 _DENIED = re.compile(
     r"않|아니|안\s*(?:된|되|됨)|말아야|말\s*것|금지|불확실|모르|미확인|추정|가정|"
     r"\b(?:not|never|no|unknown|unconfirmed|uncertain|unclear|cannot|can't|doesn't|isn't|"

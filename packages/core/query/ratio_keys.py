@@ -1,13 +1,12 @@
 """A ratio a spec writes itself counts one thing on both sides.
 
-A spec may divide two counts of its own (a measure over another, `derive` ratio; a
-measure over a metric, `divide_by`): some devices counted by `id` over all of them
-counted by `koid` is no share of either, the check a published metric's ratio passes at
-publish (analysis/metric_validity.counted_apart, knowledge/edit.check_denominator). A
-share whose two sides count different columns of one table is refused before the plan
-compiles it (its code said to the model's retry), unless both columns are keys of the
-table counted unique (its verified key, a unique set of one column): one row each, the
-same entity counted (2026-10-23 Q review, No 6). Two published metrics are as published.
+A spec may divide two counts of its own (a measure over another, `derive` ratio; a measure over a
+metric, `divide_by`): some devices counted by `id` over all of them counted by `koid` is no share of
+either, the check a published metric's ratio passes at publish
+(analysis/metric_validity.counted_apart, knowledge/edit.check_denominator). A share whose two sides
+count different columns of one table is refused before the plan compiles it (its code said to the
+model's retry), unless both columns are keys of the table counted unique (its verified key, a unique
+set of one column): one row each, the same entity counted. Two published metrics are as published.
 """
 
 from collections.abc import Sequence

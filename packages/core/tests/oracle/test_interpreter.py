@@ -1,4 +1,4 @@
-"""The interpreter itself, held to the hand-computed values of the 1단계 semantic tests
+"""The interpreter itself, held to the hand-computed values of the phase 1 semantic tests
 (test_query_semantics.py: the same knowledge and rows, the values written there by hand)
 and to the doc's definition tables. It runs no compiler; it is part of the normal suite."""
 
@@ -193,9 +193,9 @@ def test_a_date_of_no_time_role_is_no_candidate_for_a_period_with_no_column():
 
 
 def test_a_period_is_on_the_table_s_own_time_bucket_whatever_its_column_s_role():
-    """§2.1 "같은 테이블의 시간 차원": broken down by the month of a timestamp of no time
+    """§2.1, a time dimension of the same table: broken down by the month of a timestamp of no time
     role, the period is on that timestamp, and the breakdown by it is along the figures'
-    own time (2026-10-04, seed 7001 of the base world)."""
+    own time (seed 7001 of the base world)."""
     knowledge, rows = _people("joined_txt")
     by_seen = Dimension(table="dw.people", column="seen_at", label="월", time_grain="month")
     spec = q(measures=[PEOPLE], dimensions=[by_seen], period=SUMMER)
@@ -347,8 +347,8 @@ def _monthly(derived, dimensions=(S.BY_MONTH,)):
     )
 
 
-# §2.3 (decided 2026-09-30) supersedes F3: the empty March the data covers is a row (0),
-# whether or not a figure reads back; April's previous is its 0.
+# §2.3 supersedes F3: the empty March the data covers is a row (0), whether or not a
+# figure reads back; April's previous is its 0.
 
 
 def test_the_month_before_is_the_calendar_month_before():
@@ -704,7 +704,7 @@ def test_two_measures_equal_but_for_their_labels_are_refused():
         interpret(S.PAYING, spec, S.PAY_ROWS)
 
 
-# 정의 표 rows_in.range: subjects with rows within [start_days, end_days) of their date.
+# Definition table rows_in.range: subjects with rows within [start_days, end_days) of their date.
 _SUBJECTS = S.table(
     "x.subjects",
     [
@@ -768,7 +768,7 @@ def test_rows_in_over_a_range_of_days_counts_the_subjects_with_rows_in_it():
 
 
 def test_a_population_is_the_subjects_whose_rows_of_its_own_days_come_to_so_much():
-    """정의 표 rows_in.period, rows_in.having (D29)."""
+    """Definition table rows_in.period, rows_in.having (D29)."""
     counted = Measure(table="x.subjects", aggregation="count", label="대상")
     july = Period(start=date(2026, 7, 1), end=date(2026, 7, 8))
 
@@ -792,8 +792,8 @@ def test_a_population_is_the_subjects_whose_rows_of_its_own_days_come_to_so_much
 
 
 def test_the_top_percents_of_the_inner_rows_are_ranked_by_each_figure_of_its_own():
-    """정의 표 over.top_share (D31), on the plan test's rows (test_plan_top_share.py): by day,
-    GET ranked a 100, b 50, c 50 (d's 0 not), the top 50% two rows (b of the tie, by who it
+    """Definition table over.top_share (D31), on the plan test's rows (test_plan_top_share.py): by
+    day, GET ranked a 100, b 50, c 50 (d's 0 not), the top 50% two rows (b of the tie, by who it
     is), USE a's 10 alone (the test member's no one's), and 6/19 b's 30 and no use."""
     from core.query.spec import TopShare
 
@@ -818,7 +818,7 @@ def test_the_top_percents_of_the_inner_rows_are_ranked_by_each_figure_of_its_own
 
 
 def test_a_question_over_an_inner_one_counts_the_inner_rows_again():
-    """정의 표 over.inner (D20): the 1단계 case, and a count of the inner rows kept."""
+    """Definition table over.inner (D20): the phase 1 case, and a count of the inner rows kept."""
     from core.query.spec import InnerQuery
 
     per_payer = InnerQuery(
@@ -848,11 +848,11 @@ def test_a_question_over_an_inner_one_counts_the_inner_rows_again():
         )
 
 
-# §2.3 덮는 범위와 버킷 (decided 2026-09-30, e5 rulings): a time bucket's rows are every
-# bucket of the period (no period: of the range the data covers); a covered bucket with
-# no rows is 0 for sum/count/count_distinct and NULL otherwise; a bucket of the period
-# the data does not cover is a NULL row; an average's NULL bucket makes a window over it
-# NULL. Synthetic: the payments of test_query_semantics.
+# §2.3 coverage and buckets: a time bucket's rows are every bucket of the period (no
+# period: of the range the data covers); a covered bucket with no rows is 0 for
+# sum/count/count_distinct and NULL otherwise; a bucket of the period the data does not
+# cover is a NULL row; an average's NULL bucket makes a window over it NULL. Synthetic:
+# the payments of test_query_semantics.
 
 
 def _dated(newest, earliest=None):
@@ -1037,9 +1037,9 @@ def test_a_breakdown_beside_the_time_bucket_with_no_group_in_the_period_has_no_r
 
 
 def test_a_group_no_figure_counts_is_a_row_in_every_bucket_as_the_figures_groups_are():
-    """§2.3 rule 1 (ruled 2026-10-01): the groups are the question's rows'. A group only
-    the question's rows make (its figure's own condition keeps none) is a row in every
-    bucket, its sum 0, as a group a figure has rows of is."""
+    """§2.3 rule 1: the groups are the question's rows'. A group only the question's
+    rows make (its figure's own condition keeps none) is a row in every bucket, its sum
+    0, as a group a figure has rows of is."""
     rows = {"dw.pay": [*S.MONTHLY["dw.pay"], (date(2026, 3, 5), "u1", "aos", 20.0)]}
     large = Measure(
         metric="dw.pay.revenue",
@@ -1107,9 +1107,9 @@ def test_a_window_of_each_row_against_itself_is_undefined():
 
 
 def test_a_compare_reads_a_covered_empty_count_as_zero_and_an_unknown_value_as_nothing():
-    """Ruled 2026-10-03 (D6): an additive figure of a group with no rows, where coverage is
-    known, is 0 for certain, compared as 0 (its row kept, required); a figure whose value is
-    unknown (a sum of values all NULL) satisfies no compare, so its row is never kept."""
+    """D6: an additive figure of a group with no rows, where coverage is known, is 0 for
+    certain, compared as 0 (its row kept, required); a figure whose value is unknown (a
+    sum of values all NULL) satisfies no compare, so its row is never kept."""
     from core.query.spec import MeasureCompare
 
     clubs = S.table(

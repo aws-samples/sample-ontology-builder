@@ -173,8 +173,8 @@ BESIDE_KEY = "link.beside_key"
 # - REVERSED_REFERENCE: the child column is its own table's key, and the reference joins
 #   it the other way (an address's address_id read as naming customers): the parent
 #   named by its child, the direction that is the reference kept.
-# Kept with why, unconfirmed (2026-10-26, Pagila: staff, store and address joined to
-# customer on address_id).
+# Kept with why, unconfirmed (Pagila: staff, store and address joined to customer on
+# address_id).
 SIBLING_REFERENCE = "link.sibling_reference"
 REVERSED_REFERENCE = "link.reversed_reference"
 
@@ -548,7 +548,7 @@ def _name_candidates(
 
     Each column is read for numbers once, and only numbers are paired: read for every
     pair, 953 columns (127 tables of one JSON source) took four minutes of the link
-    stage's fifteen (2026-10-11), for 274 numbers and 25 parents among them."""
+    stage's fifteen, for 274 numbers and 25 parents among them."""
     numbers = [i for i, column in enumerate(columns) if _numeric(column)]
     parents = [j for j in numbers if columns[j].unique]
     return [
@@ -821,8 +821,8 @@ def best_per_child(
 ) -> list[Relationship]:
     """One relationship per (child column, parent table): the best-contained parent column.
     Never one element position to another (element_position, `arrays` the tables of an
-    array's elements: v81, 2026-10-22, 46 arrays' _index joined to that of an array of
-    one parent's 3 elements); as a part of a composite key it may still be."""
+    array's elements: 46 arrays' _index joined to that of an array of one parent's 3
+    elements); as a part of a composite key it may still be."""
     best: dict[tuple[str, str], Candidate] = {}
     for child, parent, evidence in candidates:
         if element_position(child, arrays) and element_position(parent, arrays):

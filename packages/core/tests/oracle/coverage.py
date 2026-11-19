@@ -79,8 +79,7 @@ OWN_FIELDS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
     "bins": {"dimension.bins": (NUMBER, ("outer",))},
     "gap": {
         "gap.by": (TIMES, ("order",)),
-        # Alone, or beside other figures (79, 2026-10-07: plan.unplanned until then while
-        # phase 1 answered).
+        # Alone, or beside other figures.
         "gap.beside": (("alone", "beside"), ("outer",)),
     },
     "between": {"between.start": (TIMES, ("outer",)), "between.end": (TIMES, ("outer",))},
@@ -95,7 +94,7 @@ OWN_FIELDS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
         # what its rows come to (D29, a population of its own rows); counted, a retention
         # of a table of no own key, tied by the identifier its figure counts.
         "rows_in.own": (("dated", "undated", "counted"), ("filter",)),
-        # A population picked first (정의 표 rows_in.having, rows_in.period): what a
+        # A population picked first (definition table rows_in.having, rows_in.period): what a
         # subject's rows there come to, and the days of their own they are read in.
         "rows_in.having": (HAVING_AGGREGATIONS, ("filter",)),
         "rows_in.period": (("day", "days"), ("filter",)),
@@ -110,22 +109,20 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("over", "measure.first"): (TYPES, ("inner",)),
     ("over", "measure.last"): (TYPES, ("inner",)),
     ("over", "measure.by"): (ORDERED, ("order",)),
-    # A figure made of the outer ones over an inner query (79, 2026-10-03: a share of the
-    # inner rows, plan.unplanned until then while phase 1 answered).
+    # A figure made of the outer ones over an inner query (a share of the inner rows).
     ("over", "derive.ratio"): (NUMBER, ("outer",)),
-    # A running total of new subjects along their first day, an inner query's (79,
-    # 2026-10-07: plan.unplanned until then while phase 1 answered).
+    # A running total of new subjects along their first day, an inner query's.
     ("over", "derive.running_total"): (NUMBER, ("outer",)),
     # A share of the outer rows, or of an inner column's distinct subjects one row each
-    # (D20), by an inner breakdown (79, 2026-10-07: plan.unplanned until then).
+    # (D20), by an inner breakdown.
     ("over", "derive.share"): (NUMBER, ("outer",)),
     # An outer column named by its inner position with no table, or another, written beside
-    # it (정의 표 over.inner): read as the inner result's.
+    # it (definition table over.inner): read as the inner result's.
     ("over", "column.named"): (("none", "other"), ("outer",)),
     # A time bucket beside a breakdown on its own column (its raw value): the rows' groups,
-    # no calendar crossed with them (§2.3; oracle 5319, 2026-10-05).
+    # no calendar crossed with them (§2.3; oracle seed 5319).
     ("single", "dimension.grain_own"): (TIMES, ("outer",)),
-    # What happened over a period asked of a daily snapshot's own figure (정의 표
+    # What happened over a period asked of a daily snapshot's own figure (definition table
     # sense.snapshot_period): split by its day, distinct values of any day, or along
     # another of its dates on one day (snap.as_of). Split by a time bucket, it is planned
     # on a calendar (derived); met along another figure table's days, across. Its days
@@ -135,7 +132,7 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("single", "sense.period"): (("distinct", "first"), ("outer",)),
     ("derived", "sense.period"): (("day", "distinct", "first"), ("outer",)),
     ("across", "sense.period"): (("day",), ("outer",)),
-    # A day's state asked of what happened (정의 표 sense.event_day): an event table's
+    # A day's state asked of what happened (definition table sense.event_day): an event table's
     # figure of one day (single), a snapshot's entries of one day (planned as rows_in:
     # the day before), either split by a day bucket (derived) or met along another
     # figure table's days (across). Reached by the draws aimed at them (no strategy of
@@ -147,7 +144,7 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     ("rows_in", "sense.day"): (("entries_day",), ("outer",)),
     ("derived", "sense.day"): (("event_day", "entries_day"), ("outer",)),
     ("across", "sense.day"): (("event_day",), ("outer",)),
-    # A daily snapshot's state read through a join (정의 표 join.snapshot_day): on each
+    # A daily snapshot's state read through a join (definition table join.snapshot_day): on each
     # counted row's own day (an aligned join over a period, also split by a day bucket on
     # a calendar: derived), or on the newest day (no period). Reached by the draws aimed
     # at them. Over a period through a join not aligned (`unmatched`) both refuse: held by
@@ -155,11 +152,11 @@ CROSSED: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
     # its 60 draws at 2000 left 128 other cells under the floor).
     ("single", "join.day"): (("row_day", "newest"), ("outer",)),
     ("derived", "join.day"): (("row_day",), ("outer",)),
-    # The top percents of an inner query's rows (정의 표 over.top_share): ranked among all of
-    # them, within an outer breakdown, or two rankings each of its own conditions. Reached
+    # The top percents of an inner query's rows (definition table over.top_share): ranked among all
+    # of them, within an outer breakdown, or two rankings each of its own conditions. Reached
     # by the draws aimed at them.
     ("over", "top_share"): (("all", "each", "own", "figures"), ("outer",)),
-    # A table read with the other members of a family one population is cut into (정의 표
+    # A table read with the other members of a family one population is cut into (definition table
     # family.combined): the purchases in two copies, read together under each shape a
     # scan of them is in. Reached by the draws aimed at them.
     **{(shape, "family.combined"): (("event",), ("outer",)) for shape in COMBINED_SHAPES},
@@ -192,7 +189,7 @@ def _universe() -> frozenset[Cell]:
 # shift shape's other cells fell under the floor). Each refusal is held by
 # test_plan_differential's draws of that kind.
 REFUSED_BY_DEFINITION: frozenset[Cell] = frozenset(
-    # 정의 표 shift.period: a figure moved in time is not split by a time bucket (D26,
+    # Definition table shift.period: a figure moved in time is not split by a time bucket (D26,
     # shift.time_dimension).
     {("shift", "dimension.grain", t, "outer") for t in TIMES}
 )
@@ -411,7 +408,7 @@ def _day_sense_kind(snapshot: KnowledgeSnapshot, spec) -> str:
 
 def _join_day_kind(snapshot: KnowledgeSnapshot, spec) -> str:
     """How a daily snapshot a condition or a breakdown reads through a join is met
-    (정의 표 join.snapshot_day, generator.JOIN_DAY_KINDS), or "" when none is read."""
+    (definition table join.snapshot_day, generator.JOIN_DAY_KINDS), or "" when none is read."""
     measures = [m for m in getattr(spec, "measures", []) if m.table and not m.derive]
     if not measures:
         return ""

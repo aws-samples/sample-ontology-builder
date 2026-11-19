@@ -232,7 +232,7 @@ def _copy_verify(
 
 def differing(source: dict[str, dict[str, Any]], copy: dict[str, dict[str, Any]]) -> list[str]:
     """The tables whose counts differ, or are not counted on a side: one failed on both
-    sides, the same way, is no match (2026-10-06: both stopped at the scan cap, equal)."""
+    sides, the same way, is no match (both stopped at the scan cap read as equal)."""
     return sorted(
         t
         for t in set(source) | set(copy)

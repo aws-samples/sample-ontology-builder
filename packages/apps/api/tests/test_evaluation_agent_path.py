@@ -601,7 +601,7 @@ def test_a_candidate_s_knowledge_is_read_apart_from_the_stored_version_s(app):
 
 def test_an_invocation_s_end_lets_go_of_every_run_s_reads(app):
     """A warm worker held its runs' reads (graph, snapshots, pages, threads) from one
-    invocation to the next: eval-20261020133620 began at 2955 MB and timed out at 4094."""
+    invocation to the next: a run began at 2955 MB and timed out at 4094."""
     from types import SimpleNamespace
 
     from knoria_api.evaluation_agent import EvaluationAgent
@@ -740,10 +740,10 @@ def test_on_the_engine_path_the_first_result_is_the_answer(client, as_user, app,
 def test_a_turn_answering_past_a_part_s_settled_card_is_graded_answered(
     client, as_user, app, project, agent_chat, monkeypatch
 ):
-    """Eval AI's shape: the question split by region copy; the EU part found the license
+    """An evaluation case's shape: the question split by region copy; the EU part found the license
     within the default, the US part asked whose rows (0 / every customer's 1); the agent
     read the US part again by its id and answered from the EU part. The settled card
-    rides on no result: the case is answered, no clarification (2026-10-29)."""
+    rides on no result: the case is answered, no clarification."""
     from core.knowledge.model import TermKnowledge
     from core.query.outside_default import Outside, asked_back, meanings
 

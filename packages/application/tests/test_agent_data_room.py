@@ -1,6 +1,6 @@
-"""A turn whose question has a data part keeps room for it (eval P case 0, 2026-10-23:
-ten document calls used up the turn, the wrap-up dropped the data question, and the answer
-said the data was never read, in 3 of 4 runs). Synthetic tools and a scripted model."""
+"""A turn whose question has a data part keeps room for it (else ten document calls used
+up the turn, the wrap-up dropped the data question, and the answer said the data was never
+read). Synthetic tools and a scripted model."""
 
 import asyncio
 import json
@@ -188,7 +188,7 @@ class OneBatch:
 
 
 def test_the_data_question_is_admitted_wherever_the_response_puts_it():
-    """4dbaad930 review F7: three document calls before the ask at a limit of three
+    """Three document calls before the ask at a limit of three
     dropped the ask, and with it the response: the turn failed on its tool limit."""
     for ask_last in (True, False):
         loop, turn = reader_turn(
@@ -221,7 +221,7 @@ def split_rows():
 
 
 def test_a_coverage_repair_that_cannot_land_answers_with_the_composed_answer():
-    """Q review No 7: the data was asked, the first compose was cleared by the coverage
+    """The data was asked, the first compose was cleared by the coverage
     repair, the repair's compose did not land within the model calls, and the turn
     failed "모델 호출 한도" with nothing said."""
     loop, turn = reader_turn(
@@ -270,8 +270,8 @@ def test_the_documents_leave_room_for_the_coverage_repair_too():
 
 
 def test_a_split_shows_its_answered_parts_with_the_part_that_asks():
-    """R review No 16: one part answered (KME, Greece 9,034), the other asked which
-    metric; the turn showed only the ask and dropped the answered part."""
+    """One part answered (Greece 9,034), the other asked which metric: the turn showed
+    only the ask and dropped the answered part. Both are shown."""
 
     class AsksOnce:
         async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
@@ -293,8 +293,8 @@ def test_a_split_shows_its_answered_parts_with_the_part_that_asks():
 
 
 def test_a_repair_call_that_fails_answers_with_the_composed_answer():
-    """b94768e6c review #7: the repair's model call timed out and the turn failed, the
-    answer composed before it lost."""
+    """The repair's model call timed out: the turn failed, the answer composed before it
+    lost. It answers with the composed answer."""
 
     class RepairTimesOut:
         def __init__(self):

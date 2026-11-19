@@ -315,7 +315,7 @@ def test_no_pruning_without_a_recorded_column_or_on_another_time_column():
 def test_a_confirmed_familys_members_move_with_their_tables_ids():
     # The analysis confirms on its tables' physical names; the registry then gives every
     # table its id (identifier_source.registered_source): the family must move with them,
-    # or no family of the snapshot is the one confirmed (2026-10-26 Pagila v2).
+    # or no family of the snapshot is the one confirmed (Pagila).
     from core.knowledge.identifier_references import remap_references
     from core.knowledge.partitions import confirmed as still
 

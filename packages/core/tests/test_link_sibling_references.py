@@ -1,6 +1,6 @@
 """Two tables naming one parent's rows by the same reference are not each other's parent.
 
-2026-10-26 (a rental schema copied to a warehouse): places are referred to by clients,
+On a rental schema copied to a warehouse, places are referred to by clients,
 workers and shops, each by a place_id of their own, many workers and shops at a place
 clients live at too. Every client has a place of its own,
 so clients.place_id is unique too, and the link stage joined workers and shops to clients

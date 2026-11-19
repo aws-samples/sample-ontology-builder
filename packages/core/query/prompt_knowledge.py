@@ -89,8 +89,8 @@ def joined_columns(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
     is on (to a table shown or not), of every pair kept as a join candidate
     (unconfirmed_pairs), and of every column set counted unique (unique_sets: a key struct
     the importer flattened, id_model, id_code, ...). Left out, the model reads a table
-    with no way to its parent (2026-10-23 review P, No 41: a device table shown with its
-    customer and model only, its firmware and patch level pruned)."""
+    with no way to its parent (a device table shown with its customer and model only,
+    its firmware and patch level pruned)."""
     found: dict[str, set[str]] = defaultdict(set)
     for join in snapshot.joins:
         for child, parent in join.pairs:

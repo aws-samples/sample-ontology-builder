@@ -1,6 +1,6 @@
-"""A translation of a version is the same knowledge (eval P side finding, 2026-10-23: a
-translation chain published a version every ~9 minutes and each aborted the agent turns
-running on the one before with 409 "지식 버전이 바뀌었습니다"). Any other version on the
+"""A translation of a version is the same knowledge (else a translation chain publishing
+a version every ~9 minutes aborted the agent turns running on the one before with 409
+"지식 버전이 바뀌었습니다"). Any other version on the
 way is changed knowledge."""
 
 import asyncio
@@ -126,7 +126,7 @@ def explored(repo: InMemoryKnowledgeRepository, turn: AgentTurn) -> dict:
 
 
 def test_the_graph_tool_reads_a_translation_of_the_turn_s_knowledge():
-    """4dbaad930 review F8: the turn went on over v93 (a translation of v92), but the graph
+    """The turn went on over v93 (a translation of v92), but the graph
     tool compared the numbers and refused it."""
     translated = chain(version(92, "analysis:run-1", None), version(93, "translate:en", 92))
     turn = turn_on(92)
@@ -138,7 +138,7 @@ def test_the_graph_tool_reads_a_translation_of_the_turn_s_knowledge():
 
 
 def test_the_graph_is_checked_by_the_version_it_was_read_from():
-    """b94768e6c review #8: the graph was read on a changed version (v94) and the active
+    """The graph was read on a changed version (v94) and the active
     version rolled back to a translation (v93) before the check: the read was accepted
     because the active one was the same knowledge, not the one it was read from."""
     v92 = version(92, "analysis:run-1", None)
@@ -173,8 +173,7 @@ def test_the_graph_is_checked_by_the_version_it_was_read_from():
 
 
 def test_an_end_written_is_never_written_over():
-    """4dbaad930 review F9: a session-close error after the completed turn was saved
-    wrote it failed."""
+    """A session-close error after the completed turn was saved wrote it failed."""
     from application.knowledge.knowledge_store import InMemoryKnowledgeRepository as Knowledge
     from application.projects.repository import InMemoryProjectRepository, Project
     from application.questions.agent_models import TurnInput

@@ -254,9 +254,9 @@ def test_figures_read_by_position_are_not_answered_in_part():
     assert ran == []
 
 
-# Review 2026-10-22 F21: a's rows of the scope all find b rows (of other customers), and
-# b's rows of the scope were measured to meet no a row. A part counting a over b's state,
-# holding a's own share (b's held apart), reads the join on a's side: answered.
+# Table a's rows of the scope all find b rows (of other customers), and b's rows of the
+# scope were measured to meet no a row. A part counting a over b's state, holding a's
+# own share (b's held apart), reads the join on a's side: answered.
 #     b' rows: b1 k1 c-002 ACTIVE, b2 k2 c-002 ACTIVE, b3 k4 c-002 ACTIVE, b4 k7 c-001
 #     a of the scope over ACTIVE b: a1 (k1), a2 (k2) -> 2 (a4 is M-2)
 #     b of the scope, M-1: b4 -> 1; c 1; d over its own customer 3

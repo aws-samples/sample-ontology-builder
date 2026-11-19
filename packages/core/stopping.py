@@ -39,7 +39,7 @@ def check(stopped: Stopped | None) -> None:
 class Spent:
     """The tokens a question's model calls spent, added as each call returns (tokens_of),
     from every thread its paths run on: what it is billed when it ends without an answer
-    of its own to count them (stopped, or failed: db2943084 review 6)."""
+    of its own to count them (stopped, or failed)."""
 
     def __init__(self) -> None:
         self._tokens: dict[str, int] = {}
@@ -63,7 +63,7 @@ class StoppedClient:
     """No new model work after cancellation, including an internal correction call.
     `spent`: where every response's tokens are added as it is received, whatever is done
     with it after (read, refused for its form, retried, or set aside by a stop), and an
-    error's own response when it carries usage (2b385c754 review 3)."""
+    error's own response when it carries usage."""
 
     def __init__(self, client: Any, stopped: Stopped, spent: Spent | None = None) -> None:
         self.client, self.stopped, self.spent = client, stopped, spent

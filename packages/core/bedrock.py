@@ -7,11 +7,11 @@ from dataclasses import dataclass
 from typing import Any
 
 # The most a Claude 5.5 model writes in one answer: maxTokens 128000 is taken by Sonnet,
-# Opus and Haiku 5.5 and 128001 refused (2026-10-11).
+# Opus and Haiku 5.5 and 128001 refused.
 MAX_OUTPUT_TOKENS = 128_000
 # The ceiling of a call whose answer grows with what it reads: a page's description and
 # transcription, a batch's extraction, a table's interpretation, a batch of translations.
-# Below the model's most for two reasons (2026-10-11):
+# Below the model's most for two reasons:
 # - time: Sonnet 5.5 wrote a dense Korean extraction at 134 to 144 tokens a second (14k to
 #   45k tokens out). 128k is about 15 minutes, the worker's whole 900 s; 32k is about 4,
 #   inside a call's read timeout (LONG_CALL_READ_S), with room in the same invocation for
@@ -25,8 +25,8 @@ MAX_OUTPUT_TOKENS = 128_000
 # compactly (core.documents).
 LONG_OUTPUT_TOKENS = 32_000
 # A page's reading, which ends in no extraction (a page image read as a whole: its
-# summary, key information, figures): measured (2026-10-14, Sonnet 5.5, 171 page reads of
-# a synthetic collection) at 1,099 tokens on average, 2,720 at p95, 5,956 at most, none
+# summary, key information, figures): measured (Sonnet 5.5, 171 page reads of a
+# synthetic collection) at 1,099 tokens on average, 2,720 at p95, 5,956 at most, none
 # over 8k. One cut is described again compactly (pages.compact). 30 at once reserve some
 # 0.4M of the 6M a minute at it, 1.1M at LONG_OUTPUT_TOKENS.
 PAGE_OUTPUT_TOKENS = 8_000
@@ -42,8 +42,8 @@ LONG_CALL_READ_S = 420
 # for the answer alone is eaten. Linking's table list at 400 was cut on a live 202-table
 # catalog 2 of 2 on Sonnet 5.5, and on a 201-table synthetic one 9 of 12 on Haiku 5.5 and
 # 1 of 12 on Sonnet; review's verdict at 600, 1 of 3 on Haiku. A cut answer is no answer:
-# linking falls back to BM25 alone, review lets the answer be (2026-10-12; the cut is
-# said now: adapters.models.forced_tool.cut).
+# linking falls back to BM25 alone, review lets the answer be (the cut is said:
+# adapters.models.forced_tool.cut).
 # Each is a few times the most measured with every 5.5 model, and bounded:
 # - time: a question's call waits 120 s for its answer (adapters.models.bedrock
 #   QUESTION_CONFIG), an evaluation's grade 60 s (adapters.models.evaluation): at 80
@@ -83,7 +83,7 @@ def cached_at(input: float, output: float) -> Price:
 
 # Bedrock's on-demand prices; none is read from AWS here. Each says where it comes from. A
 # model not here has no price: its cost is said as unknown, never as another model's (usd).
-# The Claude 5 and 5.5 models: the user's Bedrock price table, 2026-10-11 (USD a million
+# The Claude 5 and 5.5 models: the account's Bedrock price table (USD a million
 # tokens; a cache write at the 5-minute cache's price, the cache the paths use).
 HAIKU_5_5 = Price(input=0.11, write=0.1375, read=0.011, output=0.55)
 SONNET_5_5 = Price(input=2.20, write=2.75, read=0.11, output=11.00)

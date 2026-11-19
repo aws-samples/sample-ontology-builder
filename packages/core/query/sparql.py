@@ -60,12 +60,11 @@ if TYPE_CHECKING:
 def system_all() -> str:
     """Every rule the writer may be sent. Two are this path's alone. How a thing a table's
     rows repeat is counted (query/sparql/counted): Direct was told it too and measured
-    worse for it (2026-10-02, gold-r7 N=2: it joined the code dictionary and grouped by
-    the code's name on 3 of 4 runs of two by-type questions, base 0 of 4), and no row
-    miscount of Direct's was ever measured. The rule of a person's default filter
+    worse for it (it joined the code dictionary and grouped by the code's name), and no
+    row miscount of Direct's was ever measured. The rule of a person's default filter
     (query/sparql/defaulted), sent only to knowledge that marks one (a project with none
-    is sent the prompt as it was): prompt-ab 2026-10-28 on a synthetic default held it in
-    20/22 SPARQL reading its table (base 0/22; the two others broke down by it)."""
+    is sent the prompt as it was): with it, nearly every SPARQL reading the table held the
+    default, none without it."""
     return text("query/sparql/system-all")
 
 

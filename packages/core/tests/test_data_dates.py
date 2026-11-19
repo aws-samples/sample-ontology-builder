@@ -71,7 +71,7 @@ def test_a_period_wholly_after_the_data_is_said_in_words_on_every_path(monkeypat
     )
     found = answering.answer("활성 공급사는 몇 곳?", snapshot([]))
     assert found.rows == []  # no blank cell, no 0 it is not known to be
-    # Not answerable, in the note's words, whichever path (I review fix 3, No 49).
+    # Not answerable, in the note's words, whichever path.
     assert found.status == "not_answerable"
     assert found.message == (
         "요청 기간(2026-04-21~2026-10-20)에는 데이터가 없습니다. "
@@ -133,8 +133,8 @@ def test_the_relative_period_is_counted_to_the_datas_newest_day_too(sense):
                     label="주문 수")
         ],
         period_relative=RelativePeriod(relative="last_n_months", n=6),
-        # A spec its time sense read (2026-10-22: recompiled bare, the plan refused it as
-        # a field it did not consume, and no figure came).
+        # A spec its time sense read (recompiled bare, the plan would refuse it as a field
+        # it did not consume, and no figure would come).
         time_sense=sense,
     )  # fmt: skip
     model = FakeModel(spec.model_dump(mode="json"))
@@ -150,7 +150,7 @@ def test_the_relative_period_is_counted_to_the_datas_newest_day_too(sense):
         today=date(2026, 10, 22), check=False, count_to_the_data=True,
     )  # fmt: skip
     # Counted again to the data's newest day: that figure is the answer, said as such
-    # (2026-10-22: 79 vendors over the six months to 2025-09-21).
+    # (79 vendors over the six months to 2025-09-21).
     assert found.rows == [["79"]] and len(model.calls) == 1 and len(ran) == 2
     assert found.status == "answered"
     [clock] = [n for n in found.notes if n.code == "period.data_clock"]
@@ -310,8 +310,8 @@ def test_a_later_paths_sql_is_counted_to_the_datas_newest_day_too(monkeypatch):
 
 def test_the_data_s_end_is_measured_on_the_tables_the_answer_read(monkeypatch):
     """The answer read the orders' header (newest order 2025-09-21); a sentence saying
-    the data runs to the detail's newest due date (2025-10-21) is not of its data
-    (2026-10-22: '데이터가 2025-10-21까지만 있어')."""
+    the data runs to the detail's newest due date (2025-10-21, '데이터가 2025-10-21까지만
+    있어') is not of its data."""
     import sys
     from pathlib import Path
 
@@ -450,8 +450,8 @@ def _licences(engine: str, measures: bool):
 
 @pytest.mark.parametrize("engine", ["queryspec", "direct"])
 def test_a_range_on_another_date_than_the_data_clock_is_no_period_of_the_data(monkeypatch, engine):
-    """L review No 4/15: the expiry range after the clock's newest day (2026-09-15) was
-    said as no data and the licences thrown away."""
+    """An expiry range after the clock's newest day (2026-09-15) is not said as no data:
+    the licences are kept."""
     known, first = _licences(engine, measures=False)
     monkeypatch.setattr(answering, "_answer", lambda *a, **k: first)
     found = answering.answer("만료가 2년 안에 오는 라이선스", known)
@@ -472,9 +472,9 @@ def test_rows_of_no_measure_are_known_whatever_their_period(monkeypatch):
 
 
 def test_a_metric_counting_by_another_date_makes_it_no_axis_of_the_data_s_cover(monkeypatch):
-    """Review 2c55ed332 F8: a metric counting licences by their expiry beside the one by
-    creation made the expiry a second axis of the cover measured on creation: the
-    licences expiring in the range said as no data."""
+    """A metric counting licences by their expiry beside the one by creation makes the
+    expiry no second axis of the cover measured on creation: the licences expiring in the
+    range are never said as no data."""
     known, first = _licences("direct", measures=False)
     clock = known.metrics[0]
     expiry = clock.model_copy(
@@ -512,9 +512,9 @@ def test_audit_timestamps_never_supply_the_implicit_data_clock():
 
 
 def test_a_recounts_reason_shown_drops_the_first_readings_outcome():
-    """Live ce91b31e: the recount answered 79 over the six months to 2025-09-21, its
-    message right, but the reason shown kept the first reading's "오늘 기준 … 0일 수
-    있습니다". Every shown text is held to the recount."""
+    """The recount answers 79 over the six months to 2025-09-21, its message right; the
+    reason shown must not keep the first reading's "오늘 기준 … 0일 수 있습니다". Every shown text
+    is held to the recount."""
     import sys
     from pathlib import Path
 

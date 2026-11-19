@@ -39,7 +39,7 @@ def test_the_estimate_refuses_a_question_over_the_scan_limit_athena_stops_it_at(
 
 
 def test_the_plan_switch_left_in_an_environment_is_read_as_nothing(monkeypatch):
-    """Phase 1 is gone (5b, 2026-10-07): a worker still given KNORIA_PLAN_SHADOW or
+    """Phase 1 is gone: a worker still given KNORIA_PLAN_SHADOW or
     KNORIA_PLAN_SHAPES (a value no release reads now) starts as any other."""
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
     monkeypatch.setenv("KNORIA_PLAN_SHADOW", "1")

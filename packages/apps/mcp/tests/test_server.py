@@ -204,7 +204,7 @@ def test_a_tool_whose_api_does_not_answer_ends_at_its_time_limit(monkeypatch):
     with pytest.raises(Exception, match="took too long") as raised:
         call(build_server(Silent(), wait_s=0), "get_question", project_id="p1", question_id="q1")
     # Said with its status, so a first-party client tells the model what happened (a
-    # search past its limit, 2026-10-28), not a service failure.
+    # search past its limit), not a service failure.
     said = refused(str(raised.value))
     assert said.status == 504 and "took too long" in said.detail
 

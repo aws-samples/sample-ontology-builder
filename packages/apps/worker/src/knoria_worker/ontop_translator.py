@@ -151,7 +151,7 @@ def _translate(event: dict[str, Any], timeout: float) -> dict[str, str]:
         with urlopen(request, timeout=timeout) as response:
             reformulation = response.read().decode()
             # Beside the SQL, the head that maps its columns to the SPARQL's variables (read
-            # by nothing yet: measured first, 2026-10-05).
+            # by nothing yet: measured first).
             return {"sql": native_sql(reformulation), "head": native_head(reformulation)}
     except HTTPError as error:
         return {"error": f"Ontop {error.code}: {error.read().decode()[:500]}"}

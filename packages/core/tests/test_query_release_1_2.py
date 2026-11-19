@@ -574,7 +574,7 @@ def test_a_question_window_a_figure_s_rows_do_not_reach_is_refused_and_its_own_w
 
 
 def test_a_group_no_figure_counts_is_a_row_of_0_however_many_figures_are_asked():
-    """§2.3 rule 1 (ruled 2026-10-01; release 1.2 left such a group out): the groups are
+    """§2.3 rule 1 (release 1.2 left such a group out): the groups are
     the question's rows', so every channel is a row whichever figures are asked."""
     by_channel = [Dimension(table="s.tickets", column="channel", label="채널")]
     alone = QuerySpec(answerable=True, measures=[_kind("버그", "bug")], dimensions=by_channel)

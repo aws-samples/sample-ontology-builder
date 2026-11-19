@@ -11,7 +11,7 @@ from botocore.config import Config
 from application.projects.project_deletion import Execution
 
 # Projects erased at once list one workgroup's history together, and ListQueryExecutions
-# throttles at a few calls a second (six deletions on 2026-10-16): wait and ask again.
+# throttles at a few calls a second (six deletions at once hit it): wait and ask again.
 _PATIENT = Config(retries={"mode": "adaptive", "max_attempts": 12})
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).

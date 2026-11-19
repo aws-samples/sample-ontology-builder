@@ -1,6 +1,6 @@
 """What a source's tables hold in S3, counted, never read: objects and bytes per table and
 per partition, how the objects are encrypted (and in whose account a KMS key is), and the
-buckets' region. The plan of a one-time copy of a warehouse is sized by it (2026-10-05):
+buckets' region. The plan of a one-time copy of a warehouse is sized by it:
 read with the customer's session the analysis already holds, S3 listings and one HEAD a
 table; no object's contents, no key's name, only counts, bytes and kinds.
 

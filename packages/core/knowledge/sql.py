@@ -234,7 +234,7 @@ def partition_pin(
     day, the latest day, or every day by `grain`, as the compilers do today, to be moved
     here (the Ontop rows views read it through here; Direct's prompt says it)."""
     if period is None:
-        # No period (the decision of 2026-09-29, PROGRESS): a trend over every partition
+        # No period: a trend over every partition
         # (period.whole); anything else the newest partition, a state now or the latest
         # day's events (period.latest); a table whose newest is not known is not pinned.
         # `grain`: a time grain the table's partitions carry (a snapshot's on its own
@@ -556,8 +556,8 @@ def with_row_rules(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
 # The inherited rules of a snapshot's tables, by what decides them (_rules_inputs): one
 # question reads them in its prompt, its compile, its probes and its guard, each on a copy
 # of the same knowledge (a document's labels added, a person's pick), and a walk takes
-# 0.15-0.45 s on a 233-table project (2026-10-23 eval S review: v120's 164 key-to-key
-# joins). Kept as positions (tables by id, joins by place), bound again to the copy read.
+# 0.15-0.45 s on a 233-table project with 164 key-to-key joins. Kept as positions (tables
+# by id, joins by place), bound again to the copy read.
 _RULES_KEPT: OrderedDict[str, dict[str, tuple[tuple, ...]]] = OrderedDict()
 _RULES_KEPT_MOST = 8
 _RULES_LOCK = threading.Lock()
@@ -697,7 +697,7 @@ def execution_tables(snapshot: KnowledgeSnapshot) -> dict[str, TableKnowledge]:
     """
     tables = {table.id: table for table in snapshot.tables}
     # Every table's rules over one entity graph, not one graph a table: a compile's check
-    # (check_i11) read them so for 3 s on a 233-table project (2026-10-21).
+    # (check_i11) read them so for 3 s on a 233-table project.
     ruled = with_row_rules(snapshot)
     for table in snapshot.tables:
         for inherited in row_rules(ruled, table).inherited:

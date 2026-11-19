@@ -585,8 +585,8 @@ def test_a_table_the_analysis_failed_is_held_with_its_joins_to_tables_analysed_a
 
 
 def test_a_kept_metric_s_time_column_verdict_is_given_again_on_the_new_profile():
-    """2026-10-06: a first analysis whose profiles were refused said its time columns
-    held no time; the next one read them, and its metrics kept that verdict."""
+    """A first analysis whose profiles were refused says its time columns hold no time; the
+    next one reads them, and its metrics do not keep that verdict."""
     from core.analysis.athena import QueryResult
     from core.analysis.interpret import TIME_COLUMN_PROBLEM
     from core.knowledge.verify import verify_changed

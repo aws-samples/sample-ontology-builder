@@ -212,9 +212,9 @@ def test_an_empty_later_answer_along_a_sound_join_still_goes_on():
 
 
 def test_a_figure_broken_down_by_another_table_along_an_unmet_chain_is_read_once_more():
-    """2026-10-28: a namesake figure of one table broken down by another table's column,
-    the data linking none of them in the asker's scope, was refused as the data's; the
-    writer's pick of the figure's table, read once more, told so. Its own table's
+    """A namesake figure of one table broken down by another table's column, the data
+    linking none of them in the asker's scope, is not refused as the data's: the
+    writer's pick of the figure's table, read once more, tells so. Its own table's
     breakdown answers; a second miss is refused as before."""
     from core.query.spec import Dimension
 

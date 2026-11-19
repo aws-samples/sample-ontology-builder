@@ -1336,7 +1336,7 @@ test('an explanation with no source quote remains visible instead of leaving emp
 });
 
 test("an earlier attempt a later path's SQL contradicts is shown by its neutral word", async () => {
-  // fea20f125 follow-up (Chinook): the QuerySpec's "60,000으로 나누기 계산은 표현할 수
+  // On Chinook: the QuerySpec's "60,000으로 나누기 계산은 표현할 수
   // 없습니다" beside an answer whose SQL divides by 60,000.
   const contradicted = '60,000으로 나누기 계산은 이 스펙의 필드로 표현할 수 없습니다.';
   render(

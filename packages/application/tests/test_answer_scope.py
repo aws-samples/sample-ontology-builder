@@ -384,8 +384,8 @@ def test_selection_limit_notice_is_kept_with_the_allowed_sql_without_private_ref
 def test_the_queryspecs_own_answer_is_served_without_what_it_assumed_where_not_covered():
     """The QuerySpec compiled the SQL that read an allowed table, and said it read a word
     as a column of one no longer allowed: its computed fields are served, what it assumed
-    (and the words it used) is not (2026-10-11 review: assumed_terms' meaning and refers
-    named the private table and column)."""
+    (and the words it used) is not (assumed_terms' meaning and refers name the private
+    table and column)."""
     from core.query.spec import AssumedTerm, Measure, QuerySpec, TermRef
 
     spec = QuerySpec(
@@ -522,7 +522,7 @@ COUNTED = {"answerable": True, "measures": [{"metric": f"{PUBLIC}.n", "label": "
 def test_the_models_reason_kept_as_a_note_is_not_served_where_its_scope_is_not_covered():
     """The path keeps the model's reason among the notes too (a text note, its ids said
     by their labels): cleared from reason_shown and spec.reason, it was served there
-    (2026-10-11 review: the private column's label)."""
+    (the private column's label)."""
     reason = f"{PRIVATE}.private_id 대신 공개 회원의 행을 셌습니다."
     question = computed(COUNTED | {"reason": reason})
     assert any(n.code == "text" and PRIVATE_COLUMN in n.text for n in question.answer.notes)
@@ -536,8 +536,8 @@ def test_the_models_reason_kept_as_a_note_is_not_served_where_its_scope_is_not_c
 
 def test_a_note_naming_another_definition_is_not_served_where_its_scope_is_not_covered():
     """Two definitions of one figure: the answer counted the public one, its note names
-    the private one, metric and table, neither of which its SQL read (2026-10-11
-    review); the notes of what it computed stay."""
+    the private one, metric and table, neither of which its SQL read; the notes of what
+    it computed stay."""
     from core.knowledge.model import DefinitionPair
 
     pair = DefinitionPair(metrics=(f"{PUBLIC}.n", f"{PRIVATE}.n"), agree=False)

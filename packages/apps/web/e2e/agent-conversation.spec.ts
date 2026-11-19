@@ -1112,7 +1112,7 @@ for (const width of [1440, 390]) {
 test('leaving a running turn for the project list and coming back shows its step and early result again', async ({
   page,
 }) => {
-  // REVIEW d035bb96e #8: the stream lives on while the screen is gone; the screen that
+  // The stream lives on while the screen is gone; the screen that
   // comes back joins it, is told its current step and settled part, and the ones after.
   const c = await conversation(page);
   try {
@@ -1278,7 +1278,7 @@ test('observed work and replaceable criteria precede a certified visible result 
       '1',
     );
     // The result shows while the work goes on; one question's progress is its answer's
-    // own (fa96af1e3), so the composer adds no request summary for it.
+    // own, so the composer adds no request summary for it.
     await expect(agentWorking(page)).toBeVisible();
     await expect(page.getByRole('complementary', { name: '이 요청의 진행 상황' })).toHaveCount(0);
     const samples = () =>
@@ -1452,7 +1452,7 @@ test('checked calculations stay in progress history until a certified result arr
 test("going straight to another project leaves a running turn's stream to its own project", async ({
   page,
 }) => {
-  // REVIEW 4b350ef47 #2: the screen stays mounted when the project changes under it. A's
+  // The screen stays mounted when the project changes under it. A's
   // stream, still running, writes only A's state; back on A, the screen shows what it said.
   const c = await conversation(page);
   const other = await page.request.post('/api/projects', { data: { name: 'Other project' } });
@@ -1652,8 +1652,8 @@ test('document sections stream into stable paragraphs before completion', async 
     await expect(revealedWords.first()).toHaveAttribute('data-retained-word', 'yes');
     expect((await sections.first().boundingBox())?.height).toBe(firstBefore?.height);
     await expect(thread.locator('.agent-answer-basis')).toHaveCount(1);
-    // The progress surface stays above what streams in (since fa96af1e3 it leads the
-    // reply) and never overlaps the sections as they grow.
+    // The progress surface stays above what streams in (it leads the reply)
+    // and never overlaps the sections as they grow.
     const status = (await thread.locator('.agent-workspace[data-active]').boundingBox())!;
     const first = (await sections.first().boundingBox())!;
     expect(status.y + status.height).toBeLessThanOrEqual(first.y);
@@ -2200,7 +2200,7 @@ test('a small grouped answer reads plainly: one footer row, no repeated reason, 
     const explorer = answerExplorer(page);
     await expect(explorer.getByText('지식 v9')).toBeVisible();
     // Two comparable values over one table: a flat infographic of the grouping and its
-    // results (since fa96af1e3), not the 3D board; the model stays a tool away.
+    // results, not the 3D board; the model stays a tool away.
     await expect(explorer.locator('.answer-infographic')).toBeVisible();
     await expect(explorer.locator('.answer-board-viewport')).toHaveCount(0);
     await expect(explorer.getByRole('button', { name: '1 · 2,311 선택' })).toBeVisible();

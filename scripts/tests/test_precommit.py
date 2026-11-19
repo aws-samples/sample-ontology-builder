@@ -163,7 +163,7 @@ def test_a_staged_line_naming_a_listed_identifier_is_refused_by_where_it_is(tmp_
 
 def test_an_integrity_hash_is_no_word_but_a_name_beside_it_still_is(tmp_path):
     """A lockfile's integrity hashes are base64, whose + / and = the guard reads as word
-    breaks: letters of a hash are not a name (pnpm-lock.yaml, 2026-09-30)."""
+    breaks: letters of a hash are not a name (pnpm-lock.yaml)."""
     root = _bare(tmp_path)
     listed = tmp_path / "identifiers.txt"
     listed.write_text("abc\n", encoding="utf-8")
@@ -338,8 +338,8 @@ def test_a_merge_s_message_is_read_and_a_range_not_in_the_clone_is_an_error(tmp_
 
 
 def test_a_change_to_what_the_api_types_are_made_from_has_them_checked():
-    """No test module imports the models the schema reads: a QuerySpec field reached main
-    with stale web types (2026-10-03)."""
+    """No test module imports the models the schema reads: a QuerySpec field could reach
+    main with stale web types."""
     assert precommit.api_types_due(["packages/core/query/spec.py"])
     assert precommit.api_types_due(["packages/apps/api/src/knoria_api/app.py"])
     assert precommit.api_types_due(["packages/apps/web/src/lib/api/schema.gen.ts"])

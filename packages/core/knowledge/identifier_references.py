@@ -60,7 +60,7 @@ def remap_references(
     members = members or {}
     if not tables and not members:
         # Nothing to rename: the model as it is, not a copy of every node of it (a whole
-        # snapshot's copy took 650 MB and 8 s of a publish's last minutes, 2026-10-21).
+        # snapshot's copy took 650 MB and 8 s of a publish's last minutes).
         return model
 
     def column(value: str) -> str:

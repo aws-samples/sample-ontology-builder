@@ -236,7 +236,7 @@ class UnreadableRun(ValueError):
     record (a read that failed on the way, a timeout or a throttled call, is not this). Every
     stage fails on it, the failure task too; that task writes it failed from the item's
     summary (AnalysisRepository.fail_unreadable), so the run ends with its cause, not
-    "running" until its deadline with none (2026-10-27)."""
+    "running" until its deadline with none."""
 
     def __init__(self, project_id: str, run_id: str, why: str) -> None:
         super().__init__(f"analysis run {run_id} cannot be read: {why}")

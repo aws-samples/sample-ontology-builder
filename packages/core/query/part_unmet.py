@@ -37,8 +37,8 @@ def _borrowed(
 ) -> bool:
     """Whether a part left, holding no share of `term` on its own table, reaches `table`'s
     share through its joins: it holds the asker's scope through it (resolve), which is
-    then kept, never dropped with the figures left out (F27, 2026-10-22: that part was
-    answered unscoped)."""
+    then kept, never dropped with the figures left out (that part would be answered
+    unscoped)."""
     own = {c.table for c in spec.filters if defaulted_by(snapshot, spec, c) == term}
     return any(
         left is not None and left not in own and _reaches(snapshot, left, table) for left in still

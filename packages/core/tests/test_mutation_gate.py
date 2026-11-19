@@ -371,9 +371,9 @@ def test_every_digest_moves_with_a_conftest_above_the_tests_up_to_the_repository
 def test_a_weakened_test_is_judged_again_on_the_full_run_and_its_module_s_score_falls(
     tmp_path, monkeypatch, capsys
 ):
-    """2026-10-06 (d5): mutmut kept a killed mutant killed after the test that killed it
-    changed. A full run tests again the mutants of each function whose tests changed;
-    another function's verdicts stand."""
+    """mutmut keeps a killed mutant killed after the test that killed it changes. A full run
+    tests again the mutants of each function whose tests changed; another function's
+    verdicts stand."""
     from mutmut.stats import status_by_exit_code
 
     killed_code = next(c for c, s in status_by_exit_code.items() if s == "killed")

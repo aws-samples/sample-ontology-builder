@@ -376,8 +376,8 @@ def test_a_field_another_schema_names_another_way_is_the_same_by_its_name_s_stem
 
 def _registry_and_services() -> KnowledgeSnapshot:
     """A registry of every service's devices (its own group) beside each service's device
-    list, whose columns another schema names and labels its own way (live, 2026-10-22:
-    the asked service was missing from the options)."""
+    list, whose columns another schema names and labels its own way: the asked service is
+    among the options."""
 
     def table(name: str, label: str, cols: list[tuple[str, str]]) -> TableKnowledge:
         return TableKnowledge(
@@ -456,7 +456,7 @@ def _only_bravo_patched() -> KnowledgeSnapshot:
 
 
 def test_a_spec_answer_one_service_alone_can_give_survives_the_final_gate():
-    """F13: the gate after every path reads the spec's own columns (a measure's too)."""
+    """The gate after every path reads the spec's own columns (a measure's too)."""
     spec = QuerySpec(
         answerable=True,
         measures=[
@@ -487,7 +487,8 @@ def _renamed(**names: str) -> KnowledgeSnapshot:
 
 
 def test_the_longest_service_name_said_wins_over_a_prefix_of_it():
-    """F17: "Knox Manage" names that service, not also the one called "Knox"."""
+    """A service name holding another's as its prefix ("X Manage" beside "X") names that
+    service, not also the shorter one."""
     known = _renamed(Alpha="Knox", Bravo="Knox Manage")
     patched = counting("bravo", patched_before=OLD)
     assert service_choice(known, patched, "Knox Manage 패치 이전 단말 수") == (patched, None, None)
@@ -503,7 +504,7 @@ def _term(word: str, table: str, **extra) -> TermKnowledge:
 
 
 def test_terms_of_two_services_ask_whatever_their_order_and_never_one_option():
-    """F18: every term hit counts; a conflict is asked among them, in any order."""
+    """Every term hit counts; a conflict is asked among them, in any order."""
     patched = counting("bravo", patched_before=OLD)
     for terms in (
         (_term("보안패치", "dw.alpha_devices"), _term("패치레벨", "dw.bravo_devices")),
@@ -517,7 +518,7 @@ def test_terms_of_two_services_ask_whatever_their_order_and_never_one_option():
 
 
 def test_a_default_term_confirms_the_service_read_and_moves_no_other():
-    """F18: a default on one service's table is no pick for a question reading another."""
+    """A default on one service's table is no pick for a question reading another."""
     own = TermKnowledge(
         term="테스트 제외", meaning="테스트 단말 제외", default_filter=True,
         refers=[TermRef(table="dw.bravo_devices", column="b00", values=["t1"])],
@@ -557,7 +558,7 @@ def _with_events() -> KnowledgeSnapshot:
 
 
 def test_event_tables_alike_in_structure_are_twins_and_decide_no_service():
-    """F19: an event log with no identity concept has twins by role and structure; a table
+    """An event log with no identity concept has twins by role and structure; a table
     read beside a twin decides its service only where no other service has its role."""
     asked, _ = service_gate(_with_events(), "wipe 이벤트 수", {"dw.alpha_events"})
     assert asked is not None and len(asked.options) == 3
@@ -571,7 +572,7 @@ def test_event_tables_alike_in_structure_are_twins_and_decide_no_service():
 
 
 def test_every_service_asked_with_a_condition_is_answered_for_each():
-    """F20: "서비스별" with a condition on the table: each service's figure, held to it."""
+    """The words "서비스별" with a condition on the table: each service's figure, held to it."""
     spec, asked, said = service_choice(
         knowing(), counting("bravo", patched_before=OLD), "서비스별 패치 2024년 이전 단말 수"
     )
@@ -583,7 +584,7 @@ def test_every_service_asked_with_a_condition_is_answered_for_each():
 
 
 def test_every_table_read_is_decided_before_anything_is_said():
-    """F29: a note for the first table read does not let a later unpicked one through."""
+    """A note for the first table read does not let a later unpicked one through."""
     events = _with_events()
     known = events.model_copy(
         update={
@@ -640,7 +641,7 @@ def test_a_registry_of_every_service_is_the_answer_for_a_question_naming_none():
 
 
 def test_a_default_filter_term_said_names_no_service():
-    """I-review fix 2: "우리 회사", a default filter on every service's table, said in the
+    """The words "우리 회사", a default filter on every service's table, said in the
     question, is the asker's scope, not a pick of every service: a registry read for it
     is still the every-service answer, not asked back."""
     from core.knowledge.model import JoinKnowledge
@@ -666,7 +667,7 @@ def test_a_default_filter_term_said_names_no_service():
 
 
 def test_the_person_s_words_pick_the_service_a_part_of_their_question_dropped():
-    """I-review fix 2: an agent asks a part of the question apart and its words lose the
+    """An agent asks a part of the question apart and its words lose the
     service; the person's words name it, and pick it."""
     patched = counting("bravo", patched_before=OLD)
     picked = service_choice(
@@ -681,7 +682,7 @@ def test_the_person_s_words_pick_the_service_a_part_of_their_question_dropped():
 
 
 def test_a_column_s_synonym_and_an_instant_of_another_type_are_the_same_field():
-    """I-review fix 5: another service holding the field under a synonym, as a timestamp
+    """Another service holding the field under a synonym, as a timestamp
     where the read one is a date, can answer too: never "only this service has it"."""
     pinged = ColumnKnowledge(
         name="serverpingtime", type="date", role="attribute", label="서버 접속 시각",
@@ -701,7 +702,7 @@ def test_a_column_s_synonym_and_an_instant_of_another_type_are_the_same_field():
 
 
 def test_an_id_several_services_hold_is_counted_for_each_or_asked_among_them():
-    """L-review fix 6: the spec counts a cross-service table by an upload id the question
+    """The spec counts a cross-service table by an upload id the question
     writes; two services' device lists hold it: each service's count side by side, or,
     with a breakdown no count of theirs has, which of them."""
     upload = "up-0001"
@@ -853,7 +854,7 @@ def _counted_by(table: str, column: str, value: str) -> QuerySpec:
 
 
 def test_an_id_held_apart_never_overrides_a_named_service_its_default_or_its_own_table():
-    """Live M regression: an id held in several services is looked for only where the
+    """An id held in several services is looked for only where the
     question leaves it open: a named service, a default filter's value, a service's own
     table read, a service left out, several read on purpose: never asked among all."""
     from core.query.service_choice import held_apart
@@ -912,7 +913,7 @@ def test_an_id_held_apart_never_overrides_a_named_service_its_default_or_its_own
 
 
 def test_a_term_assumed_of_another_service_is_no_service_read():
-    """N-review fix 2: a term the spec assumed, referring to another service's table, does
+    """A term the spec assumed, referring to another service's table, does
     not make one service's read "several on purpose": it is asked as before."""
     from core.query.spec import AssumedTerm
 
@@ -926,7 +927,7 @@ def test_a_term_assumed_of_another_service_is_no_service_read():
 
 
 def test_ids_held_apart_keep_every_id_in_every_part_and_say_who_held_which():
-    """Review 2c55ed332 F2: `IN (up-0001, up-0002, up-0009)` split by service keeps the
+    """`IN (up-0001, up-0002, up-0009)` split by service keeps the
     whole condition in each part; which ids each service had, and which none had, is said."""
     from core.query.service_choice import held_apart
 
@@ -949,8 +950,8 @@ def test_ids_held_apart_keep_every_id_in_every_part_and_say_who_held_which():
 
 @pytest.mark.parametrize("sense", ["day_state", "period"])
 def test_a_sense_of_time_is_refused_only_after_the_service_question_back(sense):
-    """N review fix 3 (No 42): a stated sense no figure has a time for was refused before
-    the service gate, and the allowed question back was never asked."""
+    """A stated sense no figure has a time for is not refused before the service gate: the
+    allowed question back is asked."""
     spec = counting("bravo", patched_before=OLD).model_copy(update={"time_sense": sense})
     back = answer(
         "현재 보안 패치 2024년 이전 단말 수", knowing(),
@@ -980,9 +981,9 @@ def test_a_day_s_state_of_a_table_of_no_time_is_its_current_rows():
 
 
 def test_a_service_the_id_could_not_be_checked_in_is_said_or_asked():
-    """Review 2c55ed332 NEW 2: a service not checked was dropped from the answer, unsaid.
-    One with no column for the id: the others answered, it named (service.each_unchecked);
-    one that has the column but could not be measured may hold it: asked among them."""
+    """A service not checked is never dropped from the answer unsaid. One with no column for
+    the id: the others answered, it named (service.each_unchecked); one that has the column
+    but could not be measured may hold it: asked among them."""
     from core.query.service_choice import held_apart
 
     known = _uploads_known()
@@ -1064,7 +1065,7 @@ REGIONAL_PARTS = [
 
 
 def test_a_part_scoped_to_one_service_is_never_asked_between_it_and_its_twin():
-    """2026-10-29: a split's part over one service's EU and US copies asked between it and
+    """A split's part over one service's EU and US copies asked between it and
     the twin service whose labels say "EU" too: a region word names no service."""
     known = _with_regions()
     delta = {"dw.delta_devices_eu", "dw.delta_devices_us"}
@@ -1084,8 +1085,8 @@ def test_a_part_scoped_to_one_service_is_never_asked_between_it_and_its_twin():
 
 
 def test_a_question_naming_no_service_split_by_service_asks_once_with_every_service():
-    """2026-10-29: split in one part a service, the model's split left one service holding
-    the breakdown out; asked which service instead, each holding the devices an option."""
+    """Split a part per service where the model's split would leave one service holding the
+    breakdown out: asked which service instead, each holding the devices an option."""
     from core.query.service_choice import service_split
 
     known = _with_regions()
@@ -1120,7 +1121,7 @@ def test_a_question_naming_no_service_split_by_service_asks_once_with_every_serv
         model_id="m", run_sql=lambda *a: QueryResult(["n"], [["1"]], 0),
         today=date(2026, 7, 30), split=True,
     )  # fmt: skip
-    # The services named: run as each of them, nothing asked (answer._split, 2026-11-19).
+    # The services named: run as each of them, nothing asked (answer._split).
     assert named.status == "split" and named.parts == REGIONAL_PARTS
 
 

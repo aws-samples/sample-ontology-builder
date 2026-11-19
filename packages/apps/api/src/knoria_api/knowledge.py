@@ -119,8 +119,7 @@ def _numbered(
 # A page of the knowledge (GET /pages), as the screen and MCP read it: 3 MB of its JSON,
 # 4 MB as base64, well under the 6 MB a Lambda answers (lambda_handler.LIMIT); one of 2 MB
 # or less is the whole knowledge, inline. The knowledge grows with the warehouse (its
-# tables' columns, each in every language): 202 tables in three languages were 6.8 MB on
-# 2026-10-11.
+# tables' columns, each in every language): 202 tables in three languages were 6.8 MB.
 PAGE_BYTES = 3_000_000
 
 

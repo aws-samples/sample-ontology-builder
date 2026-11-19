@@ -1,7 +1,7 @@
 """A knowledge snapshot dumped to a file (docs/local/snapshots/*.json) for the ops
 scripts: said by its own project, version and size before anything reads it, and refused
-when it is not the one expected (2026-10-05: an sg dump named csv-v14 was read as csv, and
-every csv spec dropped out unsaid as metric.unknown)."""
+when it is not the one expected (a dump of one project named like another's, read as that
+one, drops every spec out unsaid as metric.unknown)."""
 
 import json
 import sys

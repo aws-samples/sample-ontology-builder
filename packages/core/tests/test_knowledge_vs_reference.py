@@ -209,7 +209,7 @@ def test_the_knowledge_is_loaded_with_the_deployed_settings_from_a_clean_environ
     monkeypatch,
 ):
     """As an operator runs it: no KNORIA_ variable set, Settings stubbed by nothing; the
-    deployed settings are read before Settings is built (2026-10-06: it failed at once)."""
+    deployed settings are read before Settings is built (otherwise it fails at once)."""
     import os
 
     import knoria_ops

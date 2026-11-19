@@ -735,7 +735,7 @@ def _funnel_refusals() -> set[str]:
 
 
 def _code_set_refusals() -> set[str]:
-    """Every refusal of a condition on a code set (정의 표 cond.code_set), made once."""
+    """Every refusal of a condition on a code set (definition table cond.code_set), made once."""
     from test_plan_code_set import KNOWN, SET, USERS, _users
 
     def asked(op="not in", code_set=SET.id, knowledge=KNOWN):
@@ -828,7 +828,7 @@ def _shape_refusals() -> set[str]:
                 ],
             )
         ),
-        # A window of no days, and one of each row against itself (windows.py, 5.1.1).
+        # A window of no days, and one of each row against itself (windows.py).
         _refusal(spec(amount(), windows=[window.model_copy(update={"end_days": 0})])),
         _refusal(spec(amount(), windows=[window.model_copy(update={"anchor": ORDERED_ON})])),
         _refusal(spec(amount(), amount().model_copy(update={"period_shift": "previous"}))),
@@ -1107,7 +1107,7 @@ def plan_refusals() -> set[str]:
                 ],
             )
         ),
-        # Parts beside a figure: a split question read as answerable (customer-018).
+        # Parts beside a figure: a split question read as answerable.
         _refusal(spec(measures=[amount()], parts=["매출은?", "건수는?"])),
         # A relative period whose days were not found yet (relative_days.resolved).
         _refusal(
@@ -1309,7 +1309,7 @@ def plan_refusals() -> set[str]:
         ),
         _refusal(spec(measures=[amount(gap=Gap(by="ordered_on", per="user_id"))])),
         # A figure of the periods themselves, beside the rows inside them: not planned
-        # (정의 표 during counts the rows, broken down by a period's columns).
+        # (definition table during counts the rows, broken down by a period's columns).
         _refusal(
             spec(
                 measures=[amount(), Measure(table="dw.users", aggregation="count", label="y")],

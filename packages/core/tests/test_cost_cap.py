@@ -1,7 +1,6 @@
 """A query the workgroup's scan cap stops (athena.ScanStopped) is not a run failure: the
 answer ends coded (cost.cap), says the period it read and the bytes spent, and goes to no
-later path, which would scan as much again (e5 2026-10-03; customer-017: 20 GB spent, then
-"쿼리 실행 실패")."""
+later path, which would scan as much again (20 GB spent, then "쿼리 실행 실패")."""
 
 import sys
 from datetime import date

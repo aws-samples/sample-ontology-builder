@@ -500,7 +500,7 @@ test('a question refused for a table outside what the member can read says so, n
 test('a failed question that kept what it spent still reads as a failure, with no result', async ({
   page,
 }) => {
-  // Its spend is kept beside its error (spent), never as an answer (db2943084 review 6).
+  // Its spend is kept beside its error (spent), never as an answer.
   await projectWith(page, {
     ...answered({}),
     status: 'failed',

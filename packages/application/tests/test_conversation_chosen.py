@@ -68,8 +68,7 @@ def test_every_member_apart_picked_is_carried_as_one_pick_of_them_all():
 
 def test_a_reading_of_a_term_s_values_is_carried_with_its_term():
     """A matched-values reading picked (matched_values) is carried keyed by the term it
-    was asked of, so a later question of another term is never read by it (review
-    72ad08d40, finding 1)."""
+    was asked of, so a later question of another term is never read by it."""
     import json
 
     from core.query.matched_values import VALUES

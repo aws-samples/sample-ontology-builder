@@ -423,7 +423,7 @@ def score_time(
     return [coverage, agreement]
 
 
-# A template's placeholder in a documented name ("%게임%_공통유저마스터"): no word of it.
+# A template's placeholder in a documented name (such as "%서비스%_공통코드"): no word of it.
 _PLACEHOLDER = re.compile(r"%[^%]+%_?")
 
 
@@ -623,7 +623,7 @@ def _load(project_id: str, version: int | None) -> KnowledgeSnapshot:
     from application.settings import get_settings
 
     # The deployed settings, read first: Settings built before them fails (Cognito's
-    # fields unset), as an operator's script runs (2026-10-06).
+    # fields unset), as an operator's script runs.
     load_deployed_settings()
     settings = get_settings()
     knowledge = DynamoKnowledgeRepository(settings.table_name)

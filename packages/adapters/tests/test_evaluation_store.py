@@ -191,7 +191,7 @@ def test_case_capacity_is_reserved_atomically(repository, monkeypatch):
 
     if hasattr(repository, "_transaction"):
         # DynamoDB evaluates a transaction's conditions atomically; moto does not between
-        # threads (two may both pass, as CI saw once on 19db8860). Run against moto, the
+        # threads (two may both pass, as CI saw once). Run against moto, the
         # condition is what is proven: the second reservation, made after the first, is
         # refused.
         outcomes = [save(0), save(1)]

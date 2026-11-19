@@ -25,13 +25,13 @@ the family by its own name and no member is asked so before any spec is written
 (family_asked, no model call); the check after the spec stays for what only the spec
 says.
 
-A family a person confirmed is one population in parts (knowledge/partitions.py: region
-copies holding different customers, a table a year) is the exception to "never all
-summed": a question naming no member means them all, so its spec reads the member with
-the others combined (QuerySpec.combined, 정의 표 family.combined), said by the plan
-(table.combined), and is never asked which. One naming a member reads that one. An
-answer another path gave that read one member of it for a question naming none is a
-part of the figure asked: refused (table.partition_part), never asked back.
+A family a person confirmed is one population in parts (knowledge/partitions.py: region copies
+holding different customers, a table a year) is the exception to "never all summed": a question
+naming no member means them all, so its spec reads the member with the others combined
+(QuerySpec.combined, the definition table's family.combined), said by the plan (table.combined), and
+is never asked which. One naming a member reads that one. An answer another path gave that read one
+member of it for a question naming none is a part of the figure asked: refused
+(table.partition_part), never asked back.
 """
 
 import json
@@ -755,13 +755,12 @@ def family_choice(
 
 
 def _stem(family: list[TableKnowledge]) -> list[str]:
-    """The words every member's label shares when what each label has beyond them holds
-    that member's own mark ("KC 라이선스(EU)", "KC 라이선스(US)": kc, 라이선스): the family's
-    own name, in the first label's order. A member's mark is a word of its table name no
-    other member's name has (kme_profiles_eu: eu); a label may say more beside it ("KME
-    등록 프로파일(US)": 등록), so a relabel adding a qualifier keeps the family's name
-    (U review No 14). None: a member without a label, a label whose own words hold no
-    mark of its member (labels apart otherwise), or no shared word."""
+    """The words every member's label shares when what each label has beyond them holds that
+    member's own mark ("AB 라이선스(EU)", "AB 라이선스(US)": ab, 라이선스): the family's own name,
+    in the first label's order. A member's mark is a word of its table name no other member's name
+    has (ab_profiles_eu: eu); a label may say more beside it ("AB 등록 프로파일(US)": 등록), so a
+    relabel adding a qualifier keeps the family's name. None: a member without a label, a label
+    whose own words hold no mark of its member (labels apart otherwise), or no shared word."""
     labels = [name_words(t.label) for t in family]
     if not all(labels):
         return []

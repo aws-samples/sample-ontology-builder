@@ -1,7 +1,7 @@
-"""A count of a table's rows is one figure whichever key it counts (2026-10-23 review O,
-No 3): the identifiers its metrics count are counted unique in the key's own read, kept
-beside the key, and a published count of the rows by one key takes a new one by another
-as a name of its own. Synthetic tables only."""
+"""A count of a table's rows is one figure whichever key it counts: the identifiers its
+metrics count are counted unique in the key's own read, kept beside the key, and a published
+count of the rows by one key takes a new one by another as a name of its own. Synthetic
+tables only."""
 
 import sys
 from pathlib import Path
@@ -121,7 +121,7 @@ def test_a_ratio_over_a_count_of_the_rows_by_another_key_is_the_published_ratio(
 
 
 def test_a_column_unique_in_a_sample_but_not_in_the_table_is_another_count():
-    """2026-10-23 review D1: two rows sampled of three, the second identifier unique there,
+    """Two rows sampled of three, the second identifier unique there,
     and the third row without one. Counted over the table, it is no key: the average over
     its count keeps that denominator (30, not 20). With the third row holding one, the
     counts are one figure and the average divides by the kept one alike."""

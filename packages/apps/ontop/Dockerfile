@@ -6,7 +6,7 @@
 # on connect); the SQL is written with Ontop's Athena factories (see entrypoint.sh).
 # The base by digest and each download by its SHA-256: a build takes what was reviewed.
 # The Trino driver's is Maven Central's own (.jar.sha256); Ontop publishes none, so its is
-# the release's as downloaded when the version was chosen (2026-09-30).
+# the release's as downloaded when the version was chosen.
 FROM eclipse-temurin:21-jre-jammy@sha256:e9aaf73145bbd1f9f6ec7f6867dd75a44f34b1a6c32a813504bf4129be2d09d7
 
 ARG ONTOP_VERSION=5.5.0

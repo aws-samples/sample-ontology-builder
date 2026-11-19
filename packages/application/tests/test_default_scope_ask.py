@@ -1,7 +1,7 @@
 """Rows a person's default filter left out are counted and asked back, on every path
-(core/query/outside_default.py; 2026-10-28: a serial hash the person typed belonged to
-another customer, the answer held to the asker's customer came back empty and said only
-that no path answered within the default).
+(core/query/outside_default.py; a serial hash the person typed belonged to another
+customer, the answer held to the asker's customer came back empty and said only that no
+path answered within the default).
 
 Synthetic devices, by hand (customer-a the default):
     S-ALPHA-0001 customer-b (one device, outside the default)
@@ -290,7 +290,7 @@ def test_the_queryspec_path_asks_back_too(database):
 
 def test_a_later_path_holding_the_default_is_the_answer_not_a_scope_refusal(database):
     """Ontop leaving the default out, the model's SQL holding it with nothing outside:
-    that empty answer, said scoped (95813469f refused it as default_scope_failed)."""
+    that empty answer, said scoped (not refused as default_scope_failed)."""
     ran = []
     run_sql = runner(database, ran)
     loose = LOOSE.format(serial="S-ZULU-9999")
@@ -409,7 +409,7 @@ def test_a_figure_of_nothing_is_asked_back_with_the_figure_outside(database):
 
 def test_an_identifier_found_within_the_default_is_answered_though_rows_lie_outside(database):
     """Found as the person may read it: the answer, never asked of the other customer's
-    row of the same value (2026-10-29)."""
+    row of the same value."""
     database.execute("INSERT INTO dw.devices VALUES ('S-BRAVO-0002', 'customer-b', 'M-900', 'N')")
     ran = []
     given = direct(FOUND, known(), database, ran, HELD.format(serial="S-BRAVO-0002"))

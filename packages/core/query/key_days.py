@@ -1,8 +1,7 @@
-"""A condition that fixes a table's dated partition key to its days is the figures' day
-(D4a, e5 2026-10-02; customer adv-008): read as the question's period on the key, never
-ANDed with the newest partition a table is read on when no period is asked. ANDed, the
-two literals contradict and the figure is 0, silently. Of a daily snapshot (the day's
-state) or of an event table (the day's events) alike.
+"""A condition that fixes a table's dated partition key to its days is the figures' day (D4a): read
+as the question's period on the key, never ANDed with the newest partition a table is read on when
+no period is asked. ANDed, the two literals contradict and the figure is 0, silently. Of a daily
+snapshot (the day's state) or of an event table (the day's events) alike.
 
 One decision, read at the plan compiler's entry (compile_plan): `=` or
 `between` on a dated partition key, in a question of no period, becomes the period of
@@ -102,7 +101,7 @@ def _whole_days(c: Condition) -> tuple[date, date] | None:
     one, or days between, written as dates or from the first moment of the first day
     (00:00, 00:00:00) to the last moment of the last (23:59:59, 23:59:59.999); None
     otherwise: a time of day is the instant it says, never widened to its day
-    (bc73f5177 review: 00:00:30 .. 23:59:00 read as the day counted 5 rows, not 3)."""
+    (00:00:30 .. 23:59:00 read as the day would count rows outside it)."""
     values = [str(v) for v in (c.value if isinstance(c.value, list) else [c.value])]
     days = _days(c)
     if days is None:
@@ -140,14 +139,13 @@ def _offset(value: object) -> bool:
 
 
 def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) -> Q:
-    """A question of no period whose days a condition writes on a time column held as
-    text (U review No 43: createtime between '2026-07-31 00:00:00' and '… 23:59:59' over
-    values written 2026-07-31T04:58:44.921Z; as strings, ' ' < 'T', no row): those days
-    are its period on that column, which the plan reads by its dates. Only whole days
-    are, written in UTC: a time of day keeps its exact bounds and a day given with an
-    offset is that zone's, both compared by the plan as instants moved to UTC
-    (lower_values._text_instants), never widened nor its zone dropped. A condition over
-    values stored with an offset is refused with what to write."""
+    """A question of no period whose days a condition writes on a time column held as text
+    (createtime between '2026-07-31 00:00:00' and '… 23:59:59' over values written
+    2026-07-31T04:58:44.921Z; as strings, ' ' < 'T', no row): those days are its period on that
+    column, which the plan reads by its dates. Only whole days are, written in UTC: a time of day
+    keeps its exact bounds and a day given with an offset is that zone's, both compared by the plan
+    as instants moved to UTC (lower_values._text_instants), never widened nor its zone dropped. A
+    condition over values stored with an offset is refused with what to write."""
     texts = [
         (c, column)
         for c in spec.filters
@@ -167,7 +165,7 @@ def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q)
         if any(_TIME.match(str(v)) for v in (c.value if isinstance(c.value, list) else [c.value]))
     ]
     # A day given with an offset from UTC is that zone's day, not UTC's: left to the
-    # plan, which compares its instants moved to UTC (7a258b7f6 review).
+    # plan, which compares its instants moved to UTC.
     if (
         len(timed) == 1
         and spec.period is None

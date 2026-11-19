@@ -1,6 +1,6 @@
-"""The spec's reason, and its question back, as a person reads them (d5, 2026-10-05): the
-model writes them in the spec's own words (`period_relative(yesterday)`, `rows_in`, raw
-table names), and the person never sees those.
+"""The spec's reason, and its question back, as a person reads them: the model writes them in the
+spec's own words (`period_relative(yesterday)`, `rows_in`, raw table names), and the person never
+sees those.
 
 What is a spec's word is a closed set, each part derived, never listed: the QuerySpec
 schema's field names and its values written as code (last_n_days), walked from the pydantic

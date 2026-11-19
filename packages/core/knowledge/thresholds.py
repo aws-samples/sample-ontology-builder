@@ -4,8 +4,7 @@ An interpretation writes a figure of "late" or "large" as a comparison of a meas
 number it chose (`arr_delay > 0`), and says itself when that number is not settled ("지연의
 기준(0분 초과 또는 15분 이상 등)은 확정되지 않았다"). Which threshold the business means is
 not in the data; answered from the one the model wrote, a question saying none reads one
-silently (2026-10-23 flights: "지연된 항공편 비율" read as 0 minutes, 39.49%, where 15
-minutes reads 23.71%).
+silently ("지연된 항공편 비율" read at 0 minutes is 39.49%, at 15 minutes 23.71%).
 
 Here, at publish, for each valid metric comparing a measure column with a number its
 catalog does not state (the column's source description), the metric's other readings are
@@ -67,9 +66,9 @@ def readings(
     the knowledge's other metrics (default: the snapshot's); those comparing the same column
     of the table, or a parallel one (parallel: the other side of one measure), give their
     thresholds and their words' numbers too: a column's readings are the measure's,
-    whichever figure compares it (2026-10-25 flights v6: a new "출발
-    지연 비율" at 0, beside "출발 지연 편수(15분 초과)", got no 15-minute reading and was
-    answered without the threshold asked)."""
+    whichever figure compares it (else a new "출발 지연 비율" at 0, beside "출발 지연
+    편수(15분 초과)", gets no 15-minute reading and is answered without the threshold
+    asked)."""
     table = next((t for t in snapshot.tables if t.id == metric.table), None)
     if table is None or metric.status != "valid":
         return []
@@ -145,8 +144,8 @@ def with_threshold_readings(
     active version, whose threshold metrics this analysis did not write again (it keeps
     them) are read at their other readings too, unless it holds those already: the same
     metric and column give the same readings whichever run interpreted the table
-    (2026-10-24 flights v4: the run that did not write "도착 지연 운항 건수" made no
-    15-minute reading of the one it kept)."""
+    (else a run that does not write "도착 지연 운항 건수" again makes no 15-minute
+    reading of the one it keeps)."""
     taken = {m.id for m in snapshot.metrics}
     tables = {t.id: t for t in snapshot.tables}
     bases, held = _published_bases(snapshot, published)
@@ -226,8 +225,8 @@ def _on_column(
     """`metric` with every reference to `column` read on `other`: the column it computes,
     each condition, and what it divides by (a metric of the knowledge computing that, read
     on `other` too); None when one cannot be carried (its time column, or a denominator no
-    metric computes so). Review 4f37d263e No 1: a copy that moved only the condition
-    averaged the source column (6.67 for 20)."""
+    metric computes so). A copy that moved only the condition would average the source
+    column (6.67 for 20)."""
     if metric.time_column == column:
         return None
     moved = metric.model_copy(
@@ -280,8 +279,8 @@ def with_parallel_readings(
     """`snapshot` with each threshold metric read on the other side too: the same figure
     comparing a parallel column (parallel) the same way, where the knowledge compares that
     column so already (a metric of it at that comparison, this analysis's or the active
-    version's), and no metric computes it already (2026-10-25 flights v7: "출발 지연 비율"
-    beside no arrival rate; "지연" read as the departure's, 0.3909, never asked)."""
+    version's), and no metric computes it already (with "출발 지연 비율" and no arrival
+    rate, "지연" is read as the departure's, which was never asked)."""
     tables = {t.id: t for t in snapshot.tables}
     bases, held = _published_bases(snapshot, published)
     every = [*snapshot.metrics, *bases]

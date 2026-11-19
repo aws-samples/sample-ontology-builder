@@ -1,6 +1,6 @@
 """Converse cache controls. Actual hits and billed TTLs come from response usage.
 
-AWS prompt-caching documentation checked 2026-10-18. Long TTL is experimental, never
+As the AWS prompt-caching documentation says: long TTL is experimental, never
 the default. No assumed cache hit, no prewarming model call.
 """
 

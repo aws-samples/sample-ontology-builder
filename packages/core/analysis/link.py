@@ -151,7 +151,7 @@ def discover(
     lock = threading.Lock()
     # Each stage's time, and what it worked on: what the stage costs as the tables grow.
     # Said as each stage ends, not only at the end: a link cut off by its invocation's
-    # time says how far it came (2026-10-11: one said nothing for fifteen minutes).
+    # time says how far it came (else one says nothing for fifteen minutes).
     spent: dict[str, int] = defaultdict(int)
     last = time.monotonic()
 

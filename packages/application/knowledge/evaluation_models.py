@@ -31,7 +31,7 @@ Name = Annotated[str, StringConstraints(min_length=1, max_length=240)]
 # a correct outcome of its case (ReferenceInput.accepts_clarification).
 OpenChoice = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 # Where a case is stored, its accepted ask-backs are kept beside it, never inside it: a
-# release before them (f04fce3e) refuses a case field it does not know (extra="forbid"),
+# release before them refuses a case field it does not know (extra="forbid"),
 # and so reads the case without them, graded as it was (adapters/persistence).
 ACCEPTS_CLARIFICATION = "accepts_clarification"
 CheckKind = Literal[

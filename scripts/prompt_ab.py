@@ -603,8 +603,8 @@ def choices(
 
 
 # Questions and calls a run may take: a narrow change is asked on a sample of the
-# questions; one touching the whole catalog on every question (a 3-run sample of 12 missed
-# a 3/3 move, 2026-09-28).
+# questions; one touching the whole catalog on every question (a 3-run sample of 12 can
+# miss a 3/3 move).
 NARROW_QUESTIONS, NARROW_CALLS, WIDE_CALLS = 12, 180, 600
 
 
@@ -1379,7 +1379,7 @@ def _membership_grade(case: dict[str, Any], inputs: Inputs, out: dict[str, Any])
 
 def days_unstated(question: str, spec: QuerySpec) -> bool:
     """Stated days whose quote is not the question's words naming their year (the answer
-    path's relative_days.days_not_stated, as of 2026-10-05), on either side's spec."""
+    path's relative_days.days_not_stated), on either side's spec."""
     from core.query.plan.periods import states_year
 
     period = spec.period

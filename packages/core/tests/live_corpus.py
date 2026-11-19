@@ -1,15 +1,10 @@
 """Where the local corpus of real questions is (docs/local/golden/live-r6.json, never
-committed: it names a customer's tables; r2 since its expects are the plan's,
-2026-10-07; r4 since a bucket note names only the figures it buckets, one case: r3 was a
-draft never committed; r5 since a holding split day by day says no days were added up,
-one case; r6 since a period of no data along time is said once and a refusal of no tie
-names the tables that tie, two cases; live.json phase 1's kept for the checkouts
-before): this checkout's, else the
+committed: it names a customer's tables; an expectation revised is a new revision of the
+file, the older ones kept for the checkouts that read them): this checkout's, else the
 main checkout's, found through the git common dir as precommit finds its identifier
 list, so a test run in any worktree reads it. Missing, a local run fails with the path
-(a gate that passes because it did not run, 2026-10-05: flip-derived's hook skipped its
-live goldens in a worktree); CI, where the corpus never is, skips it by the reason
-CI_SKIPS names."""
+(a gate that passes because it did not run would hide that a worktree skipped the
+corpus); CI, where the corpus never is, skips it by the reason CI_SKIPS names."""
 
 import os
 import subprocess

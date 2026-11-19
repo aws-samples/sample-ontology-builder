@@ -1,5 +1,6 @@
 """scripts/deploy_lineage.py: a deploy that does not contain the release running is refused,
-unless it is a rollback or its reason is named (2026-10-01: release 6 undid 5.1.1)."""
+unless it is a rollback or its reason is named (a release from main would undo a hotfix
+deployed off a release tag)."""
 
 import sys
 from pathlib import Path

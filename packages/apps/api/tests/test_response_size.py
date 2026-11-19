@@ -1,5 +1,5 @@
 """What the API Lambda answers stays under what a Lambda may post (6 MB), however large the
-project: 2026-10-11 a project of 202 tables, about a thousand metrics and three languages
+project: a project of 202 tables, about a thousand metrics and three languages
 had knowledge of 6.8 MB, 7.5 MB as the Lambda answered it, and its screen could not load
 it (the runtime's 413). The screen and MCP read it by /knowledge/pages, a source's runs a
 page of them at a time; anything else that nears the limit is logged, and one past it
@@ -42,7 +42,7 @@ def _forms(label: str, description: str) -> dict:
 
 
 def large_snapshot(project_id: str) -> KnowledgeSnapshot:
-    """Synthetic knowledge of the 2026-10-11 project's shape and size (its words made up)."""
+    """Synthetic knowledge of that project's shape and size (its words made up)."""
     words = "이 컬럼은 하루 단위로 집계한 사용자 활동 기록의 값을 담고 있습니다"
     tables, metrics = [], []
     for t in range(TABLES):

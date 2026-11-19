@@ -1,5 +1,5 @@
-"""A period said relative to now is found by code, never written by the model (BRIEF; e5
-2026-10-02, customer-004/-007: "지난주" a week early, "최근 2주" a day late): the model
+"""A period said relative to now is found by code, never written by the model (days the
+model wrote came out a week early for "지난주", a day late for "최근 2주"): the model
 names its kind (period_relative), relative_days.resolved finds the days from the question's
 calendar day, before the compiler. Data freshness only describes availability. A spec writing
 days for a question that says a relative period is read once more, to name the kind."""
@@ -50,13 +50,13 @@ def rel(kind: str, n: int | None = None) -> RelativePeriod:
         ("yesterday", None, MON, (D(2026, 7, 26), D(2026, 7, 26))),
         ("this_week", None, WED, (D(2026, 7, 27), WED)),
         ("this_week", None, MON, (MON, MON)),
-        # The previous calendar week, Monday to Sunday (customer-004: not 07-13..07-19).
+        # The previous calendar week, Monday to Sunday (not 07-13..07-19).
         ("last_week", None, WED, (D(2026, 7, 20), D(2026, 7, 26))),
         ("last_week", None, MON, (D(2026, 7, 20), D(2026, 7, 26))),
         ("this_month", None, JUL_END, (D(2026, 7, 1), JUL_END)),
         ("last_month", None, WED, (D(2026, 6, 1), D(2026, 6, 30))),
         ("last_month", None, FEB_END, (D(2026, 1, 1), D(2026, 1, 31))),
-        # T-n..T-1 (customer-007, 최근 2주 = 14 days: not 07-16..07-29).
+        # T-n..T-1 (최근 2주 = 14 days: not 07-16..07-29).
         ("last_n_days", 14, WED, (D(2026, 7, 15), D(2026, 7, 28))),
         ("last_n_days", 7, MON, (D(2026, 7, 20), D(2026, 7, 26))),
         # Today shifted back n months, its day clamped, to the day before today.
@@ -83,8 +83,9 @@ def test_relative_period_uses_the_question_day_and_reports_missing_data():
 
 
 def test_a_relative_period_said_from_a_stated_day_is_found_from_that_day():
-    """정의 표 period.from_day: "2026년 6월 22일 기준 최근 2주" is the 14 days before that
-    day, whatever today or the data's newest day is; the day is the question's words."""
+    """Definition table period.from_day: "2026년 6월 22일 기준 최근 2주" is the 14 days
+    before that day, whatever today or the data's newest day is; the day is the question's
+    words."""
     asked = "2026년 6월 22일 기준 최근 2주 국가별 매출"
     day = Period(start=D(2026, 6, 22), end=D(2026, 6, 22), quote="2026년 6월 22일")
     spec = by_country(period_relative=RelativePeriod(relative="last_n_days", n=14, from_day=day))
@@ -223,8 +224,8 @@ def test_yesterday_without_loaded_data_keeps_the_empty_result_and_still_reviews_
         check=True,
         later=[LaterPath("direct", lambda *args: later.append(args))],
     )
-    # Said in words, not a blank figure nor a 0 it is not known to be (2026-10-21), and
-    # not answerable: no figure is known for those days (I review fix 3).
+    # Said in words, not a blank figure nor a 0 it is not known to be, and not
+    # answerable: no figure is known for those days.
     assert found.status == "not_answerable" and found.rows == []
     assert found.message.startswith("요청 기간(2026-10-10~2026-10-10)에는 데이터가 없습니다.")
     assert found.spec.period == Period(start=D(2026, 10, 10), end=D(2026, 10, 10))
@@ -267,8 +268,8 @@ def test_the_sparql_writer_is_given_the_stated_days_too():
 
 
 def test_stated_days_are_the_question_s_words_naming_their_year():
-    """2026-10-05: "7월" written as 07-01..07-29, the data's days: stated days carry the
-    question's words naming their year (Period.quote), checked as the plan checks them."""
+    """A spec's "7월" written as 07-01..07-29, the data's days: stated days carry the question's
+    words naming their year (Period.quote), checked as the plan checks them."""
 
     def said(question, quote):
         return by_country(period=Period(start=D(2026, 7, 1), end=D(2026, 7, 31), quote=quote))
@@ -301,8 +302,8 @@ def test_stated_days_are_the_question_s_words_naming_their_year():
     ],
 )
 def test_a_relative_word_beside_the_date_it_says_is_stated_by_that_date(question, quote):
-    """O review 2026-10-23, fix 6: "어제(2026-07-31)" was refused twice as unstated days
-    (period.unstated): the date beside the word states them."""
+    """The words "어제(2026-07-31)" are not refused as unstated days (period.unstated): the date
+    beside the word states them."""
     spec = by_country(period=Period(start=JUL_END, end=JUL_END, quote=quote))
     assert not stated_for_relative(question, spec)
     assert not days_not_stated(question, spec)
@@ -349,7 +350,7 @@ def test_days_the_question_does_not_state_are_read_again_then_not_answered_here(
 
 
 def test_a_relative_word_beside_its_date_is_answered_on_that_date_at_once():
-    """O review 2026-10-23, fix 6: "어제(2026-07-31)" written as that day with its quote is
+    """The words "어제(2026-07-31)" written as that day with their quote are
     answered on it, not read again nor refused (period.unstated)."""
     written = by_country(period=Period(start=JUL_END, end=JUL_END, quote="2026-07-31"))
     model = FakeModel(written.model_dump(mode="json"))
@@ -423,8 +424,8 @@ def test_every_relative_period_uses_the_same_calendar_clock(kind, fields):
 
 
 def test_a_month_by_name_past_the_data_is_its_whole_month_said_to_be_of_the_days_held():
-    """2026-10-05, sg: "7월" asked on 10-05 was 07-01..07-29, the data's days, said as the
-    month's. On the asked day it is July whole, and the answer says the part held."""
+    """The question "7월" asked on 10-05 is July whole, not the data's days 07-01..07-29 said as the
+    month's; the answer says the part held."""
     july = by_country(period_relative=RelativePeriod(relative="named", month=7))
     found, said = resolved(SNAPSHOT, july, D(2026, 10, 5))
     assert found.period == Period(start=D(2026, 7, 1), end=D(2026, 7, 31))
@@ -505,7 +506,7 @@ def test_a_stale_hint_of_the_newest_data_never_moves_the_days_code_finds():
 
 
 def test_a_month_by_name_with_a_stale_hint_says_the_part_held_on_the_measured_day():
-    """79's check (2026-10-05): "7월" asked on 10-05, the model shown 07-20 as the data's
+    """The question "7월" asked on 10-05, the model shown 07-20 as the data's
     last day, the data measured to 07-29: July whole, said held to 07-29, never 07-20."""
 
     def held_until(day: str):
@@ -563,8 +564,8 @@ def _held_on(column: str):
 def test_a_later_path_holds_the_period_on_the_column_the_question_s_spec_stated():
     """The spec stated its period on the payment time; a later path holding the partition
     day to those days instead passes to the next, which holds the column it was told;
-    the answer says the column its SQL read (2026-10-22: Ontop's due date against an
-    explanation of order dates, 51 vendors for 52)."""
+    the answer says the column its SQL read (not a due date's count explained as one of
+    order dates)."""
     wrong, told_wrong = _held_on("base_dt")
     right, told_right = _held_on("payment_time")
     found = answer(
@@ -635,7 +636,7 @@ def test_the_period_columns_are_read_off_the_sql_that_ran():
     ],
 )
 def test_a_month_s_last_week_is_the_calendar_week_holding_its_last_day(question, asked, week):
-    """L review fix 7 (No 25): "9월 마지막 주" was read as the last seven days."""
+    """The words "9월 마지막 주" are the month's last week, not the last seven days."""
     stated = Period(start=D(2026, 9, 24), end=D(2026, 9, 30))
     spec = by_country(**({"period_relative": asked} if asked else {"period": stated}))
     read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), question)
@@ -672,7 +673,7 @@ def test_a_month_s_last_week_is_compiled_as_the_calendar_week_whatever_the_model
 
 
 def test_a_same_named_date_of_another_table_is_another_column():
-    """Review 2c55ed332 F7: the period stated on the headers' created_at, the SQL holding
+    """The period stated on the headers' created_at, the SQL holding
     the details' created_at to its days: another column, passed on."""
     from test_query_semantics import column, snapshot, table
 
@@ -718,8 +719,8 @@ def test_a_same_named_date_of_another_table_is_another_column():
 
 
 def test_a_date_column_is_followed_through_star_derived_tables_and_unions():
-    """c550633f2 review: the details' created_at read through `(SELECT * ...)` or a UNION
-    fell to a column of no table, and was taken for the headers' created_at stated."""
+    """The details' created_at read through `(SELECT * ...)` or a UNION keeps its table:
+    not a column of no table, taken for the headers' created_at stated."""
     from test_query_semantics import column, snapshot, table
 
     from core.query.answer import Answer, _period_column_read, _periods_on
@@ -790,7 +791,7 @@ def test_a_date_column_is_followed_through_star_derived_tables_and_unions():
 
 
 def test_a_month_s_last_week_of_a_year_the_question_states_keeps_that_year():
-    """Review 2c55ed332 F6: "2025년 9월 마지막 주" asked in 2026 was read as 2026's."""
+    """The words "2025년 9월 마지막 주" asked in 2026 are 2025's, not 2026's."""
     stated = Period(start=D(2025, 9, 29), end=D(2025, 10, 5), quote="2025년 9월 마지막 주")
     read, said = resolved(
         SNAPSHOT, by_country(period=stated), D(2026, 10, 22), "2025년 9월 마지막 주 주문 수"
@@ -816,8 +817,8 @@ def _weekly(*ranges: tuple[str, str], grain: bool = False):
 
 
 def test_a_month_s_last_week_moves_the_measures_own_ranges_with_the_period():
-    """Eval P case 2: the measures' own 09-24~30 and 09-17~23 stayed beside the period
-    09-28~10-04, ANDed: the week before was always 0."""
+    """The measures' own 09-24~30 and 09-17~23 do not stay beside the period 09-28~10-04,
+    ANDed, which made the week before always 0."""
     asked = "9월 마지막 주 대비 그 전주 매출 증감"
     spec = _weekly(("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"))
     read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), asked)
@@ -841,8 +842,8 @@ def test_a_month_s_last_week_moves_the_measures_own_ranges_with_the_period():
 
 
 def test_a_month_s_last_week_says_its_days_in_the_labels_that_wrote_the_model_s():
-    """Eval V: the model's 9/24~9/30 and 9/17~9/23 stayed in its measures' labels when
-    the period moved to the calendar weeks, so the columns named days they did not read.
+    """The model's 9/24~9/30 and 9/17~9/23 do not stay in its measures' labels when the
+    period moves to the calendar weeks, the columns naming days they do not read.
     A label with no range, or with two (a comparison's), is as the model wrote it."""
     from core.query.spec import Derived, Measure
 
@@ -901,7 +902,8 @@ def test_ranges_that_map_onto_no_week_pair_keep_the_spec_as_written():
 
 
 def test_a_later_path_is_told_a_month_s_last_week_and_the_week_before():
-    """Eval P case 2: the direct SQL fell through and read its own seven-day weeks."""
+    """The direct SQL, fallen through to, reads the calendar weeks, not seven-day weeks of
+    its own."""
     asked = "6월 마지막 주 대비 그 전주 국가별 매출"  # dw.sales holds to 07-29
     weeks = (
         StatedPeriod("6월 마지막 주", D(2026, 6, 29), D(2026, 7, 5)),
@@ -915,8 +917,8 @@ def test_a_later_path_is_told_a_month_s_last_week_and_the_week_before():
 
 
 def test_a_date_condition_off_the_period_s_column_is_kept():
-    """4dbaad930 review F2: a signup-date bound near the week was taken for one of the
-    weeks and dropped (one row to two)."""
+    """A signup-date bound near the week is not taken for one of the weeks and dropped
+    (which turned one row into two)."""
     from core.query.spec import ColumnRef, Condition, Measure
 
     joined = Condition(table="dw.sales", column="payment_time", op=">=", value="2026-09-20")
@@ -933,7 +935,7 @@ def test_a_date_condition_off_the_period_s_column_is_kept():
 
 
 def test_a_relative_year_before_the_month_is_its_year():
-    """4dbaad930 review F3: "작년 9월 마지막 주" was read in this year."""
+    """The words "작년 9월 마지막 주" are read in last year, not this year."""
     spec = by_country(period_relative=rel("last_n_days", 7))
     for question, monday in (
         ("작년 9월 마지막 주 매출", D(2025, 9, 29)),
@@ -946,8 +948,8 @@ def test_a_relative_year_before_the_month_is_its_year():
 
 
 def test_a_restriction_the_question_states_on_the_period_s_column_is_kept():
-    """b94768e6c review #3: "9월 29일부터" on the period's own column was taken for the
-    model's week and erased (one row to two)."""
+    """The words "9월 29일부터" on the period's own column are not taken for the model's week and
+    erased (which turned one row into two)."""
     from core.query.spec import ColumnRef, Condition, Measure
 
     since = Condition(table="dw.sales", column="base_dt", op=">=", value="2026-09-29")
@@ -984,8 +986,8 @@ def _held(first: str | None, newest: str):
 
 
 def test_a_month_said_without_a_year_is_read_in_the_year_the_data_holds():
-    """nycflights13, 2026-10-28: "7월 평균 도착 지연" over data of 2013 alone was read as
-    July 2026, not answerable; gold reads July 2013."""
+    """nycflights13: "7월 평균 도착 지연" over data of 2013 alone is July 2013, as the gold
+    reads it, not July 2026 and unanswerable."""
     july = RelativePeriod(relative="named", month=7)
     read, said = resolved(_held("2013-01-01", "2013-12-31"), by_country(period_relative=july),
                           D(2026, 10, 28), "7월 국가별 매출")  # fmt: skip
@@ -1000,8 +1002,8 @@ def test_a_month_said_without_a_year_is_read_in_the_year_the_data_holds():
 
 
 def test_several_years_ask_which_and_a_pick_is_read():
-    """The user's ruling of 2026-10-28: a concrete either-or ask on a real ambiguity is
-    good. Several years of July: asked, latest first; the year picked is read."""
+    """A concrete either-or ask on a real ambiguity is wanted: several years of July are
+    asked, latest first; the year picked is read."""
     from core.query.relative_days import YEAR_PICKED, PeriodAsked, picked_year
 
     july = RelativePeriod(relative="named", month=7)
@@ -1063,8 +1065,8 @@ def test_the_calendar_s_year_stands_when_the_data_reaches_it_or_holds_no_such_da
 
 
 def test_a_bare_recent_drops_the_model_s_words_for_another_length():
-    """S review section 2: the spec said "최근 7일로 가정" while the code read a bare 최근
-    as 30 days, and the answer showed both."""
+    """A bare 최근 is the code's 30 days: the model's words assuming another length
+    ("최근 7일로 가정") are dropped, so the answer does not say both."""
     from core.query.spec import AssumedTerm
 
     spec = by_country(
@@ -1120,8 +1122,8 @@ def test_the_answer_asks_the_year_and_reads_the_one_picked():
 
 
 def test_an_agent_s_rewording_states_the_days_the_person_s_words_state():
-    """2026-11-18: asked "어제(2026-07-31) 새로 등록된 단말", an agent asked its calculation
-    "어제 새로 등록된 단말": the person's date is the day, not a relative one to find."""
+    """Asked "어제(2026-07-31) 새로 등록된 단말", an agent asking its calculation as "어제
+    새로 등록된 단말": the person's date is the day, not a relative one to find."""
     from core.query.plan.errors import ResolveError
     from core.query.plan.periods import check_quote
     from core.query.service_choice import asked_by_person

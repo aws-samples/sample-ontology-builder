@@ -1,5 +1,5 @@
 """scripts/deploy_approval.py: a deploy asked `never` is refused unless the security diff
-was written down in docs/PROGRESS.md since the deployed commit."""
+was written down in docs/SECURITY-CHANGES.md since the deployed commit."""
 
 import sys
 from pathlib import Path
@@ -27,7 +27,7 @@ def test_never_without_a_security_diff_row_since_the_deployed_commit_is_refused(
 
 
 def test_never_with_a_security_diff_row_added_is_taken():
-    diff = "+++ b/docs/PROGRESS.md\n" + ROW
+    diff = "+++ b/docs/SECURITY-CHANGES.md\n" + ROW
     assert deploy_approval.approval("never", diff) == ("never", "")
 
 

@@ -199,9 +199,9 @@ def names_nothing_read(name: str, values: list[str]) -> bool:
 
 
 # What a column is, as interpreted, that is no one's name: an identifier (a transaction
-# id), a time (an update time), a measure. A name is a text label (2026-10-23 review O:
-# a device id was "named" by its update time, an ISO time with a zone the date pattern
-# does not read, and a license by its transaction id).
+# id), a time (an update time), a measure. A name is a text label (else a device id is
+# "named" by its update time, an ISO time with a zone the date pattern does not read, and
+# a license by its transaction id).
 NOT_NAME_ROLES = frozenset({"identifier", "time", "measure"})
 # Types whose values are no text, however varied: times and numbers.
 _NOT_TEXT_TYPE = re.compile(
@@ -240,8 +240,8 @@ def label_column(
             continue  # a key joined on is what is named, not its name
         if column.name in unnamed or _NOT_TEXT_TYPE.match(column.type.strip()):
             continue  # an id, a time or a measure is not what a value is called
-        # Measured once a column: each value asking again was quadratic in the values (2026-10-17:
-        # a source's 231 tables took 15 minutes of each publish round, before any read).
+        # Measured once a column: each value asking again was quadratic in the values (a
+        # source's 231 tables took 15 minutes of each publish round, before any read).
         marker = _measured(column)
         values = [v.value for v in column.values if not no_value(v.value, marker)]
         if not values or all(v.lstrip("-").replace(".", "").isdigit() for v in values):
@@ -312,8 +312,8 @@ def beside_keys(
     """A single-pair join whose two columns the analysis read as no key (BESIDE_KEY: an
     attribute, a dimension, a time), between a child and a parent a join onto the
     parent's identifier already ties, left unconfirmed: the copies of an address or a
-    name meet by coincidence beside the reference (2026-10-25: an invoice's billing postal
-    code joined the customer's postal code beside its customer_id). Never one the source
+    name meet by coincidence beside the reference (an invoice's billing postal code
+    joined the customer's postal code beside its customer_id). Never one the source
     declares (a foreign-key comment, a declared key: Relationship.declared): a reference
     someone wrote, an approver's email to an account's contact email, is a reference."""
     roles = {
@@ -438,8 +438,8 @@ def assemble(
                     conditions,
                 )
                 # A domain naming none of its codes, nor listing them, says nothing, and
-                # a column given one is read through it, not through its join (2026-10-21:
-                # purchase orders' vendor names came out blank).
+                # a column given one is read through it, not through its join (else
+                # purchase orders' vendor names come out blank).
                 if label or values:
                     code_domains[domain_id] = CodeDomain(
                         id=domain_id,

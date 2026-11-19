@@ -1,8 +1,8 @@
 """A question's period on the calendar (COMPILER-DESIGN.md §2.1).
 
 A relative period is found on the calendar, today in LOCAL_ZONE, whatever day the data
-reaches (one clock for every project, the user's decision of 2026-09-27). A week starts
-on Monday; the last n days are the n whole days before today.
+reaches (one clock for every project). A week starts on Monday; the last n days are the n
+whole days before today.
 A stated period's `quote` must be the question's own words and state a year: a month, a
 day or a range of days said without one is a `named` or `named_range` relative period,
 whose year the calendar decides.
@@ -74,7 +74,7 @@ def _fields_as_asked(period: RelativePeriod) -> None:
 
 
 def clock_from(period: RelativePeriod, today: date, question: str | None) -> date:
-    """정의 표 period.from_day: the day a relative period is found from, the stated day it
+    """Definition table period.from_day: the day a relative period is found from, the stated day it
     is said from (the question's words naming it, with its year), else `today`. A period
     by name is found on no clock's days but its own: it takes none."""
     day = period.from_day
@@ -117,7 +117,7 @@ def relative_days(period: RelativePeriod, clock: date) -> tuple[date, date]:
             return t - timedelta(days=period.n), t - timedelta(days=1)
         case "last_n_months":
             # From today shifted back n months (its day clamped to that month's last) to
-            # the day before today (decided 2026-10-02).
+            # the day before today.
             assert period.n is not None
             back = t.month - 1 - period.n
             year, month = t.year + back // 12, back % 12 + 1
@@ -151,7 +151,7 @@ def _named_day(month: int, day: int, clock: date) -> date:
 def _named_range(first: tuple[int, int], last: tuple[int, int], clock: date) -> tuple[date, date]:
     """The latest (month, day)..(month, day) begun on or before today, as named(month) is:
     its end today while it runs. A last day before the first in the year ends in the next
-    year (12월 20일~1월 5일)."""
+    year ("12월 20일~1월 5일")."""
     for year in range(clock.year, clock.year - _YEARS_BACK, -1):
         try:
             start = date(year, *first)
@@ -192,7 +192,7 @@ def check_quote(quote: str | None, question: str | None) -> None:
     from core.query.service_choice import person_words
 
     # An agent's calculation is asked in its own words; the person's are the question's
-    # too (a date the person said that the agent's rewording left out, 2026-11-18).
+    # too (a date the person said that the agent's rewording left out).
     said = [w for w in (question, person_words()) if w is not None]
     if said and not any(_unspaced(quote) in _unspaced(w) for w in said):
         raise ResolveError("period.quote_not_asked", quote=quote)
@@ -240,7 +240,7 @@ def months_later(day: date, months: int) -> date:
 
 
 def shifted_period(start: date, end: date, shift: str) -> tuple[date, date]:
-    """정의 표 shift.period: a year before; a period from a month's first day, as many
+    """Definition table shift.period: a year before; a period from a month's first day, as many
     months before; any other, as many days just before."""
     if shift == "year_ago":
         return months_later(start, -12), months_later(end, -12)

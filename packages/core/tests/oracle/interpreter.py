@@ -51,10 +51,9 @@ from core.query.spec import (
 # DEFINITIONS: what the doc and spec.py leave open, chosen once and only here.
 # ======================================================================================
 
-# Decided on the compiler branch and accepted by the reviewer (2026-09-27), cited where
-# they replace an earlier choice of this module: F2, F3, T3, H4, R1 (funnel repeats),
-# P1 (Period.column), B1 (per-measure date). The decided definition wins over the doc's
-# silence and over this module's earlier choice.
+# Decided on the compiler branch, cited where they replace an earlier choice of this
+# module: F2, F3, T3, H4, R1 (funnel repeats), P1 (Period.column), B1 (per-measure date).
+# The decided definition wins over the doc's silence and over this module's earlier choice.
 #
 # D1 (§2.1 note) A week starts on Monday: a week bucket is its Monday.
 WEEK_START = 0
@@ -78,7 +77,7 @@ EMPTY_LIST_OPS = frozenset({"=", "!=", "in", "not in"})
 # (on whichever date: pruning partitions is an optimisation and never changes a value,
 # §2.3.3), a time bucket groups by the key, or (event tables) any time bucket groups
 # the table's rows: a series of events is read in full. A snapshot bucketed by another
-# date (a signup month) describes its newest day (1단계). A table of a partition key and
+# date (a signup month) describes its newest day (phase 1). A table of a partition key and
 # one event date is counted by the event date; the key only prunes (§2.1, decided C3b).
 # D5 (§2.2 DaySelection, I8, §3) A snapshot measure whose time is the snapshot's day:
 #   count reads ONE day per bucket (the newest day the table has rows in bucket ∩ period,
@@ -86,7 +85,7 @@ EMPTY_LIST_OPS = frozenset({"=", "!=", "in", "not in"})
 #   max and count_distinct read every day of the range: a sum adds up over days while
 #   carry-over is unknown (§3's default), a subject of any day counts once.
 LAST_DAY_AGGREGATIONS = frozenset({"count"})
-# D27 (정의 표 sense.snapshot_period) The question's sense of time (time_sense) of a
+# D27 (definition table sense.snapshot_period) The question's sense of time (time_sense) of a
 #   figure of a table's own rows: an event table's is over the period, a daily snapshot's
 #   is the day's state (a condition read as entries: over the period). The figure's own
 #   sense asked is read; another refused (sense.event_period, sense.snapshot_state), and
@@ -96,14 +95,14 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 #   day (its table's day, or another figure table's time), (b) it counts distinct values,
 #   or (c) it is a count along another of its dates (D28). A sense read is counted as the
 #   spec of no sense.
-# D28 (정의 표 snap.as_of) A snapshot's count or count_distinct along another of its own
+# D28 (definition table snap.as_of) A snapshot's count or count_distinct along another of its own
 #   dates (Period.column, or a time bucket of that date: the day a subject first did
 #   something), with a period: the rows of the snapshot's days in the period are the
 #   question's, and the figure counts those of ONE day, the newest the table was taken
 #   on in the period (its rows before the rules), for every bucket of its own date. No
 #   day taken in the period: no rows. No period: the newest partition (D4).
 AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
-# D29 (정의 표 sense.event_day) The day's state (time_sense day_state) asked of a figure
+# D29 (definition table sense.event_day) The day's state (time_sense day_state) asked of a figure
 #   of what happened (an event table's own figure, a daily snapshot's entries): read when
 #   the question's grain is a day, a period of one day or a time bucket of a day
 #   splitting it by its date (its table's own, a snapshot's day for its entries, or
@@ -112,7 +111,7 @@ AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
 #   day is no definition's. A state of the subject read from another daily snapshot is
 #   that same day's (a join meeting each row on its own day, D30; one that does not is
 #   refused, sense.state_newest).
-# D30 (정의 표 join.snapshot_day) A parent row with a dated partition reached by an N:1
+# D30 (definition table join.snapshot_day) A parent row with a dated partition reached by an N:1
 #   join is the one of the child row's own day when the join is aligned by day
 #   (`aligned_on`: the two days equal as text, as each writes its day), else the one of
 #   the parent's newest partition (`latest_partition`, D4: now). A condition, a breakdown
@@ -127,16 +126,15 @@ AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
 # ends at the knowledge's newest day (`latest_partition`, else `newest_date`), and only
 # when the question has a period; a snapshot read along its day covers only the buckets
 # holding one of its days (a partition). Coverage starts at the first partition the
-# knowledge holds (`earliest_partition`, else `earliest_date`): a bucket ending before it is
-# not covered, a period asked or not (decided 2026-10-02; the exception once made with no
-# period was for a first day not known, and it is known now). A group
-# of no time bucket (a country beside another table's figure, a figure's own filter, a
-# total) is read by the same rule, the question's period its bucket (no period: covered),
-# decided (§2.3 빈 값과 0). A sum over rows whose values are all NULL is NULL on every
-# path (decided, C5). Open, and the only
-# loose cells: with no period, a bucket before the first bucket with rows (outside the
-# calendar) is BEFORE (0 or NULL). A derived figure over a loose cell is computed both
-# ways and either is accepted.
+# knowledge holds (`earliest_partition`, else `earliest_date`): a bucket ending before
+# it is not covered, a period asked or not (decided; an exception with no period would
+# only be for a first day not known, and it is known). A group of no time bucket (a
+# country beside another table's figure, a figure's own filter, a total) is read by the
+# same rule, the question's period its bucket (no period: covered), decided (§2.3, empty
+# values and zero). A sum over rows whose values are all NULL is NULL on every path
+# (decided, C5). Open, and the only loose cells: with no period, a bucket before the
+# first bucket with rows (outside the calendar) is BEFORE (0 or NULL). A derived figure
+# over a loose cell is computed both ways and either is accepted.
 ADDING = frozenset({"sum", "count", "count_distinct"})
 # D7 = R1 (decided) A funnel step is reached by the first row, at or after (>=) the time
 # of the row that reached the step before, that no step before picked (row identity); and
@@ -145,7 +143,7 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # repeat means again"). Rows are ordered by time, then by what the steps read of them
 # (subject, time, the steps' conditions' columns) in the table's column order, each by its
 # type, NULL last: never by the key or a column the question does not read, so an answer
-# is of the columns it reads (decided 2026-10-04, oracle seed 7944). Rows with a NULL
+# is of the columns it reads (decided; oracle seed 7944). Rows with a NULL
 # subject or time take no step. A step may read another table (its table, time, subject);
 # a row one step took is no later step's of the same table. A question condition narrows
 # the rows of its step table (O4); on no step table it is refused. A step written as a day
@@ -158,7 +156,7 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # group (decided, §2.3, C8: no NULL group; the compiler says so). A rows_in with no
 # period reads the other table's newest partition, the question's own scope (C4).
 # within="ever" reads every row of every day, a snapshot's too (decided).
-# D9 (decided 2026-09-30, §2.3 덮는 범위와 버킷) Answer rows of a time bucket dimension:
+# D9 (decided, §2.3 coverage and buckets) Answer rows of a time bucket dimension:
 # every calendar bucket of the question's period, with fill or not; with no period,
 # every bucket of the range the figures' tables cover (earliest_partition to the newest
 # day; not known: from the first to the last bucket with rows). A bucket the data covers
@@ -168,7 +166,7 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # walked because a derived figure reads back (previous, moving_average, change_rate
 # with no other) adds no row before the period. A group only the lookback holds is no
 # answer row (the compiler names it in a note). A bucket none of whose days the
-# question's conditions on that date keep is no row (spine.kept_days, 2026-10-16: no row
+# question's conditions on that date keep is no row (spine.kept_days: no row
 # can be of it; a day left out by `!=` was a 0 no row was counted for); a condition on a
 # time, or on a text date compared in another form, keeps every bucket.
 READ_BACK_OPS = frozenset({"previous", "moving_average"})
@@ -176,16 +174,16 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # buckets before the period in full; a bucket inside the period reads bucket ∩ period.
 # A moving average (decided) has a value only when all its n buckets are covered (D6),
 # else NULL; over a count or sum an empty covered bucket is 0 and counted. Strict
-# (decided 2026-09-30): a window holding a NULL bucket (an average's empty one) is NULL,
+# (decided): a window holding a NULL bucket (an average's empty one) is NULL,
 # and previous or a change against a NULL is NULL. running_total adds up the answer's rows up to
 # each, in time order: it starts at the first answer row, never at a bucket read back
-# (1단계 test: "starts with February"), and a row bucketed before the period's start on
+# (phase 1's test: "starts with February"), and a row bucketed before the period's start on
 # another date than the period's is an answer row like any.
 # D11 = T3 (decided) Ranking: by measures[0], highest first (lowest with top.lowest), NULL
 # last; offset skips by rank; top n is not a cut. Rows are shown in time order when there
 # is a time bucket dimension, otherwise in rank order. Without top, at most ROWS_SHOWN
 # rows: the newest buckets for a series, the first by rank otherwise. share totals every
-# group before top cuts. After the aggregate (decided 2026-10-02), in this order: every
+# group before top cuts. After the aggregate (decided), in this order: every
 # derived figure over every group (lookbacks, shares, derivations), compare keeps groups,
 # the first n per group of those kept, top/offset, the rows shown; a group whose best row
 # fails a compare keeps its best row that holds (plan check I16).
@@ -213,26 +211,26 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D16 = H4 (decided) Snapshot additivity (§3): a running total along the snapshot's day of
 # a count or count_distinct, and a share whose groups add up several of its days, are
 # refused; a period of one day is one day.
-# D17 (O6, compiler/fields.py) A derived figure takes no filters, rows_in or window of its
-# own in phase 1 (they belong on the figure it derives from): refused. Its base's own
-# fields written again on it (the base's metric on its running total) are the same words
-# twice, read once (2026-10-02, 2 csv pins phase 1 answered right).
-# D19 (정의 표 rows_in.range) rows_in over a range of days: the other table's rows whose
+# D17 (O6, compiler/fields.py) A derived figure takes no filters, rows_in or window of
+# its own in phase 1 (they belong on the figure it derives from): refused. Its base's
+# own fields written again on it (the base's metric on its running total) are the same
+# words twice, read once (as phase 1 answers them).
+# D19 (definition table rows_in.range) rows_in over a range of days: the other table's rows whose
 # `date` is from start_days (in) to end_days (out) days after the counted row's `of` (its
 # own date or a parent's it reaches N:1), every row of that table read; a row whose `of`
 # or key is NULL is neither with nor without (D8).
-# D21 (정의 표 cond.code_set) A condition on a code set: the row's code is in the set when
+# D21 (definition table cond.code_set) A condition on a code set: the row's code is in the set when
 # the set's dictionary, at its newest partition, has a row under the set's key, kept by
 # its rules, of that code, whose valid days hold the counted row's own day: its dated
 # partition's, else its one time column's, else the dictionary's newest day. Not in the
 # set: no such row, a row of no code included (D2). Only `in` and `not in`, of no value,
 # on a column the set is of.
-# D22 (정의 표 id.per_group) Who a row is: where its table knows another identifier for a
+# D22 (definition table id.per_group) Who a row is: where its table knows another identifier for a
 # column (row_identities) and the column holds that identity's marker, the row is the
 # other column's value, kept apart from the column's own values ("other|value"); a count of
 # distinct values of the column, a breakdown by it (an over's inner one too) and a tie of a
 # subject's rows elsewhere read who the row is. A condition on the column reads it as is.
-# D20 (정의 표 over.inner) A question over an inner one: the inner query counted first by
+# D20 (definition table over.inner) A question over an inner one: the inner query counted first by
 # these definitions (its rules, conditions and period: over.period, else the question's;
 # two different periods are refused), its rows a table of columns d0… (its dimensions)
 # and m0… (its measures) the outer question counts again, with no period of its own. Its
@@ -240,12 +238,12 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # conditions of its own, of the rows any figure's conditions keep. An
 # inner cell of two readings (Loose) or an inner period the data does not cover is not
 # covered here.
-# D21 (정의 표 condition.entries, C1 ruled 2026-10-02) A condition on a value held day after
+# D21 (definition table condition.entries, C1) A condition on a value held day after
 # day read as its entries: the counted row holds it, and no row of the same entity (the
 # table's key beyond its dated partition) on the day before, kept by the table's rules,
 # holds it; an entity with no row that day is one entering. Holders are the condition as
 # any. Entries of another table's column than the counted row's: refused (strict).
-# D29 (정의 표 rows_in.period, rows_in.having) A population picked first: a rows_in's other
+# D29 (definition table rows_in.period, rows_in.having) A population picked first: a rows_in's other
 # rows read in days of their own (`period`: the other table's own day, its snapshot's day
 # or its one date, within those days, whatever the question's period; none of them held
 # by the data: refused, whom they held is not known), and of each subject (the tie's key,
@@ -255,7 +253,7 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # rows of several days summed, counted or averaged per subject are its state once a day
 # (I8): refused. Neither with a period later or a range of days; its own period not with
 # within="ever".
-# D31 (정의 표 over.top_share) The top percents of an inner query's rows: each percent p a
+# D31 (definition table over.top_share) The top percents of an inner query's rows: each percent p a
 # row of the answer, beside the outer breakdown (its value p). An outer figure ranked by an
 # inner figure counts, of its outer group, only the inner rows in the top ⌈n·p/100⌉ by it,
 # highest first: n the group's rows its own conditions keep whose figure is above 0 (one of
@@ -482,7 +480,7 @@ class Data:
         if target == table_id and not via:
             return row.get(column)
         if not via and _DURING in row and target in row[_DURING]:
-            # 정의 표 during (each): the period row the counted row fell in, beside it.
+            # Definition table during (each): the period row the counted row fell in, beside it.
             return row[_DURING][target].get(column)
         chain = self.path(table_id, target, via)
         if chain is None:
@@ -719,8 +717,8 @@ def _day_holds(op: str, col: ColumnKnowledge, value: Any, literal: Any) -> bool 
     days: the row's day is compared with them (`<= d` holds all of day d, `= d` every
     instant of it). None: not such a condition."""
     instants = col.type.lower().startswith(("timestamp", "datetime"))
-    # A text time column (N review fix 1): each row's day as its text writes it, ISO or
-    # compact, with a time of day or without; a value of no day form, as text.
+    # A text time column: each row's day as its text writes it, ISO or compact, with a
+    # time of day or without; a value of no day form, as text.
     text_time = not instants and col.type.lower().startswith(("string", "varchar", "char"))
     if not instants and not (text_time and col.role == "time"):
         return None
@@ -985,7 +983,8 @@ def resolve_time(
     if period is not None and period.column is not None and period.column.table == table_id:
         return period.column.column, []
     # A time bucket of the table's own is the period's time, whatever its column's role
-    # (§2.1 "같은 테이블의 시간 차원"); with none, the table's one date is of the time role.
+    # (§2.1, a time dimension of the same table); with none, the table's one date is of the
+    # time role.
     own = sorted(
         {
             d.column
@@ -1339,7 +1338,7 @@ def _any_parent_excluded(data: Data, table_id: str) -> bool:
 
 
 class Points:
-    """D23 (정의 표 point.pick): a date of each counted row, reached N:1, or picked among
+    """D23 (definition table point.pick): a date of each counted row, reached N:1, or picked among
     another table's rows of the same subject (its rules and conditions first)."""
 
     def __init__(self, ctx: Context):
@@ -1486,7 +1485,7 @@ _DURING = "__during__"
 
 
 class During:
-    """정의 표 during: the counted rows inside another table's periods, of the same subject
+    """Definition table during: the counted rows inside another table's periods, of the same subject
     (D8's tie): the row's date from the period's start to its end, both in, each read as a
     day; the periods by their own rules, during.filters and the question's conditions on
     that table. A row is kept once when the answer reads nothing of the periods (once),
@@ -1579,7 +1578,7 @@ class Presence:
             return
         self.span: dict[tuple, list[date]] | None = None
         if rows_in.start_days is not None or rows_in.end_days is not None:
-            # D19 (정의 표 rows_in.range): rows of the other table whose date is from
+            # D19 (definition table rows_in.range): rows of the other table whose date is from
             # start_days (in) to end_days (out) days after the counted row's `of`, a date
             # of the row or of a parent it reaches; every row of the other table is read.
             if rows_in.start_days is None or rows_in.end_days is None:
@@ -1770,7 +1769,7 @@ class Presence:
         return left[0] if t.key_verified and len(left) == 1 else None
 
     def _counted_identifier(self, table_id: str) -> str | None:
-        """정의 표 rows_in.own: a table of no own key's subject, the one identifier of it
+        """Definition table rows_in.own: a table of no own key's subject, the one identifier of it
         the question counts or breaks down by (those who paid, by the guid counted)."""
         t = self.data.table(table_id)
         ids = {c.name for c in t.columns if c.role == "identifier" and not c.partition_key}
@@ -1857,7 +1856,7 @@ class Presence:
             assert of is not None and self.rows_in.start_days is not None
             anchor = day(self.data.value(self.counted, row, of.table, of.column, of.via))
             if anchor is None:
-                return None  # a subject of no date is neither (정의 표 rows_in.range)
+                return None  # a subject of no date is neither (definition table rows_in.range)
             low = anchor + timedelta(days=self.rows_in.start_days)
             high = anchor + timedelta(days=self.rows_in.end_days or 0)
             return any(low <= d < high for d in self.span.get(k, []))
@@ -1890,7 +1889,7 @@ def _bucketed(ctx: Context, table_id: str, time: str | None) -> frozenset:
     ):
         # A series of events over one partition is not a series: any time bucket of an
         # event table reads every partition (D4). A snapshot's other date (a signup
-        # month) describes its newest day and stays pinned (1단계).
+        # month) describes its newest day and stays pinned (phase 1).
         return frozenset(t.temporal_partition_keys)
     along = frozenset(
         time if d.table != table_id else d.column
@@ -2344,7 +2343,7 @@ def interpret(
 def _combined(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]
 ) -> tuple[KnowledgeSnapshot, dict[str, list[tuple]]]:
-    """정의 표 family.combined: a table the spec reads combined is the rows of every member
+    """Definition table family.combined: a table the spec reads combined is the rows of every member
     of the family a person confirmed it is one population in parts, as its own columns
     hold them (each member's row read by the column's name), whatever reads the table. Its
     days are the members' together: the first any holds to the newest any holds. Members
@@ -2407,7 +2406,7 @@ def _combined(
 
 
 def _key_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
-    """D4a (decided 2026-10-02): a dated partition key's day written as a condition on the
+    """D4a (decided): a dated partition key's day written as a condition on the
     key (= one day, between two) in a question of no period is the figures' day: those
     partitions are read, never ANDed with the newest one D4 reads otherwise. A figure's
     own such condition is the day only when every figure has it; a list of days, or one
@@ -2502,7 +2501,7 @@ def _interpret(
 
 
 def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
-    """D27 (정의 표 sense.snapshot_period): the question's sense of time, read for each
+    """D27 (definition table sense.snapshot_period): the question's sense of time, read for each
     figure of a table's own rows; a sense none of them is, refused. The answer is the
     one of no sense: a sense read changes nothing of how it is counted."""
     asked = spec.time_sense
@@ -2547,8 +2546,8 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
         if entered:
             own = "period"  # a day's entries are what happened that day
         if own is None:
-            # D29 (I review fix 4) A figure of a table's own rows, over a period the
-            # question states on that table's own date: the rows dated in it.
+            # D29 A figure of a table's own rows, over a period the question states on
+            # that table's own date: the rows dated in it.
             stated = spec.period or spec.period_relative
             on = stated.column if stated is not None else None
             own_dates = {
@@ -2580,7 +2579,7 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
         code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
         raise Undefined(code, f"{m.label}: {asked}")
     if not read and asked != "day_state":
-        # A day's state of figures of no time is their current rows (N review fix 3).
+        # A day's state of figures of no time is their current rows.
         raise Undefined("sense.no_time", asked)
 
 
@@ -2843,10 +2842,10 @@ def over_answer(ctx: Context) -> Answer:
     if not over.measures or any(m.derive for m in over.measures):
         raise Undefined("over.measures", "an inner query of aggregates only")
     if not spec.measures:
-        # The inner rows are only counted again, never shown (정의 표 over.inner).
+        # The inner rows are only counted again, never shown (definition table over.inner).
         raise Undefined("measures.none", "no figure over the inner rows")
     if any(m.period_shift for m in spec.measures):
-        # The inner result has no period to move (정의 표 shift.period's exception).
+        # The inner result has no period to move (definition table shift.period's exception).
         raise Undefined("shift.over_unsupported", "an outer figure moved in time")
     if spec.rows_in or spec.windows or any(d.rows_in for d in spec.dimensions):
         raise uncovered("over.outer_rows_in")
@@ -2857,7 +2856,7 @@ def over_answer(ctx: Context) -> Answer:
         for m in spec.measures
     ):
         # A figure made after aggregating over an inner result: a share of the group's
-        # total and a running total along an inner date are defined (D20, 2026-10-07), the
+        # total and a running total along an inner date are defined (D20), the
         # others read along time not yet.
         raise uncovered("over.outer_figure")
     if any(d.bins for d in spec.dimensions):
@@ -2895,7 +2894,7 @@ def over_answer(ctx: Context) -> Answer:
     names = [f"d{i}" for i in range(len(over.dimensions))] + [
         f"m{i}" for i in range(len(over.measures))
     ]
-    # An outer column is read by its name (정의 표 over.inner): one named by its inner
+    # An outer column is read by its name (definition table over.inner): one named by its inner
     # position is the inner result's, whatever table is written beside it or none.
     spec = _as_inner_columns(spec, set(names))
     for used in [
@@ -3151,7 +3150,7 @@ def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
 
 
 def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
-    """(decided 2026-10-02) A question that requires one column to equal two values, by
+    """(decided) A question that requires one column to equal two values, by
     two of its conditions or by one of its conditions and a figure's own: no row meets it,
     and its figures would be 0 for no reason the question gave. Refused."""
 
@@ -3271,7 +3270,7 @@ def aggregated_answer(ctx: Context) -> Answer:
     shape = "across" if len({f.table for f in base}) > 1 else "single"
     fill = any(d.dim.fill for d in dims)
     # D9: a time bucket dimension shows every bucket, with fill or not ("spine_fill_only":
-    # the reading before 2026-09-30, only with fill), where it buckets each figure by its
+    # the earlier reading, only with fill), where it buckets each figure by its
     # own time (a bucket on another date than a figure's is not a calendar of its data);
     # a figure read back walks it to compute, and adds no row before the period.
     own_times = t_i is not None and all(
@@ -3281,13 +3280,13 @@ def aggregated_answer(ctx: Context) -> Answer:
     if t_i is not None and dims[t_i].dim.table == "over":
         # D20 (Q2): a bucket of an inner result's date groups its rows and walks no
         # calendar; a running total along it walks the calendar the inner rows bound
-        # (정의 표 over.inner, 2026-10-07), whichever of its dates the figure is on.
+        # (definition table over.inner), whichever of its dates the figure is on.
         spine = fill or any(x.derive.op == "running_total" for x in derived)
     reads_back = t_i is not None and any(
         x.derive.op in READ_BACK_OPS or (x.derive.op == "change_rate" and x.derive.other is None)
         for x in derived
     )
-    # §2.3 (d5, 2026-10-05; oracle 5319): the calendar's groups are the breakdowns apart
+    # §2.3 (oracle seed 5319): the calendar's groups are the breakdowns apart
     # from its time column. One on the raw value of the column a figure is bucketed by
     # (its own date, D12; any figure's: one calendar serves all, 4302 and 6817) decides
     # the bucket: the rows' groups, no calendar; a figure read along it, or every period
@@ -3483,9 +3482,9 @@ def aggregated_answer(ctx: Context) -> Answer:
             for key in grouped(f, ctx.period):
                 if not lookback(key, f) and chosen(f, key, pick=False):
                     keys[key] = True
-        # §2.3 rule 1 (ruled 2026-10-01): a group of the question's rows that no figure
-        # counts is a row too ("question_groups_optional": the reading before, either way).
-        # The one exception: when every figure's own conditions hold one on a partition key,
+        # §2.3 rule 1: a group of the question's rows that no figure counts is a row too
+        # ("question_groups_optional": the reading before, either way). The one
+        # exception: when every figure's own conditions hold one on a partition key,
         # that is its period, and the groups are those of the rows within their union.
         ranges = [_partition_range(data, f) for f in base] if dims else []
         ranged = bool(ranges) and all(ranges) and all(f.divide_by is None for f in base)
@@ -3550,11 +3549,11 @@ def aggregated_answer(ctx: Context) -> Answer:
                 if w not in calendar and len(dims) == 1 and (w,) not in keys:
                     keys[(w,)] = False
         calendar = [w for w in calendar if _bucket_kept(data, spec, dims[t_i].dim, w, grain)]
-        # Every group of the other dimensions has every bucket (one dimension: none). With
-        # other dimensions and no group in the period there is no row (§2.3 rule 1). A
-        # bucket is as required as its group: one a figure has rows of in any bucket, or
-        # one only the question's rows make, which may be shown or not. A group whose rows
-        # are all of no date is a group too (d5's ruling, 2026-10-07, oracle 4991: a
+        # Every group of the other dimensions has every bucket (one dimension: none).
+        # With other dimensions and no group in the period there is no row (§2.3 rule
+        # 1). A bucket is as required as its group: one a figure has rows of in any
+        # bucket, or one only the question's rows make, which may be shown or not. A
+        # group whose rows are all of no date is a group too (oracle seed 4991: a
         # presence group is a breakdown, crossed with the calendar like any other).
         others: dict[tuple, bool] = {}
         for k, req in keys.items():
@@ -3792,7 +3791,7 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
     if b is None:
         return None
     # Along time a bucket with no rows of this figure is 0, whatever the other figures
-    # hold (1단계: the refunds' 2-month average over a month with none is 2.5); a bucket
+    # hold (phase 1: the refunds' 2-month average over a month with none is 2.5); a bucket
     # before all rows (BEFORE) may be read either way.
     reading = zero
 

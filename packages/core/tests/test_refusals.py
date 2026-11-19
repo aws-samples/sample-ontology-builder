@@ -384,7 +384,7 @@ def test_an_answer_not_refused_by_a_compiler_carries_no_refusal():
 
 
 def test_parts_beside_a_figure_are_sent_back_and_the_second_reading_answered():
-    """customer-018: an answerable spec carrying parts, phase 1 reading it with the parts
+    """An answerable spec carrying parts, phase 1 reading it with the parts
     dropped and the plan raising. Refused (spec.parts_answerable); the answer path sends
     it back once with the words, as any compile refusal."""
     import json as _json
