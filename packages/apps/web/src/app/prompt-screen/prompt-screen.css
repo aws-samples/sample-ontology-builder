@@ -407,3 +407,15 @@
     align-items: stretch;
   }
 }
+
+.prompt-list .prompt-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.prompt-list .prompt-label code {
+  font-size: 0.75em;
+  opacity: 0.65;
+}

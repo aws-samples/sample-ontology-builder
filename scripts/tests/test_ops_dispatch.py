@@ -41,6 +41,7 @@ RUNS = {
     "carried": ("versions", "carried_edits"),
     "prompts-push": ("prompts", "push_set"),
     "prompts-list": ("prompts", "list_sets"),
+    "prompts-apply": ("prompts", "apply_set"),
     "promote": ("versions", "decide_version"),
     "discard": ("versions", "decide_version"),
     "inventory": ("copying", "inventory"),

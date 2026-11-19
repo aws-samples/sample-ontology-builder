@@ -153,6 +153,7 @@ export default function PromptScreen({ open, onClose }: { open: boolean; onClose
           )}
         </div>
         <p className="field-hint">{t('deployNote')}</p>
+        <p className="field-hint">{t('scope')}</p>
         {live !== deployedId && (
           <Button
             variant="secondary"

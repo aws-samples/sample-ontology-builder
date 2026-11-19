@@ -36,7 +36,14 @@ export default {
   sameLines: '같은 줄 {{count}}개',
   discard: '변경 취소',
   keep: '바꾸지 말아야 할 부분: {{parts}}',
+  labels: {
+    'question/agent/system': '답변 에이전트 지침',
+    'knowledge/steward/system': '지식 관리 에이전트 지침',
+    'mcp/server/instructions': 'MCP 클라이언트 안내',
+  },
+  scope: '여기서는 에이전트 지침만 고칩니다. 엔진 로직 프롬프트는 레포나 운영 명령으로 바꿉니다.',
   reasons: {
+    locked: '엔진 로직에 묶인 프롬프트라 이 화면에서는 고칠 수 없습니다.',
     unknown: '이 판본에 없는 프롬프트입니다.',
     empty: '내용이 비어 있습니다.',
     placeholders: '원래 텍스트의 자리표시자를 그대로 두어야 합니다: {{parts}}',

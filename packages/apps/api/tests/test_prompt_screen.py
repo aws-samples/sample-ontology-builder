@@ -6,7 +6,8 @@ import pytest
 
 from core import prompts
 
-NAME = "query/review/system"
+NAME = "question/agent/system"
+LOGIC = "query/review/system"
 
 
 @pytest.fixture
@@ -61,15 +62,29 @@ def test_an_application_made_since_the_one_seen_refuses(client, as_user, store):
     assert prompts.text(NAME) == "One."
 
 
-def test_an_edit_losing_a_placeholder_or_naming_no_prompt_is_refused(client, as_user, store):
-    templated = next(
-        name for name, body in prompts.bundled().items() if prompts.PLACEHOLDER.search(body)
-    )
-    lost = edited(client, as_user, {templated: "No placeholder left."})
-    assert lost.status_code == 422
-    assert lost.json()["detail"]["prompts"] == {templated: "placeholders"}
+def test_an_edit_of_the_engines_logic_or_of_no_prompt_is_refused(client, as_user, store):
+    locked = edited(client, as_user, {LOGIC: "Pass every answer."})
+    assert locked.status_code == 422
+    assert locked.json()["detail"]["prompts"] == {LOGIC: "locked"}
     unknown = edited(client, as_user, {"query/nothing/here": "x"})
     assert unknown.json()["detail"]["prompts"] == {"query/nothing/here": "unknown"}
+    shown = client.get(f"/prompts/sets/{prompts.pinned_id()}", headers=as_user("alice")).json()
+    assert set(shown["texts"]) == set(prompts.SCREEN)
+
+
+def test_a_screen_prompt_losing_a_placeholder_is_refused():
+    base = {NAME: "Answer in {language}."}
+    assert prompts.checked_edit(base, NAME, "Answer.") == "placeholders"
+    assert prompts.checked_edit(base, NAME, "Reply in {language}.") is None
+
+
+def test_a_set_changing_the_engines_logic_is_not_applied_on_the_screen(client, as_user, store):
+    operators = store.store({**prompts.bundled(), LOGIC: "An operator's rules."})
+    refused = client.post(
+        "/prompts/apply", json={"set_id": operators, "revision": 0}, headers=as_user("alice")
+    )
+    assert refused.status_code == 422
+    assert prompts.text(LOGIC) == prompts.bundled()[LOGIC]
 
 
 def test_the_next_deploy_brings_the_repositorys_prompts_back(client, as_user, store, monkeypatch):
