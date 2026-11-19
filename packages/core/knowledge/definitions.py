@@ -16,8 +16,8 @@ successes over the finished ones) and one over every row, are such a pair too
 (outcome_rate_pairs): found from their computations, measured the same way.
 
 So are two rates sharing a name on a table of counts per group (a campaign's devices, its
-successes) and on the rows it counts (the devices, each with its campaign: summary_pairs,
-2026-10-23 R review No 28: 32.6% and 39.85% read for one question as the model picked).
+successes) and on the rows it counts (the devices, each with its campaign: summary_pairs;
+32.6% and 39.85% were read for one question as the model picked).
 Nothing else links them: other tables, other columns counted. What says one summarizes the
 other is measured, never named: over the groups the row table's join to the summary meets,
 the summary's count per group is the row table's rows of it (more than SUMMARY_SHARE of
@@ -27,9 +27,8 @@ decision.
 So are two rates of one name on a result-status column whose success and failure values
 the knowledge identified (a concept's role binding, knowledge/concept_roles.py), one
 counting within those values and one counting another value as a success or a finished
-outcome (a "locked" device among the configured ones: role_rate_pairs, 2026-10-23 Q
-review No 6). Which one is the business's success rate is a person's decision: asked,
-never one kept silently.
+outcome (a "locked" device among the configured ones: role_rate_pairs). Which one is the
+business's success rate is a person's decision: asked, never one kept silently.
 """
 
 import hashlib
@@ -335,9 +334,9 @@ def threshold_pairs(
 # The share of the groups the join meets whose count the summary holds as the row table's
 # rows of it, more than: a table of counts per group summarizing the rows. A count equal
 # to an unrelated column's group size by chance is rare; one kept as of its group's start
-# drifts from the rows as they move (2026-10-25, a customer project: 64 of 116 groups
-# equal, a summary held apart at 0.9 and the question read on either table; two other
-# summaries' 30 of 135 and 0 of 82 are none). A majority.
+# drifts from the rows as they move (a real summary met 64 of 116 groups, which a 0.9 bar
+# held apart, so the question read on either table; two tables summarizing nothing met 30
+# of 135 and 0 of 82). A majority.
 SUMMARY_SHARE = 0.5
 _COUNTS = ("count", "count_distinct")
 
@@ -420,7 +419,7 @@ def summary_query(snapshot: KnowledgeSnapshot, found: Summary) -> str:
     query = (
         select(
             fragment("count(*)"),
-            # Exactly: a count of 2.4 is no group's two rows (review b94768e6c No 5).
+            # Exactly: a count of 2.4 is no group's two rows.
             fragment("count_if(:c = r.n)", c=column("s", found.counted)),
         )
         .with_("r", as_=grouped)
@@ -449,7 +448,7 @@ def pair_key(snapshot: KnowledgeSnapshot, pair: tuple[MetricKnowledge, MetricKno
     for part in (a, b, snapshot.table(a.table), snapshot.table(b.table)):
         digest.update(part.model_dump_json().encode())
     # What a ratio divides by is part of what it measures: one edited in between is
-    # measured again (review db2943084 No 4).
+    # measured again.
     by_id = {m.id: m for m in snapshot.metrics}
     for m in (a, b):
         over = by_id.get(m.divide_by or "")
@@ -602,8 +601,8 @@ def measure_definition_pairs(
     # A summary's rate and the rows' sharing a name: a pair once one is measured to count
     # the other's rows by group, each table pair's groups read once.
     # What each summary's groups read is kept with the pairs (`done`, under its own key): a
-    # publish paused and resumed reads it there, not again, nor loses it (review
-    # b94768e6c No 4: a pair measured, then none in a resumed round with no time left).
+    # publish paused and resumed reads it there, not again, nor loses it (a pair measured
+    # before the pause is not lost to a resumed round with no time left).
     groups: dict[str, tuple[SummaryMatch | PairRead, int]] = {}
     for summary in summary_pairs(snapshot):
         ids = (summary.a.id, summary.b.id)
@@ -696,8 +695,8 @@ def measure_definition_pairs(
 def _summary_key(snapshot: KnowledgeSnapshot, summary: Summary) -> str:
     """What a summary candidate's read is kept under: its two rates and tables (pair_key),
     the metrics they divide by, and the query itself, so a candidate redefined in between
-    (an edit of a denominator, another count column) is read again (review 363ff596b
-    No 3: an edited denominator kept the evidence read for the one before)."""
+    (an edit of a denominator, another count column) is read again, never keeping the
+    evidence read for the one before."""
     digest = hashlib.sha256(summary_query(snapshot, summary).encode())
     by_id = {m.id: m for m in snapshot.metrics}
     for m in (summary.a, summary.b):
@@ -734,7 +733,7 @@ def catalog_marks(
     catalog shows no ids): which is the project's. Undecided, a catalog says nothing: the
     model picks as the question reads and the answer names the other (definition_notes);
     marked undecided, the SPARQL writer tried what it otherwise refused and wrote what
-    does not parse (0 -> 3 of 12 at N=3 on csv). A pair equal on every measured day, or not
+    does not parse. A pair equal on every measured day, or not
     measured, is no mark."""
     metrics = {m.id: m for m in snapshot.metrics}
     marks: dict[str, dict[str, object]] = {}

@@ -289,7 +289,7 @@ class TableKnowledge(Persisted):
     grain_columns: list[str] = []
     # What its rows are in time (analysis/time_character.py): one per occurrence (event),
     # one per entity with its latest values (current_state), a snapshot per date
-    # (periodic). None: not decided (knowledge from before 2026-10-21, or not one of them).
+    # (periodic). None: not decided (knowledge analysed before it was, or not one of them).
     time_character: TimeCharacter | None = Field(default=None, exclude_if=lambda v: v is None)
     # Pinned in queries unless a question names a period: the newest value.
     temporal_partition_keys: list[str] = []
@@ -306,15 +306,15 @@ class TableKnowledge(Persisted):
     partition_bytes: int | None = None
     # How its files are written (the catalog's storage descriptor: "parquet", "orc",
     # "text", ...), and for a columnar one each column's compressed bytes in one partition,
-    # read from the footers of sampled files (e5, 2026-10-03): what a query reading those
-    # columns scans. Empty: not measured; partition_bytes is then an upper bound.
+    # read from the footers of sampled files: what a query reading those columns scans.
+    # Empty: not measured; partition_bytes is then an upper bound.
     storage_format: str | None = None
     column_bytes: dict[str, int] = {}
     # The least ratio of what Athena scanned (DataScannedInBytes) to the column_bytes
-    # estimate, over this table's logged answers (the analysis's validation, e5's ruling
-    # 2026-10-03): a columnar format's row-group statistics let a pushed-down condition
-    # skip what the estimate counts, so only the estimate times this floor is a bound a
-    # question may be refused by. None: not validated; the estimate refuses nothing.
+    # estimate, over this table's logged answers (the analysis's validation): a columnar
+    # format's row-group statistics let a pushed-down condition skip what the estimate
+    # counts, so only the estimate times this floor is a bound a question may be refused by.
+    # None: not validated; the estimate refuses nothing.
     scan_floor: float | None = None
     # What the latest analysis's reads measure the floor at, apart from it: nothing
     # refuses by a proposal (re-derived each version).
@@ -676,8 +676,8 @@ class DefinitionPair(Persisted):
     agree: bool | None = None
     smaller: str | None = None
     decided: str | None = None
-    # A rate on a table of counts per group and one on the rows it counts (2026-10-23 R
-    # review No 28): the group counts measured against the rows. None: not such a pair.
+    # A rate on a table of counts per group and one on the rows it counts: the group
+    # counts measured against the rows. None: not such a pair.
     summary: SummaryMatch | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
@@ -759,7 +759,7 @@ class Meaning(Persisted):
     never the same one (knowledge/meanings.py). Published as a skos:Concept."""
 
     id: str
-    # skos:prefLabel, one per language; skos:altLabel, the aliases (사내 별칭) per language.
+    # skos:prefLabel, one per language; skos:altLabel, the aliases (in-house names) per language.
     labels: dict[Language, str] = {}
     alt_labels: dict[Language, list[str]] = {}
     definition: str = ""

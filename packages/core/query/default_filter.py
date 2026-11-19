@@ -3,29 +3,26 @@ customer, and a question naming none means theirs.
 
 A person marks a term as one (TermKnowledge.default_filter, edit.py checks it): each of
 its refers a table, a column and the values meant ("우리 회사": each table's customer
-column, one value). Opt-in, never inferred: another project's ruling is to ask back when
-a question names no game, and nothing here reads a term not so marked.
+column, one value). Opt-in, never inferred: a project may rather ask back when a
+question names no game, and nothing here reads a term not so marked.
 
-A spec reading a table a default filter refers to, of a question naming no value of that
-column, is counted with the column held to those values (정의 표 scope.default_filter):
-the condition is added where the rows of that table are counted (the spec's conditions,
-the inner query's under `over`, a rows_in's or a during's own for the other table they
-read), and the plan compiles it as any condition; the spec keeps the term
-(QuerySpec.defaulted), which a note says (scope.default_filter). The question names a
-value when it has a condition on the column holding it to another value (one holding it
-to the default's own values is the asker's scope said again: the default still holds), a
-term or a value of the column its words say or its spec used, a breakdown by the column
-(or by the table the column joins to), or asks for all of them ("전체 고객", "every
-customer"). Then nothing is added: it
-asked for another scope, and the answer says the default was lifted
-(scope.default_filter_lifted), never silently. A breakdown is a level that counts (its
-measures) grouped by the column; a list of rows showing the column is no breakdown.
-All of another kind ("전체 지역", alike_tables.all_scopes: every member of a family of
-tables) is not all of the column's: the default still holds. Figures of several such
-tables aggregated apart (a family's members, each with its own column) are each held to
-their own table's share (plan/resolve._part_spec); a spec the plan refuses only with the
-default is never answered without it (answer.py: a later path, or a refusal that says
-so, scope.default_filter_unreached).
+A spec reading a table a default filter refers to, of a question naming no value of that column, is
+counted with the column held to those values (the definition table's scope.default_filter): the
+condition is added where the rows of that table are counted (the spec's conditions, the inner
+query's under `over`, a rows_in's or a during's own for the other table they read), and the plan
+compiles it as any condition; the spec keeps the term (QuerySpec.defaulted), which a note says
+(scope.default_filter). The question names a value when it has a condition on the column holding it
+to another value (one holding it to the default's own values is the asker's scope said again: the
+default still holds), a term or a value of the column its words say or its spec used, a breakdown by
+the column (or by the table the column joins to), or asks for all of them ("전체 고객", "every
+customer"). Then nothing is added: it asked for another scope, and the answer says the default was
+lifted (scope.default_filter_lifted), never silently. A breakdown is a level that counts (its
+measures) grouped by the column; a list of rows showing the column is no breakdown. All of another
+kind ("전체 지역", alike_tables.all_scopes: every member of a family of tables) is not all of the
+column's: the default still holds. Figures of several such tables aggregated apart (a family's
+members, each with its own column) are each held to their own table's share
+(plan/resolve._part_spec); a spec the plan refuses only with the default is never answered without
+it (answer.py: a later path, or a refusal that says so, scope.default_filter_unreached).
 
 A path writing its own SQL (Ontop, the model's SQL) is not rewritten here: SQL leaving a
 column the default holds unconditioned (unapplied_defaults; held to its values only
@@ -67,8 +64,8 @@ _ALL_AFTER = (r"\s*(?:전체|모두|전부|별|마다)", r"(?:全体|ごと|別)
 _ALL_BY = (r"\b(?:per|by)\s+(?:each\s+|the\s+)?",)
 # Negations, by where they stand to what they turn away: Korean and Japanese after it
 # ("우리 회사 제외", "우리 회사가 아닌"), English before it ("except our company"). Read only
-# within NEAR characters of the words they turn (F5, 2026-10-22: a negation of another
-# column anywhere in the question lifted the default, or kept it under "all").
+# within NEAR characters of the words they turn (a negation of another column anywhere
+# in the question must not lift the default, nor keep it under "all").
 _NEGATIVE_AFTER = ("아니", "아닌", "제외", "빼고", "말고", "以外", "除")
 _NEGATIVE_BEFORE = ("not ", "except", "excluding", "without", "other than")
 NEAR = 8
@@ -140,9 +137,9 @@ def uncovered(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> list[TermRef]
                     (b.table, b.columns[0]),
                     TermRef(table=b.table, column=b.columns[0], values=list(ref.values)),
                 )
-    # One column a table (U review No 47: an upload's own customer beside its uploader's
-    # and its first uploader's; held together, three conditions where one is meant): the
-    # one named as the term's own are, else the shortest name of those listing its value.
+    # One column a table (an upload's own customer beside its uploader's and its first uploader's;
+    # held together, three conditions where one is meant): the one named as the term's own are, else
+    # the shortest name of those listing its value.
     best: dict[str, TermRef] = {}
     for table, column in sorted(found):
         ref = found[(table, column)]
@@ -223,7 +220,7 @@ def _other_role(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> b
     """Whether the spec holds another column of the default's table, one bound to the same
     concept as the default's column, to a value: the scope said in another role of that
     table ("우리 회사가 직접 업로드한": the uploader's customer, beside the upload's own
-    customer the default holds), not to be held in this one as well (2026-11-19)."""
+    customer the default holds), not to be held in this one as well."""
     others = set(roles(snapshot, ref)[1:])
     return any(
         c.table == ref.table and c.column in others and c.op not in _NULL_TESTS
@@ -249,8 +246,8 @@ def _broken_down(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> 
     """Whether the spec breaks figures down by the column, or by the table it joins to: a
     breakdown of a level that counts (its measures, or the inner query's). A list of rows
     (dimensions, no measure) showing the column is no breakdown across its values: the
-    rows listed are still the asker's (eval 2026-10-20: a device list showing the
-    customer column listed every customer's devices, said nothing)."""
+    rows listed are still the asker's (a device list showing the customer column never
+    lists every customer's devices, saying nothing)."""
     parents = _parents(snapshot, ref)
     dimensions = [
         *(spec.dimensions if spec.measures else []),
@@ -284,8 +281,8 @@ def _asks_all(snapshot: KnowledgeSnapshot, ref: TermRef, words: str) -> bool:
     """Whether the question asks of every value of the column ("전체 고객", "고객별",
     "every customer", "per customer", "全顧客"), not turned away where it says so. Every
     region or member of a family (all_scopes) is not every customer: a question summing
-    the regions' tables is still asked as the customer's (eval 2026-10-19: the direct
-    path summed them unfiltered, said nothing)."""
+    the regions' tables is still asked as the customer's (never summed unfiltered,
+    saying nothing)."""
     for kind in _kinds(snapshot, ref):
         word = re.escape(kind)
         patterns = [
@@ -415,9 +412,9 @@ def _places(
     """Where in `written` (spec as JSON) the rows of the default's table are counted: the
     level that counts them (the spec, or its inner query), else each figure whose own
     conditions read the table; each rows_in and during of it. The one set of places a
-    default is both decided by and placed at (F3, 2026-10-22: decided on what the spec
-    reads, placed on its levels only, a figure's own condition on the table was noted
-    scoped and counted unscoped)."""
+    default is both decided by and placed at (decided on what the spec reads and placed
+    on its levels only, a figure's own condition on the table would be noted scoped and
+    counted unscoped)."""
     found: list[dict[str, Any]] = []
     level, at = (spec.over, written["over"]) if spec.over is not None else (spec, written)
     if level is not None and ref.table in _level_tables(snapshot, level):
@@ -497,8 +494,8 @@ def _per_term(
     decided: list[tuple[TermKnowledge, TermRef, bool]],
 ) -> list[tuple[TermKnowledge, TermRef, bool]]:
     """A term lifted on any of its columns is lifted on all: the asker named another
-    scope of that one term (F4, 2026-10-22: a breakdown by one table's customer column
-    left the other table held to the asker's customer, one row of the breakdown)."""
+    scope of that one term (a breakdown by one table's customer column must not leave
+    the other table held to the asker's customer, one row of the breakdown)."""
     lifted = {term.term for term, _, holds in decided if not holds}
     return [(term, ref, holds and term.term not in lifted) for term, ref, holds in decided]
 
@@ -616,7 +613,7 @@ def uncovered_reads(
     though the table holds the term's kind of column (uncovered), the spec holding none of
     that table's roles of it: the asker's scope unknown there. Asked before anything is
     counted (scope_choice.uncovered_choice), never counted over every customer instead
-    (2026-11-19: the uploads' figures were every customer's, said beside them)."""
+    (the uploads' figures every customer's, said beside them)."""
     kept = {term.term: term for term, _ in kept_defaults(snapshot, question or "", spec)}
     read = set(_read(snapshot, spec, scope_refs=True))
     return [
@@ -791,15 +788,13 @@ def _holds_of(condition: exp.Expr | None, column: str) -> set[tuple[str, ...]]:
 
 
 def _every_row(tree: exp.Expr, column: str, tables: set[str]) -> set[tuple[str, ...]]:
-    """The value lists (sorted) every row the SQL reads of `tables` passes a condition
-    holding the column to (review f8e882776 P1: an equality inside an OR counted another
-    customer's rows as held). A condition holds every row only as a top-level AND of the
-    WHERE of the scope reading the table or of a scope its rows reach the answer through
-    (a derived table, a CTE it names, a UNION branch: each branch held), or of an inner
-    join's ON there; never an outer join's ON, nor a scope reading it apart
-    (a subquery in a condition or a column holds only its own rows). Each read of the
-    table is held so, by the same values; with no read of `tables` found, each read of a
-    table."""
+    """The value lists (sorted) every row the SQL reads of `tables` passes a condition holding the
+    column to (an equality inside an OR would count another customer's rows as held). A condition
+    holds every row only as a top-level AND of the WHERE of the scope reading the table or of a
+    scope its rows reach the answer through (a derived table, a CTE it names, a UNION branch: each
+    branch held), or of an inner join's ON there; never an outer join's ON, nor a scope reading it
+    apart (a subquery in a condition or a column holds only its own rows). Each read of the table is
+    held so, by the same values; with no read of `tables` found, each read of a table."""
     ctes = {cte.alias_or_name.lower(): cte.this for cte in tree.find_all(exp.CTE)}
     reads: list[set[tuple[str, ...]]] = []
     every: list[set[tuple[str, ...]]] = []

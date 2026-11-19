@@ -1,9 +1,8 @@
-"""A text's containment read whatever its letters' case, on every path: the compiler
-lowers `like` so (plan/lower_values.compare), and SQL a model or Ontop wrote is read the
-same way before it runs. '%Diabetes%' left "... due to type 2 diabetes mellitus" out
-(2026-10-22, Synthea: 6 patients for 8). One term contained ('%diabetes%') is that term as
-a word (query/words.py): "Prediabetes" is not diabetes. An exact comparison (=, IN) stays
-exact: a code is its own case."""
+"""A text's containment read whatever its letters' case, on every path: the compiler lowers `like`
+so (plan/lower_values.compare), and SQL a model or Ontop wrote is read the same way before it runs:
+'%Diabetes%' must not leave "... due to type 2 diabetes mellitus" out. One term contained
+('%diabetes%') is that term as a word (query/words.py): "Prediabetes" is not diabetes. An exact
+comparison (=, IN) stays exact: a code is its own case."""
 
 import sqlglot
 from sqlglot import exp
@@ -13,7 +12,7 @@ from core.query.words import bounded, contained_term, word_pattern
 
 def _bare(node: exp.Expr) -> exp.Expr:
     """`node` without the case it was put in (LOWER or UPPER): both sides of a match are
-    put in one (review c550633f2 C4: UPPER(d) LIKE LOWER('%DIABETES%') matched none)."""
+    put in one (UPPER(d) LIKE LOWER('%DIABETES%') would match none)."""
     while isinstance(node, exp.Lower | exp.Upper):
         node = node.this
     return node

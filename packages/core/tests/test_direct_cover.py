@@ -1,6 +1,6 @@
 """The SQL the model writes says what the data holds of the days it asks, as the other paths
 say it (knowledge.sql.coverage): a month whose data ends before it does is answered for the
-days held and said so, never refused (2026-10-05, two July cases Direct refused 3/3)."""
+days held and said so, never refused."""
 
 import sys
 from pathlib import Path
@@ -37,8 +37,8 @@ def test_days_the_data_holds_say_nothing_and_days_after_it_say_none_yet():
 
 
 def test_a_table_with_no_measured_columns_says_it_too():
-    """Most tables' reads are unmeasured (no column_bytes): their days are read the same
-    (2026-10-05: every live table was, so the note had said nothing there)."""
+    """Most tables' reads are unmeasured (no column_bytes): their days are read the same,
+    or the note would say nothing for them."""
     bare = SALES.model_copy(
         update={"column_bytes": {}, "scan_floor": None, "latest_partition": {"dt": "2026-07-29"}}
     )

@@ -1,9 +1,9 @@
-"""Two lookups an agent turn sends as a person asked them (2026-10-28, synthetic):
+"""Two lookups an agent turn sends as a person asked them (synthetic):
 
 - `persona_count`: "I am <user>. …" counts devices. The person's default filter holds
   the count to their own customer; who they said they are is asked back ("우리 회사" or
-  every customer), each reading with its figure, never widened silently (ruling No 16:
-  a self-declared identity grants nothing). The agent's calculation leaves the words out
+  every customer), each reading with its figure, never widened silently (a self-declared
+  identity grants nothing). The agent's calculation leaves the words out
   (no asked_as on the spec); the conversation keeps them (query/asker.py).
 - `cut_serial`: a serial hash the person cut with "…" read as the values it begins: one
   value matched is said with the value, several are asked back.

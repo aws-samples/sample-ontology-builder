@@ -37,7 +37,7 @@ SYSTEM = {ROW_ID, PARENT_ID, POSITION, VALUE_KIND}
 class JsonLimits:
     bytes: int = 1024**3
     # A record is built whole before its rows are written: these two bound its memory
-    # (2026-10-10: 15 MB of `{},` took 1 GiB RSS in Python objects).
+    # (15 MB of `{},` takes 1 GiB RSS in Python objects).
     record_bytes: int = 4 * 1024**2
     record_values: int = 200_000
     output_bytes: int = 2 * 1024**3
@@ -267,7 +267,7 @@ def _records(stream: BinaryIO, limits: JsonLimits) -> tuple[Iterator[Any], _Limi
     array = beginning.lstrip().startswith(b"[")
     reader = _Prefix(beginning, limited)
     # basic_parse: parse's events carry their path, a string as long as the nesting, made
-    # for a whole read before any is bounded (64 KB of `[` took 5 GB, 2026-10-10).
+    # for a whole read before any is bounded (64 KB of `[` took 5 GB).
     level = 1 if array else 0
     events = _bounded(ijson.basic_parse(reader, multiple_values=not array), limits, level)
     items = _values_at(events, level)

@@ -147,7 +147,7 @@ def test_explicit_relationships_answer_as_the_interpreter_follows_each_role():
 
 
 def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():
-    """정의 표 rows_in.range."""
+    """Definition table rows_in.range."""
     kinds: Counter = Counter()
     wrong = []
     for i in range(max(200, N // 5)):
@@ -162,7 +162,7 @@ def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():
 
 
 def test_a_population_picked_first_answers_as_the_interpreter_counts():
-    """정의 표 rows_in.period, rows_in.having."""
+    """Definition table rows_in.period, rows_in.having."""
     kinds: Counter = Counter()
     wrong = []
     for i in range(max(200, N // 5)):
@@ -177,7 +177,7 @@ def test_a_population_picked_first_answers_as_the_interpreter_counts():
 
 
 def test_a_condition_on_a_code_set_answers_as_the_interpreter_counts():
-    """정의 표 cond.code_set."""
+    """Definition table cond.code_set."""
     kinds: Counter = Counter()
     wrong = []
     n = max(200, N // 5)
@@ -193,7 +193,7 @@ def test_a_condition_on_a_code_set_answers_as_the_interpreter_counts():
 
 
 def test_who_each_row_is_answers_as_the_interpreter_counts():
-    """정의 표 id.per_group."""
+    """Definition table id.per_group."""
     kinds: Counter = Counter()
     wrong = []
     n = max(200, N // 5)
@@ -209,7 +209,7 @@ def test_who_each_row_is_answers_as_the_interpreter_counts():
 
 
 def test_a_question_over_an_inner_one_answers_as_the_interpreter_counts():
-    """정의 표 over.inner."""
+    """Definition table over.inner."""
     kinds: Counter = Counter()
     wrong = []
     for i in range(max(200, N // 5)):
@@ -225,7 +225,7 @@ def test_a_question_over_an_inner_one_answers_as_the_interpreter_counts():
 
 @pytest.mark.parametrize("kind", SHAPES)
 def test_the_other_figure_shapes_answer_as_the_interpreter_counts(kind):
-    """정의 표 dim.bins, agg.first_last, between, window, shift.period."""
+    """Definition table dim.bins, agg.first_last, between, window, shift.period."""
     kinds: Counter = Counter()
     wrong = []
     n = max(200, N // 10)
@@ -242,7 +242,7 @@ def test_the_other_figure_shapes_answer_as_the_interpreter_counts(kind):
 
 @pytest.mark.parametrize("form", ["date", "timestamp", "iso", "compact"])
 def test_a_figure_moved_in_time_beside_a_time_bucket_is_refused_by_both(form):
-    """정의 표 shift.period: a figure moved in time is not split by a time bucket (D26),
+    """Definition table shift.period: a figure moved in time is not split by a time bucket (D26),
     the counted day of any form: both refuse (shift.time_dimension). Held here, not as a
     coverage cell (coverage.REFUSED_BY_DEFINITION)."""
     kinds: Counter = Counter()
@@ -281,7 +281,7 @@ def test_subjects_counted_by_a_first_text_value_answer_as_the_interpreter_counts
 
 @pytest.mark.parametrize("kind", SENSE_KINDS)
 def test_a_period_asked_of_a_daily_snapshot_answers_as_the_interpreter_counts(kind):
-    """정의 표 sense.snapshot_period and snap.as_of, on the plan compiler: split by its
+    """Definition table sense.snapshot_period and snap.as_of, on the plan compiler: split by its
     day, distinct values of any day and a count along another of its dates on one day
     answer as the interpreter counts; its days' states added up are refused by both."""
     kinds: Counter = Counter()
@@ -303,7 +303,7 @@ def test_a_period_asked_of_a_daily_snapshot_answers_as_the_interpreter_counts(ki
 
 @pytest.mark.parametrize("kind", DAY_SENSE_KINDS)
 def test_a_day_s_state_asked_of_what_happened_answers_as_the_interpreter_counts(kind):
-    """정의 표 sense.event_day, on the plan compiler: an event table's figure and a daily
+    """Definition table sense.event_day, on the plan compiler: an event table's figure and a daily
     snapshot's entries asked as of a day whose grain is a day (one day, a day bucket,
     another figure table's days) answer as the interpreter counts; over several days with
     no day grain they are refused by both."""
@@ -326,7 +326,7 @@ def test_a_day_s_state_asked_of_what_happened_answers_as_the_interpreter_counts(
 
 @pytest.mark.parametrize("kind", JOIN_DAY_KINDS)
 def test_a_joined_daily_snapshot_s_state_answers_as_the_interpreter_counts(kind):
-    """정의 표 join.snapshot_day, on the plan compiler: a condition or a breakdown on a
+    """Definition table join.snapshot_day, on the plan compiler: a condition or a breakdown on a
     daily snapshot the holdings reach is its state on each holding's own day (an aligned
     join over a period), on its newest day (no period), and refused by both over a period
     through a join not aligned."""
@@ -349,8 +349,8 @@ def test_a_joined_daily_snapshot_s_state_answers_as_the_interpreter_counts(kind)
 
 @pytest.mark.parametrize("kind", TOP_SHARE_KINDS)
 def test_the_top_percents_of_an_inner_query_s_rows_answer_as_the_interpreter_counts(kind):
-    """정의 표 over.top_share, on the plan compiler: each percent's rows, the figures ranked
-    counting only their own top share (of all the inner rows, within an outer breakdown,
+    """Definition table over.top_share, on the plan compiler: each percent's rows, the figures
+    ranked counting only their own top share (of all the inner rows, within an outer breakdown,
     two rankings of their own conditions), another inner figure of the top rows too."""
     kinds: Counter = Counter()
     wrong = []
@@ -368,7 +368,7 @@ def test_the_top_percents_of_an_inner_query_s_rows_answer_as_the_interpreter_cou
 
 @pytest.mark.parametrize("shape", [None, *COMBINED_SHAPES])
 def test_a_family_read_combined_answers_as_the_interpreter_counts_and_as_the_rows_uncut(shape):
-    """정의 표 family.combined: the purchases cut in two copies of one table, a family
+    """Definition table family.combined: the purchases cut in two copies of one table, a family
     confirmed one population in parts, read combined under each shape: the compiled answer
     is the interpreter's (its own union), and both are the answer over the purchases uncut
     (the copy dropped, the spec reading one table): cutting a population in parts and

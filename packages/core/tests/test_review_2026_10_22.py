@@ -1,5 +1,4 @@
-"""Review 2026-10-22 findings on document definitions and the data's dates (docs/local/
-review-2026-10-22: F1, F2, F7, F16, F23, F25). Synthetic."""
+"""Document definitions and the data's dates. Synthetic."""
 
 import importlib.util
 import sys
@@ -34,7 +33,7 @@ metric, with_held = _definitions.metric, _definitions.with_held
 MEASURED = {"2024-01-01", "2025-09-21"}
 
 
-# F2: only the data's own ends are claims; the clause goes, formatting stays.
+# only the data's own ends are claims; the clause goes, formatting stays.
 def test_dates_of_the_answer_itself_are_no_claims_of_the_datas_end():
     for kept in (
         "From 2025-07-01 through 2025-09-21, revenue was 1,234,000.",
@@ -60,7 +59,7 @@ def test_a_wrong_claim_of_the_datas_end_loses_its_clause_and_keeps_the_layout():
     assert "2025-10-21" not in checked("The data's latest date is 2025-10-21.", MEASURED)
 
 
-# F1: no data is decided per figure.
+# no data is decided per figure.
 def test_a_figure_of_a_table_holding_the_period_is_kept_beside_one_that_does_not():
     orders = table(
         "shop.orders",
@@ -93,7 +92,7 @@ def test_a_figure_of_a_table_holding_the_period_is_kept_beside_one_that_does_not
     assert found.rows == [["123", None]]
 
 
-# F23: the recount's period ends on the data's newest day for every kind.
+# the recount's period ends on the data's newest day for every kind.
 def test_the_recount_clock_ends_the_period_on_the_newest_day():
     from core.query.answer import _data_clock
 
@@ -105,7 +104,7 @@ def test_the_recount_clock_ends_the_period_on_the_newest_day():
     assert end == date(2025, 9, 21)
 
 
-# F7: a measurement never drops a condition.
+# a measurement never drops a condition.
 def test_a_definition_with_a_condition_on_another_table_is_not_measured():
     from core.knowledge.definition_structure import measurable
 
@@ -119,7 +118,7 @@ def test_a_definition_with_a_condition_on_another_table_is_not_measured():
     assert not measurable(doc)
 
 
-# F16: a word is matched at word boundaries (particles allowed), the longest span first.
+# a word is matched at word boundaries (particles allowed), the longest span first.
 def test_a_documents_word_is_said_only_as_a_word_of_the_question():
     from core.query.definition_choice import document_terms
 
@@ -144,7 +143,7 @@ def test_a_documents_word_is_said_only_as_a_word_of_the_question():
         assert document_terms(with_held(known(), usable(word)), question), (word, question)
 
 
-# F25: a card without its conflict is hidden; conditions are compared canonically; an
+# a card without its conflict is hidden; conditions are compared canonically; an
 # equivalent metric edited since is compared again.
 def test_a_card_whose_conflict_is_gone_is_not_shown():
     from application.knowledge.document_definitions import _context, card_view

@@ -71,8 +71,8 @@ class Seeds:
             if term.term in self.terms:
                 found.update(ref.table for ref in term.refers if ref.table)
         # A concept adds none: it is a kind of thing many tables hold (서비스, 모델), and
-        # its every identifier table seeded put a live question's intent prompt past the
-        # target (2026-11-17: 26 tables, 230k tokens). Its tables are linked as any are.
+        # its every identifier table seeded puts a question's intent prompt past the
+        # target. Its tables are linked as any are.
         found.update(c.rsplit(".", 1)[0] for c in self.columns)
         return found & known
 

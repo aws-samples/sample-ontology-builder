@@ -557,11 +557,11 @@ def _off_calendar(
     start: date | None,
     end: date | None,
 ) -> tuple[tuple[date, date], ...]:
-    """정의 표 spine.kept_days: the buckets of the calendar no day the question's
+    """Definition table spine.kept_days: the buckets of the calendar no day the question's
     conditions on its own date keep is in. No row can be of them: laid, they were a 0 a
-    figure never counted (2026-10-16: "the 3 days before and after 5/24" read 5/21~5/27
-    with base_dt != 5/24, and 5/24 was a row of 0). A condition of one figure, or on a
-    date written in a form not said (a time, a text of either form), leaves every bucket."""
+    figure never counted ("the 3 days before and after 5/24", read 5/21~5/27 with
+    base_dt != 5/24, made 5/24 a row of 0). A condition of one figure, or on a date
+    written in a form not said (a time, a text of either form), leaves every bucket."""
     if len(axes) != 1:
         return ()
     kept = EVERY_DAY
@@ -625,7 +625,7 @@ def _within(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
         and not dimension.bins
         and row_identity_of(column.table.knowledge, column.name)
     ):
-        # 정의 표 id.per_group: which identifier the value is, a group of its own with it.
+        # Definition table id.per_group: which identifier the value is, a group of its own with it.
         return (f"d{dimension.index}", f"d{dimension.index}_kind")
     return (f"d{dimension.index}",)
 
@@ -648,8 +648,8 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     # (D9, the interpreter's dated_columns): a bucket of one is not its figures' time.
     # A breakdown on the bucketed column itself (its raw value, its date, another bucket
     # of it) decides the bucket: crossed with the calendar it makes groups no row can be
-    # of (COMPILER-DESIGN §2.3; oracle 5319, 2026-10-05). The bucket is each figure's own
-    # date, and one calendar serves them all: any figure's (4302, 6817). Then no
+    # of (COMPILER-DESIGN §2.3; oracle seed 5319). The bucket is each figure's own
+    # date, and one calendar serves them all: any figure's (oracle seeds 4302, 6817). Then no
     # calendar: the rows'.
     own_grouped = own_time_key(base.rows, axis.name) if axis is not None else None
     if own_grouped is not None:

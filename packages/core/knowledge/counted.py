@@ -42,12 +42,12 @@ def counted_entity(table: TableKnowledge, metric: MetricKnowledge) -> Counted:
 
 
 def one_per_row(table: TableKnowledge) -> frozenset[str]:
-    """The columns counted, over every row of the table, to hold one value a row (2026-10-23
-    review O, No 3): its verified key of one column and the single columns counted unique
-    (unique_sets), each by count(*) = count(DISTINCT column), a NULL failing it. Never one
-    seen once a row in a sample (review D1: a row out of the sample without it read 30 as
-    20). None on a table read by its newest partition: counted there, a row is an entity's
-    day, and a count over days is not one of rows."""
+    """The columns counted, over every row of the table, to hold one value a row: its
+    verified key of one column and the single columns counted unique (unique_sets), each
+    by count(*) = count(DISTINCT column), a NULL failing it. Never one seen once a row in a
+    sample (a row out of the sample without it read 30 as 20). None on a table read by its
+    newest partition: counted there, a row is an entity's day, and a count over days is
+    not one of rows."""
     if table.temporal_partition_keys or table.latest_partition:
         return frozenset()
     key = table.key_columns if table.key_verified else []

@@ -1283,8 +1283,8 @@ def test_a_link_stage_says_what_each_kind_of_its_queries_scanned():
 
 def test_a_reference_crowding_the_newest_end_of_its_parents_sampled_range_still_names_it():
     """A user master's ids are known from a sample: its end stops short of the newest id
-    by a few spacings of the sample. A child of the newest users' events (2026-10-09, a
-    warehouse copy: an eighth of its ids past the sampled end, 4.3 spacings at most) is
+    by a few spacings of the sample. A child of the newest users' events (an eighth of its
+    ids past the sampled end, 4.3 spacings at most) is
     still a reference to it, in every run's sample."""
     from core.analysis.link_keys import names_agree, row_numbers
 
@@ -1345,7 +1345,7 @@ def _markets(order: list[str], fact_columns):
 
 
 def test_groups_holding_a_childs_codes_alike_are_chosen_between_the_same_way_every_run():
-    """2026-10-09, a warehouse copy: a game's market codes (named, not numbered) are
+    """A game's market codes (named, not numbered) are
     listed alike under four services' groups, and the group the join took followed the
     order the code table's rows came back in, another game's in one run. The group a
     child's table names (its service id beside the codes) is taken; with none named, the
@@ -1429,7 +1429,7 @@ def test_a_join_onto_few_keys_stands_when_named_declared_or_the_parent_is_large(
 
 
 def test_a_key_unique_only_in_a_few_small_groups_of_a_master_is_not_grouped():
-    """Synthea 2026-10-22: providers' gender was unique only among the two providers with
+    """Synthea: providers' gender was unique only among the two providers with
     125 encounters, so patients' gender was joined to it as a code list, and 'F' named by
     one provider. A column of groups keys the codes in its groups, not in a few."""
     import sys

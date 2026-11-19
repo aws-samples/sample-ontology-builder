@@ -35,7 +35,7 @@ POLICY_MOST = 2048
 # an older one is not, and its tables are named one by one.
 FRESH_FOR = timedelta(days=7)
 # GetPartition too: Athena reads one partition by its values for a query naming them
-# (measured 2026-10-06: a scoped member's partition-equality query was refused without it).
+# (a scoped member's partition-equality query is refused without it).
 _GLUE_READ = [
     "glue:GetDatabase",
     "glue:GetTable",

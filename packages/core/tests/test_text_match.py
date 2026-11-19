@@ -1,8 +1,7 @@
 """A text's containment is read whatever its letters' case, a term contained as a word
 of the text, on every path; where some values hold the term only inside a longer word,
-the question is asked back with a count for each reading (2026-10-22, Synthea: '%Diabetes%'
-missed "... type 2 diabetes mellitus", then '%diabetes%' counted "Prediabetes": 6, then
-35, for 8)."""
+the question is asked back with a count for each reading (Synthea: '%Diabetes%' must find
+"... type 2 diabetes mellitus", and '%diabetes%' alone counts "Prediabetes" too)."""
 
 import sys
 from datetime import date
@@ -28,7 +27,7 @@ WORD = r"'(^|[^\p{L}\p{N}])diabetes([^\p{L}\p{N}]|$)'"
     ("sql", "read"),
     [
         ("SELECT count(*) FROM t WHERE d LIKE '%Diabetes%'", f"REGEXP_LIKE(LOWER(d), {WORD})"),
-        # Review c550633f2 C4: one side in UPPER, the other lowered, matched none.
+        # One side in UPPER, the other lowered, must still match.
         ("SELECT 1 FROM t WHERE UPPER(d) LIKE '%DIABETES%'", f"REGEXP_LIKE(LOWER(d), {WORD})"),
         ("SELECT 1 FROM t WHERE NOT d LIKE '%당뇨%'", "NOT LOWER(d) LIKE LOWER('%당뇨%')"),
         ("SELECT 1 FROM t WHERE d LIKE 'E11%'", "LOWER(d) LIKE LOWER('E11%')"),
@@ -161,8 +160,8 @@ def test_values_holding_the_term_only_inside_a_longer_word_are_asked_with_each_c
 
 
 def test_the_values_are_read_over_the_answer_s_own_rows():
-    """Review c550633f2 C6: the probe kept the like alone; customer B's prediabetes was
-    said of customer A's answer. Customer B alone holds none as a word: no option of
+    """The probe does not keep the like alone, saying customer B's prediabetes of customer
+    A's answer. Customer B alone holds none as a word: no option of
     words, the reading of the rows asked is the one held."""
     found, ran = _asked("고객 A 당뇨병 환자 수", "%diabetes%", customer="A")
     words, held = found.clarification.options
@@ -195,8 +194,8 @@ def test_a_reading_picked_is_counted_as_its_exact_values():
     found, _ = _asked("당뇨병 환자 수", "%diabetes%", chosen=(marker,))
     assert found.status == "answered" and found.rows == [["2"]]
     assert "filter.matched_picked" in {n.code for n in found.notes}
-    # Review 72ad08d40 finding 1: a later question of another term on the same column is
-    # its own, never the reading picked for "diabetes".
+    # A later question of another term on the same column is its own, never the reading
+    # picked for "diabetes".
     other, _ = _asked("고혈당 환자 수", "%hyperglycemia%", chosen=(marker,))
     assert other.status == "answered" and other.rows == [["1"]]
     assert "filter.matched_picked" not in {n.code for n in other.notes}
@@ -215,9 +214,9 @@ class Readings(FakeModel):
 
 
 def test_a_containment_matching_several_values_is_read_again_with_them_by_group():
-    """2026-10-22: "2형 당뇨 환자의 성별 분포" written as '%type 2%' over descriptions the
-    catalog lists none of: it also counted another type-2 condition. The values it
-    matched are sent back once; the reading picks the exact value."""
+    """The question "2형 당뇨 환자의 성별 분포" written as '%type 2%' over descriptions the
+    catalog lists none of would also count another type-2 condition. The values it matched
+    are sent back once; the reading picks the exact value."""
     from core.knowledge.model import JoinKnowledge
     from core.query.spec import Dimension
 
@@ -342,8 +341,8 @@ def _gendered():
 
 
 def test_a_fragment_cut_out_of_a_word_is_read_as_contained_never_asked():
-    """Live 2026-10-23: '%iabetes mellitus type 2%' (the first letter dropped to dodge
-    its case) held as a word nowhere: it was asked back with one option. A term a word
+    """'%iabetes mellitus type 2%' (the first letter dropped to dodge its case) is held as
+    a word nowhere, and is not asked back with one option. A term a word
     of none of the values holding it is read as those values, said."""
     from core.query.spec import Dimension
 
@@ -434,8 +433,8 @@ def _ask(model: FakeModel):
 
 
 def test_a_fragment_holding_several_values_is_read_again_with_them_never_taken_whole():
-    """Live 2026-10-23: '%ype 2%' was read as every value holding it, type-2 complications
-    and another type-2 condition among them (F 4 / M 4). Its values are sent back; the
+    """'%ype 2%' is not read as every value holding it, type-2 complications and another
+    type-2 condition among them. Its values are sent back; the
     reading names those the question means."""
     model = Readings(_by_gender(FRAGMENT), _by_gender(EXACT))
     found = _ask(model)
@@ -465,8 +464,8 @@ def test_the_like_field_tells_the_writer_to_write_whole_words():
 
 
 def test_the_values_are_read_again_before_any_question_back():
-    """Live 2026-10-23: '%diabetes%' written for "2형 당뇨" (the catalog listing no
-    descriptions) asked whether to count Prediabetes, "2형" never applied. The values are
+    """'%diabetes%' written for "2형 당뇨" (the catalog listing no descriptions) does not
+    ask whether to count Prediabetes, leaving "2형" unapplied. The values are
     read again first, said as the column's measured values; the exact type-2 reading is
     answered and nothing is asked."""
     known, _ = _gendered()

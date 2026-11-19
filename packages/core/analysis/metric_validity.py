@@ -153,12 +153,12 @@ def counted_apart(
     denominator_filters: Sequence[Any] = (),
 ) -> tuple[str, str] | None:
     """What a share of two counts counts on each side, when not the same thing: some of
-    the devices by `id` over all of them by `koid` is no share of either (2026-10-22 N
-    review, No 6). Each side is (aggregation, column), with its conditions. Only a share
+    the devices by `id` over all of them by a second identifier is no share of either.
+    Each side is (aggregation, column), with its conditions. Only a share
     is read so: the numerator's rows some of the denominator's (its conditions those
     narrowed). A figure per entity (rows, or one key's count, over another key's count:
-    roles per user, users per customer) counts two things by design, and is none
-    (2026-10-22, v80: 151 of 153 so flagged were these). A row count is the count of the
+    roles per user, users per customer) counts two things by design, and is none (151
+    of 153 so flagged on one project were these). A row count is the count of the
     table's key when that key is one column; two keys of one entity (`same_entity`) count
     it alike. None: not a share, they count the same, or one is not a count."""
     if not _narrows(numerator_filters, denominator_filters):
@@ -195,8 +195,7 @@ def _narrows(numerator: Sequence[Any], denominator: Sequence[Any]) -> bool:
     """Whether the numerator's conditions are the denominator's narrowed, and not the
     same: each of the denominator's held (an equality or a list as one of its own values
     or fewer), at least one more or narrower. Compared as conditions, not as spelled:
-    `= 'active'` on one side and `IN ('active')` on the other is one population
-    (c550633f2 review, 2026-10-22)."""
+    `= 'active'` on one side and `IN ('active')` on the other is one population."""
     said = {_condition(g) for g in numerator}
     for wanted in map(_condition, denominator):
         column, op, values = wanted

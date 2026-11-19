@@ -285,7 +285,7 @@ def test_cascade_rechecks_a_fallback_that_bypasses_the_direct_executor():
     assert result.status != "answered"
     assert result.fallthrough[-1].code == UNVERIFIED
     # No path kept the population: a refusal said in plain words, not a failure to
-    # retry (prompt-ab fixture 2026-11-02: an order list with no catalogued join).
+    # retry (an order list with no catalogued join).
     assert result.status == "not_answerable" and result.refusal is not None
     assert result.refusal.code == UNVERIFIED and result.message == public_message()
 
@@ -568,8 +568,8 @@ POLICY_VIEW = (
     "sql",
     [
         # protect_row_policies writes a related table's row rule as a derived table of it:
-        # left joined, it cannot remove a ledger record (prompt-ab fixture, 2026-11-02:
-        # every record list beside a row rule was refused, where the base answered it).
+        # left joined, it cannot remove a ledger record (a record list beside a row rule is
+        # answered, not refused).
         f"SELECT p.id, u.status FROM dw.ledger p LEFT JOIN {POLICY_VIEW} AS u "
         "ON p.id = u.parent_id",
         "SELECT p.id FROM (SELECT x.id, x.serial_hash FROM dw.ledger AS x "

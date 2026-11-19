@@ -1,4 +1,4 @@
-"""A project's default filter, the asker's scope (query/default_filter.py, 정의 표
+"""A project's default filter, the asker's scope (query/default_filter.py, definition table
 scope.default_filter): a term a person marked, whose refers hold each table's customer
 column to one value, is the condition of a question naming no customer; one naming
 another, or all, or breaking the figure down by customer, is counted as it asks. Opt-in:
@@ -847,9 +847,9 @@ class WritingAfter(Writing):
         }
 
 
-# Review 2026-10-22 (F3, F4, F5, F11): where a default is decided is where it is placed,
-# a term is lifted whole, a negation turns only the words beside it, a null test is no
-# value. Hand computations on ROWS (c-001 the default customer):
+# Where a default is decided is where it is placed, a term is lifted whole, a negation
+# turns only the words beside it, a null test is no value. Hand computations on ROWS
+# (c-001 the default customer):
 #     tickets of svc-x devices: t1 (d1, c-001), t3 (d4, c-002) -> all 2, c-001's 1
 #     tickets by customer: c-001 2 (t1, t2), c-002 1 (t3)
 #     devices not of svc-y: c-001 d1, d2; c-002 d4, d5 -> c-001's 2, all 4
@@ -1041,7 +1041,7 @@ def test_unfiltered_result_never_returns_when_scoped_result_is_empty(read_metada
         assert result.refusal.code == "scope.default_filter_unapplied"
         return
     # The direct path held it and found nothing, more outside it: asked back with each
-    # reading's figure, the unfiltered 1428 never shown (2026-10-28 serial case).
+    # reading's figure, the unfiltered 1428 never shown.
     assert result.status == "needs_clarification", result.message
     assert len(counted) == 1
     ours_, every = result.clarification.options
@@ -1049,10 +1049,10 @@ def test_unfiltered_result_never_returns_when_scoped_result_is_empty(read_metada
     assert every.description.endswith("4") and "1428" not in result.clarification.question
 
 
-# A default is held only where every row read passes it (review f8e882776 P1): a
-# top-level AND of the WHERE, an inner join's ON, a derived table or CTE the rows come
-# through, each UNION branch; never an equality under an OR, a NOT, a CASE or an outer
-# join's ON (the OR case counted another customer's rows as ours).
+# A default is held only where every row read passes it: a top-level AND of the WHERE,
+# an inner join's ON, a derived table or CTE the rows come through, each UNION branch;
+# never an equality under an OR, a NOT, a CASE or an outer join's ON (the OR case
+# counted another customer's rows as ours).
 _WHERE = 'SELECT count(*) FROM "dw"."devices" WHERE '
 _BRANCH = 'SELECT count(*) AS n FROM "dw"."devices" WHERE "service" = \'svc-x\''
 _ROWS = 'SELECT * FROM "dw"."devices" WHERE "service" = \'svc-x\''
@@ -1112,7 +1112,7 @@ def test_direct_sql_holding_the_default_only_under_an_or_is_written_again():
 
 
 def test_the_scope_said_in_another_role_of_the_table_is_not_held_in_this_one_too():
-    """2026-11-19: uploads hold the customer they are for (the default's column) and the
+    """Uploads hold the customer they are for (the default's column) and the
     customer whose person uploaded them; "우리 회사가 직접 업로드한" holds the uploader's,
     and the upload's own customer is not held to ours as well."""
     from core.knowledge.model import Concept, ConceptBinding

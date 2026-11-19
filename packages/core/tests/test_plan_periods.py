@@ -185,7 +185,7 @@ def test_a_quote_states_a_year_or_does_not(quote, stated):
 def test_a_stated_period_is_the_question_s_own_words_naming_a_year():
     check_quote(None, "7월 매출")  # no quote: a spec stored before quotes were asked
     check_quote("2026년 7월", "2026년 7월 매출")
-    # Its spacing aside (2026-10-05: the model wrote the range without the spaces asked).
+    # Its spacing aside (the model may write the range without the spaces asked).
     check_quote("2026-06-10~2026-06-21", "2026-06-10 ~ 2026-06-21 기간 매출")
     with pytest.raises(ResolveError) as not_asked:
         check_quote("2026년 7월", "지난달 매출")
@@ -198,11 +198,11 @@ def test_a_stated_period_is_the_question_s_own_words_naming_a_year():
 
 
 def test_the_model_names_a_relative_period_s_kind_apart_and_its_period_is_stated_days():
-    # Since 6.2c (e5, 2026-10-02) the model names the kind (period_relative), code finds
-    # the days (relative_days); `period` is stated days only, as before.
+    # The model names the kind (period_relative), code finds the days (relative_days);
+    # `period` is stated days only.
     schema = QuerySpec.model_json_schema()
     assert schema["properties"]["period_relative"]["anyOf"][0]["$ref"].endswith("RelativePeriod")
-    # Stated days carry the question's words naming their year (2026-10-05).
+    # Stated days carry the question's words naming their year.
     assert "quote" in schema["$defs"]["Period"]["properties"]
     answer = {
         "answerable": True,

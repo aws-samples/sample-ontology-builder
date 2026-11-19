@@ -1,12 +1,12 @@
 """A count of an identifier is never tied through another subject's column.
 
 "Members whose first visit was yesterday" asked of a visits table, read from a members
-master that keeps its own key (no join, no measured same values to the visits' member
-id): the only thing the two tables share is a region code both join, or a date column of
-the same values. Tied through it, the count is of every member of a region (or a day)
-where someone first visited: a silent wrong number (sg advanced-011, 6.1: rows 30 for the
-gold's 20). Both compilers refuse it, coded rows_in.tie, as the plan already did; a tie
-through the counted identifier, or through another identifier, is kept."""
+master that keeps its own key (no join, no measured same values to the visits' member id):
+the only thing the two tables share is a region code both join, or a date column of the same
+values. Tied through it, the count is of every member of a region (or a day) where someone
+first visited: a silent wrong number (30 rows for the gold's 20). Both compilers refuse it,
+coded rows_in.tie, as the plan already did; a tie through the counted identifier, or through
+another identifier, is kept."""
 
 import pytest
 from test_query_semantics import column, compiled, join, snapshot, table
@@ -148,7 +148,7 @@ SPEND = Measure(table="club.visits", column="fee", aggregation="sum", label="요
 
 def _spend(rows_in: RowsIn = FIRST_YESTERDAY) -> QuerySpec:
     """A sum counted, no identifier: the rule is about whom the rows elsewhere are, not
-    what is counted (sg advanced-011 counted revenue by a product code, 32 rows for 20)."""
+    what is counted (revenue counted by a product code gave 32 rows for 20)."""
     return QuerySpec(answerable=True, measures=[SPEND], rows_in=[rows_in])
 
 

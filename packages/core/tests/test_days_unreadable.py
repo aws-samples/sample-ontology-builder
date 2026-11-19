@@ -1,7 +1,7 @@
 """A day the knowledge writes that no calendar has (00000000, 0000-01-01, 2026-02-30): a
 dictionary's placeholder measured as its oldest day, a partition of a sentinel value. Read
-as a day not known, never raised: on 2026-10-16 one crashed a question's plan (plan.crash,
-"year must be in 1..9999, not 0", resolve_tables.bound_table -> days.earliest_day)."""
+as a day not known, never raised (raised, it crashes a question's plan: plan.crash, "year
+must be in 1..9999, not 0", resolve_tables.bound_table -> days.earliest_day)."""
 
 import sys
 from datetime import date

@@ -201,8 +201,8 @@ class Period(BaseModel):
     # A period of stated days. `quote` is the part of the question that says them, a
     # substring of it stating a year: the answer path sends a spec without one back
     # (relative_days.days_not_stated), and the plan compiler checks it. A stored spec
-    # without one (written before 2026-10-05, or resolved from a relative period) is read
-    # as it is.
+    # without one (written before quotes were required, or resolved from a relative
+    # period) is read as it is.
     start: date
     end: date = Field(description="포함")
     column: ColumnRef | None = Field(
@@ -272,11 +272,11 @@ class RowsIn(BaseModel):
             ">= N)은 having이 아니라 filters"
         ),
     )
-    # A range of days after this row's date (`of`), not a period later: the other rows'
-    # `date` from start_days (in) to end_days (out) days after it ("within 7 days of the
-    # subject's signup": 0, 7). Read by the plan compiler only (COMPILER-DESIGN.md §2.3
-    # 정의 표 `rows_in.range`): the model's schema leaves it out until it is widened for
-    # it (a prompt change of its own).
+    # A range of days after this row's date (`of`), not a period later: the other rows' `date` from
+    # start_days (in) to end_days (out) days after it ("within 7 days of the subject's signup": 0,
+    # 7). Read by the plan compiler only (COMPILER-DESIGN.md §2.3 definition table,
+    # `rows_in.range`): the model's schema leaves it out until it is widened for it (a prompt change
+    # of its own).
     start_days: SkipJsonSchema[int | None] = None
     end_days: SkipJsonSchema[int | None] = None
 
@@ -488,7 +488,8 @@ class RelativePeriod(BaseModel):
     )
     to_day: int | None = Field(default=None, ge=1, le=31, description="named_range일 때 마지막 날")
     column: ColumnRef | None = None
-    # The day it is said from when not today (정의 표 period.from_day): a stated day.
+    # The day it is said from when not today (the definition table's period.from_day): a
+    # stated day.
     from_day: Period | None = Field(
         default=None,
         description=(
@@ -733,16 +734,15 @@ class QuerySpec(BaseModel):
         le=ROWS_SHOWN,
         description="앞에서 건너뛸 행 수 (두 번째로 높은 = 1, 3위~5위 → 2). 보일 행 수는 top의 n",
     )
-    # The tables read combined with the other members of their family, a family a person
-    # confirmed is one population in parts (정의 표 family.combined): each reference to
-    # such a table reads every member's rows together. Set by the code for a question
-    # naming no member (alike_tables.family_choice), never by the model: its schema leaves
-    # it out.
+    # The tables read combined with the other members of their family, a family a person confirmed
+    # is one population in parts (the definition table's family.combined): each reference to such a
+    # table reads every member's rows together. Set by the code for a question naming no member
+    # (alike_tables.family_choice), never by the model: its schema leaves it out.
     combined: SkipJsonSchema[list[str]] = []
-    # The terms a person set as the asker's default filter (TermKnowledge.default_filter)
-    # whose condition the code added for a question naming no value of their column
-    # (정의 표 scope.default_filter, query/default_filter.py); said by a note. Never the
-    # model's: its schema leaves it out. The conditions themselves are in the spec's own.
+    # The terms a person set as the asker's default filter (TermKnowledge.default_filter) whose
+    # condition the code added for a question naming no value of their column (the definition
+    # table's scope.default_filter, query/default_filter.py); said by a note. Never the model's: its
+    # schema leaves it out. The conditions themselves are in the spec's own.
     defaulted: SkipJsonSchema[list[str]] = []
 
     @model_validator(mode="after")

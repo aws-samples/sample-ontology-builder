@@ -1,7 +1,7 @@
-"""Three answer-path gaps (2026-10-23 O review): a metric question back among several
-services' figures asked before the service; a namesake asked on a word most figures are
-named with; a quoted value measured only when a service was asked. Synthetic tables only;
-the model is a fake."""
+"""Three answer-path cases: a metric question back among several services' figures asked
+before the service; a namesake asked on a word most figures are named with; a quoted
+value measured only when a service was asked. Synthetic tables only; the model is a
+fake."""
 
 import sys
 from datetime import date
@@ -134,8 +134,8 @@ def test_a_region_s_copy_of_a_table_is_one_option_not_one_per_copy():
 
 
 def test_a_copy_counting_its_rows_by_another_key_is_the_same_option():
-    """Eval O review No 3: one region's copy counts its devices by its key, another by a
-    second identifier counted one a row: one figure, one option per definition."""
+    """One region's copy counts its devices by its key, another by a second identifier
+    counted one a row: one figure, one option per definition."""
     keyed = {"key_columns": ["id"], "key_verified": True}
     copy = devices("alpha", 3).model_copy(
         update={
@@ -201,10 +201,9 @@ def test_a_word_most_of_the_catalog_s_figures_have_names_no_namesake():
 
 
 def test_only_the_person_s_words_settle_a_namesake_never_the_model_s_assumption():
-    """Review 72ad08d40 F3: a condition the model assumed, which the question does not
-    say, is its guess: the definition is asked. The same condition said in a word of the
-    question that tells the spec's metric apart by itself settles; a word all options
-    share does not (4dbaad930 F4)."""
+    """A condition the model assumed, which the question does not say, is its guess: the
+    definition is asked. The same condition said in a word of the question that tells
+    the spec's metric apart by itself settles; a word all options share does not."""
     data = gadgets(UPDATED, CLIENT_RATE, *FILLER)
     question = "업데이트 성공률 알려줘"
     own = AssumedTerm(
@@ -227,9 +226,9 @@ def test_only_the_person_s_words_settle_a_namesake_never_the_model_s_assumption(
         data, _spec(UPDATED, assumed_terms=[told]), "완료율 기준 업데이트 성공률 알려줘"
     )
     assert asking is None and spec.measures[0].metric == UPDATED.id
-    # Review 4dbaad930 F4: a word the question says that every option is named by
-    # ("성공률"), or a value both definitions hold ("on"), settles nothing, whatever
-    # meaning the model attached to it.
+    # A word the question says that every option is named by ("성공률"), or a value both
+    # definitions hold ("on"), settles nothing, whatever meaning the model attached to
+    # it.
     shared = AssumedTerm(
         term="성공률", meaning="완료 상태만 분모",
         refers=[{"table": "d.gadget", "column": "state", "values": ["on"]}],
@@ -248,8 +247,8 @@ def test_only_the_person_s_words_settle_a_namesake_never_the_model_s_assumption(
 
 
 def test_a_ratio_metric_is_never_split_by_service_into_a_sum():
-    """Review 72ad08d40 F2: an average per upload (rows over distinct uploads) split per
-    service lost its denominator (3 became 6): the split is refused, the service asked;
+    """An average per upload (rows over distinct uploads) split per service would lose
+    its denominator (3 becoming 6): the split is refused, the service asked;
     a plain count still splits."""
     from test_service_choice import _counted_by, _uploads_known
 

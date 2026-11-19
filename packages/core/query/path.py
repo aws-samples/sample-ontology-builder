@@ -121,7 +121,7 @@ class StatedPeriod:
     start: date
     end: date
     # The date column its days are on ("database.table.column"), when the QuerySpec path
-    # chose one: a later path holds that column to them, not another date (2026-10-22).
+    # chose one: a later path holds that column to them, not another date.
     column: str = ""
 
     def payload(self) -> dict[str, str]:

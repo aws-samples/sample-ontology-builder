@@ -1,7 +1,7 @@
 """A name is shown beside a grouped column only where the column keys rows that name
 belongs to (the table's key, or one another table joins to plainly): never beside an
-attribute, and never a row's own name as its group's label (Synthea 2026-10-22: '성별
-환자 수' showed 'F | Margrett284 Davis923 | 62'). Synthetic, of the live shape."""
+attribute, and never a row's own name as its group's label (Synthea: '성별 환자 수'
+showed a patient's name beside the gender). Synthetic, of the live shape."""
 
 from datetime import date
 

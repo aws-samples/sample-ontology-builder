@@ -240,7 +240,7 @@ def counted_ids(
     snapshot: KnowledgeSnapshot, published: KnowledgeSnapshot | None = None
 ) -> dict[str, list[str]]:
     """Each table's identifier columns, not its key, that a valid metric counts, its own or
-    one `published` holds of the same table (2026-10-23 review O, No 3): counted unique in
+    one `published` holds of the same table: counted unique in
     the key's read, a count of one is a count of the rows (counted.counts_rows), one
     figure with the key's. Only where a row is no day of an entity (no dated partition)."""
     found: dict[str, list[str]] = {}
@@ -424,15 +424,14 @@ def _business_key(
     """A table of the importer's (its row key `_record_id`, no dated partition: a record,
     or an array's elements) keyed by what is counted, never by the grain the analysis
     stated: that is the model's reading, and two analyses read one table's grain as
-    `_record_id` once and its `id` the next (2026-10-23 reviews Q No 42 and R: keys
-    flipped between runs, and a concept bound to the importer's key lost its service
-    twins). Its columns named as keys (_key_named, `id` first, at most
-    MAX_KEY_CANDIDATES) and its row key are counted in one read over every row; with its
-    key structs (_count_struct_keys), the key is one column before several, `id` (a
-    document's own `_id`), then by name. `_record_id` is the key only where no business
-    key is unique, whatever was stated (an array's `_parent_id` and `_index` too), and,
-    unverified, where nothing was counted unique (an empty table); every unique set
-    counted stays in unique_sets."""
+    `_record_id` once and its `id` the next (keys flipped between runs, and a concept
+    bound to the importer's key lost its service twins). Its columns named as keys
+    (_key_named, `id` first, at most MAX_KEY_CANDIDATES) and its row key are counted in
+    one read over every row; with its key structs (_count_struct_keys), the key is one
+    column before several, `id` (a document's own `_id`), then by name. `_record_id` is
+    the key only where no business key is unique, whatever was stated (an array's
+    `_parent_id` and `_index` too), and, unverified, where nothing was counted unique (an
+    empty table); every unique set counted stays in unique_sets."""
     names = {c.name for c in table.columns}
     if ROW_ID not in names or table.temporal_partition_keys or table.latest_partition:
         return table
@@ -486,8 +485,8 @@ def _without_parent_keys(table: TableKnowledge) -> TableKnowledge:
     parent's rows: a set of columns holding its parent key or its position is no key of
     its own, however unique it is counted today (one tag a device now, two tomorrow).
     Kept as one, the element table and its parent named one row each other both ways,
-    and every row rule was inherited both ways (2026-10-23 v120: 79 arrays keyed so,
-    164 joins key to key against 112). Its key is its row key."""
+    and every row rule was inherited both ways (79 arrays keyed so made 164 joins key to
+    key instead of 112). Its key is its row key."""
     if PARENT_ID not in {c.name for c in table.columns}:
         return table
     unique = [u for u in table.unique_sets if not set(u) & _ELEMENT_PLACE]
@@ -551,9 +550,9 @@ def verify_changed(
 
     `holds_time(table, column)`: whether a column holds time, on this analysis's profile.
     A metric's time-column verdict is its interpretation's, on the profile of the run
-    that made it: kept, it is given again on this one (2026-10-06: a first analysis whose
-    profiles were refused said 71 time columns held none, and the next analysis, which
-    read them, kept 46 of those verdicts). So is its verdict that the newest partition
+    that made it: kept, it is given again on this one (else a first analysis whose
+    profiles were refused says its time columns hold none, and the next analysis, which
+    reads them, keeps those verdicts). So is its verdict that the newest partition
     holds no row of a filter value (ABSENT): counted again on the newest partition now."""
     found = {m.id: m for m in fresh.metrics}
     analysed = {t.id for t in fresh.tables}

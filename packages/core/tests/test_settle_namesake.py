@@ -1,8 +1,8 @@
 """A figure of one label measured two ways: over a period on an event table, and on a
 daily snapshot whose time semantics was never measured. Asked over a period longer than
 a day, the figure is the one defined over a period (the event's); a snapshot's daily
-state, unmeasured, never qualifies by default (e5's ruling of 2026-10-01: a prompt edit
-moved the choice between the two). One day, or a question asking the day's state, keeps
+state, unmeasured, never qualifies by default (decided by code: a prompt edit moved the
+choice between the two). One day, or a question asking the day's state, keeps
 the snapshot's. Decided from measured fields and table roles only."""
 
 import sys
@@ -111,7 +111,7 @@ def test_a_measured_cumulative_beside_an_event_is_read_as_the_event_over_a_perio
 
 def test_a_breakdown_the_event_s_rows_do_not_reach_keeps_the_snapshot_s_figure():
     """A breakdown by the snapshot's own column: no event row reaches it, so the figure
-    stays the snapshot's (3 sg pins compiled no more when it moved)."""
+    stays the snapshot's (moved, pinned specs compiled no more)."""
     from core.query.spec import Dimension
 
     spec = asked(JULY).model_copy(

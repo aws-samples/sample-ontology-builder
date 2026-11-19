@@ -224,7 +224,7 @@ def _period_times(spec: BoundSpec) -> list[BoundColumn]:
 
 
 def as_of(m: BoundMeasure) -> bool:
-    """정의 표 snap.as_of: a count of a daily snapshot's rows along another of its own
+    """Definition table snap.as_of: a count of a daily snapshot's rows along another of its own
     dates (the day a subject first did something) reads one day of the snapshot."""
     day = m.table.day_key
     return (
@@ -486,7 +486,7 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
         if d.rows_in is not None:
             continue  # read beside the others, below
         column = _bucket_column(d, figures)
-        # 정의 표 id.per_group: a breakdown by who the rows are is two keys, never the
+        # Definition table id.per_group: a breakdown by who the rows are is two keys, never the
         # placeholder as one group.
         who = (
             row_identity_of(column.table.knowledge, column.name)
@@ -612,7 +612,7 @@ def rows_of(
 
 
 def _during(spec: BoundSpec, rows: Plan, keys: list[GrainKey]) -> Plan:
-    """정의 표 during: the rows inside the periods of the same subject. Read beside each
+    """Definition table during: the rows inside the periods of the same subject. Read beside each
     period they are in when the answer breaks down by a period's column (each), else kept
     once if any period holds them (once)."""
     during = spec.during
@@ -778,7 +778,7 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
             column=r.time,
         )
     elif r.period is not None:
-        # 정의 표 rows_in.period: its own days, whatever the question's period.
+        # Definition table rows_in.period: its own days, whatever the question's period.
         period = r.period
     elif spec.period is not None and r.time is not None and not r.every_row:
         period = replace(spec.period, column=r.time, covered_until=other.newest)
@@ -807,7 +807,7 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
 
 def point_at(spec: BoundSpec, p: BoundPoint, source: SpecPath) -> PointAt:
     """A date of each counted row: reached N:1, or picked among the other table's rows
-    of its subject as that table counts them (정의 표 point.pick)."""
+    of its subject as that table counts them (definition table point.pick)."""
     if p.rows is None:
         return PointAt(column=p.column, moment=p.moment, source=frozenset({source}))
     assert p.pick is not None
@@ -891,7 +891,7 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
             )
     elif inner and all(m.filters or m.metric_filters for m in spec.measures):
         # Several figures, each of conditions of its own: the rows any of them counts
-        # (정의 표 over.inner, over.population); each counts its own within them.
+        # (definition table over.inner, over.population); each counts its own within them.
         figures = tuple((*m.metric_filters, *m.filters) for m in spec.measures)
         plan = Filter(
             input=plan,
@@ -1020,7 +1020,7 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
         )
     binned = next((k for k in keys if k.bins), None)
     if binned is not None:
-        # In the ranges' order (정의 표 dim.bins).
+        # In the ranges' order (definition table dim.bins).
         ranges = SortKey(binned.name, among=bin_labels(binned.bins))
         others = [n for n in grain if n != binned.name]
         return Limit(

@@ -66,7 +66,7 @@ def test_an_unmeasured_lag_reads_every_partition_and_says_so():
 
 
 def test_the_last_days_whose_rows_can_still_arrive_are_said_to_the_reader():
-    """(e5, 2026-10-02) The lag is the basis's, but when the period ends within it of the
+    """The lag is the basis's, but when the period ends within it of the
     newest partition, its last days may still change: the reader is told, from one
     function (knowledge.sql.late_days). Rows up to 3 days late, newest 08-03: a sale
     of 08-01 or 08-02 can still be loaded."""

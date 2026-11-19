@@ -136,7 +136,7 @@ class InRanges:
 
 @dataclass(frozen=True)
 class AnyFigure:
-    """정의 표 over.inner (over.population): the rows of an inner query of several figures,
+    """Definition table over.inner (over.population): the rows of an inner query of several figures,
     each of conditions of its own, are those any of them counts (each figure's conditions,
     all of them)."""
 
@@ -213,7 +213,7 @@ _PARTITION = (Pin, EveryPartition, InPeriod, PartitionWindow)
 class Scan(Part):
     table: BoundTable
     days: DaySelection
-    # 정의 표 family.combined: the other members of a family one population is cut into,
+    # Definition table family.combined: the other members of a family one population is cut into,
     # whose rows are read with the table's, as one table's (plan/combined.py).
     members: tuple[BoundTable, ...] = ()
     # Per-member counterparts of joined parents, proved by the same N:1 contract.
@@ -266,7 +266,7 @@ class JoinN1(Part):
 
 @dataclass(frozen=True, kw_only=True)
 class JoinPeriods(Part):
-    """정의 표 during (each): each row beside every period row of `other` it falls in, of
+    """Definition table during (each): each row beside every period row of `other` it falls in, of
     the same subject (`mine` = `theirs`, the row's date inside the period): a row in two
     periods is two rows, one of none is none. The period's columns are reached through
     `join` (its id names them, as an N:1 chain names a parent's)."""
@@ -327,11 +327,11 @@ class SemiJoin(Part):
     label: str = ""
     later: BoundLater | None = None
     span: BoundSpan | None = None
-    # 정의 표 during (once): the row's date inside the other row's period, beside the tie.
+    # Definition table during (once): the row's date inside the other row's period, beside the tie.
     inside: BoundInside | None = None
-    # 정의 표 rows_in.period: the other rows' own days (their `other` plan reads them).
+    # Definition table rows_in.period: the other rows' own days (their `other` plan reads them).
     period: BoundPeriod | None = None
-    # 정의 표 rows_in.having: the subjects whose other rows come to so much.
+    # Definition table rows_in.having: the subjects whose other rows come to so much.
     having: BoundHaving | None = None
 
     def __post_init__(self) -> None:
@@ -352,7 +352,7 @@ class SemiJoin(Part):
 
 @dataclass(frozen=True, kw_only=True)
 class Pick(Part):
-    """A date picked for each counted row (정의 표 point.pick): the earliest (latest)
+    """A date picked for each counted row (definition table point.pick): the earliest (latest)
     `column` among the `other` rows, another table's rows as it counts them (its rules
     (I10) and the conditions, every partition), whose `theirs` equal the row's `mine`;
     NULL when there is none. `moment`: read as a time, else as its day."""
@@ -390,7 +390,7 @@ class PointAt(Part):
 @dataclass(frozen=True, kw_only=True)
 class InWindow(Part):
     """The rows whose date (`column`, reached N:1) is from `start_days` (in) to
-    `end_days` (out) days after the anchor's (정의 표 window); a row of no date, or of no
+    `end_days` (out) days after the anchor's (definition table window); a row of no date, or of no
     anchor, is not in it."""
 
     column: BoundColumn
@@ -411,7 +411,7 @@ class InWindow(Part):
 
 @dataclass(frozen=True, kw_only=True)
 class Elapsed(Part):
-    """Each row's time from one of its dates to another, in whole units (정의 표
+    """Each row's time from one of its dates to another, in whole units (definition table
     between); NULL when either is."""
 
     start: PointAt
@@ -442,7 +442,7 @@ class InnerRows(Part):
 
     query: Project
     table: BoundTable
-    # 정의 표 over.top_share: each row read once for each percent, and in whose share.
+    # Definition table over.top_share: each row read once for each percent, and in whose share.
     shares: BoundTopShare | None = None
 
     def __post_init__(self) -> None:
@@ -509,9 +509,9 @@ class GrainKey(Part):
     dimension: int
     # A breakdown into those whose subject has rows elsewhere and those without.
     presence: SemiJoin | None = None
-    # A number's range among these edges (정의 표 dim.bins).
+    # A number's range among these edges (definition table dim.bins).
     bins: tuple[float, ...] = ()
-    # 정의 표 id.per_group: who the row is, shown as two keys, the identifier's value
+    # Definition table id.per_group: who the row is, shown as two keys, the identifier's value
     # (`who`: "value") and which identifier it is (`who`: "kind"); `unless`: the column
     # whose marker leaves this key (a name of that identifier's) empty on the other's rows.
     who: Literal["value", "kind"] | None = None
@@ -555,9 +555,9 @@ class TimedAgg(Part):
     shown: bool = True  # False: a denominator, read by an output only
     # Its own rows_in: the rows it counts are those whose subject has (lacks) rows.
     presence: tuple[SemiJoin, ...] = ()
-    # Its own window (정의 표 window): it counts only its rows within it.
+    # Its own window (definition table window): it counts only its rows within it.
     window: InWindow | None = None
-    # Its value is each row's time between two dates (정의 표 between).
+    # Its value is each row's time between two dates (definition table between).
     elapsed: Elapsed | None = None
 
     def __post_init__(self) -> None:
@@ -568,7 +568,7 @@ class TimedAgg(Part):
 
 
 def as_of_days(timed: Iterable[TimedAgg], predicate: object) -> bool:
-    """정의 표 snap.as_of: whether a period on a snapshot's day is the days a figure along
+    """Definition table snap.as_of: whether a period on a snapshot's day is the days a figure along
     another of its dates is read on the newest of (its pick), not a figure's period."""
     return isinstance(predicate, InPeriod) and any(
         m.pick is not None
@@ -586,9 +586,9 @@ class TimelessAgg(Part):
     empty: Empty = Empty()
     shown: bool = True
     presence: tuple[SemiJoin, ...] = ()
-    # Its own window (정의 표 window): it counts only its rows within it.
+    # Its own window (definition table window): it counts only its rows within it.
     window: InWindow | None = None
-    # Its value is each row's time between two dates (정의 표 between).
+    # Its value is each row's time between two dates (definition table between).
     elapsed: Elapsed | None = None
 
 
@@ -790,7 +790,7 @@ class Meet(Part):
     # The question's conditions that are one default filter's shares, a part's each
     # (BoundSpec.shares): one condition as I3 reads the parts alike.
     shares: tuple[tuple[str, ...], ...] = ()
-    # Each part's move of the question's period (정의 표 shift.period), None: not moved.
+    # Each part's move of the question's period (definition table shift.period), None: not moved.
     shifts: tuple[Shift | None, ...] = ()
 
     def __post_init__(self) -> None:
@@ -866,7 +866,7 @@ class TimeSpine(Part):
     unmeasured: tuple[str, ...] = ()
     back_from_rows: int = 0
     # The runs of buckets (first, last) no day the question's conditions on its date keep
-    # is in: not laid (정의 표 spine.kept_days).
+    # is in: not laid (definition table spine.kept_days).
     off: tuple[tuple[date, date], ...] = ()
 
     @property
@@ -1021,7 +1021,7 @@ class Rank(Part):
     per: str
     n: int
     grain: tuple[str, ...]
-    # 정의 표 id.per_group: which identifier `per` is, a group of its own with it.
+    # Definition table id.per_group: which identifier `per` is, a group of its own with it.
     per_kind: str | None = None
 
     def __post_init__(self) -> None:

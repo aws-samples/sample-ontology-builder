@@ -119,9 +119,9 @@ def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
     for i, m in enumerate(spec.measures):
         if m.derive is not None:
             # The base's own fields written again on its derivation are the same words
-            # twice (2 pins, phase 1 = gold): read once; any other is a contradiction. Its
+            # twice, as phase 1 reads them: read once; any other is a contradiction. Its
             # fields as counted: a metric's own table written on its ratio is its table
-            # (2026-10-06, avg_sessions_per_player_by_game, phase 1's reading).
+            # (phase 1's reading).
             base = spec.measures[m.derive.of] if 0 <= m.derive.of < len(spec.measures) else None
             extra = [
                 name
@@ -145,7 +145,7 @@ def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
 
 
 def _populations_stated(spec: QuerySpec, question: str | None) -> None:
-    """정의 표 rows_in.period: a rows_in's own days are stated as the question's period is,
+    """Definition table rows_in.period: a rows_in's own days are stated as the question's period is,
     in the question's words naming their year (an inner query's, when it is resolved)."""
     for r in (
         *spec.rows_in,
@@ -182,7 +182,7 @@ def _resolved(
     snapshot = with_scope_orphans(snapshot, spec.defaulted, held_on(snapshot, spec))
     if spec.parts:
         # Parts are a question split, never a figure's (answer._split): both at once is two
-        # readings of one spec (2026-10-05, customer-018), refused by both compilers alike.
+        # readings of one spec, refused by both compilers alike.
         raise ResolveError("spec.parts_answerable")
     _unplanned(snapshot, spec)
     _populations_stated(spec, question)
@@ -204,7 +204,7 @@ def _resolved(
         raise Unsupported("plan.unplanned", field="time_sense")
     check_asked(spec)
     if spec.over is not None:
-        # 정의 표 over.inner: the inner rows are never shown, only counted again (a list of
+        # Definition table over.inner: the inner rows are never shown, only counted again (a list of
         # them with no figure over them is no answer), and an outer figure is of the inner
         # result, which has no period to move (shift.period's exception).
         if not spec.measures:
@@ -216,7 +216,7 @@ def _resolved(
     if counted_ids:
         _named_column(snapshot, spec, counted_ids)
     if any(m.period_shift for m in spec.measures):
-        # 정의 표 shift.period: no time bucket beside it, and a period to move. The bucket
+        # Definition table shift.period: no time bucket beside it, and a period to move. The bucket
         # first: a trend refused for its missing period came back with one and was refused
         # again; told it is a trend, the intent's retry compares with the value before.
         if any(d.time_grain for d in spec.dimensions):
@@ -369,7 +369,7 @@ def _inner_column(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) ->
     """An inner result's column as the outer question reads it: its type, and a date of
     the counted rows (a breakdown on one, a first or last day of one) still a date, written
     as its column writes days, so the outer question may bucket it (new subjects by their
-    first day: 2026-10-07, a golden case phase 1 answered)."""
+    first day, as phase 1 answered)."""
     found = _OVER_COLUMN.match(column)
     assert found is not None
     index = int(found[2])
@@ -453,7 +453,7 @@ def _over(
     columns += [ColumnKnowledge(name=f"{n}_name", type="string", role="dimension") for n in named]
     asked = spec
     if spec.top_share is not None:
-        # 정의 표 over.top_share: the inner rows read for each percent, and in whose share.
+        # Definition table over.top_share: the inner rows read for each percent, and in whose share.
         types = {n: _inner_type(snapshot, inner_spec, n) for n in names}
         asked, more = ranked_spec(spec, types)
         columns += more
@@ -504,7 +504,7 @@ def _one_row_each(m: BoundMeasure, names: list[str], keys: int, kept: set[str]) 
     """D20 (phase 1's _one_row_each): the inner rows are one per their breakdown, so the
     distinct subjects of one of its columns are one row each of what the outer breakdown
     keeps of the rest. Then they add up across the outer groups: a share of them is read
-    (2026-10-07, a share of players by their purchase band within each game)."""
+    (a share of players by their purchase band within each game)."""
     inner = set(names[:keys])
     column = m.target.name if m.target is not None else None
     if m.agg != "count_distinct" or column not in inner or not inner - {column} <= kept:
@@ -512,7 +512,8 @@ def _one_row_each(m: BoundMeasure, names: list[str], keys: int, kept: set[str]) 
     return replace(m, additivity=Additivity("additive"))
 
 
-# (the table, the date its figures are bucketed by, the period's move: 정의 표 shift.period)
+# (the table, the date its figures are bucketed by, the period's move: definition table
+# shift.period)
 Part = tuple[str, str | None, Shift | None]
 
 
@@ -739,8 +740,8 @@ def _share_held_apart(
     share, the other share is the other table's part's. Read through a join, it would
     keep only this part's rows linked to the other table's rows in scope, another
     population, and where the join meets none of the scope's rows the independent
-    figures were refused as a whole (data.join_unmet_scope; 2026-10-21, one count per
-    service of several services, each with its own customer column)."""
+    figures were refused as a whole (data.join_unmet_scope: one count per service of
+    several services, each with its own customer column)."""
     if condition.table == table:
         return False
     term = defaulted_by(snapshot, spec, condition)

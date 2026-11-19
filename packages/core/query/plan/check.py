@@ -343,7 +343,7 @@ def check_i3(plan: Part) -> None:
             grains.append([(k.name, k.grain) for k in s.input.grain])
         if any(g != grains[0] for g in grains[1:]):
             raise PlanBug("bug.meet", detail="grain")
-        # The parts count one period, each moved as it names (정의 표 shift.period).
+        # The parts count one period, each moved as it names (definition table shift.period).
         shifts = meet.shifts or (None,) * len(shown)
         periods = [_period_of(s) for s in shown]
         read = {shift: period for shift, period in zip(shifts, periods, strict=True)}

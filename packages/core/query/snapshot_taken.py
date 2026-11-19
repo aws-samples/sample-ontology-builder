@@ -1,10 +1,9 @@
-"""What a snapshot read along its days over a calendar leaves empty: the periods it was not
-taken in, said from the counts the query carries after the answer's columns, never as a
-caveat said whether or not a period is missing. The plan (plan/lower_calendar.py) counts the
-periods; its answer_rows reads the counts here (derived step 1, 2026-10-03: said up
-front, the plan's caveat told of a gap there was none of in 21 of 21 specs). A period
-before the snapshot's first day or after its newest is no period it missed: those are said
-as the data's cover (empty.before_earliest, empty.after_newest), not counted here.
+"""What a snapshot read along its days over a calendar leaves empty: the periods it was not taken
+in, said from the counts the query carries after the answer's columns, never as a caveat said
+whether or not a period is missing. The plan (plan/lower_calendar.py) counts the periods; its
+answer_rows reads the counts here (said up front, a caveat told of gaps where there were none). A
+period before the snapshot's first day or after its newest is no period it missed: those are said as
+the data's cover (empty.before_earliest, empty.after_newest), not counted here.
 """
 
 from collections.abc import Sequence

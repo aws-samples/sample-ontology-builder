@@ -220,7 +220,7 @@ def ranked(view: GraphView, limit: int = 60, *, starts: set[str] | None = None) 
 def search(view: GraphView, query: str, *, kinds: frozenset[str] = frozenset()) -> list[str]:
     """The nodes with any of the query's words, those with more of them first, then those
     whose label has more, then by label: a query of several words finds what one of them
-    names (2026-10-28: five words found nothing, one of them a node)."""
+    names (else five words, one of them a node, find nothing)."""
     words = query_words(query)
     scored = []
     for n in view.nodes.values():

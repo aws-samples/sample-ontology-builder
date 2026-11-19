@@ -1,8 +1,7 @@
-"""Rows of the counted table itself, of its own subject (D8 rows_in.own; customer-41
-advanced-009 and a live golden case, 2026-10-03): a daily snapshot with no parent, keyed
-by its day and its member. Dated, the compiler counts the members with rows of a later
-period (a retention), as the interpreter defines it; undated, it asks nothing and is
-refused, coded rows_in.tie."""
+"""Rows of the counted table itself, of its own subject (D8 rows_in.own): a daily snapshot
+with no parent, keyed by its day and its member. Dated, the compiler counts the members with
+rows of a later period (a retention), as the interpreter defines it; undated, it asks
+nothing and is refused, coded rows_in.tie."""
 
 import sys
 from pathlib import Path

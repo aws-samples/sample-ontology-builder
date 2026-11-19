@@ -1,7 +1,7 @@
 """Which groups of a small table are lists of codes: a code table under a surrogate
 identifier still is one; a table of entities, or a column an importer wrote, gives none.
 
-2026-10-22 (a document-store project, every collection flattened into tables): every
+On a document-store project, every collection flattened into tables, every
 table carries the importer's own row key, and every collection its ObjectId, so with
 keyed_by_identifiers refusing them all no table was read for code groups (142 before,
 0 after). The groups those tables had given were coincidences: a tenant's id among its
@@ -151,7 +151,7 @@ def arrays(db: duckdb.DuckDBPyConnection, position: str) -> None:
 
 
 def test_two_element_positions_are_never_joined_plainly():
-    # v81 (2026-10-22): 46 arrays' _index joined to that of an array of one parent.
+    # Arrays' _index must not join to that of an array of one parent.
     # The importer's position, or the source's own of an element, alike.
     for position in ("_index", "itemIndex"):
         db = duckdb.connect()

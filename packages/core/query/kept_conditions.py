@@ -1,13 +1,12 @@
-"""What a spec rewritten without the model still counts with (review c550633f2 C1, C2).
+"""What a spec rewritten without the model still counts with.
 
-A rewrite of a spec made by code alone (a reading of an option compared, answer._edited;
-one count split per service, service_choice._apart) changes some conditions on purpose
-and must keep every other one: on the rewritten figure, and on a table that figure
-reaches by its joins, so the condition still holds its rows. A rewrite that cannot keep
-one is refused (its caller asks back or says so), never answered without it. A part
-rewritten to count another table keeps the measure's whole shape too (lost_shape): what
-its metric divides by, the metric's own conditions and time, and every other part of the
-measure (review 72ad08d40 F2: an average per upload split into a sum per service).
+A rewrite of a spec made by code alone (a reading of an option compared, answer._edited; one count
+split per service, service_choice._apart) changes some conditions on purpose and must keep every
+other one: on the rewritten figure, and on a table that figure reaches by its joins, so the
+condition still holds its rows. A rewrite that cannot keep one is refused (its caller asks back or
+says so), never answered without it. A part rewritten to count another table keeps the measure's
+whole shape too (lost_shape): what its metric divides by, the metric's own conditions and time, and
+every other part of the measure (an average per upload is never split into a sum per service).
 """
 
 from collections.abc import Iterable
