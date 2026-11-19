@@ -1,6 +1,7 @@
 """Stored prompt sets read from the artifact bucket (core/prompts): installed as the
 reader wherever a model client is made (adapters/models/bedrock), since a process that
-asks a model is the one that reads the prompts it sends."""
+asks a model is the one that reads the prompts it sends, and where a set is checked or
+switched to before any client is made (an evaluation's start and its worker)."""
 
 import os
 
@@ -25,4 +26,4 @@ def read_set(set_id: str) -> bytes:
 
 
 def install() -> None:
-    prompts.reader = read_set
+    prompts.install_reader(read_set)
