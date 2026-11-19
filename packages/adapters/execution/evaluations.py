@@ -42,13 +42,13 @@ def execution_config(
     """The run's fingerprint and what it is of. `answer_path`: how its cases are answered,
     as the deployment answers the project's questions (the agent, or the engine): a run
     is never resumed on the other. `prompt_set`: the prompts it runs (core/prompts), the
-    pinned ones by default; a run is never resumed on others."""
-    from core.prompts import pinned_id
+    live ones by default; a run is never resumed on others."""
+    from core.prompts import live_id
 
     values: dict[str, str | int | bool] = {
         "answer_path": answer_path,
         "code": settings.commit or local_revision(),
-        "prompt_set": prompt_set or pinned_id(),
+        "prompt_set": prompt_set or live_id(),
         "spec_engine": runner.spec_engine,
         "split": runner.split_questions,
         "direct": runner.direct,
