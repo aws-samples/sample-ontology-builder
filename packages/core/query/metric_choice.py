@@ -65,10 +65,33 @@ def metric_choice(
             continue  # the question says the name, or the condition, only it has
         members = _carrying(snapshot, spec, spec_s, members)
         members = _one_per_copy(snapshot, _within_picked(snapshot, members, question, chosen))
+        members = _one_per_computation(snapshot, members, spec_s)
         if len(members) < 2:
             continue  # no other can give the figure as the spec breaks it down
         return spec, _ask(snapshot, collision, members)
     return spec, None
+
+
+def _one_per_computation(
+    snapshot: KnowledgeSnapshot, members: list[MetricKnowledge], spec_s: MetricKnowledge
+) -> list[MetricKnowledge]:
+    """The members with those that compute the same figure made one (the same table,
+    aggregation, conditions and denominator under other names): asked to choose between
+    them, a person picks between two names of one number. The spec's own stands for its
+    computation; any other, the first listed."""
+    from core.knowledge.namesakes import _computes
+
+    valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    tables = {t.id: t for t in snapshot.tables}
+    mine = _computes(spec_s, valid, tables)
+    kept: dict[tuple, MetricKnowledge] = {}
+    for m in members:
+        key = _computes(m, valid, tables)
+        if key == mine:
+            kept[key] = spec_s
+        else:
+            kept.setdefault(key, m)
+    return [m for m in members if any(m is k for k in kept.values())]
 
 
 def _carrying(

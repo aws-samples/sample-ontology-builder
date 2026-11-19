@@ -222,8 +222,8 @@ PLAN = {
         "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 적습니다."
     ),
     "path.ambiguous": (
-        "{start}에서 {goal}(으)로 가는 관계가 여럿이라 어떤 기준인지 자동으로 선택할 수 없습니다: "
-        "{chains}.{hint}"
+        "{start_label}에서 {goal_label}(으)로 가는 관계가 여럿이라 어떤 기준인지 자동으로 "
+        "선택할 수 없습니다: {routes}.{hint}"
     ),
     "path.invalid": (
         "{start}에서 {goal}(으)로 계산에 지정된 관계를 현재 지식에서 확인할 수 없습니다. "
