@@ -265,8 +265,8 @@ class Joined:
 
 
 # The knowledge a large project's tools read (list_metrics, get_metric, describe_knowledge):
-# 21 MB in 8 pages, joined and parsed on every call, took 5-12 s a call in an agent turn
-# (2026-10-23 eval S review). Two: a version and its translation, read side by side.
+# 21 MB in 8 pages, joined and parsed on every call, took 5-12 s a call in an agent turn.
+# Two: a version and its translation, read side by side.
 KNOWLEDGE_JOINED = Joined(most=2)
 
 

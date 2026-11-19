@@ -1,4 +1,4 @@
-"""A source's queries share one session and one Athena client (2026-10-23 review S, F):
+"""A source's queries share one session and one Athena client:
 made for every query, they took about 0.4 s of each, inside the evaluation's lock."""
 
 from adapters.warehouse import analysis, athena

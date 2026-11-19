@@ -1,13 +1,13 @@
 //! Words of a text in Korean, Japanese and English at once, as the full-text index keeps
-//! them. A record or a question mixes them ("SM-X306B 모델이 KME에 몇 대", a knowledge
+//! them. A record or a question mixes them ("AB-X100 모델이 몇 대", a knowledge
 //! item's ko/en/ja forms): the text is cut into runs of one script and each run is cut by
 //! its own segmenter — Hangul by Lindera with ko-dic, kana and kanji by Lindera with
 //! IPADIC, anything else by ICU word breaks — with particles, endings and punctuation
 //! left out. An identifier (letters and digits joined by '-', '_' or '.') is kept whole
-//! beside its parts, so "SM-X306B" is found as written. Every word is lowercased.
+//! beside its parts, so "AB-X100" is found as written. Every word is lowercased.
 //!
 //! Each Hangul run also gives its character pairs: ko-dic reads a name with its particle
-//! as another word ("역세권이" -> 역세 / 권이, "전환율이" -> 전환 / 율이, 2026-11-17), so a
+//! as another word ("역세권이" -> 역세 / 권이, "전환율이" -> 전환 / 율이), so a
 //! name and the same name with a particle shared no word; their pairs (역세, 세권) they do.
 
 use std::collections::HashSet;
@@ -101,7 +101,7 @@ fn japanese() -> &'static Tokenizer {
 // Particles a Korean word may end with, the longer first: a word is also kept without one
 // ("수가" -> 수, "역세권이" -> 역세권), when the dictionary reads its last part as a
 // particle (a J tag, or an entry joined with one: 권이/NNG+JKS). Only then: a noun ending
-// in the same letter is a noun (원가, 효과, 회의, 단가: 2026-11-19 review, cut to 원, 효...).
+// in the same letter is a noun (원가, 효과, 회의, 단가: not cut to 원, 효...).
 const PARTICLES: &[&str] = &[
     "에서는", "으로는", "이랑", "에서", "으로", "까지", "부터", "보다", "처럼", "마다", "에게", "한테",
     "이", "가", "은", "는", "을", "를", "의", "에", "로", "와", "과", "도", "만", "랑",

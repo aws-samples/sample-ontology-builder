@@ -148,7 +148,7 @@ def test_a_caller_reached_by_a_role_s_entry_points_is_declared_no_role_it_is_not
 
 def test_a_caller_that_uses_another_stays_within_the_roles_the_other_declares():
     # A lazy import inside a function included: that is how the API came to list object
-    # versions through the eraser's S3Prefixes with the list saying worker (2026-09-30).
+    # versions through the eraser's S3Prefixes with the list saying worker.
     assert not aws_sites.crossings(EVERY, SITES)
 
 
