@@ -115,11 +115,11 @@ test('an agent turn shows its tool history and its markdown, with no starters an
     await expect(reply).not.toContainText('**');
     // The project's starters are about other metrics: not offered under an answer that read one.
     await expect(page.locator('.question-thread .answer-suggestions')).toHaveCount(0);
-    await page.getByRole('button', { name: /진행 기록/ }).click();
-    // The process history lists every step of the turn, in order.
-    const steps = page.getByRole('list', { name: '확인한 과정' });
-    await expect(steps.getByText('지표 정의 확인', { exact: true })).toBeVisible();
-    await expect(steps.getByRole('listitem').first()).toContainText('관련 지표 찾기2회');
+    // A definition reply has no answer details: its work settles to one plain line, with
+    // no progress popup beside it.
+    await expect(page.locator('.current-stage-settled')).toContainText('확인 완료');
+    await expect(page.locator('button.current-stage-settled')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /진행 기록/ })).toHaveCount(0);
     expect(dataPosts).toBe(0);
   } finally {
     await page.request.delete(`/api/projects/${id}`, { data: { confirm: 'agent UI test' } });

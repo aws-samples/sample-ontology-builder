@@ -37,21 +37,32 @@
   height: 22px;
 }
 
+/* Done: the check arrives in the done colour, with the stage's name. */
 .current-stage-mark[data-state='done'] {
-  border: 1px solid rgb(var(--teal-rgb) / 30%);
+  border: 1px solid var(--success-border);
   border-radius: 50%;
-  background: rgb(var(--teal-rgb) / 10%);
-  color: var(--link);
+  background: var(--success-soft);
+  color: var(--success-ink);
+  animation: current-stage-check 260ms var(--ease-out) both;
+}
+
+@keyframes current-stage-check {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
 }
 
 .current-stage-mark[data-state='failed'] {
   color: var(--warning-ink);
 }
 
+/* Under way the name is in the brand's teal; finished, it turns the done colour. */
 .current-stage-name {
   min-width: 0;
   overflow: hidden;
-  color: var(--ink);
+  color: var(--brand);
+  transition: color 260ms var(--ease-out);
   font-size: var(--text-sm);
   font-weight: 600;
   text-overflow: ellipsis;
@@ -111,6 +122,14 @@
   color: var(--muted);
 }
 
+.current-stage-item[data-state='done'] .current-stage-name {
+  color: var(--success-ink);
+}
+
+.current-stage-item[data-state='failed'] .current-stage-name {
+  color: var(--warning-ink);
+}
+
 .current-stage-settled {
   display: flex;
   align-items: center;
@@ -125,7 +144,32 @@
 
 .current-stage-settled svg {
   flex: none;
-  color: var(--link);
+  color: var(--success-ink);
+}
+
+button.current-stage-settled {
+  width: fit-content;
+  max-width: 100%;
+  padding: 0 6px 0 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.current-stage-settled:hover {
+  color: var(--ink);
+}
+
+button.current-stage-settled:focus-visible {
+  outline: 1px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.current-stage-settled .current-stage-open {
+  color: var(--muted);
+  opacity: 0.7;
 }
 
 .current-stage-item[data-state='interrupted'] .current-stage-settled svg {
@@ -137,4 +181,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .current-stage-name {
+    transition: none;
+  }
+
+  .current-stage-mark[data-state='done'] {
+    animation: none;
+  }
 }

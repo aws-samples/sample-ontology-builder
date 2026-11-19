@@ -832,18 +832,3 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
-/* How the turn behind the answer went, above how its calculation was made. */
-.answer-explorer-progress {
-  display: grid;
-  gap: 12px;
-  margin-bottom: 22px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--line);
-}
-.answer-explorer-progress > h3 {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}

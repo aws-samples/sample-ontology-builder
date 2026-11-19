@@ -9,7 +9,7 @@ vi.mock('react-i18next', () => ({
 
 test('current work remains inline and has no history button', () => {
   render(
-    <HistoryRecord kind="process" id="running" active={false}>
+    <HistoryRecord kind="selection" id="running" active={false}>
       <p>Current progress</p>
     </HistoryRecord>,
   );
@@ -24,13 +24,13 @@ test('each reply opens only its own record without expanding or submitting the c
     <form onSubmit={onSubmit}>
       <section aria-label="First reply">
         <p>First answer</p>
-        <HistoryRecord kind="process" id="first" label="First question" detail="44s">
+        <HistoryRecord kind="selection" id="first" label="First question">
           <p>Checked the first sources</p>
         </HistoryRecord>
       </section>
       <section aria-label="Second reply">
         <p>Second answer</p>
-        <HistoryRecord kind="process" id="second" label="Second question" detail="17s">
+        <HistoryRecord kind="selection" id="second" label="Second question">
           <p>Checked the second sources</p>
         </HistoryRecord>
       </section>
@@ -44,7 +44,7 @@ test('each reply opens only its own record without expanding or submitting the c
   expect(container.querySelector('details')).toBeNull();
 
   await user.click(first);
-  const dialog = screen.getByRole('dialog', { name: 'progress.history' });
+  const dialog = screen.getByRole('dialog', { name: 'activity.selection' });
   expect(dialog.id).toBe(first.getAttribute('aria-controls'));
   expect(within(dialog).getByText('First question')).toBeVisible();
   expect(within(dialog).getByText('Checked the first sources')).toBeVisible();
@@ -86,7 +86,7 @@ test('an accepted choice opens separately and closes when intake must resume', a
 test('replacing or removing a record cannot leave another question in its open popup', async () => {
   const user = userEvent.setup();
   const view = (id: string) => (
-    <HistoryRecord kind="process" id={id}>
+    <HistoryRecord kind="selection" id={id}>
       <p>{id} details</p>
     </HistoryRecord>
   );

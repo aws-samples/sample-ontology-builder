@@ -9,6 +9,7 @@ export default {
   },
   preview: {
     title: '계산 결과',
+    folded: '검증한 계산 결과 보기',
     waiting: '계산과 결과 검증은 끝났습니다. 함께 보여 드릴 문서 근거를 확인하고 있습니다.',
   },
   basis: {
@@ -23,6 +24,8 @@ export default {
   moreParts: '확인 중인 부분이 더 있습니다',
   readyResults: '계산이 끝난 결과부터 보여 드립니다. 나머지 확인과 설명을 준비하고 있습니다.',
   trace: {
+    open: '진행 흐름 보기',
+    meta: '{{count}}단계 · {{seconds}}초',
     at: '+{{ms}} ms',
     unfinished: '{{name}} · 끝나지 않음',
     summary: '{{status}} · {{count}}단계 · {{seconds}}초',

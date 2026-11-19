@@ -11,6 +11,13 @@ import type {
 } from '../../lib/agentProgress';
 import { waitUntil } from '../../test-wait';
 import { AgentCalculationContext, AgentTurnPanel } from './AgentTurnPanel';
+import { ProgressSection } from './ProgressTimeline';
+
+/** The turn's steps as 자세히 보기 shows them, its fold open. */
+const timelineRows = (shown: AgentTurn, live?: LiveTurn) => {
+  const { container } = render(<ProgressSection turn={shown} live={live} defaultOpen />);
+  return [...container.querySelectorAll<HTMLElement>('.progress-timeline > li')];
+};
 
 const turn: AgentTurn = {
   id: 'turn',
@@ -178,29 +185,26 @@ test('a reopened completed turn settles to one line and keeps its timed steps', 
     ],
     { finished: true, finished_at: at(6), total_ms: 6400 },
   ).progress!;
+  const reopened = {
+    ...turn,
+    created_at: at(0),
+    status: 'completed' as const,
+    finished_at: at(6),
+    progress_detail: saved,
+  };
+  const open = vi.fn();
   const { container } = render(
-    <AgentTurnPanel
-      persistent
-      turn={{
-        ...turn,
-        created_at: at(0),
-        status: 'completed',
-        finished_at: at(6),
-        progress_detail: saved,
-      }}
-      onResume={vi.fn()}
-    />,
+    <AgentTurnPanel persistent turn={reopened} onResume={vi.fn()} onOpenProgress={open} />,
   );
-  expect(screen.getByRole('region', { name: '답변 진행' })).toHaveTextContent(
-    '확인 완료 · 3단계 · 6.4초',
-  );
+  // One quiet line that opens the answer's details on how it went; no history popup.
+  const line = screen.getByRole('button', { name: /확인 완료 · 3단계 · 6\.4초/ });
+  expect(line).toHaveAccessibleName(/진행 흐름 보기/);
   expect(container.querySelector('.current-stage-name')).toBeNull();
   expect(screen.queryByRole('list', { name: '확인한 과정' })).toBeNull();
-  await userEvent.click(screen.getByRole('button', { name: /진행 기록/ }));
-  const dialog = screen.getByRole('dialog', { name: '진행 기록' });
-  const rows = within(within(dialog).getByRole('list', { name: '확인한 과정' }))
-    .getAllByRole('listitem')
-    .filter((row) => row.parentElement?.classList.contains('progress-timeline'));
+  expect(screen.queryByRole('button', { name: /진행 기록/ })).toBeNull();
+  await userEvent.click(line);
+  expect(open).toHaveBeenCalledOnce();
+  const rows = timelineRows(reopened);
   expect(rows.map((row) => row.querySelector('.progress-timeline-at')?.textContent)).toEqual([
     '+0 ms',
     '+2,000 ms',
@@ -214,13 +218,8 @@ test('a reopened completed turn settles to one line and keeps its timed steps', 
 
 test('a reopened failed turn settles as interrupted and crosses its last step', async () => {
   const saved = told(1, '실패', [done(1, 'checking_answer')], { finished: true }).progress!;
-  const { container } = render(
-    <AgentTurnPanel
-      persistent
-      turn={{ ...turn, status: 'failed', progress_detail: saved }}
-      onResume={vi.fn()}
-    />,
-  );
+  const failed = { ...turn, status: 'failed' as const, progress_detail: saved };
+  const { container } = render(<AgentTurnPanel persistent turn={failed} onResume={vi.fn()} />);
   expect(container.querySelector('.current-stage-item')).toHaveAttribute(
     'data-state',
     'interrupted',
@@ -228,8 +227,9 @@ test('a reopened failed turn settles as interrupted and crosses its last step', 
   expect(container.querySelector('.current-stage')).toHaveTextContent(
     '완료하지 못한 확인이 있습니다 · 1단계',
   );
-  await userEvent.click(screen.getByRole('button', { name: /진행 기록/ }));
-  const row = screen.getByRole('dialog').querySelector('.progress-timeline > li');
+  // Without an answer to open, the line is plain.
+  expect(container.querySelector('button.current-stage-settled')).toBeNull();
+  const [row] = timelineRows(failed);
   expect(row).toHaveAttribute('data-state', 'failed');
   expect(row).toHaveTextContent('답변 점검 · 끝나지 않음');
 });
@@ -259,13 +259,9 @@ test('what was said goes under the step it was said in, and the stage view says 
       line(2, 'host', '결과 12행을 받았습니다', 3),
     ],
   };
+  const working = { ...turn, created_at: at(0) };
   const { container } = render(
-    <AgentTurnPanel
-      persistent
-      turn={{ ...turn, created_at: at(0) }}
-      onResume={vi.fn()}
-      live={live}
-    />,
+    <AgentTurnPanel persistent turn={working} onResume={vi.fn()} live={live} />,
   );
   const stage = container.querySelector('.current-stage-item')!;
   expect(stage).toHaveTextContent('데이터 조회');
@@ -278,8 +274,7 @@ test('what was said goes under the step it was said in, and the stage view says 
     '결과 12행을 받았습니다',
   ]);
   expect(lines[0]).toHaveAttribute('data-tone', 'said');
-  await userEvent.click(screen.getByRole('button', { name: /진행 기록/ }));
-  const rows = screen.getByRole('dialog').querySelectorAll('.progress-timeline > li');
+  const rows = timelineRows(working, live);
   expect(rows[0]).toHaveTextContent("'총 통화 수'를 통화 건수 합계로 보겠습니다.");
   expect(rows[0]).not.toHaveTextContent('결과 12행을 받았습니다');
   expect(rows[1]).toHaveTextContent('데이터를 조회하고 있습니다');
@@ -337,7 +332,7 @@ test('current plans replace on retry and clear on a new empty snapshot or revoke
   expect(container).toBeEmptyDOMElement();
 });
 
-test('persistent progress keeps its surface and history control through plan changes and completion', async () => {
+test('persistent progress keeps its surface through plan changes and completion', async () => {
   const plan = {
     question_id: 'calculation',
     revision: 4,
@@ -362,16 +357,12 @@ test('persistent progress keeps its surface and history control through plan cha
   );
   const { container, rerender } = render(draw({}));
   const workspace = screen.getByRole('region', { name: '답변 진행' });
-  const history = screen.getByRole('button', { name: /진행 기록/ });
   const stage = container.querySelector('.current-stage');
+  expect(within(workspace).queryByRole('button')).toBeNull();
   rerender(draw({ current_plans: [plan] }));
   expect(screen.getByRole('region', { name: '답변 진행' })).toBe(workspace);
   expect(screen.getByRole('region', { name: '현재 계산 기준' })).toHaveTextContent('총 매출');
-  await userEvent.click(history);
-  expect(
-    within(screen.getByRole('dialog')).queryByRole('region', { name: '현재 계산 기준' }),
-  ).toBeNull();
-  await userEvent.keyboard('{Escape}');
+  expect(within(workspace).queryByRole('region', { name: '현재 계산 기준' })).toBeNull();
   rerender(draw({ current_plans: [] }));
   expect(screen.getByRole('region', { name: '현재 계산 기준' })).toHaveTextContent(
     '계산 기준을 확인하고 있습니다.',
@@ -383,7 +374,6 @@ test('persistent progress keeps its surface and history control through plan cha
   rerender(draw({ status: 'completed', finished_at: new Date().toISOString(), current_plans: [] }));
   expect(screen.getByRole('region', { name: '답변 진행' })).toBe(workspace);
   expect(container.querySelector('.current-stage')).toBe(stage);
-  expect(screen.getByRole('button', { name: /진행 기록/ })).toBe(history);
   expect(within(workspace).getByRole('status')).toHaveTextContent('확인 완료 · 1단계');
   await waitUntil(() => {
     expect(workspace.querySelector('.current-stage-settled')).toHaveTextContent('확인 완료');
@@ -437,7 +427,7 @@ test('recovery remains available when the connection breaks', () => {
   expect(resume).toHaveBeenCalledOnce();
 });
 
-test('completed work opens all its steps in a popup from its own history button', async () => {
+test('completed work settles to one line; its steps are read in the answer, not a popup', () => {
   const history = [
     earlier,
     done(2, 'checking_definition'),
@@ -451,24 +441,15 @@ test('completed work opens all its steps in a popup from its own history button'
     created_at: earlier.started_at,
     finished_at: new Date().toISOString(),
   };
-  const { container } = render(
-    <AgentTurnPanel
-      turn={ended}
-      onResume={vi.fn()}
-      live={told(5, '완료', history, { finished: true })}
-    />,
-  );
-  expect(screen.queryByRole('status')).toBeNull();
-  const trigger = screen.getByRole('button', { name: /진행 기록/ });
-  expect(trigger).toHaveAttribute('aria-expanded', 'false');
-  expect(container.querySelector('details')).toBeNull();
+  const live = told(5, '완료', history, { finished: true });
+  const { container } = render(<AgentTurnPanel turn={ended} onResume={vi.fn()} live={live} />);
+  expect(container.querySelector('.current-stage-settled')).toHaveTextContent('확인 완료 · 5단계');
+  expect(screen.queryByRole('button', { name: /진행 기록/ })).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByRole('list')).toBeNull();
-  await userEvent.click(trigger);
-  const dialog = screen.getByRole('dialog', { name: '진행 기록' });
-  expect(within(dialog).getAllByRole('listitem')).toHaveLength(5);
-  expect(dialog.querySelector('.progress-timeline > li:last-child')).toHaveTextContent(
-    '+1,400 ms답변을 작성했습니다',
-  );
+  const rows = timelineRows(ended, live);
+  expect(rows).toHaveLength(5);
+  expect(rows.at(-1)).toHaveTextContent('+1,400 ms답변을 작성했습니다');
 });
 
 test('thinking label follows the selected language and withheld work stays hidden', async () => {
@@ -513,20 +494,20 @@ test('a turn that never started reads as failed history, its time stopped where 
       finished_at: new Date(asked + 91_000).toISOString(),
     };
     const { container } = render(<AgentTurnPanel turn={unstarted} onResume={vi.fn()} />);
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('완료하지 못한 확인이 있습니다');
     expect(container.querySelector('[data-active]')).toBeNull();
     expect(container.querySelector('.thinking-elapsed')).toBeNull();
     expect(screen.queryByRole('button', { name: '이어서 보기' })).toBeNull();
-    expect(container).toHaveTextContent('91초');
+    expect(container).toHaveTextContent('91.0초');
     act(() => vi.advanceTimersByTime(5000));
-    expect(container).toHaveTextContent('91초');
+    expect(container).toHaveTextContent('91.0초');
     expect(container).not.toHaveTextContent('69574초');
   } finally {
     vi.useRealTimers();
   }
 });
 
-test('a reopened turn places its stored lines under their steps by when they were said', async () => {
+test('a reopened turn places its stored lines under their steps by when they were said', () => {
   const at = (seconds: number) => new Date(Date.UTC(2026, 9, 24, 3, 12, seconds)).toISOString();
   const saved = told(
     2,
@@ -537,28 +518,20 @@ test('a reopened turn places its stored lines under their steps by when they wer
     ],
     { finished: true, finished_at: at(5), total_ms: 5000 },
   ).progress!;
-  render(
-    <AgentTurnPanel
-      persistent
-      turn={{
-        ...turn,
-        created_at: at(0),
-        status: 'completed',
-        finished_at: at(5),
-        progress_detail: saved,
-        narration: [
-          { sequence: 1, source: 'agent', kind: 'preface', text: '합계로 보겠습니다.', at: at(0) },
-          { sequence: 2, source: 'host', kind: 'rows', text: '결과 3행을 받았습니다', at: at(4) },
-          // Stored before turns kept the time: no step to sit under.
-          { sequence: 3, source: 'host', kind: 'rows', text: '시간 없는 줄' },
-        ],
-      }}
-      onResume={vi.fn()}
-    />,
-  );
-  await userEvent.click(screen.getByRole('button', { name: /진행 기록/ }));
-  const rows = screen.getByRole('dialog').querySelectorAll('.progress-timeline > li');
+  const rows = timelineRows({
+    ...turn,
+    created_at: at(0),
+    status: 'completed',
+    finished_at: at(5),
+    progress_detail: saved,
+    narration: [
+      { sequence: 1, source: 'agent', kind: 'preface', text: '합계로 보겠습니다.', at: at(0) },
+      { sequence: 2, source: 'host', kind: 'rows', text: '결과 3행을 받았습니다', at: at(4) },
+      // Stored before turns kept the time: no step to sit under.
+      { sequence: 3, source: 'host', kind: 'rows', text: '시간 없는 줄' },
+    ],
+  });
   expect(rows[0]).toHaveTextContent('합계로 보겠습니다.');
   expect(rows[1]).toHaveTextContent('결과 3행을 받았습니다');
-  expect(screen.getByRole('dialog')).not.toHaveTextContent('시간 없는 줄');
+  expect(rows.map((row) => row.textContent).join(' ')).not.toContain('시간 없는 줄');
 });

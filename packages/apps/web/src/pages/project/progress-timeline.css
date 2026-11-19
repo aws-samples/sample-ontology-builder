@@ -120,3 +120,91 @@
     animation: none;
   }
 }
+
+/* How the turn behind an answer went, folded in 자세히 보기 (ProgressSection): a card
+   like the process steps beside it, its header opening the timeline. */
+.answer-progress {
+  margin-bottom: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgb(var(--shadow-rgb) / 6%);
+  transition: border-color var(--dur-base) var(--ease-out);
+}
+
+.answer-progress[data-open] {
+  border-color: rgb(var(--teal-rgb) / 26%);
+}
+
+.answer-progress-toggle {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 15px;
+  text-align: start;
+  color: inherit;
+}
+
+.answer-progress-toggle:hover {
+  background: rgb(var(--teal-rgb) / 4%);
+}
+
+.answer-progress-toggle:focus-visible {
+  outline: 1px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.answer-progress-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgb(var(--teal-rgb) / 20%);
+  border-radius: 9px;
+  background: rgb(var(--teal-rgb) / 8%);
+  color: var(--brand);
+}
+
+.answer-progress-label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.answer-progress-label strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 580;
+}
+
+.answer-progress-label small {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.answer-progress-chevron {
+  color: var(--muted);
+  transition: transform 200ms var(--ease-out);
+}
+
+.answer-progress[data-open] .answer-progress-chevron {
+  transform: rotate(180deg);
+}
+
+.answer-progress-body {
+  overflow: hidden;
+}
+
+.answer-progress-body > .progress-timeline {
+  padding: 16px 18px 18px 6px;
+  border-top: 1px dashed rgb(var(--teal-rgb) / 18%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .answer-progress-chevron {
+    transition: none;
+  }
+}
