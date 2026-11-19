@@ -248,6 +248,7 @@ export function AnalysisProgress({
   source,
   budget,
   preparation,
+  onOpenTable,
 }: {
   projectId: string;
   sourceId: string;
@@ -257,6 +258,8 @@ export function AnalysisProgress({
   /** What the next run may scan: said beside the button that starts it. */
   budget?: AnalysisBudget;
   preparation?: SourceContextStep;
+  /** Opens a table of the list (`database.table`) where its columns and sample are. */
+  onOpenTable?: (id: string) => void;
 }) {
   const { t } = useTranslation(['sources', 'common']);
   const queryClient = useQueryClient();
@@ -509,6 +512,7 @@ export function AnalysisProgress({
           run={run}
           files={files}
           documents={preparation?.documents}
+          onOpenTable={onOpenTable}
         />
       )}
       {problems.length > 0 && (

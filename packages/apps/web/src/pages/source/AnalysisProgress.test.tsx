@@ -283,6 +283,30 @@ test('a table the analysis could not read says so in words and a mark, not by it
   expect(failed.tabIndex).toBe(0);
 });
 
+test('a table of the list opens where its columns and sample are, a failed one still saying why', async () => {
+  const { AnalysisFlow } = await import('./AnalysisFlow');
+  const run = {
+    status: 'succeeded',
+    stage: 'done',
+    knowledge_version: 1,
+    tables: [{ database: 'db', table: 'stores', status: 'failed', scanned_bytes: 0, error: 'x' }],
+    profiled_tables: ['db.orders'],
+    interpreted_tables: ['db.orders'],
+  } as never;
+  const opened = vi.fn();
+  render(<AnalysisFlow tables={['db.orders', 'db.stores']} run={run} onOpenTable={opened} />);
+  await userEvent.click(screen.getByRole('button', { name: /orders/ }));
+  expect(opened).toHaveBeenCalledWith('db.orders');
+  // The failed row is reached once, by its button, and named with its state.
+  const failed = screen.getByRole('button', { name: 'db.stores · 실패' });
+  expect(screen.getByRole('listitem', { name: 'db.stores · 실패' })).not.toHaveAttribute(
+    'tabindex',
+  );
+  failed.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(opened).toHaveBeenLastCalledWith('db.stores');
+});
+
 test('stage lists retain tables as they progress and keep failures out of later stages', async () => {
   const { AnalysisFlow } = await import('./AnalysisFlow');
   const tables = ['dw.sales', 'dw.users', 'dw.orders'];

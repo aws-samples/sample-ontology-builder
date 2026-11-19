@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Source } from '../../lib/sources';
@@ -84,8 +85,8 @@ test('scoped table IDs still attach labels and analysis to their physical catalo
   const detail = await screen.findByRole('region', { name: 'Orders' });
   expect(within(detail).getByText('4,800')).toBeInTheDocument();
   expect(within(detail).queryByText(/분석이 아직 이 테이블/)).not.toBeInTheDocument();
-  await userEvent.click(within(detail).getByRole('button', { name: '샘플 SQL 실행' }));
-  expect(screen.getByRole('textbox', { name: '샘플 SQL' })).toHaveValue(
+  await userEvent.click(within(detail).getByRole('tab', { name: '샘플 데이터' }));
+  expect(within(detail).getByRole('textbox', { name: '샘플 SQL' })).toHaveValue(
     'SELECT *\nFROM "shop"."orders"\nWHERE "day" = CAST(\'2026-09-28\' AS DATE)\nLIMIT 100',
   );
 });
@@ -112,9 +113,21 @@ test('a table is explored by what its columns are, and a question is put togethe
   const orders = screen.getByRole('region', { name: 'Orders' });
   expect(within(orders).getByText('4,800')).toBeInTheDocument();
   expect(within(orders).getByText('test인 행은 집계에서 뺌')).toBeInTheDocument();
-  // Each column by what it is: the code column, its type, and values seen.
-  expect(orders.querySelector('.explorer-columns [data-role="code"]')).toHaveTextContent(
+  // Its columns are a tab, grouped by what each is, each group saying how many.
+  expect(within(orders).getByRole('tab', { name: /^컬럼\s*3$/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(
+    within(orders)
+      .getAllByRole('heading', { level: 5 })
+      .map((h) => h.textContent),
+  ).toEqual(['구분 1', '측정 1', '시간 1']);
+  expect(within(orders).getByRole('list', { name: '구분 1' })).toHaveTextContent(
     'channel · varchar · 코드',
+  );
+  expect(within(orders).getByRole('list', { name: '시간 1' })).toHaveTextContent(
+    'day · date · 파티션',
   );
 
   // Its values in a window of their own, not on the line: there may be very many.
@@ -146,4 +159,137 @@ test('a table is explored by what its columns are, and a question is put togethe
 
   await userEvent.click(within(list).getByRole('button', { name: /raw_logs/ }));
   expect(await screen.findByText(/분석이 아직 이 테이블을 읽지 않았습니다/)).toBeInTheDocument();
+});
+
+test("a table's tabs show its joins and metrics, its title leaves out the source, and a joined table opens in its place", async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url.endsWith('/catalog') ? Response.json(catalog) : Response.json({ analyses: [] }),
+    ),
+  );
+  const logs = {
+    ...snapshot.tables[0],
+    id: 'shop.raw_logs',
+    name: 'raw_logs',
+    label: 'Logs',
+    role: 'dimension',
+    rows: 10,
+    latest_partition: {},
+    temporal_partition_keys: [],
+    columns: [known('line', 'attribute')],
+  };
+  const elsewhere = {
+    ...logs,
+    id: 'crm.people',
+    source_id: 's2',
+    label: 'People',
+    source_name: 'CRM',
+  };
+  const linked = {
+    ...snapshot,
+    tables: [
+      { ...snapshot.tables[0], source_name: 'Shop' },
+      { ...logs, source_name: 'Shop' },
+      elsewhere,
+    ],
+    metrics: [
+      {
+        id: 'shop.orders:revenue',
+        name: 'revenue',
+        table: 'shop.orders',
+        label: 'Revenue',
+        description: 'Money taken',
+        aggregation: 'sum',
+        target_column: 'amount',
+        filters: [],
+        time_column: 'day',
+        synonyms: [],
+        status: 'valid',
+        problems: [],
+      },
+    ],
+    joins: [
+      {
+        id: 'j1',
+        child_table: 'shop.orders',
+        parent_table: 'shop.raw_logs',
+        pairs: [['channel', 'line']],
+        parent_conditions: [],
+        cardinality: 'N:1',
+        inner_safe: true,
+        coverage: 0.9,
+      },
+      {
+        id: 'j2',
+        child_table: 'crm.people',
+        parent_table: 'shop.orders',
+        pairs: [['line', 'channel']],
+        parent_conditions: [],
+        cardinality: 'N:1',
+        inner_safe: false,
+        coverage: 0.5,
+      },
+    ],
+  } as unknown as KnowledgeSnapshot;
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  const picks: string[] = [];
+  function Held() {
+    const [picked, setPicked] = useState<string | null>('shop.orders');
+    return (
+      <TableExplorer
+        projectId="p1"
+        source={source}
+        snapshot={linked}
+        picked={picked}
+        onPick={(id) => {
+          picks.push(id);
+          setPicked(id);
+        }}
+      />
+    );
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Held />
+    </QueryClientProvider>,
+  );
+  // The source is named by the window around it, not on each table again.
+  const list = await screen.findByRole('list', { name: '테이블' });
+  expect(within(list).getByRole('button', { name: /Orders/ })).not.toHaveTextContent('Shop');
+  const orders = screen.getByRole('region', { name: 'Orders' });
+  expect(within(orders).getByRole('heading', { level: 3 })).toHaveTextContent(/^Orders$/);
+  expect(scroll).toHaveBeenCalled();
+
+  const tabs = within(orders).getByRole('tablist', { name: '테이블 내용' });
+  expect(
+    within(tabs)
+      .getAllByRole('tab')
+      .map((tab) => tab.textContent),
+  ).toEqual(['컬럼3', '샘플 데이터', '연결2', '지표1']);
+  await userEvent.click(within(tabs).getByRole('tab', { name: /지표/ }));
+  const panel = within(orders).getByRole('tabpanel', { name: /지표/ });
+  expect(panel).toHaveTextContent('Revenue');
+  expect(panel).toHaveTextContent('Money taken');
+
+  await userEvent.click(within(tabs).getByRole('tab', { name: /연결/ }));
+  const joins = within(orders).getByRole('tabpanel', { name: /연결/ });
+  // One of another source is named with its source, and does not open here.
+  expect(within(joins).getByText('People · CRM')).toBeInTheDocument();
+  expect(within(joins).getByText('다른 소스의 테이블')).toBeInTheDocument();
+  expect(within(joins).getAllByRole('button')).toHaveLength(1);
+  await userEvent.click(within(joins).getByRole('button', { name: /Logs/ }));
+  expect(picks).toEqual(['shop.raw_logs']);
+  const logsView = await screen.findByRole('region', { name: 'Logs' });
+  expect(within(list).getByRole('button', { name: /Logs/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  // The tab chosen stays as the table changes.
+  expect(within(logsView).getByRole('tab', { name: /연결/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
 });
