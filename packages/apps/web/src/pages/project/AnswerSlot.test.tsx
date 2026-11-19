@@ -138,11 +138,13 @@ test('the same tool called again right after itself is one step, with how many t
     ),
   );
   await userEvent.click(screen.getByRole('button', { name: /진행 기록/ }));
-  const steps = screen.getAllByRole('listitem').filter((li) => li.closest('.agent-turn'));
+  const steps = screen
+    .getAllByRole('listitem')
+    .filter((li) => li.closest('.agent-turn') && li.parentElement?.matches('.progress-timeline'));
   expect(steps.map((li) => li.textContent)).toEqual([
     '관련 지표 찾기2회',
     '지표 정의 확인',
-    '관련 지표 찾기',
+    '관련 지표 찾기 · 끝나지 않음',
     '데이터 설명 자료 확인',
   ]);
   expect(steps.map((li) => li.dataset.state)).toEqual(['done', 'done', 'failed', 'done']);
