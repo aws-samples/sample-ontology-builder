@@ -13,8 +13,8 @@ PR_SET_DUMPABLE = 4
 
 def hide_credentials() -> None:
     """A clean env is not enough: a same-user child reads /proc/<parent>/environ, where the
-    Lambda's AWS keys are, unless this process is not dumpable (2026-10-13, measured in the
-    image: readable before, PermissionError after)."""
+    Lambda's AWS keys are, unless this process is not dumpable (in the image: readable
+    before, PermissionError after)."""
     if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
         raise RuntimeError("Cannot hide the converter's credentials")
 

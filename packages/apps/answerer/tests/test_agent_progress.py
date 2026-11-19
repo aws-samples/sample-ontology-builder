@@ -332,7 +332,7 @@ def test_a_split_shows_its_settled_part_alone_never_the_part_that_asks_back(
     app.state.question_runner.model_client = Asking
     app.state.question_runner.split_questions = True
     receipt = create(client, as_user, connected, question=compound)
-    # Both parts run at once (answer._split, 2026-11-19), nothing to pick first.
+    # Both parts run at once (answer._split), nothing to pick first.
     events = run(app, Model(tool("ask", {"question": compound})), connected, receipt["turn"]["id"])
     turn = enabled.get(connected, receipt["turn"]["id"], "alice")
     parent = app.state.questions.get(connected, turn.question_ids[0])
@@ -384,8 +384,7 @@ def test_a_preface_taken_back_never_sends_a_lower_step_number(
     app, client, as_user, connected, enabled
 ):
     """A response streamed as text, then ended with a tool call: its compose step is taken
-    back, but the step numbers a reader already got never go down nor are issued again
-    (REVIEW d035bb96e #6)."""
+    back, but the step numbers a reader already got never go down nor are issued again."""
     import asyncio
 
     from knoria_answerer.agent_stream import AgentServices, stream
@@ -495,7 +494,7 @@ def test_a_document_the_reader_can_no_longer_see_is_not_named_again(
 ):
     """A turn that read a document ends (failed: the document went away), and its
     progress replayed on reconnect names it no more: every step's words pass the reader's
-    current document access, as the live events do (REVIEW d035bb96e #7)."""
+    current document access, as the live events do."""
     from datetime import UTC, datetime
 
     from application.questions.agent_models import ToolCall
