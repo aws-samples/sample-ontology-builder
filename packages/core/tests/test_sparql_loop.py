@@ -127,7 +127,7 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     assert "Write the period the question asks" in intent.system()
     assert (
         hashlib.sha256(intent.system_all().encode()).hexdigest()
-        == "c9aaef2050f8907edf0b3b38902953ced6386b942530bdac1e4088a22089ae6f"
+        == "c9e93a2f2c53d5434461f175c647f2cfe9022d8ef51581c743e8fdb3c2be4bb3"
     )
 
 
