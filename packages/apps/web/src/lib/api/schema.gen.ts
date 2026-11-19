@@ -8066,6 +8066,13 @@ export interface components {
             reached: components["schemas"]["Reached"][];
             /** Reached Total */
             reached_total: number;
+            /**
+             * Effects
+             * @default {}
+             */
+            effects: {
+                [key: string]: number;
+            };
             /** Questions Read */
             questions_read: number;
             /** Counts */
@@ -10627,6 +10634,12 @@ export interface components {
              * @default
              */
             through: string;
+            /**
+             * Effect
+             * @default answers
+             * @enum {string}
+             */
+            effect: "breaks" | "answers" | "words";
         };
         /** Read */
         Read: {

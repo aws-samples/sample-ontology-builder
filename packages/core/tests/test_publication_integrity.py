@@ -67,8 +67,19 @@ def test_merge_moves_both_relation_ends_and_remove_refuses_live_references():
 
 def test_relation_types_are_reached_when_their_concept_changes():
     before = known()
-    after = apply_change(before, ConceptUpdate(concept="customer", label="Retail customer"))
+    [customer] = [c for c in before.concepts if c.name == "customer"]
+    changed = customer.model_copy(update={"identifiers": [*customer.identifiers, "dw.other.id"]})
+    after = before.model_copy(
+        update={"concepts": [changed if c.name == "customer" else c for c in before.concepts]}
+    )
     assert {r.id for r in reached(before, after) if r.kind == "relation_type"} == {"buys", "knows"}
+
+
+def test_a_concept_s_new_label_reaches_no_relation_type():
+    # Its words alone changed: nothing resting on the concept reads them.
+    before = known()
+    after = apply_change(before, ConceptUpdate(concept="customer", label="Retail customer"))
+    assert [(r.kind, r.effect) for r in reached(before, after)] == [("concept", "words")]
 
 
 def test_ratio_rdf_preserves_its_denominator_and_round_trips():
