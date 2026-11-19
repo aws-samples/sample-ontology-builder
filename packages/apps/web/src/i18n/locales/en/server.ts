@@ -885,4 +885,6 @@ export default {
     'Each account can have up to {{value0}} project-limited MCP connections. Revoke one you no longer use, or use an all-projects connection.',
   '대화를 시작한 사람이나 프로젝트 소유자만 이름을 바꿀 수 있습니다.':
     'Only the person who started the conversation or the project owner can rename it.',
+  'SQL로 답한 질문만 기준 질문으로 남깁니다.':
+    'Only a question answered with SQL is kept as a reference question.',
 } satisfies Record<keyof typeof ko, string>;
