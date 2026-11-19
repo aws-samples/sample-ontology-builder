@@ -15,6 +15,7 @@ import { SourceSettingsButton, SourceSettingsDialog } from '../source/SourceSett
 import type { View } from '../source/knowledge-focus';
 import { CONNECTION_ICON } from './connection-icon';
 import { displayValue, type SourceKind, type SourceSummary } from './KnowledgePanel';
+import '../../components/popup-scroll.css';
 
 const COMING: Partial<Record<SourceKind, 'modal.comingApis'>> = {
   apis: 'modal.comingApis',
