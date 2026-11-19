@@ -38,6 +38,11 @@ export default {
   sameLines: '同じ行 {{count}}行',
   discard: '変更を取り消す',
   keep: '変えてはいけない部分: {{parts}}',
+  about: {
+    'question/agent/system': '回答エージェントの話し方、聞き返し、回答の書き方',
+    'knowledge/steward/system': 'ナレッジを整理・提案するエージェントの振る舞い',
+    'mcp/server/instructions': '外部の MCP クライアントが Knoria のツールを使う方法',
+  },
   labels: {
     'question/agent/system': '回答エージェントの指示',
     'knowledge/steward/system': 'ナレッジ管理エージェントの指示',

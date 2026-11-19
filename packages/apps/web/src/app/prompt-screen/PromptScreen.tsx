@@ -61,7 +61,6 @@ export default function PromptScreen({ open, onClose }: { open: boolean; onClose
     staleTime: Infinity,
   });
   const [tab, setTab] = useState<(typeof TABS)[number]>('prompts');
-  const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [refused, setRefused] = useState<Record<string, PromptRefusal>>({});
@@ -195,8 +194,6 @@ export default function PromptScreen({ open, onClose }: { open: boolean; onClose
                   edited={edited}
                   unsaved={new Set(unsaved)}
                   refused={refused}
-                  filter={filter}
-                  onFilter={setFilter}
                 />
               )
             ) : (
