@@ -167,13 +167,9 @@
   padding-block: 0;
 }
 
-.agent-turn-history {
-  color: var(--muted);
-  font-size: var(--text-2xs);
-}
 .agent-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   column-gap: 12px;
   width: 100%;
@@ -181,9 +177,31 @@
   border: 0;
   background: none;
 }
-.agent-workspace > .conversation-activity-entry {
-  grid-area: 1 / 2;
-  min-height: 26px;
+/* Checked calculations awaiting their documents' evidence, folded beneath the stage. */
+.agent-checked-calculations {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+.agent-checked-calculations > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 32px;
+  list-style: none;
+  cursor: pointer;
+}
+.agent-checked-calculations > summary::-webkit-details-marker {
+  display: none;
+}
+.agent-checked-calculations > summary:hover {
+  color: var(--ink);
+}
+.agent-checked-calculations[open] > summary svg {
+  transform: rotate(180deg);
+}
+.agent-checked-calculations-body {
+  margin-top: 8px;
 }
 .agent-workspace > .agent-connection {
   grid-column: 1 / -1;
@@ -249,13 +267,6 @@
   .agent-workspace {
     column-gap: 10px;
   }
-}
-
-.agent-update-history {
-  margin-top: 12px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-  font-size: var(--text-xs);
 }
 
 .agent-connection {

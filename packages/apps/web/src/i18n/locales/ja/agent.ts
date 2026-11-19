@@ -11,6 +11,7 @@ export default {
   },
   preview: {
     title: '計算結果',
+    folded: '検証した計算結果を見る',
     waiting: '計算と結果の検証は完了しました。併せて示す文書の根拠を確認しています。',
   },
   calculation: {
@@ -55,6 +56,8 @@ export default {
   disconnected: '処理は続いています。再接続すると続きが表示されます。',
   moreParts: '確認中の部分がまだあります',
   trace: {
+    open: '進行の流れを見る',
+    meta: '{{count}}ステップ · {{seconds}}秒',
     at: '+{{ms}} ms',
     unfinished: '{{name}} · 完了せず',
     summary: '{{status}} · {{count}}ステップ · {{seconds}}秒',

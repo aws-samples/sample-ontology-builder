@@ -582,9 +582,6 @@ export default {
   },
   activity: {
     selection: 'Choice history',
-    evidence: 'Calculation evidence',
-    viewEvidence: 'View calculation evidence',
-    evidenceFor: 'View calculation evidence for {{question}}',
   },
   progress: {
     finished: '{{count}} finished',
@@ -608,7 +605,6 @@ export default {
     unavailable: '{{count}} restricted',
     viewAnswers: 'View results',
     choose: 'Make choices',
-    history: 'Progress history',
   },
   clarificationGroup: {
     applySame: 'Use this answer for {{count}} matching item(s)',

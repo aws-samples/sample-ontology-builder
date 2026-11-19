@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion, type Variants } from 'motion/react';
-import { Check, TriangleAlert, X } from 'lucide-react';
+import { Check, ChevronRight, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ThinkingMark } from '../../components/ThinkingIndicator';
 import './current-stage.css';
@@ -18,10 +18,19 @@ export type StageItem =
       lines: { text: string; tone?: 'lead' | 'said' }[];
       elapsed?: string;
     }
-  | { kind: 'settled'; key: string; tone: 'done' | 'interrupted'; text: string };
+  | {
+      kind: 'settled';
+      key: string;
+      tone: 'done' | 'interrupted';
+      text: string;
+      /** Opens where the turn's steps are read; the line is plain without it. */
+      onOpen?: () => void;
+      openLabel?: string;
+    };
 
-/** How long a finished stage rests on its check before the next takes its place. */
-const SETTLE_MS = 320;
+/** How long a finished stage rests, its name turned the done colour beside its check,
+ * before the next takes its place (the colour itself turns in about 260 ms). */
+const SETTLE_MS = 400;
 /** How long one stage's leaving and the next one's arrival take. */
 const SWAP_MS = 440;
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -94,9 +103,11 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
     return () => observer.disconnect();
   }, []);
 
-  // Leaving, a stage under way is shown done (or stopped, when the turn was).
-  const settling =
-    !same && held.kind === 'stage' && held.state === 'now'
+  // Leaving, a stage under way is shown done (or stopped, when the turn was). In place,
+  // the current item is drawn as it is now (its latest lines and handlers).
+  const settling = same
+    ? shown
+    : held.kind === 'stage' && held.state === 'now'
       ? {
           ...held,
           state:
@@ -152,18 +163,41 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
                 ))}
               </>
             ) : (
-              <motion.p className="current-stage-settled" variants={part}>
-                {settling.tone === 'interrupted' ? (
-                  <TriangleAlert size={14} aria-hidden="true" />
-                ) : (
-                  <Check size={14} aria-hidden="true" />
-                )}
-                <span>{settling.text}</span>
-              </motion.p>
+              <Settled item={settling} />
             )}
           </motion.div>
         </AnimatePresence>
       </div>
     </motion.div>
+  );
+}
+
+function Settled({ item }: { item: Extract<StageItem, { kind: 'settled' }> }) {
+  const mark =
+    item.tone === 'interrupted' ? (
+      <TriangleAlert size={14} aria-hidden="true" />
+    ) : (
+      <Check size={14} aria-hidden="true" />
+    );
+  if (!item.onOpen)
+    return (
+      <motion.p className="current-stage-settled" variants={part}>
+        {mark}
+        <span>{item.text}</span>
+      </motion.p>
+    );
+  return (
+    <motion.button
+      type="button"
+      className="current-stage-settled"
+      variants={part}
+      title={item.openLabel}
+      onClick={item.onOpen}
+    >
+      {mark}
+      <span>{item.text}</span>
+      <span className="visually-hidden">{item.openLabel}</span>
+      <ChevronRight size={13} className="current-stage-open" aria-hidden="true" />
+    </motion.button>
   );
 }
