@@ -9,7 +9,7 @@ from datetime import date
 from test_query_semantics import column, snapshot, table
 
 from core.knowledge.rdf import column_property, table_class
-from core.knowledge.semantics import COVERED
+from core.prompts import text
 from core.query import intent, sparql
 from core.query.sparql import (
     CONTRADICTORY,
@@ -120,18 +120,19 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # explicit denominator populations checked against hand-counted NULL worlds).
     # The reference-level join-ID rule is covered by test_intent_join_catalog's
     # synthetic prompt/schema checks; it has not yet had a live-model prompt-ab run.
-    # Every rule written (SYSTEM_ALL); knowledge showing no dynamics and no code set is
+    # Every rule written (system_all); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
-    assert COVERED in sparql.SYSTEM and COVERED not in intent.SYSTEM
-    assert "Write the period the question asks" in intent.SYSTEM
+    covered = text("query/semantics/covered")
+    assert covered in sparql.system() and covered not in intent.system()
+    assert "Write the period the question asks" in intent.system()
     assert (
-        hashlib.sha256(intent.SYSTEM_ALL.encode()).hexdigest()
+        hashlib.sha256(intent.system_all().encode()).hexdigest()
         == "c9aaef2050f8907edf0b3b38902953ced6386b942530bdac1e4088a22089ae6f"
     )
 
 
 def test_the_sparql_writer_is_told_a_text_date_is_a_plain_string():
-    assert "never typed with ^^xsd:date" in sparql.SYSTEM
+    assert "never typed with ^^xsd:date" in sparql.system()
 
 
 def test_sparql_written_under_answerable_false_is_asked_once_then_taken_or_refused():
@@ -231,12 +232,12 @@ def test_the_sparql_writer_alone_is_told_a_repeated_thing_is_counted_by_its_id()
     """Direct is not: told it, it joined the code dictionary for a code's name (measured)."""
     from core.query import direct
 
-    assert sparql.COUNTED in sparql.SYSTEM and "COUNT(?row)" in sparql.SYSTEM
-    assert "rows repeat" not in direct.SYSTEM
+    assert text("query/sparql/counted") in sparql.system() and "COUNT(?row)" in sparql.system()
+    assert "rows repeat" not in direct.system()
 
 
 def test_words_saying_who_asks_set_no_condition_and_are_not_asked_back():
     """L review fix 5 (case 35): "(관리자 계정 기준)" was asked back as a term. Who asks is
     the session's to say; the rule says such words set no row condition."""
-    assert "Words saying who is asking or as whom" in intent.SYSTEM
-    assert "never asked\n  back" in intent.SYSTEM
+    assert "Words saying who is asking or as whom" in intent.system()
+    assert "never asked\n  back" in intent.system()

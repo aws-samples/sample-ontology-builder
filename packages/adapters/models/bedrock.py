@@ -15,6 +15,7 @@ from botocore.config import Config
 
 from adapters.models.forced_tool import ForcedToolAsOutput
 from adapters.models.observed import ObservedClient, ObservedStreamingClient
+from adapters.persistence import prompt_sets
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,9 @@ def model_client(
     streaming: bool = False,
 ) -> Any:
     """A bedrock-runtime client asked as the profile's credentials, a forced tool call
-    asked as structured output (ForcedToolAsOutput)."""
+    asked as structured output (ForcedToolAsOutput). The prompts it is sent are read
+    from their stored set (core/prompts), wherever a model client is made."""
+    prompt_sets.install()
     drop_foreign_key()
     observer = ObservedStreamingClient if streaming else ObservedClient
     return ForcedToolAsOutput(

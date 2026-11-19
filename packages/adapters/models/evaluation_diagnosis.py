@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from adapters.models.bedrock import model_client
 from application.knowledge.evaluation_improvement_models import GeneratorCase
 from core.bedrock import price_of, tokens_of, usd
+from core.prompts import text
 from core.query.execution_trace import fingerprint
 
 RUNS_AS = {"diagnose_cases": ("api",)}
@@ -50,19 +51,7 @@ def request_for(cases: list[GeneratorCase], model: str) -> dict[str, Any]:
     properties["primary_cause"]["enum"] = CAUSES
     return {
         "modelId": model,
-        "system": [
-            {
-                "text": (
-                    "Diagnose recorded execution observations, not hidden answer correctness. "
-                    "You have no expected answers or grader feedback. Propose hypotheses only; "
-                    "do not "
-                    "invent customer identities, default regions, missing data or SQL changes. "
-                    "Use only supplied evidence_codes, list missing evidence explicitly. "
-                    "Keep each rationale to two short sentences. "
-                    f"Allowed causes: {', '.join(CAUSES)}. Reply in Korean."
-                )
-            }
-        ],
+        "system": [{"text": text("evaluation/diagnosis/system").format(causes=", ".join(CAUSES))}],
         "messages": [
             {
                 "role": "user",

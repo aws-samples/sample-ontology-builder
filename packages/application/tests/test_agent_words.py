@@ -1,4 +1,4 @@
-from application.questions.agent_loop import SYSTEM
+from application.questions.agent_loop import system
 from application.questions.agent_words import leaks, names_read, untrusted
 
 READ = [
@@ -69,7 +69,7 @@ def test_words_in_labels_and_document_names_are_not_flagged():
 
 
 def test_the_system_prompt_asks_for_labels_markdown_and_an_ask_back_over_a_guess():
-    words = SYSTEM[0]["text"]
+    words = system()[0]["text"]
     assert "labels" in words and "Never write metric, table, column" in words
     # A definition is asked back with choice buttons; a calculation is the engine's to ask.
     assert "never guess" in words and "Ask with clarify (kind term)" in words

@@ -291,6 +291,8 @@ class EvaluationRun(BaseModel):
     cases: list[ReferenceCase]
     today: date
     commit: str = ""
+    # The prompt set its cases ran (core/prompts): the deployed one, or a candidate's.
+    prompt_set: str = ""
     data_mode: Literal["live"] = "live"
     results: list[ReferenceResult] = []
     error: str = ""

@@ -5,11 +5,11 @@ synthetic."""
 from datetime import UTC, datetime
 
 from core.analysis.interpret import (
-    SYSTEM,
     ColumnMeaning,
     InterpretationResult,
     TableInterpretation,
     check,
+    system,
     tool_spec,
 )
 from core.analysis.profile import TableProfile
@@ -75,7 +75,7 @@ def test_the_model_is_asked_whom_an_exclusion_is_about_with_a_reason():
     assert {"entity", "row"} <= {v for o in scope["anyOf"] for v in o.get("enum", [])}
     assert "exclusion_scope_reason" in column["properties"]
     # The distinction is said generically: a flag on what rows refer to, a state of a row.
-    assert '"entity" when' in SYSTEM and '"row" when' in SYSTEM
+    assert '"entity" when' in system() and '"row" when' in system()
     # A scope with no exclusion is reported, not kept.
     stray = meaning(exclusion_scope="entity")
     [issue] = check(stray, TABLE, TableProfile(database="d", table="t", status="profiled"))

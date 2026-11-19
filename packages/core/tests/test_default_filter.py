@@ -588,7 +588,7 @@ def _reviewed_answer(model: Reviewed, later=()):
 def test_the_reviewer_is_told_the_default_scope_and_a_doubt_of_it_alone_is_ignored():
     import json
 
-    from core.query.review import SYSTEM
+    from core.query.review import system
 
     model = Reviewed(devices(), SCOPE_DOUBT, SCOPE_DOUBT)
     given = _reviewed_answer(model)
@@ -598,7 +598,7 @@ def test_the_reviewer_is_told_the_default_scope_and_a_doubt_of_it_alone_is_ignor
     assert told["default_scope"] == [
         {"term": OURS, "column": "dw.devices.customer_id", "values": ["c-001"]}
     ]
-    assert "defaulted" not in told and "default_scope" in SYSTEM
+    assert "defaulted" not in told and "default_scope" in system()
     # Its tail (the column alone, quoted as SQL writes it) is the same column.
     tail = SCOPE_DOUBT | {"column": '"customer_id"'}
     assert _reviewed_answer(Reviewed(devices(), tail)).fallthrough == []

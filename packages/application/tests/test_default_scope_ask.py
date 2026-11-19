@@ -386,11 +386,11 @@ def test_ontop_missing_the_default_twice_never_runs(database):
 
 
 def test_the_sparql_vocabulary_marks_the_default_as_required():
-    from core.query.sparql import SYSTEM_ALL, vocabulary
+    from core.query.sparql import system_all, vocabulary
 
     terms = {t["term"]: t for t in vocabulary(known())["terms"]}
     assert terms[OURS]["default_filter"] is True
-    assert "default_filter" in SYSTEM_ALL
+    assert "default_filter" in system_all()
 
 
 def test_a_figure_of_nothing_is_asked_back_with_the_figure_outside(database):

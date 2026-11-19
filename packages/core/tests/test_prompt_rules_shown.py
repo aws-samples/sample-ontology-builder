@@ -12,7 +12,8 @@ from test_plan_code_set import KNOWN as CODED
 from test_plan_entered import KNOWN as DYNAMIC
 from test_query_semantics import column, snapshot, table
 
-from core.knowledge.semantics import STICKY, shows_dynamics
+from core.knowledge.semantics import shows_dynamics
+from core.prompts import text
 from core.query import direct, intent, sparql
 
 PLAIN = snapshot(
@@ -57,13 +58,18 @@ BEFORE = {
     direct: "2b0eb8a03917df7bc35ccbd48babd09857e84a7aa2ab1a381ac95ddbfce811ab",
 }
 PATHS = [intent, sparql, direct]
+STICKY = text("query/semantics/sticky")
+
+
+def rule(path, name):
+    return text(f"query/{path.__name__.rsplit('.', 1)[-1]}/{name}")
 
 
 @pytest.mark.parametrize("path", PATHS, ids=lambda p: p.__name__.rsplit(".", 1)[-1])
 def test_knowledge_showing_neither_is_sent_the_prompt_as_it_was(path):
     assert not shows_dynamics(PLAIN)
     sent = path.system_for(PLAIN)
-    assert sent == path.SYSTEM
+    assert sent == path.system()
     assert hashlib.sha256(sent.encode()).hexdigest() == BEFORE[path]
     assert STICKY not in sent
 
@@ -74,19 +80,19 @@ def test_a_column_showing_dynamics_brings_the_lifecycle_rule_and_the_path_s_own_
     sent = path.system_for(DYNAMIC)
     assert STICKY in sent
     if path is not intent:
-        assert path.LIFECYCLE in sent  # how this path writes entries, after the rule
-    assert sent != path.SYSTEM
+        assert rule(path, "lifecycle") in sent  # how this path writes entries, after the rule
+    assert sent != path.system()
 
 
 @pytest.mark.parametrize("path", [intent, direct], ids=["intent", "direct"])
 def test_a_catalog_listing_a_code_set_brings_its_rule_alone(path):
     sent = path.system_for(CODED)
-    assert path.CODE_SETS in sent
+    assert rule(path, "code-sets") in sent
     assert (STICKY in sent) == shows_dynamics(CODED)
 
 
 def test_every_rule_shown_is_every_rule_written():
     for path in PATHS:
-        everything = path.SYSTEM_ALL
+        everything = path.system_all()
         assert STICKY in everything
-        assert len(everything) > len(path.SYSTEM)
+        assert len(everything) > len(path.system())

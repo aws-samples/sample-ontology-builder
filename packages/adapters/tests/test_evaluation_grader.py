@@ -129,7 +129,9 @@ def test_a_grade_s_cost_is_said_by_the_judge_s_model(monkeypatch):
 
 def test_a_grade_cut_at_its_tokens_is_asked_once_more_to_be_brief():
     """A cut grade was no grade (unverified): it is asked again, briefly, once."""
-    from adapters.models.evaluation import BRIEFLY, REASON_CHARACTERS
+    from adapters.models.evaluation import REASON_CHARACTERS, briefly
+
+    BRIEFLY = briefly()
 
     sent = []
 

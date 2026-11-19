@@ -2045,6 +2045,9 @@ export class AppStack extends Stack {
       KNORIA_COGNITO_CLIENT_ID: client.userPoolClientId,
       KNORIA_TABLE_NAME: props.table.tableName,
       KNORIA_ARTIFACT_BUCKET: props.artifacts.bucketName,
+      // The prompt set the functions run, stored by deploy-app under its hash
+      // (prompts/sets/<id>.json, core/prompts); not set, a function runs its own files.
+      KNORIA_PROMPT_SET: process.env.KNORIA_PROMPT_SET ?? '',
       // Reader deployment and draining older jobs precede explicit writer activation.
       KNORIA_SOURCE_MANIFEST_WRITES: process.env.KNORIA_SOURCE_MANIFEST_WRITES ?? '0',
       // Reader first: a change set linking a business meaning is written once the release
@@ -2415,6 +2418,8 @@ export class AppStack extends Stack {
           props.artifacts.arnForObjects('projects/*/knowledge/*'),
           props.artifacts.arnForObjects('projects/*/sources/*/context/*/revision.json'),
           props.artifacts.arnForObjects('projects/*/questions/*'),
+          // The prompt set it is pinned to (core/prompts), read and never written.
+          props.artifacts.arnForObjects('prompts/sets/*'),
           props.documents.arnForObjects('projects/*/documents/*'),
           props.documents.arnForObjects(
             'projects/*/document-collections/*/imports/*/manifest.json',
