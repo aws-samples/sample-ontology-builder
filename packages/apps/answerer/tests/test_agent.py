@@ -914,7 +914,7 @@ def test_a_split_part_that_asks_back_ends_the_turn_on_its_card(
     app.state.question_runner.split_questions = True
     routing = Model(tool("ask", {"question": compound}))
     receipt = create(client, as_user, connected, question=compound)
-    # Both parts run at once, nothing to pick (answer._split, 2026-11-19): the part asked
+    # Both parts run at once, nothing to pick (answer._split): the part asked
     # back ends the turn on its own card, which the model is not given to paraphrase.
     events = run(app, routing, connected, receipt["turn"]["id"])
     turn = enabled.get(connected, receipt["turn"]["id"], "alice")
@@ -1671,7 +1671,7 @@ def test_a_runner_that_lost_its_turn_stops_nothing_of_the_one_that_took_it_over(
 ):
     """A late failure of the runner whose lease was taken over (agent_stream._work): its
     end is not written, so it cancels none of the turn's data questions, which are the
-    new runner's now (review 72ad08d40 F4)."""
+    new runner's now."""
     from knoria_answerer import agent_stream
 
     stale, child = _running_with_child(enabled, connected, create(client, as_user, connected))
@@ -1734,7 +1734,7 @@ def test_a_retry_read_before_a_supersede_leaves_the_superseded_turn_shown_failed
 ):
     """A retry of the first question read its queued turn; the next question superseded
     it before the retry went on. The retry neither shows it running again nor returns its
-    earlier read (review 72ad08d40 F5)."""
+    earlier read."""
     from datetime import timedelta
 
     from application.questions.agent_models import TurnInput
@@ -1768,7 +1768,7 @@ def test_a_raced_request_naming_another_conversation_is_refused_not_given_that_t
 ):
     """Two intakes share a request id but name different conversations. The one that lost
     the race is held to the same request as an early retry is: refused, never answered
-    with the other conversation's turn (review 72ad08d40 F6)."""
+    with the other conversation's turn."""
     from datetime import UTC, datetime
 
     from application.questions.agent_models import TurnInput
