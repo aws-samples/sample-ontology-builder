@@ -1877,3 +1877,9 @@ rollback_check에 묶음 기록과 묶음 문서를 더했다(이전 릴리스�
   - 선택된 테이블 recall은 큰 프로젝트 변형 30문항에서 1.0, pagila 변형에서 0.972였다.
   - 고르기 recall은 큰 프로젝트에서 1.0 → 0.90으로 떨어졌다.
   - 파일은 `measure/*-variants-r1.jsonl`이다.
+
+## 2026-11-19 — 프롬프트 파일화와 S3 판본 고정
+
+- **프롬프트 파일 (a4c70a6f):** 모델에 보내는 프롬프트 49개를 `packages/core/prompts/**.md`로 옮겼다. 바이트는 그대로다(전후 58개 값의 해시가 같다). 코드는 호출 시점에 `text()`/`without()`로 읽는다.
+- **S3 판본 (226eace7):** `deploy-app`이 배포 직전에 프롬프트 묶음을 내용 해시로 `prompts/sets/<id>.json`에 저장하고(`knoria_ops prompts-push`), 함수를 그 id에 고정한다(`KNORIA_PROMPT_SET`). 평가 실행은 다른 저장 묶음(`prompt_set`)을 지정해 배포 전에 후보를 잴 수 있다. 실행의 fingerprint와 기록에 묶음 id가 남는다.
+- **보안 diff:** 배포된 `Knoria-App`과 `cdk diff Knoria-App --exclusively`로 96148b1d를 비교했다(`docs/local/review/security-diff-prompt-sets.log`). 바뀌는 IAM은 Answerer 실행 역할의 기존 `s3:GetObject` 문에 artifacts 버킷 `prompts/sets/*` 리소스 하나가 더해지는 것뿐이다. 다른 역할·액션·고객 역할 신뢰는 그대로다. API·worker 역할은 이미 버킷 객체를 읽는다. 사용자가 2026-11-19 승인했다. 롤백하면 IAM은 CDK 커밋과 함께 되돌아가고, 고정이 없는 함수는 패키지의 같은 파일을 읽는다.
