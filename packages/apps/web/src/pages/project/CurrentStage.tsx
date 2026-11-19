@@ -82,8 +82,9 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
   useLayoutEffect(() => {
     const el = content.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    // Unmeasured (not laid out): the box keeps its own height.
-    const measure = () => setHeight(el.offsetHeight || 'auto');
+    // To the fraction of a pixel, so a box whose content did not change does not move;
+    // unmeasured (not laid out), the box keeps its own height.
+    const measure = () => setHeight(el.getBoundingClientRect().height || 'auto');
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
