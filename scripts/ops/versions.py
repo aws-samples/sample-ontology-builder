@@ -34,6 +34,11 @@ def add(commands: Commands) -> None:
                 "--force", action="store_true", help="drop versions published since it was made"
             )
             decide.add_argument(
+                "--meant",
+                action="store_true",
+                help="the confirmed answers it breaks or changes are meant (refused without)",
+            )
+            decide.add_argument(
                 "--compare",
                 nargs=2,
                 metavar=("ACTIVE_KEY", "CANDIDATE_KEY"),
@@ -92,6 +97,7 @@ def decide_version(args: argparse.Namespace) -> None:
             "by": args.by,
             "evaluations": args.evaluation,
             **({"force": True} if getattr(args, "force", False) else {}),
+            **({"meant": True} if getattr(args, "meant", False) else {}),
             **({"compare": args.compare} if getattr(args, "compare", None) else {}),
             **({"other_days": True} if getattr(args, "other_days", False) else {}),
             **({"measurement_defect": True} if getattr(args, "measurement_defect", False) else {}),

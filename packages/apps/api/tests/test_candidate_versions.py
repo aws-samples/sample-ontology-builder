@@ -369,6 +369,7 @@ def worker(app, settings, monkeypatch):
 
     monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
     monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)
+    monkeypatch.setattr(analysis_worker, "_evaluation_store", lambda _: app.state.evaluations)
     # Evaluation and probes are operator actions: the analysis worker refuses them.
     return lambda event: operator_worker.handler(event, None)
 
@@ -446,9 +447,22 @@ def test_the_worker_promotes_and_discards_and_says_why_it_refuses(
 
 
 def _decide(client, as_user, project_id, number, action, user="alice", reason="검토 후 적용"):
+    """`action` on candidate `number`; a promotion on the impact its editor read."""
+    body: dict = {"reason": reason}
+    if action == "promote":
+        read = client.post(
+            f"/projects/{project_id}/knowledge/impact",
+            json={"candidate": number},
+            headers=as_user(user),
+        )
+        if read.status_code == 200:
+            body |= {"base_version": read.json()["base_version"]}
+            body |= {"impact_token": read.json()["impact_token"]}
+        else:  # refused as the promotion would be: what it is refused for is the test's
+            body |= {"base_version": 0, "impact_token": "unread"}
     return client.post(
         f"/projects/{project_id}/knowledge/versions/{number}/{action}",
-        json={"reason": reason},
+        json=body,
         headers=as_user(user),
     )
 
@@ -1036,3 +1050,94 @@ def test_two_runs_of_different_builds_are_compared_only_when_the_operator_says_s
 @pytest.fixture
 def client(reviewed_client):
     return reviewed_client
+
+
+def _held_question(app, project_id, metric_id, *, confirmed=True):
+    """A question answered on the active version over `metric_id`, confirmed."""
+    from datetime import UTC, datetime
+
+    from application.questions.question_store import Question
+    from core.query.answer import Answer
+    from core.query.spec import Measure, QuerySpec
+
+    spec = QuerySpec(answerable=True, measures=[Measure(metric=metric_id, label="건수")])
+    asked = Question(
+        id="question-held", project_id=project_id, question="전체 건수", asked_by="alice",
+        asked_at=datetime.now(UTC), status="answered",
+        verified_id="verified-1" if confirmed else "",
+        answer=Answer(question="전체 건수", knowledge_version=1, status="answered", message="",
+                      spec=spec, sql="SELECT 1"),
+    )  # fmt: skip
+    app.state.questions.put(asked)
+    return asked
+
+
+def _without_metric(app, project_id, number, metric_id):
+    """Candidate `number`'s knowledge with `metric_id` taken out, as a re-analysis that lost it."""
+    version = find_version(app.state.knowledge, project_id, number)
+    snapshot = load_snapshot(app.state.artifacts, version)
+    kept = [m for m in snapshot.metrics if m.id != metric_id]
+    assert len(kept) < len(snapshot.metrics)
+    app.state.artifacts.put_json(
+        version.snapshot_key, snapshot.model_copy(update={"metrics": kept}).model_dump_json()
+    )
+
+
+def test_a_candidate_that_breaks_a_confirmed_answer_is_applied_only_when_it_is_meant(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    active = load_snapshot(app.state.artifacts, app.state.knowledge.active(project_id))
+    metric = active.metrics[0].id
+    _held_question(app, project_id, metric)
+    _without_metric(app, project_id, 2, metric)
+    root = f"/projects/{project_id}/knowledge"
+    read = client.post(f"{root}/impact", json={"candidate": 2}, headers=as_user("alice")).json()
+    [broken] = read["differing"]
+    assert (broken["how"], broken["confirmed"], read["safe"]) == ("breaks", True, False)
+    body = {
+        "reason": "검토",
+        "base_version": read["base_version"],
+        "impact_token": read["impact_token"],
+    }
+    refused = client.post(f"{root}/versions/2/promote", json=body, headers=as_user("alice"))
+    assert refused.status_code == 409
+    assert (
+        refused.json()["detail"]["code"] == "knowledge.held_answers" and "전체 건수" in refused.text
+    )
+    # A reading of other changes, or of the version before, is not this one.
+    stale = {**body, "impact_token": "other"}
+    stale_read = client.post(f"{root}/versions/2/promote", json=stale, headers=as_user("alice"))
+    assert stale_read.json()["detail"]["code"] == "knowledge.impact_stale"
+    unread = {"reason": "검토"}
+    assert (
+        client.post(f"{root}/versions/2/promote", json=unread, headers=as_user("alice")).status_code
+        == 422
+    )
+    meant = {**body, "acknowledge_unverified": True}
+    promoted = client.post(f"{root}/versions/2/promote", json=meant, headers=as_user("alice"))
+    assert promoted.status_code == 200 and promoted.json()["version"] == 2
+
+
+def test_a_candidate_breaking_only_an_unconfirmed_answer_needs_no_consent(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    active = load_snapshot(app.state.artifacts, app.state.knowledge.active(project_id))
+    _held_question(app, project_id, active.metrics[0].id, confirmed=False)
+    _without_metric(app, project_id, 2, active.metrics[0].id)
+    assert _decide(client, as_user, project_id, 2, "promote").status_code == 200
+
+
+def test_the_operator_promotion_holds_a_confirmed_answer_back_as_the_screen_does(
+    app, client, project_id, as_user, connector, worker
+):
+    candidate(app, client, project_id, as_user, connector)
+    active = load_snapshot(app.state.artifacts, app.state.knowledge.active(project_id))
+    _held_question(app, project_id, active.metrics[0].id)
+    _without_metric(app, project_id, 2, active.metrics[0].id)
+    event = {"action": "promote_version", "project_id": project_id, "version": 2, "reason": "x"}
+    refused = worker(event)
+    assert "확인된 질문 1개('전체 건수')" in refused["refused"]
+    assert app.state.knowledge.active(project_id).version == 1
+    assert worker({**event, "meant": True})["version"] == 2
