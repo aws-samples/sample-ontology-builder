@@ -1,8 +1,8 @@
 """Refuse a deploy whose commit does not contain the release running.
 
 A hotfix deployed off a release tag and not merged into main is undone by the next
-deploy from main: release 6 (03e60acc) took 5.1.1's window refusal (fa66d6dd) back out of
-the live app on 2026-10-01. So deploy-app asks, before cdk, that the commit stamped on
+deploy from main, which takes the hotfix back out of the live app. So deploy-app asks,
+before cdk, that the commit stamped on
 the running app (KNORIA_COMMIT) be an ancestor of HEAD. A rollback is the one deploy that
 goes back on purpose: rollback_to.py says so with KNORIA_ROLLBACK=1. Anything else that
 must deploy around it (the first deploy after the history rewrite, whose live stamp names

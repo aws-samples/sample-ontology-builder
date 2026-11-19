@@ -1,6 +1,6 @@
 """A test's git never reaches the repository it runs in. A commit hook runs the suite with
 that repository's GIT_DIR and GIT_INDEX_FILE set: a test's `git init` in a temporary
-directory then marked the shared repository bare (2026-09-28)."""
+directory would otherwise mark the shared repository bare."""
 
 import subprocess
 import sys

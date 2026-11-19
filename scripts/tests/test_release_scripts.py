@@ -357,8 +357,8 @@ def test_deploy_gates_stop_before_deploy_app(world, settings, code):
 
 
 def test_a_function_that_stops_answering_takes_its_split_flag_with_it(world):
-    # 2026-10-10: the MCP function handed its questions to a worker of its own, dropping
-    # the question engine and the split flag together; the answering functions kept theirs.
+    # The MCP function hands its questions to a worker of its own, dropping the question
+    # engine and the split flag together; the answering functions keep theirs.
     diff = (
         "[~] AWS::Lambda::Function Mcp M\n"
         " ├─ [-] Removed: .KNORIA_SPEC_ENGINE\n"

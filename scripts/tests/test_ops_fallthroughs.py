@@ -1,6 +1,6 @@
 """knoria_ops fallthroughs: why the QuerySpec did not answer, from the stored questions,
 counted by refusal code and then shape, ids to look at. It replaces the plan shadow's
-report (5b, 2026-10-07): what to plan next is read from the fall-throughs."""
+report: what to plan next is read from the fall-throughs."""
 
 import sys
 from datetime import UTC, datetime, timedelta

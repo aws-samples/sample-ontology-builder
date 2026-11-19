@@ -6,8 +6,8 @@
 
 The schema is the API's own (FastAPI, from its pydantic models), so the screen's types
 cannot drift from the API: a model changed without them fails the check. The hook runs it
-because no test module imports the models it reads (a field added to QuerySpec reached main
-with stale types, 2026-10-03).
+because no test module imports the models it reads (otherwise a field added to QuerySpec
+could reach main with stale types).
 """
 
 import json

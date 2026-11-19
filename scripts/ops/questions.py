@@ -64,7 +64,7 @@ def ask_questions(args: argparse.Namespace) -> None:
 
 def owner(projects: ProjectRepository, project_id: str, role: type[Role]) -> str:
     """The project's first owner: a question is answered within its asker's membership and
-    scope, and a sub that is no member is refused (7b9fc918f), so ops asks as a member."""
+    scope, and a sub that is no member is refused, so ops asks as a member."""
     owners: list[str] = sorted(m.sub for m in projects.members(project_id) if m.role == role.OWNER)
     if not owners:
         raise SystemExit(f"{project_id}: no owner to ask as; pass --as <member sub>")

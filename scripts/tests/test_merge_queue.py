@@ -1,6 +1,6 @@
 """A merge that would make an accepted unit, waiting its turn, conflict is refused before it
-lands (scripts/merge_queue.sh): 2026-10-03, a plan unit merged first removed a code another
-unit's table still listed, and that unit had to merge main in once more."""
+lands (scripts/merge_queue.sh): a unit merged first that removes a code another unit's
+table still lists makes that unit merge main in once more."""
 
 import os
 import subprocess
