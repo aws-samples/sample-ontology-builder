@@ -211,7 +211,11 @@ export function ImpactView({
           {differing.map((r) => (
             <li key={r.question_id} data-how={r.how}>
               <span>
-                {r.confirmed && <b className="impact-confirmed">{t('impact.confirmed')}</b>}
+                {r.confirmed ? (
+                  <b className="impact-confirmed">{t('impact.confirmed')}</b>
+                ) : (
+                  r.referenced && <b className="impact-confirmed">{t('impact.referenced')}</b>
+                )}
                 <em>{t(`impact.question.${r.how}`)}</em> {r.question}
               </span>
               {r.how === 'breaks' ? (
