@@ -187,7 +187,7 @@ def answer_view(
     columns = answer.get("columns") or []
     # Rows cut at those shown: how many there are, counted (core Answer.total_rows), else
     # unknown and more than shown. Said in so many words beside them: their number shown
-    # is never the count (2026-10-28: "1,000건입니다" of 14,181).
+    # is never the count (not "1,000건입니다" of 14,181).
     counted = answer.get("total_rows") if data_cut else None
     if data_cut:
         found["row_count"] = row_count_said(len(original), counted)

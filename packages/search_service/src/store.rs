@@ -85,7 +85,7 @@ fn project_of_key(key: &str) -> Option<&str> {
 // A put leaves its rows out of the indexes (a search reads them all the same, flat): the
 // table is tidied — small files compacted, new rows indexed, old versions pruned — once
 // this many rows wait or this many small files have gathered. Each put tidying took about
-// 2 s (2026-11-17: a document's few chunks a put).
+// 2 s (a document's few chunks a put).
 const TIDY_ROWS: usize = 2000;
 const TIDY_FRAGMENTS: usize = 64;
 

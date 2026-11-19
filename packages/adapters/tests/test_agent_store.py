@@ -102,7 +102,7 @@ def test_stale_writer_cannot_undo_cancel_and_completed_turn_releases_slot(store)
 def test_concurrent_intake_only_admits_one_agent(store):
     """Four intakes each read the user's slot free before any of them writes it: the slot's
     conditional write admits one, the stale reads admit no second. moto applies a
-    transaction without DynamoDB's isolation (two at once may both pass, CI 2026-10-11), so
+    transaction without DynamoDB's isolation (two at once may both pass, as CI saw), so
     the writes are taken one at a time here: the condition is what is tested, DynamoDB's
     own isolation is what it relies on."""
     all_read = threading.Barrier(4)

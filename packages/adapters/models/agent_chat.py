@@ -27,7 +27,7 @@ CACHE_POINT = {"cachePoint": {"type": "default"}}
 
 
 def cached(request: dict[str, Any], *, read_next: bool = True) -> dict[str, Any]:
-    """`request` with its prefix cached (Bedrock prompt caching, checked 2026-10-28: the
+    """`request` with its prefix cached (Bedrock prompt caching: the
     Claude 5.5 models take up to 4 points, from 512 tokens of prefix, in tools, system and
     messages, read in that order): a point after the tools, one after the system prompt
     (a response language's instruction a client adds after it is cached with the
@@ -38,7 +38,7 @@ def cached(request: dict[str, Any], *, read_next: bool = True) -> dict[str, Any]
     `read_next` False: no point after the last message, for the turn's final compose,
     whose transcript no later request sends as its prefix. Its write (1.25x the input)
     would be read by nothing: the compose request itself never reads the tool loop's
-    (2026-10-31, Sonnet 5.5 on Bedrock: a structured-output format leaves only the tools
+    (Sonnet 5.5 on Bedrock: a structured-output format leaves only the tools
     read, a thinking change none, and the loop's tools are not the compose's)."""
     # Normalize before choosing cache boundaries. The loop may have changed its tools
     # or compacted results; compose changes the request's format as well. Never cache
