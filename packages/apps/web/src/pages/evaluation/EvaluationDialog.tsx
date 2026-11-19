@@ -380,6 +380,7 @@ function EvaluationWorkspace({
                 onEdit={setEditor}
                 onArchive={(c) => archive.mutate(c)}
                 busy={archive.isPending}
+                unpaired={new Set(cases.data?.unpaired ?? [])}
               />
               {(page > 1 || next) && (
                 <EvaluationPager

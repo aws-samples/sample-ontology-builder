@@ -418,7 +418,9 @@ test('memoized results adopt new actions, selected card and inherited conditions
   const { container, rerender } = render(
     <RequestResults {...shared} plan={plan} pickedId="first" />,
   );
-  expect(screen.queryByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: '이 답이 맞아요 · 확인한 답으로 남기기' }),
+  ).toBeNull();
   const openDesk = vi.fn(),
     verify = vi.fn();
   const nextActions = { ...actions, openDesk, verify };
@@ -443,7 +445,9 @@ test('memoized results adopt new actions, selected card and inherited conditions
   await userEvent.click(within(firstCard).getByRole('button', { name: '자세히 보기' }));
   expect(openDesk).toHaveBeenCalledWith(first.id);
   // Verification lives inside the selected answer's details, not on its card.
-  expect(screen.queryByRole('button', { name: '이 답이 맞아요 · 예시로 남기기' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: '이 답이 맞아요 · 확인한 답으로 남기기' }),
+  ).toBeNull();
   rerender(<RequestResults {...shared} plan={{ ...plan, questions: [] }} />);
   expect(screen.queryByText('first value')).toBeNull();
   expect(screen.queryByText('second value')).toBeNull();

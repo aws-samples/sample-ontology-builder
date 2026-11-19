@@ -322,8 +322,9 @@ export default {
   paths: {
     doubtedKept:
       '検証で質問と別の計算かもしれないと判断しましたが、他の経路も答えられませんでした: {{problem}}',
-    verify: 'この答えで正しい · 例として残す',
-    verified: '例として残しました: 似た質問の参考にします',
+    verify: 'この答えで正しい · 確認済みの答えとして残す',
+    verified: '確認済み: 似た質問の参考にし、知識が変わっても値が同じかを確かめます',
+    unpaired: '基準の質問がありません · もう一度残す',
     tryingOntop: 'QuerySpecで表せないため、Ontopで解き直しています',
     tryingDirect: '先の経路で答えられないため、モデルがSQLを直接書いています',
     byOntop: 'QuerySpecで表せないため、Ontopの経路で答えました',

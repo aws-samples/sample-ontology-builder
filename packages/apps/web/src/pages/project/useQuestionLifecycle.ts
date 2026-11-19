@@ -15,6 +15,7 @@ import {
   type AnswerEvent,
   type Following,
 } from '../../lib/answerStream';
+import { evaluationKeys } from '../../lib/evaluations';
 import { keys } from '../../lib/query-keys';
 import { ApiError } from '../../lib/api';
 import { mergeQuestionSnapshot, newestQuestion } from '../../lib/question-cache';
@@ -326,7 +327,12 @@ export function useQuestionLifecycle({
   });
   const verify = useMutation({
     mutationFn: (id: string) => questionsApi.verify(projectId, id),
-    onSuccess: (question) => refresh(question.conversation_id),
+    onSuccess: (question) => {
+      refresh(question.conversation_id);
+      // A confirmed answer is kept as a reference case too.
+      void queryClient.invalidateQueries({ queryKey: evaluationKeys.cases(projectId) });
+      void queryClient.invalidateQueries({ queryKey: keys.verified(projectId) });
+    },
   });
   const refresh = (conversationId: string) => {
     void queryClient.invalidateQueries({ queryKey: keys.conversation(projectId, conversationId) });
