@@ -35,7 +35,11 @@ export default {
     refused: 'Not saved: needs a fix',
   },
   diff: 'Compare with repository',
-  noDiff: 'Same as the repository set.',
+  noDiff: 'Same as the repository',
+  noDiffHint:
+    'No line has changed yet. Turn the switch off and edit; the changed lines then show here against the repository’s.',
+  textSize: '{{lines}} lines · {{chars}} characters',
+  changedLines: 'lines differ from the repository',
   sameLines: '{{count}} unchanged lines',
   sameLines_one: '1 unchanged line',
   discard: 'Discard change',

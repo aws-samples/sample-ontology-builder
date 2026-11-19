@@ -32,7 +32,11 @@ export default {
     refused: '저장 안 됨: 고쳐야 함',
   },
   diff: '레포 판과 비교',
-  noDiff: '레포 판과 같습니다.',
+  noDiff: '레포 판과 같습니다',
+  noDiffHint:
+    '아직 바꾼 줄이 없습니다. 스위치를 끄고 편집기에서 고치면, 여기서 바뀐 줄을 레포 판과 나란히 볼 수 있습니다.',
+  textSize: '{{lines}}줄 · {{chars}}자',
+  changedLines: '줄이 레포 판과 다릅니다',
   sameLines: '같은 줄 {{count}}개',
   discard: '변경 취소',
   keep: '바꾸지 말아야 할 부분: {{parts}}',
