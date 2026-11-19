@@ -47,6 +47,7 @@ export function ImpactView({
   projectId,
   changes,
   applies = [],
+  candidate,
   onAllowed,
   onRead,
 }: {
@@ -54,6 +55,8 @@ export function ImpactView({
   changes: Change[];
   /** Waiting change sets applied with them. */
   applies?: string[];
+  /** A candidate version read as it is, instead of changes (promoting it). */
+  candidate?: number;
   /** Told whether applying may go ahead: known safe, or the person said it is meant. */
   onAllowed?: (allowed: boolean) => void;
   /** Told the impact read, so an apply can name the reading it was allowed on. */
@@ -65,8 +68,14 @@ export function ImpactView({
   const [shown, setShown] = useState(SHOWN_QUESTIONS);
   const [reviewingEvaluation, setReviewingEvaluation] = useState(false);
   const impact = useQuery({
-    queryKey: keys.knowledge.impact(projectId, changes, applies, true),
-    queryFn: () => knowledgeApi.impact(projectId, { changes, applies, run: true }),
+    queryKey: keys.knowledge.impact(projectId, changes, applies, true, candidate),
+    queryFn: () =>
+      knowledgeApi.impact(projectId, {
+        changes,
+        applies,
+        run: true,
+        ...(candidate != null ? { candidate } : {}),
+      }),
     staleTime: 60_000,
     retry: false,
   });
@@ -97,7 +106,14 @@ export function ImpactView({
       (summary
         ? (summary.needs_acknowledgement ?? summary.unverified + summary.failed) > 0
         : true));
-  const identity = JSON.stringify([changes, applies, data, evaluated?.id, evaluated?.revision]);
+  const identity = JSON.stringify([
+    changes,
+    applies,
+    candidate,
+    data,
+    evaluated?.id,
+    evaluated?.revision,
+  ]);
   const meant = consent === identity;
   const baseline = data ? (data.confirmed_read ?? data.questions_read) > 0 : false;
   const conflicts = data?.conflicts ?? [];
