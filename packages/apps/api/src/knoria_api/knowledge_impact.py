@@ -25,7 +25,7 @@ from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import QuestionRepository
 from core.analysis.athena import QueryResult
 from core.knowledge.edit import Change, EditError, apply_changes
-from core.knowledge.impact import Asked, Reached, Reread, reached, reread
+from core.knowledge.impact import Asked, Reached, Reread, effects, reached, reread
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.evaluate import same_result
 from core.query.row_policy import certified_sql
@@ -72,6 +72,9 @@ class Impact(BaseModel):
     base_version: int
     reached: list[Reached]
     reached_total: int
+    # Of every reached record (not only those shown): how many break answers, may change
+    # them, or change only words (impact.Effect).
+    effects: dict[str, int] = {}
     questions_read: int
     counts: dict[str, int]
     # Questions whose reading differs, most serious first; confirmed ones before others.
@@ -224,6 +227,7 @@ def impact(
         base_version=before.version,
         reached=found[:SHOWN_REACH],
         reached_total=len(found),
+        effects=effects(found),
         questions_read=len(readings),
         counts=counts,
         differing=differing[:40],

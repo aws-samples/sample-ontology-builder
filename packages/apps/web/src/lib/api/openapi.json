@@ -22650,6 +22650,14 @@
       "type": "integer",
       "title": "Reached Total"
      },
+     "effects": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Effects",
+      "default": {}
+     },
      "questions_read": {
       "type": "integer",
       "title": "Questions Read"
@@ -28647,6 +28655,16 @@
       "type": "string",
       "title": "Through",
       "default": ""
+     },
+     "effect": {
+      "type": "string",
+      "enum": [
+       "breaks",
+       "answers",
+       "words"
+      ],
+      "title": "Effect",
+      "default": "answers"
      }
     },
     "type": "object",

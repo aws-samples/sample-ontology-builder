@@ -270,6 +270,11 @@ def test_removing_a_metric_breaks_the_confirmed_question_that_counts_with_it(
     assert found["safe"] is False
     rows = scoped(project_id, ROWS_METRIC)
     assert {"kind": "metric", "id": rows, "how": "removed"}.items() <= found["reached"][0].items()
+    # A removed metric breaks answers: counted apart from those that may change or only
+    # change words.
+    assert found["reached"][0]["effect"] == "breaks"
+    assert found["effects"]["breaks"] >= 1
+    assert sum(found["effects"].values()) == found["reached_total"]
 
 
 def test_a_new_word_reaches_the_term_and_changes_no_answer(client, project_id, as_user):
