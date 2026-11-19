@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "project-rollback"
 SOURCE = "source-rollback"
 RUN = "run-rollback"
-# A run whose record is over a DynamoDB item (2026-10-26): kept whole in S3, the item its
+# A run whose record is over a DynamoDB item: kept whole in S3, the item its
 # counts and status.
 LARGE_RUN = "run-rollback-large"
 LARGE_PAIRS = 1_500
@@ -52,18 +52,18 @@ CHAT = "chat-rollback"
 VERIFIED = "verified-rollback"
 DOCUMENT = "document-rollback"
 FAILED_DOCUMENT = "document-rollback-failed"
-# A document waiting its turn in the analysis queue (2026-10-14): processing, a ticket.
+# A document waiting its turn in the analysis queue: processing, a ticket.
 QUEUED_DOCUMENT = "document-rollback-queued"
 WITHDRAWN_DOCUMENT = "document-rollback-withdrawn"
 REMEMBERED_CHANGE = "change-rollback-remembered"
-# A document collection (2026-10-14): its records and a document of its own record kind.
+# A document collection: its records and a document of its own record kind.
 COLLECTION = "collection-rollback"
 COLLECTION_IMPORT = "import-rollback"
 BUNDLE_DOCUMENT = "bundle-document-rollback"
-# A web site as a document source (2026-10-17): its record, and its collection's import
+# A web site as a document source: its record, and its collection's import
 # made by the server (origin "web"), its document read by a tier (source.reading).
 WEB_SOURCE = "web-rollback"
-# Conversations deleted (2026-10-16), in a project of their own: one finished, one stopped
+# Conversations deleted, in a project of their own: one finished, one stopped
 # right after it was hidden, and one kept beside them; a question of the finished one kept
 # for the example confirmed from it.
 DELETING = "project-rollback-deleting"
@@ -269,12 +269,12 @@ def _snapshot() -> Any:
                 ],
                 grain="유저 1명",
                 grain_columns=["user_id"],
-                # Known to a newer tree only: what its rows are in time (2026-10-21).
+                # Known to a newer tree only: what its rows are in time.
                 time_character="current_state",
                 key_columns=["user_id"],
                 key_verified=True,
                 unique_sets=[["user_id"]],
-                # Known to a newer tree only: a set counted not one value a row (2026-10-28).
+                # Known to a newer tree only: a set counted not one value a row.
                 counted_not_unique=[["joined_at"]],
                 rows=1000,
             ),
@@ -343,7 +343,7 @@ def _snapshot() -> Any:
                 coverage=0.98,
                 # Known to a newer tree only, dropped by one that does not know it.
                 parent_unique=True,
-                # Known to a newer tree only (2026-10-21): the share of a default filter's
+                # Known to a newer tree only: the share of a default filter's
                 # scope the join meets (knowledge/scope_coverage.py).
                 scope_coverage={"game.users.country=KR": 0.0},
             ),
@@ -433,7 +433,7 @@ def _snapshot() -> Any:
                 time_column="paid_at",
             ),
         ],
-        # Known to a newer tree only (2026-10-21): a word naming metrics defined apart
+        # Known to a newer tree only: a word naming metrics defined apart
         # (knowledge/name_collisions.py).
         name_collisions=[
             NameCollision(word="결제", metrics=["game.payments.payers", "game.payments.revenue"])
@@ -447,10 +447,10 @@ def _snapshot() -> Any:
                 added_by=USER,
                 added_at=AT,
                 i18n=forms("주요 국가"),
-                # Known to a newer tree only (2026-11-17): the business meaning it is one of.
+                # Known to a newer tree only: the business meaning it is one of.
                 meaning_id=MEANING,
             ),
-            # Known to a newer tree only (2026-10-19): a person's default filter, the
+            # Known to a newer tree only: a person's default filter, the
             # asker's own scope (query/default_filter.py).
             TermKnowledge(
                 term="우리 범위",
@@ -467,7 +467,7 @@ def _snapshot() -> Any:
         # Known to a newer tree only: a family a person confirmed is one population in
         # parts (its measurement), and the edit that confirmed it, replayed by that tree.
         partitioned_families=[_partitioned()],
-        # Known to a newer tree only (2026-11-17): a meaning a person linked, its edit
+        # Known to a newer tree only: a meaning a person linked, its edit
         # replayed by that tree (an older one replays no kind it does not know).
         meanings=[_meaning()],
         edits=[
@@ -619,8 +619,8 @@ def _answer(notes: list[Any]) -> Any:
 
 
 def _plan_answered() -> Any:
-    """One spec answered on the answer path, by the plan compiler (the only one since
-    phase 1 went, 2026-10-07): what it stored must be read back as it was stored."""
+    """One spec answered on the answer path, by the plan compiler (the only one): what it
+    stored must be read back as it was stored."""
     from core.analysis.athena import QueryResult
     from core.query.answer import answer
     from core.query.engines import ReplayEngine
@@ -683,7 +683,7 @@ def _write() -> dict[str, Any]:
     from application.questions.evaluation import CaseResult, EngineResult, EvaluationReport
 
     # The reader runs in the deployed release's tree too, from before questions.py was
-    # split (2026-10-06): its names are read from wherever that tree keeps them.
+    # split: its names are read from wherever that tree keeps them.
     try:
         from application.questions.pins import Pins, TablePin
         from application.questions.question_runner import QuestionRunner
@@ -725,7 +725,7 @@ def _write() -> dict[str, Any]:
         TableInterpretation,
     )
 
-    # Likewise from before link.py was split (2026-10-07).
+    # Likewise from before link.py was split.
     try:
         from core.analysis.link_axes import Axis
         from core.analysis.link_relationships import (
@@ -848,7 +848,7 @@ def _write() -> dict[str, Any]:
         finished_at=AT + timedelta(minutes=4),
         text="확인한 정의에 따른 결과입니다.",
         question_ids=[QUESTION],
-        # The passages its answer cites, for its result card (agent_evidence, 2026-10-29).
+        # The passages its answer cites, for its result card (agent_evidence).
         document_evidence=[
             DocumentPassage(
                 document_id=DOCUMENT,
@@ -865,7 +865,7 @@ def _write() -> dict[str, Any]:
     agent.advance("understand")
     agent.advance("query", "rollback-query", stage="queryspec", step="query")
     # What the person was told while it worked, and its result shown before its words
-    # (agent_steps, 2026-10-24): the release before reads past both.
+    # (agent_steps): the release before reads past both.
     note_ready(
         agent,
         "rollback-query",
@@ -990,7 +990,7 @@ def _write() -> dict[str, Any]:
         TermUpdate(term="주요 국가", default_filter=False),
     ]
     # A newer tree's proposal for review (knoria_ops partitions --propose): a change set of
-    # a kind the release before (062d7a51) does not know, so its change sets fail to read.
+    # a kind the release before does not know, so its change sets fail to read.
     # Written only once KNORIA_FAMILY_PARTITIONS=1 (partitions.writes_enabled), after the
     # release a rollback goes to reads it: checked here as it is set.
     from core.knowledge.partitions import writes_enabled
@@ -1006,7 +1006,7 @@ def _write() -> dict[str, Any]:
                 origin="ops",
             )
         )
-    # A meaning a person links (2026-11-17): written only once KNORIA_MEANING_WRITES=1
+    # A meaning a person links: written only once KNORIA_MEANING_WRITES=1
     # (meanings.writes_enabled), after the release a rollback goes to reads it.
     from core.knowledge.meanings import writes_enabled as meaning_writes
 
@@ -1088,8 +1088,8 @@ def _write() -> dict[str, Any]:
             summary="운영 정책",
             concepts={"game": 1},
             failed_batches={1: "Task timed out"},
-            # A pinned content version, its quality and its semantic index (2026-10-12); a
-            # note of its reading beside the issues (2026-10-13).
+            # A pinned content version, its quality and its semantic index; a note of its
+            # reading beside the issues.
             quality=DocumentQuality(
                 state="partial",
                 segments=2,
@@ -1101,7 +1101,7 @@ def _write() -> dict[str, Any]:
             processing_version=1,
             processing_started_at=AT,
             search_indexed=True,
-            # Its chunks in the search collection (2026-11-17): a release before drops it on
+            # Its chunks in the search collection: a release before drops it on
             # write-back, which is what makes this one load the document again.
             search_index="opensearch-1",
         )
@@ -1645,8 +1645,8 @@ def _expansion_fixture() -> dict[str, Any]:
 
 
 def _metric_readings_fixture() -> dict[str, Any]:
-    """An analysis's readings of its metrics, kept beside the knowledge (2026-11-04,
-    metric_readings): a run's rows written, its head recorded, the project's epoch."""
+    """An analysis's readings of its metrics, kept beside the knowledge
+    (metric_readings): a run's rows written, its head recorded, the project's epoch."""
     from adapters.persistence.artifacts import S3ArtifactStore
     from adapters.persistence.expansion_store import DynamoExpansionRepository
     from application.knowledge.metric_readings import EPOCH, MetricReadings, head_key, row_key
@@ -1681,7 +1681,7 @@ def _metric_readings_fixture() -> dict[str, Any]:
 
 
 def _document_definition_fixture() -> dict[str, Any]:
-    """A document's definitions as they publish (2026-10-21, document_definitions.register):
+    """A document's definitions as they publish (document_definitions.register):
     one of a word a metric defines otherwise (its term candidate, its case classified a
     decision, the card's context with the definition beside its need), one of no metric's
     word (a source candidate, classified so)."""
@@ -1765,7 +1765,7 @@ def _document_definition_fixture() -> dict[str, Any]:
                 term=term,
                 text=text,
                 evidence=Evidence(segment=i, quote=text, start=0, end=len(text)),
-                # Its words prepared in another language (2026-10-23): carried onto the
+                # Its words prepared in another language: carried onto the
                 # card's alternative and kept beside its candidate (DISPLAY_TEXT#).
                 i18n={
                     "ja": TextForm(
@@ -2078,8 +2078,8 @@ def _document_content(artifacts: Any) -> None:
             ],
             merged_ranges=["A1:A2"],
             issues=["차트의 시각적 배치는 렌더링이 필요합니다."],
-            # A Markdown file's picture not uploaded with it, and what prepared its text
-            # (2026-10-13): kept on the same segment so one read covers both.
+            # A Markdown file's picture not uploaded with it, and what prepared its text:
+            # kept on the same segment so one read covers both.
             referenced_images=[ReferencedImage(src="main.jpg", alt="매출 화면", start=0, end=5)],
             prepared_by="markdown-1",
             analysis=PageAnalysis(
@@ -2108,7 +2108,7 @@ def _document_content(artifacts: Any) -> None:
                     text="매출을 집계한다",
                     evidence=evidence,
                     # Its words prepared in another language with the analysis
-                    # (2026-10-23, core.documents.texts).
+                    # (core.documents.texts).
                     i18n={
                         "en": TextForm(
                             description="Sales are totalled",
@@ -3437,7 +3437,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         need = DecisionNeed.model_validate(context.data["need"])
         assert need.affected and len(need.alternatives) >= 2
         assert repo.get(project, "DECISION_CONTEXT#" + data["source"][1]) is None
-        # The pending comparison's row (2026-10-21) is one the release before never reads;
+        # The pending comparison's row is one the release before never reads;
         # its candidate is an open candidate as any other.
         waiting = repo.get(project, "CANDIDATE#" + data.get("pending", data["source"][0]))
         assert waiting is not None and Candidate.model_validate(waiting.data).status == "open"

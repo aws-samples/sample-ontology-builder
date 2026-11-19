@@ -4,17 +4,17 @@ A bench's model client is wrapped: each call's cost is added from its usage at t
 prices (input, cache write, cache read, output), and the call that would pass the
 ceiling is not made: BudgetSpent is raised before it, with what was spent. A call made
 holds its bound against the ceiling until it returns (then its cost), so calls in
-parallel cannot pass it together, whatever the workers (2026-10-04: $4.69 against $1.80
-on six cold writes a side at once, the bound of each counted only on return). The next
+parallel cannot pass it together, whatever the workers (counted only on return, six
+cold writes a side at once spent more than twice the ceiling). The next
 call's cost is bounded from its prompt: the part before its cache point read (a prefix
 this client sent within the cache's five minutes) or written (one it did not), the rest
 at the input price, a fifth again for the estimate's error, and every answer token.
 
-Why a ceiling in code: two measurements on 2026-09-29 spent past what was approved (a
-prefill probe $5.2 against $3; a linking bench $9.5 against $1-3). The second ran its
-first calls in parallel, so each wrote the same cold prefix at once, and a prompt that
-changes each question is a new write each call; an estimate that counted reads alone
-missed both. So: warm a prefix with one call before calling in parallel (warmed()).
+Why a ceiling in code: estimates let measurements spend past what was approved, up to
+several times over. A bench whose first calls run in parallel has each write the same
+cold prefix at once, and a prompt that changes each question is a new write each call;
+an estimate that counts reads alone misses both. So: warm a prefix with one call before
+calling in parallel (warmed()).
 """
 
 import threading

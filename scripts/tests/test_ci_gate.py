@@ -57,7 +57,7 @@ def tree_test_files() -> list[str]:
     """Every test module the root run (`uv run pytest`) would collect, found by pytest's
     own rules (python_files, the norecursedirs pyproject.toml gives) without importing
     one: the parts are split by path, so a file is the unit each must hold once. Found,
-    not collected: a collection of the whole tree outlasts CI's runner (2026-10-20)."""
+    not collected: a collection of the whole tree outlasts CI's runner."""
     config = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["pytest"]
     skip = config["ini_options"]["norecursedirs"]
     found = []

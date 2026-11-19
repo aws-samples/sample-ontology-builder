@@ -1,5 +1,5 @@
 """knoria_ops reads a DynamoDB scan to its last page: one call reads one page, and the
-sources listing missed a project's source past the first (2026-10-04)."""
+sources listing would miss a project's source past the first."""
 
 import sys
 from pathlib import Path

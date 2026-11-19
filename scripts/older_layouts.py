@@ -2,7 +2,7 @@
 scripts that run an older tree's code (rollback_check's reader, prompt_ab's base side)
 import `core`, `application` and `adapters`; an older tree names them otherwise:
 
-- core was packages/core/src/knoria_core (before c9a93191): `core.x` is `knoria_core.x`.
+- core was packages/core/src/knoria_core (before the flat core): `core.x` is `knoria_core.x`.
 - application's modules were knoria_api's (before the application step), and adapters'
   were application's, knoria_api's or core's (before the adapters and core-ports steps):
   each is read from the module it was moved out of (MOVED), followed back until the tree
@@ -128,8 +128,8 @@ def missing_in(tree: Path) -> set[str]:
 
 def holds(tree: Path, name: str) -> bool:
     """Whether a tree has a library's module by that name (its file or its package: a
-    folder without __init__.py is a namespace package all the same, as 46782e52's
-    application/search was)."""
+    folder without __init__.py is a namespace package all the same, as application/search
+    was in one older tree)."""
     top, _, rest = name.partition(".")
     if top not in LIBRARIES:
         return True

@@ -51,7 +51,7 @@ def test_a_deploy_that_would_turn_split_questions_off_is_refused(monkeypatch, ca
 
 
 def test_the_plan_switch_deployed_before_is_dropped_without_a_word(monkeypatch, capsys):
-    """Phase 1 is gone (5b, 2026-10-07): the deploy that drops KNORIA_PLAN_SHADOW and
+    """Phase 1 is gone: the deploy that drops KNORIA_PLAN_SHADOW and
     KNORIA_PLAN_SHAPES from the worker goes; the check says nothing of them."""
     monkeypatch.setenv("AWS_PROFILE", "operator")
     for name in ("KNORIA_SPLIT_QUESTIONS", "KNORIA_TRUSTED_ROLES", "KNORIA_ALLOW_ENV_CHANGE"):

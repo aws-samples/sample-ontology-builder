@@ -1,6 +1,6 @@
 """An operator's long run invoked asynchronously: the worker keeps its result (or what it
 raised) under ops-results/, and knoria_ops polls for it; a synchronous response held ten
-minutes open was lost with the worker done (2026-10-06)."""
+minutes open can be lost with the worker done."""
 
 import json
 import os
@@ -100,7 +100,7 @@ class Lambdas:
 @pytest.fixture
 def lambdas(monkeypatch):
     # No Settings stubbed, no KNORIA_ variable set: an operator's command may invoke
-    # before load_deployed_settings (2026-10-06: evaluate failed building Settings).
+    # before load_deployed_settings (evaluate would fail building Settings).
     for name in [n for n in os.environ if n.startswith("KNORIA_")]:
         monkeypatch.delenv(name)
     from application.settings import get_settings
@@ -167,7 +167,7 @@ def test_copy_batches_are_sized_by_the_throughput_measured(monkeypatch):
 
 def test_a_copy_batch_holds_batch_objects_at_most(monkeypatch):
     """Small objects: the throughput in bytes would put thousands in a batch, each one
-    requests of its own, past the async payload (2026-10-06: a median of 3 MB)."""
+    requests of its own, past the async payload (a median of 3 MB)."""
     manifest = [{"bucket": "s", "key": f"k{i}", "size": 1000, "etag": "e"} for i in range(25)]
     counts = []
 
