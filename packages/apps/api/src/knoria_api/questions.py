@@ -14,12 +14,16 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from application.analysis.deadlines import START_FAILED
-from application.projects.access import Role, require
+from application.knowledge.evaluation_models import ReferenceCase
+from application.knowledge.evaluation_store import EvaluationConflict
+from application.knowledge.evaluation_validation import validate_reference
+from application.projects.access import Role, require, require_whole_data
 from application.projects.repository import ProjectRepository
 from application.questions.answer_grounding import presented_source_question
 from application.questions.answer_scope import Relations, within_scope
@@ -51,7 +55,9 @@ from application.questions.question_store import (
     new_id,
     update,
 )
+from application.questions.verified_reference import reference_of, unpaired
 from application.questions.verified_store import VerifiedQuery
+from application.refusals import Refused
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.shapes import merge_shapes
 from core.query.terms import term_from_assumption
@@ -526,17 +532,59 @@ def compare(
     )
 
 
+def _keep_as_reference(
+    request: Request, projects: ProjectRepository, sub: str, question: Question
+) -> None:
+    """The confirmed answer kept as a reference case with the values it gave
+    (verified_reference), unless one made from this question is kept already. A member
+    kept to part of the data confirms the example alone: a case names and runs every
+    table it reads, which only those who read all the data see (require_whole_data)."""
+    store = getattr(request.app.state, "evaluations", None)
+    if store is None:
+        return
+    try:
+        require_whole_data(projects, question.project_id, sub, Role.EDITOR)
+    except Refused:
+        return
+    if any(
+        c.origin_question == question.id and not c.archived
+        for c in store.cases(question.project_id)
+    ):
+        return
+    try:
+        body = validate_reference(reference_of(question))
+    except ValueError:
+        log.warning("a confirmed answer was not kept as a reference case", exc_info=True)
+        return
+    now = datetime.now(UTC)
+    case = ReferenceCase(
+        **body.model_dump(),
+        id=f"case-{uuid4().hex}",
+        project_id=question.project_id,
+        created_by=sub,
+        updated_by=sub,
+        updated_at=now,
+    )
+    try:
+        store.save_case(case, 0)
+    except EvaluationConflict:
+        log.warning("a confirmed answer's reference case was saved twice", exc_info=True)
+
+
 @router.post("/questions/{question_id}/verify")
 def verify(
     project_id: str,
     question_id: str,
+    request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     questions: Questions,
     runner: Runner,
 ) -> Question:
     """An editor confirms an answer is right: its question and SQL become an example that
-    questions alike are answered with, when the model writes their SQL."""
+    questions alike are answered with, when the model writes their SQL, and a reference
+    case expecting the values it gave (_keep_as_reference). Confirming again an answer
+    whose case was taken away keeps it again."""
     require(projects, project_id, principal.sub, Role.EDITOR)
     question = questions.get(project_id, question_id)
     if question is None:
@@ -545,6 +593,7 @@ def verify(
     if question.status != "answered" or found is None or not found.sql:
         raise HTTPException(409, "SQL로 답한 질문만 예시로 남깁니다.")
     if question.verified_id:
+        _keep_as_reference(request, projects, principal.sub, question)
         return _seen(projects, runner.relations, principal.sub, question)
     try:
         tables = sorted(read_only_tables(found.sql))
@@ -563,6 +612,7 @@ def verify(
         knowledge_version=found.knowledge_version,
     )
     runner.verified.put(kept)
+    _keep_as_reference(request, projects, principal.sub, question)
     confirmed = update(
         questions,
         project_id,
@@ -579,17 +629,24 @@ def verify(
 
 class VerifiedList(BaseModel):
     verified: list[VerifiedQuery]
+    # The examples no reference case is kept for (verified_reference.unpaired): confirmed
+    # before cases were kept with them, or their case taken away.
+    unpaired: list[str] = []
 
 
 @router.get("/verified")
 def list_verified(
     project_id: str,
+    request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     runner: Runner,
 ) -> VerifiedList:
     require(projects, project_id, principal.sub, Role.EDITOR)
-    return VerifiedList(verified=runner.verified.list(project_id))
+    examples = runner.verified.list(project_id)
+    store = getattr(request.app.state, "evaluations", None)
+    _, alone = unpaired(store.cases(project_id) if store else [], examples)
+    return VerifiedList(verified=examples, unpaired=alone)
 
 
 @router.delete("/verified/{verified_id}", status_code=204)

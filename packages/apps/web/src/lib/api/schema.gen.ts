@@ -1163,7 +1163,9 @@ export interface paths {
         /**
          * Verify
          * @description An editor confirms an answer is right: its question and SQL become an example that
-         *     questions alike are answered with, when the model writes their SQL.
+         *     questions alike are answered with, when the model writes their SQL, and a reference
+         *     case expecting the values it gave (_keep_as_reference). Confirming again an answer
+         *     whose case was taken away keeps it again.
          */
         post: operations["verify_projects__project_id__questions__question_id__verify_post"];
         delete?: never;
@@ -4264,6 +4266,11 @@ export interface components {
              * @default 0
              */
             total: number;
+            /**
+             * Unpaired
+             * @default []
+             */
+            unpaired: string[];
         };
         /** Catalog */
         Catalog: {
@@ -13772,6 +13779,11 @@ export interface components {
         VerifiedList: {
             /** Verified */
             verified: components["schemas"]["VerifiedQuery"][];
+            /**
+             * Unpaired
+             * @default []
+             */
+            unpaired: string[];
         };
         /** VerifiedQuery */
         VerifiedQuery: {

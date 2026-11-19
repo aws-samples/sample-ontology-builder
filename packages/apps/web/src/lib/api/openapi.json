@@ -3913,7 +3913,7 @@
      "questions"
     ],
     "summary": "Verify",
-    "description": "An editor confirms an answer is right: its question and SQL become an example that\nquestions alike are answered with, when the model writes their SQL.",
+    "description": "An editor confirms an answer is right: its question and SQL become an example that\nquestions alike are answered with, when the model writes their SQL, and a reference\ncase expecting the values it gave (_keep_as_reference). Confirming again an answer\nwhose case was taken away keeps it again.",
     "operationId": "verify_projects__project_id__questions__question_id__verify_post",
     "parameters": [
      {
@@ -14301,6 +14301,14 @@
       "type": "integer",
       "title": "Total",
       "default": 0
+     },
+     "unpaired": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Unpaired",
+      "default": []
      }
     },
     "type": "object",
@@ -35429,6 +35437,14 @@
       },
       "type": "array",
       "title": "Verified"
+     },
+     "unpaired": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Unpaired",
+      "default": []
      }
     },
     "type": "object",
