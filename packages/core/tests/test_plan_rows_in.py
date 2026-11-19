@@ -1,6 +1,7 @@
 """Rows elsewhere (rows_in) through the plan compiler: a SemiJoin on the question, a
 measure or a breakdown, the other rows read by their own rules (I10), and over a range
-of days after the subject's date (COMPILER-DESIGN.md §2.3 정의 표 `rows_in.range`)."""
+of days after the subject's date (COMPILER-DESIGN.md §2.3, definition table
+`rows_in.range`)."""
 
 import sys
 from datetime import date
@@ -99,9 +100,9 @@ def test_subjects_with_rows_within_a_week_of_their_date_are_counted_by_a_semi_jo
 
 
 def test_rows_read_on_each_subject_s_own_days_are_never_said_read_whatever_the_period():
-    """2026-10-05, advanced-009 (a D1 retention): a window of each subject's own days (a
-    range from its date, a period later) said rows_in.ever, "every row whatever the
-    period", where the SQL reads that subject's days alone. The window says itself."""
+    """A D1 retention: a window of each subject's own days (a range from its date, a period
+    later) does not say rows_in.ever, "every row whatever the period", where the SQL reads
+    that subject's days alone. The window says itself."""
     from core.query.spec import Period
 
     july = Period(start=date(2026, 7, 1), end=date(2026, 7, 2))
@@ -242,8 +243,8 @@ def test_the_subject_of_rows_elsewhere_is_the_one_the_counted_columns_name_on_bo
 
 
 def test_a_table_whose_label_is_its_description_is_named_by_its_name():
-    """2026-10-07, the live corpus: an analysis wrote a table's whole description as its
-    label, and every plan note named the table by it ("<two sentences>에 행이 없는 플레이어만
+    """An analysis writing a table's whole description as its label would have every plan
+    note name the table by it ("<two sentences>에 행이 없는 플레이어만
     셌습니다"). A label that is no name (labels.a_name) names nothing: the table's name."""
     from test_plan_resolve import SHOP, T
 
@@ -276,7 +277,7 @@ def test_a_table_whose_label_is_its_description_is_named_by_its_name():
 
 
 # ======================================================================================
-# The rows inside another table's periods (정의 표 during): a purchase inside its player's
+# The rows inside another table's periods (definition table during): a purchase inside its player's
 # event, from the event's first day to its last, both in. Counted once when the answer
 # reads nothing of the events; once for each event it is in, by the event's columns,
 # when it does.
@@ -405,7 +406,7 @@ def test_a_figure_of_the_periods_themselves_is_not_planned():
 
 
 def test_figures_each_on_a_partition_key_read_only_their_partitions_by_a_breakdown():
-    """§2.3 rule 1's exception (2026-10-07, the adapter's last unplanned case): when every
+    """§2.3 rule 1's exception: when every
     figure's own condition is on a partition key, that is its period. The question reads
     the rows inside any of them, and its groups are those rows' (a group of none of them is
     no row), said; a figure without one reads the whole period again."""

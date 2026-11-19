@@ -1,8 +1,8 @@
 """§2.1 and D9 on all three (the interpreter, phase 1, the plan): a bucketed date is the
 figures' own time only where it is the date they are counted on. A second date of their
 table beside it, and a date of an inner query's result, are plain breakdowns, no calendar
-(the base world's guided draws, 2026-10-04: thirteen inner-result buckets the interpreter
-had laid a calendar of, once its dated columns took any date)."""
+(the base world's guided draws found inner-result buckets the interpreter laid a calendar
+of once its dated columns took any date)."""
 
 import sys
 from datetime import date, datetime

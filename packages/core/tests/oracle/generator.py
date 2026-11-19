@@ -1254,7 +1254,7 @@ def _gap(c: Chooser, w: World, feats: set[str], *, any_time: bool = False) -> Qu
         feats.add("period")
     measures = [m]
     if c.chance(0.3):
-        # A figure beside the gaps (2026-10-07): the gaps' rows are its rows.
+        # A figure beside the gaps: the gaps' rows are its rows.
         beside = Measure(table=table, aggregation="count", label="건수")
         if table == PAY and c.chance(0.5):
             beside = Measure(table=PAY, aggregation="sum", column="amt", label="매출")
@@ -1308,7 +1308,7 @@ def examples():
 
 def ranged_example(c: Chooser, w: World | None = None) -> Example:
     """A question over rows elsewhere within a range of days after the subject's date
-    (정의 표 rows_in.range): on the question, a measure or a breakdown. Drawn apart from
+    (definition table rows_in.range): on the question, a measure or a breakdown. Drawn apart from
     `example` so that the examples it numbers stay as they were."""
     w = w or world(c)
     feats = set(w.features) | {"rows_in.range"}
@@ -1353,7 +1353,7 @@ def ranged_example(c: Chooser, w: World | None = None) -> Example:
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
-# What a subject's rows of each table can come to (정의 표 rows_in.having): an
+# What a subject's rows of each table can come to (definition table rows_in.having): an
 # aggregation and its column (None: the rows counted).
 HAVING_FIGURES = {
     PAY: [
@@ -1387,7 +1387,7 @@ def _population(
     days: str | None = None,
     other: str | None = None,
 ) -> RowsIn:
-    """A rows_in picking a population (정의 표 rows_in.period, rows_in.having): another
+    """A rows_in picking a population (definition table rows_in.period, rows_in.having): another
     table's rows of a player (or `other`, a members' snapshot's own rows), read in days of
     their own, kept by a condition on what they come to. `agg`, `days`: the figure's
     aggregation and its period's days asked for."""
@@ -1436,7 +1436,7 @@ def _population(
 def population_example(
     c: Chooser, w: World | None = None, agg: str | None = None, days: str | None = None
 ) -> Example:
-    """A population picked first, then measured elsewhere (정의 표 rows_in.period,
+    """A population picked first, then measured elsewhere (definition table rows_in.period,
     rows_in.having): one or two rows_in of their own days and figures, on the question, a
     measure or a breakdown, the figure counted over the question's period or none."""
     w = w or world(c)
@@ -1485,7 +1485,7 @@ def population_example(
 
 
 def over_example(c: Chooser, w: World | None = None) -> Example:
-    """A question over an inner one (정의 표 over.inner): each subject's figure first, then
+    """A question over an inner one (definition table over.inner): each subject's figure first, then
     counted again, by another of its breakdowns or not, over a line or not."""
     w = w or world(c)
     feats = set(w.features) | {"over"}
@@ -1532,7 +1532,7 @@ def over_example(c: Chooser, w: World | None = None) -> Example:
         spec["top"] = Top(n=1)
     if c.chance(0.25):
         # An outer column named by its inner position, its table left out or the inner
-        # one's written beside it (정의 표 over.inner): the inner result's all the same.
+        # one's written beside it (definition table over.inner): the inner result's all the same.
         written = c.pick([None, table])
         feats.add("over.named")
         spec["measures"] = [m.model_copy(update={"table": written}) for m in spec["measures"]]
@@ -1548,7 +1548,7 @@ def over_example(c: Chooser, w: World | None = None) -> Example:
     return Example(w, asked, feats)
 
 
-# 정의 표 over.top_share: ranked among all the inner rows, within an outer breakdown, two
+# Definition table over.top_share: ranked among all the inner rows, within an outer breakdown, two
 # rankings each of its own conditions, or two inner figures of conditions of their own
 # (over.population: the rows any of them counts), each ranked by itself.
 TOP_SHARE_KINDS = ("all", "each", "own", "figures")
@@ -1556,7 +1556,7 @@ TOP_PERCENTS = [[50], [10, 50], [1, 3, 5, 10], [25, 100], [33.3], [0.5, 50], [10
 
 
 def top_share_example(c: Chooser, w: World | None = None, kind: str | None = None) -> Example:
-    """The top percents of an inner query's rows (정의 표 over.top_share): each player's
+    """The top percents of an inner query's rows (definition table over.top_share): each player's
     figure first (by platform, by day), then of the top percents by it, the figure itself,
     their number or another inner figure, beside a figure of every row or not."""
     w = w or world(c)
@@ -1673,7 +1673,7 @@ def top_share_example(c: Chooser, w: World | None = None, kind: str | None = Non
 
 
 def _share_over(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
-    """A share over an inner query (정의 표 D20, 2026-10-07): each subject's figure by
+    """A share over an inner query (definition table D20): each subject's figure by
     platform first, then the outer rows per platform, or the distinct subjects among them,
     as a share of all (within no breakdown) or of their platform's."""
     first = Measure(table=PAY, aggregation="count", label="건수")
@@ -1714,7 +1714,7 @@ def _share_over(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
 
 
 def _first_day_trend(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
-    """New subjects by their first day, added up (정의 표 D20, 2026-10-07): the inner
+    """New subjects by their first day, added up (definition table D20): the inner
     query's first day of each subject, bucketed by the outer one, counted and their running
     total."""
     inner = spec.over
@@ -1745,7 +1745,7 @@ def _first_day_trend(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
 
 def first_value_over_example(c: Chooser, w: World | None = None) -> Example:
     """Each subject's first (last) value of a text column, then the subjects counted by
-    that value (정의 표 agg.first_last under over.inner): "players by the platform of their
+    that value (definition table agg.first_last under over.inner): "players by the platform of their
     first payment". Drawn apart, so the numbered examples stay as they were."""
     w = w or world(c)
     feats = set(w.features) | {"over", "shape.first_last_over"}
@@ -1780,7 +1780,7 @@ CODE_SET_ON = [
 
 def code_set_example(c: Chooser, w: World | None = None) -> Example:
     """A question kept to the rows whose code is (is not) in a set a dictionary lists, on
-    the row's own day (정의 표 cond.code_set): a member for part of the period, another
+    the row's own day (definition table cond.code_set): a member for part of the period, another
     from mid-period, a dictionary row its rule leaves out, an older partition saying
     otherwise. Drawn apart, so the numbered examples stay as they were."""
     w = w or world(c)
@@ -1850,7 +1850,7 @@ PAID = "o.kept"
 
 def identity_example(c: Chooser, w: World | None = None) -> Example:
     """A question over rows of several groups, some of which leave one reference as its
-    placeholder and say who the row is in another (정의 표 id.per_group): counted,
+    placeholder and say who the row is in another (definition table id.per_group): counted,
     broken down, counted over each subject, by segment or not. Drawn apart, so the numbered
     examples stay as they were."""
     w = w or world(c)
@@ -1904,7 +1904,7 @@ SHAPES = ("bins", "first_last", "between", "window", "shift")
 
 
 def shaped_example(c: Chooser, kind: str, w: World | None = None) -> Example:
-    """A question of one of the other figure shapes (정의 표 dim.bins, agg.first_last,
+    """A question of one of the other figure shapes (definition table dim.bins, agg.first_last,
     between, window, shift.period), drawn apart from `example` so that the examples it
     numbers stay as they were."""
     w = w or world(c)
@@ -2521,7 +2521,7 @@ def _aim(
     elif name == "derive.share" and spec.over is not None:
         spec = _share_over(c, spec, feats)
     elif name.startswith("derive.") and spec.over is not None:
-        # A figure of two outer ones (정의 표 D20): the first, over another outer count.
+        # A figure of two outer ones (definition table D20): the first, over another outer count.
         measures = list(spec.measures)
         base = [i for i, m in enumerate(measures) if m.derive is None]
         rows = Measure(table="over", aggregation="count", label="전체")
@@ -2658,7 +2658,7 @@ EVENTS = "o.events"
 
 
 def during_world(c: Chooser) -> World:
-    """The base world with a table of periods (정의 표 during): each player's events, from
+    """The base world with a table of periods (definition table during): each player's events, from
     a start day to an end day, some overlapping, some of no end, a test kind beside."""
     w = world(c)
     kind = "date" if c.chance(0.6) else "string"
@@ -2688,7 +2688,7 @@ def during_world(c: Chooser) -> World:
 
 
 def during_example(c: Chooser) -> Example:
-    """Purchases inside their player's events (정의 표 during): counted once (no column of
+    """Purchases inside their player's events (definition table during): counted once (no column of
     the events read) or once for each event (broken down by its kind)."""
     w = during_world(c)
     feats = set(w.features) | {"shape.during"}
@@ -2785,7 +2785,7 @@ def _with_members(c: Chooser, w: World) -> World:
     """A daily snapshot of members with no parent: its subject is itself, its key (day,
     member) less the day (D8 own subject; a user master of a game, keyed by its day and
     its user). Its rows span two months, some members active again the next. In every
-    world, so it meets every other construct (d5, 2026-10-03)."""
+    world, so it meets every other construct."""
     members = _table(
         MEMBERS,
         [
@@ -2821,7 +2821,7 @@ def own_subject_world(c: Chooser) -> World:
 def _unkeyed_members(w: World) -> World:
     """The members' table with its key not verified (a table of rows of who did what,
     not keyed by its day and member): no own key, its subject the member a figure counts
-    (정의 표 rows_in.own, counted)."""
+    (definition table rows_in.own, counted)."""
     members = w.snapshot.table(MEMBERS)
     unkeyed = members.model_copy(update={"key_verified": False})
     tables = [unkeyed if t.id == MEMBERS else t for t in w.snapshot.tables]
@@ -2830,7 +2830,7 @@ def _unkeyed_members(w: World) -> World:
     return w
 
 
-# 정의 표 family.combined: the purchases cut in two copies of one table, a family a person
+# Definition table family.combined: the purchases cut in two copies of one table, a family a person
 # confirmed is one population in parts. The shapes a combined read is drawn in.
 PAY_COPY = "o.pay_b"
 COMBINED_SHAPES = ("single", "derived", "across", "rows_in")
@@ -2951,7 +2951,7 @@ def own_retention_example(
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
-# The kinds of a period asked of a daily snapshot's own figure (정의 표
+# The kinds of a period asked of a daily snapshot's own figure (definition table
 # sense.snapshot_period): split by its day, distinct values of any day, along another of
 # its dates (snap.as_of), and its days' states added up (refused).
 SENSE_KINDS = ("day", "distinct", "first", "summed")
@@ -3001,7 +3001,7 @@ def _bucket_drawn(c: Chooser, shape: str | None) -> str | None:
 
 def sense_example(c: Chooser, kind: str | None = None, shape: str | None = None) -> Example:
     """What happened over a period asked of a daily snapshot's own figure (time_sense
-    period, 정의 표 sense.snapshot_period): answered split by its day (a), as distinct
+    period, definition table sense.snapshot_period): answered split by its day (a), as distinct
     values of any day (b), along another of its dates on one day (c, snap.as_of), and
     refused where its days' states are added up. `shape`: the plan's shape aimed at (no
     time bucket: single; a time bucket: derived; another figure table's days: across)."""
@@ -3078,7 +3078,7 @@ def sense_example(c: Chooser, kind: str | None = None, shape: str | None = None)
     return Example(w, spec, feats)
 
 
-# The kinds of a day's state asked of what happened (정의 표 sense.event_day): an event
+# The kinds of a day's state asked of what happened (definition table sense.event_day): an event
 # table's own figure, and a daily snapshot's entries, where the question's grain is a
 # day (one day, or a time bucket of a day); and either over several days with no day
 # grain (refused).
@@ -3104,7 +3104,7 @@ def _entered_members(w: World) -> World:
 
 
 def day_sense_example(c: Chooser, kind: str | None = None, shape: str | None = None) -> Example:
-    """A day's state (time_sense day_state) asked of what happened (정의 표
+    """A day's state (time_sense day_state) asked of what happened (definition table
     sense.event_day): an event table's own figure or a daily snapshot's entries, answered
     as that day's events where the question's grain is a day (a period of one day, or a
     time bucket of a day on its date or another figure table's time), refused over
@@ -3177,7 +3177,7 @@ def day_sense_example(c: Chooser, kind: str | None = None, shape: str | None = N
     return Example(w, spec, feats)
 
 
-# The kinds of a daily snapshot's state read through a join (정의 표 join.snapshot_day):
+# The kinds of a daily snapshot's state read through a join (definition table join.snapshot_day):
 # met on each counted row's own day (an aligned join, over a period), on the snapshot's
 # newest day (no period: now), or over a period through a join not aligned (refused).
 JOIN_DAY_KINDS = ("row_day", "newest", "unmatched")
@@ -3283,7 +3283,7 @@ def joined_day_world(c: Chooser, aligned: bool) -> World:
 
 
 def joined_day_example(c: Chooser, kind: str | None = None, shape: str | None = None) -> Example:
-    """정의 표 join.snapshot_day: holdings counted with a condition or a breakdown on the
+    """Definition table join.snapshot_day: holdings counted with a condition or a breakdown on the
     characters' daily snapshot: over a period through a join aligned by day, each row
     meets its own day's character (`row_day`); with no period, on the newest day of each
     (`newest`, either join); over a period through a join not aligned, refused

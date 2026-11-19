@@ -88,7 +88,7 @@ def test_one_query_counts_the_marker_by_every_few_valued_column_and_the_other_id
 
 def test_the_query_reads_the_partition_once_with_the_rows_a_select_per_grouping_gives():
     """Grouping sets, one scan: a select per grouping column joined by UNION ALL read the
-    newest partition again for each (3-16 times the partition on a warehouse, 2026-10-04).
+    newest partition again for each (3-16 times the partition on a warehouse).
     Its rows, on DuckDB, are the union's, row for row."""
     import duckdb
 
@@ -145,7 +145,7 @@ def test_the_marker_holding_a_group_with_the_other_id_filled_is_who_its_rows_are
 
 
 def test_an_identity_is_read_by_the_grouping_whose_groups_hold_the_markers_rows():
-    """2026-10-09, a warehouse copy's sales: the account id held its marker on the rows of
+    """A warehouse copy's sales: the account id held its marker on the rows of
     two games (every one of 15,075), and one market of 1,138 of them, nearly all one of
     those games. Read by the market, a character id filled there was taken for who all
     the account's empty rows are; by the game, it is not filled on the second game."""
@@ -173,7 +173,7 @@ def test_an_identity_is_read_by_the_grouping_whose_groups_hold_the_markers_rows(
 
 
 def test_a_column_holding_its_marker_on_every_row_is_no_ones_instead_of_another():
-    """2026-10-09, a game's user master: its highest-level character column held the
+    """A game's user master: its highest-level character column held the
     marker on all 188,786 rows, its representative character column a value on all; a
     grouping by an amount (0 on 188,684 rows) held the marker, and the representative
     character was read as who each highest-level character is: another character."""
@@ -454,7 +454,7 @@ def test_a_numeric_identifier_with_a_numeric_marker_counts_and_breaks_down_typed
 
 def test_figures_of_two_tables_are_never_met_on_an_identifier_one_knows_another_for():
     """Met on the value alone, the rows' other m2 met the returns' user m2 (another
-    person): the question is refused, never met so (79's review)."""
+    person): the question is refused, never met so."""
     from core.knowledge.model import SharedAxis
     from core.query.plan import PlanRefusal
     from core.query.spec import Dimension, Measure, QuerySpec
@@ -527,8 +527,7 @@ def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said():
 
 
 def test_the_first_of_each_group_is_ranked_within_who_the_group_is():
-    """The other reference equal to an account reference is another group: ranked apart
-    (79's review)."""
+    """The other reference equal to an account reference is another group: ranked apart."""
     from core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
 
     spec = QuerySpec(

@@ -1,10 +1,10 @@
 """What an answer's words say of its own rows is what its rows are.
 
-A model writes an answer's explanation before its rows exist (a spec's reason, a SQL
-path's explanation): "공급업체가 품목마다 반복될 수 있습니다" beside 52 distinct vendor
-names (2026-10-22), "중복 없이" beside repeated rows, "결과는 40개 행" beside 52. Each such
-claim of the rows' shape is checked against the rows the answer shows, as data_dates
-checks the data's days: a clause the rows contradict is dropped, every other word kept.
+A model writes an answer's explanation before its rows exist (a spec's reason, a SQL path's
+explanation): "공급업체가 품목마다 반복될 수 있습니다" beside 52 distinct vendor names, "중복 없이"
+beside repeated rows, "결과는 40개 행" beside 52. Each such claim of the rows' shape is checked
+against the rows the answer shows, as data_dates checks the data's days: a clause the rows
+contradict is dropped, every other word kept.
 
 - repeats: a clause saying rows may repeat, where no row (and no first column's value)
   is there twice;
@@ -99,8 +99,8 @@ def count_held(text: str, cuts: Iterable[tuple[int, int | None]]) -> str:
     number shown and the total counted, None when not counted) as how many there are:
     the number said is the total, or, not counted, said as at least it ("1,000건 이상",
     "1,000件以上", "more than 1,000 rows"). A number said as those shown ("상위 1,000건",
-    "1,000건만", "of 1,000") is kept as it is. 2026-10-28: 14,181 rows cut at 1,000 were
-    said as "단말이 1,000건입니다"."""
+    "1,000건만", "of 1,000") is kept as it is: 14,181 rows cut at 1,000 are never said as
+    "단말이 1,000건입니다"."""
     totals = {shown: total for shown, total in cuts if shown > 0}
     if not text or not totals:
         return text

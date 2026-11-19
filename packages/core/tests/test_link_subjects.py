@@ -1,13 +1,12 @@
 """A column held by a subject's root table and by the tables under it joins the root.
 
-2026-10-21 (a device warehouse's run G): one_parent_per_column (f92149d4) kept one of a
-column's several parents and unconfirmed the others, by a key note or a name alike. The
-parents it kept were siblings under the true parent, which they themselves join: an
-array's sibling array (its _parent_id) over the device table's _record_id, a device's
-snapshot table (its deviceid, key-noted) over the device table's id, each service's
-device table (koid, key-noted) over the hub of devices. 90 joins were lost. Synthetic
-tables of those shapes, run offline in DuckDB (linkbench's emulation of the stage's
-reads).
+On a device warehouse, one_parent_per_column kept one of a column's several parents and
+unconfirmed the others, by a key note or a name alike. The parents it kept were siblings
+under the true parent, which they themselves join: an array's sibling array (its _parent_id)
+over the device table's _record_id, a device's snapshot table (its deviceid, key-noted) over
+the device table's id, each service's device table (koid, key-noted) over the hub of
+devices. 90 joins were lost. Synthetic tables of those shapes, run offline in DuckDB
+(linkbench's emulation of the stage's reads).
 """
 
 import sys
@@ -188,7 +187,7 @@ def test_a_join_published_before_whole_is_held_when_a_rule_unconfirms_it():
 def test_a_log_joins_both_device_tables_one_row_to_one_on_another_key():
     """A service's devices and the hub of devices, both keyed by id alike and joined one
     row to one on koid: a log's deviceid joins both, one device's rows, not two subjects
-    to choose between (2026-10-22, v44: both left link.parents_alike)."""
+    to choose between (not both left link.parents_alike)."""
     db = duckdb.connect()
     db.execute("CREATE SCHEMA tpch")
     db.execute(
@@ -215,7 +214,7 @@ def test_a_log_joins_both_device_tables_one_row_to_one_on_another_key():
 def test_lookups_coded_into_two_groups_of_one_dictionary_are_not_one_subject():
     """A status and a region lookup, each key the codes of its own group of one common
     code table: the groups are two lists, and a column holding both lookups' keys has
-    two unrelated parents, not one subject (review F9)."""
+    two unrelated parents, not one subject."""
     from core.analysis.link_relationships import (
         PARENTS_ALIKE,
         Condition,

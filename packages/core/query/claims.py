@@ -1,9 +1,8 @@
-"""A reason's words held to the SQL that ran: a sentence saying a step was not taken (no
-filter, no unit conversion, no join) when the SQL takes it is dropped (Chinook,
-2026-10-25: "Nancy에게 보고하는 직원" listed the three who report to her, the reason
-saying "ID를 추측해 필터링하지 않았습니다"; "트랙 평균 길이(분)" read 6.56 minutes, the reason
-saying it could compute milliseconds only). What the SQL does is read from it, never
-from the model's prose; a sentence claiming nothing the SQL contradicts stays.
+"""A reason's words held to the SQL that ran: a sentence saying a step was not taken (no filter, no
+unit conversion, no join) when the SQL takes it is dropped ("Nancy에게 보고하는 직원" listing the
+three who report to her, the reason saying "ID를 추측해 필터링하지 않았습니다"; "트랙 평균 길이(분)"
+read in minutes, the reason saying it could compute milliseconds only). What the SQL does is read
+from it, never from the model's prose; a sentence claiming nothing the SQL contradicts stays.
 """
 
 import re
@@ -122,9 +121,8 @@ def _digits(number: str) -> str:
 
 
 # The units a scale factor converts between, by the words a reason names them with: a
-# denial of a conversion is contradicted only when it names the one the SQL made (review
-# of d035bb96e, 4: "원화로 환산하지 않았습니다" beside a SQL turning cents into dollars by
-# / 100 is true).
+# denial of a conversion is contradicted only when it names the one the SQL made ("원화로
+# 환산하지 않았습니다" beside a SQL turning cents into dollars by / 100 is true).
 _UNITS: dict[str, re.Pattern[str]] = {
     "60000": re.compile(r"(?<![가-힣])분|밀리초|minutes?|millisec|\bms\b|分|ミリ秒", re.I),
     "60": re.compile(
@@ -155,7 +153,7 @@ def _names_scale(sentence: str, factors: set[str]) -> bool:
     if said & factors:
         return True
     # A unit no factor of the SQL converts (원화, 환율 beside the cents' / 100: "달러를
-    # 원화로 환산하지 않았습니다", 4b350ef47 review 2) makes it another conversion's: kept.
+    # 원화로 환산하지 않았습니다") makes it another conversion's: kept.
     if _OTHER_UNITS.search(sentence):
         return False
     if any(f in _UNITS and _UNITS[f].search(sentence) for f in factors):
@@ -210,7 +208,7 @@ def held_to_sql(text: str, sql: str) -> str:
 
 
 # The words an earlier attempt shows beside a later path's answer when its own words
-# denied a step that answer's SQL takes (Chinook, 2026-10-25, fea20f125 follow-up).
+# denied a step that answer's SQL takes.
 OTHER_PATH = "fallthrough.other_path"
 
 

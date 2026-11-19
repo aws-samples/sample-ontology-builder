@@ -1,6 +1,6 @@
 """A calendar lays no bucket the question's conditions on its own date leave no day of
-(정의 표 spine.kept_days, 2026-10-16): "the three days before and after the 24th" read the
-21st to the 27th with the day `!= 24th`, and the 24th was a row of 0, a figure no row was
+(definition table spine.kept_days): "the three days before and after the 24th" reads the
+21st to the 27th with the day `!= 24th`, and the 24th would be a row of 0, a figure no row was
 ever counted for. Run on rows in DuckDB, as Athena would read the SQL."""
 
 import sys

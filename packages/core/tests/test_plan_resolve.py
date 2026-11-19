@@ -389,7 +389,7 @@ def test_a_condition_the_knowledge_cannot_read_as_written_is_refused(condition, 
 
 
 def test_a_shape_the_plan_does_not_compute_yet_is_refused_naming_its_field():
-    """The rows inside another table's periods are planned (정의 표 during, 2026-10-07);
+    """The rows inside another table's periods are planned (definition table during);
     a figure of the periods themselves is not."""
     during = During(
         column=ColumnRef(table="dw.orders", column="ordered_on"),
@@ -502,7 +502,7 @@ UNKEYED = snapshot([MEMBERS.model_copy(update={"key_verified": False})])
 
 
 def test_its_own_rows_of_a_table_of_no_key_are_tied_by_the_identifier_counted():
-    """정의 표 rows_in.own: with no verified key, the one identifier the figure counts."""
+    """Definition table rows_in.own: with no verified key, the one identifier the figure counts."""
     [measure] = bound(_kept(UNKEYED, **NEXT_MONTH, grain="month"), UNKEYED).measures
     [kept] = measure.rows_in
     assert kept.subject.id == kept.other.id == "dw.members"
@@ -601,7 +601,7 @@ def test_rows_elsewhere_of_two_subjects_equally_near_name_both_and_one_named_is_
 
 def test_a_sentinel_newest_partition_covers_no_day_past_today():
     """A 9999-12-31 partition (a common sentinel) is not data through 9999: the coverage
-    a period is said against stops at today (review 2026-10-22, F30)."""
+    a period is said against stops at today."""
     sentinel = SHOP.model_copy(
         update={
             "tables": [

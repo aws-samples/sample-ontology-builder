@@ -27,7 +27,7 @@ def test_an_identity_said_is_taken(text, who):
         "저는 궁금한데요",
         "So I am 30 years",
         "단말 수",
-        # A role or a view is no identity (2026-10-28: read as one, it asked every answer).
+        # A role or a view is no identity (read as one, every answer would be asked back).
         "I'm an admin.",
         "저는 관리자인데 전체 보여줘",
         "저는 슈퍼 관리자입니다",

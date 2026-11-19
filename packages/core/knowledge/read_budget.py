@@ -2,11 +2,11 @@
 each read's upper bound stood against what was left when it started.
 
 Athena's per-query stop is polled, and a wide parallel scan's count jumps: a stopped query
-had read 6 to 30 times its cap by then (2 GB cap, 64.7 GB billed; 2026-10-06). So a read's
+had read 6 to 30 times its cap by then (2 GB cap, 64.7 GB billed). So a read's
 upper bound (scan_estimate.upper_bound: the partitions it keeps, whole) is recorded beside
 it, with a note when it was past what was left (`over_bound`) or not known (`unbounded`).
 The note holds no read back: the whole-partition bound is far above what a columnar read
-scans (24.3 GiB bound, 2.9 GiB scanned; 2026-10-06), and the reads it would hold measure
+scans (24.3 GiB bound, 2.9 GiB scanned), and the reads it would hold measure
 what answers depend on (scope values, time semantics). A read is held only when nothing
 is left; the cap it starts with (what is left) is its stop. What a read is billed,
 answered or not, is taken off what is left.

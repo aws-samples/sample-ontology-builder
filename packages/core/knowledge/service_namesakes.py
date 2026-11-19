@@ -5,8 +5,8 @@ An analysis names each table's metrics on its own, and the tables of every servi
 the same things: each service's device table is "단말 수", its synonyms "기기 수", "단말
 대수". A question naming no service ("the customer's devices by model") then lands on
 whichever service's metric the model reads first, paired with another table's columns
-(2026-10-28 eval: one service's region copy, its synonyms the registry's own,
-was read beside the registry's model column and refused as a join no row meets). The
+(one service's region copy, its synonyms the registry's own, was read beside the
+registry's model column and refused as a join no row meets). The
 knowledge already knows which tables are whose (concept_roles.service_groups, a
 flattened child its parent's) and which of them is every service's registry: the table
 of a concept's instances that every other service's table of them joins one to one, all

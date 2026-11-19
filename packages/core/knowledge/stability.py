@@ -2,8 +2,7 @@
 references aligned there and not here, and a concept gaining identity tables. Read by the
 `carried` check before a candidate is handed off (scripts/ops/versions.py), beside the
 person edits it lost: an analysis re-reading unchanged tables should change neither
-(2026-10-25 U-review: v138 unaligned eight JAI device references, two eval questions
-then moved)."""
+(eight device references unaligned so moved the answers of questions that read them)."""
 
 from core.knowledge.merge import _same_evidence
 from core.knowledge.model import KnowledgeSnapshot
@@ -57,8 +56,7 @@ def dropped_bindings(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot) ->
     """`dropped concept table(columns)`: an aligned binding, on a table of unchanged
     evidence, of a concept both versions hold, gone from the candidate altogether (a
     game's reference to a product's game_id). Said beside concept_regressions, not
-    blocking: the analysis's claims still churn this way (2026-10-25: v129 to v138 had
-    57), and each one is a person's to look at."""
+    blocking: the analysis's claims still churn this way, and each one is a person's to look at."""
     before = {t.id: t for t in active.tables}
     names = {t.id: f"{t.database}.{t.name}" for t in candidate.tables}
     unchanged = {

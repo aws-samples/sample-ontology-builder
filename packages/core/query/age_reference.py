@@ -1,12 +1,11 @@
-"""An age or a tenure the question asks of a period's subjects ("65세 이상 환자의 2025년
-진료", "가입 3년 이상 회원의 7월 주문") is held on the day the period ends, unless the
-question or the project's knowledge says its day. The model writes such a condition as a
-bound on a date column (birthdate <= a day N years back), and the day it counts back
-from was its own pick: one run counted from today (2026-10-23, so 1961-10-23), another
-from the period's last day (1960-12-31), and the same question gave two figures. The
-day is code's (as a relative period's is: relative_days), the bound moved onto it, and
-the answer says it (condition.age_reference). A day the customer must choose (the
-visit's own day, not one shared day) stays the ask-back's (ambiguous-definition ruling).
+"""An age or a tenure the question asks of a period's subjects ("65세 이상 환자의 2025년 진료",
+"가입 3년 이상 회원의 7월 주문") is held on the day the period ends, unless the question or the
+project's knowledge says its day. The model writes such a condition as a bound on a date column
+(birthdate <= a day N years back), and the day it counts back from was its own pick: one run counted
+from today, another from the period's last day, and the same question gave two figures. The day is
+code's (as a relative period's is: relative_days), the bound moved onto it, and the answer says it
+(condition.age_reference). A day the customer must choose (the visit's own day, not one shared day)
+stays the ask-back's: an ambiguous definition is asked.
 """
 
 import re
@@ -150,7 +149,7 @@ def age_reference(
         return moved
 
     # The spec's own conditions, and each measure's: a bound one figure alone is held to
-    # ("전체 방문 수와 65세 이상 환자의 방문 수") is the same bound (363ff596b review 2).
+    # ("전체 방문 수와 65세 이상 환자의 방문 수") is the same bound.
     filters = held(list(spec.filters))
     measures = [m.model_copy(update={"filters": held(list(m.filters))}) for m in spec.measures]
     if not notes:

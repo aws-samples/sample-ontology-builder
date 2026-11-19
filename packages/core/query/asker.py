@@ -3,19 +3,18 @@ question: the asker's own words of the conversation. On every path an answer hel
 the asker's default is asked back of the rows outside it when they said who they are
 (query/outside_default.py), as a value looked up is.
 
-A self-declared identity never grants access: what the asker may see is the session's
-(firewall), and the words neither widen nor narrow it. They state a view the default
-filter may not be (another user's customer, an administrator's every customer), and that
-is the person's to say: asked back, never read silently either way (user ruling
-2026-10-23, No 16: "always ask, never widen permissions silently"). An agent turn often
-drops the words from the calculation it writes ("the host fixes identity"); the
-conversation keeps them (agent_intake), so they reach the scope question all the same.
+A self-declared identity never grants access: what the asker may see is the session's (firewall),
+and the words neither widen nor narrow it. They state a view the default filter may not be (another
+user's customer, an administrator's every customer), and that is the person's to say: asked back,
+never read silently either way, and never widening permissions. An agent turn often drops the words
+from the calculation it writes ("the host fixes identity"); the conversation keeps them
+(agent_intake), so they reach the scope question all the same.
 
 Only a first-person statement naming someone by an identifier is taken (a letter and a
 digit in one word: "user-0042", "admin01"; an e-mail). A role or a view ("I'm an admin",
 "저는 관리자인데", "(관리자 계정 기준)", "as an admin") is no identity: the intent writes it
-as the spec's asked_as and scope_choice reads it as before (2026-10-28: a role phrase
-read as an asker asked every answer of its scope). "I am looking for" names no one.
+as the spec's asked_as and scope_choice reads it as before (a role phrase read as an
+asker would ask back every answer of its scope). "I am looking for" names no one.
 """
 
 import re

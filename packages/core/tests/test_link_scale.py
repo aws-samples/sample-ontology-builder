@@ -1,10 +1,9 @@
 """Link's work over a thousand candidate columns grows with what the columns share, not
 with every pair of them: counted in calls, not timed (a CI runner's speed varies).
 
-2026-10-11: a JSON source of 127 tables (953 candidate columns, 71 dictionaries) ran out
-the link stage's fifteen minutes in CPU alone. Each column was read for numbers once for
-every other column (four minutes), and every dictionary's groups were sorted again for
-every child column.
+A JSON source of 127 tables (953 candidate columns, 71 dictionaries) ran out the link
+stage's fifteen minutes in CPU alone when each column was read for numbers once for every
+other column, and every dictionary's groups were sorted again for every child column.
 """
 
 import pytest

@@ -59,11 +59,10 @@ def _held_identities(
     (_same_evidence): the concept active's knowledge has the table as the identity of,
     on the same columns, claimed again, and another concept's claim of exactly those
     columns there dropped. Which concept a table's rows are is the interpret model's
-    reading, and two analyses of one unchanged table read it differently (2026-10-25
-    v129 to v138: a health-score snapshot's own concept dropped, so its unique device id
-    made it a device identity, and deleted devices became devices: eight JAI references
-    lost their device, and a service's role with them). A table that changed is read
-    again; a person's concept edit is replayed after the merge."""
+    reading, and two analyses of one unchanged table read it differently (a snapshot's
+    own concept dropped made its unique id the identity of another concept, whose
+    references then lost their target, and a service's role with them). A table that
+    changed is read again; a person's concept edit is replayed after the merge."""
     published = {t.id: t for t in active.tables}
     unchanged = {
         t.id
@@ -151,7 +150,7 @@ def _held_unique_sets(
     the count the identity _held_identities keeps would be no identity at all. One the
     re-analysis counted and found to repeat (counted_not_unique: a hash list now holding
     a hash twice) is not held: the new count is the evidence, the unchanged columns and
-    row count of _same_evidence say nothing of the values (review f8e882776 No 1)."""
+    row count of _same_evidence say nothing of the values."""
     published = {t.id: t for t in active.tables}
     sets: dict[str, list[list[str]]] = defaultdict(list)
     for concept in active.concepts:
@@ -189,8 +188,8 @@ def _held_roles(active: KnowledgeSnapshot, tables: list[TableKnowledge]) -> list
     """A table's published role (and the time character read with it) and label kept over a
     re-analysis whose evidence of it is unchanged (_same_evidence): the role is the
     interpret model's reading of the same columns and rows, and two analyses of one
-    unchanged table read it differently (2026-10-23 v118 to v119: 51 of 233 tables),
-    which moved its family and its service twins, and so a question's ask, from one
+    unchanged table read it differently (about a fifth of the tables between two
+    analyses), which moved its family and its service twins, and so a question's ask, from one
     analysis to the next. Read again where the table changed; a person's role edit is
     replayed after the merge as before."""
     published = {t.id: t for t in active.tables}
@@ -211,8 +210,8 @@ def _held_roles(active: KnowledgeSnapshot, tables: list[TableKnowledge]) -> list
                     "role": before.role,
                     "time_character": before.time_character,
                     # Its name too: a family's members are told apart by their labels'
-                    # common words (2026-10-25 v138: "JME 프로파일(US)" read as "JME 등록
-                    # 프로파일(US)" lost the family's question back).
+                    # common words (a label read again with one word added, "등록 프로파일(US)"
+                    # for "프로파일(US)", lost the family's question back).
                     # A published label held over the analysis's; none published, or none
                     # given (an interpretation that failed), the label as read.
                     "label": before.label if before.label and table.label else table.label,
@@ -229,9 +228,9 @@ def _confirmed_roles(
     one population in parts, one table's rows) given again to its members a re-analysis
     reads with another, where they are still one family read with that role: the role
     is the model's reading, and one read of two copies of a template as a dimension and
-    a snapshot is no reason to lose the person's ruling (2026-10-23 v119: jc devices of
-    two regions, identical columns, one read as a snapshot; family.partitioned was
-    refused, family.partition_not_family). Members whose columns changed are no family
+    a snapshot is no reason to lose the person's ruling (two regions' copies with
+    identical columns, one read as a snapshot, had family.partitioned refused as
+    family.partition_not_family). Members whose columns changed are no family
     still, and the edit is refused as before."""
     from core.knowledge.labels import table_families
 
@@ -867,8 +866,7 @@ def _one_per_definition(
 
     A count of a table's rows is one definition however keyed (counted.counts_rows, on
     `tables` as counted): the published "등록 완료 단말 수" by the key takes the new "등록
-    시작 단말 수" by a second identifier, of one condition, as a name of its own
-    (2026-10-23 review O).
+    시작 단말 수" by a second identifier, of one condition, as a name of its own.
     """
     while True:
         kept, folded = _fold(metrics, published, tables or {})

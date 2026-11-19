@@ -1,5 +1,5 @@
-"""정의 표 over.top_share, bound: of a question over an inner one, the inner rows in the top
-percents by an inner figure, counted by the outer measures ranked by it.
+"""Definition table over.top_share, bound: of a question over an inner one, the inner rows in
+the top percents by an inner figure, counted by the outer measures ranked by it.
 
 The outer question is bound as any over an inner result is (resolve._over), its inner
 rows with two kinds of column more: the percent each row is read for (`TIER`, a breakdown

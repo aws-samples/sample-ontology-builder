@@ -173,7 +173,7 @@ _WHOLE = re.compile(
 
 
 # A whole word said of time, not of the rows counted: "전체 기간", "전 기간", "all time",
-# "the whole period" (review 2b385c754 No 2: 25% where 33.3% was the share).
+# "the whole period" (read as the rows' whole, a share read 25% where it was 33.3%).
 _OF_TIME = re.compile(
     r"\s*(?:의\s*)?(?:기간|시간|날짜|일자|연도|년도|期間|時間|"
     r"time|times|period|periods|history|years?|months?|weeks?|days?|dates?)(?![a-z])",
@@ -206,7 +206,7 @@ def _defined_rows(
     """What a count dividing a share of compared measures counts besides its own: the
     rows where each such measure holds a value. A row with no value (a cancelled flight's
     arrival delay) is in neither side of `delay > 0`, so a share of them over every row is
-    no share of the rows it could be read on (2026-10-23 flights: 39.49% for 40.63%). Only
+    no share of the rows it could be read on (39.49% where it was 40.63%). Only
     a measure column (its interpreted role) compared on the counted table, and a
     denominator that counts rows, conditions nothing on it, and is no whole count said:
     an explicit all_rows scope, or the denominator's definition saying it (_whole_defined),
@@ -214,8 +214,8 @@ def _defined_rows(
     a measure (`summed`) over a count of the table's rows
     (counts_rows: one a row, never of an entity such as payers or players) on its time
     column (the caller's) is so too: its rows are those holding a value of it, an
-    average of them (2026-10-26 flights v9: "운항당 평균 출발 지연", the delays' sum over
-    every flight, cancelled ones counted as no delay). An implicit sum over distinct
+    average of them ("운항당 평균 출발 지연" read as the delays' sum over every flight
+    counted cancelled ones as no delay). An implicit sum over distinct
     users (ARPU) keeps every user. Explicit defined_rows counts only rows holding the
     summed or compared values, including equality/membership and entity denominators;
     without such a value, that explicit population is unsupported rather than ignored."""
@@ -448,7 +448,7 @@ def _measure(
         )
     by = None
     if agg in ("first", "last"):
-        # The value on the row of the smallest (largest) `by` (정의 표 agg.first_last).
+        # The value on the row of the smallest (largest) `by` (definition table agg.first_last).
         if not m.by or target is None:
             raise ResolveError("measure.by", measure=m.label, aggregation=agg)
         by = bound_column(table, m.by)
@@ -615,7 +615,7 @@ def _dimension(
     if d.fill:
         raise ResolveError("fill.no_time", dimension=d.label)
     if d.bins is not None:
-        # A number's range among the edges (정의 표 dim.bins).
+        # A number's range among the edges (definition table dim.bins).
         if not d.bins or not _NUMERIC.match(known.type.lower()):
             raise ResolveError("dimension.bins", dimension=d.label)
         edges = tuple(sorted(set(d.bins)))
@@ -637,7 +637,7 @@ def naming_domain(snapshot: KnowledgeSnapshot, domain_id: str | None) -> bool:
     its table. Not when the table is one of rows of their own (a verified key the code
     column is not in) whose label is a row's own name (the table's name of its key), nor
     when a condition is on a measure: the label is then one row's, not the code's
-    (2026-10-22: providers' gender within 125 encounters named 'F' by a provider)."""
+    (providers' gender within 125 encounters named 'F' by a provider)."""
     if domain_id is None:
         return False
     domain = next((x for x in snapshot.code_domains if x.id == domain_id), None)
@@ -674,7 +674,7 @@ def _period(
     covered = _covered_until(counted)
     if covered is not None and covered > today:
         # A partition past today (9999-12-31, a common sentinel) holds no data through
-        # that day: coverage is said up to today at most (review 2026-10-22, F30).
+        # that day: coverage is said up to today at most.
         covered = today
     clock = today
     if isinstance(asked, RelativePeriod):
@@ -788,7 +788,7 @@ def _moved(
     today: date,
     shift: Shift,
 ) -> Period:
-    """The question's period moved (정의 표 shift.period), as the days it is."""
+    """The question's period moved (definition table shift.period), as the days it is."""
     asked = _period(snapshot, spec, tables, today, None)
     assert asked is not None and spec.period is not None
     start, end = shifted_period(asked.start, asked.end, shift)
@@ -835,7 +835,7 @@ def _one(
         else _dimension(snapshot, spec, base, i, d, reading)
         for i, d in enumerate(spec.dimensions)
     )
-    # A condition on the periods' table chooses the periods (정의 표 during), not the rows.
+    # A condition on the periods' table chooses the periods (definition table during), not the rows.
     filters = tuple(
         (f"filters[{i}]", _condition(snapshot, base, c, field=f"filters.{i}"))
         for i, c in zip(paths, spec.filters, strict=True)
@@ -903,7 +903,7 @@ def _states_of_the_rows_days(
     dimensions: Iterable[BoundDimension],
     filters: Iterable[tuple[SpecPath, BoundPredicate]],
 ) -> None:
-    """정의 표 join.snapshot_day: a condition, a breakdown or a figure read from a daily
+    """Definition table join.snapshot_day: a condition, a breakdown or a figure read from a daily
     snapshot the counted rows reach is its state on each row's own day, met by a join
     aligned by day. Over a period the rows have days of their own: through a join not
     aligned it would be read on the snapshot's newest day instead (another day's state),
@@ -931,7 +931,7 @@ def _during(
     paths: list[int],
     reading: Reading | None,
 ) -> BoundDuring | None:
-    """정의 표 during: the periods the counted rows are inside, tied to them as a rows_in's
+    """Definition table during: the periods the counted rows are inside, tied to them as a rows_in's
     other rows are (its subject, `per` if named), read by their own rules, during.filters
     and the question's conditions on that table, every row; each period's start and end
     read as days. `each` when the answer breaks down by a column of the periods."""
@@ -1211,13 +1211,13 @@ def rows_in(
     subject_id = subject.id if subject else _subject_of(snapshot, counted, other.id, named)
     dated = bool(r.date) or r.start_days is not None or r.end_days is not None
     # Its own rows of days of their own, or of what they come to, ask something of each
-    # subject (정의 표 rows_in.own): those on that day, those whose rows come to so much.
+    # subject (definition table rows_in.own): those on that day, those whose rows come to so much.
     asks = dated or r.period is not None or r.having is not None
     if own_rows_ask_nothing(counted, other.id, subject_id, asks):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     if counted == subject_id == other.id:
         # Its own rows of a later period (a retention): tied by its own key, else by the
-        # one identifier the question counts it by (정의 표 rows_in.own, D8).
+        # one identifier the question counts it by (definition table rows_in.own, D8).
         own = own_key(other) or counted_identifier(other, named)
         if own is None:
             raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
@@ -1283,7 +1283,7 @@ _HAVING_NUMBERS = frozenset({"sum", "avg", "min", "max"})
 def _population(
     other: TableKnowledge, r: RowsIn, dated: bool
 ) -> tuple[BoundPeriod | None, BoundHaving | None]:
-    """정의 표 rows_in.period and rows_in.having: the other rows read in days of their own
+    """Definition table rows_in.period and rows_in.having: the other rows read in days of their own
     (on their own date, whatever the question's period), and what each subject's rows
     there come to. Neither with a period later or a range of days (each subject's own
     days), nor its own period with every row (ever)."""
@@ -1304,7 +1304,7 @@ def _population(
         after = newest is not None and asked.start > newest
         if after or (first is not None and asked.end < first):
             # Whom the period holds is not known where the data holds none of it: never
-            # no one (§2.3 빈 값과 0).
+            # no one (§2.3, empty values and 0).
             raise ResolveError(
                 "rows_in.period_no_data",
                 table=other.id,
@@ -1351,7 +1351,7 @@ def _point(
     named: frozenset[str] = frozenset(),
     via: Sequence[str] = (),
 ) -> BoundPoint:
-    """A date of each counted row (정의 표 point.pick): the column it reaches N:1 when
+    """A date of each counted row (definition table point.pick): the column it reaches N:1 when
     nothing is picked or kept, else the earliest (latest) among the other table's rows of
     the row's subject, by that table's rules and the conditions, every partition read."""
     table_id, column = at
@@ -1401,7 +1401,7 @@ def _point(
 def _between(
     snapshot: KnowledgeSnapshot, counted: str, b: Between, named: frozenset[str] = frozenset()
 ) -> BoundBetween:
-    """정의 표 between: its two dates picked earliest by default."""
+    """Definition table between: its two dates picked earliest by default."""
     moment = b.unit != "day"
     start, end = (
         _point(
@@ -1428,7 +1428,7 @@ def _window(
     source: SpecPath,
     named: frozenset[str] = frozenset(),
 ) -> BoundWindow:
-    """정의 표 window: the row's own date reached N:1, its anchor picked latest by
+    """Definition table window: the row's own date reached N:1, its anchor picked latest by
     default."""
     code = degenerate(w)
     if code:

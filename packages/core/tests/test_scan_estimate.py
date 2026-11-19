@@ -91,8 +91,8 @@ def test_a_read_of_every_partition_is_not_said_to_fit_a_narrower_period():
 
 def test_a_key_s_bounds_are_its_days_whichever_way_they_are_written():
     """`< 08-01` is to 07-31, the form a month is most often written in: read, not taken
-    for every partition (2026-10-05: an exclusive bound counted all 212 days, unmeasured,
-    so the cost cap did not hold the read)."""
+    for every partition (an exclusive bound counting every day, unmeasured, the cost cap
+    would not hold the read)."""
 
     def days(where):
         r = estimate(SNAPSHOT, f"SELECT SUM(t0.amt) FROM dw.sales AS t0 WHERE {where}").reads[0]

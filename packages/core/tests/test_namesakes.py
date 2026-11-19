@@ -1,5 +1,5 @@
 """One table's metrics under one name: alike ones made one, others told apart, and a ratio
-counting one key over another found wrong (2026-10-22 N review, No 6). Synthetic."""
+counting one key over another found wrong. Synthetic."""
 
 import sys
 from pathlib import Path
@@ -133,9 +133,9 @@ def test_a_ratio_counting_one_key_over_another_is_invalid_unless_one_entity():
 
 
 def test_a_figure_per_entity_counts_two_things_by_design_and_is_no_mixed_share():
-    """2026-10-22 v80: 151 of 153 ratios flagged as counting apart were figures per
-    entity (rows per parent, users per customer). Only a share, its numerator the
-    denominator's rows narrowed, is read for its keys."""
+    """Nearly every ratio flagged as counting apart was a figure per entity (rows per
+    parent, users per customer). Only a share, its numerator the denominator's rows
+    narrowed, is read for its keys."""
     from core.analysis.metric_validity import counted_apart
 
     def apart(n, d, nf=(), df=()):
@@ -153,7 +153,7 @@ def test_a_figure_per_entity_counts_two_things_by_design_and_is_no_mixed_share()
     # The same conditions on both sides: a figure per entity, not a share.
     assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [DONE], [DONE]) is None
     # The same condition spelled `=` on one side and `IN` of its one value on the other
-    # is one population, no share (c550633f2 review).
+    # is one population, no share.
     one = Filter(column="state", op="in", value=["OK"])
     assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [DONE], [one]) is None
     assert apart(("count_distinct", "id"), ("count_distinct", "koid"), [one], [DONE]) is None
@@ -193,7 +193,7 @@ def _gadgets(**extra):
 
 
 def test_a_count_of_the_rows_is_one_figure_whichever_key_it_counts():
-    """2026-10-23 review O, No 3: the distinct values of the verified key, of another
+    """The distinct values of the verified key, of another
     column counted one a row, and the rows themselves are one count under one condition
     and time column: one metric, its other labels synonyms, never two namesakes told
     apart by their names."""

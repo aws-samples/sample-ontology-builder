@@ -114,7 +114,7 @@ def days_read(table: BoundTable, filters: list[Filter]) -> _Days | None:
 
 def _join_on(q: _Query, join: BoundJoin, child: str, parent: str) -> list[exp.Expr]:
     """The parent row of a child row: by the join's key, on the child row's own day when the
-    join is aligned by day (정의 표 join.snapshot_day: the parent's partitions read are the
+    join is aligned by day (definition table join.snapshot_day: the parent's partitions read are the
     child's days too, so that they prune; the same rows), else on the parent's newest."""
     from core.query.join_contract import equalities
 
@@ -203,7 +203,7 @@ def condition(q: _Query, p: BoundPredicate) -> exp.Expr:
 
 
 def in_code_set(q: _Query, p: BoundPredicate) -> exp.Expr:
-    """정의 표 cond.code_set: the row's code is a member of the set on the row's own day,
+    """Definition table cond.code_set: the row's code is a member of the set on the row's own day,
     a row of the dictionary at its newest partition (its statement of every code's
     days), under the set's key, kept by its rules, whose code is the row's and whose
     valid days hold that day. Not in it: no such row, and a row of no code (§2.3)."""
@@ -244,7 +244,7 @@ def who(q: _Query, column: BoundColumn) -> exp.Expr:
 
 
 def _inside(inside: BoundInside, own: exp.Expr, start: exp.Expr, end: exp.Expr) -> list[exp.Expr]:
-    """정의 표 during: the row's day from the period's first day to its last, both in; a
+    """Definition table during: the row's day from the period's first day to its last, both in; a
     NULL on any side holds no row."""
     day = as_day(inside.own, own)
     return [

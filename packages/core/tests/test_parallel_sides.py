@@ -1,7 +1,7 @@
 """One measure of two sides (departure and arrival delay): a figure on one read on the
 other where the knowledge compares it so, and a question naming no side asked which, in
-one question with the thresholds (2026-10-25 flights v7: "지연된 항공편 비율" read as the
-departure's, 0.3909, never asked). Synthetic tables only."""
+one question with the thresholds ("지연된 항공편 비율" is not read as the departure's,
+never asked). Synthetic tables only."""
 
 import sys
 from pathlib import Path
@@ -90,9 +90,9 @@ def test_a_question_naming_no_side_is_asked_once_with_the_readings():
 
 
 def test_the_copy_reads_every_reference_on_the_other_side():
-    """Review 4f37d263e No 1: "도착 지연 평균" averaged the departure column (6.67 for 20).
-    The column it computes, each condition and what it divides by move; one that cannot is
-    no copy."""
+    """The question "도착 지연 평균" averages the arrival column, not the departure's (6.67
+    for 20). The column it computes, each condition and what it divides by move; one that
+    cannot is no copy."""
     from test_query_semantics import _ran, loaded
 
     from core.query.plan import compile_plan
@@ -124,8 +124,8 @@ def test_the_copy_reads_every_reference_on_the_other_side():
 
 
 def test_a_question_asking_every_side_reads_each():
-    """Review 4f37d263e No 2: "출발·도착 지연 비율을 각각 비교" was asked to pick one. Each
-    side a measure; the readings asked once when the question says none."""
+    """The question "출발·도착 지연 비율을 각각 비교" is not asked to pick one. Each side a
+    measure; the readings asked once when the question says none."""
     from core.query.answer import _edited
 
     data = known()
@@ -149,10 +149,10 @@ def test_a_question_asking_every_side_reads_each():
 
 
 def test_a_rate_with_no_reading_of_its_own_is_asked_as_its_count_over_its_denominator():
-    """2026-10-25 flights v8 (regression): the model read "지연된 항공편 비율은?" on a rate
-    published before its readings were made ("출발 지연 비율", dep_delay > 0 over every
-    flight); nothing asked, 0.3909. The rate is its count over its denominator: the count's
-    sides and readings are asked, and every option divides by the rate's denominator."""
+    """The model reading "지연된 항공편 비율은?" on a rate published before its readings
+    were made ("출발 지연 비율", dep_delay > 0 over every flight) is not answered unasked.
+    The rate is its count over its denominator: the count's sides and readings are asked,
+    and every option divides by the rate's denominator."""
     from core.query.answer import _edited
 
     out_count = count(
@@ -170,8 +170,8 @@ def test_a_rate_with_no_reading_of_its_own_is_asked_as_its_count_over_its_denomi
 
 
 def test_each_option_says_what_it_computes():
-    """Review of bc73f5177: "출발 지연 편수(15분 초과) (출발 지연 > 0)" read as contradictory.
-    An option's label is its side, threshold and kind, from its column and comparison."""
+    """A label like "출발 지연 편수(15분 초과) (출발 지연 > 0)" reads as contradictory: an
+    option's label is its side, threshold and kind, from its column and comparison."""
     from core.knowledge.model import TextForm
     from core.query.metric_choice import reading_label
 
@@ -258,7 +258,7 @@ def test_options_are_said_in_the_reader_s_language():
 
 
 def _own_denominators():
-    """Each side's rate over its own side's recorded rows (review bc73f5177 No 2)."""
+    """Each side's rate over its own side's recorded rows."""
     from core.knowledge.definitions import threshold_pairs
     from core.knowledge.model import DefinitionPair
 
@@ -316,8 +316,8 @@ def _ran_spec(data, spec_, question):
 
 
 def test_each_side_divides_by_its_own_side_s_denominator():
-    """Review bc73f5177 No 2: the arrival count spread from the departure rate kept the
-    departures' denominator, [1/3, 1] for [1/3, 1/2]."""
+    """The arrival count spread from the departure rate does not keep the departures'
+    denominator ([1/3, 1/2], not [1/3, 1])."""
     data = _own_denominators()
     rate = QuerySpec(
         answerable=True, measures=[Measure(metric="d.trips.out_late_rate", label="지연 비율")]
@@ -331,8 +331,8 @@ def test_each_side_divides_by_its_own_side_s_denominator():
 
 
 def test_a_spec_reading_both_sides_is_one_measure_a_side():
-    """Review bc73f5177 No 3: [출발, 도착] read as [출발, 도착, 도착]; and a side word inside
-    another column's label ("출발 공항") is no side asked."""
+    """[출발, 도착] is not read as [출발, 도착, 도착]; and a side word inside another
+    column's label ("출발 공항") is no side asked."""
     data = _own_denominators()
     both = QuerySpec(
         answerable=True,
@@ -418,9 +418,9 @@ def test_the_answer_path_uses_the_selected_language_before_the_question_s(
 
 
 def test_rewriting_sides_keeps_every_measure_and_what_refers_to_it():
-    """Review 7a258b7f6 No 1: a departure count beside the departure and arrival rates was
-    taken for the departure rate, which was dropped; the difference of the two rates then
-    read the arrival rate less the count (-1.75 for 0.25). Measures keep their places."""
+    """A departure count beside the departure and arrival rates is not taken for the
+    departure rate and dropped, the difference of the two rates reading the arrival rate
+    less the count (-1.75 for 0.25). Measures keep their places."""
     from core.query.spec import Derived
 
     data = _own_denominators()

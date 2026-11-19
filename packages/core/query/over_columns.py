@@ -103,10 +103,10 @@ def misnamed_over_columns(spec: QuerySpec) -> list[Note]:
 
 
 def as_inner_columns(spec: QuerySpec) -> QuerySpec:
-    """The outer fields of an over query on table "over": each column named by its inner
-    position, and a count of no column (it counts the inner rows), whatever table is
-    written beside it or none (정의 표 over.inner). Read after misnamed_over_columns, which
-    refuses any other name and says each table it does not read (over.table_ignored)."""
+    """The outer fields of an over query on table "over": each column named by its inner position,
+    and a count of no column (it counts the inner rows), whatever table is written beside it or none
+    (the definition table's over.inner). Read after misnamed_over_columns, which refuses any other
+    name and says each table it does not read (over.table_ignored)."""
     over = spec.over
     if over is None:
         return spec

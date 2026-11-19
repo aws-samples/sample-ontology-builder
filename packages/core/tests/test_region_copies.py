@@ -1,8 +1,8 @@
 """A service's region copies are linked together (service_choice.region_copies, used by
 prompt_knowledge.needed_tables): a table needed brings its copies of the same service,
 and a list flattened out of it brings each copy's list of the same name, never another
-list alike in columns (2026-10-28: a device's records looked for in every service, its
-EU copies left out of the prompt). Synthetic tables only."""
+list alike in columns (a device's records looked for in every service must not leave
+its EU copies out of the prompt). Synthetic tables only."""
 
 from datetime import UTC, datetime
 

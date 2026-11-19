@@ -239,7 +239,7 @@ def test_the_reads_stay_within_the_budget_left_and_a_stopped_read_is_charged():
 
 def test_a_partition_bound_far_past_the_budget_never_refuses_a_read():
     """A whole partition's bytes are every column's: a containment read takes two of them
-    (on ORC nothing measures less, 2026-10-04: 1,616 GB bound on a 27 GB share). Each read
+    (on ORC nothing measures less: a 1,616 GB bound on a 27 GB share). Each read
     runs within what is left, stopped past it if it must be, never refused on the bound:
     its bound is recorded beside it, noted when past what was left or not known."""
     huge = knowing()

@@ -4,7 +4,7 @@ An agent turn's calculation is read with the person's own words (service_choice:
 person_words), the earlier turns' among them, so a service named before stays theirs in
 a follow-up ("그럼 EU는?", "what about last month"). An unrelated later question names its
 own scope: the earlier turns' services carried into it pick tables it never asked about
-(2026-10-28: two earlier turns naming one service sent a question about another service's
+(two earlier turns naming one service would send a question about another service's
 devices to the first one's whole catalog).
 
 A turn reads on when it refers back (a pronoun or demonstrative: "그 기기", "those",

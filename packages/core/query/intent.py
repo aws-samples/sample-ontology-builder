@@ -459,8 +459,8 @@ def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[st
     """The turns a previous answer is sent back with: its record_query call as made, and
     the call's result, an error saying why it did not answer. Told as a tool call and its
     result, never as text: echoed as a text turn, the model answered the forced call with
-    the call's bare template ({"$PARAMETER_NAME": "answerable"}) in 17 of 101 send-backs,
-    whichever chat rule it was told; told as a call, in none of 35 (2026-10-08)."""
+    the call's bare template ({"$PARAMETER_NAME": "answerable"}) in about one send-back
+    in six, whichever chat rule it was told; told as a call, in none."""
     if spec is None:
         # The answer did not hold a QuerySpec at all: what it wrote, a call when it is one.
         raw = error.raw if isinstance(error, InvalidSpec) else error

@@ -1,9 +1,9 @@
 """A key another path groups by is shown with its entity's name (query/key_names.py).
 
-2026-10-26 (a rental warehouse, v4): rentals by category were counted by Ontop through a
-film-to-category bridge, grouped by the bridge's category_id; one run's SPARQL named the
-category, the next did not ("13", not "New"). The plan names a code it groups by itself;
-another path's answer now does the same. Synthetic tables; the paths are fakes."""
+Rentals by category counted by Ontop through a film-to-category bridge are grouped by
+the bridge's category_id; one run's SPARQL may name the category, the next not ("13",
+not "New"). The plan names a code it groups by itself; another path's answer does the
+same. Synthetic tables; the paths are fakes."""
 
 import sys
 from datetime import date

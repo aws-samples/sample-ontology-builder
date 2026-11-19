@@ -82,7 +82,7 @@ def comment_labels(
     "Unit: KRW; Scale: 1000"): only codes the column holds are kept. `complete`: the
     values are all it holds, and a listed code it does not hold is dropped; a sample
     of them keeps the list whole where it holds one of its codes, and none where it
-    holds none (2026-10-22 review F33)."""
+    holds none."""
     text = unicodedata.normalize("NFKC", comment or "")
     if not text.strip():
         return {}

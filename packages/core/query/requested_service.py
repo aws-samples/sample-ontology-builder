@@ -154,14 +154,13 @@ def candidate_catalog(
 
 
 def _relinked(selected: KnowledgeSnapshot, linked: Linked | None) -> KnowledgeSnapshot:
-    """The service's catalog linked as the whole one was: every one of its tables a line
-    (tier 0) and in full only those the question needs among them. Unlinked, a service of
-    many tables is its whole catalog in the prompt (2026-10-28: 39 tables, past the
-    limit, where the linked prompt fitted). The whole catalog's tier 0 is never kept:
-    its other services' tables would come back through it. The tables linked for the
-    question that are the service's stay; the question's own best within the service
-    (BM25 over its tables, linking.MOST of them) join them, so a pick made among other
-    services' tables still leaves the service its own."""
+    """The service's catalog linked as the whole one was: every one of its tables a line (tier 0)
+    and in full only those the question needs among them. Unlinked, a service of many tables is its
+    whole catalog in the prompt, past the limit where the linked prompt fits. The whole catalog's
+    tier 0 is never kept: its other services' tables would come back through it. The tables linked
+    for the question that are the service's stay; the question's own best within the service (BM25
+    over its tables, linking.MOST of them) join them, so a pick made among other services' tables
+    still leaves the service its own."""
     if linked is None:
         selected._linked = None
         return selected

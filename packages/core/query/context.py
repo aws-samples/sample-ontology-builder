@@ -36,8 +36,8 @@ _HANGUL = re.compile(r"[가-힣ㄱ-ㆎ]")
 # strings) comes to more; the model's own refusal is caught for that.
 _HANGUL_TOKENS = 2.68
 _OTHER_CHARACTERS = 3.18
-# The model took 736K tokens in a probe (2026-09-29); its window is 1M. The margin is
-# the estimate's error on text unlike the fit, and the answer's own tokens.
+# The model took 736K tokens in a probe; its window is 1M. The margin is the estimate's error on
+# text unlike the fit, and the answer's own tokens.
 CONTEXT_BUDGET = 800_000
 # How Bedrock says a prompt is past the model's window.
 _TOO_LONG = re.compile(r"too long|too many (input )?tokens|context (length|window)", re.I)

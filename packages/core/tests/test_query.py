@@ -659,7 +659,7 @@ def test_a_spec_that_does_not_compile_is_sent_back_once():
     assert result.tokens["cached"] == 1800
     assert any("다시 해석" in n for n in texts(result.notes))
     # Sent back as the tool call it was and that call's error, never as a text turn: told
-    # as text, the model answered the forced call with its bare template (2026-10-08).
+    # as text, the model answered the forced call with its bare template.
     first, again = model.calls[0]["messages"], model.calls[1]["messages"]
     assert again[: len(first)] == first
     [call], [failed] = again[-2]["content"], again[-1]["content"]
@@ -673,7 +673,7 @@ def test_a_spec_that_does_not_compile_is_sent_back_once():
 def test_a_spec_sent_back_says_its_relative_period_as_written_not_the_days_found():
     """Echoed with the days code found for "지난주" (and no quote), the model copied them,
     were read as days the question does not state, and the question went unanswered
-    (period.unstated; r95, 2026-10-08): the call sent back is the one the model made."""
+    (period.unstated): the call sent back is the one the model made."""
     last_week = {"relative": "last_week"}
     good = by_country().model_dump(mode="json") | {"period_relative": last_week}
     bad = {**good, "measures": [{"metric": "dw.sales.ghost", "label": "매출"}]}
@@ -926,7 +926,8 @@ def test_a_date_aligned_join_meets_each_days_parent_not_the_newest():
         return plan_compiled(snapshot, asked).sql
 
     # Not aligned: the user as of the newest day, whatever day the sale was; over a
-    # period another day's state, refused (정의 표 join.snapshot_day); with none, now.
+    # period another day's state, refused (definition table join.snapshot_day); with none,
+    # now.
     with pytest.raises(PlanRefusal) as refused:
         sql_with(join)
     assert refused.value.code == "join.day_unmatched"
@@ -2068,7 +2069,7 @@ def test_a_question_the_spec_cannot_say_goes_to_each_later_path_in_turn():
 
 def test_the_later_paths_are_begun_together_and_read_in_their_order():
     # Neither path reads what the other said (Path.run): the model's SQL is not kept
-    # waiting on Ontop's run (2026-10-23 eval S review: 48 s, then 27 s).
+    # waiting on Ontop's run (which held it for tens of seconds).
     import threading
 
     direct_begun = threading.Event()
@@ -2094,7 +2095,7 @@ def test_the_later_paths_are_begun_together_and_read_in_their_order():
 
 
 def test_no_later_path_begins_once_the_questions_time_to_start_them_is_spent():
-    # Two paths begun together (363ff596b review 4): past start_by neither is asked.
+    # Two paths begun together: past start_by neither is asked.
     import time
 
     ran: list[str] = []
@@ -2125,7 +2126,7 @@ def test_no_later_path_begins_once_the_questions_time_to_start_them_is_spent():
 
 def test_a_path_begun_beside_the_one_that_answered_is_spent_on_the_answer():
     # Ontop answers while the model's SQL still runs: the answer waits for it and counts
-    # its tokens (363ff596b review 5: they were dropped).
+    # its tokens, never drops them.
     import threading
     import time
 
@@ -2784,9 +2785,9 @@ def test_a_later_paths_rows_past_those_shown_are_cut_before_they_are_read_or_kep
 
 
 def test_a_later_path_s_own_limit_at_the_rows_shown_is_a_cut_and_counted():
-    """2026-10-28: a model's SQL wrote LIMIT 1000 (the rows shown), came back 1,000 rows,
-    and was read as whole: the answer said "at least 1,000", never counted. A limit of
-    its own at just the rows shown is the screen's cap: cut, counted without it."""
+    """A model's SQL writing LIMIT 1000 (the rows shown) that comes back 1,000 rows is not
+    read as whole, its answer "at least 1,000", never counted: a limit of its own at just
+    the rows shown is the screen's cap, cut, counted without it."""
     from core.query.read import Read, ReadTable
     from core.query.spec import ROWS_SHOWN
 
@@ -3646,7 +3647,7 @@ def test_the_engine_s_question_back_is_said_in_labels_never_ids():
 
 
 def test_independent_computations_are_all_run_and_go_no_further():
-    """Two computations the person asked are both run as parts (2026-11-19), with no
+    """Two computations the person asked are both run as parts, with no
     fall-through; more than MOST_PARTS are offered together before any runs."""
     parts = ["7월 매출 전후 비교", "7월 20일 국가별 매출"]
     called = []
@@ -3856,10 +3857,10 @@ def test_the_reviewer_is_told_the_rules_the_answer_applied_and_names_its_doubt_s
 
 def test_a_listing_asked_with_a_sense_of_time_is_read_again_never_a_crash():
     """A spec of no figure, its breakdowns listed ("the devices that ..."), with a stated
-    sense of time: settle.by_sense named its first figure and raised IndexError, before
-    any spec existed, on every such question (2026-10-12, live, twice per question). Now
-    the plan says it does not plan a sense on a listing (plan.unplanned time_sense); the
-    model is told so once, and its listing of no sense is answered."""
+    sense of time: settle.by_sense must not name its first figure and raise IndexError
+    before any spec exists. The plan says it does not plan a sense on a listing
+    (plan.unplanned time_sense); the model is told so once, and its listing of no sense is
+    answered."""
     listing = QuerySpec(
         answerable=True,
         records_from=RecordSource(table="dw.sales"),

@@ -1,9 +1,9 @@
-"""A rule about what a catalog may show is sent only when it shows it (d5, 2026-10-04):
-the lifecycle rule (STICKY) where a column shows `dynamics`, the code sets' rule where the
-catalog lists a set. On v30, which has no dynamics measured, 7 lifecycle questions were
-asked a reading of a column that has none (reading_unneeded), and live would retry them
-until a project is measured, and forever on one never measured. A project that shows
-neither is sent each path's prompt as it was before both, byte for byte."""
+"""A rule about what a catalog may show is sent only when it shows it: the lifecycle rule
+(STICKY) where a column shows `dynamics`, the code sets' rule where the catalog lists a
+set. Sent to knowledge with no dynamics measured, the lifecycle rule had questions asked a
+reading of a column that has none (reading_unneeded), and live would retry them until a
+project is measured, and forever on one never measured. A project that shows neither is
+sent each path's prompt as it was before both, byte for byte."""
 
 import hashlib
 
@@ -24,38 +24,19 @@ PLAIN = snapshot(
         )
     ]
 )
-# Each path's prompt on main before the lifecycle and the code sets' rules (aaf21c14);
-# direct's with step 5's rule of who each row is (a column with `who`), measured with it;
-# sparql's and direct's with the stated periods' rule (2026-10-04, prompt-ab N=3); intent's
-# writing the period asked, quoted, a range without its year named (2026-10-05, N=3); direct's
-# with the rule that a period past the newest day is answered for the days held (2026-10-05);
-# intent's with a population picked first (rows_in.period, rows_in.having, from_day; prompt-ab
-# N=5 on the customer questions it is for and ten answered right, N=3 and N=8 on the fixture);
-# intent's with the top percents of subjects (over.top_share; prompt-ab N=5 on the customer
-# question it is for, N=3 on it and nine others with their gold, N=5 on the fixture);
-# all three with the calendar reference day (2026-10-11, prompt-ab; intent's final schema
-# measured N=3 on the fixture); intent's with an ask-back option saying the words it leaves
-# unread (2026-10-22, prompt-ab N=3 on the fixture); intent's with words saying who asks
-# setting no condition (2026-10-22, prompt-ab N=3 on the fixture: asked 3 -> 0); intent's
-# writing those words in asked_as (2026-10-23, prompt-ab N=2 on the fixture: OK); intent's
-# and direct's with a fiscal or other defined calendar read from the data, never a known
-# convention (2026-10-27, prompt-ab N=5 on the fixture: OK; N=6 on fiscal questions of a
-# date-table warehouse: intent asked back 36/36 unjoined (base guessed), filtered on the
-# fiscal column 36/36 joined; direct read the fiscal column 36/36, base 26).
-# Intent also declares the source of record lists (2026-11-01): two synthetic
-# ledger/upload-history questions through author, compile/fallback and review;
-# the optional-history case retains a ledger record with no history.
-# Intent now names denominator_scope explicitly: tested against hand-counted NULL,
-# equality/membership and distinct-entity worlds through the compiler and answer path.
-# Its reference-level join-ID rule is checked by synthetic catalog/schema tests in
-# test_intent_join_catalog; a live-model prompt-ab comparison has not been run for it.
-# Direct and SPARQL's default result windows and explicit temporal axes were measured
-# with wide synthetic A/B and actual generated queries over fixed data (2026-11-07).
-# Per-path receipts and preserved failures are kept in the local evaluation records.
-# Restructured 2026-11-19 into numbered sections with the same rules, its examples taken
-# from evaluation questions and prompt-ab fixtures written as placeholders: prompt-ab on
-# the fixture N=3 equal on every count; compound N=9 refused 6->7, compile_error 2->0,
-# split 57/57; multilingual N=2 equal (docs/local/review/prompt-rewrite).
+# Each path's prompt for a catalog showing neither dynamics nor code sets, with the rules
+# that hold whatever the catalog shows: direct's rule of who each row is (a column with
+# `who`); sparql's and direct's stated periods; intent's period asked, quoted, a range
+# without its year named; direct's period past the newest day, answered for the days held;
+# intent's population picked first (rows_in.period, rows_in.having, from_day); intent's top
+# percents of subjects (over.top_share); all three paths' calendar reference day; intent's
+# ask-back option saying the words it leaves unread; intent's words saying who asks, which
+# set no condition and are written in asked_as; intent's and direct's fiscal or other
+# defined calendar, read from the data, never a known convention; intent's source of record
+# lists and explicit denominator_scope; direct's and sparql's default result windows and
+# explicit temporal axes; the prompts' numbered sections, their examples placeholders.
+# Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
+# test_intent_join_catalog; it has no live-model prompt-ab comparison.
 BEFORE = {
     intent: "a48924e7aa0a39a43cd75800c73c2e50a723869178dfa2ed55bbfc553f80bf72",
     sparql: "b277a47d04d6ccdf36907b2a2212505efaff76c0f10d1ead2b6167ca37695fd7",

@@ -364,7 +364,7 @@ def test_a_list_of_services_codes_is_named_by_the_terms_naming_them():
 
 
 def test_a_spec_reading_the_role_of_several_services_on_purpose_is_not_asked_which():
-    """Review 4dbaad930 F5: one measure a service, already compiled side by side."""
+    """One measure a service, already compiled side by side."""
     both = QuerySpec(
         answerable=True,
         measures=[
@@ -472,8 +472,8 @@ def test_a_metrics_pending_proposal_and_its_own_count_key_are_no_column_others_m
 
 
 def test_a_counted_key_the_spec_also_filters_on_is_a_column_others_must_hold():
-    """Review b94768e6c #6: counted and held to one value, Alpha's own key is a condition
-    the other services cannot apply: Alpha's alone, not offered as theirs."""
+    """Counted and held to one value, Alpha's own key is a condition the other services
+    cannot apply: Alpha's alone, not offered as theirs."""
     own = column("a_key", role="identifier", label="알파 고유 키")
     known = knowing()
     snapshot = known.model_copy(

@@ -140,8 +140,8 @@ def read_row_identities(
 
     An identity is read by a grouping only where the marker is a group's, as the rows
     say: its held groups hold at least HELD of the column's marker rows (a group of a
-    few of them does not say who the rest are: 2026-10-09, a market of 1,138 rows of a
-    marker on 15,075, the game the rows were of holding them all), and the column names
+    few of them does not say who the rest are: a market of 1,138 rows of a marker on
+    15,075, the game the rows were of holding them all), and the column names
     someone elsewhere (its marker on less than HELD of the rows: a column holding the
     marker on every row is not filled in this table, and another column is no one's
     instead of it)."""
@@ -223,10 +223,10 @@ def measure_row_identities(
     what `budget_bytes` has left, its upper bound recorded and noted (read_budget.py); a
     table not measured keeps none, said. Read on the
     knowledge as published (the publish loop, after the merge): which identifiers are of
-    one thing is the concepts as merged, not one run's grouping of them (2026-10-05: a run
-    put a table's two payment ids in two concepts, the merge in one, and no identity was
-    read). `done` holds what a query read by its SQL: a publish tried again reads none of
-    them twice, and what they were billed is taken off the budget."""
+    one thing is the concepts as merged, not one run's grouping of them (a run that put a
+    table's two payment ids in two concepts, the merge in one, read no identity). `done`
+    holds what a query read by its SQL: a publish tried again reads none of them twice,
+    and what they were billed is taken off the budget."""
     reads: list[RowIdentityRead] = []
     tables = []
     spent = sum(r.scanned_bytes or 0 for r, _ in (done or {}).values())
@@ -341,7 +341,7 @@ def is_text(table: TableKnowledge, column: str) -> bool:
 def met_on_who(snapshot: KnowledgeSnapshot, dimensions: list) -> str | None:
     """The first breakdown (a spec's Dimension) by an identifier its table knows another
     for, as figures apart would be met on it: None when there is none. Met on its value
-    alone, one reference's value of one part would meet another reference's (정의 표
+    alone, one reference's value of one part would meet another reference's (definition table
     id.per_group): such a question is refused, never met so."""
     for d in dimensions:
         if d.column and not d.time_grain and not d.bins and d.rows_in is None:

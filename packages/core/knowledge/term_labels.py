@@ -1,22 +1,22 @@
 """A code's name from the project's own terms: the value a term is the word for.
 
 A column of codes may hold the very words a project's terms define (a registry's service
-codes "JC", "JFM", "JDAI", where a person's term says JC is Zeno Configure, "JFM" is a
-synonym of the service KE, and a source context's term says the service JAI is written
-JDAI inside). With no code table or catalog comment for that column, its values were shown
-as raw codes, though the knowledge says what they are (2026-10-23 review P, case 7).
+codes "AC", "AFM", "ADX", where a person's term says AC is Alpha Configure, "AFM" is a
+synonym of the service AE, and a source context's term says the service AX is written
+ADX inside). With no code table or catalog comment for that column, its values would be
+shown as raw codes, though the knowledge says what they are.
 
 A column of code or dimension values two or more of which are the words of services (a
 scope term, service_choice's, or a synonym of one, as written) is a list of services. Each
 of its values is labelled by the term that names it: its meaning, and the name a screen
 shows,
 
-- a service's word: that service, with its first other name ("KE (Zeno E-SYNC)");
+- a service's word: that service, with its first other name ("AE (Alpha Firmware)");
 - a term pointing at no table or column whose meaning names one service as a whole word
-  (the term JDAI, "JAI는 내부적으로 JDAI로 ..."): that service ("JAI (Zeno Asset
-  Intelligence)").
+  (the term ADX, "AX는 내부적으로 ADX로 ..."): that service ("AX (Alpha Asset
+  Insight)").
 
-Never another column's values: a value alone that happens to be a word (a country "KE"),
+Never another column's values: a value alone that happens to be a word (a country "AE"),
 or a code another term defines (one service's error 31001 is not another's), is no
 service's name. A label a code table, a
 comment or a person gave is never replaced; those derived here carry the term
@@ -38,7 +38,7 @@ MEANING = 500
 
 
 def _shown(term: TermKnowledge, *, other_than: str = "") -> str:
-    """A service's name with its first other name ("JC (Zeno Configure)")."""
+    """A service's name with its first other name ("AC (Alpha Configure)")."""
     other = next((s for s in term.synonyms if s.strip() and s != other_than), "")
     return f"{term.term} ({other})" if other and other != term.term else term.term
 
@@ -66,7 +66,7 @@ def _labelled(
         named = [v for v in values if v.strip() in services]
         if len(named) >= TERMED_VALUES:
             # A list of services: each by its service, and a value another term says is a
-            # name of one (JDAI) by that one.
+            # name of one (ADX) by that one.
             for value in values:
                 word = value.strip()
                 if word in services:

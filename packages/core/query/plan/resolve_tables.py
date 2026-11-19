@@ -55,7 +55,7 @@ from core.query.spec import (
 # The fields a QuerySpec carries about its answer, not what it computes: no plan node
 # consumes them (I1 leaves them out).
 # The default filters' terms (QuerySpec.defaulted) are words too: their conditions are
-# the spec's own, consumed as any (정의 표 scope.default_filter).
+# the spec's own, consumed as any (definition table scope.default_filter).
 ANSWER_FIELDS = frozenset(
     {
         "answerable",
@@ -89,7 +89,7 @@ _EMPTY_LIST = frozenset({"=", "!=", "in", "not in"})
 def bound_table(table: TableKnowledge) -> BoundTable:
     """The table as the plan names it: a label that is no name (a description written as
     its label, a sentence) is none, so a note names the table by its name (labels.a_name;
-    2026-10-07: notes read "<a table's whole description>에 행이 없는 플레이어만 셌습니다")."""
+    else a note reads "<a table's whole description>에 행이 없는 플레이어만 셌습니다")."""
     return BoundTable(
         id=table.id,
         database=table.database,
@@ -243,8 +243,8 @@ def scope_orphans(
     `defaulted`, QuerySpec.defaulted) were measured to meet none across the join
     (scope_coverage 0). `held_on`: the tables the spec holds the default's condition on;
     a refer's key counts only when its table is one, the side its coverage was measured
-    for (F21, 2026-10-22: a part holding its own share was refused for the other side's
-    share, which another part holds apart, measured to meet nothing). None: every
+    for (else a part holding its own share was refused for the other side's share, which
+    another part holds apart, measured to meet nothing). None: every
     refer's (SQL a path wrote, whose conditions are not the spec's)."""
     applied = set(defaulted)
     keys = {
@@ -514,7 +514,7 @@ def _in_code_set(
     snapshot: KnowledgeSnapshot, counted: str, column: BoundColumn, c: Condition
 ) -> BoundPredicate:
     """The column's code in the code set (not in it), a member on the counted row's own
-    day (정의 표 cond.code_set): its dated partition's (a snapshot's day), else its one
+    day (definition table cond.code_set): its dated partition's (a snapshot's day), else its one
     time column's (an event's), else the dictionary's newest."""
     found = next((s for s in snapshot.code_sets if s.id == c.code_set), None)
     if found is None:

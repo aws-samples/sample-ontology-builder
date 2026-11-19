@@ -343,9 +343,9 @@ def test_the_model_reads_a_few_valued_columns_rare_values_beside_its_frequent_on
 
 def test_a_wide_source_is_assembled_measuring_each_column_once(monkeypatch):
     """A publish assembles the knowledge again every round, before any read: its cost is
-    the round's fixed cost. 231 tables with long sampled value lists (a customer's JSON
-    source, 2026-10-17) took 15 minutes of each round while each value of a column measured
-    the column's no-value marker again; once a column, it is linear in the values."""
+    the round's fixed cost. 231 tables with long sampled value lists (a JSON source) took 15
+    minutes of each round while each value of a column measured the column's no-value
+    marker again; once a column, it is linear in the values."""
     from datetime import UTC, datetime
 
     from core.analysis.interpret import InterpretationResult, TableInterpretation
@@ -405,10 +405,10 @@ def test_a_wide_source_is_assembled_measuring_each_column_once(monkeypatch):
 
 
 def test_a_time_an_identifier_or_a_measure_is_never_a_keys_name():
-    """2026-10-23 review O, side finding: a device's key was named by its update time (an
-    ISO time with a zone, as varied as the keys) and a license by its transaction id. A
-    name is a text label: what the interpretation calls a time, an identifier or a
-    measure, or a column of a time or number type, names nothing."""
+    """A device's key is not named by its update time (an ISO time with a zone, as
+    varied as the keys), nor a license by its transaction id. A name is a text label:
+    what the interpretation calls a time, an identifier or a measure, or a column of a
+    time or number type, names nothing."""
     from datetime import UTC, datetime
 
     from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation

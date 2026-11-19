@@ -317,8 +317,8 @@ def test_a_member_s_checked_query_keeping_a_rule_they_may_not_see_is_refused_as_
 # 2026-09-27. Phase 1's model resolves relative dates against the newest data day (the
 # intent prompt: "resolve relative dates ... against the newest data date ... never
 # against today"): last month is June, the last 7 days end on 07-29. The plan compiler
-# resolves them on the calendar, the one clock for every project (user decision
-# 2026-09-27), and answers with the data's reach at the head.
+# resolves them on the calendar, the one clock for every project, and answers with the
+# data's reach at the head.
 @pytest.mark.parametrize(
     "relative, start, end",
     [
@@ -509,7 +509,7 @@ def test_an_average_says_the_days_asked_before_and_after_the_data_hold_none():
     assert answer(asked, FROM_JULY_2, ROWS_FROM_JULY_2) == [(1.5,)]
     found = compiled(asked, FROM_JULY_2)
     # A total: its value is of the days up to the newest (period.covered_until), said once,
-    # not as buckets after it (d5, 2026-10-05); the days before the first, as before.
+    # not as buckets after it; the days before the first, as before.
     assert set(_empties(found)) == {"empty.before_earliest"}
     assert [n.code for n in found.head if n.code == "period.covered_until"] == [
         "period.covered_until"
@@ -588,8 +588,8 @@ def test_beside_a_figure_of_another_table_a_day_before_the_data_s_first_is_empty
 
 def test_a_period_wholly_before_the_data_s_first_day_is_no_data_never_0():
     """A year asked before the data begins: no data for that period (period.no_data_before),
-    the figure empty, not 0; the coverage rule read only the newest day before (eval
-    2026-10-20: a count of a year before the data was answered 0)."""
+    the figure empty, not 0 (a coverage rule reading only the newest day answered such a
+    count 0)."""
     from core.knowledge.sql import coverage
 
     asked = spec(
@@ -723,7 +723,7 @@ def test_a_sum_of_small_integers_is_whole_and_past_their_range_an_average_not_wh
 def test_a_period_past_the_data_s_newest_day_is_said_once_by_the_answer_s_time_axis(
     dimensions, said
 ):
-    """The newest day before the period's end, said once (d5, 2026-10-05): along time, by
+    """The newest day before the period's end, said once: along time, by
     the buckets after it, blank, not 0; a total (a group's too), by the days its value is
     of. Never both, and never neither."""
     asked = _on_key(
@@ -735,7 +735,8 @@ def test_a_period_past_the_data_s_newest_day_is_said_once_by_the_answer_s_time_a
     assert cover == [said]
 
 
-# Days on a time-of-day column (정의 표 filter, §2.3): whole days, as a period reads them.
+# Days on a time-of-day column (definition table filter, §2.3): whole days, as a period
+# reads them.
 SEEN = "dw.seen"
 SEEN_KNOWN = snapshot(
     [
@@ -784,9 +785,9 @@ def test_days_on_a_timestamp_column_are_whole_days_never_their_midnight(op, valu
 
 
 # A period's last day is the period's on a date and on a timestamp column alike: the end
-# bound of a timestamp is the next day's midnight, as a literal (live 2026-10-22: "2024년"
-# read as < CAST('2024-12-31 00:00:00') + INTERVAL '1' DAY, which the read and anyone
-# reading the SQL took as an end before the 31st).
+# bound of a timestamp is the next day's midnight, as a literal ("2024년" written as
+# < CAST('2024-12-31 00:00:00') + INTERVAL '1' DAY was taken, by the read and by anyone
+# reading the SQL, for an end before the 31st).
 PLACED = "dw.placed"
 PLACED_KNOWN = snapshot(
     [
@@ -845,7 +846,7 @@ def test_a_period_holds_its_first_and_last_day_whole_on_every_grain(grain, on):
         assert bounds[(on, "between")] == [str(start), str(end)]
 
 
-# Days on a text time column (N review fix 1, No 43): its day as written, by its form.
+# Days on a text time column: its day as written, by its form.
 TEXT_SEEN = "dw.text_seen"
 
 
@@ -912,8 +913,8 @@ def test_days_on_an_iso_day_text_column_stay_a_text_comparison_that_prunes():
     assert "\"created\" = '2026-07-31'" in compiled(asked, known).sql
 
 
-# A text's containment (like) is read whatever its letters' case (2026-10-22, Synthea:
-# '%Diabetes%' missed "... due to type 2 diabetes mellitus").
+# A text's containment (like) is read whatever its letters' case (Synthea: '%Diabetes%'
+# must find "... due to type 2 diabetes mellitus").
 NOTED = "dw.conditions"
 NOTED_KNOWN = snapshot(
     [

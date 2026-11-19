@@ -136,7 +136,7 @@ def test_an_order_without_an_exposed_native_value_is_refused_instead_of_lost(ord
         projected(head, f"SELECT t.k AS k0 FROM t ORDER BY {order}")
 
 
-# item_type_share as Ontop wrote it (2026-10-06): three variables over six native columns,
+# item_type_share as Ontop wrote it: three variables over six native columns,
 # the share's value bound only where its condition holds.
 SHARE = (
     "ans1(item_type, total_amount, share)\n"
@@ -205,8 +205,8 @@ def test_a_type_name_with_its_own_parentheses_is_one_name():
 def test_a_variable_bound_to_a_constant_or_several_columns_is_not_shown():
     """players_2plus/"0"^^xsd:integer (repeat_buyer_ratio): Ontop proved its value from the
     mapping, and no native column holds it. A value over two columns is no one column's.
-    Neither is shown: the path passes the question on (2026-10-07: 3 stored runs had a
-    constant, none matching its gold; none had several columns)."""
+    Neither is shown: the path passes the question on (a constant so read matched no
+    gold)."""
     constant = (
         'ans1(g, k)\nCONSTRUCT [g, k] [k/"0"^^xsd:integer, g/RDF(g1,xsd:string)]\n   NATIVE [g1]'
     )

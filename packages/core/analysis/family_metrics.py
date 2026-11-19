@@ -12,8 +12,8 @@ Aligned before the knowledge is assembled, from the interpretations alone (no ca
   the time column, the filters' columns, and the metric it divides by, given too), and,
   for a metric of conditions, each value they name among the member's own (its profile's
   values or the codes its source describes): a condition on a value the member does not
-  hold is another member's slice, not the family's figure (2026-10-21: `value =
-  'batteryPercent'` of one array child carried to 110);
+  hold is another member's slice, not the family's figure (`value = 'batteryPercent'` of
+  one array child is not carried to the others);
 - one metric's time column is the one most members chose (ties: the first member's,
   by table id), wherever the member has that column.
 What can differ between members stays theirs: their values and coverage are measured on
@@ -22,8 +22,8 @@ data does not support is found invalid there.
 
 A figure is compared by its definition, its denominator's included, not by its name; a
 count is never taken for another by its key here: a column seen once a row in a sample is
-no key (2026-10-23 review D1: a denominator by a second identifier, swapped for the
-grain's, read 30 as 20 where a row out of the sample had none). Counts of the rows by two
+no key (a denominator by a second identifier, swapped for the grain's, read 30 as 20
+where a row out of the sample had none). Counts of the rows by two
 keys are made one at publish, on the keys as counted (knowledge/namesakes.py). A
 denominator carried under a name of its own is labelled by what tells it apart, never by
 that name; and a figure has one label across the family, the first member's.
@@ -144,8 +144,8 @@ def _aligned(
     # column as most members chose it.
     first: dict[str, Metric] = {}
     # A ratio's denominator as the member giving the ratio defines it: its own metric of
-    # that name, not the first member's of that name (2026-10-22 review (5): a carried
-    # rate over every row instead of over the finished ones, 50% read 33.3%).
+    # that name, not the first member's of that name (a carried rate over every row
+    # instead of over the finished ones read 50% as 33.3%).
     over: dict[str, Metric] = {}
     chosen: dict[str, Counter[str | None]] = {}
     for member in members:
@@ -192,8 +192,8 @@ def _aligned(
             ):
                 metrics[name] = metric
         # A ratio carried divides by the template's denominator, not by one of the member's
-        # own of that name defined otherwise (2026-10-22 review F6: succeeded / finished
-        # over every row): by the member's metric of that definition, whatever its name,
+        # own of that name defined otherwise (succeeded over every row, not over the
+        # finished): by the member's metric of that definition, whatever its name,
         # or the template's carried under a name of its own.
         wanted_of: dict[str, Metric] = {}
         for name, metric in list(metrics.items()):
@@ -242,8 +242,8 @@ def _minted(
 ) -> Metric | None:
     """The template's denominator carried under a name of its own, labelled as no metric
     of the member is: told apart by the values its conditions name, else by the column it
-    counts, never by the name minted for it (2026-10-23 review O: "단말 수
-    (device_count_family)"). None: nothing tells it apart, and it is not carried."""
+    counts, never by the name minted for it ("단말 수 (device_count_family)"). None:
+    nothing tells it apart, and it is not carried."""
     labels = {_norm(m.label) for m in metrics.values()}
     if _norm(wanted.label) not in labels:
         return wanted
@@ -392,7 +392,7 @@ def align_role_rates(
 ) -> dict[str, InterpretationResult]:
     """Each service's success rate of a role the knowledge binds across services
     (knowledge/concept_roles.py), where a table of this analysis holds one of its result
-    statuses and has none (2026-10-23 review P, case 1): the successes over the finished
+    statuses and has none: the successes over the finished
     rows (successes and failures) of that column, labelled alike in every service by the
     role, the count it is over beside it. Only where the knowledge identified the column's
     success and failure values (RoleBinding.success, .failure: the data's or the catalog's

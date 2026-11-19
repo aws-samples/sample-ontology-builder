@@ -1,5 +1,5 @@
-"""A population picked first, then measured elsewhere (COMPILER-DESIGN.md §2.3 정의 표
-`rows_in.period`, `rows_in.having`, `period.from_day`): the subjects whose rows in other
+"""A population picked first, then measured elsewhere (COMPILER-DESIGN.md §2.3, definition
+table `rows_in.period`, `rows_in.having`, `period.from_day`): the subjects whose rows in other
 tables, read in days of their own, meet conditions on what they come to; a figure of
 another table, over its own period, of those subjects alone."""
 
@@ -313,8 +313,8 @@ def test_a_relative_period_said_from_a_stated_day_is_one_day_of_the_question_s_w
 
 
 def test_a_population_of_the_counted_table_s_own_day_counts_its_rows_of_other_days():
-    """정의 표 rows_in.own: its own rows of a day of their own ask something of each subject
-    (those at a level that day), as a later period does."""
+    """Definition table rows_in.own: its own rows of a day of their own ask something of
+    each subject (those at a level that day), as a later period does."""
     own = LEVELLED.model_copy(update={"subject": "x.levels"})
     members = Measure(table="x.levels", aggregation="count_distinct", column="member_id", label="n")
     day_before = Period(start=date(2026, 6, 21), end=date(2026, 6, 21), quote="2026년 6월 21일")

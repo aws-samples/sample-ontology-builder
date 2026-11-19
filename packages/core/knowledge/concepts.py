@@ -278,8 +278,8 @@ def parent_row_references(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     out of: joined to that record's `_record_id`, it is claimed for the concept the
     parent's rows are (its identity, one column), and for no other. Which concept that
     is was the interpret model's reading of each array alone, and two analyses of the
-    same unchanged arrays read it differently (2026-10-26: a deleted-device record's
-    hash lists read as a device's, a service's admin users' lists as another concept's,
+    same unchanged arrays read it differently (a deleted-device record's hash lists
+    read as a device's, a service's admin users' lists as another concept's,
     one in three arrays naming another concept than its parent's rows). A parent no
     concept is the identity of, or two parents, leave the analysis's claims as they are."""
     tables = {t.id: t for t in snapshot.tables}

@@ -85,9 +85,9 @@ IDS = {KR: f"table_{1:032x}", JP: f"table_{2:032x}"}
 
 
 def test_a_whole_proof_is_the_same_proof_under_its_tables_new_ids():
-    # Review of 862a25feb P2: the proof's hash held the members' ids, so the registry's
-    # renaming (schema and rows the same) read as a schema change, and the confirmation
-    # edit was skipped on replay and could not confirm the family again.
+    # The proof's hash must not hold the members' ids: the registry's renaming (schema and
+    # rows the same) would read as a schema change, and the confirmation edit, skipped on
+    # replay, could not confirm the family again.
     known, family = small()
     measured = measured_whole(known, family)
     accepted = recorded(known, [FamilyPartitioned(members=[KR, JP], measured=measured)])

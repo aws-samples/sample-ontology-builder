@@ -1,7 +1,7 @@
 """A table of counts per group and the rows it counts: their rates sharing a name are two
-definitions of one figure, once one is measured to count the other's rows by group
-(2026-10-23 R review No 28: a campaign table's success rate and the devices' completion
-rate, 32.6% or 39.85% as the model picked); a spec's label naming the other picks it.
+definitions of one figure, once one is measured to count the other's rows by group (a
+campaign table's success rate and the devices' completion rate, one figure or another as
+the model picked); a spec's label naming the other picks it.
 Synthetic tables only."""
 
 import sys
@@ -128,7 +128,7 @@ QUESTION = "배정된 기기 중 처리가 끝난 기기의 비율은?"
 
 
 def test_the_person_s_words_decide_the_pair_and_a_model_label_only_asks():
-    """Review b94768e6c No 1: the model's label for the measure is no one's choice. A
+    """The model's label for the measure is no one's choice. A
     question naming the spec's figure keeps it whatever the label says; one naming the
     other reads that one; a silent question whose label names the other is asked back,
     never switched; a person's ruling stands."""
@@ -165,7 +165,7 @@ def test_the_person_s_words_decide_the_pair_and_a_model_label_only_asks():
 
 
 def test_a_fractional_count_is_no_group_s_rows():
-    """Review b94768e6c No 5: counts compared exactly, never cast to integers first."""
+    """Counts compared exactly, never cast to integers first."""
     fractional = BATCHES.model_copy(
         update={
             "columns": [
@@ -195,7 +195,7 @@ def test_a_fractional_count_is_no_group_s_rows():
 
 
 def test_a_summary_measured_before_a_pause_holds_in_the_resumed_round():
-    """Review b94768e6c No 4: the groups' read is kept with the pairs (`done`), so a
+    """The groups' read is kept with the pairs (`done`), so a
     publish resumed with no time left keeps the pair it measured, and reads nothing."""
     known_ = data()
     rows = {
@@ -232,7 +232,7 @@ def test_a_summary_measured_before_a_pause_holds_in_the_resumed_round():
 
 
 def test_a_denominator_redefined_between_rounds_is_read_again():
-    """Review 363ff596b No 3: the kept read is keyed by what it measured; a denominator
+    """The kept read is keyed by what it measured; a denominator
     edited between a paused round and the resumed one is measured again, not taken."""
     rows = {
         "d.batches": [("b1", 2, 1, 3), ("b2", 1, 1, 1)],
@@ -268,7 +268,7 @@ def test_a_denominator_redefined_between_rounds_is_read_again():
 
 
 def test_a_pair_s_kept_measure_is_keyed_by_what_its_ratios_divide_by():
-    """Review db2943084 No 4: a denominator edited between rounds is measured again."""
+    """A denominator edited between rounds is measured again."""
     from core.knowledge.definitions import pair_key
 
     known = data()
@@ -285,9 +285,9 @@ def test_a_pair_s_kept_measure_is_keyed_by_what_its_ratios_divide_by():
 
 
 def test_a_summary_matching_most_groups_is_a_pair_half_is_not():
-    """2026-10-25, a customer project: a summary's counts equal the rows for 64 of 116
-    groups (counts kept as of each group's start drift from rows that moved): held apart at
-    0.9. A majority of exact groups says the summary counts those rows."""
+    """A summary's counts equal the rows for 64 of 116 groups (counts kept as of each
+    group's start drift from rows that moved): held apart at 0.9. A majority of exact groups
+    says the summary counts those rows."""
     from core.knowledge.definitions import summarizes
     from core.knowledge.model import SummaryMatch
 
@@ -298,9 +298,9 @@ def test_a_summary_matching_most_groups_is_a_pair_half_is_not():
 
 
 def test_a_partner_another_measure_reads_beside_it_is_no_reading_to_ask():
-    """Eval V: a spec reading each place's count side by side, one measure's label saying
-    a word of a paired count's names, asked back which count it meant; the pair's other
-    count was another measure of the same spec (on its table, or a copy of it per
+    """A spec reading each place's count side by side, one measure's label saying a word
+    of a paired count's names, would be asked back which count it meant, the pair's other
+    count being another measure of the same spec (on its table, or a copy of it per
     region). That other is the spec's own figure read beside it: nothing is asked."""
     unit_columns = [
         column("id", "string", "identifier"),

@@ -1,6 +1,6 @@
 """A purchasing schema's small tables are not code dictionaries of its keys and amounts.
 
-2026-10-21 (a purchasing test project): every table of 20,000 rows or fewer was read for
+On a purchasing test project, every table of 20,000 rows or fewer was read for
 code groups. A purchase order's vendor_id took "the codes of address type 3" of the
 vendor table as its code domain, which a vendor's name was then read through (blank),
 and a stock movement's quantity became the codes of an order line's first line. Here,
@@ -475,8 +475,8 @@ def test_a_column_is_one_value_only_as_the_whole_table_holds_it_not_as_its_sampl
 
 
 def test_a_key_repeated_in_the_parent_within_its_scope_or_as_a_pair_is_said_or_not_joined():
-    # The pair (game 3, item 8) twice among 6,000: a near-unique key (user ruling
-    # 2026-10-24, link_relationships.near_unique), joined N:1 on the pair and said so by
+    # The pair (game 3, item 8) twice among 6,000: a near-unique key
+    # (link_relationships.near_unique), joined N:1 on the pair and said so by
     # its one repeated key; no join on a part of it.
     result, _, _ = linked(games_items(games_bought=4, repeated=(3, 8)))
     to_items = [r for r in result.relationships if r.parent_table == "tpch.item"]
@@ -493,7 +493,7 @@ def test_a_key_repeated_in_the_parent_within_its_scope_or_as_a_pair_is_said_or_n
 
 def test_a_large_code_list_dated_by_when_each_code_applies_is_still_a_dictionary():
     """5,000 codes of 120 groups, each with the date it applies from (700 dates): codes
-    by when they apply, no log of them (review F24)."""
+    by when they apply, no log of them."""
     rows = 5000
 
     def col(name: str, kind: str, distinct: int, values: list[str]) -> ColumnProfile:

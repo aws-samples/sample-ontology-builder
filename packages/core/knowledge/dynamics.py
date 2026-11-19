@@ -11,9 +11,9 @@ holding a value on a day, the share that held it on the day before.
 
 The values measured are the column's code dictionary's (its code domain's codes), with
 any the profile saw besides: a profile's sample may miss a rare value (a day's change is
-rare by what it is), and a measured fact does not come and go with a sample (2026-10-04:
-two of four tables of one template lost RETURN from their sample, and with it their
-lifecycle). A column of no dictionary is measured on its profiled values.
+rare by what it is), and a measured fact does not come and go with a sample (two of four
+tables of one template lost RETURN from their sample, and with it their lifecycle). A
+column of no dictionary is measured on its profiled values.
 """
 
 from collections.abc import Iterable

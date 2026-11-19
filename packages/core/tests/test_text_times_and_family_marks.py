@@ -1,8 +1,8 @@
-"""2026-10-25 U review, synthetic: a family keeps its name when one member's label gains a
-qualifier word (fix 4); days written as a condition on a time column held as text are
-the period, a time of day or a literal written apart from the stored values refused,
-and nothing found by a literal unlike its column's values is read again and said (fix 5);
-a default filter's reach proposes one column a table (fix 7)."""
+"""Synthetic: a family keeps its name when one member's label gains a qualifier word; days
+written as a condition on a time column held as text are the period, a time of day or a
+literal written apart from the stored values refused, and nothing found by a literal
+unlike its column's values is read again and said; a default filter's reach proposes one
+column a table."""
 
 import sys
 from datetime import date
@@ -127,7 +127,7 @@ def _counted(bounds: list[str], op: str = "between", stored: list[str] = UTC) ->
 
 
 def test_a_time_of_day_keeps_its_exact_bounds_never_its_whole_day():
-    """Review bc73f5177: 00:00:30 .. 23:59:00 was read as the day (5 rows, not 3)."""
+    """00:00:30 .. 23:59:00 is not read as the day (3 rows, not 5)."""
     assert _counted(["2026-07-31T00:00:30Z", "2026-07-31T23:59:00Z"]) == [["3"]]
     assert _counted(["2026-07-31 00:00:30", "2026-07-31 23:59:00"]) == [["3"]]
     # The whole day, exactly: every row of it.
@@ -154,8 +154,8 @@ def test_a_time_of_day_keeps_its_exact_bounds_never_its_whole_day():
 
 
 def test_a_day_given_with_an_offset_is_that_zone_s_day_and_a_list_keeps_every_instant():
-    """Review 7a258b7f6: a +09:00 day was read as UTC's (2 rows, not 3); an = list of two
-    instants kept its first (1, not 2)."""
+    """A +09:00 day is not read as UTC's (3 rows, not 2); an = list of two instants keeps
+    both (2, not 1)."""
     stored = [
         "2026-07-30T16:00:00Z",
         "2026-07-30T20:00:00Z",
@@ -201,7 +201,7 @@ def test_nothing_found_by_a_literal_unlike_its_column_is_read_again_and_said():
 
 
 def test_a_default_filter_s_reach_proposes_one_column_a_table():
-    """U review No 47: an upload table holds its own customer and its uploader's; held
+    """An upload table holds its own customer and its uploader's; held
     together, two conditions where one is meant. The one named as the term's own is
     proposed."""
     from test_default_filter import DEVICES as OWN_DEVICES

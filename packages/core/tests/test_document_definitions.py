@@ -411,8 +411,8 @@ def test_a_comparison_names_only_columns_the_catalog_has():
 
 
 def test_numbers_are_compared_by_their_exact_value():
-    """2026-10-22 review (4): 1000001 and 1000002, both formatted 1e+06 through a float,
-    were said to be one definition while the data counts 2 rows and 1."""
+    """1000001 and 1000002, both formatted 1e+06 through a float, are two definitions:
+    the data counts 2 rows and 1."""
     from core.analysis.interpret import Filter
     from core.knowledge.definition_structure import (
         DefinedCondition,
