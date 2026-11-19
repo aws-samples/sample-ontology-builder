@@ -117,6 +117,23 @@ def test_a_metric_ask_spanning_services_asks_the_service_and_its_pick_its_own_me
     assert asking is None
 
 
+def test_two_names_of_one_computation_are_one_option():
+    # A third metric of Alpha computing what 활성 단말 수 does under another name: asked
+    # which metric, the person would choose between two names of one number.
+    again = _count(
+        "dw.alpha_devices", "on_again", "활성화된 단말 수", synonyms=[WORD],
+        filters=[Filter(column="a00", op="=", value="on")],
+    )  # fmt: skip
+    data = _services_with(metrics=(ALPHA_ALL, ALPHA_ON, again, BRAVO_ON))
+    _, asking = metric_choice(data, _spec(ALPHA_ALL), QUESTION, ["dw.alpha_devices"])
+    assert asking is not None and "어느 지표" in asking.question
+    assert len(asking.options) == 2
+    # Only names of one computation left: nothing to ask.
+    data = _services_with(metrics=(ALPHA_ON, again, BRAVO_ON))
+    _, asking = metric_choice(data, _spec(ALPHA_ON), QUESTION, ["dw.alpha_devices"])
+    assert asking is None
+
+
 def test_a_region_s_copy_of_a_table_is_one_option_not_one_per_copy():
     copy = devices("alpha", 3).model_copy(
         update={"id": "dw.alpha_devices_eu", "name": "alpha_devices_eu", "label": "Alpha 단말(EU)"}
