@@ -12,11 +12,13 @@ export default {
       'This item is no longer in the review queue. Return to the decision list to see its current state.',
     navigation: 'Review work',
     tabs: {
+      gaps: 'Gaps',
       decisions: 'Decisions',
       definitions: 'Definitions & evidence',
       questions: 'Improve answers',
     },
     intro: {
+      gaps: 'Questions the knowledge did not answer well, grouped by the knowledge they lack. Fix one, or set it aside with a reason.',
       decisions:
         'Review proposed changes and conflicting definitions to decide which rules the project should use.',
       definitions:

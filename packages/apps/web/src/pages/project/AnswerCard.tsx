@@ -75,6 +75,7 @@ import { sayRefusal, type HostRefusal } from '../../lib/refusals';
 import { RefineTimeQuestion } from './RefineTimeQuestion';
 import { currentAnswerDoubt, outcomeOfAnswer } from '../../lib/answer-quality';
 import { questionLabels } from './question-labels';
+import { AnswerFeedback } from './AnswerFeedback';
 import { AnswerFix } from './AnswerFix';
 
 /** Rows few enough that the table is the answer even under a chart. */
@@ -702,8 +703,9 @@ function AnswerCardContent({
                     {t('evidence.version', { version: answer.knowledge_version })}
                   </span>
                 </div>
-                {(onDiscuss || fixable) && (
+                {(onDiscuss || fixable || question.project_id) && (
                   <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
+                    <AnswerFeedback question={question} />
                     {fixable && <AnswerFix question={question} snapshot={snapshot!} />}
                     {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
                   </div>
