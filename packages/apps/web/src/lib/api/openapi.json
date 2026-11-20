@@ -4934,6 +4934,59 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/changes/join-measure": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Measure Join",
+    "description": "A join a person names, measured on the data: what it would be kept as, or why it\nis not a join (422, its numbers in the words). Nothing is written.",
+    "operationId": "measure_join_projects__project_id__knowledge_changes_join_measure_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/JoinAdd"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JoinAdd"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/changes": {
    "get": {
     "tags": [
@@ -14427,6 +14480,9 @@
          "$ref": "#/components/schemas/JoinRemove"
         },
         {
+         "$ref": "#/components/schemas/JoinAdd"
+        },
+        {
          "$ref": "#/components/schemas/ConceptUpdate"
         },
         {
@@ -14499,6 +14555,7 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
          "meaning.unlink": "#/components/schemas/MeaningUnlink",
@@ -14642,6 +14699,9 @@
          "$ref": "#/components/schemas/JoinRemove"
         },
         {
+         "$ref": "#/components/schemas/JoinAdd"
+        },
+        {
          "$ref": "#/components/schemas/ConceptUpdate"
         },
         {
@@ -14714,6 +14774,7 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
          "meaning.unlink": "#/components/schemas/MeaningUnlink",
@@ -15049,6 +15110,9 @@
          "$ref": "#/components/schemas/JoinRemove"
         },
         {
+         "$ref": "#/components/schemas/JoinAdd"
+        },
+        {
          "$ref": "#/components/schemas/ConceptUpdate"
         },
         {
@@ -15121,6 +15185,7 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
          "meaning.unlink": "#/components/schemas/MeaningUnlink",
@@ -22782,6 +22847,9 @@
          "$ref": "#/components/schemas/JoinRemove"
         },
         {
+         "$ref": "#/components/schemas/JoinAdd"
+        },
+        {
          "$ref": "#/components/schemas/ConceptUpdate"
         },
         {
@@ -22854,6 +22922,7 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
          "meaning.unlink": "#/components/schemas/MeaningUnlink",
@@ -23167,6 +23236,9 @@
          "$ref": "#/components/schemas/JoinRemove"
         },
         {
+         "$ref": "#/components/schemas/JoinAdd"
+        },
+        {
          "$ref": "#/components/schemas/ConceptUpdate"
         },
         {
@@ -23239,6 +23311,7 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
          "meaning.unlink": "#/components/schemas/MeaningUnlink",
@@ -23378,6 +23451,61 @@
      "reason"
     ],
     "title": "IntendedResult"
+   },
+   "JoinAdd": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "join.add",
+      "title": "Kind",
+      "default": "join.add"
+     },
+     "child_table": {
+      "type": "string",
+      "title": "Child Table"
+     },
+     "parent_table": {
+      "type": "string",
+      "title": "Parent Table"
+     },
+     "pairs": {
+      "items": {
+       "prefixItems": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "string"
+        }
+       ],
+       "type": "array",
+       "maxItems": 2,
+       "minItems": 2
+      },
+      "type": "array",
+      "maxItems": 4,
+      "minItems": 1,
+      "title": "Pairs"
+     },
+     "measured": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JoinMeasured"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "child_table",
+     "parent_table",
+     "pairs"
+    ],
+    "title": "JoinAdd",
+    "description": "A join a person names: the child's columns referencing the parent's key. It is\nkept only as measured, as the analysis keeps the joins it finds: the measurement is\nmade when the change is (knoria_api: human_joins.measure) and recorded with it, and a\njoin the data does not bear out (most child rows finding no parent, a parent key\nrepeating) is refused there. A re-analysis keeps it (replayed) unless the analysis\nfound the same join itself."
    },
    "JoinKnowledge": {
     "properties": {
@@ -23528,6 +23656,54 @@
      "inner_safe"
     ],
     "title": "JoinKnowledge"
+   },
+   "JoinMeasured": {
+    "properties": {
+     "cardinality": {
+      "type": "string",
+      "enum": [
+       "N:1",
+       "1:1"
+      ],
+      "title": "Cardinality"
+     },
+     "inner_safe": {
+      "type": "boolean",
+      "title": "Inner Safe"
+     },
+     "coverage": {
+      "type": "number",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Coverage"
+     },
+     "child_rows": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Child Rows"
+     },
+     "matched_rows": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Matched Rows"
+     },
+     "measured_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Measured At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "cardinality",
+     "inner_safe",
+     "coverage",
+     "child_rows",
+     "matched_rows",
+     "measured_at"
+    ],
+    "title": "JoinMeasured",
+    "description": "A person's join as the data showed it (human_joins.measure): what it is kept as."
    },
    "JoinPathChoice": {
     "properties": {
@@ -27859,6 +28035,9 @@
          "$ref": "#/components/schemas/JoinRemove"
         },
         {
+         "$ref": "#/components/schemas/JoinAdd"
+        },
+        {
          "$ref": "#/components/schemas/ConceptUpdate"
         },
         {
@@ -27931,6 +28110,7 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
          "meaning.unlink": "#/components/schemas/MeaningUnlink",
@@ -32567,6 +32747,9 @@
          "$ref": "#/components/schemas/JoinRemove"
         },
         {
+         "$ref": "#/components/schemas/JoinAdd"
+        },
+        {
          "$ref": "#/components/schemas/ConceptUpdate"
         },
         {
@@ -32639,6 +32822,7 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
          "meaning.unlink": "#/components/schemas/MeaningUnlink",

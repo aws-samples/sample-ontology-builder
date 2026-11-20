@@ -94,6 +94,13 @@ def new_change_set(
             f"[family.partition_writes] {WRITES}=1 이후에 기록합니다: 되돌릴 릴리스가 이 변경을 "
             "읽게 된 뒤입니다."
         )
+    from core.knowledge import human_joins
+
+    if not human_joins.writes_enabled() and any(c.kind == "join.add" for c in changes):
+        raise EditError(
+            f"[join.writes] {human_joins.WRITES}=1 이후에 기록합니다: 되돌릴 릴리스가 이 변경을 "
+            "읽게 된 뒤입니다."
+        )
     if not meanings.writes_enabled() and any(c.kind in meanings.KINDS for c in changes):
         raise EditError(
             f"[meaning.writes] {meanings.WRITES}=1 이후에 기록합니다: 되돌릴 릴리스가 이 변경을 "

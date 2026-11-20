@@ -26,6 +26,7 @@ from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
     FamilyPartition,
+    JoinKnowledge,
     KnowledgeSnapshot,
     Language,
     Meaning,
@@ -176,6 +177,33 @@ class TermRemove(BaseModel):
 class JoinRemove(BaseModel):
     kind: Literal["join.remove"] = "join.remove"
     join: str
+
+
+class JoinMeasured(BaseModel):
+    """A person's join as the data showed it (human_joins.measure): what it is kept as."""
+
+    cardinality: Literal["N:1", "1:1"]
+    inner_safe: bool
+    # Share of the child rows naming a key that found their parent.
+    coverage: float = Field(ge=0, le=1)
+    child_rows: int = Field(ge=0)
+    matched_rows: int = Field(ge=0)
+    measured_at: datetime
+
+
+class JoinAdd(BaseModel):
+    """A join a person names: the child's columns referencing the parent's key. It is
+    kept only as measured, as the analysis keeps the joins it finds: the measurement is
+    made when the change is (knoria_api: human_joins.measure) and recorded with it, and a
+    join the data does not bear out (most child rows finding no parent, a parent key
+    repeating) is refused there. A re-analysis keeps it (replayed) unless the analysis
+    found the same join itself."""
+
+    kind: Literal["join.add"] = "join.add"
+    child_table: str
+    parent_table: str
+    pairs: list[tuple[str, str]] = Field(min_length=1, max_length=4)
+    measured: JoinMeasured | None = None
 
 
 class ConceptUpdate(BaseModel):
@@ -368,6 +396,7 @@ Change = Annotated[
     | TermUpdate
     | TermRemove
     | JoinRemove
+    | JoinAdd
     | ConceptUpdate
     | ConceptAdd
     | ConceptRemove
@@ -1053,6 +1082,8 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             return snapshot.model_copy(
                 update={"terms": [t for t in snapshot.terms if t.term != change.term]}
             )
+        case JoinAdd():
+            return _join_added(snapshot, change)
         case JoinRemove():
             if not any(j.id == change.join for j in snapshot.joins):
                 raise EditError(f"없는 조인 {change.join}")
@@ -1254,6 +1285,7 @@ def apply_changes(snapshot: KnowledgeSnapshot, changes: list[Change]) -> Knowled
 # What a re-analysis replays: corrections of what analysis finds. Terms stay by
 # themselves, and a proposal is decided once, not again for every new proposal.
 _REPLAYED = {
+    "join.add",
     "table.update",
     "column.update",
     "exclusion.set",
@@ -1483,6 +1515,43 @@ def lost_edits(active: KnowledgeSnapshot, candidate: KnowledgeSnapshot) -> list[
         if again.model_dump(exclude={"edits"}) != candidate.model_dump(exclude={"edits"}):
             lost.append(f"{raw.get('kind')} {what}: not in the candidate")
     return lost
+
+
+def join_id(change: JoinAdd) -> str:
+    """A person's join named as the analysis names one: child -> parent : child columns."""
+    return f"{change.child_table}->{change.parent_table}:{'+'.join(c for c, _ in change.pairs)}"
+
+
+def _join_added(snapshot: KnowledgeSnapshot, change: JoinAdd) -> KnowledgeSnapshot:
+    child = _table(snapshot, change.child_table)
+    parent = _table(snapshot, change.parent_table)
+    if child.id == parent.id:
+        raise EditError("[join.self] 테이블을 자기 자신과 잇지 않습니다")
+    for child_column, parent_column in change.pairs:
+        _column(snapshot, child.id, child_column)
+        _column(snapshot, parent.id, parent_column)
+    if change.measured is None:
+        raise EditError("[join.unmeasured] 사람이 더한 조인은 데이터로 측정한 뒤에 씁니다")
+    pairs = [tuple(p) for p in change.pairs]
+    if any(
+        j.child_table == child.id
+        and j.parent_table == parent.id
+        and [tuple(p) for p in j.pairs] == pairs
+        for j in snapshot.joins
+    ):
+        raise EditError(f"[join.exists] 이미 있는 조인입니다: {join_id(change)}")
+    m = change.measured
+    added = JoinKnowledge(
+        id=join_id(change),
+        child_table=child.id,
+        parent_table=parent.id,
+        pairs=[(c, p) for c, p in change.pairs],
+        cardinality=m.cardinality,
+        inner_safe=m.inner_safe,
+        coverage=round(m.coverage, 4),
+        parent_unique=True,
+    )
+    return snapshot.model_copy(update={"joins": [*snapshot.joins, added]})
 
 
 def minted(

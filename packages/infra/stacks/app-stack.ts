@@ -2053,6 +2053,7 @@ export class AppStack extends Stack {
       // Reader first: a change set linking a business meaning is written once the release
       // a rollback goes to reads it (core/knowledge/meanings.py WRITES).
       KNORIA_MEANING_WRITES: process.env.KNORIA_MEANING_WRITES ?? '0',
+      KNORIA_JOIN_WRITES: process.env.KNORIA_JOIN_WRITES ?? '0',
       // A question past the linking target searches the knowledge index for its items
       // (application/knowledge/knowledge_search.py); which questions are sent a selection.
       KNORIA_KNOWLEDGE_SEARCH: process.env.KNORIA_KNOWLEDGE_SEARCH ?? '1',

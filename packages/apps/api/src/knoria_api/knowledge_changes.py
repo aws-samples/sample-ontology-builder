@@ -43,7 +43,9 @@ from application.knowledge.knowledge_store import (
 )
 from application.projects.access import Role, require, require_whole_data
 from application.questions.question_runner import QuestionRunner
-from core.knowledge.edit import Change, EditError, apply_changes, minted, recorded
+from core.analysis.athena import QueryResult
+from core.knowledge.edit import Change, EditError, JoinAdd, apply_changes, minted, recorded
+from core.knowledge.human_joins import measure
 from core.knowledge.model import KnowledgeSnapshot
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.edit_verification import Verify, verifying
@@ -129,6 +131,52 @@ def _refuse_moved(
             "확인한 영향이 지금 변경이나 지식과 맞지 않습니다. 영향을 다시 확인하세요.",
             active_version=active_version,
         )
+
+
+def measured_joins(
+    request: Request, project_id: str, snapshot: KnowledgeSnapshot, changes: list[Change]
+) -> list[Change]:
+    """`changes` with each join a person adds measured on the data now, whatever the request
+    says it measured (human_joins.measure): one the data does not bear out is refused."""
+    if not any(isinstance(c, JoinAdd) for c in changes):
+        return changes
+    runner: QuestionRunner = request.app.state.question_runner
+    run = runner.sql_runner(project_id, snapshot)
+    now = datetime.now(UTC)
+
+    def measured(change: Change) -> Change:
+        if not isinstance(change, JoinAdd):
+            return change
+
+        def query(sql: str) -> QueryResult:
+            result: QueryResult = run(change.child_table, sql)
+            return result
+
+        return measure(snapshot, change, query, now)
+
+    return [measured(c) for c in changes]
+
+
+@router.post("/join-measure")
+def measure_join(
+    project_id: str,
+    body: JoinAdd,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+) -> JoinAdd:
+    """A join a person names, measured on the data: what it would be kept as, or why it
+    is not a join (422, its numbers in the words). Nothing is written."""
+    require_whole_data(projects, project_id, principal.sub)
+    snapshot = _active(knowledge, artifacts, project_id)
+    try:
+        [measured] = measured_joins(request, project_id, snapshot, [body])
+    except EditError as error:
+        raise HTTPException(422, str(error)) from error
+    assert isinstance(measured, JoinAdd)
+    return measured
 
 
 def _verify(request: Request, projects: ProjectRepo, project_id: str, user: str) -> Verify:
@@ -276,10 +324,9 @@ def propose(
         # A meaning linked: its id minted here, its decider the person asking. An
         # evaluation's impact was measured for the request as asked (its words).
         asked = body.changes
+        measured = measured_joins(request, project_id, snapshot, body.changes)
         body = body.model_copy(
-            update={
-                "changes": minted(snapshot, body.changes, by=principal.sub, at=datetime.now(UTC))
-            }
+            update={"changes": minted(snapshot, measured, by=principal.sub, at=datetime.now(UTC))}
         )
         proposed = apply_changes(snapshot, body.changes)
     except EditError as error:
