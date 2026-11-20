@@ -1,0 +1,409 @@
+/* "고치기" under an answer: the button and the sheet it opens (AnswerFix.tsx) */
+.answer-fix {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 11px;
+  border: 1px solid rgb(var(--teal-rgb) / 45%);
+  border-radius: 999px;
+  background: rgb(var(--teal-rgb) / 10%);
+  color: var(--link);
+  font-size: 12px;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    transform 160ms ease;
+}
+
+.answer-fix:hover {
+  border-color: rgb(var(--teal-rgb) / 75%);
+  background: rgb(var(--teal-rgb) / 22%);
+  transform: translateY(-1px);
+}
+
+.dialog.fix-sheet {
+  width: min(780px, calc(100vw - 32px));
+  overflow: hidden;
+  background:
+    radial-gradient(640px 220px at 12% -10%, rgb(var(--teal-rgb) / 22%), transparent 70%),
+    radial-gradient(420px 200px at 100% 0%, rgb(157 201 212 / 10%), transparent 70%),
+    linear-gradient(135deg, rgb(var(--pearl-rgb) / 7%), transparent), rgb(var(--surface-rgb) / 96%);
+}
+
+.fix-body {
+  display: grid;
+  gap: 18px;
+  max-height: calc(100vh - 140px);
+  padding: 6px 22px 22px;
+  overflow: auto;
+}
+
+.fix-question {
+  margin: 0;
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: rgb(var(--teal-rgb) / 8%);
+  color: var(--ink);
+}
+
+.fix-question span {
+  margin-right: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Steps: three dots on a rail that fills as the fix goes on */
+.fix-steps {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fix-steps::before,
+.fix-steps-rail {
+  position: absolute;
+  top: 11px;
+  right: 11%;
+  left: 11%;
+  height: 2px;
+  border-radius: 2px;
+  content: '';
+}
+
+.fix-steps::before {
+  background: rgb(var(--shine-rgb) / 10%);
+}
+
+.fix-steps-rail {
+  background: linear-gradient(90deg, rgb(var(--teal-rgb) / 90%), var(--brand));
+  transform-origin: left;
+}
+
+.fix-steps li {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: 22%;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.fix-step-dot {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgb(var(--shine-rgb) / 18%);
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: 11px;
+  transition:
+    background 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.fix-steps li[data-state='now'] {
+  color: var(--ink);
+}
+
+.fix-steps li[data-state='now'] .fix-step-dot {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 4px rgb(var(--teal-rgb) / 18%);
+  color: var(--ink);
+}
+
+.fix-steps li[data-state='done'] .fix-step-dot {
+  border-color: transparent;
+  background: rgb(var(--teal-rgb) / 70%);
+  color: var(--ink);
+}
+
+.fix-stage {
+  display: grid;
+  gap: 12px;
+}
+
+.fix-stage h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+/* The kinds: tiles that lift on hover, one picked */
+.fix-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.fix-kind {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--shine-rgb) / 10%);
+  border-radius: 14px;
+  background: rgb(var(--shine-rgb) / 3%);
+  color: var(--ink);
+  text-align: left;
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.fix-kind:hover {
+  border-color: rgb(var(--teal-rgb) / 40%);
+}
+
+.fix-kind[data-on] {
+  border-color: rgb(var(--teal-rgb) / 75%);
+  background: rgb(var(--teal-rgb) / 14%);
+  box-shadow: 0 8px 26px rgb(var(--teal-rgb) / 14%);
+}
+
+.fix-kind-icon {
+  display: grid;
+  grid-row: span 2;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: rgb(var(--teal-rgb) / 16%);
+  color: var(--brand);
+}
+
+.fix-kind small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* Fields: one Claude filled glows until the person changes it */
+.fix-form {
+  display: grid;
+  gap: 10px;
+}
+
+.fix-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.fix-field {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.fix-field select,
+.fix-field input,
+.fix-field textarea {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid rgb(var(--shine-rgb) / 14%);
+  border-radius: 10px;
+  background: rgb(var(--surface-rgb) / 70%);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  transition:
+    border-color 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.fix-field[data-filled] select,
+.fix-field[data-filled] input,
+.fix-field[data-filled] textarea,
+.fix-items[data-filled] {
+  border-color: rgb(var(--teal-rgb) / 60%);
+  box-shadow: 0 0 0 3px rgb(var(--teal-rgb) / 12%);
+}
+
+.fix-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 4px 10px;
+  max-height: 180px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid rgb(var(--shine-rgb) / 14%);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+.fix-items legend {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.fix-items label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fix-values-seen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: -4px 0 0;
+}
+
+.fix-values-seen button {
+  padding: 1px 8px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.fix-values-seen button:hover {
+  border-color: rgb(var(--teal-rgb) / 50%);
+  color: var(--ink);
+}
+
+.fix-said {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgb(var(--teal-rgb) / 9%);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.fix-said svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--brand);
+}
+
+.fix-said[data-empty] {
+  background: rgb(246 199 111 / 8%);
+  color: var(--warning-ink);
+}
+
+.fix-changes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+
+.fix-changes li {
+  padding: 6px 10px;
+  border-left: 2px solid rgb(var(--teal-rgb) / 70%);
+  border-radius: 0 8px 8px 0;
+  background: rgb(var(--shine-rgb) / 3%);
+}
+
+.fix-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.fix-primary,
+.fix-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 11px;
+  font-size: 13px;
+}
+
+.fix-primary {
+  border: 1px solid rgb(var(--teal-rgb) / 75%);
+  background: linear-gradient(135deg, rgb(var(--teal-rgb) / 55%), rgb(var(--teal-rgb) / 35%));
+  color: var(--ink);
+}
+
+.fix-quiet {
+  border: 1px solid rgb(var(--shine-rgb) / 14%);
+  color: var(--ink);
+}
+
+.fix-primary:disabled,
+.fix-quiet:disabled {
+  opacity: 0.45;
+}
+
+/* While Claude fills: lines that shimmer */
+.fix-filling {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgb(var(--teal-rgb) / 6%);
+}
+
+.fix-filling p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.fix-shimmer {
+  height: 10px;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    rgb(var(--shine-rgb) / 5%) 0%,
+    rgb(var(--teal-rgb) / 30%) 45%,
+    rgb(var(--shine-rgb) / 5%) 90%
+  );
+  background-size: 220% 100%;
+  animation: fix-shimmer 1.3s ease-in-out infinite;
+}
+
+.fix-shimmer.short {
+  width: 60%;
+}
+
+@keyframes fix-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fix-shimmer {
+    animation: none;
+  }
+}
+
+.fix-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgb(193 215 168 / 12%);
+  color: var(--success-ink);
+}

@@ -80,11 +80,16 @@ def held(reading: Reread) -> bool:
     return reading.confirmed or reading.referenced
 
 
-def to_compare(differing: list[RereadResult], most: int = COMPARED) -> list[RereadResult]:
-    """The questions whose SQL differs whose results are run: confirmed ones first, then
-    those a reference case was saved from, then the newest (their reading order)."""
+def to_compare(
+    differing: list[RereadResult], most: int = COMPARED, *, first: str = ""
+) -> list[RereadResult]:
+    """The questions whose SQL differs whose results are run: the question `first` (the
+    one a fix is made from), then confirmed ones, then those a reference case was saved
+    from, then the newest (their reading order)."""
     changes = [r for r in differing if r.how == "changes"]
-    return sorted(changes, key=lambda r: (not r.confirmed, not r.referenced))[:most]
+    return sorted(
+        changes, key=lambda r: (r.question_id != first, not r.confirmed, not r.referenced)
+    )[:most]
 
 
 def result_groups(differing: list[RereadResult]) -> dict[str, int]:

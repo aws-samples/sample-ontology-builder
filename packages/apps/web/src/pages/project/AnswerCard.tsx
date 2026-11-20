@@ -75,6 +75,7 @@ import { sayRefusal, type HostRefusal } from '../../lib/refusals';
 import { RefineTimeQuestion } from './RefineTimeQuestion';
 import { currentAnswerDoubt, outcomeOfAnswer } from '../../lib/answer-quality';
 import { questionLabels } from './question-labels';
+import { AnswerFix } from './AnswerFix';
 
 /** Rows few enough that the table is the answer even under a chart. */
 const SMALL_TABLE_ROWS = 12;
@@ -440,6 +441,10 @@ function AnswerCardContent({
   if (draft && draft !== lastDraft) setLastDraft(draft);
   const shownDraft = draft || (finishing ? lastDraft : '');
   const assumed = question.answer?.spec?.assumed_terms ?? [];
+  // An editor fixes the knowledge from an answer the knowledge computed (AnswerFix).
+  const fixable = Boolean(
+    onVerify && snapshot && question.status === 'answered' && question.answer?.sql,
+  );
   const answer = question.answer;
   const unconfirmed = Boolean(answer && outcomeOfAnswer(answer) === 'unconfirmed');
   // Each note said in the reader's language.
@@ -697,9 +702,10 @@ function AnswerCardContent({
                     {t('evidence.version', { version: answer.knowledge_version })}
                   </span>
                 </div>
-                {onDiscuss && (
+                {(onDiscuss || fixable) && (
                   <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
-                    <DiscussButton onDiscuss={onDiscuss} />
+                    {fixable && <AnswerFix question={question} snapshot={snapshot!} />}
+                    {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
                   </div>
                 )}
               </footer>

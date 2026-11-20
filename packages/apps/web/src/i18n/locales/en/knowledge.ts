@@ -305,6 +305,13 @@ export default {
     scopeInstead: 'Instead: {{scope}}',
   },
   impact: {
+    focus: {
+      title: "This question's answer",
+      breaks: 'With this change the question is no longer answered.',
+      same: 'The calculation stays the same. Questions from now on use this knowledge.',
+      unchecked: 'The calculation changes. Its result is not counted yet.',
+      sameResult: 'The calculation changes, the result stays the same.',
+    },
     reading: 'Reading what applying would change',
     title: 'If applied (v{{version}})',
     reach: 'What it reaches',
