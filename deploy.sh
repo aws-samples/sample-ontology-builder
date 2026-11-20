@@ -45,8 +45,10 @@ ALARM_EMAIL=""
 MCP_CALLBACK_URLS=""
 MCP_ALLOWED_ORIGINS=""
 WITH_ONTOP=""
-# The search index: LanceDB on S3 Express One Zone (the default) or OpenSearch Serverless.
-SEARCH_BACKEND="lancedb"
+# The search index: LanceDB on S3 Express One Zone or OpenSearch Serverless; asked (lancedb
+# preselected, or a deployed install's own), or --search-backend.
+SEARCH_BACKEND=""
+SEARCH_BACKEND_FLAG=""
 CI_SKIP="CloudShell install: no CI pipeline for this source"
 SKIP_MODEL_SMOKE=""
 RUN_PREFLIGHT=""
@@ -76,9 +78,12 @@ Usage: ./deploy.sh [OPTIONS]
                               so no remote MCP endpoint; the web chat works without).
   --mcp-allowed-origins L   MCP browser origins, comma-separated (default: none).
   --with-ontop              Deploy Knoria-Ontop too (about \$100 a month more).
-  --search-backend NAME     The search index: lancedb (the default; S3 Express One Zone,
-                              no cost while idle) or opensearch (OpenSearch Serverless;
-                              about \$0.59 an hour while awake, 2 OCU). Chosen once.
+  --search-backend NAME     The search index, without asking: lancedb (S3 Express One
+                              Zone, no cost while idle) or opensearch (OpenSearch
+                              Serverless; about \$0.59 an hour while awake, 2 OCU).
+                              Without it, a terminal is asked (lancedb preselected, or
+                              the install's own when it is deployed); with no terminal,
+                              that preselected one is used.
   --skip-model-smoke WHY    Do not run scripts/model_smoke.py before deploying.
   --ci-skip-reason WHY      The reason written for not awaiting a CI pipeline
                               (default: "$CI_SKIP").
@@ -131,7 +136,7 @@ while [[ $# -gt 0 ]]; do
     --mcp-callback-urls) MCP_CALLBACK_URLS="${2:?}"; shift 2 ;;
     --mcp-allowed-origins) MCP_ALLOWED_ORIGINS="${2?}"; shift 2 ;;
     --with-ontop) WITH_ONTOP=1; shift ;;
-    --search-backend) SEARCH_BACKEND="${2:?}"; shift 2 ;;
+    --search-backend) SEARCH_BACKEND_FLAG="${2:?}"; shift 2 ;;
     --skip-model-smoke) SKIP_MODEL_SMOKE="${2:?give the reason}"; shift 2 ;;
     --ci-skip-reason) CI_SKIP="${2:?give the reason}"; shift 2 ;;
     --region) REGION_FLAG="${2:?}"; shift 2 ;;
@@ -220,6 +225,52 @@ if [[ -n "$RUN_PREFLIGHT" ]]; then
   exec bash "$SCRIPT_DIR/preflight.sh" --region "$REGION" --install-id "$INSTALL_ID" \
     ${WITH_ONTOP:+--with-ontop}
 fi
+
+installed_search() {  # the deployed install's search index (its Data stack's), or empty
+  local types
+  types=$(aws cloudformation describe-stack-resources --stack-name "$DATA_STACK" --region "$REGION" \
+    --query 'StackResources[].ResourceType' --output text 2>/dev/null) || return 0
+  # Both while App moves from the collection to LanceDB: the directory bucket is the one kept.
+  case " $types " in
+    *AWS::S3Express::DirectoryBucket*) echo lancedb ;;
+    *AWS::OpenSearchServerless::Collection*) echo opensearch ;;
+  esac
+}
+
+choose_search() {  # flag-value -> SEARCH_BACKEND: --search-backend, else asked (a terminal), else the default
+  local flag=$1 current default answer
+  if [[ -n "$flag" ]]; then
+    [[ "$flag" == lancedb || "$flag" == opensearch ]] || die "--search-backend is lancedb or opensearch"
+    SEARCH_BACKEND=$flag
+    return 0
+  fi
+  current=$(installed_search)
+  default=${current:-lancedb}
+  if [[ ! -t 0 ]]; then
+    SEARCH_BACKEND=$default
+    echo "  Search: $default (--search-backend names the other)"
+    return 0
+  fi
+  echo ""
+  echo "Which search index? It holds the knowledge and document search of every project."
+  printf '  %s 1) lancedb     LanceDB on S3 Express One Zone: no cost while idle%s\n' \
+    "$([[ "$default" == lancedb ]] && echo '*' || echo ' ')" "$([[ "$current" == lancedb ]] && echo " ($INSTALL_ID's now)")"
+  printf '  %s 2) opensearch  OpenSearch Serverless: about $0.59 an hour while awake (2 OCU)%s\n' \
+    "$([[ "$default" == opensearch ]] && echo '*' || echo ' ')" "$([[ "$current" == opensearch ]] && echo " ($INSTALL_ID's now)")"
+  while true; do
+    read -r -p "Search [Enter: $default]: " answer || exit 1
+    answer=${answer//[[:space:]]/}
+    case "${answer:-$default}" in
+      1 | lancedb) SEARCH_BACKEND=lancedb; break ;;
+      2 | opensearch) SEARCH_BACKEND=opensearch; break ;;
+      *) echo "  1, 2, lancedb or opensearch." ;;
+    esac
+  done
+  if [[ -n "$current" && "$SEARCH_BACKEND" != "$current" ]]; then
+    echo "  $INSTALL_ID searches with $current now: this deploy changes its search index."
+  fi
+}
+[[ -n "$FOLLOW" ]] || choose_search "$SEARCH_BACKEND_FLAG"
 
 if [[ -n "$ADMIN_EMAIL" ]]; then
   [[ "$ADMIN_EMAIL" == *@*.* ]] || die "not an email address: $ADMIN_EMAIL"
@@ -373,7 +424,6 @@ case "$SEARCH_BACKEND" in
       set_value KNORIA_SEARCH_AZ_ID "$zone"
     fi ;;
   opensearch) ;;
-  *) die "--search-backend is lancedb or opensearch" ;;
 esac
 set_value KNORIA_SEARCH_BACKEND "$SEARCH_BACKEND"
 ALARM_EMAIL="${ALARM_EMAIL:-$ADMIN_EMAIL}"
