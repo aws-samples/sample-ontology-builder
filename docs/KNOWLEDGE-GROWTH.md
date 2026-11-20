@@ -70,3 +70,26 @@ calculation, what a word means, another name, or items that mean one thing.
   - A re-analysis keeps it, unless the analysis found the same join itself.
   - It is written only once `KNORIA_JOIN_WRITES=1`, after the release a rollback goes
     to reads the kind.
+
+## The gap queue
+
+`application/questions/gap_queue` gathers the questions the knowledge did not answer
+well, so an editor can see which knowledge to add next. It is built on asking, in the
+review workspace under "빈틈" (`POST …/gaps/build`), from the last 14 days.
+
+- **Signals.** Each signal is explicit:
+  - the QuerySpec passed the question on;
+  - the answer asked back, or did not answer;
+  - the same conversation asked again in other words within 15 minutes;
+  - a person taught a word the answer had assumed;
+  - a reader said the answer did not help (`Question.feedback`, the button under every
+    answer).
+- **Grouping.** The signalled questions are embedded with Nova and grouped at cosine 0.9
+  to each group's mean. At 0.82, one project's distinct gaps fell into a single group.
+- **Labels.** Claude labels the ten largest groups. Each label is one line on the missing
+  knowledge, plus the kind of fix it needs.
+- **Fixing.** "고치기 열기" opens the fix sheet on the group's newest question, with the
+  kind already chosen.
+- **Setting aside.** An editor can set a group aside with a reason. If the same group
+  comes back (cosine 0.93, or half of its questions shared), it stays folded with that
+  reason and is not labelled again.

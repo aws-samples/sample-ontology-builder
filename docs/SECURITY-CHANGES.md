@@ -133,3 +133,12 @@
 ### 2026-11-19 — 프롬프트 파일화와 S3 판본 고정
 
 - **보안 diff:** 배포된 `Knoria-App`과 `cdk diff Knoria-App --exclusively`로 96148b1d를 비교했다(`docs/local/review/security-diff-prompt-sets.log`). 바뀌는 IAM은 Answerer 실행 역할의 기존 `s3:GetObject` 문에 artifacts 버킷 `prompts/sets/*` 리소스 하나가 더해지는 것뿐이다. 다른 역할·액션·고객 역할 신뢰는 그대로다. API·worker 역할은 이미 버킷 객체를 읽는다. 사용자가 2026-11-19 승인했다. 롤백하면 IAM은 CDK 커밋과 함께 되돌아가고, 고정이 없는 함수는 패키지의 같은 파일을 읽는다.
+
+### 2026-11-20 — 지식 키우기(BRIEF U1–U7): 영향 확장, 확인된 답, 고치기, 직접 입력, 빈틈 큐
+
+- **보안 diff:** IAM 변경 없음. 19a5c4ae와 a72f166a의 `cdk diff`는 Lambda 함수와 AgentCore 런타임의 코드·환경 변수 갱신뿐이다(`docs/local/knowledge-growth/deploy-*.log`). 고객 역할 신뢰, STS·Glue·Athena·Bedrock 권한은 바뀌지 않았다.
+- **환경 변수:** `KNORIA_JOIN_WRITES`(기본 0, 2026-11-20에 1). 사람이 더한 조인(`join.add`)을 읽는 릴리스가 롤백 기준이 된 뒤에만 쓴다.
+- **새 API:** `POST …/questions/{id}/fix`(편집자이면서 전체 데이터 권한, Claude 호출), `POST …/knowledge/changes/join-measure`(전체 데이터 권한, 원천에 측정 쿼리 하나, 질문과 같은 스캔 상한), `GET/POST …/gaps`, `…/gaps/build`, `…/gaps/{key}/set-aside`(편집자이면서 전체 데이터 권한), `POST …/questions/{id}/feedback`(구성원 누구나, 답과 지식은 바꾸지 않음). 후보 적용(`…/versions/{n}/promote`)은 이제 영향 토큰을 요구한다.
+- **모델과 데이터:** 고치기와 빈틈 요약은 Claude(Sonnet 5.5)만 쓴다. 보내는 것은 질문, QuerySpec, 답의 첫 행들, 그 답이 읽은 테이블의 컬럼·관측값이다. 빈틈 큐는 질문 문장을 Nova(`amazon.nova-2-multimodal-embeddings-v1:0`)로 임베딩한다. 질문 문장에 Nova를 쓰는 것은 2026-11-16 승인 범위다. 임베딩과 큐는 artifacts 버킷 `projects/<id>/gaps/`에 둔다.
+- **사람에게 보이는 변화:** 확인된 질문이나 기준 질문의 답을 깨거나 바꾸는 변경은 동의 없이는 적용되지 않는다(화면, 후보, registry, 운영자 `--meant`). 사람이 더한 조인은 측정(부모를 찾는 자식 행 90% 이상, 부모 키 중복 없음)을 통과해야 쓴다. 자세한 내용은 `docs/KNOWLEDGE-GROWTH.md`.
+

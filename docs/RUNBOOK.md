@@ -205,6 +205,8 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 2. 그 다음 릴리스가 배포되어 1의 릴리스가 되돌릴 대상이 되면, `mise.local.toml`의 `[env]`에 `KNORIA_STOP_QUESTIONS = "1"`을 두고 `deploy-app`으로 켠다. 기존 값이 `local.env`에 있으면 해당 줄을 옮긴다(중복 설정만으로는 출력 마스킹이 없어지지 않는다). 켠 뒤 이 값 없이 배포하면 deploy-env-check가 거절한다.
 3. 켠 뒤 점검: 긴 질문 하나를 물어 중지를 누르고, 카드가 "중지됨"이 되는지, 다시 읽은 질문이 `cancelled`이고 `billed_bytes`가 남는지 본다. AgentCore 세션(StopRuntimeSession)은 멈추지 않는다: 그 세션은 이 브라우저의 다음 질문이 쓴다.
 
+모델 호출을 새로 더하면 `scripts/model_smoke.py`의 `paths()`에 그 경로(요청과 답의 검증)를 함께 더한다. 경로가 닿지 않는 호출 위치가 있으면 model-smoke가 "model call sites no path reached"로 배포를 막는다(2026-11-20, 고치기 채우기와 빈틈 요약).
+
 질문에 쓸 모델은 `questionModels`(infra main.ts)와 `application.settings.QUESTION_MODELS`가 같은 목록이다(test_question_models). Claude만 둔다. 넣기 전에 `env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/model_smoke.py --model <id>`로 질문 경로의 요청(intent, sparql, direct, linking, review, terms, shapes)이 모두 받아지는지 본다: 강제 tool_choice를 받지 않는 모델(Sonnet 5.5, Opus 5.5)은 답하지 못한다. 목록을 바꾸면 워커와 answerer 역할의 InvokeModel 대상이 바뀌므로 cdk diff에 IAM 변경으로 보인다.
 
 ## 기다리는 변경 묶음의 색인 (pending-index 배포)
@@ -264,6 +266,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
   알려진다. 지식 원장도 백엔드를 적어 다른 백엔드의 원장은 쓰지 않는다.
 - 끄기: `KNORIA_KNOWLEDGE_SEARCH=0`. 선택은 기본 `KNORIA_KNOWLEDGE_SELECTION=all`(모든 프로젝트, 11-18부터). `large`면 카탈로그가 목표(20만 토큰)를 넘는 프로젝트만 고른다.
 - 의미 연결 쓰기: `KNORIA_MEANING_WRITES=1`(읽는 릴리스가 롤백 기준이 된 뒤).
+- 사람이 더한 조인 쓰기: `KNORIA_JOIN_WRITES=1`(읽는 릴리스 a72f166a가 롤백 기준이 된 뒤, 2026-11-20에 켰다). 끄면 `join.add` 변경 묶음을 새로 만들지 않고, 이미 적용된 조인은 그대로 쓴다.
 
 ### OpenSearch에서 LanceDB로 옮기기 (설치를 바꿀 때)
 
