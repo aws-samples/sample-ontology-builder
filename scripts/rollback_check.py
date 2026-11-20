@@ -493,8 +493,8 @@ def _snapshot() -> Any:
 MEANING = "meaning_0123456789abcdef"
 # The change-set kinds written only once their reader is the rollback target, and the
 # titles their sets are written under here.
-GATED_WRITES = ("KNORIA_FAMILY_PARTITIONS", "KNORIA_MEANING_WRITES")
-GATED_TITLES = ("합쳐 읽기 제안", "같은 의미 연결")
+GATED_WRITES = ("KNORIA_FAMILY_PARTITIONS", "KNORIA_MEANING_WRITES", "KNORIA_JOIN_WRITES")
+GATED_TITLES = ("합쳐 읽기 제안", "같은 의미 연결", "사람이 더한 조인")
 
 
 def _meaning() -> Any:
@@ -1026,6 +1026,36 @@ def _write() -> dict[str, Any]:
                     )
                 ],
                 title="같은 의미 연결",
+                author=USER,
+                base_version=active.version,
+            )
+        )
+    # A join a person adds, measured: written only once KNORIA_JOIN_WRITES=1
+    # (human_joins.writes_enabled), after the release a rollback goes to reads it.
+    from core.knowledge.human_joins import writes_enabled as join_writes
+
+    if join_writes():
+        from core.knowledge.edit import JoinAdd, JoinMeasured
+
+        DynamoChangeRepository(TABLE).put(
+            new_change_set(
+                PROJECT,
+                [
+                    JoinAdd(
+                        child_table="game.payments",
+                        parent_table="game.daily_users",
+                        pairs=[("user_id", "user_id")],
+                        measured=JoinMeasured(
+                            cardinality="N:1",
+                            inner_safe=True,
+                            coverage=0.98,
+                            child_rows=100,
+                            matched_rows=98,
+                            measured_at=AT,
+                        ),
+                    )
+                ],
+                title="사람이 더한 조인",
                 author=USER,
                 base_version=active.version,
             )

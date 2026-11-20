@@ -530,6 +530,7 @@ describe('app', () => {
           expect(variables.KNORIA_KNOWLEDGE_SEARCH, name).toBe('1');
           expect(variables.KNORIA_KNOWLEDGE_SELECTION, name).toBe('all');
           expect(variables.KNORIA_MEANING_WRITES, name).toBe('0');
+          expect(variables.KNORIA_JOIN_WRITES, name).toBe('0');
         }
       }
       const runtimes = Object.values(template.findResources('AWS::BedrockAgentCore::Runtime'));

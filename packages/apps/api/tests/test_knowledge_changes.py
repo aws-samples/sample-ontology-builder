@@ -740,3 +740,47 @@ def test_a_link_to_a_new_meaning_gets_an_id_minted_here_and_its_decider_is_the_p
         json={"changes": [link | {"meaning": "meaning_0123456789abcdef"}]},
     )
     assert chosen.status_code == 422 and "없는 의미" in chosen.text
+
+
+def test_a_join_a_person_adds_is_measured_on_the_data_and_kept_only_as_it_bears_out(
+    app, client, project_id, as_user, source_queries, monkeypatch
+):
+    from core.analysis.athena import QueryResult
+
+    snapshot = active(client, project_id, as_user)["snapshot"]
+    sales = table({"snapshot": snapshot}, "sales_txn")
+    users = table({"snapshot": snapshot}, "user_mst")
+    asked = {
+        "kind": "join.add",
+        "child_table": sales["id"],
+        "parent_table": users["id"],
+        "pairs": [["guid", "guid"]],
+    }
+    root = f"/projects/{project_id}/knowledge/changes"
+
+    def measured(*row):
+        source_queries.result = QueryResult(
+            [f"c{i}" for i in range(10)], [[str(v) for v in row]], 0
+        )
+
+    # Most child rows find no parent: refused, with what was measured.
+    measured(1000, 40, 200, 10, 200, 1, 70, 0, 1, 0)
+    refused = client.post(f"{root}/join-measure", json=asked, headers=as_user("alice"))
+    assert refused.status_code == 422 and "join.not_found" in refused.text
+    measured(1000, 40, 995, 38, 995, 1, 70, 0, 1, 0)
+    read = client.post(f"{root}/join-measure", json=asked, headers=as_user("alice")).json()
+    assert read["measured"]["coverage"] == 0.995
+    # Reader first: written once the release a rollback goes to reads the kind.
+    monkeypatch.delenv("KNORIA_JOIN_WRITES", raising=False)
+    gated = client.post(root, json={"changes": [read], "apply": True}, headers=as_user("alice"))
+    assert gated.status_code == 422 and "KNORIA_JOIN_WRITES" in gated.text
+    monkeypatch.setenv("KNORIA_JOIN_WRITES", "1")
+    # What the request says it measured is measured again: a forged coverage is not kept.
+    forged = read | {"measured": read["measured"] | {"coverage": 1.0}}
+    applied = client.post(root, json={"changes": [forged], "apply": True}, headers=as_user("alice"))
+    assert applied.status_code == 201, applied.text
+    [join] = [
+        j for j in active(client, project_id, as_user)["snapshot"]["joins"]
+        if j["id"] == f"{sales['id']}->{users['id']}:guid"
+    ]  # fmt: skip
+    assert join["coverage"] == 0.995

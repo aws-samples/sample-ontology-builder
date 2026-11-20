@@ -298,6 +298,16 @@ export type KnowledgeSnapshot = {
   meanings?: Meaning[];
 };
 
+/** A person's join as the data showed it (edit.JoinMeasured). */
+export type JoinMeasured = {
+  cardinality: 'N:1' | '1:1';
+  inner_safe: boolean;
+  coverage: number;
+  child_rows: number;
+  matched_rows: number;
+  measured_at: string;
+};
+
 /** One business meaning several metrics, terms or concepts name (model.Meaning). */
 export type Meaning = {
   id: string;
@@ -447,6 +457,14 @@ export type Change =
   | { kind: 'term.update'; term: string; meaning?: string; synonyms?: string[] }
   | { kind: 'term.remove'; term: string }
   | { kind: 'join.remove'; join: string }
+  | {
+      /** A join a person names, kept only as measured (core/knowledge/human_joins.py). */
+      kind: 'join.add';
+      child_table: string;
+      parent_table: string;
+      pairs: [string, string][];
+      measured?: JoinMeasured | null;
+    }
   | { kind: 'concept.update'; concept: string; label?: string; synonyms?: string[] }
   | {
       kind: 'concept.add';
@@ -628,6 +646,8 @@ function changeKey(change: Change): string {
       return `identity:${change.table}.${change.column}`;
     case 'join.remove':
       return `join:${change.join}`;
+    case 'join.add':
+      return `join:${change.child_table}->${change.parent_table}:${change.pairs.map((p) => p[0]).join('+')}`;
     case 'concept.merge':
     case 'concept.bind':
     case 'concept.unbind':
@@ -829,6 +849,12 @@ export const knowledgeApi = {
     request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes?status=pending`, {
       signal,
     }),
+  /** A join a person names, measured on the data (422 with the numbers when it is not one). */
+  measureJoin: (projectId: string, join: Extract<Change, { kind: 'join.add' }>) =>
+    request<Extract<Change, { kind: 'join.add' }>>(
+      `${project(projectId)}/knowledge/changes/join-measure`,
+      { method: 'POST', body: JSON.stringify(join) },
+    ),
   propose: (
     projectId: string,
     body: {
@@ -984,6 +1010,12 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
       return t('knowledge:change.termRemove', { term: change.term });
     case 'join.remove':
       return t('knowledge:change.joinRemove', { join: change.join });
+    case 'join.add':
+      return t('knowledge:change.joinAdd', {
+        child: `${table(change.child_table)}.${change.pairs.map((p) => p[0]).join('+')}`,
+        parent: `${table(change.parent_table)}.${change.pairs.map((p) => p[1]).join('+')}`,
+        coverage: change.measured ? Math.round(change.measured.coverage * 100) : '?',
+      });
     case 'concept.update':
       return t('knowledge:change.conceptUpdate', { concept: concept(change.concept) });
     case 'concept.add':
@@ -1454,6 +1486,8 @@ export function changeTables(change: Change, snapshot: KnowledgeSnapshot): strin
       case 'term.update':
       case 'term.remove':
         return ofTerm(snapshot.terms?.find((t) => t.term === change.term));
+      case 'join.add':
+        return [change.child_table, change.parent_table];
       case 'join.remove':
         return snapshot.joins
           .filter((j) => j.id === change.join)
