@@ -285,6 +285,8 @@ COMPUTED_QUESTION = frozenset(
         "ontop",  # its computed fields alone (COMPUTED_ONTOP)
         "answered_within",  # never served at all (Question: exclude)
         "verified_id",
+        "feedback",  # that a reader found it unhelpful: no data
+        "feedback_reason",  # the reader's own words, as `question`
         "parts",  # each part served as it is read (its own within_scope)
         "parent_id",
         "part_index",  # scheduling position, not data or a source label

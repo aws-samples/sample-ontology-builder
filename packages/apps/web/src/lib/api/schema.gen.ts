@@ -2296,6 +2296,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Queue
+         * @description The queue as last built; None before it is.
+         */
+        get: operations["read_queue_projects__project_id__gaps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/gaps/build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Build Queue
+         * @description The queue of the last two weeks' questions, built now: the signalled questions
+         *     embedded (Nova) and grouped, the largest groups said by Claude.
+         */
+        post: operations["build_queue_projects__project_id__gaps_build_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/gaps/{key}/set-aside": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Gap Aside
+         * @description A group set aside with why: it comes back folded with the reason when asked again.
+         */
+        post: operations["set_gap_aside_projects__project_id__gaps__key__set_aside_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/questions/{question_id}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Feedback
+         * @description A reader says an answer did not help (or takes it back): a signal of the gap
+         *     queue, nothing more; it changes no answer and no knowledge.
+         */
+        post: operations["feedback_projects__project_id__questions__question_id__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/evaluations/cases": {
         parameters: {
             query?: never;
@@ -3932,6 +4014,20 @@ export interface components {
             base_version: number;
             /** Impact Token */
             impact_token: string;
+        };
+        /** Asked */
+        Asked: {
+            /** Id */
+            id: string;
+            /** Question */
+            question: string;
+            /**
+             * Asked At
+             * Format: date-time
+             */
+            asked_at: string;
+            /** Signals */
+            signals: ("passed_on" | "asked_back" | "not_answered" | "asked_again" | "assumed" | "unhelpful")[];
         };
         /** AssetExport */
         AssetExport: {
@@ -7727,6 +7823,16 @@ export interface components {
             partitioned: boolean;
             measured?: components["schemas"]["FamilyPartition"] | null;
         };
+        /** Feedback */
+        Feedback: {
+            /** Helpful */
+            helpful: boolean;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
         /**
          * Figure
          * @description A picture on the page, as the model reads it: what it shows and what it says.
@@ -8004,28 +8110,33 @@ export interface components {
             /** Steps */
             steps: components["schemas"]["Step"][];
         };
-        /**
-         * Gap
-         * @description The time from each row to the one before it of the same subject (days between a
-         *     player's purchases), on the measure's own table.
-         */
-        Gap: {
+        /** GapQueue */
+        GapQueue: {
             /**
-             * By
-             * @description 행의 시간 컬럼 (측정값 테이블)
+             * Built At
+             * Format: date-time
              */
-            by: string;
+            built_at: string;
             /**
-             * Per
-             * @description 같은 대상을 가리키는 컬럼 (측정값 테이블, 예: 대상 id)
+             * Days
+             * @default 14
              */
-            per: string;
+            days: number;
             /**
-             * Unit
-             * @default day
-             * @enum {string}
+             * Read
+             * @default 0
              */
-            unit: "day" | "hour" | "minute";
+            read: number;
+            /**
+             * Signalled
+             * @default 0
+             */
+            signalled: number;
+            /**
+             * Gaps
+             * @default []
+             */
+            gaps: components["schemas"]["application__questions__gap_queue__Gap"][];
         };
         /**
          * GeneratedSpan
@@ -9150,7 +9261,7 @@ export interface components {
             /** @description 다른 측정값들로 만든 값(차이·비중·누적·증감률 등). 이때 metric·aggregation은 비운다 */
             derive?: components["schemas"]["Derived"] | null;
             /** @description 행마다 같은 대상의 직전 행까지의 시간을 값으로 삼아 aggregation으로 집계 (예: 결제 간 평균 간격). table은 그 행들의 테이블, column은 비움 */
-            gap?: components["schemas"]["Gap"] | null;
+            gap?: components["schemas"]["core__query__spec__Gap"] | null;
             /** @description 행마다 두 날짜 사이의 시간을 값으로 삼아 aggregation으로 집계 (예: 두 날짜 사이 일수의 중앙값). table은 대상마다 한 행인 테이블, column은 비움 */
             between?: components["schemas"]["Between"] | null;
             /** @description 이 측정값만의 상대 기간 (예: 어떤 날짜 전 N일과 후 N일을 두 측정값으로) */
@@ -10977,6 +11088,11 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** Reason */
+        Reason: {
+            /** Reason */
+            reason: string;
+        };
         /** RebaseInput */
         RebaseInput: {
             /** Revision */
@@ -12141,6 +12257,18 @@ export interface components {
             segments: components["schemas"]["Segment"][];
             /** Total */
             total: number;
+        };
+        /** SetAside */
+        SetAside: {
+            /** Reason */
+            reason: string;
+            /** By */
+            by: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
         };
         /**
          * SharedAxis
@@ -13984,6 +14112,28 @@ export interface components {
         WordingRequest: {
             language: components["schemas"]["ResponseLanguage"];
         };
+        /** Gap */
+        application__questions__gap_queue__Gap: {
+            /** Key */
+            key: string;
+            /** Questions */
+            questions: components["schemas"]["Asked"][];
+            /**
+             * Signals
+             * @default {}
+             */
+            signals: {
+                [key: string]: number;
+            };
+            /**
+             * Missing
+             * @default
+             */
+            missing: string;
+            /** Fix */
+            fix?: ("term" | "synonym" | "metric" | "rule" | "meaning") | null;
+            set_aside?: components["schemas"]["SetAside"] | null;
+        };
         /** Question */
         application__questions__question_store__Question: {
             response_language?: components["schemas"]["ResponseLanguage"] | null;
@@ -14057,6 +14207,13 @@ export interface components {
              * @default
              */
             verified_id: string;
+            /** Feedback */
+            feedback?: "down" | null;
+            /**
+             * Feedback Reason
+             * @default
+             */
+            feedback_reason: string;
             /**
              * Parts
              * @default []
@@ -14136,6 +14293,29 @@ export interface components {
              * @default false
              */
             multiple: boolean;
+        };
+        /**
+         * Gap
+         * @description The time from each row to the one before it of the same subject (days between a
+         *     player's purchases), on the measure's own table.
+         */
+        core__query__spec__Gap: {
+            /**
+             * By
+             * @description 행의 시간 컬럼 (측정값 테이블)
+             */
+            by: string;
+            /**
+             * Per
+             * @description 같은 대상을 가리키는 컬럼 (측정값 테이블, 예: 대상 id)
+             */
+            per: string;
+            /**
+             * Unit
+             * @default day
+             * @enum {string}
+             */
+            unit: "day" | "hour" | "minute";
         };
         /** Create */
         knoria_api__document_collections__Create: {
@@ -18911,6 +19091,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Impact"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_queue_projects__project_id__gaps_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GapQueue"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    build_queue_projects__project_id__gaps_build_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GapQueue"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_gap_aside_projects__project_id__gaps__key__set_aside_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reason"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GapQueue"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    feedback_projects__project_id__questions__question_id__feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Feedback"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
                 };
             };
             /** @description Validation Error */
