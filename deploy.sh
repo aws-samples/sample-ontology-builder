@@ -277,7 +277,6 @@ choose_search() {  # flag-value -> SEARCH_BACKEND: --search-backend, else asked 
     echo "  $INSTALL_ID searches with $current now: this deploy changes its search index."
   fi
 }
-[[ -n "$FOLLOW" ]] || choose_search "$SEARCH_BACKEND_FLAG"
 
 ask_admin_email() {  # -> ADMIN_EMAIL: asked at a terminal; a new install needs one
   local answer
@@ -301,14 +300,7 @@ ask_admin_email() {  # -> ADMIN_EMAIL: asked at a terminal; a new install needs 
     echo "  Not an email address."
   done
 }
-ask_admin_email
 
-if [[ -n "$ADMIN_EMAIL" ]]; then
-  [[ "$ADMIN_EMAIL" == *@*.* ]] || die "not an email address: $ADMIN_EMAIL"
-  ADMIN_USERNAME="${ADMIN_USERNAME:-${ADMIN_EMAIL%%@*}}"
-  # The pool signs in by username with email as an alias: a username is not an email.
-  [[ "$ADMIN_USERNAME" =~ ^[A-Za-z0-9._-]+$ ]] || die "username $ADMIN_USERNAME: letters, digits, . _ - only"
-fi
 
 # --------------------------------------------------------------------------
 # A build already running here is not started twice
@@ -330,12 +322,23 @@ aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$REGION"
 if [[ -z "$FOLLOW" && -n "$STACK_EXISTS" ]]; then
   running=$(latest_build)
   if [[ -n "$running" && "$(build_status "$running")" == IN_PROGRESS ]]; then
-    die "build $running is still running (an earlier deploy.sh whose shell ended): ./deploy.sh --follow --region $REGION --install-id $INSTALL_ID"
+    die "build $running is still running (an earlier deploy.sh whose shell ended): ./deploy.sh --follow --region $REGION --install-id $INSTALL_ID --admin-email you@example.com"
   fi
 fi
 if [[ -n "$FOLLOW" ]]; then
   [[ -n "$STACK_EXISTS" ]] || die "no $STACK_NAME stack in $REGION: nothing to follow (another region? --region)"
   [[ -n "$(latest_build)" ]] || die "$STACK_NAME has no build to follow"
+fi
+
+# Asked once nothing refuses the deploy any more (a build running, above).
+[[ -n "$FOLLOW" ]] || choose_search "$SEARCH_BACKEND_FLAG"
+ask_admin_email
+
+if [[ -n "$ADMIN_EMAIL" ]]; then
+  [[ "$ADMIN_EMAIL" == *@*.* ]] || die "not an email address: $ADMIN_EMAIL"
+  ADMIN_USERNAME="${ADMIN_USERNAME:-${ADMIN_EMAIL%%@*}}"
+  # The pool signs in by username with email as an alias: a username is not an email.
+  [[ "$ADMIN_USERNAME" =~ ^[A-Za-z0-9._-]+$ ]] || die "username $ADMIN_USERNAME: letters, digits, . _ - only"
 fi
 
 WORKDIR=$(mktemp -d)
