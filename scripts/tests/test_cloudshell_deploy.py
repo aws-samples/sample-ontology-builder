@@ -185,6 +185,57 @@ def test_the_search_index_is_asked_lancedb_first_and_an_install_keeps_its_own():
     )
 
 
+def _admin_email(state: str, typed: bytes | None = None) -> tuple[int, str]:
+    """deploy.sh's ask_admin_email alone for an install in this state (new, here): with no
+    terminal, or at one where `typed` is entered."""
+    deploy = (ROOT / "deploy.sh").read_text()
+    start = deploy.index("\nask_admin_email() {")
+    function = deploy[start : deploy.index("\n}\n", start) + 3]
+    script = (
+        'set -euo pipefail; die() { echo "$*"; exit 1; }; ADMIN_EMAIL="" TEMP_PASSWORD=x '
+        f'state={state}\n{function}\nask_admin_email; echo "email=$ADMIN_EMAIL"\n'
+    )
+    if typed is None:
+        done = subprocess.run(
+            ["bash", "-c", script], stdin=subprocess.DEVNULL, capture_output=True, text=True
+        )
+        return done.returncode, done.stdout
+    leader, follower = pty.openpty()
+    proc = subprocess.Popen(
+        ["bash", "-c", script], stdin=follower, stdout=follower, stderr=follower
+    )
+    os.close(follower)
+    os.write(leader, typed)
+    out = b""
+    while True:
+        try:
+            chunk = os.read(leader, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+    os.close(leader)
+    return proc.wait(timeout=10), out.decode()
+
+
+def test_the_first_sign_in_is_asked_and_a_new_install_needs_one():
+    code, out = _admin_email("new")
+    assert code != 0
+    assert "give --admin-email" in out
+    assert _admin_email("here") == (0, "email=\n")
+    code, out = _admin_email("new", b"\nnope\nops@example.com\n")
+    assert code == 0
+    assert out.count("Not an email address.") == 2
+    assert "email=ops@example.com" in out
+    code, out = _admin_email("here", b"\n")
+    assert code == 0
+    assert "email=\r" in out or out.rstrip().endswith("email=")
+    deploy = (ROOT / "deploy.sh").read_text()
+    assert 'TEMP_PASSWORD="TempPass123!"' in deploy
+    assert deploy.index("\nask_admin_email\n") < deploy.index("start_new_build() {")
+
+
 def test_an_install_names_no_development_host_and_no_git_host_of_ours():
     """A CloudShell install fetches nothing from our GitLab (its sources: a zip, S3, a public
     Git URL), and registers no localhost callback: its MCP has none by default."""

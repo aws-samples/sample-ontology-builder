@@ -38,6 +38,10 @@ TEMPLATE_FILE="$SCRIPT_DIR/deploy-codebuild.yml"
 SOURCE=""
 ADMIN_EMAIL=""
 ADMIN_USERNAME=""
+# The first sign-in's temporary password, the same for every install (the operator's choice,
+# 2026-11-20): Cognito makes it be changed at the first sign-in, and it lapses unused after
+# the pool's temporary-password validity (7 days).
+TEMP_PASSWORD="TempPass123!"
 ENV_FILE=""
 ALARM_EMAIL=""
 # None: the install has no remote MCP endpoint until its agents' callbacks are named
@@ -70,7 +74,10 @@ Usage: ./deploy.sh [OPTIONS]
                               s3://bucket/key.zip         an S3 object
                               https://host/repo.git#ref   a public Git URL
                               ./knoria.zip                a local zip
-  --admin-email EMAIL       Create this first sign-in (skipped when it exists).
+  --admin-email EMAIL       Create this first sign-in (skipped when it exists), its
+                              temporary password $TEMP_PASSWORD, changed at the first
+                              sign-in. Without it, a terminal is asked (a new install
+                              needs one; an update may skip it).
   --admin-username NAME     Its username (default: the email's local part).
   --env-file FILE           KNORIA_NAME=value lines over the defaults (see below).
   --alarm-email EMAIL       Where alarms are emailed (default: --admin-email).
@@ -271,6 +278,30 @@ choose_search() {  # flag-value -> SEARCH_BACKEND: --search-backend, else asked 
   fi
 }
 [[ -n "$FOLLOW" ]] || choose_search "$SEARCH_BACKEND_FLAG"
+
+ask_admin_email() {  # -> ADMIN_EMAIL: asked at a terminal; a new install needs one
+  local answer
+  [[ -n "$ADMIN_EMAIL" ]] && return 0
+  if [[ ! -t 0 ]]; then
+    [[ "${state:-}" == new ]] && die "a new install needs its first sign-in: give --admin-email"
+    return 0
+  fi
+  echo ""
+  echo "The first sign-in's email (an administrator; its username is the part before @)."
+  echo "Its temporary password is $TEMP_PASSWORD, changed at the first sign-in."
+  while true; do
+    if [[ "${state:-}" == new ]]; then
+      read -r -p "Admin email: " answer || exit 1
+    else
+      read -r -p "Admin email [Enter: none, the install's sign-ins stay as they are]: " answer || exit 1
+    fi
+    answer=${answer//[[:space:]]/}
+    [[ -z "$answer" && "${state:-}" != new ]] && return 0
+    if [[ "$answer" == *@*.* ]]; then ADMIN_EMAIL=$answer; return 0; fi
+    echo "  Not an email address."
+  done
+}
+ask_admin_email
 
 if [[ -n "$ADMIN_EMAIL" ]]; then
   [[ "$ADMIN_EMAIL" == *@*.* ]] || die "not an email address: $ADMIN_EMAIL"
@@ -561,7 +592,7 @@ aws cloudformation wait stack-delete-complete --stack-name "$STACK_NAME" --regio
 CODEBUILD_STACK_TO_CLEAN=""
 
 # --------------------------------------------------------------------------
-# 5. First sign-in, from this shell (its temporary password never reaches a log)
+# 5. First sign-in, from this shell (TEMP_PASSWORD, changed at the first sign-in)
 # --------------------------------------------------------------------------
 URL=$(app_output AppUrl)
 POOL=$(app_output UserPoolId)
@@ -572,7 +603,6 @@ if [[ -n "$ADMIN_EMAIL" && -n "$POOL" ]]; then
     SIGN_IN="$ADMIN_USERNAME already exists; left unchanged"
   else
     # Cognito's default policy: upper and lower case, a digit and a symbol, 8 or more.
-    TEMP_PASSWORD=$(python3 -c 'import secrets; print("Kn-" + secrets.token_urlsafe(12) + "7a!")')
     aws cognito-idp admin-create-user --user-pool-id "$POOL" --username "$ADMIN_USERNAME" \
       --temporary-password "$TEMP_PASSWORD" --message-action SUPPRESS --region "$REGION" \
       --user-attributes "Name=email,Value=$ADMIN_EMAIL" Name=email_verified,Value=true >/dev/null
@@ -590,7 +620,7 @@ echo "  Stacks:  $EDGE_STACK ($EDGE_REGION), $DATA_STACK, $GRAPH_STACK, $APP_STA
 echo "  Worker:  $(worker_role_arn)"
 echo "           a customer account's role trusts this ARN, with the project's External ID"
 [[ -n "$URL" ]] && echo "  App:     $URL"
-# Printed here once, never logged: not kept anywhere, and --info does not show it.
+# Printed here, not by --info: the password is a temporary one, changed at the first sign-in.
 [[ -n "$SIGN_IN" ]] && echo "  Sign in: $SIGN_IN"
 [[ -n "${VALUES[KNORIA_ALARM_EMAIL]:-}" ]] &&
   echo "  Alarms:  confirm the SNS subscription mailed to ${VALUES[KNORIA_ALARM_EMAIL]}"
