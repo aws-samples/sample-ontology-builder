@@ -22807,6 +22807,9 @@
          "$ref": "#/components/schemas/JoinRemove"
         },
         {
+         "$ref": "#/components/schemas/JoinAdd"
+        },
+        {
          "$ref": "#/components/schemas/ConceptUpdate"
         },
         {
@@ -22879,6 +22882,7 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
          "meaning.unlink": "#/components/schemas/MeaningUnlink",
