@@ -2296,6 +2296,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/questions/{question_id}/fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fix
+         * @description The form of `kind` filled from the answer to `question_id`, on the active
+         *     knowledge: changes for the person's draft, or none for them to fill.
+         */
+        post: operations["fix_projects__project_id__questions__question_id__fix_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/evaluations/cases": {
         parameters: {
             query?: never;
@@ -7921,6 +7942,42 @@ export interface components {
             /** Value */
             value: string | string[];
         };
+        /** FixDraft */
+        FixDraft: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "term" | "synonym" | "metric" | "rule" | "meaning";
+            /**
+             * Changes
+             * @default []
+             */
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
+            /**
+             * Said
+             * @default
+             */
+            said: string;
+            /**
+             * Refused
+             * @default
+             */
+            refused: string;
+        };
+        /** FixInput */
+        FixInput: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "term" | "synonym" | "metric" | "rule" | "meaning";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
         /**
          * FloorSample
          * @description One measured read of one table alone, estimated by its columns: what it scanned
@@ -8123,6 +8180,7 @@ export interface components {
              * @default []
              */
             conflicts: components["schemas"]["ReviewConflict"][];
+            focus?: components["schemas"]["RereadResult"] | null;
         };
         /** ImpactInput */
         ImpactInput: {
@@ -8143,6 +8201,11 @@ export interface components {
             run: boolean;
             /** Candidate */
             candidate?: number | null;
+            /**
+             * Focus
+             * @default
+             */
+            focus: string;
         };
         /** ImportMessage */
         ImportMessage: {
@@ -18911,6 +18974,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Impact"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fix_projects__project_id__questions__question_id__fix_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixDraft"];
                 };
             };
             /** @description Validation Error */

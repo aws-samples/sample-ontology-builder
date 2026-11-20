@@ -57,6 +57,9 @@ class ImpactInput(BaseModel):
     # A candidate version applied as it is, instead of changes: read against the active
     # version as promoting it would make it (knowledge.promote_candidate).
     candidate: int | None = Field(default=None, ge=1)
+    # A question the changes are made from (answer_fix): read again first, its results
+    # compared first, and its reading returned apart (Impact.focus) even when unchanged.
+    focus: str = Field(default="", max_length=240)
 
 
 class Impact(BaseModel):
@@ -82,6 +85,8 @@ class Impact(BaseModel):
     results_compared: int = 0
     results_unchecked: int = 0
     conflicts: list[ReviewConflict] = []
+    # The question the changes are made from, read again (ImpactInput.focus).
+    focus: RereadResult | None = None
 
 
 def _changes(request: Request) -> ChangeRepository:
@@ -102,6 +107,27 @@ def _referenced(request: Request, project_id: str) -> frozenset[str]:
     """The questions kept reference cases were saved from (their origin_question)."""
     store = getattr(request.app.state, "evaluations", None)
     return referenced_questions(store.cases(project_id)) if store is not None else frozenset()
+
+
+def focused(request: Request, project_id: str, question_id: str, asked: list[Asked]) -> list[Asked]:
+    """`asked` with the question `question_id` first, read as its own wording (one asked
+    again in other words is the same question here)."""
+    questions: QuestionRepository = request.app.state.questions
+    found = questions.get(project_id, question_id)
+    answer = found.answer if found else None
+    if found is None or answer is None or answer.spec is None or answer.status != "answered":
+        return asked
+    key = " ".join(found.question.split())
+    rest = [a for a in asked if " ".join(a.question.split()) != key]
+    held = next((a for a in asked if " ".join(a.question.split()) == key), None)
+    first = Asked(
+        found.id,
+        found.question,
+        answer.spec,
+        confirmed=bool(found.verified_id) or bool(held and held.confirmed),
+        referenced=bool(held and held.referenced),
+    )
+    return [first, *rest]
 
 
 def asked_of(request: Request, project_id: str) -> list[Asked]:
@@ -152,6 +178,8 @@ def impact(
 
     found = reached(before, after)
     asked = asked_of(request, project_id)
+    if body.focus:
+        asked = focused(request, project_id, body.focus, asked)
     readings = reread(before, after, asked)
     counts = {
         how: sum(r.how == how for r in readings) for how in ("same", "changes", "breaks", "mends")
@@ -159,7 +187,7 @@ def impact(
     differing = [RereadResult(**r.model_dump()) for r in readings if r.how != "same"]
     if body.run:
         compare_results(
-            to_compare(differing),
+            to_compare(differing, first=body.focus),
             runner.sql_runner(project_id, before),
             runner.sql_runner(project_id, after),
             before,
@@ -180,6 +208,15 @@ def impact(
         questions_read=len(readings),
         counts=counts,
         differing=differing[:40],
+        focus=next(
+            (
+                next((d for d in differing if d.question_id == r.question_id), None)
+                or RereadResult(**r.model_dump())
+                for r in readings
+                if body.focus and r.question_id == body.focus
+            ),
+            None,
+        ),
         safe=safe,
         impact_token=impact_token(
             project_id,

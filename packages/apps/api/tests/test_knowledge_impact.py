@@ -466,3 +466,46 @@ def test_a_question_a_reference_case_keeps_is_held_as_a_confirmed_one(
     # An archived case keeps nothing.
     keep(archived=True)
     assert impact_of(client, project_id, as_user, changes=removed).json()["confirmed_read"] == 0
+
+
+def test_a_fix_is_filled_from_the_answer_and_its_question_is_read_first(
+    app, client, project_id, as_user, model
+):
+    [asked] = app.state.questions.list(project_id, 10)
+    # Filled as the knowledge cannot take it (a count of distinct values of no column):
+    # nothing kept, the person told why.
+    model.spec = {"metric": "m1", "aggregation": "count_distinct", "said": "고유 건수로 셉니다"}
+    root = f"/projects/{project_id}"
+    refused = client.post(
+        f"{root}/questions/{asked.id}/fix", json={"kind": "metric"}, headers=as_user("alice")
+    ).json()
+    assert refused["changes"] == [] and "count" in refused["refused"]
+    model.spec = {"target": "m1", "words": ["결제 횟수"], "said": "결제 횟수도 같은 뜻입니다"}
+    root = f"/projects/{project_id}"
+    drafted = client.post(
+        f"{root}/questions/{asked.id}/fix", json={"kind": "synonym"}, headers=as_user("alice")
+    )
+    assert drafted.status_code == 200, drafted.text
+    body = drafted.json()
+    assert body["changes"], body
+    [change] = body["changes"]
+    assert (change["kind"], change["synonyms"][-1], body["said"]) == (
+        "metric.update",
+        "결제 횟수",
+        "결제 횟수도 같은 뜻입니다",
+    )
+    # The impact of the fix, its question read again first and returned apart.
+    read = impact_of(
+        client, project_id, as_user, changes=body["changes"], focus=asked.id, run=False
+    ).json()
+    assert read.get("focus"), read
+    assert read["focus"]["question_id"] == asked.id
+    assert read["focus"]["how"] in {"changes", "same"}
+    # A fix asks an editor who reads all the data.
+    from application.projects.access import Role
+
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    refused = client.post(
+        f"{root}/questions/{asked.id}/fix", json={"kind": "metric"}, headers=as_user("vera")
+    )
+    assert refused.status_code == 403

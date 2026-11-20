@@ -140,6 +140,7 @@ from knoria_api import (
     agent_turns,
     analyses,
     analysis_progress,
+    answer_fix,
     chat,
     collection_setup,
     context_setup,
@@ -814,6 +815,7 @@ def create_app(
     app.include_router(knowledge_evidence.router)
     app.include_router(knowledge_chat.router)
     app.include_router(knowledge_impact.router)
+    app.include_router(answer_fix.router)
     app.include_router(evaluations.router)
     app.include_router(evaluation_imports.router)
     app.include_router(documents.router)
