@@ -90,9 +90,10 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
    ```
 
    끝나면 설치 ID, 리전, 스택 이름, 고객 역할이 신뢰할 worker 역할 ARN, 앱 URL, 첫
-   로그인(사용자 이름과 임시 비밀번호)을 출력한다. 임시 비밀번호는 이 셸에서 만들어 Cognito에
-   바로 넣고 이 요약에 한 번만 출력한다. 빌드 로그에도, `--info`에도 남지 않는다. 첫
-   로그인에서 새 비밀번호를 정한다. 알람 메일(`KNORIA_ALARM_EMAIL`, 기본은 `--admin-email`)로 온 SNS 구독
+   로그인(사용자 이름과 임시 비밀번호)을 출력한다. `--admin-email`을 주지 않으면 물어본다(새
+   설치는 꼭 받는다. 다시 배포할 때는 Enter로 건너뛴다). 임시 비밀번호는 모든 설치에서
+   `TempPass123!`이고, 첫 로그인에서 새 비밀번호로 바꿔야 들어간다. 쓰지 않으면 7일 뒤
+   만료된다. 앱 URL과 메일을 아는 사람이 먼저 로그인할 수 있으니 배포가 끝나면 바로 로그인한다. 알람 메일(`KNORIA_ALARM_EMAIL`, 기본은 `--admin-email`)로 온 SNS 구독
    확인을 누른다.
 
 소스는 zip 대신 S3(`--source s3://bucket/knoria.zip`)나 공개 Git URL
@@ -102,7 +103,7 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
 
 | 옵션 | 기본 | 뜻 |
 |---|---|---|
-| `--admin-email`, `--admin-username` | 없음, 메일의 `@` 앞 | 첫 로그인. 이미 있으면 그대로 둔다 |
+| `--admin-email`, `--admin-username` | 묻는다, 메일의 `@` 앞 | 첫 로그인(임시 비밀번호 `TempPass123!`, 첫 로그인에서 바꾼다). 이미 있으면 그대로 둔다 |
 | `--env-file FILE` | 없음 | `KNORIA_NAME=value` 줄로 기본 설정을 덮는다(local.env 형식, `KNORIA_INITIAL_*`는 무시) |
 | `--mcp-callback-urls` | 없음 | MCP OAuth callback([MCP.md](MCP.md)). 없으면 원격 MCP 엔드포인트를 만들지 않는다(아래 "원격 MCP") |
 | `--mcp-allowed-origins` | 빈 값 | MCP 브라우저 origin. 빈 값은 모두 거절 |
