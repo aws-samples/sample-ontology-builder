@@ -55,7 +55,7 @@ from adapters.models.evaluation_diagnosis import ModelDiagnoses, diagnose_cases
 from adapters.models.expansion import SemanticComparison, compare_candidates
 from application.artifacts import InMemoryArtifactStore
 from application.documents.document_store import InMemoryDocumentFiles
-from application.knowledge import evaluation_checks
+from application.knowledge import answer_fix, evaluation_checks
 from application.knowledge.evaluation_control import EvaluationControl
 from application.knowledge.evaluation_import_models import ImportSession
 from application.knowledge.evaluation_import_service import Registration
@@ -67,7 +67,7 @@ from application.knowledge.expansion_models import Candidate
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from application.knowledge.translation import Translation
 from application.projects.repository import InMemoryProjectRepository, Project
-from application.questions import answer_wording
+from application.questions import answer_wording, gap_queue
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import extract, overview, page_tools, pages, reading
@@ -1330,6 +1330,32 @@ def vendor_catalog() -> KnowledgeSnapshot:
     )
 
 
+def _fix_question() -> Any:
+    """An answered question over SNAPSHOT, as a fix is made from (answer_fix)."""
+    from application.questions.question_store import Question
+    from core.query.answer import Answer
+
+    spec = QuerySpec(answerable=True, measures=[Measure(metric="dw.sales.revenue", label="매출")])
+    return Question(
+        id="q-smoke",
+        project_id="smoke",
+        question="7월 매출",
+        asked_by="smoke",
+        asked_at=datetime.now(UTC),
+        status="answered",
+        answer=Answer(
+            question="7월 매출",
+            knowledge_version=1,
+            status="answered",
+            message="1200",
+            spec=spec,
+            sql="SELECT sum(amount) FROM dw.sales",
+            columns=["매출"],
+            rows=[["1200"]],
+        ),
+    )
+
+
 def paths(model: str) -> list[Path]:
     spec = QuerySpec(
         answerable=True,
@@ -1461,6 +1487,37 @@ def paths(model: str) -> list[Path]:
                 added_by="smoke",
             ),
             tool_input(terms.TermDraft.model_validate),
+        ),
+        Path(
+            "answer_fix.draft_fix",
+            lambda c, m: answer_fix.draft_fix(
+                SNAPSHOT,
+                _fix_question(),
+                "rule",
+                "환불은 빼야 해요",
+                c,
+                m,
+                now=datetime.now(UTC),
+                by="smoke",
+            ),
+            tool_input(lambda i: answer_fix.Fill.model_validate(decoded(i))),
+        ),
+        Path(
+            "gap_queue.label",
+            lambda c, m: gap_queue.label(
+                [
+                    gap_queue.Asked(
+                        id=f"q{n}",
+                        question=q,
+                        asked_at=datetime.now(UTC),
+                        signals=["asked_back"],
+                    )
+                    for n, q in enumerate(["주요 국가 매출", "주요 국가별 결제자 수"])
+                ],
+                c,
+                m,
+            ),
+            tool_input(lambda i: gap_queue.Label.model_validate(decoded(i))),
         ),
         Path(
             "shapes.merge_shapes",
