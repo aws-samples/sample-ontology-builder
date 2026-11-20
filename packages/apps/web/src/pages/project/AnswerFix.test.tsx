@@ -1,0 +1,165 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, test, vi } from 'vitest';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import type { Question } from '../../lib/questions';
+import { AnswerFix, changesOf, fieldsOf } from './AnswerFix';
+import { waitUntil } from '../../test-wait';
+
+afterEach(() => vi.unstubAllGlobals());
+
+const snapshot = {
+  project_id: 'p1',
+  version: 4,
+  base_language: 'ko',
+  tables: [
+    {
+      id: 'dw.sales',
+      database: 'dw',
+      name: 'sales',
+      label: '결제',
+      columns: [
+        { name: 'amt', label: '금액' },
+        { name: 'refunded', label: '환불 여부', values: ['Y', 'N'] },
+      ],
+    },
+  ],
+  metrics: [
+    {
+      id: 'dw.sales.revenue',
+      label: '매출',
+      table: 'dw.sales',
+      aggregation: 'sum',
+      target_column: 'amt',
+      filters: [],
+      synonyms: [],
+    },
+  ],
+  terms: [],
+  concepts: [],
+  joins: [],
+  code_domains: [],
+} as unknown as KnowledgeSnapshot;
+
+const question = {
+  id: 'q1',
+  project_id: 'p1',
+  question: '지난달 매출',
+  status: 'answered',
+  answer: { sql: 'SELECT 1', spec: { measures: [{ metric: 'dw.sales.revenue', label: '매출' }] } },
+} as unknown as Question;
+
+const refundsOut = {
+  kind: 'metric.update',
+  metric: 'dw.sales.revenue',
+  filters: [{ column: 'refunded', op: 'not in', value: ['Y'] }],
+};
+
+function served(sent: { url: string; body: unknown }[]) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      sent.push({ url, body });
+      if (url.includes('/evaluations/latest?')) return Response.json(null);
+      if (url.endsWith('/fix'))
+        return Response.json({
+          kind: 'rule',
+          changes: [refundsOut],
+          said: '환불된 결제를 뺐습니다',
+        });
+      if (url.endsWith('/knowledge/impact'))
+        return Response.json({
+          base_version: 4,
+          impact_token: 'fix-read',
+          reached: [],
+          reached_total: 1,
+          questions_read: 9,
+          confirmed_read: 1,
+          counts: { same: 8, changes: 1, breaks: 0, mends: 0 },
+          results: { same: 0, differs: 1, unchecked: 0, breaks: 0 },
+          differing: [],
+          safe: true,
+          focus: {
+            question_id: 'q1',
+            question: '지난달 매출',
+            confirmed: false,
+            how: 'changes',
+            before_sql: 'SELECT 1',
+            after_sql: 'SELECT 2',
+            error: '',
+            compared: {
+              columns: ['매출'],
+              before: [['1234']],
+              after: [['1189']],
+              same: false,
+              error: '',
+            },
+          },
+        });
+      return Response.json(
+        { id: 'change-1', status: 'applied', applied_version: 5 },
+        { status: 201 },
+      );
+    }),
+  );
+}
+
+test('a fix is chosen, filled by Claude, previewed on its own question and applied', async () => {
+  const user = userEvent.setup();
+  const sent: { url: string; body: unknown }[] = [];
+  served(sent);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <AnswerFix question={question} snapshot={snapshot} />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '고치기' }));
+  const sheet = screen.getByRole('dialog', { name: '답에서 지식 고치기' });
+  await user.click(within(sheet).getByRole('radio', { name: /빠진 조건/ }));
+  await user.type(within(sheet).getByLabelText('무엇이 틀렸나요? (선택)'), '환불이 들어가 있어요');
+  await user.click(within(sheet).getByRole('button', { name: 'Claude가 채우기' }));
+  expect(await within(sheet).findByText('환불된 결제를 뺐습니다')).toBeInTheDocument();
+  expect(sent.find((s) => s.url.endsWith('/fix'))!.body).toEqual({
+    kind: 'rule',
+    note: '환불이 들어가 있어요',
+  });
+  // What Claude filled shows in the fields, marked until changed.
+  const column = within(sheet).getByLabelText('컬럼');
+  expect(column).toHaveValue('refunded');
+  expect(column.closest('label')).toHaveAttribute('data-filled');
+  expect(within(sheet).getByLabelText('값 (쉼표로 구분)')).toHaveValue('Y');
+  await user.click(within(sheet).getByRole('button', { name: '바뀐 답 미리 보기' }));
+  // This question's answer, before and after.
+  expect(await within(sheet).findByText('1189')).toBeInTheDocument();
+  expect(within(sheet).getByText('1234')).toBeInTheDocument();
+  expect(sent.find((s) => s.url.endsWith('/knowledge/impact'))!.body).toMatchObject({
+    changes: [refundsOut],
+    focus: 'q1',
+  });
+  const apply = within(sheet).getByRole('button', { name: '적용' });
+  await waitUntil(() => expect(apply).toBeEnabled());
+  await user.click(apply);
+  expect(await within(sheet).findByText(/적용했습니다 · 지식 v5/)).toBeInTheDocument();
+  expect(sent.find((s) => s.url.endsWith('/knowledge/changes'))!.body).toMatchObject({
+    changes: [refundsOut],
+    apply: true,
+    base_version: 4,
+    impact_token: 'fix-read',
+  });
+});
+
+test('a form filled by hand means the same changes, and says nothing until it says enough', () => {
+  const fields = fieldsOf(refundsOut as never, '');
+  expect(changesOf('rule', fields, snapshot)).toEqual([refundsOut]);
+  expect(changesOf('rule', { ...fields, values: '' }, snapshot)).toEqual([]);
+  expect(changesOf('metric', { ...fields, aggregation: 'avg', column: '' }, snapshot)).toEqual([
+    { kind: 'metric.update', metric: 'dw.sales.revenue', aggregation: 'avg' },
+  ]);
+  expect(
+    changesOf('synonym', { ...fields, target: 'metric:dw.sales.revenue', words: '매상' }, snapshot),
+  ).toEqual([{ kind: 'metric.update', metric: 'dw.sales.revenue', synonyms: ['매상'] }]);
+});

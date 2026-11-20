@@ -335,6 +335,11 @@ class Question(BaseModel):
     source_access_guard: bool = Field(default=False, exclude_if=lambda value: not value)
     # Confirmed right by an editor: the example it became.
     verified_id: str = ""
+    # Its asker (or a member who read it) said the answer did not help (gap_queue): an
+    # explicit signal only, with their words if they gave any. Additive: a release that
+    # does not know it reads the question without it.
+    feedback: Literal["down"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    feedback_reason: str = Field(default="", max_length=500, exclude_if=lambda value: not value)
     # A question split in parts (status split): the parts' ids, in order. A part: the
     # question it was split from. A part is asked at its question's time, in its
     # conversation, by its person: it reads that day and that history, and its scope.

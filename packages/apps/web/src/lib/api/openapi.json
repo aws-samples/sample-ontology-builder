@@ -7960,6 +7960,290 @@
     }
    }
   },
+  "/projects/{project_id}/gaps": {
+   "get": {
+    "tags": [
+     "gaps"
+    ],
+    "summary": "Read Queue",
+    "description": "The queue as last built; None before it is.",
+    "operationId": "read_queue_projects__project_id__gaps_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/GapQueue"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "title": "Response Read Queue Projects  Project Id  Gaps Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/gaps/build": {
+   "post": {
+    "tags": [
+     "gaps"
+    ],
+    "summary": "Build Queue",
+    "description": "The queue of the last two weeks' questions, built now: the signalled questions\nembedded (Nova) and grouped, the largest groups said by Claude.",
+    "operationId": "build_queue_projects__project_id__gaps_build_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GapQueue"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/gaps/{key}/set-aside": {
+   "post": {
+    "tags": [
+     "gaps"
+    ],
+    "summary": "Set Gap Aside",
+    "description": "A group set aside with why: it comes back folded with the reason when asked again.",
+    "operationId": "set_gap_aside_projects__project_id__gaps__key__set_aside_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Reason"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GapQueue"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/questions/{question_id}/feedback": {
+   "post": {
+    "tags": [
+     "gaps"
+    ],
+    "summary": "Feedback",
+    "description": "A reader says an answer did not help (or takes it back): a signal of the gap\nqueue, nothing more; it changes no answer and no knowledge.",
+    "operationId": "feedback_projects__project_id__questions__question_id__feedback_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Feedback"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "boolean"
+         },
+         "title": "Response Feedback Projects  Project Id  Questions  Question Id  Feedback Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/questions/{question_id}/fix": {
+   "post": {
+    "tags": [
+     "questions"
+    ],
+    "summary": "Fix",
+    "description": "The form of `kind` filled from the answer to `question_id`, on the active\nknowledge: changes for the person's draft, or none for them to fill.",
+    "operationId": "fix_projects__project_id__questions__question_id__fix_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FixInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FixDraft"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/evaluations/cases": {
    "get": {
     "tags": [
@@ -13607,6 +13891,46 @@
      "impact_token"
     ],
     "title": "ApplyReading"
+   },
+   "Asked": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "question": {
+      "type": "string",
+      "title": "Question"
+     },
+     "asked_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Asked At"
+     },
+     "signals": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "passed_on",
+        "asked_back",
+        "not_answered",
+        "asked_again",
+        "assumed",
+        "unhelpful"
+       ]
+      },
+      "type": "array",
+      "title": "Signals"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "question",
+     "asked_at",
+     "signals"
+    ],
+    "title": "Asked"
    },
    "AssetExport": {
     "properties": {
@@ -21850,6 +22174,25 @@
     "title": "FamilyPartitioned",
     "description": "Whether a family's members (labels.table_families, every one of its table ids) are\ndisjoint parts of one population: a person's confirmation (`partitioned`) of what was\nmeasured (`measured`: knowledge/partitions.py, the proposal the review showed), or its\nundoing. Confirmed, a question naming no member reads them all combined (정의 표\nfamily.combined); undone, it is asked which, as before."
    },
+   "Feedback": {
+    "properties": {
+     "helpful": {
+      "type": "boolean",
+      "title": "Helpful"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "helpful"
+    ],
+    "title": "Feedback"
+   },
    "Figure": {
     "properties": {
      "kind": {
@@ -22343,6 +22686,200 @@
     ],
     "title": "Filter"
    },
+   "FixDraft": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "term",
+       "synonym",
+       "metric",
+       "rule",
+       "meaning"
+      ],
+      "title": "Kind"
+     },
+     "changes": {
+      "items": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/TableUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ColumnUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ExclusionSet"
+        },
+        {
+         "$ref": "#/components/schemas/ExclusionReject"
+        },
+        {
+         "$ref": "#/components/schemas/MetricUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/MetricAdd"
+        },
+        {
+         "$ref": "#/components/schemas/MetricRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ProposalAccept"
+        },
+        {
+         "$ref": "#/components/schemas/ProposalReject"
+        },
+        {
+         "$ref": "#/components/schemas/TermAdd"
+        },
+        {
+         "$ref": "#/components/schemas/TermUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/TermRemove"
+        },
+        {
+         "$ref": "#/components/schemas/JoinRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptAdd"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptMerge"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptBind"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptUnbind"
+        },
+        {
+         "$ref": "#/components/schemas/RelationTypeAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
+        },
+        {
+         "$ref": "#/components/schemas/FamilyPartitioned"
+        },
+        {
+         "$ref": "#/components/schemas/FormSet"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningLink"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningUnlink"
+        }
+       ],
+       "discriminator": {
+        "propertyName": "kind",
+        "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
+         "column.update": "#/components/schemas/ColumnUpdate",
+         "concept.add": "#/components/schemas/ConceptAdd",
+         "concept.bind": "#/components/schemas/ConceptBind",
+         "concept.merge": "#/components/schemas/ConceptMerge",
+         "concept.remove": "#/components/schemas/ConceptRemove",
+         "concept.unbind": "#/components/schemas/ConceptUnbind",
+         "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
+         "exclusion.reject": "#/components/schemas/ExclusionReject",
+         "exclusion.set": "#/components/schemas/ExclusionSet",
+         "family.partitioned": "#/components/schemas/FamilyPartitioned",
+         "form.set": "#/components/schemas/FormSet",
+         "join.remove": "#/components/schemas/JoinRemove",
+         "meaning.link": "#/components/schemas/MeaningLink",
+         "meaning.unlink": "#/components/schemas/MeaningUnlink",
+         "metric.add": "#/components/schemas/MetricAdd",
+         "metric.remove": "#/components/schemas/MetricRemove",
+         "metric.update": "#/components/schemas/MetricUpdate",
+         "proposal.accept": "#/components/schemas/ProposalAccept",
+         "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation_type.add": "#/components/schemas/RelationTypeAdd",
+         "relation_type.remove": "#/components/schemas/RelationTypeRemove",
+         "row_identity.add": "#/components/schemas/RowIdentityAdd",
+         "row_identity.remove": "#/components/schemas/RowIdentityRemove",
+         "table.update": "#/components/schemas/TableUpdate",
+         "term.add": "#/components/schemas/TermAdd",
+         "term.remove": "#/components/schemas/TermRemove",
+         "term.update": "#/components/schemas/TermUpdate"
+        }
+       }
+      },
+      "type": "array",
+      "title": "Changes",
+      "default": []
+     },
+     "said": {
+      "type": "string",
+      "title": "Said",
+      "default": ""
+     },
+     "refused": {
+      "type": "string",
+      "title": "Refused",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind"
+    ],
+    "title": "FixDraft"
+   },
+   "FixInput": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "term",
+       "synonym",
+       "metric",
+       "rule",
+       "meaning"
+      ],
+      "title": "Kind"
+     },
+     "note": {
+      "type": "string",
+      "maxLength": 1000,
+      "title": "Note",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind"
+    ],
+    "title": "FixInput"
+   },
    "FloorSample": {
     "properties": {
      "sql_digest": {
@@ -22513,36 +23050,42 @@
     "title": "Funnel",
     "description": "How many subjects reach each step of an ordered sequence of rows, each step after\nthe one before it."
    },
-   "Gap": {
+   "GapQueue": {
     "properties": {
-     "by": {
+     "built_at": {
       "type": "string",
-      "title": "By",
-      "description": "행의 시간 컬럼 (측정값 테이블)"
+      "format": "date-time",
+      "title": "Built At"
      },
-     "per": {
-      "type": "string",
-      "title": "Per",
-      "description": "같은 대상을 가리키는 컬럼 (측정값 테이블, 예: 대상 id)"
+     "days": {
+      "type": "integer",
+      "title": "Days",
+      "default": 14
      },
-     "unit": {
-      "type": "string",
-      "enum": [
-       "day",
-       "hour",
-       "minute"
-      ],
-      "title": "Unit",
-      "default": "day"
+     "read": {
+      "type": "integer",
+      "title": "Read",
+      "default": 0
+     },
+     "signalled": {
+      "type": "integer",
+      "title": "Signalled",
+      "default": 0
+     },
+     "gaps": {
+      "items": {
+       "$ref": "#/components/schemas/application__questions__gap_queue__Gap"
+      },
+      "type": "array",
+      "title": "Gaps",
+      "default": []
      }
     },
     "type": "object",
     "required": [
-     "by",
-     "per"
+     "built_at"
     ],
-    "title": "Gap",
-    "description": "The time from each row to the one before it of the same subject (days between a\nplayer's purchases), on the measure's own table."
+    "title": "GapQueue"
    },
    "GeneratedSpan": {
     "properties": {
@@ -22722,6 +23265,16 @@
       "type": "array",
       "title": "Conflicts",
       "default": []
+     },
+     "focus": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RereadResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -22903,6 +23456,12 @@
        }
       ],
       "title": "Candidate"
+     },
+     "focus": {
+      "type": "string",
+      "maxLength": 240,
+      "title": "Focus",
+      "default": ""
      }
     },
     "type": "object",
@@ -25223,7 +25782,7 @@
      "gap": {
       "anyOf": [
        {
-        "$ref": "#/components/schemas/Gap"
+        "$ref": "#/components/schemas/core__query__spec__Gap"
        },
        {
         "type": "null"
@@ -29340,6 +29899,21 @@
     ],
     "title": "ReadTable"
    },
+   "Reason": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason"
+     }
+    },
+    "type": "object",
+    "required": [
+     "reason"
+    ],
+    "title": "Reason"
+   },
    "RebaseInput": {
     "properties": {
      "revision": {
@@ -31811,6 +32385,30 @@
      "total"
     ],
     "title": "SegmentPage"
+   },
+   "SetAside": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     },
+     "by": {
+      "type": "string",
+      "title": "By"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "reason",
+     "by",
+     "at"
+    ],
+    "title": "SetAside"
    },
    "SharedAxis": {
     "properties": {
@@ -35899,6 +36497,68 @@
     ],
     "title": "WordingRequest"
    },
+   "application__questions__gap_queue__Gap": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "questions": {
+      "items": {
+       "$ref": "#/components/schemas/Asked"
+      },
+      "type": "array",
+      "title": "Questions"
+     },
+     "signals": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Signals",
+      "default": {}
+     },
+     "missing": {
+      "type": "string",
+      "title": "Missing",
+      "default": ""
+     },
+     "fix": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "term",
+         "synonym",
+         "metric",
+         "rule",
+         "meaning"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fix"
+     },
+     "set_aside": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SetAside"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "questions"
+    ],
+    "title": "Gap"
+   },
    "application__questions__question_store__Question": {
     "properties": {
      "response_language": {
@@ -36097,6 +36757,24 @@
       "title": "Verified Id",
       "default": ""
      },
+     "feedback": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "down"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Feedback"
+     },
+     "feedback_reason": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Feedback Reason",
+      "default": ""
+     },
      "parts": {
       "items": {
        "type": "string"
@@ -36225,6 +36903,37 @@
     ],
     "title": "Question",
     "description": "Something the person decides: options to pick, or their own words."
+   },
+   "core__query__spec__Gap": {
+    "properties": {
+     "by": {
+      "type": "string",
+      "title": "By",
+      "description": "행의 시간 컬럼 (측정값 테이블)"
+     },
+     "per": {
+      "type": "string",
+      "title": "Per",
+      "description": "같은 대상을 가리키는 컬럼 (측정값 테이블, 예: 대상 id)"
+     },
+     "unit": {
+      "type": "string",
+      "enum": [
+       "day",
+       "hour",
+       "minute"
+      ],
+      "title": "Unit",
+      "default": "day"
+     }
+    },
+    "type": "object",
+    "required": [
+     "by",
+     "per"
+    ],
+    "title": "Gap",
+    "description": "The time from each row to the one before it of the same subject (days between a\nplayer's purchases), on the measure's own table."
    },
    "knoria_api__document_collections__Create": {
     "properties": {
