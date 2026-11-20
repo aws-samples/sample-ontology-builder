@@ -1621,6 +1621,10 @@
 .question-thread {
   --thread-fade: 40px;
   --thread-gap: 36px;
+  /* The scroller is the containing block of what is positioned inside it: a screen
+     reader's hidden text (.visually-hidden, absolute) otherwise hangs from the column
+     outside, at its place far down a long thread, and makes the whole page scroll. */
+  position: relative;
   display: grid;
   flex: 1;
   align-content: start;
