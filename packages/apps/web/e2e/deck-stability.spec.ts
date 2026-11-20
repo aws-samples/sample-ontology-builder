@@ -259,8 +259,8 @@ test('refresh reveals the deck after realtime authority and keeps it during back
     );
     notify({ type: 'access_changed', project_id: id });
     await expect(graph).toHaveCount(0);
-    // The sidebar title clears instead of naming a project the person can no longer read.
-    await expect(page.locator('.sidebar-current-project', { hasText: name })).toHaveCount(0);
+    // The card's title clears instead of naming a project the person can no longer read.
+    await expect(page.locator('.deck-card-title', { hasText: name })).toHaveCount(0);
     await expect(page.getByText(name, { exact: true })).toHaveCount(0);
     expect(await canvas!.evaluate((node) => node.isConnected)).toBe(false);
   } finally {

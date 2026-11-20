@@ -605,6 +605,8 @@ const impact = {
   counts: { same: 12, changes: 2, breaks: 0, mends: 0 },
   differing: [],
   safe: true,
+  // Its reading's token: an apply or promote goes on it, after the last assessment of it.
+  impact_token: 'showcase-impact',
 };
 
 /**
@@ -771,6 +773,8 @@ export async function showcase(page: Page, projectId: string, { review = false }
       : r.fallback(),
   );
   await page.route(at('/knowledge/impact'), (r) => r.fulfill(json(impact)));
+  // No assessment ran on the reading (evaluationsApi.latest).
+  await page.route(at('/evaluations/latest**'), (r) => r.fulfill(json(null)));
   await page.route(at('/knowledge/recent**'), (r) => r.fulfill(json({ since: 11, reached: [] })));
   await page.route(at('/sources'), (r) =>
     r.request().method() === 'GET' ? r.fulfill(json({ sources: [source] })) : r.fallback(),
