@@ -891,4 +891,5 @@ export default {
     'The reviewed candidate or knowledge version has changed.',
   '후보 버전은 다른 변경과 함께 검토하지 않습니다.':
     'A candidate version is not reviewed together with other changes.',
+  '빈틈 묶음을 찾을 수 없습니다.': 'The gap group was not found.',
 } satisfies Record<keyof typeof ko, string>;
