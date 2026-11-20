@@ -108,6 +108,7 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
 | `--mcp-allowed-origins` | 빈 값 | MCP 브라우저 origin. 빈 값은 모두 거절 |
 | `--alarm-email` | `--admin-email` | 알람 메일 |
 | `--with-ontop` | 끔 | `Knoria-Ontop`도 배포(`KNORIA_ONTOP=1`) |
+| `--search-backend` | 묻는다(기본: `lancedb`) | 검색 인덱스. `lancedb`(S3 Express One Zone, 쉬는 동안 비용 없음) 또는 `opensearch`(OpenSearch Serverless, 켜져 있는 동안 시간당 약 $0.59). 이미 배포된 설치는 지금 쓰는 쪽이 기본. 주면 묻지 않는다 |
 | `--skip-model-smoke 이유` | 돌린다 | model smoke를 건너뛴다(이유 필수) |
 | `--ci-skip-reason 이유` | 아래 | CI를 기다리지 않는 이유 |
 | `--region` | 묻는다 | 앱 리전. 주면 묻지 않는다(터미널 없이 돌릴 때) |

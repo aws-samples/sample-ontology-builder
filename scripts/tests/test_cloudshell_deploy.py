@@ -147,6 +147,44 @@ def test_the_default_settings_are_names_the_infra_reads():
         assert f"process.env.{name}" in infra, name
 
 
+def _search_choice(*args: str, types: str = "") -> subprocess.CompletedProcess[str]:
+    """deploy.sh's choose_search alone, with no terminal and the Data stack's resource
+    types given (empty: no install yet)."""
+    deploy = (ROOT / "deploy.sh").read_text()
+    functions = "\n".join(
+        deploy[
+            deploy.index(f"\n{name}() {{") : deploy.index("\n}\n", deploy.index(f"\n{name}() {{"))
+            + 3
+        ]
+        for name in ("installed_search", "choose_search")
+    )
+    script = (
+        'set -euo pipefail; die() { echo "$*"; exit 1; }; INSTALL_ID=apne2 DATA_STACK=x REGION=r\n'
+        f"aws() {{ echo '{types}'; }}\n{functions}\n"
+        'choose_search "${1:-}"; echo "chose $SEARCH_BACKEND"\n'
+    )
+    return subprocess.run(
+        ["bash", "-c", script, "choose", *args],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_search_index_is_asked_lancedb_first_and_an_install_keeps_its_own():
+    assert "chose lancedb" in _search_choice().stdout
+    kept = _search_choice(types="AWS::OpenSearchServerless::Collection AWS::S3::Bucket")
+    assert "chose opensearch" in kept.stdout
+    assert "chose opensearch" in _search_choice("opensearch").stdout
+    refused = _search_choice("vectors")
+    assert refused.returncode != 0
+    assert "lancedb or opensearch" in refused.stdout
+    deploy = (ROOT / "deploy.sh").read_text()
+    assert deploy.index('choose_search "$SEARCH_BACKEND_FLAG"') < deploy.index(
+        "start_new_build() {"
+    )
+
+
 def test_an_install_names_no_development_host_and_no_git_host_of_ours():
     """A CloudShell install fetches nothing from our GitLab (its sources: a zip, S3, a public
     Git URL), and registers no localhost callback: its MCP has none by default."""
