@@ -12,6 +12,7 @@ from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_relationships import Measurement, Pair, Relationship, fanout_sql, judge
 from core.knowledge.edit import EditError, JoinAdd, JoinMeasured
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.join_contract import comparison_supported
 
 # Written once the release a rollback goes to reads the kind (change_store).
 WRITES = "KNORIA_JOIN_WRITES"
@@ -43,10 +44,16 @@ def measure(
     """`change` with what the data says of it, or EditError saying why it is not a join
     (its numbers in the words)."""
     for child_column, parent_column in change.pairs:
-        names = {c.name for c in snapshot.table(change.child_table).columns}
-        parents = {c.name for c in snapshot.table(change.parent_table).columns}
+        names = {c.name: c for c in snapshot.table(change.child_table).columns}
+        parents = {c.name: c for c in snapshot.table(change.parent_table).columns}
         if child_column not in names or parent_column not in parents:
             raise EditError(f"[join.column] 없는 컬럼입니다: {child_column} → {parent_column}")
+        a, b = names[child_column].type, parents[parent_column].type
+        if not (comparison_supported(a, b) and comparison_supported(b, a)):
+            raise EditError(
+                f"[join.types] 두 컬럼의 타입이 달라 이을 수 없습니다: {child_column}({a}) → "
+                f"{parent_column}({b})"
+            )
     rel = _placed(snapshot, change)
     try:
         row = query(fanout_sql(rel, "", "")).rows[0]
