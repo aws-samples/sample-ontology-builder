@@ -66,7 +66,7 @@ test('the queue is gathered on asking, says what each group lacks, and a group i
     }),
   );
   wrap(<GapQueue projectId="p1" snapshot={{} as KnowledgeSnapshot} />);
-  await user.click(await screen.findByRole('button', { name: '빈틈 모으기' }));
+  await user.click(await screen.findByRole('button', { name: '지난 2주 질문에서 빈틈 모으기' }));
   const card = (await screen.findByText("'활성 공급사'가 어떤 공급사를 가리키는지")).closest('li')!;
   expect(within(card).getByText('질문 2')).toBeInTheDocument();
   expect(within(card).getByText('이 단어의 뜻')).toBeInTheDocument();

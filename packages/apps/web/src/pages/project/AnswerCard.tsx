@@ -507,10 +507,15 @@ function AnswerCardContent({
         {!question.withheld && beforeResponse}
       </article>
     ) : null;
+  // What the agent said comes first and its work under it, in the order they happened:
+  // while its words are shown here, the work it does next is drawn beneath them.
+  const proseFirst = Boolean(
+    agent && !question.withheld && (question.status === 'running' || question.status === 'chat'),
+  );
   return (
     <article className="qa" aria-label={question.question}>
       {!repeated && !embedded && <p className="qa-question">{question.question}</p>}
-      {!question.withheld && beforeResponse}
+      {!question.withheld && !proseFirst && beforeResponse}
       {question.knowledge_added && agent?.mode !== 'answer' && (
         <button type="button" className="knowledge-added" onClick={onOpenKnowledge}>
           <BookPlus size={15} aria-hidden="true" />
@@ -577,6 +582,7 @@ function AnswerCardContent({
               citations={documentSelection}
             />
           )}
+        {proseFirst && beforeResponse}
         {!question.withheld && progress}
         {!question.withheld &&
           unconfirmed &&

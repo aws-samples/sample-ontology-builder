@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ChevronDown, EyeOff, RefreshCw, Sparkles, Wrench } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronDown, EyeOff, RefreshCw, ScanSearch, Sparkles, Wrench } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { request } from '../../lib/api';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
@@ -139,6 +139,53 @@ function GapCard({
   );
 }
 
+const SIGNALS: SignalKind[] = [
+  'not_answered',
+  'asked_back',
+  'asked_again',
+  'passed_on',
+  'assumed',
+  'unhelpful',
+];
+const PHASES = ['reading', 'grouping', 'saying'] as const;
+
+/** Cards drawn while there is nothing yet to show. */
+function Skeleton({ count }: { count: number }) {
+  return (
+    <ul className="gap-list" aria-hidden="true">
+      {Array.from({ length: count }, (_, i) => (
+        <li key={i} className="gap-card gap-skeleton">
+          <span className="fix-shimmer short" />
+          <span className="fix-shimmer" />
+          <span className="fix-shimmer short" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What gathering does while it runs, said a step at a time. */
+function Gathering() {
+  const { t } = useTranslation('project');
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setAt((n) => Math.min(n + 1, PHASES.length - 1)), 2500);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <div className="gap-gathering" role="status">
+      <ol>
+        {PHASES.map((phase, i) => (
+          <li key={phase} data-state={i < at ? 'done' : i === at ? 'now' : 'next'}>
+            {t(`gaps.phase.${phase}`)}
+          </li>
+        ))}
+      </ol>
+      <Skeleton count={3} />
+    </div>
+  );
+}
+
 /** The queue, built on asking; the fix of a group opened on its newest question. */
 export function GapQueue({
   projectId,
@@ -173,26 +220,28 @@ export function GapQueue({
       <header className="gap-queue-head">
         <div>
           <h3>{t('gaps.title')}</h3>
-          <p>
-            {data
-              ? t('gaps.summary', {
-                  days: data.days,
-                  signalled: data.signalled,
-                  groups: open_.length,
-                  at: new Date(data.built_at).toLocaleString(),
-                })
-              : t('gaps.intro')}
-          </p>
+          {data && (
+            <p>
+              {t('gaps.summary', {
+                days: data.days,
+                signalled: data.signalled,
+                groups: open_.length,
+                at: new Date(data.built_at).toLocaleString(),
+              })}
+            </p>
+          )}
         </div>
-        <button
-          type="button"
-          className="gap-build"
-          disabled={build.isPending}
-          onClick={() => build.mutate()}
-        >
-          <RefreshCw size={14} className={build.isPending ? 'spinning' : ''} aria-hidden="true" />
-          {build.isPending ? t('gaps.building') : data ? t('gaps.rebuild') : t('gaps.build')}
-        </button>
+        {(data || build.isPending) && (
+          <button
+            type="button"
+            className="gap-build"
+            disabled={build.isPending}
+            onClick={() => build.mutate()}
+          >
+            <RefreshCw size={14} className={build.isPending ? 'spinning' : ''} aria-hidden="true" />
+            {build.isPending ? t('gaps.building') : t('gaps.rebuild')}
+          </button>
+        )}
       </header>
       {build.isError && (
         <p className="form-error" role="alert">
@@ -204,8 +253,30 @@ export function GapQueue({
           {open.error.message}
         </p>
       )}
-      {data && open_.length === 0 && <p className="gap-empty">{t('gaps.none')}</p>}
-      <ul className="gap-list">
+      {queue.isPending && <Skeleton count={2} />}
+      {build.isPending && <Gathering />}
+      {!queue.isPending && !data && !build.isPending && (
+        <div className="gap-start">
+          <span className="gap-start-icon" aria-hidden="true">
+            <ScanSearch size={22} />
+          </span>
+          <strong>{t('gaps.startTitle')}</strong>
+          <p>{t('gaps.startBody')}</p>
+          <p className="gap-start-signals">
+            {SIGNALS.map((signal) => (
+              <small key={signal}>{t(`gaps.signal.${signal}`)}</small>
+            ))}
+          </p>
+          <button type="button" className="gap-build" onClick={() => build.mutate()}>
+            <Sparkles size={14} aria-hidden="true" />
+            {t('gaps.startAction')}
+          </button>
+        </div>
+      )}
+      {data && !build.isPending && open_.length === 0 && (
+        <p className="gap-empty">{t('gaps.none')}</p>
+      )}
+      <ul className="gap-list" hidden={build.isPending}>
         {open_.map((gap, i) => (
           <GapCard
             key={gap.key}

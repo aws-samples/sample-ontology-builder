@@ -16,9 +16,16 @@
 
 .current-stage-item {
   display: grid;
+  align-content: start;
   gap: 2px;
   min-width: 0;
   padding-top: 2px;
+}
+
+/* While the turn works the box keeps the room of a stage's name and its two lines,
+   so a stage of fewer lines does not pull up what lies beneath (CurrentStage.tsx). */
+.current-stage-item[data-kind='stage'] {
+  min-height: calc(2px + 28px + 2 * (var(--stage-line) + 2px));
 }
 
 .current-stage-head {
@@ -81,6 +88,7 @@
 /* The stage's lines hang on a quiet teal rule, set apart from the reply's prose below. */
 .current-stage-line {
   position: relative;
+  display: block;
   height: var(--stage-line);
   margin: 0;
   padding-left: 32px;
@@ -190,5 +198,113 @@ button.current-stage-settled:focus-visible {
 
   .current-stage-mark[data-state='done'] {
     animation: none;
+  }
+}
+
+.current-stage-line > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The name's slot: one line tall, the old name rolling up out of it as the next rolls in. */
+.current-stage-name-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  height: 22px;
+  overflow: hidden;
+}
+
+.current-stage-name-slot .current-stage-name {
+  display: block;
+  line-height: 22px;
+}
+
+/* Under way: a light passes over the name, and three dots wait after it. */
+.current-stage-item[data-kind='stage'][data-state='now'] .current-stage-name:not([data-leaving]) {
+  background: linear-gradient(
+      100deg,
+      var(--brand) 0%,
+      var(--brand) 38%,
+      color-mix(in srgb, var(--brand) 40%, white) 50%,
+      var(--brand) 62%,
+      var(--brand) 100%
+    )
+    0 0 / 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  /* The fill, not the colour, is cleared: done, the colour turns from teal, never from
+     nothing (a blank frame). */
+  -webkit-text-fill-color: transparent;
+  animation: current-stage-sheen 2.4s ease-in-out infinite;
+}
+
+@keyframes current-stage-sheen {
+  from {
+    background-position: 110% 0;
+  }
+
+  to {
+    background-position: -110% 0;
+  }
+}
+
+/* A stage done turns the done colour for a moment before the next rolls in. */
+.current-stage-name[data-leaving] {
+  color: var(--success-ink);
+}
+
+.current-stage-dots {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 5px;
+}
+
+.current-stage-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--brand);
+  opacity: 0.25;
+  animation: current-stage-dot 1.2s ease-in-out infinite;
+}
+
+.current-stage-dots i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.current-stage-dots i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes current-stage-dot {
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+
+  60% {
+    opacity: 0.25;
+    transform: none;
+  }
+}
+
+.current-stage-line > span {
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .current-stage-item[data-kind='stage'][data-state='now'] .current-stage-name:not([data-leaving]) {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentcolor;
+  }
+
+  .current-stage-dots i {
+    animation: none;
+    opacity: 0.6;
   }
 }

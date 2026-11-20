@@ -59,7 +59,11 @@ class Fill(BaseModel):
     """Claude's choices: each a key it was shown, or words it reads from the question."""
 
     said: str = Field(
-        default="", description="한 줄: 무엇을 왜 이렇게 채웠는지, 질문한 사람의 언어로"
+        default="",
+        description="고치는 사람에게 한두 문장: 무엇을 채웠고 무엇을 확인할지, 질문의 언어로",
+    )
+    kind_instead: Kind | None = Field(
+        default=None, description="이 종류로는 고칠 것이 없고 다른 종류가 맞을 때만: 그 종류"
     )
     metric: str = Field(default="", description="고칠 지표의 키(m1…)")
     aggregation: Aggregation | None = None
@@ -82,6 +86,8 @@ class FixDraft(BaseModel):
     said: str = ""
     # Why what Claude filled was not kept: the knowledge refuses it (EditError's words).
     refused: str = ""
+    # The kind Claude says fits instead, when this one has nothing to fix.
+    suggested: Kind | None = None
 
 
 def _tables_of(snapshot: KnowledgeSnapshot, question: Question) -> list[TableKnowledge]:
@@ -346,4 +352,5 @@ def draft_fix(
     except EditError as error:
         # Filled as the knowledge cannot take it: the person fills the form, told why.
         return FixDraft(kind=kind, said=fill.said.strip()[:400], refused=str(error)[:400])
-    return FixDraft(kind=kind, changes=changes, said=fill.said.strip()[:400])
+    instead = fill.kind_instead if fill.kind_instead != kind and not changes else None
+    return FixDraft(kind=kind, changes=changes, said=fill.said.strip()[:400], suggested=instead)
