@@ -30,35 +30,39 @@ export type StageItem =
 
 /** How long a finished stage rests, its name turned the done colour beside its check,
  * before the next takes its place (the colour itself turns in about 260 ms). */
-const SETTLE_MS = 400;
+const SETTLE_MS = 350;
 /** How long one stage's leaving and the next one's arrival take. */
-const SWAP_MS = 440;
+const SWAP_MS = 500;
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 
-// The leaving stage drifts up and blurs away while the next rises in beneath it, a beat
-// later, its name first and its lines after: one movement, not a cut.
+// The box's content: the stage under way, or the turn's one line once it ends.
 const item: Variants = {
-  enter: { opacity: 0 },
+  enter: { opacity: 0, y: 6 },
+  shown: { opacity: 1, y: 0, transition: { duration: 0.42, ease: EASE_OUT } },
+  leave: { opacity: 0, y: -6, transition: { duration: 0.28, ease: [0.4, 0, 0.6, 1] } },
+};
+// A stage's name gives way to the next as on a ticker: the old rolls up and out, the
+// new rolls up into its place, in one motion.
+const roll: Variants = {
+  enter: { y: '105%', opacity: 0, filter: 'blur(2px)' },
   shown: {
+    y: '0%',
     opacity: 1,
-    transition: { duration: 0.24, delayChildren: 0.1, staggerChildren: 0.06 },
+    filter: 'blur(0px)',
+    transition: { duration: 0.5, ease: EASE_OUT },
   },
   leave: {
+    y: '-105%',
     opacity: 0,
-    y: -10,
     filter: 'blur(2px)',
-    transition: { duration: 0.34, ease: [0.4, 0, 0.6, 1] },
+    transition: { duration: 0.5, ease: EASE_OUT },
   },
 };
-const part: Variants = {
-  enter: { opacity: 0, y: 8, filter: 'blur(2px)' },
-  shown: { opacity: 1, y: 0, filter: 'blur(0px)', transition: { duration: 0.46, ease: EASE_OUT } },
-};
-// A line whose words change within one stage: the new words fade in where the old were.
+// A line whose words change: the new words rise in where the old faded.
 const words: Variants = {
-  enter: { opacity: 0 },
-  shown: { opacity: 1, transition: { duration: 0.28, ease: EASE_OUT } },
-  leave: { opacity: 0, transition: { duration: 0.18 } },
+  enter: { opacity: 0, y: 5 },
+  shown: { opacity: 1, y: 0, transition: { duration: 0.42, ease: EASE_OUT, delay: 0.06 } },
+  leave: { opacity: 0, y: -4, transition: { duration: 0.22 } },
 };
 
 const signature = (shown: StageItem) => JSON.stringify(shown);
@@ -120,19 +124,11 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
     return () => observer.disconnect();
   }, []);
 
-  // Leaving, a stage under way is shown done (or stopped, when the turn was). In place,
-  // the current item is drawn as it is now (its latest lines and handlers).
-  const settling = same
-    ? shown
-    : held.kind === 'stage' && held.state === 'now'
-      ? {
-          ...held,
-          state:
-            shown.kind === 'settled' && shown.tone === 'interrupted'
-              ? ('failed' as const)
-              : ('done' as const),
-        }
-      : held;
+  // While a stage rests before the next (`same` false), it is the one shown, its name
+  // turning the done colour; then the next name rolls up into its place. The box and its
+  // mark stay: only the words move. A turn that ends replaces the box's content.
+  const view = same ? shown : held;
+  const leaving = !same && held.kind === 'stage';
   return (
     <motion.div
       className="current-stage"
@@ -146,35 +142,55 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
       <div ref={content} className="current-stage-content">
         <AnimatePresence initial={false} mode="popLayout">
           <motion.div
-            key={settling.key}
+            key={view.kind}
             className="current-stage-item"
-            data-kind={settling.kind}
-            data-state={settling.kind === 'stage' ? settling.state : settling.tone}
+            data-kind={view.kind}
+            data-state={view.kind === 'stage' ? view.state : view.tone}
             data-current={same || undefined}
             variants={item}
             initial="enter"
             animate="shown"
             exit="leave"
           >
-            {settling.kind === 'stage' ? (
+            {view.kind === 'stage' ? (
               <>
-                <motion.div className="current-stage-head" variants={part}>
-                  <Mark state={settling.state} />
-                  <strong className="current-stage-name">{settling.name}</strong>
-                  {settling.elapsed && (
+                <div className="current-stage-head">
+                  <Mark state={view.state === 'failed' ? 'failed' : 'now'} />
+                  <span className="current-stage-name-slot">
+                    <AnimatePresence initial={false} mode="popLayout">
+                      <motion.strong
+                        key={view.key}
+                        className="current-stage-name"
+                        data-leaving={leaving || undefined}
+                        variants={roll}
+                        initial="enter"
+                        animate="shown"
+                        exit="leave"
+                      >
+                        {view.name}
+                      </motion.strong>
+                    </AnimatePresence>
+                    {view.state === 'now' && !leaving && (
+                      <span className="current-stage-dots" aria-hidden="true">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    )}
+                  </span>
+                  {view.elapsed && (
                     <small className="current-stage-elapsed" aria-hidden="true">
-                      {settling.elapsed}
+                      {view.elapsed}
                     </small>
                   )}
-                </motion.div>
-                {settling.lines.map((line, index) => (
+                </div>
+                {view.lines.map((line, index) => (
                   // A line keeps its place (its slot and tone); its words change in it.
-                  <motion.p
+                  <p
                     key={`${index}:${line.tone ?? ''}`}
                     className="current-stage-line"
                     data-tone={line.tone}
                     title={line.text}
-                    variants={part}
                   >
                     <AnimatePresence initial={false} mode="popLayout">
                       <motion.span
@@ -187,11 +203,11 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
                         {line.text}
                       </motion.span>
                     </AnimatePresence>
-                  </motion.p>
+                  </p>
                 ))}
               </>
             ) : (
-              <Settled item={settling} />
+              <Settled item={view} />
             )}
           </motion.div>
         </AnimatePresence>
@@ -209,7 +225,7 @@ function Settled({ item }: { item: Extract<StageItem, { kind: 'settled' }> }) {
     );
   if (!item.onOpen)
     return (
-      <motion.p className="current-stage-settled" variants={part}>
+      <motion.p className="current-stage-settled">
         {mark}
         <span>{item.text}</span>
       </motion.p>
@@ -218,7 +234,7 @@ function Settled({ item }: { item: Extract<StageItem, { kind: 'settled' }> }) {
     <motion.button
       type="button"
       className="current-stage-settled"
-      variants={part}
+
       title={item.openLabel}
       onClick={item.onOpen}
     >

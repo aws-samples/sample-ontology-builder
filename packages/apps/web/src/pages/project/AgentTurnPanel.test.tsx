@@ -115,7 +115,7 @@ test('only the current stage is shown, in place of the ones before it', () => {
   expect(screen.queryByText('완료하지 못한 확인이 있습니다')).toBeNull();
 });
 
-test('the next stage replaces the current one after it rests on its check', async () => {
+test('the next stage rolls into the current one after its name rests in the done colour', async () => {
   const view = (step: string, sequence: number) => (
     <AgentTurnPanel
       persistent
@@ -133,13 +133,14 @@ test('the next stage replaces the current one after it rests on its check', asyn
     '/brand-mark.svg',
   );
   rerender(view('verifying_result', 2));
-  // Announced at once; on screen, the finished stage first settles on its check.
+  // Announced at once; on screen, the finished stage's name first turns the done colour,
+  // while the box and its mark stay as they were (the turn is still under way).
   expect(screen.getByRole('status')).toHaveTextContent(
     '조회 결과가 질문의 조건과 맞는지 확인하고 있습니다.',
   );
   expect(stageNames(container)).toEqual(['질문 이해']);
-  expect(container.querySelector('.current-stage-mark[data-state="done"]')).not.toBeNull();
-  expect(container.querySelector('.current-stage .thinking-mark')).toBeNull();
+  expect(container.querySelector('.current-stage-name[data-leaving]')).not.toBeNull();
+  expect(container.querySelectorAll('.current-stage .thinking-mark')).toHaveLength(1);
   await waitUntil(() => expect(stageNames(container)).toEqual(['결과 검증']));
   expect(container.querySelector('.current-stage-item')).toHaveTextContent(
     '조회 결과가 질문의 조건과 맞는지 확인하고 있습니다.',
