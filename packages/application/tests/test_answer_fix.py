@@ -158,3 +158,12 @@ def test_a_word_another_name_and_one_meaning_are_filled_from_keys():
     ]
     assert drafted("meaning", {"items": ["m1"], "name": "판매"})[0].changes == []
     assert not isinstance(named, ConceptUpdate)
+
+
+def test_a_kind_that_does_not_fit_says_the_kind_that_does():
+    said = "'지난달'이 어느 기간인지의 문제라 '이 단어의 뜻'으로 고치는 게 맞아요."
+    draft, _ = drafted("synonym", {"kind_instead": "term", "said": said})
+    assert (draft.changes, draft.suggested, draft.said) == ([], "term", said)
+    # Filled as asked: no other kind is offered.
+    filled, _ = drafted("synonym", {"target": "m1", "words": ["매상"], "kind_instead": "term"})
+    assert filled.changes and filled.suggested is None

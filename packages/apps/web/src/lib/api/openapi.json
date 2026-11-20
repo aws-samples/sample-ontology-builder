@@ -22915,6 +22915,24 @@
       "type": "string",
       "title": "Refused",
       "default": ""
+     },
+     "suggested": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "term",
+         "synonym",
+         "metric",
+         "rule",
+         "meaning"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Suggested"
      }
     },
     "type": "object",
