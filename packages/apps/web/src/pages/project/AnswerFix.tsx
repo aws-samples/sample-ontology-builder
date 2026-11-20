@@ -578,17 +578,26 @@ function FixForm({
 export function AnswerFix({
   question,
   snapshot,
+  initialKind,
+  open: controlled,
+  onClose,
 }: {
   question: Question;
   snapshot: KnowledgeSnapshot;
+  /** The kind to start from (a gap's), already chosen. */
+  initialKind?: FixKind | null;
+  /** Opened from elsewhere (the gap queue): no button of its own. */
+  open?: boolean;
+  onClose?: () => void;
 }) {
   const { t } = useTranslation('project');
   const reduced = useReducedMotion();
   const client = useQueryClient();
   const projectId = question.project_id ?? snapshot.project_id;
-  const [open, setOpen] = useState(false);
+  const [own, setOpen] = useState(false);
+  const open = controlled ?? own;
   const [step, setStep] = useState<Step>('pick');
-  const [kind, setKind] = useState<FixKind | null>(null);
+  const [kind, setKind] = useState<FixKind | null>(initialKind ?? null);
   const [note, setNote] = useState('');
   const [fields, setFields] = useState<Fields>(BLANK);
   const [filled, setFilled] = useState<ReadonlySet<keyof Fields>>(new Set());
@@ -628,8 +637,9 @@ export function AnswerFix({
   });
   const close = () => {
     setOpen(false);
+    onClose?.();
     setStep('pick');
-    setKind(null);
+    setKind(initialKind ?? null);
     setNote('');
     setFields(BLANK);
     setFilled(new Set());
@@ -652,10 +662,12 @@ export function AnswerFix({
       };
   return (
     <>
-      <button type="button" className="answer-fix" onClick={() => setOpen(true)}>
-        <Wrench size={13} aria-hidden="true" />
-        <span>{t('fix.open')}</span>
-      </button>
+      {controlled === undefined && (
+        <button type="button" className="answer-fix" onClick={() => setOpen(true)}>
+          <Wrench size={13} aria-hidden="true" />
+          <span>{t('fix.open')}</span>
+        </button>
+      )}
       <Dialog open={open} title={t('fix.sheet')} onClose={close} className="fix-sheet" wide>
         {open && (
           <div className="fix-body">

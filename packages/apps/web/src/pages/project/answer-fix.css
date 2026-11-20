@@ -407,3 +407,70 @@
   background: rgb(193 215 168 / 12%);
   color: var(--success-ink);
 }
+
+/* "도움이 안 됐어요" (AnswerFeedback) */
+.answer-feedback {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.answer-feedback-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 999px;
+  color: var(--muted);
+  transition:
+    color 160ms ease,
+    border-color 160ms ease,
+    background 160ms ease;
+}
+
+.answer-feedback-toggle:hover,
+.answer-feedback-toggle[aria-pressed='true'] {
+  border-color: rgb(246 199 111 / 55%);
+  background: rgb(246 199 111 / 10%);
+  color: var(--warning-ink);
+}
+
+.answer-feedback-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  width: 300px;
+  padding: 8px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background: rgb(var(--surface-rgb) / 96%);
+  box-shadow: 0 14px 34px rgb(0 0 0 / 35%);
+}
+
+.answer-feedback-pop input {
+  flex: 1;
+  padding: 5px 9px;
+  border: 1px solid rgb(var(--shine-rgb) / 14%);
+  border-radius: 9px;
+  background: rgb(var(--surface-rgb) / 80%);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.answer-feedback-pop button {
+  padding: 4px 10px;
+  border: 1px solid rgb(var(--teal-rgb) / 55%);
+  border-radius: 9px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.answer-feedback-said {
+  color: var(--muted);
+  font-size: 11.5px;
+}

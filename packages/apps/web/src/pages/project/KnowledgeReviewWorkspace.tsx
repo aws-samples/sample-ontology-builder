@@ -1,4 +1,11 @@
-import { ArrowLeft, BookOpen, CheckCheck, MessageSquare, SlidersHorizontal } from 'lucide-react';
+import {
+  ArrowLeft,
+  BookOpen,
+  CheckCheck,
+  MessageSquare,
+  ScanSearch,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TabList, panelId, tabId } from '../../components/Tabs';
@@ -18,15 +25,21 @@ import type { View } from '../source/knowledge-focus';
 import { ProposalWorkspace } from '../source/ProposalWorkspace';
 import { DecisionInbox } from './DecisionInbox';
 import { FallthroughReport } from './FallthroughDialog';
+import { GapQueue } from './GapQueue';
 import { KnowledgeReviewCase, KnowledgeReviewInbox } from './KnowledgeReviewInbox';
 import { KnowledgeReviewTools } from './KnowledgeReviewTools';
 import { OverlapReviewContent } from './OverlapReview';
 import { PendingReviewContent } from './PendingReview';
 import './knowledge-review-workspace.css';
 
-type Tab = 'decisions' | 'definitions' | 'questions';
+type Tab = 'decisions' | 'definitions' | 'questions' | 'gaps';
 type Detail = { kind: 'registry' | 'pending' | 'proposals' | 'overlaps'; id: string };
-const ICON = { decisions: CheckCheck, definitions: BookOpen, questions: MessageSquare };
+const ICON = {
+  decisions: CheckCheck,
+  definitions: BookOpen,
+  questions: MessageSquare,
+  gaps: ScanSearch,
+};
 const stayInWorkspace = () => {};
 
 export function KnowledgeReviewWorkspace(props: ComponentProps<typeof ReviewWorkspace>) {
@@ -62,9 +75,12 @@ function ReviewWorkspace({
   const { t: projectText } = useTranslation('project');
   const [tab, setTab] = useState<Tab>('decisions');
   const [detail, setDetail] = useState<Detail | null>(null);
-  const tabs: Tab[] = registry?.enabled
-    ? ['decisions', 'definitions', 'questions']
-    : ['decisions', 'questions'];
+  const tabs: Tab[] = [
+    'decisions',
+    ...(registry?.enabled ? (['definitions'] as const) : []),
+    'questions',
+    ...(canEdit ? (['gaps'] as const) : []),
+  ];
   const id = useId();
   const tools = useRef<HTMLDetailsElement>(null);
   const queue = useRef<HTMLDivElement>(null);
@@ -279,6 +295,17 @@ function ReviewWorkspace({
       >
         {tab === 'questions' && <FallthroughReport projectId={projectId} />}
       </div>
+      {canEdit && (
+        <div
+          id={panelId(id, 'gaps')}
+          role="tabpanel"
+          aria-labelledby={tabId(id, 'gaps')}
+          className="review-workspace-panel"
+          hidden={tab !== 'gaps'}
+        >
+          {tab === 'gaps' && <GapQueue projectId={projectId} snapshot={snapshot} />}
+        </div>
+      )}
     </div>
   );
 }

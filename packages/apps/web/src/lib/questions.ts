@@ -245,6 +245,9 @@ export type Question = {
   ontop?: OntopRun | null;
   /** Confirmed right by an editor: the example it became for questions alike. */
   verified_id?: string;
+  /** A reader said the answer did not help (gap_queue): a signal, nothing more. */
+  feedback?: 'down' | null;
+  feedback_reason?: string;
   /**
    * Served without its answer, and why (application/questions/answer_scope.py): its
    * reader's data access no longer covers what it read. '' or absent: served whole.

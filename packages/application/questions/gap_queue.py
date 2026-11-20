@@ -27,6 +27,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from application.artifacts import ArtifactNotFound, ArtifactStore
+from application.knowledge.answer_fix import Kind
 from application.questions.question_store import Question
 from core import prompts
 from core.bedrock import READING_ANSWER_TOKENS
@@ -34,8 +35,6 @@ from core.query.tooluse import decoded
 
 log = logging.getLogger(__name__)
 
-# The kinds of fix an answer is fixed by (answer_fix.Kind).
-Kind = Literal["term", "synonym", "metric", "rule", "meaning"]
 SignalKind = Literal[
     "passed_on", "asked_back", "not_answered", "asked_again", "assumed", "unhelpful"
 ]
