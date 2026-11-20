@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Radar } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { jobError } from '../../lib/jobs';
@@ -37,6 +38,15 @@ function Compared({ reading }: { reading: Reread }) {
 
 const firstRow = (rows: (string | null)[][]) => rows[0]?.map((v) => v ?? '—').join(' · ') ?? '—';
 
+/** How much a one-figure answer moves, as a share of what it was ("−3.6%"). */
+function delta(before: (string | null)[][], after: (string | null)[][]): string {
+  if (before.length !== 1 || after.length !== 1 || before[0].length !== 1) return '';
+  const [was, now] = [Number(before[0][0]), Number(after[0]?.[0])];
+  if (!Number.isFinite(was) || !Number.isFinite(now) || was === 0) return '';
+  const share = ((now - was) / Math.abs(was)) * 100;
+  return `${share > 0 ? '+' : '−'}${Math.abs(share).toFixed(Math.abs(share) < 10 || Math.abs(share) >= 99.5 ? 1 : 0)}%`;
+}
+
 /** The answer of the question a fix is made from, before and after it. */
 function FocusAnswer({ reading }: { reading: Reread }) {
   const { t } = useTranslation('knowledge');
@@ -60,7 +70,17 @@ function FocusAnswer({ reading }: { reading: Reread }) {
         <p className="impact-focus-figures">
           <s>{firstRow(compared!.before)}</s>
           <span aria-hidden="true">→</span>
-          <b>{firstRow(compared!.after)}</b>
+          <motion.b
+            key={firstRow(compared!.after)}
+            initial={{ opacity: 0, y: 6, filter: 'blur(3px)' }}
+            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+            transition={{ type: 'spring', stiffness: 240, damping: 24 }}
+          >
+            {firstRow(compared!.after)}
+          </motion.b>
+          {delta(compared!.before, compared!.after) && (
+            <span className="impact-focus-delta">{delta(compared!.before, compared!.after)}</span>
+          )}
         </p>
       )}
       {reading.how === 'breaks' && reading.error && (
