@@ -491,8 +491,13 @@ export function AgentExchange({
           )}
         </div>
       )}
-      {/* The work under way comes last, under what it has shown so far (its words, then
-          the results as they arrive): read top to bottom, in the order it happened. */}
+      {!persistentProgress && responseBelow && requestProgress}
+      {responseHost === undefined
+        ? response
+        : responseHost && createPortal(response, responseHost, question.id)}
+      {/* The work comes last, under all it has shown (its words, the results as they
+          arrive, the reply): read top to bottom, in the order it happened. Settled, its one
+          line stays there, under the reply. */}
       {persistentProgress && turn && (
         <AgentTurnPanel
           persistent
@@ -527,10 +532,6 @@ export function AgentExchange({
           onOpenProgress={openProgress}
         />
       )}
-      {!persistentProgress && responseBelow && requestProgress}
-      {responseHost === undefined
-        ? response
-        : responseHost && createPortal(response, responseHost, question.id)}
     </div>
   );
 }
