@@ -119,9 +119,9 @@ test('a fix is chosen, filled by Claude, previewed on its own question and appli
   );
   await user.click(screen.getByRole('button', { name: '고치기' }));
   const sheet = screen.getByRole('dialog', { name: '답에서 지식 고치기' });
+  // What was wrong first (optional); choosing a kind fills it at once.
+  await user.type(within(sheet).getByLabelText(/무엇이 틀렸나요\?/), '환불이 들어가 있어요');
   await user.click(within(sheet).getByRole('radio', { name: /빠진 조건/ }));
-  await user.type(within(sheet).getByLabelText('무엇이 틀렸나요? (선택)'), '환불이 들어가 있어요');
-  await user.click(within(sheet).getByRole('button', { name: 'Claude가 채우기' }));
   expect(await within(sheet).findByText('환불된 결제를 뺐습니다')).toBeInTheDocument();
   expect(sent.find((s) => s.url.endsWith('/fix'))!.body).toEqual({
     kind: 'rule',
@@ -162,4 +162,47 @@ test('a form filled by hand means the same changes, and says nothing until it sa
   expect(
     changesOf('synonym', { ...fields, target: 'metric:dw.sales.revenue', words: '매상' }, snapshot),
   ).toEqual([{ kind: 'metric.update', metric: 'dw.sales.revenue', synonyms: ['매상'] }]);
+});
+
+test('a kind that does not fit says which does, and fills it as that kind', async () => {
+  const user = userEvent.setup();
+  const asked: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (!url.endsWith('/fix')) return Response.json(null);
+      const body = JSON.parse(String(init?.body));
+      asked.push(body);
+      return Response.json(
+        body.kind === 'synonym'
+          ? {
+              kind: 'synonym',
+              changes: [],
+              said: "'지난달'이 어느 기간인지의 문제라 '이 단어의 뜻'으로 고치는 게 맞아요.",
+              suggested: 'term',
+            }
+          : { kind: 'term', changes: [], said: '' },
+      );
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnswerFix question={question} snapshot={snapshot} />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '고치기' }));
+  await user.click(screen.getByRole('radio', { name: /다른 이름/ }));
+  expect(await screen.findByText(/이 단어의 뜻'으로 고치는 게 맞아요/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: "'이 단어의 뜻'(으)로 바꿔서 채우기" }));
+  expect(
+    await screen.findByText(
+      '질문에 나온 말과 그 뜻을 적으세요. 특정 행을 가리키면 테이블·컬럼·값도 고르세요.',
+    ),
+  ).toBeInTheDocument();
+  expect(asked).toEqual([
+    { kind: 'synonym', note: '' },
+    { kind: 'term', note: '' },
+  ]);
+  // Nothing filled: what to do is said, the form is the person's.
+  expect(await screen.findByText('위 안내대로 아래 칸을 직접 골라 주세요.')).toBeInTheDocument();
 });

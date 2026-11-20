@@ -463,4 +463,6 @@ export type FixDraft = {
   changes: Change[];
   said: string;
   refused?: string;
+  /** The kind that fits instead, when this one has nothing to fix. */
+  suggested?: FixKind | null;
 };

@@ -6,7 +6,7 @@ import {
   Check,
   Filter as FilterIcon,
   Link2,
-  PenLine,
+  RefreshCw,
   Replace,
   Sigma,
   Sparkles,
@@ -620,8 +620,16 @@ export function AnswerFix({
       );
       setStep('form');
     },
-    onError: () => setStep('form'),
   });
+  // A kind chosen is filled at once: the person checks what Claude chose, or fills it.
+  const choose = (chosen: FixKind) => {
+    setKind(chosen);
+    setDraft(null);
+    setFields(BLANK);
+    setFilled(new Set());
+    setStep('form');
+    fill.mutate(chosen);
+  };
   const changes = kind ? changesOf(kind, fields, snapshot) : [];
   const send = useMutation({
     mutationFn: (apply: boolean) =>
@@ -678,6 +686,13 @@ export function AnswerFix({
             <AnimatePresence mode="wait" initial={false}>
               {step === 'pick' && (
                 <motion.section key="pick" className="fix-stage" {...motionOf}>
+                  <Text
+                    label={t('fix.note')}
+                    value={note}
+                    onChange={setNote}
+                    placeholder={t('fix.notePlaceholder')}
+                    long
+                  />
                   <h3>{t('fix.what')}</h3>
                   <div className="fix-kinds" role="radiogroup" aria-label={t('fix.what')}>
                     {KINDS.map(({ kind: k, icon }, i) => (
@@ -688,7 +703,7 @@ export function AnswerFix({
                         aria-checked={kind === k}
                         className="fix-kind"
                         data-on={kind === k || undefined}
-                        onClick={() => setKind(k)}
+                        onClick={() => choose(k)}
                         initial={reduced ? false : { opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: reduced ? 0 : i * 0.04 }}
@@ -699,37 +714,18 @@ export function AnswerFix({
                         </span>
                         <strong>{t(`fix.kind.${k}.label`)}</strong>
                         <small>{t(`fix.kind.${k}.hint`)}</small>
+                        {initialKind === k && <em className="fix-kind-from">{t('fix.fromGap')}</em>}
                       </motion.button>
                     ))}
                   </div>
-                  <Text
-                    label={t('fix.note')}
-                    value={note}
-                    onChange={setNote}
-                    placeholder={t('fix.notePlaceholder')}
-                    long
-                  />
-                  <div className="fix-actions">
-                    <button
-                      type="button"
-                      className="fix-primary"
-                      disabled={!kind || fill.isPending}
-                      onClick={() => kind && fill.mutate(kind)}
-                    >
-                      <Sparkles size={14} aria-hidden="true" />
-                      {t('fix.fill')}
-                    </button>
-                    <button
-                      type="button"
-                      className="fix-quiet"
-                      disabled={!kind || fill.isPending}
-                      onClick={() => setStep('form')}
-                    >
-                      <PenLine size={14} aria-hidden="true" />
-                      {t('fix.myself')}
-                    </button>
-                  </div>
-                  {fill.isPending && (
+                  <p className="fix-pick-hint">{t('fix.pickHint')}</p>
+                </motion.section>
+              )}
+              {step === 'form' && kind && (
+                <motion.section key="form" className="fix-stage" {...motionOf}>
+                  <h3>{t(`fix.kind.${kind}.label`)}</h3>
+                  <p className="fix-guide">{t(`fix.kind.${kind}.guide`)}</p>
+                  {fill.isPending ? (
                     <div className="fix-filling" role="status">
                       <span className="fix-shimmer" aria-hidden="true" />
                       <span className="fix-shimmer" aria-hidden="true" />
@@ -738,24 +734,35 @@ export function AnswerFix({
                         <Sparkles size={13} aria-hidden="true" /> {t('fix.filling')}
                       </p>
                     </div>
-                  )}
-                </motion.section>
-              )}
-              {step === 'form' && kind && (
-                <motion.section key="form" className="fix-stage" {...motionOf}>
-                  <h3>{t(`fix.kind.${kind}.label`)}</h3>
-                  {draft?.said && (
-                    <p className="fix-said">
+                  ) : draft && draft.changes.length > 0 ? (
+                    <div className="fix-said">
                       <Sparkles size={13} aria-hidden="true" />
-                      {draft.said}
-                    </p>
+                      <span>
+                        {draft.said}
+                        <small>{t('fix.check')}</small>
+                      </span>
+                    </div>
+                  ) : draft?.suggested ? (
+                    <div className="fix-said" data-suggest>
+                      <Sparkles size={13} aria-hidden="true" />
+                      <span>
+                        {draft.said}
+                        <button type="button" onClick={() => choose(draft.suggested!)}>
+                          {t('fix.useKind', { kind: t(`fix.kind.${draft.suggested}.label`) })}
+                        </button>
+                      </span>
+                    </div>
+                  ) : (
+                    (draft || fill.isError) && (
+                      <div className="fix-said" data-empty>
+                        <span>
+                          {draft?.refused || draft?.said || t('fix.unfilled')}
+                          <small>{t('fix.byHand')}</small>
+                        </span>
+                      </div>
+                    )
                   )}
-                  {(fill.isError || draft?.refused || (draft && !draft.changes.length)) && (
-                    <p className="fix-said" data-empty>
-                      {draft?.refused || t('fix.unfilled')}
-                    </p>
-                  )}
-                  <div className="fix-form">
+                  <div className="fix-form" hidden={fill.isPending || Boolean(draft?.suggested)}>
                     <FixForm
                       kind={kind}
                       fields={fields}
@@ -776,6 +783,15 @@ export function AnswerFix({
                     <button type="button" className="fix-quiet" onClick={() => setStep('pick')}>
                       <ArrowLeft size={14} aria-hidden="true" />
                       {t('fix.back')}
+                    </button>
+                    <button
+                      type="button"
+                      className="fix-quiet"
+                      disabled={fill.isPending}
+                      onClick={() => choose(kind)}
+                    >
+                      <RefreshCw size={14} aria-hidden="true" />
+                      {t('fix.refill')}
                     </button>
                     <button
                       type="button"

@@ -373,3 +373,15 @@ test('adding verified document buttons preserves existing paragraph and word nod
   await act(() => i18n.changeLanguage('en'));
   expect(container.querySelector('.agent-document-citation')).toBeNull();
 });
+
+test('a draft stopped at the first letters of its next sentence shows the sentences it finished', async () => {
+  const { wholeWords } = await import('./AgentResponse');
+  expect(wholeWords('지난달 결제 건수를 다시 확인하겠습니다.\n\n지')).toBe(
+    '지난달 결제 건수를 다시 확인하겠습니다.',
+  );
+  expect(wholeWords('확인했습니다. 다음')).toBe('확인했습니다.');
+  // Words within a sentence, and a first word alone, stream as they come.
+  expect(wholeWords('제한된 값')).toBe('제한된 값');
+  expect(wholeWords('확인했습니다. 다음 단계')).toBe('확인했습니다. 다음 단계');
+  expect(wholeWords('지')).toBe('지');
+});

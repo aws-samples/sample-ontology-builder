@@ -522,11 +522,16 @@ test('certified results appear before the final reply and retain arrival order',
     response.compareDocumentPosition(container.querySelector('.agent-results')!) &
       Node.DOCUMENT_POSITION_PRECEDING,
   ).toBeTruthy();
+  // The work comes under the results and the reply, in the order it happened.
   expect(
     container
       .querySelector('.agent-results')!
       .compareDocumentPosition(container.querySelector('.current-stage')!) &
-      Node.DOCUMENT_POSITION_PRECEDING,
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    response.compareDocumentPosition(container.querySelector('.current-stage')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(screen.getByRole('region', { name: '답변 진행' })).toBe(workspace);
 });

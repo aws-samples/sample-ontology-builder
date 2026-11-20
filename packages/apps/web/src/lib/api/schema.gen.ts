@@ -8091,6 +8091,8 @@ export interface components {
              * @default
              */
             refused: string;
+            /** Suggested */
+            suggested?: ("term" | "synonym" | "metric" | "rule" | "meaning") | null;
         };
         /** FixInput */
         FixInput: {

@@ -115,7 +115,7 @@ test('only the current stage is shown, in place of the ones before it', () => {
   expect(screen.queryByText('완료하지 못한 확인이 있습니다')).toBeNull();
 });
 
-test('the next stage replaces the current one after it rests on its check', async () => {
+test('the next stage rolls into the current one after its name rests in the done colour', async () => {
   const view = (step: string, sequence: number) => (
     <AgentTurnPanel
       persistent
@@ -133,13 +133,14 @@ test('the next stage replaces the current one after it rests on its check', asyn
     '/brand-mark.svg',
   );
   rerender(view('verifying_result', 2));
-  // Announced at once; on screen, the finished stage first settles on its check.
+  // Announced at once; on screen, the finished stage's name first turns the done colour,
+  // while the box and its mark stay as they were (the turn is still under way).
   expect(screen.getByRole('status')).toHaveTextContent(
     '조회 결과가 질문의 조건과 맞는지 확인하고 있습니다.',
   );
   expect(stageNames(container)).toEqual(['질문 이해']);
-  expect(container.querySelector('.current-stage-mark[data-state="done"]')).not.toBeNull();
-  expect(container.querySelector('.current-stage .thinking-mark')).toBeNull();
+  expect(container.querySelector('.current-stage-name[data-leaving]')).not.toBeNull();
+  expect(container.querySelectorAll('.current-stage .thinking-mark')).toHaveLength(1);
   await waitUntil(() => expect(stageNames(container)).toEqual(['결과 검증']));
   expect(container.querySelector('.current-stage-item')).toHaveTextContent(
     '조회 결과가 질문의 조건과 맞는지 확인하고 있습니다.',
@@ -234,7 +235,7 @@ test('a reopened failed turn settles as interrupted and crosses its last step', 
   expect(row).toHaveTextContent('답변 점검 · 끝나지 않음');
 });
 
-test('what was said goes under the step it was said in, and the stage view says it first', async () => {
+test('what was said goes under the step it was said in; the stage view leaves it to the prose above', async () => {
   const at = (seconds: number) => new Date(Date.UTC(2026, 9, 24, 3, 12, seconds)).toISOString();
   const line = (sequence: number, source: 'agent' | 'host', text: string, seconds: number) =>
     ({
@@ -265,15 +266,13 @@ test('what was said goes under the step it was said in, and the stage view says 
   );
   const stage = container.querySelector('.current-stage-item')!;
   expect(stage).toHaveTextContent('데이터 조회');
-  // At most three one-line lines: the agent's sentence first, muted; then the purpose and
-  // what a data result reported.
+  // At most two one-line lines: the purpose and what a data result reported. The agent's
+  // sentence is its prose, drawn just above the stage, not said again in it.
   const lines = [...stage.querySelectorAll('.current-stage-line')];
   expect(lines.map((line) => line.textContent)).toEqual([
-    "'총 통화 수'를 통화 건수 합계로 보겠습니다.",
     '정리한 기준으로 데이터를 조회하고 있습니다.',
     '결과 12행을 받았습니다',
   ]);
-  expect(lines[0]).toHaveAttribute('data-tone', 'said');
   const rows = timelineRows(working, live);
   expect(rows[0]).toHaveTextContent("'총 통화 수'를 통화 건수 합계로 보겠습니다.");
   expect(rows[0]).not.toHaveTextContent('결과 12행을 받았습니다');
