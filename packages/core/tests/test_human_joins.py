@@ -86,3 +86,20 @@ def test_a_re_analysis_keeps_a_person_s_join_unless_it_found_the_same_one():
     assert [j.id for j in replayed.joins] == ["dw.orders->dw.shops:shop"] and skipped == []
     _, skipped = replay(edited)
     assert [s.split(":")[0] for s in skipped] == ["join.add"]
+
+
+def test_columns_of_types_that_cannot_be_compared_are_refused_before_a_query():
+    dated = SNAPSHOT.model_copy(
+        update={
+            "tables": [
+                SNAPSHOT.tables[0],
+                SNAPSHOT.tables[1].model_copy(
+                    update={"columns": [ColumnKnowledge(name="code", type="date", role="time")]}
+                ),
+            ]
+        }
+    )
+    query, asked = measured_as(1000, 40, 990, 38, 990, 1, 70, 0, 1, 0)
+    with pytest.raises(EditError, match=r"\[join.types\].*shop\(string\) → code\(date\)"):
+        measure(dated, ASKED, query, NOW)
+    assert asked == []
