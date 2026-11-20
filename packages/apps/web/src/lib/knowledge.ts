@@ -551,6 +551,8 @@ export type Impact = {
   results_compared?: number;
   results_unchecked?: number;
   conflicts?: { target: string; fields: string[] }[];
+  /** The question the changes are made from, read again (knowledge_impact `focus`). */
+  focus?: Reread | null;
 };
 
 /** A user's acknowledgement joins two separate readings without changing the API impact model. */
@@ -765,7 +767,13 @@ export const knowledgeApi = {
   /** What `changes`, with the waiting sets `applies`, would do; `run` compares results too. */
   impact: (
     projectId: string,
-    body: { changes: Change[]; applies: string[]; run: boolean; candidate?: number },
+    body: {
+      changes: Change[];
+      applies: string[];
+      run: boolean;
+      candidate?: number;
+      focus?: string;
+    },
   ) =>
     request<Impact>(`${project(projectId)}/knowledge/impact`, {
       method: 'POST',

@@ -301,6 +301,13 @@ export default {
     scopeInstead: '代わりに: {{scope}}',
   },
   impact: {
+    focus: {
+      title: 'この質問の答え',
+      breaks: 'この変更を入れると、この質問に答えられません。',
+      same: '計算はそのままです。次の質問からこの知識を使います。',
+      unchecked: '計算が変わります。結果はまだ数えられていません。',
+      sameResult: '計算は変わりますが、結果は同じです。',
+    },
     reading: '反映すると何が変わるかを読んでいます',
     title: '反映すると (v{{version}})',
     reach: '影響する所',

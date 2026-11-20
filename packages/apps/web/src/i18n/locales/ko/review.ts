@@ -9,11 +9,13 @@ export default {
       '이 항목은 현재 검토 목록에 없습니다. 판단 목록으로 돌아가 최신 상태를 확인하세요.',
     navigation: '검토 작업',
     tabs: {
+      gaps: '빈틈',
       decisions: '판단할 항목',
       definitions: '정의·근거',
       questions: '답변 개선',
     },
     intro: {
+      gaps: '지식이 잘 답하지 못한 질문을 묶어 빠진 지식을 보여 줍니다. 고치거나, 이유를 달고 넘기세요.',
       decisions: '변경 제안과 정의 충돌을 살펴보고, 프로젝트에 적용할 기준을 결정하세요.',
       definitions: '등록된 정의의 원문 근거와 대안을 비교하고, 이전 판단을 확인하세요.',
       questions:
