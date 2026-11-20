@@ -176,7 +176,10 @@ def impact(
             raise HTTPException(422, str(error)) from error
         after = prepare_snapshot(after, before)
 
-    found = reached(before, after)
+    # The reach of the changes alone: the active version prepared as `after` was, so
+    # what preparing derives anew (concept and relation forms a release fills) is no
+    # change of theirs.
+    found = reached(prepare_snapshot(before, before), after)
     asked = asked_of(request, project_id)
     if body.focus:
         asked = focused(request, project_id, body.focus, asked)

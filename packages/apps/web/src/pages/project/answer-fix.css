@@ -21,13 +21,21 @@
   transform: translateY(-1px);
 }
 
-.fix-sheet {
-  width: min(760px, calc(100vw - 32px));
+.dialog.fix-sheet {
+  width: min(780px, calc(100vw - 32px));
+  overflow: hidden;
+  background:
+    radial-gradient(640px 220px at 12% -10%, rgb(var(--teal-rgb) / 22%), transparent 70%),
+    radial-gradient(420px 200px at 100% 0%, rgb(157 201 212 / 10%), transparent 70%),
+    linear-gradient(135deg, rgb(var(--pearl-rgb) / 7%), transparent), rgb(var(--surface-rgb) / 96%);
 }
 
 .fix-body {
   display: grid;
-  gap: 16px;
+  gap: 18px;
+  max-height: calc(100vh - 140px);
+  padding: 6px 22px 22px;
+  overflow: auto;
 }
 
 .fix-question {

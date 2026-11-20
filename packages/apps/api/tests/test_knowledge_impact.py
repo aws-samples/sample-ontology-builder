@@ -509,3 +509,23 @@ def test_a_fix_is_filled_from_the_answer_and_its_question_is_read_first(
         f"{root}/questions/{asked.id}/fix", json={"kind": "metric"}, headers=as_user("vera")
     )
     assert refused.status_code == 403
+
+
+def test_what_preparing_derives_anew_is_not_a_change_s_reach(
+    app, client, project_id, as_user, monkeypatch
+):
+    """Preparing a snapshot fills what a release derives (as a newer release fills forms
+    the stored version lacks): the reach is the changes', not the preparation's."""
+    from knoria_api import knowledge_impact
+
+    real = knowledge_impact.prepare_snapshot
+
+    def drifting(snapshot, base):
+        prepared = real(snapshot, base)
+        derived = [t.model_copy(update={"description": "derived"}) for t in prepared.tables]
+        return prepared.model_copy(update={"tables": derived})
+
+    monkeypatch.setattr(knowledge_impact, "prepare_snapshot", drifting)
+    relabel = {"kind": "metric.update", "metric": ROWS_METRIC, "label": "결제 횟수"}
+    read = impact_of(client, project_id, as_user, changes=[relabel], run=False).json()
+    assert [(r["kind"], r["how"]) for r in read["reached"]] == [("metric", "changed")]
