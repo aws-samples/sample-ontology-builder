@@ -8,6 +8,7 @@ import csv
 import io
 import re
 import unicodedata
+from collections.abc import Iterable
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -200,6 +201,35 @@ def ctas_sql(database: str, raw_table: str, table: str, spec: CsvTableSpec, loca
         f"WITH (format = 'PARQUET', write_compression = 'SNAPPY', "
         f"external_location = {literal(location)}) "
         f"AS SELECT {select} FROM {ident(database)}.{ident(raw_table)}"
+    )
+
+
+def leading_zero_rows_sql(database: str, raw_table: str, spec: CsvTableSpec) -> str | None:
+    """Per number column, the present values written with a leading zero (07822). Such a
+    value is a code, not a number, wherever it is in the file: infer_type keeps it as text
+    when the first rows show it, and a column whose every lost row is one (lossy_rows_sql)
+    is imported as text when it shows only further down."""
+    checks = [
+        f"count_if(regexp_replace(NULLIF(trim({ident(c.name)}), ''), '^[+-]?0[0-9].*', '') = '') "
+        f"AS {ident(c.name)}"
+        for c in spec.columns
+        if c.type in ("bigint", "double")
+    ]
+    if not checks:
+        return None
+    return f"SELECT {', '.join(checks)} FROM {ident(database)}.{ident(raw_table)}"
+
+
+def as_text(spec: CsvTableSpec, names: Iterable[str]) -> CsvTableSpec:
+    """The spec with these columns as text."""
+    text = set(names)
+    return spec.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"type": "string"}) if c.name in text else c
+                for c in spec.columns
+            ]
+        }
     )
 
 
