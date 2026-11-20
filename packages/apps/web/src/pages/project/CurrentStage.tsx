@@ -35,14 +35,30 @@ const SETTLE_MS = 400;
 const SWAP_MS = 440;
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 
+// The leaving stage drifts up and blurs away while the next rises in beneath it, a beat
+// later, its name first and its lines after: one movement, not a cut.
 const item: Variants = {
   enter: { opacity: 0 },
-  shown: { opacity: 1, transition: { duration: 0.2, staggerChildren: 0.07 } },
-  leave: { opacity: 0, y: -6, transition: { duration: 0.26, ease: [0.4, 0, 1, 1] } },
+  shown: {
+    opacity: 1,
+    transition: { duration: 0.24, delayChildren: 0.1, staggerChildren: 0.06 },
+  },
+  leave: {
+    opacity: 0,
+    y: -10,
+    filter: 'blur(2px)',
+    transition: { duration: 0.34, ease: [0.4, 0, 0.6, 1] },
+  },
 };
 const part: Variants = {
-  enter: { opacity: 0, y: 6 },
-  shown: { opacity: 1, y: 0, transition: { duration: 0.38, ease: EASE_OUT } },
+  enter: { opacity: 0, y: 8, filter: 'blur(2px)' },
+  shown: { opacity: 1, y: 0, filter: 'blur(0px)', transition: { duration: 0.46, ease: EASE_OUT } },
+};
+// A line whose words change within one stage: the new words fade in where the old were.
+const words: Variants = {
+  enter: { opacity: 0 },
+  shown: { opacity: 1, transition: { duration: 0.28, ease: EASE_OUT } },
+  leave: { opacity: 0, transition: { duration: 0.18 } },
 };
 
 const signature = (shown: StageItem) => JSON.stringify(shown);
@@ -61,8 +77,9 @@ function Mark({ state }: { state: 'now' | 'done' | 'failed' }) {
  * The one stage under way, in place: the next replaces it, never beside it. A stage that
  * ends rests on its check for a moment, then rises away as the next comes up beneath, its
  * name first and its lines after. Each line keeps to one line; when a stage has more or
- * fewer of them, or the turn settles to its one line, the box's height glides there (and
- * what lies beneath with it) rather than jumping. Stages that come
+ * fewer of them, the box keeps the room of three while the turn works (so what lies
+ * beneath does not move with every stage), and when the turn settles to its one line its
+ * height glides there once. Stages that come
  * faster than that are not queued: the view moves on to the latest. A reader who asks for
  * less motion sees a plain cross-fade (MotionConfig reducedMotion="user").
  * `announce` is said politely when the stage changes, at once, whatever is on screen.
@@ -121,7 +138,7 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
       className="current-stage"
       initial={false}
       animate={{ height }}
-      transition={still ? { duration: 0 } : { duration: 0.36, ease: EASE_OUT }}
+      transition={still ? { duration: 0 } : { duration: 0.5, ease: EASE_OUT }}
     >
       <span className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
         {announce}
@@ -151,14 +168,25 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
                   )}
                 </motion.div>
                 {settling.lines.map((line, index) => (
+                  // A line keeps its place (its slot and tone); its words change in it.
                   <motion.p
-                    key={`${index}:${line.text}`}
+                    key={`${index}:${line.tone ?? ''}`}
                     className="current-stage-line"
                     data-tone={line.tone}
                     title={line.text}
                     variants={part}
                   >
-                    {line.text}
+                    <AnimatePresence initial={false} mode="popLayout">
+                      <motion.span
+                        key={line.text}
+                        variants={words}
+                        initial="enter"
+                        animate="shown"
+                        exit="leave"
+                      >
+                        {line.text}
+                      </motion.span>
+                    </AnimatePresence>
                   </motion.p>
                 ))}
               </>

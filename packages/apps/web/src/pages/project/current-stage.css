@@ -16,9 +16,16 @@
 
 .current-stage-item {
   display: grid;
+  align-content: start;
   gap: 2px;
   min-width: 0;
   padding-top: 2px;
+}
+
+/* While the turn works the box keeps the room of a stage's name and its three lines,
+   so a stage of fewer lines does not pull up what lies beneath (CurrentStage.tsx). */
+.current-stage-item[data-kind='stage'] {
+  min-height: calc(2px + 28px + 3 * (var(--stage-line) + 2px));
 }
 
 .current-stage-head {
@@ -81,6 +88,7 @@
 /* The stage's lines hang on a quiet teal rule, set apart from the reply's prose below. */
 .current-stage-line {
   position: relative;
+  display: block;
   height: var(--stage-line);
   margin: 0;
   padding-left: 32px;
@@ -191,4 +199,11 @@ button.current-stage-settled:focus-visible {
   .current-stage-mark[data-state='done'] {
     animation: none;
   }
+}
+
+.current-stage-line > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
