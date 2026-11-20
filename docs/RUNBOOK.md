@@ -249,7 +249,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 없음"), 단어와 의미의 두 순서를 `core/search/fusion.py`가 합친다.
 
 - **lancedb (기본):** 검색 서비스 Lambda(`packages/search_service`, Rust, 컨테이너 이미지)가
-  S3 Express One Zone 디렉터리 버킷(`<이름>--<AZ ID>--x-s3`)에 인덱스·프로젝트마다 테이블
+  S3 Express One Zone 디렉터리 버킷(`<이름>--<AZ ID>--x-s3`. 이름은 같은 영역의 모든 계정이 함께 쓰므로 설치 ID가 있는 설치는 `knoria-<ID>-search-<계정>`. 이미 배포된 설치는 `deploy.sh`가 Data 스택에서 읽은 이름을 `KNORIA_SEARCH_BUCKET_NAME`으로 그대로 쓴다)에 인덱스·프로젝트마다 테이블
   하나를 두고, 쓰기는 DynamoDB 잠금 테이블로 커밋한다. 한국어·일본어·영어가 섞인 글은
   글자 종류별로 나눠 Lindera(ko-dic, IPADIC)와 ICU로 자른다. 쉴 때 비용은 저장뿐이다.
   - AZ ID: `deploy.sh`가 그 리전의 AZ마다 디렉터리 버킷을 만들어 보고 지워 찾는다(서울은

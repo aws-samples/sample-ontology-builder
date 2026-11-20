@@ -61,7 +61,17 @@ if (searchBackend === 'lancedb' && !searchAzId)
   throw new Error(
     'LanceDB search names its S3 Express One Zone Availability Zone ID (KNORIA_SEARCH_AZ_ID), or KNORIA_SEARCH_BACKEND=opensearch',
   );
-const searchBucketName = searchAzId ? `${names.searchCollection}--${searchAzId}--x-s3` : undefined;
+// A directory bucket's name is unique in its zone across every AWS account, so an install's
+// carries the account, as its Cognito domain does: one install ID (the region's default,
+// apne2) is free in each account. KNORIA_SEARCH_BUCKET_NAME keeps the name an install was
+// deployed with before (deploy.sh reads it from the Data stack); the laptop install's
+// name stays its own.
+const searchBucketBase = names.id ? `${names.searchCollection}-${account}` : names.searchCollection;
+const searchBucketName = searchAzId
+  ? process.env.KNORIA_SEARCH_BUCKET_NAME || `${searchBucketBase}--${searchAzId}--x-s3`
+  : undefined;
+if (searchBucketName && !searchBucketName.endsWith(`--${searchAzId}--x-s3`))
+  throw new Error(`KNORIA_SEARCH_BUCKET_NAME is a directory bucket of ${searchAzId}`);
 const data = new DataStack(app, names.dataStack, {
   env,
   tags,

@@ -236,6 +236,21 @@ def test_the_first_sign_in_is_asked_and_a_new_install_needs_one():
     assert deploy.index("\nask_admin_email\n") < deploy.index("start_new_build() {")
 
 
+def test_an_installs_search_bucket_carries_its_account_and_a_deployed_one_keeps_its_name():
+    """A directory bucket's name is unique in its zone across every account: two accounts
+    with the default install ID (apne2) must not both want knoria-apne2-search--...--x-s3
+    (2026-11-20, a new account's Data stack failed on it)."""
+    main = (ROOT / "packages/infra/main.ts").read_text()
+    assert "names.id ? `${names.searchCollection}-${account}` : names.searchCollection" in main
+    assert "process.env.KNORIA_SEARCH_BUCKET_NAME ||" in main
+    deploy = (ROOT / "deploy.sh").read_text()
+    assert 'set_value KNORIA_SEARCH_BUCKET_NAME "$bucket"' in deploy
+    assert "bucket=$(deployed_search_bucket)" in deploy
+    # Only a bucket the stack made: a failed create names none to keep.
+    query = deploy[deploy.index("deployed_search_bucket() {") :]
+    assert "CREATE_FAILED" not in query[: query.index("\n}\n")]
+
+
 def test_an_install_names_no_development_host_and_no_git_host_of_ours():
     """A CloudShell install fetches nothing from our GitLab (its sources: a zip, S3, a public
     Git URL), and registers no localhost callback: its MCP has none by default."""
