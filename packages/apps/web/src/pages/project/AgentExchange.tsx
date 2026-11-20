@@ -367,43 +367,6 @@ export function AgentExchange({
         choiceHost={choiceHost}
         turn={turn}
         showHistory={false}
-        beforeResponse={
-          persistentProgress &&
-          turn && (
-            <AgentTurnPanel
-              persistent
-              turn={
-                question.cancel_requested
-                  ? { ...(requestWork?.turn ?? turn), cancel_requested: true }
-                  : requestChoosing && !requestWork && turn.status === 'completed'
-                    ? // Said as waiting for the choice, never as loading or done.
-                      { ...turn, status: 'waiting' }
-                    : (requestWork?.turn ?? turn)
-              }
-              forceActive={
-                awaitingResults ||
-                Boolean(requestWork) ||
-                (question.status === 'running' && turn.status === 'completed' && !needsChoice)
-              }
-              awaitingResults={awaitingResults}
-              workQuestion={requestWork?.question}
-              previewContent={
-                previews.length > 0 &&
-                previews.map((preview) => (
-                  <CalculationPreview
-                    key={`${preview.id}:${preview.calculation_preview!.id}`}
-                    question={preview}
-                    snapshot={shared.snapshot}
-                  />
-                ))
-              }
-              live={requestWork ? requestWork.live : live}
-              connection={requestWork ? requestWork.connection : shared.connection}
-              onResume={() => shared.act.resume(requestWork?.turn?.id ?? question.id)}
-              onOpenProgress={openProgress}
-            />
-          )
-        }
         hideAnswer={
           (responseBelow && !turn) ||
           consolidated?.resultIds.has(question.id) ||
@@ -527,6 +490,42 @@ export function AgentExchange({
             </p>
           )}
         </div>
+      )}
+      {/* The work under way comes last, under what it has shown so far (its words, then
+          the results as they arrive): read top to bottom, in the order it happened. */}
+      {persistentProgress && turn && (
+        <AgentTurnPanel
+          persistent
+          turn={
+            question.cancel_requested
+              ? { ...(requestWork?.turn ?? turn), cancel_requested: true }
+              : requestChoosing && !requestWork && turn.status === 'completed'
+                ? // Said as waiting for the choice, never as loading or done.
+                  { ...turn, status: 'waiting' }
+                : (requestWork?.turn ?? turn)
+          }
+          forceActive={
+            awaitingResults ||
+            Boolean(requestWork) ||
+            (question.status === 'running' && turn.status === 'completed' && !needsChoice)
+          }
+          awaitingResults={awaitingResults}
+          workQuestion={requestWork?.question}
+          previewContent={
+            previews.length > 0 &&
+            previews.map((preview) => (
+              <CalculationPreview
+                key={`${preview.id}:${preview.calculation_preview!.id}`}
+                question={preview}
+                snapshot={shared.snapshot}
+              />
+            ))
+          }
+          live={requestWork ? requestWork.live : live}
+          connection={requestWork ? requestWork.connection : shared.connection}
+          onResume={() => shared.act.resume(requestWork?.turn?.id ?? question.id)}
+          onOpenProgress={openProgress}
+        />
       )}
       {!persistentProgress && responseBelow && requestProgress}
       {responseHost === undefined
