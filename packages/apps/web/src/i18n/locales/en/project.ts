@@ -383,7 +383,7 @@ export default {
       "The glowing fields are what was filled. Check them, then press 'Preview the new answer'.",
     fromGap: 'Chosen from the gap',
     pickHint:
-      'Choose one and Claude reads this answer to fill the form. You can change what it fills in the next step.',
+      'Choose one and the form is filled from this answer. You can change it in the next step.',
     open: 'Fix',
     sheet: 'Fix the knowledge from this answer',
     title: 'Fixed from "{{question}}"',
@@ -428,7 +428,7 @@ export default {
     },
     note: 'What is wrong? (optional) · it helps fill the form better',
     notePlaceholder: 'e.g. Refunds are counted in revenue',
-    filling: 'Claude is reading this answer and filling the form',
+    filling: 'Reading this answer and filling the form',
     unfilled: 'Nothing in the knowledge fitted.',
     choose: 'Choose',
     back: 'Choose another kind',
