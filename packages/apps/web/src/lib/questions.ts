@@ -1,3 +1,4 @@
+import type { Change } from './knowledge';
 import { locale } from '../i18n';
 import type { Note } from './notes';
 import { request } from './api';
@@ -427,6 +428,12 @@ export const questionsApi = {
       method: 'POST',
       body: JSON.stringify({ assumption }),
     }),
+  /** The form of a fix of `kind`, filled by Claude from the answer (answer_fix.py). */
+  fix: (projectId: string, questionId: string, body: { kind: FixKind; note: string }) =>
+    request<FixDraft>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/fix`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   /** The confirmed answers' examples, and those no reference case is kept for. */
   verified: (projectId: string) =>
     request<{ verified: { id: string; question_id: string }[]; unpaired: string[] }>(
@@ -442,4 +449,15 @@ export const questionsApi = {
       method: 'POST',
       body: JSON.stringify({ ...reply, response_language: locale() }),
     }),
+};
+
+/** What a person fixes from an answer (application/knowledge/answer_fix.py Kind). */
+export type FixKind = 'term' | 'synonym' | 'metric' | 'rule' | 'meaning';
+
+/** A fix's form as Claude filled it: changes for the draft, or none for the person. */
+export type FixDraft = {
+  kind: FixKind;
+  changes: Change[];
+  said: string;
+  refused?: string;
 };

@@ -365,3 +365,40 @@
 .impact-results [data-group='breaks'] {
   color: var(--danger-ink);
 }
+
+/* The answer of the question a fix is made from */
+.impact-focus {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 30%);
+  border-radius: 12px;
+  background: rgb(var(--teal-rgb) / 8%);
+}
+
+.impact-focus p {
+  margin: 0;
+}
+
+.impact-focus-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.impact-focus-figures s {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.impact-focus-figures b {
+  color: var(--ink);
+}
+
+.impact-focus[data-how='breaks'] {
+  border-color: rgb(255 180 184 / 40%);
+  background: rgb(255 180 184 / 7%);
+}

@@ -7960,6 +7960,68 @@
     }
    }
   },
+  "/projects/{project_id}/questions/{question_id}/fix": {
+   "post": {
+    "tags": [
+     "questions"
+    ],
+    "summary": "Fix",
+    "description": "The form of `kind` filled from the answer to `question_id`, on the active\nknowledge: changes for the person's draft, or none for them to fill.",
+    "operationId": "fix_projects__project_id__questions__question_id__fix_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FixInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FixDraft"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/evaluations/cases": {
    "get": {
     "tags": [
@@ -22343,6 +22405,200 @@
     ],
     "title": "Filter"
    },
+   "FixDraft": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "term",
+       "synonym",
+       "metric",
+       "rule",
+       "meaning"
+      ],
+      "title": "Kind"
+     },
+     "changes": {
+      "items": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/TableUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ColumnUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ExclusionSet"
+        },
+        {
+         "$ref": "#/components/schemas/ExclusionReject"
+        },
+        {
+         "$ref": "#/components/schemas/MetricUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/MetricAdd"
+        },
+        {
+         "$ref": "#/components/schemas/MetricRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ProposalAccept"
+        },
+        {
+         "$ref": "#/components/schemas/ProposalReject"
+        },
+        {
+         "$ref": "#/components/schemas/TermAdd"
+        },
+        {
+         "$ref": "#/components/schemas/TermUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/TermRemove"
+        },
+        {
+         "$ref": "#/components/schemas/JoinRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptUpdate"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptAdd"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptRemove"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptMerge"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptBind"
+        },
+        {
+         "$ref": "#/components/schemas/ConceptUnbind"
+        },
+        {
+         "$ref": "#/components/schemas/RelationTypeAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RelationTypeRemove"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetAttach"
+        },
+        {
+         "$ref": "#/components/schemas/CodeSetDetach"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityAdd"
+        },
+        {
+         "$ref": "#/components/schemas/RowIdentityRemove"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionDecide"
+        },
+        {
+         "$ref": "#/components/schemas/DefinitionUndecide"
+        },
+        {
+         "$ref": "#/components/schemas/FamilyPartitioned"
+        },
+        {
+         "$ref": "#/components/schemas/FormSet"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningLink"
+        },
+        {
+         "$ref": "#/components/schemas/MeaningUnlink"
+        }
+       ],
+       "discriminator": {
+        "propertyName": "kind",
+        "mapping": {
+         "code_set.attach": "#/components/schemas/CodeSetAttach",
+         "code_set.detach": "#/components/schemas/CodeSetDetach",
+         "column.update": "#/components/schemas/ColumnUpdate",
+         "concept.add": "#/components/schemas/ConceptAdd",
+         "concept.bind": "#/components/schemas/ConceptBind",
+         "concept.merge": "#/components/schemas/ConceptMerge",
+         "concept.remove": "#/components/schemas/ConceptRemove",
+         "concept.unbind": "#/components/schemas/ConceptUnbind",
+         "concept.update": "#/components/schemas/ConceptUpdate",
+         "definition.decide": "#/components/schemas/DefinitionDecide",
+         "definition.undecide": "#/components/schemas/DefinitionUndecide",
+         "exclusion.reject": "#/components/schemas/ExclusionReject",
+         "exclusion.set": "#/components/schemas/ExclusionSet",
+         "family.partitioned": "#/components/schemas/FamilyPartitioned",
+         "form.set": "#/components/schemas/FormSet",
+         "join.remove": "#/components/schemas/JoinRemove",
+         "meaning.link": "#/components/schemas/MeaningLink",
+         "meaning.unlink": "#/components/schemas/MeaningUnlink",
+         "metric.add": "#/components/schemas/MetricAdd",
+         "metric.remove": "#/components/schemas/MetricRemove",
+         "metric.update": "#/components/schemas/MetricUpdate",
+         "proposal.accept": "#/components/schemas/ProposalAccept",
+         "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation_type.add": "#/components/schemas/RelationTypeAdd",
+         "relation_type.remove": "#/components/schemas/RelationTypeRemove",
+         "row_identity.add": "#/components/schemas/RowIdentityAdd",
+         "row_identity.remove": "#/components/schemas/RowIdentityRemove",
+         "table.update": "#/components/schemas/TableUpdate",
+         "term.add": "#/components/schemas/TermAdd",
+         "term.remove": "#/components/schemas/TermRemove",
+         "term.update": "#/components/schemas/TermUpdate"
+        }
+       }
+      },
+      "type": "array",
+      "title": "Changes",
+      "default": []
+     },
+     "said": {
+      "type": "string",
+      "title": "Said",
+      "default": ""
+     },
+     "refused": {
+      "type": "string",
+      "title": "Refused",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind"
+    ],
+    "title": "FixDraft"
+   },
+   "FixInput": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "term",
+       "synonym",
+       "metric",
+       "rule",
+       "meaning"
+      ],
+      "title": "Kind"
+     },
+     "note": {
+      "type": "string",
+      "maxLength": 1000,
+      "title": "Note",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind"
+    ],
+    "title": "FixInput"
+   },
    "FloorSample": {
     "properties": {
      "sql_digest": {
@@ -22722,6 +22978,16 @@
       "type": "array",
       "title": "Conflicts",
       "default": []
+     },
+     "focus": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RereadResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -22903,6 +23169,12 @@
        }
       ],
       "title": "Candidate"
+     },
+     "focus": {
+      "type": "string",
+      "maxLength": 240,
+      "title": "Focus",
+      "default": ""
      }
     },
     "type": "object",
