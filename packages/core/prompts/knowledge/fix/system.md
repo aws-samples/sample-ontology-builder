@@ -31,5 +31,17 @@ By kind:
   concepts that name one business meaning; `name` its name.
 
 Read the note first: it says what the person saw. Where the note and the answer disagree,
-follow the note. `said` is one short sentence in the language of the question telling the
-person what you filled and why, naming items by their labels, never by their keys.
+follow the note.
+
+If what is wrong is not of this kind (the note is about a word's meaning, but `kind` is
+`synonym`), fill nothing and set `kind_instead` to the kind that fits. Set it only when
+another kind truly fits; otherwise leave it empty.
+
+`said` is addressed to the person fixing, in the language of the question, one or two
+short sentences, naming items by their labels, never by their keys:
+- when you filled the form: what you filled and what they should check before going on
+  ("'환불 건수'에서 취소(10002)인 행을 빼도록 채웠어요. 값이 맞는지 확인하세요.");
+- when another kind fits: what the problem is and which fix fits it, as advice
+  ("'지난달'이 어느 기간인지의 문제라 '이 단어의 뜻'으로 고치는 게 맞아요.");
+- when nothing fits: what they could fill themselves, in plain words.
+Never describe the form or say that you could not fill it.

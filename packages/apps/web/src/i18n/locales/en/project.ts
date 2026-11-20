@@ -330,6 +330,15 @@ export default {
     result: 'Ontop result',
   },
   gaps: {
+    startTitle: 'No gaps gathered yet',
+    startBody:
+      'Finds the questions of the last two weeks the knowledge did not answer well, groups those alike, and says in one line what each group lacks. These are the questions it looks at.',
+    startAction: 'Gather gaps from the last two weeks',
+    phase: {
+      reading: 'Reading the questions',
+      grouping: 'Grouping questions alike',
+      saying: 'Saying what each group lacks',
+    },
     title: 'Gaps',
     intro:
       'Questions the knowledge did not answer well, grouped, each with the knowledge it lacks in one line. Gathered from the last two weeks.',
@@ -367,6 +376,14 @@ export default {
     },
   },
   fix: {
+    refill: 'Fill again',
+    byHand: 'Choose the fields below yourself, as the guide says.',
+    useKind: "Fill it as '{{kind}}' instead",
+    check:
+      "The glowing fields are what was filled. Check them, then press 'Preview the new answer'.",
+    fromGap: 'Chosen from the gap',
+    pickHint:
+      'Choose one and Claude reads this answer to fill the form. You can change what it fills in the next step.',
     open: 'Fix',
     sheet: 'Fix the knowledge from this answer',
     title: 'Fixed from "{{question}}"',
@@ -382,30 +399,37 @@ export default {
       rule: {
         label: 'A missing condition',
         hint: 'Rows to leave out, like refunds or test accounts',
+        guide:
+          'Choose which rows of which metric to leave out or keep: metric → column → condition → values.',
       },
       metric: {
         label: 'The calculation is wrong',
         hint: 'An average instead of a sum, another column or denominator',
+        guide:
+          'Choose the metric and only what should change: the calculation, the column, the denominator of a ratio.',
       },
       term: {
         label: 'What a word means',
         hint: 'What a word in the question refers to',
+        guide:
+          'Write the word as the question says it and what it means. If it names some rows, choose the table, column and values.',
       },
       synonym: {
         label: 'Another name',
         hint: 'Read "takings" as "revenue"',
+        guide:
+          'Choose the metric, word or concept it is another name for, and write the names people use.',
       },
       meaning: {
         label: 'These mean one thing',
         hint: 'Metrics or terms named differently that mean the same',
+        guide: 'Choose two or more items that mean the same, then a name and the evidence.',
       },
     },
-    note: 'What is wrong? (optional)',
+    note: 'What is wrong? (optional) · it helps fill the form better',
     notePlaceholder: 'e.g. Refunds are counted in revenue',
-    fill: 'Fill with Claude',
-    myself: 'Fill it myself',
-    filling: "Filling the form from this answer's question and calculation",
-    unfilled: 'Nothing in the knowledge fitted, so the form is left empty. Choose yourself.',
+    filling: 'Claude is reading this answer and filling the form',
+    unfilled: 'Nothing in the knowledge fitted.',
     choose: 'Choose',
     back: 'Choose another kind',
     preview: 'Preview the new answer',
