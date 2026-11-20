@@ -68,7 +68,7 @@ scripts/, docs/
 | csp_reports.py | stays | HTTP 라우트 |
 | errors.py | stays | HTTP 거절의 모양(코드 붙은 HTTPException) |
 | edit_verification.py | stays | API의 편집 라우트만 부르고, API의 coded 거절로 답한다. application 에러 타입이 생기면 application/knowledge로 |
-| analyses.py, csv_sources.py, documents.py, knowledge.py, knowledge_changes.py, knowledge_chat.py, knowledge_impact.py, projects.py, questions.py, sources.py | stays | 라우터(APIRouter): 요청 받기, 권한 확인 후 흐름 호출 |
+| analyses.py, answer_fix.py, csv_sources.py, documents.py, gaps.py, knowledge.py, knowledge_changes.py, knowledge_chat.py, knowledge_impact.py, projects.py, questions.py, sources.py | stays | 라우터(APIRouter): 요청 받기, 권한 확인 후 흐름 호출 |
 | streaming.py | stays | AgentCore 스트림의 전송 형식. 두 앱(steward, answerer)이 함께 쓰는 전송이지 업무 흐름이 아니다 |
 | deployed_runner.py | adapters/execution (4단계) | 배포된 runner의 조립: application의 QuestionRunner에 배포된 저장소와 Lambda를 끼운다. worker와 answerer, 두 앱이 함께 쓴다 |
 | logs.py | adapters/execution (4단계) | 우리 Lambda들의 로그 형식(CloudWatch Logs Insights용 JSON). API와 worker가 함께 쓴다 |
@@ -91,11 +91,15 @@ scripts/, docs/
 | evidence.py | application/questions | 답의 문서 근거 | `graph_evidence`(Lambda) → adapters/execution |
 | question_store.py | application/questions | Question/Conversation 모델과 포트, InMemory, 갱신 규칙 | DynamoQuestionRepository, DynamoConversationRepository, hold_in_conversations → adapters/persistence |
 | verified_store.py | application/questions | 확인된 질문(예시) 포트와 유사도 | DynamoVerifiedRepository → adapters/persistence |
+| verified_reference.py | application/questions | 확인된 답을 기대값이 든 기준 질문으로 남기기, 예시와 기준 질문의 짝 | - |
+| gap_queue.py | application/questions | 빈틈 큐: 명시적 신호가 있는 질문을 Nova로 묶고 Claude가 빠진 지식을 한 줄로 말함, 넘긴 묶음 | 임베딩 → adapters/models/document_embeddings, 저장 → ArtifactStore(`projects/<id>/gaps/`) |
 | question_starters.py | application/questions | QuestionStarter 포트와 inline 실행 | LambdaQuestionStarter, graph_loader → adapters/execution |
 | evaluation.py, comparison.py, replay.py, probe.py | application/questions | 사례 위에서 runner를 돌리는 평가 흐름(승격 판단) | - |
 | ontop_engine.py | application/questions(2단계) → adapters/execution(3단계) | 평가용 Ontop 경로의 조립. 번역기 Lambda를 직접 묶는다 | 모듈 전체 |
 | knowledge_store.py | application/knowledge | 지식 버전 포트, publish/promote/discard 흐름 | DynamoKnowledgeRepository → adapters/persistence |
 | change_store.py | application/knowledge | 편집 세트 포트와 claim 규칙 | DynamoChangeRepository, index_pending → adapters/persistence |
+| impact_reading.py | application/knowledge | 영향 읽기: 지난 질문 다시 컴파일, 결과 비교, 확인된 질문 보호(held_back), impact_token. 화면 적용·후보 적용·registry 결정·운영자 promote가 함께 쓴다 | - |
+| answer_fix.py | application/knowledge | 답에서 고치기: 종류별 폼을 Claude가 후보 키로만 채움 | - |
 | chat_store.py | application/knowledge | steward 대화 기록 포트 | DynamoChatRepository → adapters/persistence |
 | analysis.py | application/analysis | 초기 분석 파이프라인(Pipeline), QueryFactory/ScopedQuery/Starter 포트 | StepFunctionsStarter, worker_query, worker_scoped_query → adapters/execution. capped_query, scoped_query, source_query, profile_source_table → adapters/warehouse. interpret_with_bedrock, `_bedrock` → adapters/models |
 | analysis_store.py | application/analysis | 분석 실행 기록 포트, 예산 | DynamoAnalysisRepository → adapters/persistence |
