@@ -100,8 +100,18 @@ for (const viewport of [
     await page.getByRole('button', { name: /Documentation/ }).click();
     const dialog = page.getByRole('dialog', { name: 'Documentation', exact: true });
     await expect(dialog.getByText('Reading a large document')).toBeVisible();
-    const overview = dialog.locator('.collection-overview');
+    // The run's strip (state, bar, facts), held across tabs above what scrolls.
+    const overview = dialog.locator('.collection-hero');
     const filters = dialog.locator('.collection-filters');
+    // Measured once the window has settled (its fonts and the run's strip laid out).
+    await page.evaluate(() => document.fonts.ready);
+    await expect
+      .poll(async () => {
+        const first = (await overview.boundingBox())?.y;
+        await page.waitForTimeout(200);
+        return first === (await overview.boundingBox())?.y;
+      })
+      .toBe(true);
     const before = await overview.boundingBox();
     const filterBefore = await filters.boundingBox();
     await dialog.locator('.collection-browser').evaluate((el) => {

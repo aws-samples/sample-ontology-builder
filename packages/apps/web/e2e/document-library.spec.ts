@@ -285,38 +285,23 @@ for (const viewport of [
       expect(await library.boundingBox()).toEqual(listBounds);
       await expect(library.getByRole('button', { name: /Notes.md/ })).toBeVisible();
       await expect(library.getByRole('button', { name: /Team folder/ })).toBeVisible();
-      const reviewButton = library
-        .getByRole('button', { name: '분석 지식 보기', exact: true })
-        .first();
-      const reviewBounds = (await reviewButton.boundingBox())!;
-      const rowBounds = (await reviewButton.locator('..').boundingBox())!;
-      expect(
-        rowBounds.x + rowBounds.width - reviewBounds.x - reviewBounds.width,
-      ).toBeGreaterThanOrEqual(16);
-      await library.getByRole('button', { name: /Website documentation/ }).hover();
-      const rowButton = (await library
-        .getByRole('button', { name: /Website documentation/ })
-        .boundingBox())!;
-      expect(reviewBounds.y - rowButton.y - rowButton.height).toBeGreaterThanOrEqual(10);
+      // A website or folder is one more row: its knowledge is a tab and a button in its
+      // window, not a button on the row.
+      await expect(
+        library.getByRole('button', { name: '분석 지식 보기', exact: true }),
+      ).toHaveCount(0);
       await library.getByRole('button', { name: /Website documentation/ }).click();
       const detail = page.getByRole('dialog', { name: collection.name, exact: true });
-      const detailLoading = detail.getByRole('status');
+      // The window opens at its size, its loader in the middle while its contents load.
+      const detailLoading = detail.locator('.document-source-loading');
       await expect(detailLoading.locator('.loader-mark')).toBeVisible();
       await detail.evaluate((el) =>
         Promise.all(el.getAnimations().map((animation) => animation.finished)),
       );
       const before = (await detail.boundingBox())!;
-      const toolbar = (await detail.locator('.library-document-toolbar').boundingBox())!;
       const indicator = (await detailLoading.boundingBox())!;
       expect(
         Math.abs(indicator.x + indicator.width / 2 - before.x - before.width / 2),
-      ).toBeLessThan(4);
-      expect(
-        Math.abs(
-          indicator.y +
-            indicator.height / 2 -
-            (toolbar.y + toolbar.height + before.y + before.height) / 2,
-        ),
       ).toBeLessThan(4);
       releaseContents();
       await expect(detail.getByText('Getting started')).toBeVisible();
@@ -324,12 +309,10 @@ for (const viewport of [
       expect(before.y + before.height).toBeLessThanOrEqual(viewport.height);
       expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       if (viewport.width > 700) {
-        const actions = await detail.locator('.collection-actions > button').all();
-        expect(actions).toHaveLength(2);
-        const left = (await actions[0].boundingBox())!;
-        const right = (await actions[1].boundingBox())!;
-        expect(Math.abs(left.y - right.y)).toBeLessThan(2);
-        expect(right.x).toBeGreaterThan(left.x + left.width);
+        // Its tabs and its quiet actions share the header's line.
+        const tabs = (await detail.locator('.collection-header .source-tabs').boundingBox())!;
+        const manage = (await detail.getByRole('button', { name: '웹사이트 관리' }).boundingBox())!;
+        expect(Math.abs(tabs.y + tabs.height / 2 - (manage.y + manage.height / 2))).toBeLessThan(6);
       }
       await detail.getByRole('button', { name: '웹사이트 관리' }).click();
       await expect(detail.getByText('Overview finding 1.')).toBeVisible();
@@ -360,14 +343,14 @@ for (const viewport of [
       await detail.getByRole('button', { name: '페이지 보기' }).click();
       await expect(detail.getByText('Getting started')).toBeVisible();
       expect(detailRequests).toEqual([]);
-      await detail.getByRole('button', { name: '내용 검색', exact: true }).click();
+      await detail.getByRole('tab', { name: '내용 검색', exact: true }).click();
       await expect(detail.locator('.collection-empty-state')).toBeVisible();
       await expect(detail.getByText(/올리지 않는 파일/)).toHaveCount(0);
       expect(detailRequests).toEqual([]);
-      await detail.getByRole('button', { name: '묶음 요약', exact: true }).click();
+      await detail.getByRole('tab', { name: '묶음 요약', exact: true }).click();
       await expect(detail.getByText('A concise summary.')).toBeVisible();
       expect(detailRequests).toEqual(['summary']);
-      await detail.getByRole('button', { name: '구조화 데이터', exact: true }).click();
+      await detail.getByRole('tab', { name: '구조화 데이터', exact: true }).click();
       await expect(detail.getByRole('cell', { name: 'Guide 0', exact: true })).toBeVisible();
       expect(detailRequests).toEqual(['summary', 'records']);
       const grid = detail.locator('.collection-table');
@@ -381,9 +364,11 @@ for (const viewport of [
       expect((await detail.locator('.collection-pager').boundingBox())!.y).toBe(pagerTop);
       expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await detail.locator(':scope > .dialog-close').click();
-      await library.getByRole('button', { name: '분석 지식 보기', exact: true }).first().click();
+      // A website's row opens its window; its knowledge is one button away in it.
+      await library.getByRole('button', { name: /Website documentation/ }).click();
+      await detail.getByRole('button', { name: '분석 지식 보기', exact: true }).click();
       await expect(detail.locator('.source-knowledge-view')).toBeVisible();
-      await detail.getByRole('button', { name: '판단할 사항', exact: true }).click();
+      await detail.getByRole('tab', { name: '판단할 사항', exact: true }).click();
       await expect(detail.locator('.knowledge-review-inbox')).toBeVisible();
       const reviewCases = detail.getByRole('list', { name: '검토 항목' });
       await expect(reviewCases.locator('li')).toHaveCount(30);

@@ -33,6 +33,9 @@ from core.query.tooluse import decoded
 
 log = logging.getLogger(__name__)
 
+# The API asks the model (packages/adapters/tests/aws_sites.py).
+RUNS_AS = {"draft_fix": ("api",)}
+
 Kind = Literal["term", "synonym", "metric", "rule", "meaning"]
 KINDS: tuple[Kind, ...] = ("term", "synonym", "metric", "rule", "meaning")
 Aggregation = Literal[

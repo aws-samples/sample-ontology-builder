@@ -35,6 +35,9 @@ from core.query.tooluse import decoded
 
 log = logging.getLogger(__name__)
 
+# The API asks the model (packages/adapters/tests/aws_sites.py).
+RUNS_AS = {"label": ("api",)}
+
 SignalKind = Literal[
     "passed_on", "asked_back", "not_answered", "asked_again", "assumed", "unhelpful"
 ]

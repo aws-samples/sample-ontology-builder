@@ -183,7 +183,8 @@ test('the source screen links to the candidate it made, which is reviewed and ap
   expect(posted).toEqual([
     {
       url: expect.stringContaining(`/projects/${projectId}/knowledge/versions/13/promote`),
-      body: { reason: '검토 후 적용' },
+      // On the impact reading it was shown (its base and token), as an apply goes.
+      body: { reason: '검토 후 적용', base_version: 12, impact_token: 'showcase-impact' },
     },
   ]);
   await expect(page.getByRole('button', { name: /^버전 고르기: 지식 v13 · 지금/ })).toBeVisible();

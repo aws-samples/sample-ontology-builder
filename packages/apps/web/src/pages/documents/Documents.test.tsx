@@ -182,6 +182,19 @@ function renderDocuments(
           },
         });
       }
+      // A source's window opens its knowledge graph (SourceKnowledgeView): none read yet.
+      if (url.split('?')[0].endsWith('/knowledge/source-graph')) {
+        return Response.json({
+          graph_revision: 'r0',
+          canonical_version: null,
+          has_usable_knowledge: false,
+          indexed: { documents: 0, nodes: 0, edges: 0 },
+          source_revisions: [],
+          nodes: [],
+          edges: [],
+          next: null,
+        });
+      }
       return Response.json({});
     }),
   );

@@ -187,7 +187,9 @@ test('project settings save from the conversation updates its header without los
     expect((await saved).ok()).toBe(true);
     currentName = renamed;
     await expect(dialog).toHaveCount(0);
-    await expect(page.locator('.sidebar-current-project strong:visible')).toHaveText(renamed);
+    await expect(page.locator('aside.conversation-sidebar .deck-card-title strong')).toHaveText(
+      renamed,
+    );
     await expect(composer).toHaveValue(draft);
     await expect(page).toHaveURL(url);
     if (!(await settings.isVisible()))
