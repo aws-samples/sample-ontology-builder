@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Radar } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { jobError } from '../../lib/jobs';
@@ -35,6 +36,60 @@ function Compared({ reading }: { reading: Reread }) {
   );
 }
 
+const firstRow = (rows: (string | null)[][]) => rows[0]?.map((v) => v ?? '—').join(' · ') ?? '—';
+
+/** How much a one-figure answer moves, as a share of what it was ("−3.6%"). */
+function delta(before: (string | null)[][], after: (string | null)[][]): string {
+  if (before.length !== 1 || after.length !== 1 || before[0].length !== 1) return '';
+  const [was, now] = [Number(before[0][0]), Number(after[0]?.[0])];
+  if (!Number.isFinite(was) || !Number.isFinite(now) || was === 0) return '';
+  const share = ((now - was) / Math.abs(was)) * 100;
+  return `${share > 0 ? '+' : '−'}${Math.abs(share).toFixed(Math.abs(share) < 10 || Math.abs(share) >= 99.5 ? 1 : 0)}%`;
+}
+
+/** The answer of the question a fix is made from, before and after it. */
+function FocusAnswer({ reading }: { reading: Reread }) {
+  const { t } = useTranslation('knowledge');
+  const compared = reading.compared;
+  const said =
+    reading.how === 'breaks'
+      ? t('impact.focus.breaks')
+      : reading.how === 'same'
+        ? t('impact.focus.same')
+        : !compared || compared.same == null
+          ? t('impact.focus.unchecked')
+          : compared.same
+            ? t('impact.focus.sameResult')
+            : null;
+  return (
+    <section className="impact-focus" data-how={reading.how} aria-label={t('impact.focus.title')}>
+      <strong>{t('impact.focus.title')}</strong>
+      {said ? (
+        <p>{said}</p>
+      ) : (
+        <p className="impact-focus-figures">
+          <s>{firstRow(compared!.before)}</s>
+          <span aria-hidden="true">→</span>
+          <motion.b
+            key={firstRow(compared!.after)}
+            initial={{ opacity: 0, y: 6, filter: 'blur(3px)' }}
+            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+            transition={{ type: 'spring', stiffness: 240, damping: 24 }}
+          >
+            {firstRow(compared!.after)}
+          </motion.b>
+          {delta(compared!.before, compared!.after) && (
+            <span className="impact-focus-delta">{delta(compared!.before, compared!.after)}</span>
+          )}
+        </p>
+      )}
+      {reading.how === 'breaks' && reading.error && (
+        <small className="impact-error">{jobError(reading.error)}</small>
+      )}
+    </section>
+  );
+}
+
 /**
  * What a change would do, shown before it is applied: what it reaches in the knowledge,
  * and which questions people asked would be answered differently, or no longer. The SQL
@@ -48,6 +103,7 @@ export function ImpactView({
   changes,
   applies = [],
   candidate,
+  focus,
   onAllowed,
   onRead,
 }: {
@@ -57,6 +113,8 @@ export function ImpactView({
   applies?: string[];
   /** A candidate version read as it is, instead of changes (promoting it). */
   candidate?: number;
+  /** The question the changes are made from (a fix): read first, its answer shown. */
+  focus?: string;
   /** Told whether applying may go ahead: known safe, or the person said it is meant. */
   onAllowed?: (allowed: boolean) => void;
   /** Told the impact read, so an apply can name the reading it was allowed on. */
@@ -68,13 +126,14 @@ export function ImpactView({
   const [shown, setShown] = useState(SHOWN_QUESTIONS);
   const [reviewingEvaluation, setReviewingEvaluation] = useState(false);
   const impact = useQuery({
-    queryKey: keys.knowledge.impact(projectId, changes, applies, true, candidate),
+    queryKey: keys.knowledge.impact(projectId, changes, applies, true, candidate, focus),
     queryFn: () =>
       knowledgeApi.impact(projectId, {
         changes,
         applies,
         run: true,
         ...(candidate != null ? { candidate } : {}),
+        ...(focus ? { focus } : {}),
       }),
     staleTime: 60_000,
     retry: false,
@@ -171,6 +230,7 @@ export function ImpactView({
         {t('impact.title', { version: data!.base_version + 1 })}
       </p>
       <p className="field-hint">{tr('recompile')}</p>
+      {data!.focus && <FocusAnswer reading={data!.focus} />}
       {data!.reached_total > 0 && (
         <ul className="impact-reach" aria-label={t('impact.reach')}>
           {data!.reached.slice(0, SHOWN_REACH).map((r) => (

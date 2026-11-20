@@ -1,0 +1,61 @@
+"""Fixing the knowledge from an answer: the form of the kind the person chose, filled by
+Claude from the answer (application/knowledge/answer_fix). Nothing is applied here: the
+changes go into the person's draft, reviewed with their impact (knowledge_impact
+`focus`) and applied or proposed like every edit."""
+
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from application.knowledge.answer_fix import FixDraft, Kind, draft_fix
+from application.knowledge.knowledge_store import load_snapshot
+from application.projects.access import Role, require_whole_data
+from application.questions.question_runner import QuestionRunner
+from application.questions.question_store import QuestionRepository
+from knoria_api.auth import CurrentPrincipal
+from knoria_api.knowledge import Knowledge
+from knoria_api.projects import Repository as ProjectRepo
+from knoria_api.sources import Artifacts
+
+router = APIRouter(prefix="/projects/{project_id}/questions", tags=["questions"])
+
+
+class FixInput(BaseModel):
+    kind: Kind
+    # What the person saw is wrong, in their words (optional): read before the answer.
+    note: str = Field(default="", max_length=1000)
+
+
+@router.post("/{question_id}/fix")
+def fix(
+    project_id: str,
+    question_id: str,
+    body: FixInput,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+) -> FixDraft:
+    """The form of `kind` filled from the answer to `question_id`, on the active
+    knowledge: changes for the person's draft, or none for them to fill."""
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    questions: QuestionRepository = request.app.state.questions
+    question = questions.get(project_id, question_id)
+    if question is None or question.answer is None:
+        raise HTTPException(404, "질문을 찾을 수 없습니다.")
+    version = knowledge.active(project_id)
+    if version is None:
+        raise HTTPException(409, "아직 적용된 지식이 없습니다.")
+    runner: QuestionRunner = request.app.state.question_runner
+    return draft_fix(
+        load_snapshot(artifacts, version),
+        question,
+        body.kind,
+        body.note,
+        runner.model_client(),
+        runner.model_id,
+        now=datetime.now(UTC),
+        by=principal.sub,
+    )

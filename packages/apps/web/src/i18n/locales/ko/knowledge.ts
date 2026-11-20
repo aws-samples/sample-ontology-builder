@@ -296,6 +296,13 @@ export default {
     scopeInstead: '다르게: {{scope}}',
   },
   impact: {
+    focus: {
+      title: '이 질문의 답',
+      breaks: '이 변경을 넣으면 이 질문에 답하지 못합니다.',
+      same: '계산은 그대로입니다. 다음 질문부터 이 지식을 씁니다.',
+      unchecked: '계산이 바뀝니다. 결과는 아직 세지 못했습니다.',
+      sameResult: '계산은 바뀌지만 결과는 같습니다.',
+    },
     reading: '적용하면 무엇이 바뀌는지 읽는 중',
     title: '적용하면 (v{{version}})',
     reach: '닿는 곳',
