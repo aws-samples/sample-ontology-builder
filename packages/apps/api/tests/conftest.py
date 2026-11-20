@@ -119,6 +119,8 @@ class FakeWarehouse:
         self.tables: dict[tuple[str, str], Table] = {}
         self.sql: list[str] = []
         self.lossy: dict[str, int] = {}
+        # Of the lost values, those written with a leading zero (leading_zero_rows_sql).
+        self.zeros: dict[str, int] = {}
         self.dropped: list[str] = []
 
     def location(self, key):
@@ -146,7 +148,8 @@ class FakeWarehouse:
                 part.rsplit(" AS ", 1)[1].strip('"')
                 for part in sql[7:].split(" FROM ")[0].split(", count_if")
             ]
-            return QueryResult(names, [[str(self.lossy.get(n, 0)) for n in names]], 0)
+            counts = self.zeros if sql.startswith("SELECT count_if(regexp_replace") else self.lossy
+            return QueryResult(names, [[str(counts.get(n, 0)) for n in names]], 0)
         if sql.startswith("CREATE TABLE"):
             database, table = [p.strip('"') for p in sql.split()[2].split(".")]
             self.tables[(database, table)] = Table(

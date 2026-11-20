@@ -36,7 +36,13 @@ from application.projects.source_store import (
 )
 from core.analysis.athena import QueryFailed
 from core.sources import json_sql
-from core.sources.csv_files import ctas_sql, lossy_rows_sql, raw_table_ddl
+from core.sources.csv_files import (
+    as_text,
+    ctas_sql,
+    leading_zero_rows_sql,
+    lossy_rows_sql,
+    raw_table_ddl,
+)
 from core.sources.json_files import JsonManifest
 
 log = logging.getLogger(__name__)
@@ -74,6 +80,9 @@ class ImportResult(BaseModel):
     status: str
     lossy_rows: dict[str, int] = {}
     error: str = ""
+    # Number columns imported as text: every value they would lose was a code with a
+    # leading zero (core.sources.csv_files.leading_zero_rows_sql).
+    text_columns: list[str] = []
 
 
 class CsvUploadRepository(Protocol):
@@ -223,15 +232,14 @@ class CsvImportPipeline:
             source.project_id,
         )
         try:
-            lossy_sql = lossy_rows_sql(database, raw_table, table.spec)
-            lossy: dict[str, int] = {}
-            if lossy_sql:
-                result = self.warehouse.query(lossy_sql, source.project_id)
-                lossy = {
-                    name: int(value or 0)
-                    for name, value in zip(result.columns, result.rows[0], strict=True)
-                    if int(value or 0) > 0
-                }
+            spec = table.spec
+            lossy = self._counts(lossy_rows_sql(database, raw_table, spec), source)
+            codes: list[str] = []
+            if lossy:
+                zeros = self._counts(leading_zero_rows_sql(database, raw_table, spec), source)
+                codes = sorted(name for name, count in lossy.items() if zeros.get(name) == count)
+                spec = as_text(spec, codes)
+                lossy = {name: count for name, count in lossy.items() if name not in codes}
             if lossy:
                 # Values that do not fit their type are refused rather than silently nulled.
                 detail = ", ".join(f"{name} {count}행" for name, count in lossy.items())
@@ -249,7 +257,7 @@ class CsvImportPipeline:
                     database,
                     raw_table,
                     table.table_name,
-                    table.spec,
+                    spec,
                     self.warehouse.location(data_prefix),
                 ),
                 source.project_id,
@@ -261,7 +269,18 @@ class CsvImportPipeline:
         finally:
             self.warehouse.drop_table(database, raw_table)
             self.warehouse.delete_prefix(raw_prefix)
-        return ImportResult(table_name=table.table_name, status="ready")
+        return ImportResult(table_name=table.table_name, status="ready", text_columns=codes)
+
+    def _counts(self, sql: str | None, source: Source) -> dict[str, int]:
+        """The per-column counts of one count_if row, the nonzero ones."""
+        if not sql:
+            return {}
+        result = self.warehouse.query(sql, source.project_id)
+        return {
+            name: int(value or 0)
+            for name, value in zip(result.columns, result.rows[0], strict=True)
+            if int(value or 0) > 0
+        }
 
     def _import_json(self, source: Source, table: CsvTable) -> ImportResult:
         assert table.json_input is not None
@@ -358,6 +377,7 @@ class CsvImportPipeline:
                     "status": results[t.table_name].status,
                     "error": results[t.table_name].error,
                     "lossy_rows": results[t.table_name].lossy_rows,
+                    "spec": as_text(t.spec, results[t.table_name].text_columns),
                     "imported_at": now,
                 }
             )

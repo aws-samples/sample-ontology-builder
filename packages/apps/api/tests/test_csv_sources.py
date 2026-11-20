@@ -99,6 +99,41 @@ def test_values_that_do_not_fit_their_type_fail_that_table_only(
     assert not any("/raw/" in key for key in warehouse.objects)  # cleaned up on failure too
 
 
+def test_a_number_column_whose_lost_values_are_all_leading_zero_codes_imports_as_text(
+    client, warehouse, project_id, as_user
+):
+    previews = upload(client, warehouse, project_id, as_user, {"sales.csv": SALES})
+    # Further down the file than the preview read: amounts written 0100.5, a code's way.
+    warehouse.lossy = {"payment_amount": 3}
+    warehouse.zeros = {"payment_amount": 3}
+
+    source = create(client, project_id, as_user, previews).json()
+
+    [table] = source["config"]["tables"]
+    assert table["status"] == "ready"
+    assert table["lossy_rows"] == {}
+    types = {c["name"]: c["type"] for c in table["spec"]["columns"]}
+    assert types["payment_amount"] == "string"
+    [ctas] = [sql for sql in warehouse.sql if sql.startswith("CREATE TABLE")]
+    assert "TRY_CAST" not in ctas.split('"payment_amount"')[0].rsplit(",", 1)[-1]
+    assert '"payment_amount" AS "payment_amount"' in ctas
+
+
+def test_a_column_losing_more_than_leading_zero_codes_still_fails(
+    client, warehouse, project_id, as_user
+):
+    previews = upload(client, warehouse, project_id, as_user, {"sales.csv": SALES})
+    warehouse.lossy = {"payment_amount": 3}
+    warehouse.zeros = {"payment_amount": 2}  # and one word
+
+    source = create(client, project_id, as_user, previews).json()
+
+    [table] = source["config"]["tables"]
+    assert table["status"] == "failed"
+    assert table["lossy_rows"] == {"payment_amount": 3}
+    assert {c["name"]: c["type"] for c in table["spec"]["columns"]}["payment_amount"] == "double"
+
+
 def test_tables_can_be_added_and_removed(client, warehouse, project_id, as_user):
     source = create(
         client,

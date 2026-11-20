@@ -6,8 +6,10 @@ from core.sources.csv_files import (
     CsvColumn,
     CsvFormatError,
     CsvTableSpec,
+    as_text,
     ctas_sql,
     infer_type,
+    leading_zero_rows_sql,
     lossy_rows_sql,
     preview,
     raw_table_ddl,
@@ -181,3 +183,28 @@ def test_a_value_its_type_would_change_is_counted_as_lost_beyond_the_sample():
     )
     lost = db.execute(lossy_rows_sql("db", "raw", spec)).fetchone()
     assert lost == (2, 2)  # 007 and abc; 01.5 and x
+
+
+def test_codes_with_a_leading_zero_beyond_the_sample_are_counted_apart():
+    import duckdb
+
+    spec = CsvTableSpec(
+        table_name="t",
+        columns=[
+            CsvColumn(name="n", type="bigint"),
+            CsvColumn(name="x", type="double"),
+            CsvColumn(name="s", type="string"),
+        ],
+    )
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA db")
+    db.execute("CREATE TABLE db.raw (n VARCHAR, x VARCHAR, s VARCHAR)")
+    db.execute(
+        "INSERT INTO db.raw VALUES ('7', '0.5', '01'), ('007', '01.5', 'a'), ('0', '-02', ''),"
+        " ('abc', 'x', ''), ('', '', '')"
+    )
+    sql = leading_zero_rows_sql("db", "raw", spec)
+    assert sql is not None
+    assert '"s"' not in sql
+    assert db.execute(sql).fetchone() == (1, 2)  # 007; 01.5 and -02 (0 and 0.5 are numbers)
+    assert leading_zero_rows_sql("db", "raw", as_text(spec, ["n", "x"])) is None
