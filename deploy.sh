@@ -244,6 +244,15 @@ installed_search() {  # the deployed install's search index (its Data stack's), 
   esac
 }
 
+deployed_search_bucket() {  # the directory bucket the install's Data stack made, or empty
+  local name
+  name=$(aws cloudformation describe-stack-resources --stack-name "$DATA_STACK" --region "$REGION" \
+    --query "StackResources[?ResourceType=='AWS::S3Express::DirectoryBucket' && contains(['CREATE_COMPLETE','UPDATE_COMPLETE','UPDATE_IN_PROGRESS','UPDATE_FAILED','IMPORT_COMPLETE'], ResourceStatus)].PhysicalResourceId | [0]" \
+    --output text 2>/dev/null || true)
+  [[ "$name" == None ]] && name=""
+  echo "$name"
+}
+
 choose_search() {  # flag-value -> SEARCH_BACKEND: --search-backend, else asked (a terminal), else the default
   local flag=$1 current default answer
   if [[ -n "$flag" ]]; then
@@ -456,6 +465,11 @@ case "$SEARCH_BACKEND" in
     if [[ ! -v "VALUES[KNORIA_SEARCH_AZ_ID]" ]]; then
       zone=$(express_zone "$REGION") || die "no S3 Express One Zone Availability Zone is known in $REGION: give KNORIA_SEARCH_AZ_ID in --env-file, or --search-backend opensearch"
       set_value KNORIA_SEARCH_AZ_ID "$zone"
+    fi
+    # A deployed install keeps its directory bucket's name (packages/infra/main.ts).
+    if [[ ! -v "VALUES[KNORIA_SEARCH_BUCKET_NAME]" ]]; then
+      bucket=$(deployed_search_bucket)
+      [[ -n "$bucket" ]] && set_value KNORIA_SEARCH_BUCKET_NAME "$bucket"
     fi ;;
   opensearch) ;;
 esac
