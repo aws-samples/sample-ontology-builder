@@ -151,6 +151,7 @@ from knoria_api import (
     evaluation_improvements,
     evaluations,
     file_sources,
+    gaps,
     knowledge,
     knowledge_changes,
     knowledge_chat,
@@ -620,6 +621,10 @@ def create_app(
     # Deployed, the API searches the index and deletes a deleted document's records; the
     # worker writes them. Locally (no collection) all are in memory, inline analysis too.
     searched = search_index(settings, search=True, delete=True, interactive=True)
+    # The gap queue groups questions alike by these (gap_queue): Nova, as documents are.
+    app.state.question_embeddings = DocumentEmbeddings(
+        settings.document_embedding_model, settings.document_embedding_region, interactive=True
+    )
     app.state.document_search = DocumentSearch(
         app.state.documents,
         app.state.document_files,
@@ -814,6 +819,7 @@ def create_app(
     app.include_router(knowledge_evidence.router)
     app.include_router(knowledge_chat.router)
     app.include_router(knowledge_impact.router)
+    app.include_router(gaps.router)
     app.include_router(evaluations.router)
     app.include_router(evaluation_imports.router)
     app.include_router(documents.router)
