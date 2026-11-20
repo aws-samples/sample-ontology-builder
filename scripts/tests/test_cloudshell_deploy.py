@@ -136,7 +136,13 @@ def test_the_default_settings_are_names_the_infra_reads():
     defaults = defaults[: defaults.index("\nEOF")]
     names = re.findall(r"^(KNORIA_[A-Z_]+)=", defaults, re.M)
     assert names
-    infra = (ROOT / "packages/infra/main.ts").read_text()
+    infra = "\n".join(
+        p.read_text()
+        for p in (
+            ROOT / "packages/infra/main.ts",
+            *sorted((ROOT / "packages/infra/stacks").glob("*.ts")),
+        )
+    )
     for name in names:
         assert f"process.env.{name}" in infra, name
 
