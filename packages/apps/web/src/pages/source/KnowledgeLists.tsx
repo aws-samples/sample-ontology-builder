@@ -19,6 +19,7 @@ import { CodeValues, Coverage, Filter, matches } from './inspector-parts';
 import { LIST_TITLE, type Focus, type KnowledgeScope, type ListKind } from './knowledge-focus';
 import { ConceptAddButton, TermAddButton, TermEdit } from './KnowledgeEditor';
 import { MeaningLinkButton, MeaningList } from './MeaningLink';
+import { JoinAddButton } from './JoinAdd';
 import { ReviewLauncher } from './ReviewLauncher';
 
 export type Go = (focus: Focus, replace?: boolean) => void;
@@ -179,6 +180,11 @@ export function KnowledgeList({
         </ul>
       )}
       {list === 'tables' && <Tables scope={scope} words={words} onFocus={onFocus} />}
+      {list === 'joins' && (
+        <div className="item-list-tools">
+          <JoinAddButton projectId={scope.snapshot.project_id} tables={scope.tables} />
+        </div>
+      )}
       {list === 'joins' && (
         <ul className="item-list">
           {scope.joins

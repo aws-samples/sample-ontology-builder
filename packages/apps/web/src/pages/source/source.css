@@ -3704,3 +3704,19 @@
   color: var(--muted);
   font-size: 11.5px;
 }
+
+/* A join a person adds (JoinAdd): its two sides, and what the data said */
+.join-add-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+.join-add-measured {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgb(193 215 168 / 12%);
+  color: var(--success-ink);
+  font-size: 12.5px;
+}
