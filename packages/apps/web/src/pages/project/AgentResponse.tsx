@@ -73,6 +73,14 @@ export function draftIsConsumed(
   );
 }
 
+/** `text` without a word just begun after a finished sentence: a draft that stopped at
+ * the first letters of its next sentence (it then called a tool) shows the sentences it
+ * finished, never "…겠습니다.\n\n지". Words within a sentence stay as they stream. */
+export function wholeWords(text: string): string {
+  const begun = /^([\s\S]*[.!?。…](?:\s+)|[\s\S]*\n\s*)(\S+)$/.exec(text);
+  return begun && begun[1].trim() ? begun[1].trimEnd() : text;
+}
+
 /** One persistent prose surface, from the first model token through tool calls and
  * the final answer. Published prefaces stay in place; only new prose is appended. */
 export function AgentResponse({
@@ -167,12 +175,15 @@ export function AgentResponse({
     // Preserve a pre-tool introduction already shown in this same model call,
     // but never put a later calculation draft into that introduction's surface.
     (!dataReply || (!held.dataReply && held.call === turn.model_calls));
+  // While it streams, a word is shown once it is whole: a draft that stops mid-word (its
+  // next sentence begun, then a tool called) shows up to the last whole word, never "지".
+  const whole = running ? wholeWords(pending) : pending;
   const current = sections.length
     ? ''
     : question.status === 'chat'
       ? (hostReply ?? question.answer?.message ?? '')
       : pendingVisible
-        ? pending
+        ? whole
         : '';
   const bodySeen = new Set<string>();
   const bodyParts = parts
@@ -201,9 +212,10 @@ export function AgentResponse({
     running &&
     !parts.length &&
     pendingVisible &&
-    held.call === turn.model_calls
+    held.call === turn.model_calls &&
+    whole
   )
-    displayed.push(pending);
+    displayed.push(whole);
   if (mode !== 'preface' && current.trim() && !bodySeen.has(normalized(current)))
     displayed.push(current);
   const text = displayed.join('\n\n');

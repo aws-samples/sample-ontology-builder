@@ -14,7 +14,7 @@ export type StageItem =
       key: string;
       state: 'now' | 'done' | 'failed';
       name: string;
-      /** At most three, each kept to one line. */
+      /** At most two, each kept to one line. */
       lines: { text: string; tone?: 'lead' | 'said' }[];
       elapsed?: string;
     }
@@ -81,7 +81,7 @@ function Mark({ state }: { state: 'now' | 'done' | 'failed' }) {
  * The one stage under way, in place: the next replaces it, never beside it. A stage that
  * ends rests on its check for a moment, then rises away as the next comes up beneath, its
  * name first and its lines after. Each line keeps to one line; when a stage has more or
- * fewer of them, the box keeps the room of three while the turn works (so what lies
+ * fewer of them, the box keeps the room of two while the turn works (so what lies
  * beneath does not move with every stage), and when the turn settles to its one line its
  * height glides there once. Stages that come
  * faster than that are not queued: the view moves on to the latest. A reader who asks for

@@ -100,12 +100,9 @@ export function AgentTurnPanel({
           'activity.understanding');
     const description = awaitingResults ? t('work.loadingResults') : t(activity);
     const name = current?.name ?? t('steps.understanding.plain');
-    // At most three lines beneath the name, each kept to one line:
-    // what the agent said of this work (said as it began, so perhaps in the step before),
-    // what the stage is for, and the latest it read or a data result reported.
-    const commentary = [...(steps.at(-2)?.details ?? []), ...(current?.details ?? [])]
-      .filter((line) => line.source === 'agent')
-      .at(-1);
+    // At most two lines beneath the name, each kept to one line: what the stage is for,
+    // and the latest it read or a data result reported. What the agent said of this work
+    // is its prose, drawn just above the stage (AnswerCard), not said again here.
     const read = (current?.details ?? []).filter((line) => line.source !== 'agent').at(-1);
     const shown: StageItem = active
       ? {
@@ -114,7 +111,6 @@ export function AgentTurnPanel({
           state: 'now',
           name,
           lines: [
-            ...(commentary ? [{ text: commentary.text, tone: 'said' as const }] : []),
             { text: description, tone: 'lead' as const },
             ...(read ? [{ text: read.text }] : []),
           ],

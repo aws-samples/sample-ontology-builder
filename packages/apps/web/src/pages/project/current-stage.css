@@ -22,10 +22,10 @@
   padding-top: 2px;
 }
 
-/* While the turn works the box keeps the room of a stage's name and its three lines,
+/* While the turn works the box keeps the room of a stage's name and its two lines,
    so a stage of fewer lines does not pull up what lies beneath (CurrentStage.tsx). */
 .current-stage-item[data-kind='stage'] {
-  min-height: calc(2px + 28px + 3 * (var(--stage-line) + 2px));
+  min-height: calc(2px + 28px + 2 * (var(--stage-line) + 2px));
 }
 
 .current-stage-head {
