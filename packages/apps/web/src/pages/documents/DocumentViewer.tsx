@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import {
   documentsApi,
   isRecording,
+  mediaFamily,
   segmentPlace,
   type Box,
   type Evidence,
@@ -424,7 +425,7 @@ export function DocumentViewer({
   useEffect(() => {
     lastOf.current[viewKey(view)] = at;
   }, [at, view]);
-  const presentation = /presentation|powerpoint/.test(mediaType);
+  const presentation = mediaFamily(mediaType) === 'slides';
   const position = shown.findIndex((item) => item.index === at);
   // A presentation's rendered pages are its slides.
   const railPlace = (item: Pick<OutlineItem, 'kind' | 'page' | 'index' | 'start_s' | 'end_s'>) =>

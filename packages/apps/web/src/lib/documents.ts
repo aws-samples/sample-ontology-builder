@@ -403,20 +403,38 @@ export function documentProgress(doc: DocumentRecord): string {
 }
 
 /** What kind of file it is, in words. */
+/** What kind of file a document is, by its type: the one reading of it the list's icon, its
+ * label and the viewer's wording all take. */
+export type MediaFamily =
+  | 'pdf'
+  | 'image'
+  | 'audio'
+  | 'video'
+  | 'slides'
+  | 'spreadsheet'
+  | 'word'
+  | 'html'
+  | 'markdown'
+  | 'text';
+
+export function mediaFamily(type: string): MediaFamily {
+  if (type === 'application/pdf') return 'pdf';
+  if (type.startsWith('image/')) return 'image';
+  if (type.startsWith('audio/')) return 'audio';
+  if (type.startsWith('video/')) return 'video';
+  if (type.includes('presentation') || type === 'application/vnd.ms-powerpoint') return 'slides';
+  if (type.includes('spreadsheet') || type.includes('excel')) return 'spreadsheet';
+  if (type.includes('word')) return 'word';
+  if (type === 'text/html') return 'html';
+  if (type === 'text/markdown') return 'markdown';
+  return 'text';
+}
+
 export function documentKind(doc: DocumentRecord): string {
-  const type = doc.media_type;
-  if (type === 'application/pdf') return 'PDF';
-  if (type.startsWith('image/')) return i18n.t('documents:kind.image');
-  if (type.startsWith('audio/')) return i18n.t('documents:kind.audio');
-  if (type.startsWith('video/')) return i18n.t('documents:kind.video');
-  if (type.includes('presentation') || type === 'application/vnd.ms-powerpoint')
-    return i18n.t('documents:kind.slides');
-  if (type.includes('spreadsheet') || type.includes('excel'))
-    return i18n.t('documents:kind.spreadsheet');
-  if (type.includes('word')) return i18n.t('documents:kind.word');
-  if (type === 'text/html') return 'HTML';
-  if (type === 'text/markdown') return i18n.t('documents:kind.markdown');
-  return i18n.t('documents:kind.text');
+  const family = mediaFamily(doc.media_type);
+  if (family === 'pdf') return 'PDF';
+  if (family === 'html') return 'HTML';
+  return i18n.t(`documents:kind.${family}`);
 }
 
 /**
@@ -452,7 +470,8 @@ export function clock(seconds: number): string {
   return h ? `${h}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`;
 }
 
-export const isRecording = (mediaType: string) => /^(audio|video)\//.test(mediaType);
+export const isRecording = (mediaType: string) =>
+  ['audio', 'video'].includes(mediaFamily(mediaType));
 
 export function segmentPlace(segment: Place): string {
   const number = segment.page ?? segment.index + 1;

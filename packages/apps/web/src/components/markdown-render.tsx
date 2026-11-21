@@ -11,6 +11,7 @@ import {
 import Markdown, { type Components } from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
+import { rehypeMarks, type TextMark } from './markdown-marks';
 import './ui.css';
 import './streaming-text.css';
 
@@ -128,15 +129,68 @@ const components: Components = {
  * Emphasis closes before Korean or Japanese written right after it (remark-cjk-friendly):
  * CommonMark alone leaves `**활성 사용자(DAU)**는` as written, asterisks and all.
  */
+const Picked = createContext<((id: string) => void) | null>(null);
+
+/** A marked span of the text (markdown-marks): picked by a click or Enter/Space. */
+function MarkedWords({
+  id,
+  active,
+  first,
+  children,
+}: {
+  id: string;
+  active: boolean;
+  first: boolean;
+  children: ReactNode;
+}) {
+  const pick = useContext(Picked);
+  return (
+    <mark
+      data-active={active}
+      data-first={first || undefined}
+      role="button"
+      tabIndex={0}
+      onClick={() => pick?.(id)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          pick?.(id);
+        }
+      }}
+    >
+      {children}
+    </mark>
+  );
+}
+
+const marking: Components = {
+  ...components,
+  mark: ({ node, children }) => (
+    <MarkedWords
+      id={String(node?.properties?.dataMark ?? '')}
+      active={node?.properties?.dataActive === 'true'}
+      first={node?.properties?.dataFirst === 'true'}
+    >
+      {children}
+    </MarkedWords>
+  ),
+};
+
 export default function MarkdownRender({
   text,
   animate = false,
   stagger = false,
+  marks,
+  onMark,
 }: {
   text: string;
   animate?: boolean;
   stagger?: boolean;
+  /** Spans of `text` to mark on its words (a document's evidence), and what picks one. */
+  marks?: TextMark[];
+  onMark?: (id: string) => void;
 }) {
+  const marked = useMemo(() => (marks?.length ? [rehypeMarks(marks)] : []), [marks]);
   // A short, bounded visual reveal adds no wait to receiving or storing the answer.
   // Large passages use larger groups so animation does not create thousands of nodes.
   const passage = useMemo(
@@ -153,14 +207,17 @@ export default function MarkdownRender({
   return (
     <AnimateWords.Provider value={animate}>
       <PassageReveal.Provider value={passage}>
-        <Markdown
-          remarkPlugins={[[remarkGfm, GFM], remarkCjkFriendly]}
-          skipHtml
-          urlTransform={followable}
-          components={components}
-        >
-          {text}
-        </Markdown>
+        <Picked.Provider value={onMark ?? null}>
+          <Markdown
+            remarkPlugins={[[remarkGfm, GFM], remarkCjkFriendly]}
+            rehypePlugins={marked}
+            skipHtml
+            urlTransform={followable}
+            components={marked.length ? marking : components}
+          >
+            {text}
+          </Markdown>
+        </Picked.Provider>
       </PassageReveal.Provider>
     </AnimateWords.Provider>
   );

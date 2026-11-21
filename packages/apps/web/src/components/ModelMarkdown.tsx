@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, type ReactNode } from 'react';
+import type { TextMark } from './markdown-marks';
 
 const loadMarkdown = () => import('./markdown-render');
 const MarkdownRender = lazy(loadMarkdown);
@@ -18,16 +19,27 @@ export const ModelMarkdown = memo(function ModelMarkdown({
   fallback,
   animate = false,
   stagger = false,
+  marks,
+  onMark,
 }: {
   text: string;
   fallback?: ReactNode;
   animate?: boolean;
   /** Reveal a newly verified passage progressively; text is already received in full. */
   stagger?: boolean;
+  /** Spans of the text marked on its words, and what picking one does (markdown-marks). */
+  marks?: TextMark[];
+  onMark?: (id: string) => void;
 }) {
   return (
     <Suspense fallback={fallback ?? <p className="model-md-waiting">{text}</p>}>
-      <MarkdownRender text={text} animate={animate} stagger={stagger} />
+      <MarkdownRender
+        text={text}
+        animate={animate}
+        stagger={stagger}
+        marks={marks}
+        onMark={onMark}
+      />
     </Suspense>
   );
 });

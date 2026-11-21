@@ -20,6 +20,8 @@ import { refetchWhile } from '../../lib/activity';
 import {
   asRead,
   documentKind,
+  mediaFamily,
+  type MediaFamily,
   documentProgress,
   documentsApi,
   type DocumentRecord,
@@ -72,17 +74,15 @@ export function useDocuments(projectId: string, enabled = true) {
   });
 }
 
+const ICONS: Partial<Record<MediaFamily, typeof FileText>> = {
+  image: FileImage,
+  audio: FileAudio,
+  video: FileVideo,
+  slides: Presentation,
+};
+
 function KindIcon({ doc }: { doc: DocumentRecord }) {
-  const type = doc.media_type;
-  const Icon = type.startsWith('image/')
-    ? FileImage
-    : type.startsWith('audio/')
-      ? FileAudio
-      : type.startsWith('video/')
-        ? FileVideo
-        : type.includes('presentation')
-          ? Presentation
-          : FileText;
+  const Icon = ICONS[mediaFamily(doc.media_type)] ?? FileText;
   return <Icon size={20} aria-hidden="true" />;
 }
 
