@@ -53,6 +53,44 @@ def _names(entity: DocumentEntity) -> set[str]:
     return {n for n in (normalized(x) for x in [entity.name, *entity.aliases]) if n}
 
 
+_TURNS = ("제외", "포함", "않", "아니", "없", "금지", "불가", "not ", "except", "exclud", "includ")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _pairs(text: str) -> list[str]:
+    bare = re.sub(r"[^\w]+", "", text.lower())
+    return [bare[i : i + 2] for i in range(len(bare) - 1)]
+
+
+def _one_saying(a: DocumentStatement, b: DocumentStatement) -> bool:
+    """One saying of an Office document read twice, from its own text and from its rendered
+    page: the same kind and word, the same numbers, and nine in ten of their letter pairs
+    shared (a word ending apart). A document that says a thing in two places keeps both."""
+    if (a.evidence.origin == "rendered") == (b.evidence.origin == "rendered"):
+        return False
+    if a.kind != b.kind or a.term != b.term:
+        return False
+    numbers = lambda t: {n.replace(",", "") for n in _NUMBER.findall(t)}  # noqa: E731
+    if numbers(a.text) != numbers(b.text):
+        return False
+    # A word that turns a saying around ("포함한다" and "제외한다") keeps them two.
+    turned = lambda t: {w for w in _TURNS if w in t}  # noqa: E731
+    if turned(a.text) != turned(b.text):
+        return False
+    x, y = _pairs(a.text), _pairs(b.text)
+    if not x or not y:
+        return a.text == b.text
+    pool = {}
+    for pair in y:
+        pool[pair] = pool.get(pair, 0) + 1
+    shared = 0
+    for pair in x:
+        if pool.get(pair, 0):
+            pool[pair] -= 1
+            shared += 1
+    return 2 * shared / (len(x) + len(y)) >= 0.9
+
+
 def merge_within(parts: list[Validated]) -> Validated:
     """Batches of one document as one: entities sharing a concept and a name are one."""
     groups: list[DocumentEntity] = []
@@ -85,11 +123,20 @@ def merge_within(parts: list[Validated]) -> Validated:
             update={"subject": renamed[relation.subject], "object": renamed[relation.object]}
         )
         relations.setdefault((moved.subject, moved.predicate, moved.object), moved)
-    statements: list[DocumentStatement] = [
-        s.model_copy(update={"entities": ids(s.entities)})
-        for part in parts
-        for s in part.statements
-    ]
+    statements: list[DocumentStatement] = []
+    for statement in (s for part in parts for s in part.statements):
+        moved = statement.model_copy(update={"entities": ids(statement.entities)})
+        same = next((i for i, s in enumerate(statements) if _one_saying(s, moved)), None)
+        if same is None:
+            statements.append(moved)
+        elif moved.evidence.box is not None and statements[same].evidence.box is None:
+            # The same saying read twice (an Office slide's text and its rendered page):
+            # once, by the reading that shows where it is on the page.
+            statements[same] = moved.model_copy(
+                update={
+                    "entities": list(dict.fromkeys([*statements[same].entities, *moved.entities]))
+                }
+            )
     classes: dict[str, ClassProposal] = {}
     for proposal in (c for part in parts for c in part.class_proposals):
         classes.setdefault(proposal.name, proposal)

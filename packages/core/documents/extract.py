@@ -352,8 +352,9 @@ def halve(segments: list[Segment]) -> tuple[list[Segment], list[Segment]] | None
 
 
 def locate(segment: Segment, quote: str) -> Evidence | None:
-    """The quote's place in the segment's text (exactly, or with its spacing loosened),
-    and on its page when the segment knows where its lines are."""
+    """The quote's place in the segment's text (exactly, or with its spacing loosened, or
+    a table row's cell rules let pass), and on its page when the segment knows where its
+    lines are."""
     text = segment.text
     at = text.find(quote)
     if at >= 0:
@@ -361,6 +362,11 @@ def locate(segment: Segment, quote: str) -> Evidence | None:
     else:
         words = quote.split()
         found = re.search(r"\s+".join(re.escape(w) for w in words), text) if words else None
+        if found is None and words:
+            # A table's row quoted as its cells' words in a line ("1등급 (전체 중단) 4시간")
+            # stands in the text between its cells' rules ("| 1등급(전체 중단) | 4시간 |"):
+            # the same words in the same order, any spacing or cell rule between them.
+            found = re.search(r"[\s|]*".join(re.escape(w) for w in words), text)
         if found is None:
             return None
         start, end = found.start(), found.end()

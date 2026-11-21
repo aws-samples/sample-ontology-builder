@@ -17,11 +17,41 @@ from core.documents.model import Block, Box, Segment
 PAIR_BONUS = 0.3
 
 
+# Two of the text layer's rectangles are one line when they overlap this much of the
+# shorter's height and the gap between them is under this many line heights: a PDF that
+# places each glyph on its own (printed from a browser, letter-spaced) gives a rectangle a
+# character, while a column beside it stands further off than a word's space.
+SAME_LINE = 0.5
+WORD_GAP = 1.5
+
+
+def _lines(
+    rects: list[tuple[float, float, float, float]],
+) -> list[tuple[float, float, float, float]]:
+    """The rectangles (left, bottom, right, top) joined into lines, in the layer's order."""
+    lines: list[list[float]] = []
+    for left, bottom, right, top in rects:
+        if lines:
+            x0, b, r, t = lines[-1]
+            overlap = min(top, t) - max(bottom, b)
+            height = min(top - bottom, t - b)
+            gap = left - r
+            if (
+                height > 0
+                and overlap >= SAME_LINE * height
+                and -height < gap < WORD_GAP * max(top - bottom, t - b)
+            ):
+                lines[-1] = [min(x0, left), min(b, bottom), max(r, right), max(t, top)]
+                continue
+        lines.append([left, bottom, right, top])
+    return [(x0, b, r, t) for x0, b, r, t in lines]
+
+
 def pdf_blocks(textpage, width: float, height: float) -> list[Block]:
     """The text layer's lines, top-down, each with its box (PDF origin is bottom left)."""
+    rects = [textpage.get_rect(i) for i in range(textpage.count_rects())]
     blocks = []
-    for i in range(textpage.count_rects()):
-        left, bottom, right, top = textpage.get_rect(i)
+    for left, bottom, right, top in _lines(rects):
         text = textpage.get_text_bounded(left, bottom, right, top).strip()
         if not text:
             continue
