@@ -1,14 +1,15 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
   Maximize2,
+  Maximize,
   Minimize2,
   Minus,
   Plus,
   Sparkles,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   documentsApi,
@@ -33,9 +34,27 @@ const place = (box: Box) => ({
   height: `${box.height * 100}%`,
 });
 
+/** A page's image (its signed URL), shared by the page, its thumbnail and its figures. */
+const pageQuery = (projectId: string, documentId: string, index: number, version?: number) => ({
+  queryKey: [...keys.documentPart(projectId, documentId, 'page', index), version ?? 'legacy'],
+  queryFn: () => documentsApi.page(projectId, documentId, index, version),
+  staleTime: 50 * 60 * 1000, // the URL is signed for an hour
+});
+
+export function usePageImage(
+  projectId: string,
+  documentId: string,
+  index: number,
+  version?: number,
+  enabled = true,
+) {
+  return useQuery({ ...pageQuery(projectId, documentId, index, version), enabled });
+}
+
 /**
  * The page as an image, with what was read on it drawn in place: every mention as a
- * faint box, the chosen claim's words lit; optionally every line the reading found.
+ * faint box, the chosen claim's words lit; optionally every line the reading found, and
+ * a figure the reading picked out.
  */
 function PageImage({
   projectId,
@@ -45,6 +64,8 @@ function PageImage({
   lines,
   onPick,
   version,
+  figure,
+  onAspect,
 }: {
   projectId: string;
   documentId: string;
@@ -53,17 +74,12 @@ function PageImage({
   lines: boolean;
   onPick: (id: string) => void;
   version?: number;
+  figure?: Box;
+  onAspect?: (heightOverWidth: number) => void;
 }) {
   const { t } = useTranslation('documents');
   const [broken, setBroken] = useState(false);
-  const page = useQuery({
-    queryKey: [
-      ...keys.documentPart(projectId, documentId, 'page', segment.index),
-      version ?? 'legacy',
-    ],
-    queryFn: () => documentsApi.page(projectId, documentId, segment.index, version),
-    staleTime: 50 * 60 * 1000, // the URL is signed for an hour
-  });
+  const page = usePageImage(projectId, documentId, segment.index, version);
   if (page.isError || broken) {
     return <p className="segment-image-missing">{t('viewer.imageMissing')}</p>;
   }
@@ -77,8 +93,14 @@ function PageImage({
       <img
         src={page.data.url}
         alt={t('viewer.imageAlt', { place: segmentPlace(segment) })}
+        draggable={false}
+        onLoad={(event) => {
+          const { naturalWidth, naturalHeight } = event.currentTarget;
+          if (naturalWidth) onAspect?.(naturalHeight / naturalWidth);
+        }}
         onError={() => setBroken(true)}
       />
+      {figure && <span className="segment-figure" style={place(figure)} aria-hidden="true" />}
       {lines &&
         segment.blocks
           .filter((b) => b.box)
@@ -107,8 +129,19 @@ type Figure = (typeof FIGURES)[number];
 const figureKind = (kind: string): Figure =>
   (FIGURES as readonly string[]).includes(kind) ? (kind as Figure) : 'other';
 
-/** What the model read on the page as a whole: a summary, and each figure with its facts. */
-export function PageReading({ analysis }: { analysis: PageAnalysis }) {
+/**
+ * What the model read on the page as a whole: a summary, and each figure with its facts,
+ * cut out of the page where the reading said it is (`pageUrl`), shown on the page asked.
+ */
+export function PageReading({
+  analysis,
+  pageUrl,
+  onShowFigure,
+}: {
+  analysis: PageAnalysis;
+  pageUrl?: string;
+  onShowFigure?: (box: Box) => void;
+}) {
   const { t } = useTranslation('documents');
   if (analysis.kind === 'blank' || analysis.kind === 'decorative') {
     return (
@@ -162,6 +195,21 @@ export function PageReading({ analysis }: { analysis: PageAnalysis }) {
           <h5>
             <em>{t(`figure.${figureKind(figure.kind)}`)}</em> {figure.title}
           </h5>
+          {figure.box && pageUrl && (
+            <button
+              type="button"
+              className="figure-crop-button"
+              title={t('reading.figureOnPage')}
+              onClick={() => onShowFigure?.(figure.box!)}
+            >
+              <FigureCrop
+                url={pageUrl}
+                box={figure.box}
+                label={t('reading.figureCrop', { kind: t(`figure.${figureKind(figure.kind)}`) })}
+              />
+              <span>{t('reading.figureOnPage')}</span>
+            </button>
+          )}
           <p>{figure.description}</p>
           {figure.facts.length > 0 && (
             <ul>
@@ -186,10 +234,107 @@ export function PageReading({ analysis }: { analysis: PageAnalysis }) {
   );
 }
 
+/** The page's reading, its figures cut out of the page's image. */
+export function SegmentReading({
+  projectId,
+  documentId,
+  segment,
+  version,
+  onShowFigure,
+}: {
+  projectId: string;
+  documentId: string;
+  segment: Segment;
+  version?: number;
+  onShowFigure?: (box: Box) => void;
+}) {
+  const hasFigures = !!segment.analysis?.figures.some((f) => f.box);
+  const page = usePageImage(
+    projectId,
+    documentId,
+    segment.index,
+    version,
+    !!segment.image_key && hasFigures,
+  );
+  return (
+    <PageReading
+      analysis={segment.analysis!}
+      pageUrl={page.data?.url}
+      onShowFigure={onShowFigure}
+    />
+  );
+}
+
+/** A page in the rail: its image once it scrolls into view, else its place and words. */
+function Thumbnail({
+  projectId,
+  documentId,
+  item,
+  version,
+}: {
+  projectId: string;
+  documentId: string;
+  item: OutlineItem;
+  version?: number;
+}) {
+  const box = useRef<HTMLSpanElement>(null);
+  const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    const el = box.current;
+    if (!el || seen || !item.has_image) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) setSeen(true);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [seen, item.has_image]);
+  const page = usePageImage(projectId, documentId, item.index, version, item.has_image && seen);
+  return (
+    <span ref={box} className="viewer-thumb" data-image={item.has_image || undefined}>
+      {page.data ? (
+        <img src={page.data.url} alt="" loading="lazy" draggable={false} />
+      ) : (
+        <span className="viewer-thumb-text">{item.title || item.summary}</span>
+      )}
+    </span>
+  );
+}
+
+/** A figure the reading found, cut out of its page: what the page shows there, as it is. */
+export function FigureCrop({ url, box, label }: { url: string; box: Box; label: string }) {
+  const [aspect, setAspect] = useState<number | null>(null);
+  useEffect(() => {
+    const image = new Image();
+    image.onload = () =>
+      image.naturalWidth &&
+      setAspect((image.naturalWidth * box.width) / (image.naturalHeight * box.height));
+    image.src = url;
+  }, [url, box.width, box.height]);
+  if (!aspect || !box.width || !box.height) return null;
+  return (
+    <span className="figure-crop" style={{ aspectRatio: aspect }} role="img" aria-label={label}>
+      <img
+        src={url}
+        alt=""
+        draggable={false}
+        style={{
+          width: `${100 / box.width}%`,
+          left: `${(-box.left / box.width) * 100}%`,
+          top: `${(-box.top / box.height) * 100}%`,
+        }}
+      />
+    </span>
+  );
+}
+
+const ZOOM_MIN = 50;
+const ZOOM_MAX = 300;
+
 /**
- * The document one page at a time: a strip showing where the evidence is, the page
- * with its original image or text and every mention marked.
- * Only the page shown and its neighbours are fetched.
+ * The document one page at a time: a rail of its pages (each with how much evidence it
+ * holds), the page with its original image or text and every mention marked. Zoomed with
+ * the buttons, Ctrl/⌘ and the wheel, or + − 0; a zoomed page is dragged to move it. The
+ * page shown and its neighbours are fetched, the rail's images as they scroll into view.
  */
 export function DocumentViewer({
   projectId,
@@ -204,6 +349,7 @@ export function DocumentViewer({
   sourceFocused = false,
   onFocusSource,
   version,
+  figure,
 }: {
   projectId: string;
   documentId: string;
@@ -219,12 +365,21 @@ export function DocumentViewer({
   sourceFocused?: boolean;
   onFocusSource?: () => void;
   version?: number;
+  /** A figure of the page shown to point out (the reading's, picked in its panel). */
+  figure?: Box;
 }) {
   const { t } = useTranslation('documents');
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [lines, setLines] = useState(false);
-  const [zoom, setZoom] = useState(100);
+  const [zoom, setZoomState] = useState(100);
+  const setZoom = (next: number | ((value: number) => number)) =>
+    setZoomState((value) => {
+      const wanted = typeof next === 'function' ? next(value) : next;
+      return Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, wanted)));
+    });
+  const [aspect, setAspect] = useState<number | null>(null);
+  const queryClient = useQueryClient();
   const position = outline.findIndex((item) => item.index === at);
   const go = (step: number) => {
     const next = outline[position + step];
@@ -242,6 +397,61 @@ export function DocumentViewer({
     found?.scrollIntoView({ block: 'center', behavior: scrollMotion() });
   }, [target, segment]);
   const litWithoutBox = own.some((m) => m.active && !m.evidence.box);
+  // The pages before and after are fetched ahead, so turning a page shows it at once.
+  useEffect(() => {
+    for (const step of [-1, 1]) {
+      const near = outline[position + step];
+      if (near?.has_image)
+        void queryClient.prefetchQuery(pageQuery(projectId, documentId, near.index, version));
+    }
+  }, [queryClient, outline, position, projectId, documentId, version]);
+  // Ctrl/⌘ and the wheel zoom the page where the pointer is (not the browser's page).
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el) return;
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      setZoom((value) => value * (event.deltaY < 0 ? 1.1 : 1 / 1.1));
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, []);
+  useEffect(() => {
+    if (!figure) return;
+    root.current
+      ?.querySelector('.segment-figure')
+      ?.scrollIntoView({ block: 'center', behavior: scrollMotion() });
+  }, [figure]);
+  // A zoomed page is dragged to move it; a click on a mark stays a click.
+  const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const el = canvas.current;
+    if (!el || zoom <= 100 || event.button !== 0) return;
+    if ((event.target as HTMLElement).closest('button, a, input, details, mark')) return;
+    drag.current = { x: event.clientX, y: event.clientY, left: el.scrollLeft, top: el.scrollTop };
+    el.setPointerCapture(event.pointerId);
+    el.dataset.dragging = 'true';
+  };
+  const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const el = canvas.current;
+    if (!el || !drag.current) return;
+    el.scrollLeft = drag.current.left - (event.clientX - drag.current.x);
+    el.scrollTop = drag.current.top - (event.clientY - drag.current.y);
+  };
+  const endDrag = () => {
+    drag.current = null;
+    if (canvas.current) delete canvas.current.dataset.dragging;
+  };
+  // The whole page in view: as wide as the canvas lets its height fit.
+  const fitPage = () => {
+    const el = canvas.current;
+    if (!el || !aspect) return;
+    const room = (el.clientHeight - 80) / (el.clientWidth - 32);
+    setZoom(Math.min(100, (room / aspect) * 100));
+    el.scrollLeft = 0;
+    el.scrollTop = 0;
+  };
 
   return (
     <div
@@ -252,6 +462,9 @@ export function DocumentViewer({
         if (event.target !== event.currentTarget) return;
         if (event.key === 'ArrowRight') go(1);
         if (event.key === 'ArrowLeft') go(-1);
+        if (event.key === '+' || event.key === '=') setZoom((value) => value + 25);
+        if (event.key === '-') setZoom((value) => value - 25);
+        if (event.key === '0') setZoom(100);
       }}
     >
       <div className="viewer-bar">
@@ -289,13 +502,18 @@ export function DocumentViewer({
         </button>
       </div>
       <div className="viewer-tools">
-        <div className="viewer-zoom" role="group" aria-label={t('viewer.zoom')}>
+        <div
+          className="viewer-zoom"
+          role="group"
+          aria-label={t('viewer.zoom')}
+          title={t('viewer.zoomHint')}
+        >
           <button
             type="button"
             aria-label={t('viewer.zoomOut')}
             title={t('viewer.zoomOut')}
-            disabled={zoom <= 50}
-            onClick={() => setZoom((value) => Math.max(50, value - 25))}
+            disabled={zoom <= ZOOM_MIN}
+            onClick={() => setZoom((value) => value - 25)}
           >
             <Minus size={15} aria-hidden="true" />
           </button>
@@ -304,8 +522,8 @@ export function DocumentViewer({
             type="button"
             aria-label={t('viewer.zoomIn')}
             title={t('viewer.zoomIn')}
-            disabled={zoom >= 300}
-            onClick={() => setZoom((value) => Math.min(300, value + 25))}
+            disabled={zoom >= ZOOM_MAX}
+            onClick={() => setZoom((value) => value + 25)}
           >
             <Plus size={15} aria-hidden="true" />
           </button>
@@ -322,6 +540,18 @@ export function DocumentViewer({
           >
             {t('viewer.fitWidth')}
           </button>
+          {segment?.image_key && (
+            <button
+              type="button"
+              className="viewer-fit"
+              title={t('viewer.fitPage')}
+              disabled={!aspect}
+              onClick={fitPage}
+            >
+              <Maximize size={13} aria-hidden="true" />
+              {t('viewer.fitPage')}
+            </button>
+          )}
         </div>
         {segment?.blocks.some((b) => b.box) && (
           <label className="segment-lines-toggle">
@@ -361,82 +591,105 @@ export function DocumentViewer({
           </ul>
         </details>
       )}
-      {outline.length > 1 && (
-        <div className="viewer-strip" role="group" aria-label={t('viewer.strip')}>
-          {outline.map((item) => (
-            <button
-              key={item.index}
-              type="button"
-              aria-label={
-                item.evidence
-                  ? t('viewer.stripItem', { place: segmentPlace(item), count: item.evidence })
-                  : segmentPlace(item)
-              }
-              aria-current={item.index === at || undefined}
-              data-evidence={item.evidence > 0}
-              data-lit={
-                marks.some((m) => m.active && m.evidence.segment === item.index) || undefined
-              }
-              title={item.summary || segmentPlace(item)}
-              onClick={() => onGo(item.index)}
-            />
-          ))}
-        </div>
-      )}
-      <div className="viewer-canvas" ref={canvas}>
-        {!segment ? (
-          <div className="segment loading" aria-hidden="true" />
-        ) : (
-          <div className="viewer-scaled-page" style={{ width: `${zoom}%` }}>
-            <section
-              className="segment"
-              style={{ zoom: zoom / 100 }}
-              aria-label={segmentPlace(segment)}
-            >
-              <header>
-                <span>{segmentPlace(segment)}</span>
-                {segment.title && <strong>{segment.title}</strong>}
-              </header>
-              {segment.image_key ? (
-                <div className="segment-page">
-                  <PageImage
-                    projectId={projectId}
-                    documentId={documentId}
-                    version={version}
-                    segment={segment}
-                    marks={own}
-                    lines={lines}
-                    onPick={onPick}
-                  />
-                </div>
-              ) : (
-                // A written document is its own source, shown as written.
-                <div className="segment-page">
-                  <SourceText
-                    text={segment.text}
-                    plain={mediaType === 'text/plain' || mediaType === 'text/csv'}
-                    marks={own}
-                    onPick={onPick}
-                  />
-                </div>
-              )}
-              {segment.image_key && (
-                // The page is the source; the words read from it are there to check. A claim
-                // read from a figure has no box: its words are in the text, so the text opens.
-                <details
-                  key={`${at}:${litWithoutBox}`}
-                  className="segment-read"
-                  open={litWithoutBox}
-                >
-                  <summary>{t('viewer.readText')}</summary>
-                  <p className="segment-text">
-                    {marked({ start: 0, text: segment.text }, own, onPick)}
-                  </p>
-                </details>
-              )}
-            </section>
-          </div>
+      <div className="viewer-stage" data-rail={outline.length > 1 || undefined}>
+        {outline.length > 1 && (
+          <nav className="viewer-strip viewer-rail" aria-label={t('viewer.strip')}>
+            {outline.map((item) => (
+              <button
+                key={item.index}
+                type="button"
+                aria-label={
+                  item.evidence
+                    ? t('viewer.stripItem', { place: segmentPlace(item), count: item.evidence })
+                    : segmentPlace(item)
+                }
+                aria-current={item.index === at || undefined}
+                data-evidence={item.evidence > 0}
+                data-lit={
+                  marks.some((m) => m.active && m.evidence.segment === item.index) || undefined
+                }
+                title={item.summary || segmentPlace(item)}
+                onClick={() => onGo(item.index)}
+              >
+                <Thumbnail
+                  projectId={projectId}
+                  documentId={documentId}
+                  item={item}
+                  version={version}
+                />
+                <span className="viewer-thumb-place">
+                  {segmentPlace(item)}
+                  {item.evidence > 0 && <span className="viewer-thumb-count">{item.evidence}</span>}
+                </span>
+              </button>
+            ))}
+          </nav>
         )}
+        <div
+          className="viewer-canvas"
+          ref={canvas}
+          data-zoomed={zoom > 100 || undefined}
+          onPointerDown={startDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+        >
+          {!segment ? (
+            <div className="segment loading" aria-hidden="true" />
+          ) : (
+            <div className="viewer-scaled-page" style={{ width: `${zoom}%` }}>
+              <section
+                className="segment"
+                style={{ zoom: zoom / 100 }}
+                aria-label={segmentPlace(segment)}
+              >
+                <header>
+                  <span>{segmentPlace(segment)}</span>
+                  {segment.title && <strong>{segment.title}</strong>}
+                </header>
+                {segment.image_key ? (
+                  <div className="segment-page">
+                    <PageImage
+                      projectId={projectId}
+                      documentId={documentId}
+                      version={version}
+                      segment={segment}
+                      marks={own}
+                      lines={lines}
+                      onPick={onPick}
+                      figure={figure}
+                      onAspect={setAspect}
+                    />
+                  </div>
+                ) : (
+                  // A written document is its own source, shown as written.
+                  <div className="segment-page">
+                    <SourceText
+                      text={segment.text}
+                      plain={mediaType === 'text/plain' || mediaType === 'text/csv'}
+                      marks={own}
+                      onPick={onPick}
+                    />
+                  </div>
+                )}
+                {segment.image_key && (
+                  // The page is the source; the words read from it are there to check. A claim
+                  // read from a figure has no box: its words are in the text, so the text opens.
+                  <details
+                    key={`${at}:${litWithoutBox}`}
+                    className="segment-read"
+                    open={litWithoutBox}
+                  >
+                    <summary>{t('viewer.readText')}</summary>
+                    <p className="segment-text">
+                      {marked({ start: 0, text: segment.text }, own, onPick)}
+                    </p>
+                  </details>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

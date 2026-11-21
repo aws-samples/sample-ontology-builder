@@ -245,6 +245,10 @@ export default {
     metaAnalysis: ' · Analysis v{{version}} (on knowledge v{{knowledge}}, {{model}})',
     openOriginal: 'Open original',
     reanalyze: 'Analyze again',
+    instructions: 'What to look for this time (optional)',
+    instructionsHint: 'e.g. table footnotes and units in detail; contract terms and deadlines',
+    reanalyzeStart: 'Start analysis',
+    cancel: 'Cancel',
     confirmDelete: 'Delete from source, analysis and graph',
     delete: 'Delete',
     stages: 'Analysis stages',
@@ -309,6 +313,8 @@ export default {
   },
   viewer: {
     zoom: 'Document zoom',
+    fitPage: 'Fit page',
+    zoomHint: 'Ctrl/⌘ + wheel to zoom; drag a zoomed page to move it',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
     fitWidth: 'Fit width',
@@ -326,6 +332,8 @@ export default {
     readText: 'Recognized text',
   },
   reading: {
+    figureOnPage: 'Show on page',
+    figureCrop: '{{kind}} region',
     checks: '{{count}} additional readings',
     checkIncomplete: 'This reading could not be completed.',
     transcriptions: 'Text read from the image',

@@ -236,6 +236,10 @@ export default {
     metaAnalysis: ' · 분석 v{{version}} (지식 v{{knowledge}} 기준, {{model}})',
     openOriginal: '원본 열기',
     reanalyze: '다시 분석',
+    instructions: '이번 분석에서 더 살펴볼 것 (선택)',
+    instructionsHint: '예: 표의 각주와 단위까지 꼼꼼히, 계약 조건과 기한 위주로',
+    reanalyzeStart: '다시 분석 시작',
+    cancel: '취소',
     confirmDelete: '원문·분석·그래프에서 모두 지우기',
     delete: '삭제',
     stages: '분석 단계',
@@ -297,6 +301,8 @@ export default {
   },
   viewer: {
     zoom: '원문 배율',
+    fitPage: '쪽 맞춤',
+    zoomHint: 'Ctrl/⌘ + 휠로 확대, 확대한 쪽은 끌어서 이동',
     zoomIn: '확대',
     zoomOut: '축소',
     fitWidth: '너비 맞춤',
@@ -314,6 +320,8 @@ export default {
     readText: '판독한 글자',
   },
   reading: {
+    figureOnPage: '쪽에서 보기',
+    figureCrop: '{{kind}} 영역',
     checks: '추가 판독 {{count}}회',
     checkIncomplete: '이 부분은 확인을 완료하지 못했습니다.',
     transcriptions: '이미지에서 읽은 원문',

@@ -40,6 +40,8 @@ export type DocumentRecord = {
   segments: number;
   extracted: number;
   analysis_version: number | null;
+  /** What the editor asked its latest analysis to look for (empty: nothing added). */
+  instructions?: string;
   error: string;
   /** Pieces of the current analysis that could not be read, each with why: the analysis
    * is of the rest, so it is partial. */
@@ -75,6 +77,8 @@ export type Figure = {
   title: string;
   description: string;
   facts: string[];
+  /** Where on the page it is, when the reading said (fractions of the page). */
+  box?: Box | null;
 };
 
 /** What the page is about, read from its image and text together. */
@@ -322,8 +326,12 @@ export const documentsApi = {
     request<DocumentAnalysis>(
       `${one(projectId, id)}/analysis${version ? `?version=${version}` : ''}`,
     ),
-  reanalyze: (projectId: string, id: string) =>
-    request<DocumentRecord>(`${one(projectId, id)}/reanalyze`, { method: 'POST' }),
+  /** Analyze again; `instructions` say what to look for this time (the rules stay). */
+  reanalyze: (projectId: string, id: string, instructions = '') =>
+    request<DocumentRecord>(`${one(projectId, id)}/reanalyze`, {
+      method: 'POST',
+      body: JSON.stringify({ instructions }),
+    }),
   remove: (projectId: string, id: string) =>
     request<void>(one(projectId, id), { method: 'DELETE' }),
 };
