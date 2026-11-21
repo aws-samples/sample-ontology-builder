@@ -51,11 +51,10 @@ from application.documents.document_pipeline import batches
 from application.settings import Settings
 from core.documents.extract import (
     Validated,
+    batch_part,
     bedrock_invoke,
     extract_split,
-    joined,
     ontology_context,
-    validate,
 )
 from core.documents.page_text import read_page_text
 from core.documents.pages import analyze_page, with_analysis
@@ -64,6 +63,7 @@ from core.documents.reading import read_segment
 from core.documents.rendering import OFFICE_TYPES, combine_rendering, on_rendered_pages
 from core.documents.resolve import merge_within
 from core.knowledge.model import KnowledgeSnapshot
+from core.project_graph.structure import structured_segments
 
 
 class Budget:
@@ -87,6 +87,7 @@ def read_document(
     rendered: Path | None,
     budget: Budget,
     model: str,
+    language: str = "ko",
 ) -> tuple[Validated, dict[str, Any]]:
     """The document read as the worker reads it: what it extracted, validated."""
     prepared = prepare(path.name, media_type, path.read_bytes())
@@ -113,36 +114,31 @@ def read_document(
 
     def page(index: int) -> tuple[int, Any]:
         segment = segments[index]
-        analysis = analyze_page(segment, prepared.images.get(index), budget.converse, model)
+        analysis = analyze_page(
+            segment, prepared.images.get(index), budget.converse, model, language
+        )
         return index, with_analysis(segment, analysis)
 
+    # What the worker reads by code (typed tables, schema rows) is no model's to extract.
+    typed = structured_segments(list(segments.values()))
     for number, batch in enumerate(batches(list(segments.values())), start=1):
+        batch = [i for i in batch if i not in typed]
+        if not batch:
+            continue
         first = segments[batch[0]]
         if len(batch) == 1 and first.image_key is None:
-            reading = read_segment(first, context, budget.converse, model, whole=len(segments) == 1)
+            reading = read_segment(
+                first, context, budget.converse, model, len(segments) == 1, language
+            )
             pieces = reading.pieces
         else:
             with ThreadPoolExecutor(8) as pool:
                 for index, segment in pool.map(page, batch):
                     segments[index] = segment
             pieces = extract_split(
-                [segments[i] for i in batch], context, bedrock_invoke(budget, model)
+                [segments[i] for i in batch], context, bedrock_invoke(budget, model, language)
             )
-        whole = {s.index: s for s in segments.values()}
-        parts.append(
-            joined(
-                [
-                    validate(
-                        extraction,
-                        [whole[i] for i in dict.fromkeys(s.index for s in read)],
-                        known,
-                        approved,
-                        f"b{number}p{n}-",
-                    )
-                    for n, (read, extraction) in enumerate(pieces, start=1)
-                ]
-            )
-        )
+        parts.append(batch_part(pieces, list(segments.values()), known, approved, number))
     facts = {
         "segments": len(segments),
         "pages_with_image": len(prepared.images),
@@ -283,6 +279,9 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--budget", type=int, default=80)
     parser.add_argument(
+        "--language", default="ko", help="the project's base language the reading writes in"
+    )
+    parser.add_argument(
         "--only", default="", help="read only the cases whose file this regular expression finds in"
     )
     parser.add_argument(
@@ -327,7 +326,9 @@ def main() -> None:
             )
             facts = {"rescored_from": str(args.rescore)}
         else:
-            read, facts = read_document(path, case["media_type"], snapshot, rendered, budget, model)
+            read, facts = read_document(
+                path, case["media_type"], snapshot, rendered, budget, model, args.language
+            )
         result = score(case, read)
         result.pop("_")
         result.update(

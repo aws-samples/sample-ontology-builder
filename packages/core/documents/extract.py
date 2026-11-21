@@ -411,6 +411,33 @@ def joined(parts: list[Validated]) -> Validated:
     )
 
 
+def batch_part(
+    pieces: list[Piece],
+    segments: list[Segment],
+    known_concepts: set[str],
+    approved_relations: set[str],
+    number: int,
+) -> Validated:
+    """A batch's pieces (extract_split, or a text segment's reading) validated against
+    their segments and joined into the batch's part. A piece's quotes are found in its
+    segments' whole text; a batch read in pieces numbers each piece's ids apart, as
+    separate batches would be. The worker's extraction and the eval harness both read a
+    batch so."""
+    whole = {s.index: s for s in segments}
+    return joined(
+        [
+            validate(
+                extraction,
+                [whole[i] for i in dict.fromkeys(s.index for s in read)],
+                known_concepts,
+                approved_relations,
+                f"b{number}-" if len(pieces) == 1 else f"b{number}p{n}-",
+            )
+            for n, (read, extraction) in enumerate(pieces, start=1)
+        ]
+    )
+
+
 def validate(
     extraction: Extraction,
     segments: list[Segment],
