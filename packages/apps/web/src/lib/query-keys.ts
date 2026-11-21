@@ -17,6 +17,14 @@ export const keys = {
   projects: ['projects'] as const,
   /** Everything read of one project. */
   project,
+  /** The gap queue: what the answers could not say, gathered for editors. */
+  gaps: (projectId: string) => [...project(projectId), 'gaps'] as const,
+  /** An answer's words rewritten in another language (they belong to the project). */
+  answerWording: (projectId: string, questionId: string, ...of: unknown[]) =>
+    [...project(projectId), 'answer-wording', questionId, ...of] as const,
+  /** A source graph node's evidence, at the analysis version it was read from. */
+  sourceEvidence: (projectId: string, ...of: unknown[]) =>
+    [...project(projectId), 'source-knowledge-evidence', ...of] as const,
   projectGraph: (projectId: string) => [...knowledge(projectId), 'project-graph'] as const,
   projectDetail: (projectId: string) => [...project(projectId), 'detail'] as const,
   decisions: (projectId: string, ...of: unknown[]) =>

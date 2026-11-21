@@ -30,20 +30,23 @@ export function SourceMapping({
   const save = useMutation({
     mutationFn: () => {
       const concept = existing || name;
-      return request<ChangeSet>(`/projects/${projectId}/knowledge/source-graph/mapping`, {
-        method: 'POST',
-        body: JSON.stringify({
-          document_id: node.source.document_id,
-          analysis_version: node.source.analysis_version,
-          page: node.page,
-          node: node.id,
-          concept,
-          new_concept: !existing,
-          table,
-          columns,
-          base_version: snapshot.version,
-        }),
-      });
+      return request<ChangeSet>(
+        `/projects/${encodeURIComponent(projectId)}/knowledge/source-graph/mapping`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            document_id: node.source.document_id,
+            analysis_version: node.source.analysis_version,
+            page: node.page,
+            node: node.id,
+            concept,
+            new_concept: !existing,
+            table,
+            columns,
+            base_version: snapshot.version,
+          }),
+        },
+      );
     },
   });
   const valid =

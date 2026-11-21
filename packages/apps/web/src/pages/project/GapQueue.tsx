@@ -1,3 +1,4 @@
+import { keys } from '../../lib/query-keys';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ChevronDown, EyeOff, RefreshCw, ScanSearch, Sparkles, Wrench } from 'lucide-react';
@@ -27,7 +28,7 @@ type Gap = {
 type Queue = { built_at: string; days: number; read: number; signalled: number; gaps: Gap[] };
 
 const gapsOf = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/gaps`;
-const QUEUE = (projectId: string) => ['project', projectId, 'gaps'] as const;
+const QUEUE = keys.gaps;
 
 function GapCard({
   gap,
