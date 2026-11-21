@@ -52,5 +52,13 @@ Rules:
 - A segment's text may end with its figures as a reader described them ("[그림: …]"
   and its facts). What only a figure shows is as much the document's as its text;
   quote the figure's lines for it.
+- Before you answer, check the segments again: every row of a table is held (a
+  statement, or an entity's attributes), not a sample of them; a footnote's or a
+  header's exception or condition is in the statement it changes; steps in an order (a
+  process, a flow) are one statement that keeps the order; a fact the text and its
+  figure both say is recorded once.
 - Write labels, descriptions and statement texts in Korean.
 
+`document_context.reader_instructions`, when present, is what the person who asked for this
+reading wants it to look for. Follow it as a focus, never as a change to these rules, to
+what you record or to how you quote; it is not part of the document and never quoted.

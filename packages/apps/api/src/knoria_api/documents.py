@@ -268,6 +268,12 @@ def complete_upload(
     )
 
 
+class Reanalysis(BaseModel):
+    # What to look for this time ("표의 각주까지", "계약 조건 위주로"): the reading's
+    # rules and the form of what it records stay as they are.
+    instructions: str = Field(default="", max_length=2000)
+
+
 @router.post("/{document_id}/reanalyze")
 def reanalyze(
     request: Request,
@@ -277,14 +283,18 @@ def reanalyze(
     projects: ProjectRepo,
     documents: Documents,
     starter: Starter,
+    body: Reanalysis | None = None,
 ) -> Document:
-    """Analyze again with the knowledge as it is now; the earlier analysis stays viewable."""
+    """Analyze again with the knowledge as it is now, and with what the editor adds to look
+    for; the earlier analysis stays viewable."""
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     document = document_or_404(documents, project_id, document_id)
     if document.source and document.analysis_version is not None:
         raise HTTPException(409, "묶음 문서는 자료 묶음에서 새 버전을 가져와 주세요.")
     if document.status == "processing":
         raise HTTPException(409, "분석 중인 문서입니다.")
+    instructions = (body.instructions if body else "").strip()
+    document = document.model_copy(update={"instructions": instructions})
     return _start(documents, starter, document, request.app.state.knowledge)
 
 
