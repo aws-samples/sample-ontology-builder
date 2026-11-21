@@ -36,6 +36,7 @@ import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
 import {
   AccountRecovery,
   CfnManagedLoginBranding,
+  type CfnUserPool,
   ManagedLoginVersion,
   OAuthScope,
   UserPool,
@@ -1926,9 +1927,12 @@ export class AppStack extends Stack {
     // The same headers on the app, the API, the steward and the answerer.
     // CDK names the policy (and the distribution's origin access control) by its path,
     // which begins with the stack's name: the install's, so another install's differs.
+    // The sign-in domain as its name is made (addDomain above), not domain.baseUrl(): the
+    // same address, without the headers waiting on the domain, so the pool's invitation
+    // can name the app (the distribution) with no cycle.
     const responseHeadersPolicy = webSecurityHeaders(this, 'SecurityHeaders', {
       region: this.region,
-      cognitoDomain: domain.baseUrl(),
+      cognitoDomain: `https://${names.cognitoDomainPrefix}-${this.account}.auth.${this.region}.amazoncognito.com`,
       csvUploadBucket: props.datalake.bucketName,
       documentBucket: props.documents.bucketName,
       realtimeUrl: realtime.url,
@@ -2002,6 +2006,27 @@ export class AppStack extends Stack {
       },
     });
     const appUrl = `https://${distribution.distributionDomainName}`;
+    // An administrator created by AdminCreateUser (a CloudShell install's first sign-in,
+    // scripts/cloudshell/build-deploy.sh) is mailed where to sign in, as whom, and the
+    // temporary password Cognito makes them change there. Cognito requires both
+    // placeholders; the app itself creates no users.
+    (userPool.node.defaultChild as CfnUserPool).addPropertyOverride(
+      'AdminCreateUserConfig.InviteMessageTemplate',
+      {
+        EmailSubject: 'Knoria 초대 · Knoria invitation',
+        EmailMessage: [
+          'Knoria에 초대되었습니다.<br><br>',
+          `주소: <a href="${appUrl}/">${appUrl}</a><br>`,
+          '사용자 이름: {username}<br>',
+          '임시 비밀번호: {####}<br><br>',
+          '처음 로그인할 때 새 비밀번호를 정합니다. 임시 비밀번호는 7일 뒤 만료됩니다.<br><br>',
+          '---<br><br>',
+          `You have been invited to Knoria at <a href="${appUrl}/">${appUrl}</a>.<br>`,
+          'Username: {username}<br>Temporary password: {####}<br>',
+          'You set a new password at your first sign-in; the temporary one expires in 7 days.',
+        ].join(''),
+      },
+    );
 
     // The client comes after the distribution so its domain can be a callback URL.
 

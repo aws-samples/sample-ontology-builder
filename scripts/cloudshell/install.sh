@@ -51,6 +51,13 @@ short_region() {  # region -> its short code
   echo "$code"
 }
 
+# The first sign-in's temporary password, the same for every install (the operator's choice,
+# 2026-11-20): the build creates the sign-in and Cognito mails it (the pool's invitation,
+# packages/infra/stacks/app-stack.ts); it is changed at the first sign-in and lapses unused
+# after the pool's temporary-password validity (7 days).
+# shellcheck disable=SC2034  # read by deploy.sh and build-deploy.sh, which source this
+TEMP_PASSWORD="TempPass123!"
+
 install_names() {  # id -> the install's names, as install-names.ts makes them
   INSTALL_ID=$1
   EDGE_STACK="Knoria-$1-Edge"

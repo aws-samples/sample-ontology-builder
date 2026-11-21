@@ -91,9 +91,12 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
 
    끝나면 설치 ID, 리전, 스택 이름, 고객 역할이 신뢰할 worker 역할 ARN, 앱 URL, 첫
    로그인(사용자 이름과 임시 비밀번호)을 출력한다. `--admin-email`을 주지 않으면 물어본다(새
-   설치는 꼭 받는다. 다시 배포할 때는 Enter로 건너뛴다). 임시 비밀번호는 모든 설치에서
-   `TempPass123!`이고, 첫 로그인에서 새 비밀번호로 바꿔야 들어간다. 쓰지 않으면 7일 뒤
-   만료된다. 앱 URL과 메일을 아는 사람이 먼저 로그인할 수 있으니 배포가 끝나면 바로 로그인한다. 알람 메일(`KNORIA_ALARM_EMAIL`, 기본은 `--admin-email`)로 온 SNS 구독
+   설치는 꼭 받는다. 다시 배포할 때는 Enter로 건너뛴다). 첫 로그인은 빌드가 스택을 올린 뒤
+   만들고(`scripts/cloudshell/build-deploy.sh` 8단계, 이미 있으면 그대로 둔다), Cognito가 그
+   메일로 초대장(앱 주소, 사용자 이름, 임시 비밀번호)을 보낸다. 그래서 CloudShell 세션이
+   중간에 끝나도 메일은 온다. 임시 비밀번호는 모든 설치에서 `TempPass123!`이고, 첫 로그인에서
+   새 비밀번호로 바꿔야 들어간다. 쓰지 않으면 7일 뒤 만료된다. 앱 URL과 메일을 아는 사람이
+   먼저 로그인할 수 있으니 메일이 오면 바로 로그인한다. 알람 메일(`KNORIA_ALARM_EMAIL`, 기본은 `--admin-email`)로 온 SNS 구독
    확인을 누른다.
 
 소스는 zip 대신 S3(`--source s3://bucket/knoria.zip`)나 공개 Git URL
@@ -103,7 +106,7 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
 
 | 옵션 | 기본 | 뜻 |
 |---|---|---|
-| `--admin-email`, `--admin-username` | 묻는다, 메일의 `@` 앞 | 첫 로그인(임시 비밀번호 `TempPass123!`, 첫 로그인에서 바꾼다). 이미 있으면 그대로 둔다 |
+| `--admin-email`, `--admin-username` | 묻는다, 메일의 `@` 앞 | 첫 로그인. 빌드가 만들고 Cognito가 초대 메일(앱 주소, 임시 비밀번호 `TempPass123!`)을 보낸다. 첫 로그인에서 바꾼다. 이미 있으면 그대로 둔다 |
 | `--env-file FILE` | 없음 | `KNORIA_NAME=value` 줄로 기본 설정을 덮는다(local.env 형식, `KNORIA_INITIAL_*`는 무시) |
 | `--mcp-callback-urls` | 없음 | MCP OAuth callback([MCP.md](MCP.md)). 없으면 원격 MCP 엔드포인트를 만들지 않는다(아래 "원격 MCP") |
 | `--mcp-allowed-origins` | 빈 값 | MCP 브라우저 origin. 빈 값은 모두 거절 |
@@ -292,11 +295,12 @@ bash deploy.sh --info
 
 - **Ctrl-C**: 빌드를 멈추고 CodeBuild 스택을 지운다. cdk가 배포하던 스택은 CloudFormation이
   스스로 마치거나 되돌린다. 가라앉은 뒤 다시 배포한다.
-- **CloudShell 세션 종료**(입력 없이 20–30분): 빌드는 계속 돈다. CloudShell을 다시 열고
-  이어 받는다. 끝나면 CodeBuild 스택을 지우고 첫 로그인을 만든다.
+- **CloudShell 세션 종료**(입력 없이 20–30분): 빌드는 계속 돌고, 첫 로그인도 빌드가 만들어
+  메일로 보낸다. 남는 것은 CodeBuild 스택뿐이다. CloudShell을 다시 열고 이어 받으면 빌드가
+  끝난 뒤 그 스택을 지운다.
 
   ```bash
-  cd knoria && bash deploy.sh --follow --region <리전> --install-id <ID> --admin-email you@example.com
+  cd knoria && bash deploy.sh --follow --region <리전> --install-id <ID>
   ```
 
 - 빌드가 도는 동안 `deploy.sh`를 다시 실행하면 두 번 시작하지 않고 `--follow`를 안내한다.
