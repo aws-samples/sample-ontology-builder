@@ -95,7 +95,7 @@ import {
   RuntimeAuthorizerConfiguration,
   RuntimeNetworkConfiguration,
 } from 'aws-cdk-lib/aws-bedrockagentcore';
-import { SubnetType, type ISecurityGroup, type IVpc } from 'aws-cdk-lib/aws-ec2';
+import { SecurityGroup, SubnetType, type ISecurityGroup, type IVpc } from 'aws-cdk-lib/aws-ec2';
 import { BlockPublicAccess, Bucket, BucketEncryption, type IBucket } from 'aws-cdk-lib/aws-s3';
 import { type ISecret, Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
@@ -1315,6 +1315,17 @@ export class AppStack extends Stack {
       environment: {
         KNORIA_RENDERER_VERSION: rendererReader(props.repoRoot),
       },
+      // The converter parses untrusted files, and Lambda refuses the filter that would
+      // keep it from opening sockets: its subnet has no path out but the S3 gateway
+      // (its signed links), so a document cannot reach the Internet.
+      vpc: props.graph.vpc,
+      vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
+      securityGroups: [
+        new SecurityGroup(this, 'DocumentRendererGroup', {
+          vpc: props.graph.vpc,
+          description: 'Office renderer: out to the S3 gateway alone (isolated subnets)',
+        }),
+      ],
     });
     // Its role reads no documents: the worker gives it signed links for the one it renders
     // (packages/adapters/execution/office_renderer.py). The converter it runs parses

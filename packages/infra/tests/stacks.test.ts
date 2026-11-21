@@ -1727,6 +1727,9 @@ describe('app', () => {
       .flatMap((p) => p.Properties.PolicyDocument.Statement)
       .filter((s) => [s.Action].flat().some((action: string) => action.startsWith('s3:')));
     expect(statements).toEqual([]);
+    // In the isolated subnets: no path out but the S3 gateway its links go through.
+    expect(fn.Properties.VpcConfig.SubnetIds.length).toBeGreaterThan(0);
+    expect(fn.Properties.VpcConfig.SecurityGroupIds.length).toBe(1);
     expect(id).toContain('DocumentRenderer');
   });
 

@@ -66,8 +66,18 @@ def restrict() -> None:
         lib.seccomp_release(context)
 
 
+def say(message: str) -> None:
+    """A line the renderer may log: this module's own words, never the document's."""
+    print(f"converter: {message}", file=sys.stderr, flush=True)
+
+
 def render(source: Path, destination: Path) -> None:
-    restrict()
+    try:
+        restrict()
+    except (OSError, RuntimeError) as error:
+        # Lambda refuses the filter (as it refuses prctl): its sockets are then the
+        # renderer's, whose subnet has no path out but S3 (infra: DocumentRenderer).
+        say(f"sockets not filtered ({error}); the renderer's network has no internet path")
     import uno
 
     def prop(name, value):
@@ -179,4 +189,9 @@ def render(source: Path, destination: Path) -> None:
 
 
 if __name__ == "__main__":
-    render(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    try:
+        render(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    except Exception as error:
+        # Its type alone: a message may quote the document.
+        say(f"failed: {type(error).__name__}")
+        raise SystemExit(1) from None
