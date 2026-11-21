@@ -413,7 +413,7 @@ export function DocumentViewer({
   const presentation = /presentation|powerpoint/.test(mediaType);
   const position = shown.findIndex((item) => item.index === at);
   // A presentation's rendered pages are its slides.
-  const railPlace = (item: OutlineItem) =>
+  const railPlace = (item: Pick<OutlineItem, 'kind' | 'page' | 'index' | 'start_s' | 'end_s'>) =>
     item.kind === 'page' && presentation && item.page !== null
       ? t('place.slide', { number: item.page })
       : segmentPlace(item);
@@ -520,30 +520,6 @@ export function DocumentViewer({
         if (event.key === '0') setZoom(100);
       }}
     >
-      {views.length > 1 && (
-        <div className="viewer-views" role="tablist" aria-label={t('viewer.views')}>
-          {views.map((v) => {
-            const key = v.own ? 'own' : 'drawn';
-            const count = v.items.reduce((sum, item) => sum + item.evidence, 0);
-            return (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={v === view}
-                onClick={() => {
-                  if (v === view) return;
-                  const back = lastOf.current[key];
-                  onGo(v.items.some((item) => item.index === back) ? back! : v.items[0].index);
-                }}
-              >
-                {t(v.own ? 'viewer.ownText' : presentation ? 'viewer.slides' : 'viewer.pages')}
-                {count > 0 && <span className="viewer-views-count">{count}</span>}
-              </button>
-            );
-          })}
-        </div>
-      )}
       <div className="viewer-bar">
         <button
           type="button"
@@ -677,9 +653,46 @@ export function DocumentViewer({
           mediaType={mediaType}
         />
       )}
-      <div className="viewer-stage" data-rail={shown.length > 1 || undefined}>
-        {shown.length > 1 && (
+      <div className="viewer-stage" data-rail={shown.length > 1 || views.length > 1 || undefined}>
+        {(shown.length > 1 || views.length > 1) && (
           <nav className="viewer-strip viewer-rail" aria-label={t('viewer.strip')}>
+            {views.length > 1 && (
+              // The file's two views, small at the rail's top: its pages, its own text.
+              <div className="viewer-views" role="tablist" aria-label={t('viewer.views')}>
+                {views.map((v) => {
+                  const key = v.own ? 'own' : 'drawn';
+                  const count = v.items.reduce((sum, item) => sum + item.evidence, 0);
+                  const name = t(
+                    v.own ? 'viewer.ownText' : presentation ? 'viewer.slides' : 'viewer.pages',
+                  );
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={v === view}
+                      aria-label={count ? t('viewer.viewCount', { name, count }) : name}
+                      title={count ? t('viewer.viewCount', { name, count }) : name}
+                      onClick={() => {
+                        if (v === view) return;
+                        const back = lastOf.current[key];
+                        onGo(
+                          v.items.some((item) => item.index === back) ? back! : v.items[0].index,
+                        );
+                      }}
+                    >
+                      {t(
+                        v.own
+                          ? 'viewer.ownTextShort'
+                          : presentation
+                            ? 'viewer.slides'
+                            : 'viewer.pages',
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {[view].map(({ items, own }) =>
               items.map((item) => (
                 <button
@@ -732,10 +745,10 @@ export function DocumentViewer({
               <section
                 className="segment"
                 style={{ zoom: zoom / 100 }}
-                aria-label={segmentPlace(segment)}
+                aria-label={railPlace(segment)}
               >
                 <header>
-                  <span>{segmentPlace(segment)}</span>
+                  <span>{railPlace(segment)}</span>
                   {segment.title && <strong>{segment.title}</strong>}
                 </header>
                 {spoken ? (

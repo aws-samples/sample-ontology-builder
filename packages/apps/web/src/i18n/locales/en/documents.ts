@@ -312,6 +312,8 @@ export default {
     pendingTitle: 'Pending changes from this document',
   },
   viewer: {
+    ownTextShort: 'Text',
+    viewCount: '{{name}} · {{count}} evidence',
     views: 'Views',
     pages: 'Pages',
     slides: 'Slides',
