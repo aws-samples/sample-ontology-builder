@@ -9,7 +9,13 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   documentsApi,
@@ -395,14 +401,24 @@ export function DocumentViewer({
     });
   const [aspect, setAspect] = useState<number | null>(null);
   const queryClient = useQueryClient();
-  const position = outline.findIndex((item) => item.index === at);
+  // An Office file's rendered pages and its own text are two views of it, a tab each:
+  // the one shown is the one the piece read is of, and moving stays within it.
+  const views = useMemo(() => railGroups(outline), [outline]);
+  const view = views.find((v) => v.items.some((item) => item.index === at)) ?? views[0];
+  const shown = view.items;
+  const lastOf = useRef<Record<string, number>>({});
+  useEffect(() => {
+    lastOf.current[view.own ? 'own' : 'drawn'] = at;
+  }, [at, view.own]);
+  const presentation = /presentation|powerpoint/.test(mediaType);
+  const position = shown.findIndex((item) => item.index === at);
   // A presentation's rendered pages are its slides.
   const railPlace = (item: OutlineItem) =>
-    item.kind === 'page' && /presentation|powerpoint/.test(mediaType) && item.page !== null
+    item.kind === 'page' && presentation && item.page !== null
       ? t('place.slide', { number: item.page })
       : segmentPlace(item);
   const go = (step: number) => {
-    const next = outline[position + step];
+    const next = shown[position + step];
     if (next) onGo(next.index);
   };
   const own = marks.filter((m) => m.evidence.segment === at);
@@ -437,11 +453,11 @@ export function DocumentViewer({
   // The pages before and after are fetched ahead, so turning a page shows it at once.
   useEffect(() => {
     for (const step of [-1, 1]) {
-      const near = outline[position + step];
+      const near = shown[position + step];
       if (near?.has_image)
         void queryClient.prefetchQuery(pageQuery(projectId, documentId, near.index, version));
     }
-  }, [queryClient, outline, position, projectId, documentId, version]);
+  }, [queryClient, shown, position, projectId, documentId, version]);
   // Ctrl/⌘ and the wheel zoom the page where the pointer is (not the browser's page).
   useEffect(() => {
     const el = canvas.current;
@@ -504,6 +520,30 @@ export function DocumentViewer({
         if (event.key === '0') setZoom(100);
       }}
     >
+      {views.length > 1 && (
+        <div className="viewer-views" role="tablist" aria-label={t('viewer.views')}>
+          {views.map((v) => {
+            const key = v.own ? 'own' : 'drawn';
+            const count = v.items.reduce((sum, item) => sum + item.evidence, 0);
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={v === view}
+                onClick={() => {
+                  if (v === view) return;
+                  const back = lastOf.current[key];
+                  onGo(v.items.some((item) => item.index === back) ? back! : v.items[0].index);
+                }}
+              >
+                {t(v.own ? 'viewer.ownText' : presentation ? 'viewer.slides' : 'viewer.pages')}
+                {count > 0 && <span className="viewer-views-count">{count}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="viewer-bar">
         <button
           type="button"
@@ -518,21 +558,22 @@ export function DocumentViewer({
           value={at}
           onChange={(event) => onGo(Number(event.target.value))}
         >
-          {outline.map((item) => (
+          {shown.map((item) => (
             <option key={item.index} value={item.index}>
-              {segmentPlace(item)}
-              {item.title ? ` · ${item.title}` : ''}
+              {view.own && item.kind === 'section' && item.title ? '' : railPlace(item)}
+              {item.title && !(view.own && item.kind === 'section') ? ' · ' : ''}
+              {item.title}
               {item.evidence ? t('viewer.optionEvidence', { count: item.evidence }) : ''}
             </option>
           ))}
         </select>
         <span className="viewer-count">
-          {position + 1} / {outline.length}
+          {position + 1} / {shown.length}
         </span>
         <button
           type="button"
           aria-label={t('viewer.next')}
-          disabled={position >= outline.length - 1}
+          disabled={position >= shown.length - 1}
           onClick={() => go(1)}
         >
           <ChevronRight size={16} aria-hidden="true" />
@@ -636,16 +677,11 @@ export function DocumentViewer({
           mediaType={mediaType}
         />
       )}
-      <div className="viewer-stage" data-rail={outline.length > 1 || undefined}>
-        {outline.length > 1 && (
+      <div className="viewer-stage" data-rail={shown.length > 1 || undefined}>
+        {shown.length > 1 && (
           <nav className="viewer-strip viewer-rail" aria-label={t('viewer.strip')}>
-            {railGroups(outline).map(({ items, own }) => [
-              own && (
-                <p key="own" className="viewer-rail-group">
-                  {t('viewer.ownText')}
-                </p>
-              ),
-              ...items.map((item) => (
+            {[view].map(({ items, own }) =>
+              items.map((item) => (
                 <button
                   key={item.index}
                   type="button"
@@ -677,7 +713,7 @@ export function DocumentViewer({
                   </span>
                 </button>
               )),
-            ])}
+            )}
           </nav>
         )}
         <div

@@ -312,6 +312,9 @@ export default {
     pendingTitle: 'Pending changes from this document',
   },
   viewer: {
+    views: 'Views',
+    pages: 'Pages',
+    slides: 'Slides',
     ownText: 'Original text',
     recording: 'Original recording',
     playFrom: 'Play from {{time}}',

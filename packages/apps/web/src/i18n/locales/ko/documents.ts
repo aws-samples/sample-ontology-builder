@@ -300,6 +300,9 @@ export default {
     pendingTitle: '이 문서에서 온 검토 대기 제안',
   },
   viewer: {
+    views: '원문 보기',
+    pages: '페이지',
+    slides: '슬라이드',
     ownText: '원문 텍스트',
     recording: '녹음·녹화 원본',
     playFrom: '{{time}}부터 재생',
