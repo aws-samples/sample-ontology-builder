@@ -33,7 +33,7 @@ MAX_FILE_BYTES = 500 * 1024**2
 INSPECT_BYTES = 32 * 1024**2
 # A CSV the model also reads as a document, its rows as text. One past it is kept as a
 # table for calculation only: its rows would be more pages than a document may have
-# (document_pipeline.MOST_PAGES of prepare.MAX_SECTION_CHARS).
+# (prepare.MAX_PAGES of prepare.MAX_SECTION_CHARS).
 TABLE_DOCUMENT_BYTES = 1024**2
 TEXT_TYPES = {
     ".md": "text/markdown",

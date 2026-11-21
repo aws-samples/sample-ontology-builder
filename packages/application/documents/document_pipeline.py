@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol, cast
 
+import core.documents.prepare as preparing
 from application.analysis.analysis import QueryFactory
 from application.artifacts import ArtifactStore
 from application.documents.content_snapshot import snapshot_legacy_content
@@ -83,7 +84,12 @@ from core.documents.overview import Invoke as OverviewInvoke
 from core.documents.overview import OverviewDraft, summarize_document
 from core.documents.page_text import ReadFn, read_page_text, read_prompt
 from core.documents.pages import analyze_page, with_analysis
-from core.documents.prepare import Prepared, UnsupportedDocument, prepare
+from core.documents.prepare import (
+    Prepared,
+    UnsupportedDocument,
+    prepare,
+    too_many_pages,
+)
 from core.documents.rdf import document_graph
 from core.documents.reading import PROMPT_VERSION as READING_PROMPT_VERSION
 from core.documents.reading import SegmentReading, read_segment, structural_page
@@ -129,9 +135,6 @@ PAGE_WORKERS = 30
 # A local run asks after a recording's transcript this often (the state machine waits its own).
 TRANSCRIPTION_POLL_S = 5.0
 TRANSCRIPTION_MOST_S = 2 * 3600.0
-# The most pages (segments) a document may have: past it, it is refused by its code
-# before any page is read.
-MOST_PAGES = 300
 # The OCR image the worker's pages are read with (the stack stamps its sources' digest):
 # a page read by another is read again.
 OCR_READER = os.environ.get("KNORIA_OCR_READER", "")
@@ -578,11 +581,8 @@ class DocumentPipeline:
             ]
         )
         segments = list(prepared.segments)
-        if len(segments) > MOST_PAGES:
-            raise UnsupportedDocument(
-                f"[document.too_many_pages] 쪽이 너무 많습니다({len(segments)}쪽). "
-                f"최대 {MOST_PAGES}쪽까지 분석합니다."
-            )
+        if len(segments) > preparing.MAX_PAGES:
+            raise too_many_pages(len(segments))
         for index, image in prepared.images.items():
             key = page_key(document.project_id, document.id, index, version)
             self.files.write(key, image, "image/png")

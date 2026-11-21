@@ -858,9 +858,9 @@ def test_a_scanned_page_is_read_once_so_a_run_cut_short_goes_on_from_where_it_wa
 def test_a_document_past_the_pages_it_may_have_is_refused_by_its_code(
     documents_app, client, project_id, as_user, monkeypatch
 ):
-    from application.documents import document_pipeline
+    from core.documents import prepare
 
-    monkeypatch.setattr(document_pipeline, "MOST_PAGES", 2)
+    monkeypatch.setattr(prepare, "MAX_PAGES", 2)
     document_id = upload_scan(documents_app, client, project_id, as_user, pages=3)
     done = client.post(
         f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")

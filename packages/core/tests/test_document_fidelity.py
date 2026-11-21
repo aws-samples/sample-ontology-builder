@@ -295,3 +295,32 @@ def test_a_long_document_s_overview_reads_its_segments_readings_not_its_text_aga
     for finding in result.overview.findings:
         [evidence] = finding.evidence
         assert segments[evidence.segment].text[evidence.start : evidence.end] == evidence.quote
+
+
+def test_an_office_file_past_the_page_limit_is_refused_before_its_pictures_are_read(
+    monkeypatch,
+):
+    """Every embedded picture is a page to read: past the limit the file is refused by
+    its code as the pictures are added, none of them encoded past it."""
+    import core.documents.prepare as preparing
+    from core.documents.prepare import UnsupportedDocument, prepare
+
+    doc = Document()
+    doc.add_paragraph("본문")
+    for shade in range(4):  # four pictures, each its own (the same one is stored once)
+        picture = io.BytesIO()
+        Image.new("RGB", (4, 4), (shade * 60, 0, 0)).save(picture, format="PNG")
+        doc.add_picture(io.BytesIO(picture.getvalue()))
+    out = io.BytesIO()
+    doc.save(out)
+    encoded = []
+    real = preparing._png
+    monkeypatch.setattr(preparing, "_png", lambda data: encoded.append(1) or real(data))
+    monkeypatch.setattr(preparing, "MAX_PAGES", 3)
+    with pytest.raises(UnsupportedDocument, match=r"document\.too_many_pages"):
+        prepare(
+            "a.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            out.getvalue(),
+        )
+    assert len(encoded) <= 2
