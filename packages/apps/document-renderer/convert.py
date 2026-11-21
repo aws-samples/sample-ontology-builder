@@ -52,9 +52,16 @@ def convert(source: Path, destination: Path, timeout: int = 240) -> None:
         os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
         raise TimeoutError("Office conversion exceeded its time limit") from None
+    said = [
+        line.decode(errors="replace")
+        for line in (_err or b"").splitlines()
+        if line.startswith(b"converter: ")
+    ]
+    for line in said:
+        print(line, file=sys.stderr)
     if process.returncode or not destination.is_file():
-        # Converter output may contain document content; do not return it to logs/errors.
-        raise ValueError("Office conversion failed")
+        # Converter output may contain document content: only its own lines are told.
+        raise ValueError("Office conversion failed" + (f" ({said[-1]})" if said else ""))
     if not 0 < destination.stat().st_size <= MAX_BYTES:
         raise ValueError("Converted document size is outside the allowed range")
     with destination.open("rb") as stream:
