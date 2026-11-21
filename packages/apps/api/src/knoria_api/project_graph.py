@@ -1,5 +1,6 @@
 """Versioned project-graph exploration, independent of SQL knowledge publication."""
 
+from datetime import UTC, datetime
 from typing import Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -81,6 +82,42 @@ def refresh(
         )
     except GraphChanged as error:
         raise HTTPException(409, "자료가 바뀌어 연결 갱신을 다시 시작해야 합니다.") from error
+
+
+class IdentityDecisionInput(BaseModel):
+    # Two documents' namesakes the editor is shown (a candidate, or decided before), and
+    # whether they are one thing, two, or undecided again.
+    subject: str = Field(min_length=1, max_length=500)
+    object: str = Field(min_length=1, max_length=500)
+    judgment: Literal["confirmed", "distinct", "open"]
+
+
+@router.post("/identities")
+def decide_identity(
+    project_id: str,
+    body: IdentityDecisionInput,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, Any]:
+    """An editor's word on two namesakes: shown as one, as two, or as a candidate again."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    try:
+        decision = request.app.state.project_graph.decide_identity(
+            project_id,
+            principal.sub,
+            body.subject,
+            body.object,
+            body.judgment,
+            datetime.now(UTC),
+        )
+    except (KeyError, LookupError) as error:
+        raise HTTPException(404, "같은 이름의 후보를 찾을 수 없습니다.") from error
+    except GraphChanged as error:
+        raise HTTPException(409, "자료가 바뀌었습니다. 새 지식을 불러오세요.") from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return {"decision": decision}
 
 
 class AccessGrant(BaseModel):

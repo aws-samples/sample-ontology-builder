@@ -1,7 +1,11 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { projectGraphApi, type ProjectGraphNode } from '../../lib/project-graph';
+import {
+  projectGraphApi,
+  type ProjectGraphLink,
+  type ProjectGraphNode,
+} from '../../lib/project-graph';
 import { LoadError } from '../../components/LoadError';
 import { DocumentLoading } from '../documents/DocumentLoading';
 import { projectFocus, type Focus } from './knowledge-focus';
@@ -128,6 +132,14 @@ export function ProjectSourceDetail({
               </Button>
             )}
           </section>
+          <Namesakes
+            projectId={projectId}
+            node={node.id}
+            links={read.data?.pages.flatMap((page) => page.links) ?? []}
+            nodes={nodes}
+            canDecide={Boolean(draft?.canApply)}
+            onOpenDocument={onOpenDocument}
+          />
           <section className="item-group">
             <h5>{t('projectGraph.evidence')}</h5>
             {selected.provenance
@@ -159,5 +171,114 @@ export function ProjectSourceDetail({
         />
       )}
     </div>
+  );
+}
+
+const NAMESAKE_BASES = new Set(['same-concept-and-name', 'person-decision']);
+
+/** The same name in other documents: maybe the same thing, never taken as one until an
+ * editor says so (core/project_graph/namesakes.py). */
+function Namesakes({
+  projectId,
+  node,
+  links,
+  nodes,
+  canDecide,
+  onOpenDocument,
+}: {
+  projectId: string;
+  node: string;
+  links: ProjectGraphLink[];
+  nodes: ProjectGraphNode[];
+  canDecide: boolean;
+  onOpenDocument?: (id: string) => void;
+}) {
+  const { t } = useTranslation('concepts');
+  const queryClient = useQueryClient();
+  const decide = useMutation({
+    mutationFn: (body: {
+      subject: string;
+      object: string;
+      judgment: 'confirmed' | 'distinct' | 'open';
+    }) => projectGraphApi.decideIdentity(projectId, body),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.projectGraph(projectId) }),
+  });
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const pairs = [
+    ...new Map(
+      links
+        .filter(
+          (e) =>
+            e.kind === 'entity_identity' &&
+            NAMESAKE_BASES.has(e.basis ?? '') &&
+            (e.subject === node || e.object === node),
+        )
+        .map((e) => [e.subject === node ? e.object : e.subject, e]),
+    ).entries(),
+  ];
+  if (!pairs.length) return null;
+  return (
+    <section className="item-group namesakes" aria-label={t('projectGraph.namesakes.title')}>
+      <h5>{t('projectGraph.namesakes.title')}</h5>
+      <p className="item-body">{t('projectGraph.namesakes.lead')}</p>
+      <ul className="item-list">
+        {pairs.map(([other, edge]) => {
+          const found = byId.get(other);
+          const document = found?.provenance.find((p) => p.kind === 'source')?.document_id;
+          const ask = (judgment: 'confirmed' | 'distinct' | 'open') =>
+            decide.mutate({ subject: node, object: other, judgment });
+          return (
+            <li key={other} className="item namesake" data-judgment={edge.judgment}>
+              <div className="namesake-head">
+                <strong>{found?.label ?? other}</strong>
+                <span className="tag">{t(`projectGraph.namesakes.${edge.judgment}`)}</span>
+                {document && onOpenDocument && (
+                  <button
+                    type="button"
+                    className="knowledge-version-changes"
+                    onClick={() => onOpenDocument(document)}
+                  >
+                    <BookOpen size={14} />
+                    {t('projectGraph.openSource')}
+                  </button>
+                )}
+              </div>
+              {canDecide && (
+                <div className="namesake-actions">
+                  {edge.judgment !== 'confirmed' && (
+                    <Button
+                      variant="secondary"
+                      disabled={decide.isPending}
+                      onClick={() => ask('confirmed')}
+                    >
+                      {t('projectGraph.namesakes.same')}
+                    </Button>
+                  )}
+                  {edge.judgment !== 'distinct' && (
+                    <Button
+                      variant="ghost"
+                      disabled={decide.isPending}
+                      onClick={() => ask('distinct')}
+                    >
+                      {t('projectGraph.namesakes.different')}
+                    </Button>
+                  )}
+                  {edge.judgment !== 'candidate' && (
+                    <Button variant="ghost" disabled={decide.isPending} onClick={() => ask('open')}>
+                      {t('projectGraph.namesakes.undo')}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {decide.isError && (
+        <p className="create-project-error" role="alert">
+          {decide.error.message}
+        </p>
+      )}
+    </section>
   );
 }

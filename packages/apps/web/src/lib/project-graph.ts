@@ -28,6 +28,9 @@ export type ProjectGraphLink = {
   kind: string;
   label: string;
   judgment: 'confirmed' | 'candidate' | 'distinct';
+  /** Why it is a link (a node's own read gives it): `same-concept-and-name` for documents'
+   * namesakes not yet decided, `person-decision` for an editor's word on them. */
+  basis?: string;
 };
 export type ProjectGraphRead = {
   filters?: { origin: string; perspective: string; kind: string; query: string };
@@ -51,6 +54,15 @@ export const projectGraphApi = {
       )}`,
       { signal },
     ),
+  /** An editor's word on two documents' namesakes: one thing, two, or undecided again. */
+  decideIdentity: (
+    project: string,
+    body: { subject: string; object: string; judgment: 'confirmed' | 'distinct' | 'open' },
+  ) =>
+    request<{ decision: unknown }>(`${root(project)}/identities`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   refresh: (project: string, offset = 0, batch = '') =>
     request<{ next: number | null; completed: number; reused: number; batch: string }>(
       `${root(project)}/refresh`,
