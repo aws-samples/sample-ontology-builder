@@ -1708,7 +1708,7 @@ describe('app', () => {
     expect(ocrReader(repoRoot)).toMatch(/^ocr-[0-9a-f]{12}$/);
   });
 
-  test('Office rendering reads originals and writes only its derived document artifacts', () => {
+  test('Office rendering holds no access to documents: the worker signs its links', () => {
     const [id, fn] = lambdaNamed('DocumentRenderer');
     expect(fn.Properties.Architectures).toEqual(['arm64']);
     expect(fn.Properties.Timeout).toBe(300);
@@ -1717,6 +1717,7 @@ describe('app', () => {
     expect(fn.Properties.Environment.Variables.KNORIA_RENDERER_VERSION).toBe(
       rendererReader(repoRoot),
     );
+    expect(fn.Properties.Environment.Variables.KNORIA_DOCUMENT_BUCKET).toBeUndefined();
     const role = JSON.stringify(fn.Properties.Role).match(
       /DocumentRendererServiceRole[A-Za-z0-9]*/,
     )?.[0];
@@ -1725,16 +1726,7 @@ describe('app', () => {
       .filter((p) => JSON.stringify(p.Properties.Roles).includes(role!))
       .flatMap((p) => p.Properties.PolicyDocument.Statement)
       .filter((s) => [s.Action].flat().some((action: string) => action.startsWith('s3:')));
-    expect(statements.flatMap((s) => [s.Action].flat()).sort()).toEqual([
-      's3:GetObject',
-      's3:GetObjectVersion',
-      's3:PutObject',
-    ]);
-    const read = statements.find((s) => [s.Action].flat().includes('s3:GetObject'));
-    const write = statements.find((s) => [s.Action].flat().includes('s3:PutObject'));
-    expect(JSON.stringify(read.Resource)).toContain('/original/*');
-    expect(JSON.stringify(write.Resource)).toContain('/rendered.pdf');
-    expect(JSON.stringify(write.Resource)).toContain('/converted.*');
+    expect(statements).toEqual([]);
     expect(id).toContain('DocumentRenderer');
   });
 

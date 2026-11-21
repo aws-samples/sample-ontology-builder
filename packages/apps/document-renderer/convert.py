@@ -14,9 +14,16 @@ PR_SET_DUMPABLE = 4
 def hide_credentials() -> None:
     """A clean env is not enough: a same-user child reads /proc/<parent>/environ, where the
     Lambda's AWS keys are, unless this process is not dumpable (in the image: readable
-    before, PermissionError after)."""
-    if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
-        raise RuntimeError("Cannot hide the converter's credentials")
+    before, PermissionError after). Lambda refuses the call; the keys are then readable, but
+    the renderer's role holds no access to any document (handler: signed links alone), so
+    the conversion goes on, said in the log."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        print(
+            "converter: credentials not hidden (prctl errno "
+            f"{ctypes.get_errno()}); the role reads no documents",
+            file=sys.stderr,
+        )
 
 
 def convert(source: Path, destination: Path, timeout: int = 240) -> None:
