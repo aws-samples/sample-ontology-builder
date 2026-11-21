@@ -541,3 +541,81 @@ def test_erasing_a_project_deletes_its_documents_vectors_before_its_files_and_no
     lines = eraser.erase("project")
     assert "document vectors: 2" in lines
     assert order == [("files", {"other#kept#1#0"})]
+
+
+def test_a_page_is_found_by_what_its_analysis_read_and_the_concepts_in_it_cited_by_its_text():
+    from core.documents.model import (
+        DocumentEntity,
+        DocumentStatement,
+        Evidence,
+        Figure,
+        PageAnalysis,
+    )
+
+    search = service()
+    text = "분기별 실적. 운영 담당은 라이브운영팀이다."
+    page = Segment(
+        index=0,
+        kind="page",
+        title="실적",
+        text=text,
+        analysis=PageAnalysis(
+            summary="분기 매출 막대그래프",
+            key_information=["4분기 최고"],
+            figures=[
+                Figure(kind="chart", title="분기 매출", description="막대", facts=["4분기 170억"])
+            ],
+        ),
+    )
+    document = Document(
+        project_id="project",
+        id="review",
+        name="review.pptx",
+        media_type="application/pdf",
+        uploaded_by="author",
+        uploaded_at=datetime.now(UTC),
+        status="analyzed",
+        analysis_version=1,
+        content_version=1,
+        segments=1,
+    )
+    save_segment(search.files, "project", "review", page, 1)
+    at = text.index("라이브운영팀")
+    mention = Evidence(segment=0, start=at, end=at + 6, quote="라이브운영팀")
+    analysis = DocumentAnalysis(
+        project_id="project",
+        document_id="review",
+        version=1,
+        created_at=datetime.now(UTC),
+        model="test",
+        prompt_version="test",
+        summary="분기 실적 보고",
+        content_version=1,
+        entities=[
+            DocumentEntity(
+                id="e1",
+                name="라이브운영팀",
+                aliases=["LiveOps"],
+                concept="team",
+                mentions=[mention],
+            )
+        ],
+        statements=[
+            DocumentStatement(
+                id="s1", kind="fact", text="운영 담당은 라이브운영팀이다.", evidence=mention
+            )
+        ],
+    )
+    marker = search.index(document, analysis, [page])
+    search.documents.put(
+        document.model_copy(update={"search_indexed": True, "search_index": marker})
+    )
+    [record] = search.items.values()
+    # What only the chart shows, and the team's other name, are what the page is found by.
+    assert "4분기 170억" in record.fields["context"] and "LiveOps" in record.fields["context"]
+    assert record.fields["text"] == text
+    for query in ("170억", "LiveOps"):
+        [hit] = search.search("project", query, limit=5)["matches"]
+        # Cited by the page's own words, as any hit; why it was found beside them.
+        assert hit["evidence"]["quote"] == text and hit["evidence"]["start"] == 0
+        assert query in hit["read_as"]
