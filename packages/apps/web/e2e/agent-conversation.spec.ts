@@ -2355,7 +2355,22 @@ for (const width of [1440, 390, 320]) {
       }
       await page.screenshot({ path: info.outputPath('current-stage.png') });
       // The swap moves as a ticker: in the one box, the name that ends rolls up and out
-      // (marked leaving, fading) as the next rolls up into its place.
+      // (marked leaving, fading) as the next rolls up into its place. Every frame of it the
+      // two stand at the same left edge: the next never shows beside the one that ends.
+      await stage.evaluate((node) => {
+        const gaps: number[] = [];
+        (window as unknown as { nameGaps: number[] }).nameGaps = gaps;
+        const started = performance.now();
+        const sample = () => {
+          const names = [...node.querySelectorAll('.current-stage-name')];
+          if (names.length === 2) {
+            const [a, b] = names.map((n) => n.getBoundingClientRect().left);
+            gaps.push(Math.abs(a - b));
+          }
+          if (performance.now() - started < 2500) requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
       await c.emit(progress(19));
       const nameRows = stage.locator('.current-stage-name');
       await expect.poll(() => nameRows.count(), { intervals: [20] }).toBe(2);
@@ -2375,6 +2390,11 @@ for (const width of [1440, 390, 320]) {
         .toBeLessThan(1);
       await expect(nameRows).toHaveCount(1);
       await expect(currentName).toHaveText('질문 이해');
+      const gaps = await page.evaluate(
+        () => (window as unknown as { nameGaps: number[] }).nameGaps,
+      );
+      expect(gaps.length).toBeGreaterThan(0);
+      expect(Math.max(...gaps)).toBeLessThanOrEqual(0.5);
       await c.emit(progress(20));
       await expect(stage.locator('.current-stage-name[data-leaving]')).toHaveCount(1);
       await page.screenshot({ path: info.outputPath('finishing.png') });
@@ -2596,6 +2616,18 @@ for (const width of [1440, 390, 320]) {
         relationships: [],
         period: '2026-11-06 ~ 2026-11-12',
       };
+      // The criteria come in above the stage: the stage glides down with their height,
+      // never jumps a frame (it fell 116px at once before, 2026-11-21).
+      await workspace.evaluate((node) => {
+        const tops: number[] = [];
+        (window as unknown as { stageTops: number[] }).stageTops = tops;
+        const started = performance.now();
+        const sample = () => {
+          tops.push(node.getBoundingClientRect().top);
+          if (performance.now() - started < 2500) requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
       await c.progress({
         progress: [
           { sequence: 2, phase: 'query', call_id: '', stage: 'queryspec', step: 'interpret' },
@@ -2647,6 +2679,12 @@ for (const width of [1440, 390, 320]) {
         }).toPass();
       }
       await page.screenshot({ path: info.outputPath('query.png'), animations: 'disabled' });
+      const tops = await page.evaluate(
+        () => (window as unknown as { stageTops: number[] }).stageTops,
+      );
+      const steps = tops.slice(1).map((top, i) => Math.abs(top - tops[i]));
+      expect(Math.max(...tops) - Math.min(...tops)).toBeGreaterThan(20); // the criteria came
+      expect(Math.max(...steps)).toBeLessThan(60);
       const empty = {
         ...c.child,
         question: c.root.question,
