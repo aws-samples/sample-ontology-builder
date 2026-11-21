@@ -98,6 +98,11 @@ def _id(name: str) -> str:
     return exp.to_identifier(name, quoted=True).sql("trino")
 
 
+def _text(value: str) -> str:
+    """A string literal, its quotes doubled (a code column's or partition's name as text)."""
+    return exp.Literal.string(value).sql("trino")
+
+
 def _days(table: TableKnowledge) -> tuple[str, str] | None:
     """The first and the newest of the table's newest DAYS dated partitions, as written."""
     key = table.temporal_partition_keys[0]
@@ -128,7 +133,8 @@ def containment_query(family: list[TableKnowledge], coded: Coded) -> str | None:
             return None
         held.append(
             f"SELECT DISTINCT {i} AS {_id('member')}, {_id(coded.entity)} AS {_id('entity')} "
-            f"FROM {_id(member.database)}.{_id(member.name)} WHERE {_id(member_key)} = '{newest}'"
+            f"FROM {_id(member.database)}.{_id(member.name)} "
+            f"WHERE {_id(member_key)} = {_text(str(newest))}"
         )
     assert days is not None
     key = coded.table.temporal_partition_keys[0]
@@ -136,7 +142,7 @@ def containment_query(family: list[TableKnowledge], coded: Coded) -> str | None:
     # One scan of the days, grouping sets: a select per code column read them again for
     # each. Each row is of the one code column its set groups by (grouping() 0).
     entity = _id(coded.entity)
-    named = " ".join(f"WHEN grouping({_id(c)}) = 0 THEN '{c}'" for c in coded.codes)
+    named = " ".join(f"WHEN grouping({_id(c)}) = 0 THEN {_text(c)}" for c in coded.codes)
     value = " ".join(
         f"WHEN grouping({_id(c)}) = 0 THEN CAST({_id(c)} AS VARCHAR)" for c in coded.codes
     )
@@ -144,7 +150,8 @@ def containment_query(family: list[TableKnowledge], coded: Coded) -> str | None:
     grouped = (
         f"SELECT CASE {named} END AS {_id('code_column')}, CASE {value} END AS {_id('code')}, "
         f"{entity} AS {_id('entity')} FROM {source} "
-        f"WHERE {_id(key)} BETWEEN '{days[0]}' AND '{days[1]}' GROUP BY GROUPING SETS ({sets})"
+        f"WHERE {_id(key)} BETWEEN {_text(days[0])} AND {_text(days[1])} "
+        f"GROUP BY GROUPING SETS ({sets})"
     )
     # g is named once below: a CTE named twice is read twice (Athena inlines it). An entity
     # several members hold joins once to each; it is counted once among the entities. A row

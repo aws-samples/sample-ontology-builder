@@ -4,7 +4,9 @@ import io
 from datetime import date, datetime
 from itertools import zip_longest
 from typing import TYPE_CHECKING
-from xml.etree import ElementTree as ET
+
+# A document's own XML, parsed with entities and DTDs refused (a customer's file).
+from defusedxml import ElementTree as ET
 
 from core.documents.archive import office_archive
 from core.documents.model import DocumentCell, Segment

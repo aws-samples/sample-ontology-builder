@@ -225,7 +225,7 @@ VIA = "$via$"
 
 def via_relation_name(join: JoinKnowledge) -> str:
     """The relation of a join's parent as the join reads it; "$" is in no catalog name."""
-    digest = hashlib.sha1(join.id.encode()).hexdigest()[:12]
+    digest = hashlib.sha1(join.id.encode(), usedforsecurity=False).hexdigest()[:12]
     return join.parent_table.replace(".", "__") + VIA + digest
 
 

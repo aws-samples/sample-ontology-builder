@@ -21,6 +21,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import build_scope
 
+from core.analysis.profile import ident, literal
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema
 from core.query.notes import note
@@ -171,10 +172,12 @@ def _names(
     from core.query.scan_estimate import upper_bound
 
     table = snapshot.table(table_id)
-    listed = ", ".join("'" + k.replace("'", "''") + "'" for k in keys)
+    listed = ", ".join(literal(k) for k in keys)
+    # Names quoted as identifiers (a catalog name holding a quote stays a name).
     sql = (
-        f'SELECT CAST("{key}" AS VARCHAR) AS "key", CAST("{name}" AS VARCHAR) AS "name" '
-        f'FROM "{table.database}"."{table.name}" WHERE CAST("{key}" AS VARCHAR) IN ({listed})'
+        f'SELECT CAST({ident(key)} AS VARCHAR) AS "key", CAST({ident(name)} AS VARCHAR) AS "name" '
+        f"FROM {ident(table.database)}.{ident(table.name)} "
+        f"WHERE CAST({ident(key)} AS VARCHAR) IN ({listed})"
     )
     try:
         # Through the approved row rules, as any answer's SQL reads: the runner checks

@@ -1923,6 +1923,28 @@ export class AppStack extends Stack {
     // shared (an HTTP API takes no web ACL): the residual a flood still has.
     const defaultStage = httpApi.defaultStage?.node.defaultChild as CfnStage;
     defaultStage.defaultRouteSettings = { throttlingRateLimit: 50, throttlingBurstLimit: 50 };
+    // Who called what, and how it ended, for a month: the API's own access log (an HTTP
+    // API writes it through API Gateway's service-linked role). No query string, header or
+    // body is written; the address is the caller's (CloudFront's edge for the app's own).
+    const apiAccessLogs = new LogGroup(this, 'HttpApiAccessLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    defaultStage.accessLogSettings = {
+      destinationArn: apiAccessLogs.logGroupArn,
+      format: JSON.stringify({
+        requestId: '$context.requestId',
+        ip: '$context.identity.sourceIp',
+        requestTime: '$context.requestTime',
+        method: '$context.httpMethod',
+        routeKey: '$context.routeKey',
+        path: '$context.path',
+        status: '$context.status',
+        responseLength: '$context.responseLength',
+        latencyMs: '$context.responseLatency',
+        integrationError: '$context.integrationErrorMessage',
+      }),
+    };
 
     // The same headers on the app, the API, the steward and the answerer.
     // CDK names the policy (and the distribution's origin access control) by its path,
