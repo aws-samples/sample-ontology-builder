@@ -714,8 +714,12 @@ function DecisionApply({ projectId, decision }: { projectId: string; decision: D
               }),
         }),
       }),
+    // Applied, a knowledge version is published: every read it decides is read again.
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: keys.review.all(projectId) });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: keys.review.all(projectId) }),
+        client.invalidateQueries({ queryKey: keys.knowledge.all(projectId) }),
+      ]);
     },
   });
   const accessError = [preview.error, apply.error].find(isAccessError);

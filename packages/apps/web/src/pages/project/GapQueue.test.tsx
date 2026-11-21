@@ -108,3 +108,17 @@ test('a reader says an answer did not help, with what was missing, and can take 
     { helpful: true, reason: '' },
   ]);
 });
+
+test('feedback that could not be sent says so, its reason kept to send again', async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ detail: '질문을 찾을 수 없습니다.' }, { status: 404 })),
+  );
+  wrap(<AnswerFeedback question={{ id: 'q1', project_id: 'p1' } as Question} />);
+  await user.click(screen.getByRole('button', { name: '도움이 안 됐어요' }));
+  await user.type(screen.getByLabelText('무엇이 아쉬웠나요? (선택)'), '취소가 섞였어요');
+  await user.click(screen.getByRole('button', { name: '알리기' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('보내지 못했습니다');
+  expect(screen.getByLabelText('무엇이 아쉬웠나요? (선택)')).toHaveValue('취소가 섞였어요');
+});

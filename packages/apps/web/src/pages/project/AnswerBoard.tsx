@@ -1,3 +1,4 @@
+import { onPress } from '../../components/press';
 import {
   ChevronLeft,
   ChevronRight,
@@ -23,11 +24,7 @@ import './answer-board.css';
 
 const short = (text: string, length = 26) =>
   text.length > length ? `${text.slice(0, length - 1)}…` : text;
-const activate = (event: KeyboardEvent<SVGGElement>, action: () => void) => {
-  if (!['Enter', ' '].includes(event.key)) return;
-  event.preventDefault();
-  action();
-};
+const activate = (event: KeyboardEvent<SVGGElement>, action: () => void) => onPress(action)(event);
 
 /** A tabletop view: equal source pieces behind, actual result values in front. */
 export function AnswerBoard({

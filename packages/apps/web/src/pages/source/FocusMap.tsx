@@ -1,5 +1,6 @@
+import { onPress, pressable } from '../../components/press';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
-import { useMemo, type KeyboardEvent, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { locale } from '../../i18n';
 import {
@@ -25,12 +26,7 @@ export function fit(text: string, width: number, size: number): string {
   return text;
 }
 
-export const press = (action: () => void) => (event: KeyboardEvent) => {
-  if (event.key === 'Enter' || event.key === ' ') {
-    event.preventDefault();
-    action();
-  }
-};
+export const press = onPress;
 
 /**
  * One table drilled into: every column, the tables on either side with the columns they
@@ -129,7 +125,10 @@ export function FocusMap({
           key={`${link.join.id}:${link.focusColumn}:${i}`}
           data-selectable
           className={`map-join${!choosing || lit.includes(link) ? ' lit' : ''}${link.join.inner_safe ? '' : ' partial'}${joinId === link.join.id ? ' selected' : ''}`}
-          onClick={() => onFocus({ kind: 'join', id: link.join.id })}
+          {...pressable(
+            () => onFocus({ kind: 'join', id: link.join.id }),
+            `${link.join.child_table} → ${link.join.parent_table}`,
+          )}
         >
           <path d={link.path} className="map-join-hit" />
           <path d={link.path} className="map-join-line" markerEnd="url(#focus-arrow)" />

@@ -99,6 +99,14 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
         `${root}/automation/run`,
         { method: 'POST', body: JSON.stringify({ dry_run }) },
       ),
+    // A run that applied cases published knowledge: the cases and the knowledge read again.
+    onSuccess: async (_, dry_run) => {
+      if (dry_run) return;
+      await Promise.all([
+        client.invalidateQueries({ queryKey: keys.review.all(projectId) }),
+        client.invalidateQueries({ queryKey: keys.knowledge.all(projectId) }),
+      ]);
+    },
   });
   const exportAsset = useMutation({
     mutationFn: () =>

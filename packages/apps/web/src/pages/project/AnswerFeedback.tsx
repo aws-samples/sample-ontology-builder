@@ -17,11 +17,13 @@ export function AnswerFeedback({ question }: { question: Question }) {
   const [reason, setReason] = useState('');
   const [down, setDown] = useState(question.feedback === 'down');
   const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
   // Plain state, not a query: the card is drawn where no query client is (a reply's).
   const send = {
     isPending: pending,
     mutate: (helpful: boolean) => {
       setPending(true);
+      setFailed(false);
       void request<{ helpful: boolean }>(
         `/projects/${encodeURIComponent(question.project_id ?? '')}/questions/${encodeURIComponent(question.id)}/feedback`,
         { method: 'POST', body: JSON.stringify({ helpful, reason: reason.trim() }) },
@@ -31,6 +33,8 @@ export function AnswerFeedback({ question }: { question: Question }) {
           setOpen(false);
           setReason('');
         })
+        // Not sent: said so, the reason kept to send again.
+        .catch(() => setFailed(true))
         .finally(() => setPending(false));
     },
   };
@@ -73,9 +77,14 @@ export function AnswerFeedback({ question }: { question: Question }) {
           </motion.form>
         )}
       </AnimatePresence>
-      {down && !open && (
+      {down && !open && !failed && (
         <small className="answer-feedback-said" role="status">
           {t('gaps.feedback.thanks')}
+        </small>
+      )}
+      {failed && (
+        <small className="answer-feedback-said" role="alert">
+          {t('gaps.feedback.failed')}
         </small>
       )}
     </span>
