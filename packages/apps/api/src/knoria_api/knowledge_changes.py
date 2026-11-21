@@ -313,6 +313,10 @@ def propose(
     changes: Changes,
 ) -> ChangeSet:
     _, role = require(projects, project_id, principal.sub, Role.VIEWER)
+    if any(isinstance(change, JoinAdd) for change in body.changes):
+        # A join is measured on its tables whole (measured_joins), its counts and columns
+        # said back: as /join-measure, only one who reads all of the data may name one.
+        require_whole_data(projects, project_id, principal.sub)
     if body.apply and not role.allows(Role.EDITOR):
         raise HTTPException(
             403, "지식을 바로 적용하려면 편집 권한이 필요합니다. 제안으로 보내세요."

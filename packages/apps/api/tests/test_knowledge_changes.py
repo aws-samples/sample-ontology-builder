@@ -784,3 +784,36 @@ def test_a_join_a_person_adds_is_measured_on_the_data_and_kept_only_as_it_bears_
         if j["id"] == f"{sales['id']}->{users['id']}:guid"
     ]  # fmt: skip
     assert join["coverage"] == 0.995
+
+
+def test_a_member_kept_to_part_of_the_data_cannot_measure_a_join_by_proposing_one(
+    app, client, project_id, as_user, source_queries
+):
+    """A join is measured on its tables whole and its counts said back: proposing one is
+    for those who read all of the data, as measuring one is (/join-measure)."""
+    from application.projects.access import Role
+
+    snapshot = active(client, project_id, as_user)["snapshot"]
+    sales = table({"snapshot": snapshot}, "sales_txn")
+    users = table({"snapshot": snapshot}, "user_mst")
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    kept = client.put(
+        f"/projects/{project_id}/members/vera/scope",
+        json={"tables": [sales["id"]]},
+        headers=as_user("alice"),
+    )
+    assert kept.status_code == 200, kept.text
+    asked = {
+        "kind": "join.add",
+        "child_table": sales["id"],
+        "parent_table": users["id"],
+        "pairs": [["guid", "guid"]],
+    }
+    before = len(getattr(source_queries, "asked", []) or [])
+    proposed = client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [asked]},
+        headers=as_user("vera"),
+    )
+    assert proposed.status_code == 403
+    assert len(getattr(source_queries, "asked", []) or []) == before

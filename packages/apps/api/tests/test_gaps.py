@@ -56,10 +56,21 @@ def test_a_reader_says_an_answer_did_not_help_and_can_take_it_back(app, client, 
     app.state.projects.add_member(project_id, "vera", Role.VIEWER)
     path = f"/projects/{project_id}/questions/q1/feedback"
     said = client.post(
-        path, json={"helpful": False, "reason": "취소가 섞였어요"}, headers=as_user("vera")
+        path, json={"helpful": False, "reason": "취소가 섞였어요"}, headers=as_user("alice")
     )
     assert said.status_code == 200
     kept = app.state.questions.get(project_id, "q1")
     assert (kept.feedback, kept.feedback_reason) == ("down", "취소가 섞였어요")
-    client.post(path, json={"helpful": True}, headers=as_user("vera"))
+    # Another member's word on it is none: the question is not theirs to read or mark.
+    other = client.post(path, json={"helpful": True}, headers=as_user("vera"))
+    assert other.status_code == 404
+    assert app.state.questions.get(project_id, "q1").feedback == "down"
+    client.post(path, json={"helpful": True}, headers=as_user("alice"))
     assert app.state.questions.get(project_id, "q1").feedback is None
+
+
+def test_recent_knowledge_takes_a_bounded_span_of_days(app, client, as_user):
+    project_id = _project(client, as_user)
+    root = f"/projects/{project_id}/knowledge/recent"
+    assert client.get(root, params={"days": 10**9}, headers=as_user("alice")).status_code == 422
+    assert client.get(root, params={"days": 30}, headers=as_user("alice")).status_code == 200
