@@ -61,11 +61,10 @@ from core.documents.extract import (
     Extraction,
     Piece,
     Validated,
+    batch_part,
     bedrock_invoke,
     extract_split,
-    joined,
     ontology_context,
-    validate,
 )
 from core.documents.layout import align
 from core.documents.lookup import Lookup
@@ -789,23 +788,12 @@ class DocumentPipeline:
                 self._counted(document), self.model_id, self._base(document.project_id)
             )
             pieces = extract_split(segments, ontology_context(snapshot), invoke)
-        known = {c.name for c in snapshot.concepts} if snapshot else set()
-        approved = {r.name for r in snapshot.relation_types} if snapshot else set()
-        whole = {s.index: s for s in segments}
-        number = event["number"]
-        # A piece's quotes are found in its segments' whole text; a batch read in pieces
-        # numbers each piece's ids apart, as separate batches would be.
-        part = joined(
-            [
-                validate(
-                    extraction,
-                    [whole[i] for i in dict.fromkeys(s.index for s in read)],
-                    known,
-                    approved,
-                    f"b{number}-" if len(pieces) == 1 else f"b{number}p{n}-",
-                )
-                for n, (read, extraction) in enumerate(pieces, start=1)
-            ]
+        part = batch_part(
+            pieces,
+            segments,
+            {c.name for c in snapshot.concepts} if snapshot else set(),
+            {r.name for r in snapshot.relation_types} if snapshot else set(),
+            event["number"],
         )
         self.files.put_json(
             _part_key(document, event["version"], event["number"]), part.model_dump_json()
