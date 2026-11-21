@@ -79,6 +79,20 @@ import { AnswerFeedback } from './AnswerFeedback';
 import { AnswerFix } from './AnswerFix';
 
 /** Rows few enough that the table is the answer even under a chart. */
+// What a period with no rows is said as (the answer's note codes).
+const NO_DATA_NOTES = ['period.no_data', 'period.no_data_before'];
+
+/** The same question asked again (a stopped or failed one). */
+function AskAgain({ onAsk }: { onAsk: () => void }) {
+  const { t } = useTranslation('project');
+  return (
+    <button type="button" className="answer-ask-again" onClick={onAsk}>
+      <RotateCcw size={13} aria-hidden="true" />
+      {t('answer.askAgain')}
+    </button>
+  );
+}
+
 const SMALL_TABLE_ROWS = 12;
 
 /** A few measures share a row, but that alone establishes neither a scale nor a part–whole relation. */
@@ -149,7 +163,7 @@ export function CalculationResult({
   // A zero aggregate over unloaded days is not zero activity. The availability notice
   // carries this result; its SQL and exact stored rows remain available in the desk.
   if (
-    answer.notes.some((note) => ['period.no_data', 'period.no_data_before'].includes(note.code)) &&
+    answer.notes.some((note) => NO_DATA_NOTES.includes(note.code)) &&
     !recountNote(answer) &&
     answer.rows.every((row) => row.every((value) => value === null || Number(value) === 0))
   )
@@ -475,7 +489,7 @@ function AnswerCardContent({
   const unavailableData =
     question.status === 'not_answerable' &&
     !answer?.refusal &&
-    answer?.notes.find((note) => ['period.no_data', 'period.no_data_before'].includes(note.code));
+    answer?.notes.find((note) => NO_DATA_NOTES.includes(note.code));
   const diagnostic = jobError(sayNoteText(tn, question.error, answer?.notes ?? []));
   const refusal = sayRefusal(tr, answer?.refusal);
   const problem = RECORD_SCOPE_REFUSALS.has(answer?.refusal?.code ?? '')
@@ -568,20 +582,18 @@ function AnswerCardContent({
             : undefined
         }
       >
-        {agent &&
-          !question.withheld &&
-          (question.status === 'running' || question.status === 'chat') && (
-            <AgentResponse
-              key={`${question.id}:${locale()}`}
-              question={question}
-              turn={agent.turn}
-              live={agent.live}
-              mode={agent.mode}
-              prefaceThrough={agent.prefaceThrough}
-              hostReply={hostReply}
-              citations={documentSelection}
-            />
-          )}
+        {agent && proseFirst && (
+          <AgentResponse
+            key={`${question.id}:${locale()}`}
+            question={question}
+            turn={agent.turn}
+            live={agent.live}
+            mode={agent.mode}
+            prefaceThrough={agent.prefaceThrough}
+            hostReply={hostReply}
+            citations={documentSelection}
+          />
+        )}
         {proseFirst && beforeResponse}
         {!question.withheld && progress}
         {!question.withheld &&
@@ -771,16 +783,7 @@ function AnswerCardContent({
               <strong>{t('answer.stopped')}</strong>
               <span>{t('answer.stoppedNote')}</span>
             </p>
-            {onAsk && (
-              <button
-                type="button"
-                className="answer-ask-again"
-                onClick={() => onAsk(question.question)}
-              >
-                <RotateCcw size={13} aria-hidden="true" />
-                {t('answer.askAgain')}
-              </button>
-            )}
+            {onAsk && <AskAgain onAsk={() => onAsk(question.question)} />}
           </div>
         ) : question.status === 'chat' && (!agent || (suggestions.length > 0 && onAsk)) ? (
           // Not a question about the data: a reply, and what it could ask instead.
@@ -843,14 +846,7 @@ function AnswerCardContent({
               </ReviewDetails>
             )}
             {question.status === 'failed' && onAsk && (
-              <button
-                type="button"
-                className="answer-ask-again"
-                onClick={() => onAsk(question.question)}
-              >
-                <RotateCcw size={13} aria-hidden="true" />
-                {t('answer.askAgain')}
-              </button>
+              <AskAgain onAsk={() => onAsk(question.question)} />
             )}
             {!unconfirmed && (answer?.fallthrough ?? []).length > 1 && (
               <Fallthroughs passed={answer!.fallthrough!} answer={answer!} error={question.error} />
