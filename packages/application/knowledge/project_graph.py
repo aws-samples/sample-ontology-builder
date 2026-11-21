@@ -234,8 +234,10 @@ class ProjectGraph:
                 self._search_indexes.popitem(last=False)
         return units
 
-    def _current_mappings(self, project):
-        after, result, changes = "", {}, {}
+    def _applied_mappings(self, project):
+        """Every reviewed source mapping whose change is applied, with that change: read
+        once, each change once."""
+        after, found, changes = "", [], {}
         while True:
             rows, following = self.records.page(project, "SOURCE_MAPPING#", 100, after)
             for row in rows:
@@ -244,14 +246,20 @@ class ProjectGraph:
                     changes[id] = self.changes.get(project, id) if self.changes else None
                 change = changes[id]
                 if change and change.status == "applied":
-                    result[row.key] = {
-                        **row.data,
-                        "revision": row.revision,
-                        "applied_version": change.applied_version,
-                    }
+                    found.append((row, change))
             if following is None:
-                return result
+                return found
             after = following
+
+    def _current_mappings(self, project):
+        return {
+            row.key: {
+                **row.data,
+                "revision": row.revision,
+                "applied_version": change.applied_version,
+            }
+            for row, change in self._applied_mappings(project)
+        }
 
     def identity_decisions(self, project):
         """Editors' decisions on documents' namesakes (core.project_graph.namesakes)."""
@@ -360,21 +368,12 @@ class ProjectGraph:
             )
         return result
 
-    def _mappings(self, project, document):
-        after, result, rows = "", [], []
+    @staticmethod
+    def _mappings(applied, document):
+        """Of the applied mappings (_applied_mappings), those of the document's lineage."""
         lineage = {document.id, *(document.source.previous_document_ids if document.source else [])}
-        while True:
-            page, following = self.records.page(project, "SOURCE_MAPPING#", 100, after)
-            for row in page:
-                if row.data["document_id"] not in lineage:
-                    continue
-                change = self.changes.get(project, row.data["change_id"]) if self.changes else None
-                if change and change.status == "applied":
-                    rows.append(row)
-                    result.append({**row.data, "revision": row.revision})
-            if following is None:
-                return result, rows
-            after = following
+        rows = [row for row, _ in applied if row.data["document_id"] in lineage]
+        return [{**row.data, "revision": row.revision} for row in rows], rows
 
     def refresh(
         self,
@@ -445,6 +444,7 @@ class ProjectGraph:
                     materials.setdefault(ref.document_id, ref)
         completed, reused = 0, 0
         compiled = []
+        applied = self._applied_mappings(project)
         imports = {}
         for document in selected:
             self.source.prepare_claims(document)
@@ -458,7 +458,7 @@ class ProjectGraph:
                 imported = imports[import_id]
                 if imported and imported.origin == "web":
                     source_type = "web"
-            mappings, rows = self._mappings(project, document)
+            mappings, rows = self._mappings(applied, document)
             guards = self.capture(document, active, rows)
             identity = fingerprint(
                 [
