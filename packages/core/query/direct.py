@@ -19,6 +19,7 @@ import sqlglot
 from pydantic import BaseModel, Field, ValidationError
 
 from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.profile import ident
 from core.bedrock import READING_ANSWER_TOKENS, tokens_of
 from core.knowledge.days import earliest_day, newest_day
 from core.knowledge.definitions import catalog_marks
@@ -301,7 +302,7 @@ def _code_sets(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
             ]
         except JoinDayMismatch:
             continue  # its rules cannot be written: the set is not offered
-        where = [f's."{s.code_column}" = {{code}}']
+        where = [f"s.{ident(s.code_column)} = {{code}}"]
         where += [render(e) for e in newest_partition(dictionary, "s")]
         where += [
             render(
@@ -320,7 +321,8 @@ def _code_sets(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
             "name": s.name,
             "columns": s.columns,
             "member_sql": (
-                f"EXISTS (SELECT 1 FROM {dictionary.database}.{dictionary.name} AS s WHERE "
+                "EXISTS (SELECT 1 FROM "
+                f"{ident(dictionary.database)}.{ident(dictionary.name)} AS s WHERE "
                 + " AND ".join(where)
                 + ")"
             ),

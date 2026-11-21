@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlglot import exp
 
+from core.analysis.profile import ident
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.query.notes import Note, note
@@ -127,7 +128,8 @@ def shared_name_notes(
         if any(h is None for h in held):
             continue
         sql = (
-            f'SELECT CAST("{key}" AS VARCHAR) AS "key" FROM "{table.database}"."{table.name}" '
+            f'SELECT CAST({ident(key)} AS VARCHAR) AS "key" '
+            f"FROM {ident(table.database)}.{ident(table.name)} "
             f"WHERE {' AND '.join(h for h in held if h)} LIMIT {SHARED_READ}"
         )
         try:

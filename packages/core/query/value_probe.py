@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Any
 
-from core.analysis.profile import SAMPLE_ROWS
+from core.analysis.profile import SAMPLE_ROWS, ident, literal
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.query.spec import QuerySpec
 
@@ -197,10 +197,9 @@ def probing(snapshot: KnowledgeSnapshot, run_sql: Callable[..., Any] | None) -> 
         if key in seen:
             return seen[key]
         table = snapshot.table(table_id)
-        quoted = value.replace("'", "''")
         sql = (
-            f'SELECT 1 AS "held" FROM "{table.database}"."{table.name}" '
-            f"WHERE CAST(\"{column}\" AS VARCHAR) = '{quoted}' LIMIT 1"
+            f'SELECT 1 AS "held" FROM {ident(table.database)}.{ident(table.name)} '
+            f"WHERE CAST({ident(column)} AS VARCHAR) = {literal(value)} LIMIT 1"
         )
         try:
             # Read through the approved row rules as any answer's SQL is (an excluded row

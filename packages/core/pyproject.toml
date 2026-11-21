@@ -17,6 +17,7 @@ dependencies = [
     "python-pptx>=1.0.2",
     "rdflib>=7.6.0",
     "sqlglot>=30.19.0",
+    "defusedxml>=0.7.1",
 ]
 
 # The folder is the package: `import core` is packages/core (no src/, no knoria_core/).

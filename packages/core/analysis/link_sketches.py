@@ -25,7 +25,9 @@ _MIN64 = -(2**63)
 
 def hash64(value: str) -> int:
     """Signed 64-bit prefix of md5, matching Athena's from_big_endian_64(substr(md5(..),1,8))."""
-    return int.from_bytes(hashlib.md5(value.encode()).digest()[:8], "big", signed=True)
+    return int.from_bytes(
+        hashlib.md5(value.encode(), usedforsecurity=False).digest()[:8], "big", signed=True
+    )
 
 
 def sketch_limit(shift: int) -> int:

@@ -891,6 +891,18 @@ describe('app', () => {
     });
   });
 
+  test("the API's stage writes an access log that holds no query string, header or body", () => {
+    const [stage] = Object.values(app.findResources('AWS::ApiGatewayV2::Stage')).filter(
+      (r) => r.Properties.StageName === '$default',
+    );
+    const format = JSON.parse(stage.Properties.AccessLogSettings.Format);
+    expect(Object.keys(format)).toContain('ip');
+    expect(stage.Properties.AccessLogSettings.Format).not.toMatch(
+      /querystring|header|requestBody|authorizer/i,
+    );
+    app.hasResourceProperties('AWS::Logs::LogGroup', { RetentionInDays: 30 });
+  });
+
   test('the API runs on Python 3.14 arm64 with Cognito auth', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
       Runtime: 'python3.14',
