@@ -1,32 +1,10 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { blocks, SourceText, type Span } from './SourceText';
+import userEvent from '@testing-library/user-event';
+import { SourceText } from './SourceText';
 
 const text =
   '# 공지\n\n- 결제 한도는 **월 50만원**\n\n| 등급 | 혜택 |\n|---|---|\n| VIP | 할인 |\n본문 첫 줄\n둘째 줄';
-
-describe('blocks', () => {
-  it('keeps where every rendered word sits in the text', () => {
-    const spans: Span[] = blocks(text, false).flatMap((b) =>
-      b.kind === 'table' ? b.rows.flat() : b.kind === 'paragraph' ? b.lines : [b.span],
-    );
-    for (const span of spans) {
-      expect(text.slice(span.start, span.start + span.text.length)).toBe(span.text);
-    }
-    expect(blocks(text, false).map((b) => b.kind)).toEqual([
-      'heading',
-      'item',
-      'table',
-      'paragraph',
-    ]);
-  });
-
-  it('reads plain text as it is', () => {
-    expect(blocks('# not a heading', true)).toEqual([
-      { kind: 'paragraph', lines: [{ start: 0, text: '# not a heading' }] },
-    ]);
-  });
-});
 
 describe('SourceText', () => {
   it('renders Markdown emphasis, lists and code in an unannotated source', async () => {
@@ -57,7 +35,7 @@ describe('SourceText', () => {
     expect(container.querySelector('strong')).toBeNull();
   });
 
-  it('marks the evidence inside a table cell', () => {
+  it('marks the evidence inside a table cell', async () => {
     const start = text.indexOf('VIP');
     render(
       <SourceText
@@ -73,9 +51,37 @@ describe('SourceText', () => {
         onPick={() => undefined}
       />,
     );
-    expect(screen.getByRole('cell', { name: 'VIP' }).querySelector('mark')?.textContent).toBe(
-      'VIP',
-    );
+    expect(
+      (await screen.findByRole('cell', { name: 'VIP' })).querySelector('mark')?.textContent,
+    ).toBe('VIP');
     expect(screen.getByRole('heading', { name: '공지' })).toBeTruthy();
+  });
+
+  it('marks evidence on the same rendering: numbered lists keep their numbers, emphasis its form', async () => {
+    const source = '1. 결제 한도는 **월 50만원**이다\n2. 환불은 3일 안에';
+    const start = source.indexOf('50만원');
+    const picked: string[] = [];
+    const { container } = render(
+      <SourceText
+        text={source}
+        plain={false}
+        marks={[
+          {
+            evidence: { segment: 0, start, end: start + 4, quote: '50만원', box: null },
+            id: 'statement:s1',
+            active: true,
+          },
+        ]}
+        onPick={(id) => picked.push(id)}
+      />,
+    );
+    const mark = await screen.findByRole('button', { name: '50만원' });
+    expect(mark.tagName).toBe('MARK');
+    expect(mark.closest('strong')).not.toBeNull(); // inside its emphasis, asterisks gone
+    expect(container.querySelector('ol')?.children).toHaveLength(2);
+    expect(container).not.toHaveTextContent('**');
+    mark.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(picked).toEqual(['statement:s1']);
   });
 });

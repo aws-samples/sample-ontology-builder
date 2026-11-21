@@ -480,10 +480,14 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
       />
     </QueryClientProvider>,
   );
-  const lit = await screen.findByRole('button', { name: '아스트라리 나이트메어' });
+  // The box on the page (the words read from it are marked too, in its read text).
+  const onPage = (name: string) =>
+    screen.queryAllByRole('button', { name }).find((b) => b.classList.contains('segment-box'))!;
+  await waitUntil(() => expect(onPage('아스트라리 나이트메어')).toBeTruthy());
+  const lit = onPage('아스트라리 나이트메어');
   expect(lit).toHaveAttribute('data-active', 'true');
   expect(lit).toHaveStyle({ left: '10%', width: '30%' });
-  await userEvent.click(screen.getByRole('button', { name: '라이브운영팀' }));
+  await userEvent.click(onPage('라이브운영팀'));
   expect(picked).toEqual(['entity:e2']);
   // The original fills its viewer; AI reading is shown separately in the analysis panel.
   expect(screen.queryByRole('complementary', { name: 'AI 분석' })).not.toBeInTheDocument();

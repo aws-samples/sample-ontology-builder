@@ -489,19 +489,6 @@
   white-space: pre;
 }
 
-.source-text .source-item {
-  position: relative;
-  margin: 0 0 4px;
-  padding-left: 16px;
-}
-
-.source-text .source-item::before {
-  position: absolute;
-  left: 3px;
-  color: var(--muted);
-  content: '•';
-}
-
 .source-text blockquote {
   padding-left: 12px;
   border-left: 3px solid rgb(var(--metal-rgb) / 40%);
@@ -1817,4 +1804,12 @@ audio.recording-player {
 }
 :where(.documents-stage) ::-webkit-scrollbar-thumb:hover {
   background: rgb(var(--teal-rgb) / 50%) padding-box;
+}
+
+/* A marked span picked by keyboard as by a click. */
+.source-text mark[role='button']:focus-visible,
+.recording-words mark[role='button']:focus-visible,
+.segment-text mark[role='button']:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
 }
