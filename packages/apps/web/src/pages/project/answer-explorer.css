@@ -104,29 +104,6 @@
   scrollbar-width: var(--workspace-scrollbar-width, thin);
   scrollbar-gutter: stable;
 }
-.answer-explorer-meaning {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-  margin-bottom: 16px;
-}
-.answer-explorer-meaning > div {
-  display: grid;
-  gap: 4px;
-}
-.answer-explorer-meaning span,
-.answer-explorer-eyebrow {
-  color: var(--muted);
-  font-size: 10px;
-}
-.answer-explorer-meaning strong {
-  font-size: 13px;
-  font-weight: 550;
-}
-.answer-explorer-work {
-  display: grid;
-  gap: 18px;
-}
 .answer-explorer-derived {
   margin: 0 0 18px;
   padding: 12px 14px;
@@ -149,10 +126,6 @@
 .answer-explorer-derived strong {
   color: var(--link);
   font-weight: 500;
-}
-.answer-explorer-knowledge,
-.answer-explorer-result {
-  min-width: 0;
 }
 .answer-explorer-reading {
   margin: 22px 4px 16px;
@@ -180,8 +153,7 @@
     radial-gradient(ellipse at 50% 50%, rgb(var(--teal-rgb) / 8%), transparent 70%),
     rgb(var(--shadow-rgb) / 8%);
 }
-.answer-map-heading,
-.answer-explorer-result > header {
+.answer-map-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -201,8 +173,7 @@
   font-size: 12px;
   font-weight: 550;
 }
-.answer-map-heading > span,
-.answer-explorer-result > header > span {
+.answer-map-heading > span {
   color: var(--muted);
   font-size: 10px;
 }
@@ -343,12 +314,6 @@
   background: var(--surface);
   font-size: 11px;
 }
-.answer-explorer-selection-hint {
-  margin: 10px 0 0;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.6;
-}
 .answer-map-inspector {
   margin-top: 10px;
   border-left: 2px solid rgb(var(--teal-rgb) / 45%);
@@ -382,35 +347,8 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.answer-explorer-result {
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
-}
-.answer-explorer-result > header {
-  margin-bottom: 14px;
-}
-.answer-explorer-result .desk-tools > small {
-  display: none;
-}
 .answer-explorer-result .desk-tools:has(> small:only-child) {
   display: none;
-}
-.answer-explorer-result .desk-figures {
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-}
-.answer-explorer-result .result-scroll {
-  max-width: 100%;
-  width: 100%;
-}
-.answer-explorer-result .result-table {
-  width: 100%;
-}
-.answer-explorer-result .result-table th,
-.answer-explorer-result .result-table td {
-  min-width: 110px;
-}
-.answer-explorer-result .result-table tr[data-selected] {
-  background: rgb(var(--teal-rgb) / 13%);
 }
 .result-row-select {
   text-align: inherit;
@@ -419,9 +357,6 @@
   text-decoration-color: rgb(var(--teal-rgb) / 35%);
   text-underline-offset: 4px;
 }
-.answer-explorer-result tbody tr {
-  cursor: pointer;
-}
 .answer-explorer-link {
   display: inline-flex;
   align-items: center;
@@ -429,38 +364,12 @@
   color: var(--link);
   font-size: 11px;
 }
-.answer-explorer-conditions {
-  margin-top: 14px;
-  font-size: 11px;
-  color: var(--muted);
-  line-height: 1.7;
-}
-.answer-explorer-conditions summary {
-  cursor: pointer;
-}
-.answer-explorer-conditions li {
-  overflow-wrap: anywhere;
-}
-.answer-explorer-empty {
-  display: grid;
-  place-items: center;
-  min-height: 180px;
-  padding: 24px;
-  border: 1px dashed var(--line);
-  border-radius: 14px;
-  color: var(--muted);
-  text-align: center;
-  font-size: 12px;
-  line-height: 1.8;
-}
-.answer-explorer-evidence,
-.answer-explorer-next {
+.answer-explorer-evidence {
   margin-top: 24px;
   padding-top: 18px;
   border-top: 1px solid var(--line);
 }
-.answer-explorer-evidence > h3,
-.answer-explorer-next > h3 {
+.answer-explorer-evidence > h3 {
   margin-bottom: 14px;
 }
 .answer-explorer-evidence details {
@@ -650,17 +559,6 @@
 .answer-result-open:hover .answer-figure strong {
   color: var(--link);
 }
-@container answer-explorer (min-width: 780px) {
-  .answer-explorer-work {
-    grid-template-columns: minmax(420px, 1.2fr) minmax(260px, 1fr);
-    align-items: start;
-  }
-  .answer-explorer-result {
-    padding: 0 0 0 18px;
-    border-top: 0;
-    border-left: 1px solid var(--line);
-  }
-}
 @container answer-map (max-width: 400px) {
   .answer-map-node {
     width: 78px;
@@ -721,70 +619,6 @@
   .answer-explorer-body {
     padding: 16px 12px;
   }
-}
-
-.answer-citation-map {
-  padding: 24px 16px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: radial-gradient(ellipse at 50% 0%, rgb(var(--teal-rgb) / 10%), transparent 75%);
-}
-.answer-citation-root {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  color: var(--link);
-  font-size: 13px;
-}
-.answer-citation-map > p {
-  margin: 14px 0 22px;
-  text-align: center;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.7;
-}
-.answer-citation-sources {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
-  padding-top: 18px;
-  border-top: 1px solid rgb(var(--teal-rgb) / 35%);
-}
-.answer-citation-sources button {
-  position: relative;
-  display: grid;
-  justify-items: start;
-  gap: 8px;
-  padding: 15px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: rgb(var(--surface-rgb) / 70%);
-  text-align: left;
-}
-.answer-citation-sources button::before {
-  content: '';
-  position: absolute;
-  top: -19px;
-  height: 18px;
-  left: 50%;
-  border-left: 1px solid rgb(var(--teal-rgb) / 35%);
-}
-.answer-citation-sources button[aria-pressed='true'] {
-  border-color: var(--brand);
-  background: rgb(var(--teal-rgb) / 7%);
-}
-.answer-citation-sources svg {
-  color: var(--link);
-}
-.answer-citation-sources strong {
-  font-size: 12px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.answer-citation-sources span {
-  color: var(--muted);
-  font-size: 10px;
 }
 .answer-citation-detail {
   margin-top: 24px;
