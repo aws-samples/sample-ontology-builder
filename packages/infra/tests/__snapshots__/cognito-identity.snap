@@ -11,7 +11,46 @@
         ]
       },
       "AdminCreateUserConfig": {
-        "AllowAdminCreateUserOnly": true
+        "AllowAdminCreateUserOnly": true,
+        "InviteMessageTemplate": {
+          "EmailSubject": "Knoria 초대 · Knoria invitation",
+          "EmailMessage": {
+            "Fn::Join": [
+              "",
+              [
+                "Knoria에 초대되었습니다.<br><br>주소: <a href=\"https://",
+                {
+                  "Fn::GetAtt": [
+                    "Distribution830FAC52",
+                    "DomainName"
+                  ]
+                },
+                "/\">https://",
+                {
+                  "Fn::GetAtt": [
+                    "Distribution830FAC52",
+                    "DomainName"
+                  ]
+                },
+                "</a><br>사용자 이름: {username}<br>임시 비밀번호: {####}<br><br>처음 로그인할 때 새 비밀번호를 정합니다. 임시 비밀번호는 7일 뒤 만료됩니다.<br><br>---<br><br>You have been invited to Knoria at <a href=\"https://",
+                {
+                  "Fn::GetAtt": [
+                    "Distribution830FAC52",
+                    "DomainName"
+                  ]
+                },
+                "/\">https://",
+                {
+                  "Fn::GetAtt": [
+                    "Distribution830FAC52",
+                    "DomainName"
+                  ]
+                },
+                "</a>.<br>Username: {username}<br>Temporary password: {####}<br>You set a new password at your first sign-in; the temporary one expires in 7 days."
+              ]
+            ]
+          }
+        }
       },
       "AliasAttributes": [
         "email"

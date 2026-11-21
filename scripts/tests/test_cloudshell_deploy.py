@@ -232,8 +232,28 @@ def test_the_first_sign_in_is_asked_and_a_new_install_needs_one():
     assert code == 0
     assert "email=\r" in out or out.rstrip().endswith("email=")
     deploy = (ROOT / "deploy.sh").read_text()
-    assert 'TEMP_PASSWORD="TempPass123!"' in deploy
-    assert deploy.index("\nask_admin_email\n") < deploy.index("start_new_build() {")
+    assert 'TEMP_PASSWORD="TempPass123!"' in (ROOT / "scripts/cloudshell/install.sh").read_text()
+    assert deploy.index("|| ask_admin_email\n") < deploy.index("start_new_build() {")
+
+
+def test_the_build_creates_the_first_sign_in_and_cognito_mails_it():
+    """A CloudShell session that ends mid-build still gets its sign-in (2026-11-21): the
+    email rides in the settings, the build creates the user without suppressing the mail,
+    and the pool's invitation names the app."""
+    deploy = (ROOT / "deploy.sh").read_text()
+    assert 'set_value KNORIA_ADMIN_EMAIL "$ADMIN_EMAIL"' in deploy
+    assert "admin-create-user" not in deploy
+    build = (ROOT / "scripts/cloudshell/build-deploy.sh").read_text()
+    create = build[build.index("admin-create-user") :]
+    create = create[: create.index(">/dev/null")]
+    assert '--temporary-password "$TEMP_PASSWORD"' in create
+    assert "--desired-delivery-mediums EMAIL" in create
+    assert "--message-action" not in create
+    assert build.index('say "first sign-in"') > build.index('say "cdk deploy --all"')
+    app = (ROOT / "packages/infra/stacks/app-stack.ts").read_text()
+    template = app[app.index("AdminCreateUserConfig.InviteMessageTemplate") :][:1200]
+    for placeholder in ("{username}", "{####}", "${appUrl}"):
+        assert placeholder in template
 
 
 def test_an_installs_search_bucket_carries_its_account_and_a_deployed_one_keeps_its_name():

@@ -15,6 +15,9 @@
 #   6. Creates the worker role the app imports by name when absent (Knoria-<id>-Worker).
 #   7. cdk deploy --all: Knoria-<id>-Edge (us-east-1), -Data, -Graph, [-Ontop], -App in
 #      their dependency order, approving every change (no terminal, no older release).
+#   8. Creates the first sign-in deploy.sh was given (KNORIA_ADMIN_EMAIL), unless it exists:
+#      Cognito mails it the app's address and the temporary password (install.sh), so the
+#      invitation arrives even when the CloudShell session that started the build ended.
 #
 # Every name comes from the install ID deploy.sh wrote (KNORIA_INSTALL_ID; install.sh,
 # packages/infra/stacks/install-names.ts). The worker role and the edge stack are the
@@ -208,3 +211,22 @@ cd packages/infra
 
 url=$(python3 -c 'import json, sys; print(json.load(open("cdk-outputs.json"))[sys.argv[1]]["AppUrl"])' "$APP_STACK")
 say "deployed ${KNORIA_COMMIT:0:8}: $url"
+
+# --------------------------------------------------------------------------
+# 8. The first sign-in, invited by mail
+# --------------------------------------------------------------------------
+if [[ -n "${KNORIA_ADMIN_EMAIL:-}" ]]; then
+  say "first sign-in"
+  : "${KNORIA_ADMIN_USERNAME:?deploy.sh writes the username with the email}"
+  pool=$(python3 -c 'import json, sys; print(json.load(open("cdk-outputs.json"))[sys.argv[1]]["UserPoolId"])' "$APP_STACK")
+  if aws cognito-idp admin-get-user --user-pool-id "$pool" --username "$KNORIA_ADMIN_USERNAME" >/dev/null 2>&1; then
+    echo "  $KNORIA_ADMIN_USERNAME already exists: left as it is, no mail"
+  else
+    # No --message-action: Cognito mails the pool's invitation (the address, the username,
+    # the temporary password), from its own sender.
+    aws cognito-idp admin-create-user --user-pool-id "$pool" --username "$KNORIA_ADMIN_USERNAME" \
+      --temporary-password "$TEMP_PASSWORD" --desired-delivery-mediums EMAIL \
+      --user-attributes "Name=email,Value=$KNORIA_ADMIN_EMAIL" Name=email_verified,Value=true >/dev/null
+    echo "  invited $KNORIA_ADMIN_USERNAME <$KNORIA_ADMIN_EMAIL>: the mail names $url"
+  fi
+fi
