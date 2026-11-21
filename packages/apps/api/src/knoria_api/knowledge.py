@@ -545,7 +545,7 @@ def recent_knowledge(
     projects: ProjectRepo,
     knowledge: Knowledge,
     artifacts: Artifacts,
-    days: int = 7,
+    days: Annotated[int, Query(ge=1, le=366)] = 7,
 ) -> Recent:
     require(projects, project_id, principal.sub, Role.VIEWER)
     scope = projects.scope_of(project_id, principal.sub)

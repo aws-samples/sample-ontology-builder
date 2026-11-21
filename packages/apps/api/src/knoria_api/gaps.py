@@ -93,7 +93,9 @@ def feedback(
     require(projects, project_id, principal.sub, Role.VIEWER)
     questions: QuestionRepository = request.app.state.questions
     found = questions.get(project_id, question_id)
-    if found is None:
+    # Only the one who asked says whether its answer helped, as only they read it again
+    # (questions.get_question): another's question is none to them.
+    if found is None or found.asked_by != principal.sub:
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
 
     def marked(q: Question) -> Question:
