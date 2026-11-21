@@ -11,6 +11,13 @@ test('a coded error is said in the reader language, an unknown code by its own w
   );
   expect(jobError('[scope.policy_too_large] 2048자를 넘는 정책')).toMatch(/너무 잘게/);
   expect(jobError('[scope.something_new] 새 거절의 말')).toBe('새 거절의 말');
+  // A recording not analyzed: why, in the reader's words (its failure's reason is its own).
+  expect(jobError('[document.transcription_off] 이 프로젝트는 …')).toMatch(
+    /소유자가 프로젝트 설정/,
+  );
+  expect(jobError('[document.transcription_failed] 받아쓰기를 하지 못했습니다: bad')).toBe(
+    '받아쓰기를 하지 못했습니다: bad',
+  );
   // Words that only begin with brackets are the job's own.
   expect(jobError('[주의] 원래 메시지')).toBe('[주의] 원래 메시지');
   expect(jobError('Athena timed out')).toBe('Athena timed out');

@@ -302,6 +302,8 @@ export default {
     pendingTitle: 'この文書からの保留中の変更',
   },
   viewer: {
+    recording: '録音・録画の原本',
+    playFrom: '{{time}} から再生',
     zoom: '原文の表示倍率',
     fitPage: 'ページに合わせる',
     zoomHint: 'Ctrl/⌘ + ホイールで拡大、拡大したページはドラッグで移動',

@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from adapters.models.document_pipeline import document_client
@@ -1292,3 +1294,181 @@ def test_empty_document_list_does_not_scan_source_connections(
     result = client.get(f"/projects/{project_id}/documents", headers=as_user("alice"))
     assert result.status_code == 200
     assert result.json() == {"documents": []}
+
+
+class FakeTranscriber:
+    """The speech-to-text service as the pipeline asks it: a job begun, running once, then
+    done, its transcript written where it was asked to."""
+
+    def __init__(self, files, transcript: dict, fails: str = "") -> None:
+        self.files, self.transcript, self.fails = files, transcript, fails
+        self.jobs: dict[str, dict] = {}
+        self.forgotten: list[str] = []
+
+    def status(self, job):
+        from application.documents.transcription import Transcription
+
+        if job not in self.jobs:
+            return Transcription("absent")
+        asked = self.jobs[job]
+        asked["asked"] += 1
+        if asked["asked"] < 2:
+            return Transcription("running")
+        if self.fails:
+            return Transcription("failed", self.fails)
+        self.files.write(asked["output"], json.dumps(self.transcript).encode(), "application/json")
+        return Transcription("done")
+
+    def start(self, job, *, original, version, media, media_format, output, languages):
+        self.jobs[job] = {
+            "original": original,
+            "media": media,
+            "format": media_format,
+            "output": output,
+            "languages": languages,
+            "asked": 0,
+        }
+
+    def forget(self, job, media):
+        self.forgotten.append(job)
+
+
+SAID = ["NPU는", "첫", "결제일이", "기준일인", "유저를", "말한다"]
+SPOKEN_MEETING = {
+    "results": {
+        "language_code": "ko-KR",
+        "items": [
+            *(
+                {
+                    "type": "pronunciation",
+                    "start_time": str(0.5 * n),
+                    "end_time": str(0.5 * n + 0.4),
+                    "speaker_label": "spk_0",
+                    "alternatives": [{"content": word}],
+                }
+                for n, word in enumerate(SAID)
+            ),
+            {"type": "punctuation", "alternatives": [{"content": "."}]},
+        ],
+    }
+}
+
+
+def test_a_recording_is_transcribed_once_then_read_as_its_timed_lines(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    from application.documents import document_pipeline
+
+    monkeypatch.setattr(document_pipeline, "TRANSCRIPTION_POLL_S", 0)
+    pipeline = documents_app.state.document_starter._pipeline
+    transcriber = FakeTranscriber(documents_app.state.document_files, SPOKEN_MEETING)
+    pipeline.transcriber = transcriber
+    pipeline.invoke = lambda body: {
+        "output": {
+            "message": {
+                "content": [
+                    {
+                        "toolUse": {
+                            "input": {
+                                "summary": "용어 회의",
+                                "entities": [],
+                                "relations": [],
+                                "statements": [
+                                    {
+                                        "kind": "definition",
+                                        "term": "NPU",
+                                        "text": "NPU는 첫 결제일이 기준일인 유저다.",
+                                        "quote": {
+                                            "segment": 0,
+                                            "quote": "NPU는 첫 결제일이 기준일인 유저를 말한다",
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    }
+    document_id = upload(documents_app, client, project_id, as_user, name="회의.m4a", body="audio")
+    base = f"/projects/{project_id}/documents/{document_id}"
+    done = client.post(f"{base}/complete", headers=as_user("alice")).json()
+    assert done["status"] == "analyzed", done["error"]
+    [job] = transcriber.jobs.values()
+    assert job["format"] == "mp4" and job["media"].endswith(".m4a")
+    assert job["original"].endswith("/original/회의.m4a")  # copied from, under a plain key
+    assert set(job["languages"]) <= {"ko-KR", "en-US", "ja-JP"} and job["languages"]
+    assert transcriber.forgotten == [next(iter(transcriber.jobs))]
+
+    outline = client.get(f"{base}/outline", headers=as_user("alice")).json()["items"]
+    assert [(i["kind"], i["start_s"]) for i in outline] == [("audio", 0.0)]
+    [segment] = client.get(f"{base}/segments?start=0&limit=1", headers=as_user("alice")).json()[
+        "segments"
+    ]
+    assert segment["text"] == "[00:00 S1] NPU는 첫 결제일이 기준일인 유저를 말한다."
+    assert segment["blocks"][0]["start_s"] == 0.0
+    analysis = client.get(f"{base}/analysis", headers=as_user("alice")).json()
+    assert (
+        analysis["statements"][0]["evidence"]["quote"] == "NPU는 첫 결제일이 기준일인 유저를 말한다"
+    )
+
+    # Analyzed again, the same file is not transcribed again.
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert len(transcriber.jobs) == 1
+
+
+def test_a_recording_is_not_sent_to_be_transcribed_when_its_project_turned_it_off(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    from application.documents import document_pipeline
+
+    monkeypatch.setattr(document_pipeline, "TRANSCRIPTION_POLL_S", 0)
+    pipeline = documents_app.state.document_starter._pipeline
+    transcriber = FakeTranscriber(documents_app.state.document_files, SPOKEN_MEETING)
+    pipeline.transcriber = transcriber
+    pipeline.transcribe_media = lambda project: (
+        documents_app.state.projects.get(project).transcribe_media
+    )
+
+    # Only its owner turns it off: where its recordings go is theirs to say.
+    documents_app.state.projects.add_member(project_id, "erin", Role.EDITOR)
+    by_editor = client.patch(
+        f"/projects/{project_id}",
+        json={"name": "p", "transcribe_media": False},
+        headers=as_user("erin"),
+    )
+    assert by_editor.status_code == 403
+    off = client.patch(
+        f"/projects/{project_id}",
+        json={"name": "p", "transcribe_media": False},
+        headers=as_user("alice"),
+    )
+    assert off.status_code == 200 and off.json()["transcribe_media"] is False
+    assert (
+        client.get(f"/projects/{project_id}", headers=as_user("erin")).json()["transcribe_media"]
+        is False
+    )
+    # An edit leaving it out keeps it.
+    client.patch(f"/projects/{project_id}", json={"name": "q"}, headers=as_user("alice"))
+    assert documents_app.state.projects.get(project_id).transcribe_media is False
+
+    document_id = upload(documents_app, client, project_id, as_user, name="회의.mp3", body="x")
+    failed = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    ).json()
+    assert failed["status"] == "failed" and "transcription_off" in failed["error"]
+    assert transcriber.jobs == {}
+
+    # QuickTime is not one the service takes: said so, nothing sent.
+    client.patch(
+        f"/projects/{project_id}",
+        json={"name": "q", "transcribe_media": True},
+        headers=as_user("alice"),
+    )
+    movie = upload(documents_app, client, project_id, as_user, name="회의.mov", body="x")
+    refused = client.post(
+        f"/projects/{project_id}/documents/{movie}/complete", headers=as_user("alice")
+    ).json()
+    assert refused["status"] == "failed" and "not_transcribable" in refused["error"]
+    assert transcriber.jobs == {}

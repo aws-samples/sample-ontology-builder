@@ -23,10 +23,16 @@
 
 ```
 업로드(presigned PUT) → complete → Step Functions
+  0. transcribe 음성·영상만: Amazon Transcribe(같은 계정·리전)로 말을 받아 적는다. 원본의 그
+                파일 버전을 평이한 키로 복사해 맡기고, 상태 머신이 20초마다 확인한다. 받아 적은
+                글은 파일 버전마다 한 번(다시 분석해도 다시 맡기지 않음), 다 되면 복사본과 작업은
+                지운다. 프로젝트 설정(transcribe_media, 기본 켬, 소유자만 바꿈)으로 끌 수 있다.
+                말의 뜻은 다른 문서처럼 Claude가 읽는다(application/documents/transcription.py).
   1. prepare    형식별로 조각(segment)을 만든다: 텍스트 + 블록(좌표) + 페이지 이미지
                 PDF 텍스트층과 페이지 이미지 / 텍스트층 없는 쪽·이미지는 비전 모델이 원문 전사 /
                 docx·pptx·xlsx는 파서 / HTML·md·txt는 제목으로 구획
-                음성·영상은 Transcribe(시간 구간)
+                음성·영상은 받아 적은 글: 말차례마다 `[mm:ss S1] 말` 한 줄(블록에 시작·끝 초),
+                3분 안팎에서 조각을 자른다(core/documents/transcript.py)
   2. extract    조각 묶음마다 모델 1회(병렬): 온톨로지 문맥(개념·관계·코드 값·용어)을 주고
                 개체·관계·정의/규칙을 구조화 출력으로. 인용 검증.
   3. resolve    문서 안 같은 개체 묶기(개념+이름·별칭) → DB 개체 IRI에 결정적 연결

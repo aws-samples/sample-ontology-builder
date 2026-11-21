@@ -1719,3 +1719,65 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* A recording beside its transcript: the player above, a line a turn below. */
+.recording-player {
+  display: block;
+  width: 100%;
+  max-height: 42vh;
+  margin: 0 0 10px;
+  border-radius: 12px;
+  background: var(--surface-sunken, #0b0d12);
+}
+audio.recording-player {
+  height: 40px;
+  background: transparent;
+}
+.recording-player.loading {
+  height: 40px;
+}
+.recording-lines {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.recording-lines li {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1.6;
+}
+.recording-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted, inherit);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.recording-time:hover,
+.recording-time:focus-visible {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+.recording-speaker {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted, inherit);
+}
+.recording-words {
+  grid-column: 3;
+  min-width: 0;
+}
+.recording-lines li:not(:has(.recording-speaker)) .recording-words {
+  grid-column: 2 / 4;
+}

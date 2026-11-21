@@ -1919,6 +1919,23 @@ describe('app', () => {
       expect(pipeline[`${map}Wave`].Parameters.action).toBe('document_wave');
       expect(pipeline[`${map}Waves`].Choices[0].Next).toBe(`${map}Wave`);
     }
+    // A recording is transcribed first, asked after every 20 seconds until it is in;
+    // anything else is prepared at once.
+    expect(documents.States.DocumentPipeline.Branches[0].StartAt).toBe('DocumentIsRecording');
+    expect(pipeline.DocumentIsRecording.Choices[0].Next).toBe('DocumentTranscribe');
+    expect(pipeline.DocumentIsRecording.Default).toBe('DocumentPrepare');
+    expect(pipeline.DocumentTranscribe.Parameters.action).toBe('document_transcribe');
+    expect(pipeline.DocumentTranscribed.Choices[0].Next).toBe('DocumentPrepare');
+    expect(pipeline.DocumentTranscribed.Default).toBe('DocumentTranscribeWait');
+    expect(pipeline.DocumentTranscribeWait).toMatchObject({
+      Seconds: 20,
+      Next: 'DocumentTranscribe',
+    });
+    const transcribing = Object.values(app.findResources('AWS::IAM::Policy'))
+      .flatMap((policy) => policy.Properties.PolicyDocument.Statement)
+      .filter((statement) => JSON.stringify(statement.Action).includes('transcribe:'));
+    expect(transcribing).toHaveLength(1);
+    expect(JSON.stringify(transcribing[0].Resource)).toContain('transcription-job/knoria-*');
     const retried = pipeline.AnalyzePages.ItemProcessor.States.DocumentAnalyzePage.Retry;
     expect(
       retried.some((r: { ErrorEquals: string[] }) => r.ErrorEquals.includes('ThrottlingException')),

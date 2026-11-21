@@ -1347,6 +1347,22 @@ export class AppStack extends Stack {
     // model; a throttled call retries with backoff (document_pipeline.py).
     grantObjects(props.documents, apiRole);
     grantObjects(props.documents, workerRole);
+    // A recording's speech to text (application/documents/transcription.py): its own jobs
+    // (knoria-*) alone. The service reads the copy and writes the transcript in the
+    // documents bucket with the worker's access (grantObjects: the copy is made from the
+    // version analyzed, s3:GetObject* covering its version).
+    workerRole.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: [
+          'transcribe:StartTranscriptionJob',
+          'transcribe:GetTranscriptionJob',
+          'transcribe:DeleteTranscriptionJob',
+        ],
+        resources: [
+          `arn:${this.partition}:transcribe:${this.region}:${this.account}:transcription-job/knoria-*`,
+        ],
+      }),
+    );
     const documentIds = {
       'project_id.$': '$$.Execution.Input.project_id',
       'document_id.$': '$$.Execution.Input.document_id',
@@ -1489,11 +1505,36 @@ export class AppStack extends Stack {
         inWaves('ExtractBatches', '$.batches', extractBatches, publishDocument),
       ),
     );
+    const prepareDocument = stage('DocumentPrepare', 'document_prepare', documentIds).next(
+      inWaves('ReadPages', '$.unread', readPages, cutIntoBatches),
+    );
+    // A recording is transcribed first: begun, then asked after until it is in.
+    const transcribe = stage(
+      'DocumentTranscribe',
+      'document_transcribe',
+      documentIds,
+      '$.transcription',
+    );
+    transcribe.next(
+      new Choice(this, 'DocumentTranscribed')
+        .when(Condition.booleanEquals('$.transcription.done', true), prepareDocument)
+        .otherwise(
+          new Wait(this, 'DocumentTranscribeWait', {
+            time: WaitTime.duration(Duration.seconds(20)),
+          }).next(transcribe),
+        ),
+    );
     const documentPipeline = new Parallel(this, 'DocumentPipeline', { outputPath: '$[0]' })
       .branch(
-        stage('DocumentPrepare', 'document_prepare', documentIds).next(
-          inWaves('ReadPages', '$.unread', readPages, cutIntoBatches),
-        ),
+        new Choice(this, 'DocumentIsRecording')
+          .when(
+            Condition.and(
+              Condition.isPresent('$.recording'),
+              Condition.booleanEquals('$.recording', true),
+            ),
+            transcribe,
+          )
+          .otherwise(prepareDocument),
       )
       .addCatch(
         stage('DocumentRecordFailure', 'document_fail', { ...documentIds, 'error.$': '$' }).next(

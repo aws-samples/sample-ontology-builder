@@ -13,6 +13,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { useTranslation } from 'react-i18next';
 import {
   documentsApi,
+  isRecording,
   segmentPlace,
   type Box,
   type Evidence,
@@ -21,6 +22,7 @@ import {
   type Segment,
 } from '../../lib/documents';
 import { marked, SourceText } from './SourceText';
+import { momentOf, RecordingLines, RecordingPlayer } from './RecordingView';
 import { keys } from '../../lib/query-keys';
 import { scrollMotion } from '../../components/motion';
 
@@ -388,6 +390,23 @@ export function DocumentViewer({
   const own = marks.filter((m) => m.evidence.segment === at);
   const active = own.find((m) => m.active);
   const target = active ? `${active.evidence.segment}:${active.evidence.start}` : '';
+  // A recording plays beside its transcript; a claim chosen in it is cued to its line.
+  const recording = isRecording(mediaType);
+  const player = useRef<HTMLMediaElement>(null);
+  const spoken = segment && (segment.kind === 'audio' || segment.kind === 'video');
+  const play = (seconds: number) => {
+    const media = player.current;
+    if (!media) return;
+    media.currentTime = seconds;
+    void media.play().catch(() => {});
+  };
+  useEffect(() => {
+    if (!spoken || !active || !segment || !player.current) return;
+    const moment = momentOf(segment, active.evidence.start);
+    if (moment !== null) player.current.currentTime = moment;
+    // Cued when the claim chosen changes, not as the page's marks are drawn again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, spoken]);
   useEffect(() => {
     if (!target || !segment) return;
     // On a page image the lit box shows where it is; in text, the lit words.
@@ -591,6 +610,14 @@ export function DocumentViewer({
           </ul>
         </details>
       )}
+      {recording && (
+        <RecordingPlayer
+          ref={player}
+          projectId={projectId}
+          documentId={documentId}
+          mediaType={mediaType}
+        />
+      )}
       <div className="viewer-stage" data-rail={outline.length > 1 || undefined}>
         {outline.length > 1 && (
           <nav className="viewer-strip viewer-rail" aria-label={t('viewer.strip')}>
@@ -647,7 +674,11 @@ export function DocumentViewer({
                   <span>{segmentPlace(segment)}</span>
                   {segment.title && <strong>{segment.title}</strong>}
                 </header>
-                {segment.image_key ? (
+                {spoken ? (
+                  <div className="segment-page">
+                    <RecordingLines segment={segment} marks={own} onPick={onPick} onPlay={play} />
+                  </div>
+                ) : segment.image_key ? (
                   <div className="segment-page">
                     <PageImage
                       projectId={projectId}

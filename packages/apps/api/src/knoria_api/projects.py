@@ -36,6 +36,9 @@ class ProjectInput(BaseModel):
     # The languages the knowledge is written in, its base first (Project.knowledge_languages).
     # Left out: a new project's are every language, Korean its base; an edit keeps them.
     knowledge_languages: Annotated[list[Language], Field(min_length=1, max_length=3)] | None = None
+    # Whether its audio and video are transcribed to be analyzed (Project.transcribe_media).
+    # Left out: a new project's is on; an edit keeps it.
+    transcribe_media: bool | None = None
 
     @field_validator("knowledge_languages")
     @classmethod
@@ -53,6 +56,7 @@ class ProjectOut(BaseModel):
     updated_at: datetime
     # Its base language first: what an analysis writes the knowledge in.
     knowledge_languages: list[str]
+    transcribe_media: bool = True
     role: Role
 
     @classmethod
@@ -128,6 +132,7 @@ def create_project(body: ProjectInput, principal: CurrentPrincipal, repo: Reposi
         updated_at=now,
         knowledge_languages=languages,
         base=languages[0],
+        transcribe_media=body.transcribe_media is not False,
     )
     repo.create(project, owner_sub=principal.sub)
     return ProjectOut.of(project, Role.OWNER)
@@ -150,6 +155,13 @@ def rename_project(
     give them. A language added is written from the knowledge there is (its forms
     generated in the worker, no source read again); one taken away keeps its forms."""
     current, role = require(repo, project_id, principal.sub, Role.EDITOR)
+    if (
+        body.transcribe_media is not None
+        and body.transcribe_media != current.transcribe_media
+        and role != Role.OWNER
+    ):
+        # Where its recordings go (a speech-to-text service) is the owner's to say.
+        raise HTTPException(403, "음성·영상 받아쓰기는 프로젝트 소유자만 바꿀 수 있습니다.")
     now = datetime.now(UTC)
     languages = tuple(body.knowledge_languages or current.knowledge_languages)
     # What its analysis writes in stays once it is analysed (its knowledge is written in
@@ -167,6 +179,12 @@ def rename_project(
         if project is not None and added and request.app.state.knowledge.active(project_id):
             # Written from the knowledge there is, in the worker: no source read again.
             request.app.state.translations(project_id)
+    if (
+        project is not None
+        and body.transcribe_media is not None
+        and body.transcribe_media != current.transcribe_media
+    ):
+        project = repo.set_transcribe_media(project_id, body.transcribe_media, now)
     if project is None:
         raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
     return ProjectOut.of(project, role)

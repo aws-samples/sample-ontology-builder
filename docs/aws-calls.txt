@@ -83,6 +83,11 @@ sqs SendMessageBatch | sqs:SendMessage | worker api operator
 stepfunctions StartExecution | states:StartExecution | worker api operator
 sts AssumeRole | sts:AssumeRole | worker
 sts GetCallerIdentity | - | operator worker
+# transcribe StartTranscriptionJob: the service reads the recording's copy and writes its
+# transcript in the documents bucket as the caller (adapters/models/transcribe.py).
+transcribe DeleteTranscriptionJob | transcribe:DeleteTranscriptionJob | worker
+transcribe GetTranscriptionJob | transcribe:GetTranscriptionJob | worker
+transcribe StartTranscriptionJob | transcribe:StartTranscriptionJob s3:GetObject s3:PutObject | worker
 s3 AbortMultipartUpload | s3:AbortMultipartUpload | worker
 s3 CompleteMultipartUpload | s3:PutObject | worker
 s3 CreateMultipartUpload | s3:PutObject | worker

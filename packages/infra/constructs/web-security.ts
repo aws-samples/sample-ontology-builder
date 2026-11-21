@@ -41,6 +41,8 @@ export function contentSecurityPolicy(origins: WebOrigins): string {
     'script-src': ["'self'"],
     'style-src': ["'self'"],
     'img-src': ["'self'", regionalS3(origins.documentBucket)],
+    // A recording's original, played beside its transcript (the document viewer).
+    'media-src': ["'self'", regionalS3(origins.documentBucket)],
     'font-src': ["'self'"],
     'connect-src': [
       "'self'",

@@ -253,6 +253,8 @@ class QueueTurns:
                 "document_id": begun.id,
                 "started_at": now.isoformat(),
                 "pages_at_once": pages_at_once(self.lanes),
+                # A recording is transcribed before it is prepared (DocumentTranscribe).
+                "recording": begun.media_type.startswith(("audio/", "video/")),
             },
         }
 

@@ -14388,13 +14388,36 @@
         "type": "null"
        }
       ]
+     },
+     "start_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Start S"
+     },
+     "end_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "End S"
      }
     },
     "type": "object",
     "required": [
      "text"
     ],
-    "title": "Block"
+    "title": "Block",
+    "description": "A line of a segment: where it is on its page, or when it is said in a recording."
    },
    "Box": {
     "properties": {
@@ -28351,6 +28374,17 @@
        }
       ],
       "title": "Knowledge Languages"
+     },
+     "transcribe_media": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Transcribe Media"
      }
     },
     "type": "object",
@@ -28405,6 +28439,11 @@
       },
       "type": "array",
       "title": "Knowledge Languages"
+     },
+     "transcribe_media": {
+      "type": "boolean",
+      "title": "Transcribe Media",
+      "default": true
      },
      "role": {
       "$ref": "#/components/schemas/Role"

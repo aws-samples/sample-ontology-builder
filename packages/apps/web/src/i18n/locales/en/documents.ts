@@ -312,6 +312,8 @@ export default {
     pendingTitle: 'Pending changes from this document',
   },
   viewer: {
+    recording: 'Original recording',
+    playFrom: 'Play from {{time}}',
     zoom: 'Document zoom',
     fitPage: 'Fit page',
     zoomHint: 'Ctrl/⌘ + wheel to zoom; drag a zoomed page to move it',

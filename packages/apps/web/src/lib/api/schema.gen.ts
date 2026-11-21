@@ -4262,11 +4262,18 @@ export interface components {
             /** Next */
             next?: number | null;
         };
-        /** Block */
+        /**
+         * Block
+         * @description A line of a segment: where it is on its page, or when it is said in a recording.
+         */
         Block: {
             /** Text */
             text: string;
             box?: components["schemas"]["Box"] | null;
+            /** Start S */
+            start_s?: number | null;
+            /** End S */
+            end_s?: number | null;
         };
         /**
          * Box
@@ -10445,6 +10452,8 @@ export interface components {
             description?: string | null;
             /** Knowledge Languages */
             knowledge_languages?: ("ko" | "en" | "ja")[] | null;
+            /** Transcribe Media */
+            transcribe_media?: boolean | null;
         };
         /** ProjectList */
         ProjectList: {
@@ -10471,6 +10480,11 @@ export interface components {
             updated_at: string;
             /** Knowledge Languages */
             knowledge_languages: string[];
+            /**
+             * Transcribe Media
+             * @default true
+             */
+            transcribe_media: boolean;
             role: components["schemas"]["Role"];
         };
         /**

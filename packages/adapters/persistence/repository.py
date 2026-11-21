@@ -82,6 +82,8 @@ def _to_project(item: dict[str, Any]) -> Project:
         # A project stored before the setting: Korean alone, what its knowledge holds.
         knowledge_languages=tuple(item.get("knowledge_languages") or STORED_LANGUAGES),
         base=item.get("base_language"),
+        # A project stored before the setting: on, as a new one is.
+        transcribe_media=bool(item.get("transcribe_media", True)),
     )
 
 
@@ -109,6 +111,7 @@ class DynamoProjectRepository:
                             "updated_at": project.updated_at.isoformat(),
                             "knowledge_languages": list(project.knowledge_languages),
                             **({"base_language": project.base} if project.base else {}),
+                            **({} if project.transcribe_media else {"transcribe_media": False}),
                         },
                         "ConditionExpression": "attribute_not_exists(PK)",
                     }
@@ -161,6 +164,19 @@ class DynamoProjectRepository:
                     ":at": at.isoformat(),
                 },
                 # Not one its owner deleted: a closed project is none (get).
+                ConditionExpression="attribute_exists(PK) AND attribute_not_exists(deleting_at)",
+                ReturnValues="ALL_NEW",
+            )["Attributes"]
+        except self._client.exceptions.ConditionalCheckFailedException:
+            return None
+        return _to_project(item)
+
+    def set_transcribe_media(self, project_id: str, on: bool, at: datetime) -> Project | None:
+        try:
+            item = self._table.update_item(
+                Key=_project_key(project_id),
+                UpdateExpression="SET transcribe_media = :on, updated_at = :at",
+                ExpressionAttributeValues={":on": on, ":at": at.isoformat()},
                 ConditionExpression="attribute_exists(PK) AND attribute_not_exists(deleting_at)",
                 ReturnValues="ALL_NEW",
             )["Attributes"]

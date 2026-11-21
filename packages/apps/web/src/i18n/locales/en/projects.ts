@@ -79,6 +79,10 @@ export default {
     title: 'Edit project',
     submit: 'Save',
     saving: 'Saving',
+    transcribe: 'Transcribe audio and video',
+    transcribeHint:
+      'Speech in audio and video documents is transcribed by AWS Transcribe, and the transcript is analyzed like any other document. When off, audio and video documents are not analyzed.',
+    transcribeOwner: 'Only the project owner can change this.',
   },
   remove: {
     title: 'Delete project',

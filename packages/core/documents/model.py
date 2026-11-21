@@ -177,8 +177,14 @@ class Box(BaseModel):
 
 
 class Block(BaseModel):
+    """A line of a segment: where it is on its page, or when it is said in a recording."""
+
     text: str
     box: Box | None = None
+    # A recording's line (core.documents.transcript): when it starts and ends, in seconds.
+    # Additive: a release before reads the line without them.
+    start_s: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    end_s: float | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 FigureKind = Literal["chart", "table", "diagram", "photo", "screenshot", "other"]
