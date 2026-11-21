@@ -142,16 +142,6 @@
 - **모델과 데이터:** 고치기와 빈틈 요약은 Claude(Sonnet 5.5)만 쓴다. 보내는 것은 질문, QuerySpec, 답의 첫 행들, 그 답이 읽은 테이블의 컬럼·관측값이다. 빈틈 큐는 질문 문장을 Nova(`amazon.nova-2-multimodal-embeddings-v1:0`)로 임베딩한다. 질문 문장에 Nova를 쓰는 것은 2026-11-16 승인 범위다. 임베딩과 큐는 artifacts 버킷 `projects/<id>/gaps/`에 둔다.
 - **사람에게 보이는 변화:** 확인된 질문이나 기준 질문의 답을 깨거나 바꾸는 변경은 동의 없이는 적용되지 않는다(화면, 후보, registry, 운영자 `--meant`). 사람이 더한 조인은 측정(부모를 찾는 자식 행 90% 이상, 부모 키 중복 없음)을 통과해야 쓴다. 자세한 내용은 `docs/KNOWLEDGE-GROWTH.md`.
 
-||||||| parent of 54f1e71d9 (Act on the security scans: access logs, safer parsing and quoting, current dependencies)
-
-### 2026-11-21 — 스택 나누기: Network·Identity, Ontop 기본, CloudShell 첫 로그인을 빌드에서
-
-- **스택:** `Knoria-<id>-Network`(VPC, 게이트웨이 엔드포인트, 그래프 보안 그룹 두 개를 Graph 스택에서 옮김), `Knoria-<id>-Identity`(사용자 풀과 로그인 도메인을 App에서 옮김). 웹 client, MCP client, 로그인 화면 꾸밈, CloudFront는 App에 남는다. 참조는 늘 안정된 스택에서 App 쪽으로만 흐른다. 옮긴 리소스의 설정은 같다(`docs/local/stack-split/compare.py`로 합성 결과를 비교: VPC 이름 태그, 참조 경로, worker 코드 해시만 다름). 보안 그룹 규칙(Neptune 8182은 그래프 client에서만, 나가는 트래픽 없음)과 NAT·인터넷 게이트웨이가 없는 것은 그대로다.
-- **새 Lambda:** Identity의 `InvitationMessage`(Cognito CustomMessage 트리거, `knoria_worker.invitation_message`). AWS 호출이 없고 역할은 로그와 X-Ray만 쓴다. 관리자가 만든 사용자의 초대 메일에 만든 쪽이 넘긴 앱 주소(https만)를 넣는다. 다른 Cognito 메시지는 그대로 둔다.
-- **CloudShell 설치:** 첫 로그인을 CodeBuild 빌드가 만든다(`AdminCreateUser`, 임시 비밀번호 `TempPass123!`, Cognito가 메일로 보냄). 빌드 역할은 이미 `cognito-idp:*`를 가진다(`deploy-codebuild.yml`). Ontop은 기본으로 배포한다(`--without-ontop`으로 뺀다).
-- **보안 헤더:** CSP의 로그인 도메인을 도메인 리소스 대신 같은 규칙의 문자열로 받는다. 값은 같다.
-- **우리 계정:** 이 구성으로 옮기면 사용자 풀이 새로 만들어진다(기존 사용자 다시 초대, MCP 다시 허용). 옮기는 절차와 승인은 실행할 때 이 항목에 덧붙인다.
-
 ### 2026-11-21 — 보안 점검(Bandit, Checkov, 의존성, 라이선스) 반영
 
 - **API 접근 로그:** HTTP API 기본 스테이지에 접근 로그를 켠다(로그 그룹 `HttpApiAccessLogs`, 30일). 요청 ID, 호출 주소, 시각, 메서드, 경로, 상태, 길이, 지연만 쓰고 쿼리 문자열·헤더·본문은 쓰지 않는다. HTTP API는 API Gateway의 서비스 연결 역할로 쓴다(새 IAM 없음).
