@@ -583,18 +583,21 @@ function CandidateSuggestions({
           comparison_basis: string;
           judgment: { relation: Relation; reason: string; revision: number; basis: string } | null;
         }[];
-      }>(`${base(projectId)}/candidates/${id}/suggestions`),
+      }>(`${base(projectId)}/candidates/${encodeURIComponent(id)}/suggestions`),
   });
   const compare = useMutation({
     mutationFn: (other: string) =>
-      request<{ reasons: string[] }>(`${base(projectId)}/candidates/${id}/compare`, {
-        method: 'POST',
-        body: JSON.stringify({ other_candidate_id: other }),
-      }),
+      request<{ reasons: string[] }>(
+        `${base(projectId)}/candidates/${encodeURIComponent(id)}/compare`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ other_candidate_id: other }),
+        },
+      ),
   });
   const save = useMutation({
     mutationFn: (item: NonNullable<typeof suggestions.data>['items'][number]) =>
-      request(`${base(projectId)}/candidates/${id}/comparison-decisions`, {
+      request(`${base(projectId)}/candidates/${encodeURIComponent(id)}/comparison-decisions`, {
         method: 'POST',
         body: JSON.stringify({
           other_candidate_id: item.other_candidate_id,
@@ -698,12 +701,12 @@ function DecisionApply({ projectId, decision }: { projectId: string; decision: D
     queryKey: keys.review.impact(projectId, decision.id),
     queryFn: () =>
       request<{ base_version: number; impact_token: string; summary: string; changes: Change[] }>(
-        `${base(projectId)}/decisions/${decision.id}/impact`,
+        `${base(projectId)}/decisions/${encodeURIComponent(decision.id)}/impact`,
       ),
   });
   const apply = useMutation({
     mutationFn: () =>
-      request<Decision>(`${base(projectId)}/decisions/${decision.id}/apply`, {
+      request<Decision>(`${base(projectId)}/decisions/${encodeURIComponent(decision.id)}/apply`, {
         method: 'POST',
         body: JSON.stringify({
           ...(reading
@@ -797,7 +800,7 @@ function CandidateSources({
         }[];
         next: string | null;
       }>(
-        `${base(projectId)}/candidates/${id}/sources?revision=${revision}&after=${encodeURIComponent(after)}`,
+        `${base(projectId)}/candidates/${encodeURIComponent(id)}/sources?revision=${revision}&after=${encodeURIComponent(after)}`,
       ),
   });
   if (isAccessError(sources.error))
@@ -876,7 +879,7 @@ function DependencyChoice({
         candidates: Candidate[];
         next: string | null;
         decision?: Decision;
-      }>(`${base(projectId)}/cases/${id}?after=${encodeURIComponent(after)}`),
+      }>(`${base(projectId)}/cases/${encodeURIComponent(id)}?after=${encodeURIComponent(after)}`),
   });
   if (isAccessError(choices.error))
     return <LoadError error={choices.error} onRetry={() => void choices.refetch()} />;
@@ -912,7 +915,7 @@ function DecisionHistory({ projectId, id }: { projectId: string; id: string }) {
     queryKey: keys.review.history(projectId, id, after),
     queryFn: () =>
       request<{ items: Decision[]; next: string | null }>(
-        `${base(projectId)}/cases/${id}/history?after=${encodeURIComponent(after)}`,
+        `${base(projectId)}/cases/${encodeURIComponent(id)}/history?after=${encodeURIComponent(after)}`,
       ),
   });
   if (isAccessError(history.error))
