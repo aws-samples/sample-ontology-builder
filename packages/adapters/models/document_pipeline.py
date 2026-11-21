@@ -1,7 +1,6 @@
 """A document's pages read by a model on Bedrock: the ReadFn of
 application.documents.document_pipeline."""
 
-import json
 import logging
 from functools import cache
 from typing import Any
@@ -9,44 +8,23 @@ from typing import Any
 from botocore.config import Config
 
 from adapters.models.bedrock import model_client
-from application.documents.document_pipeline import ReadFn, read_prompt
-from core.bedrock import LONG_CALL_READ_S, TRANSCRIPTION_TOKENS
-from core.documents.images import image_content
+from core.bedrock import LONG_CALL_READ_S
 from core.documents.overview import Invoke, bedrock_overview
-from core.untrusted import BLOCK
+from core.documents.page_text import ReadFn, read_page_text
 
 log = logging.getLogger(__name__)
 
-# Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
-RUNS_AS = {
-    "read_with_bedrock": ("api", "worker"),
-}
+# No AWS call is made here: each reads through the client it is given
+# (packages/adapters/tests/test_aws_calls.py).
+RUNS_AS: dict[str, tuple[str, ...]] = {}
 
 
 def read_with_bedrock(model_id: str) -> ReadFn:
+    """A page read on its own client, outside any document's metering: for checks run by
+    hand (scripts/model_smoke.py). The pipeline reads through its counted client."""
+
     def read(png: bytes, reference: str) -> str:
-        prompt = read_prompt() + (f"\n<ocr>\n{reference}\n</ocr>" if reference else "")
-        response = document_client().converse(
-            modelId=model_id,
-            system=[BLOCK],
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        image_content(png),
-                        {"text": prompt},
-                    ],
-                }
-            ],
-            inferenceConfig={"maxTokens": TRANSCRIPTION_TOKENS},
-        )
-        blocks = response["output"]["message"]["content"]
-        text = "\n".join(b["text"] for b in blocks if "text" in b).strip()
-        if response.get("stopReason") == "max_tokens":
-            # A page holds a few thousand words: a transcription this long is the model
-            # repeating itself. What it wrote is kept, and said.
-            log.warning("document.read_cut %s", json.dumps({"chars": len(text)}))
-        return text
+        return read_page_text(png, reference, document_client().converse, model_id)
 
     return read
 

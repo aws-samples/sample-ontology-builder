@@ -81,6 +81,7 @@ from core.documents.model import (
 from core.documents.overview import PROMPT_VERSION as OVERVIEW_PROMPT_VERSION
 from core.documents.overview import Invoke as OverviewInvoke
 from core.documents.overview import OverviewDraft, summarize_document
+from core.documents.page_text import ReadFn, read_page_text, read_prompt
 from core.documents.pages import analyze_page, with_analysis
 from core.documents.prepare import Prepared, UnsupportedDocument, prepare
 from core.documents.rdf import document_graph
@@ -98,7 +99,6 @@ from core.documents.resolve import resolve
 from core.documents.transcript import transcript_type
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.outside_errors import answered
-from core.prompts import text
 from core.source_context.materials import with_statements
 from core.source_context.model import PARSER_VERSION as SCHEMA_PARSER_VERSION
 from core.source_context.model import Material, MaterialRef, Purpose
@@ -134,14 +134,6 @@ MOST_PAGES = 300
 # The OCR image the worker's pages are read with (the stack stamps its sources' digest):
 # a page read by another is read again.
 OCR_READER = os.environ.get("KNORIA_OCR_READER", "")
-
-
-def read_prompt() -> str:
-    return text("documents/ocr/read")
-
-
-# (page image, OCR's reading of it for reference) -> the page's text
-ReadFn = Callable[[bytes, str], str]
 
 
 OcrFn = Callable[[str], list[tuple[Box, str]]]
@@ -672,9 +664,13 @@ class DocumentPipeline:
         )
         if not segment.unread:
             return {"index": segment.index, "read": False}
-        read = self.read_fn
-        if read is None:
-            raise RuntimeError("DocumentPipeline: no read_fn assembled")
+        # The document's own model and metered client, as its other calls are: what the
+        # reading costs is its import's and the stage's to count (read_fn: a test's).
+        read = self.read_fn or (
+            lambda png, reference: read_page_text(
+                png, reference, self._counted(document).converse, self._model_for(document)
+            )
+        )
         detected = self.ocr_fn(segment.image_key or "") if self.ocr_fn else []
         image = self.files.read(segment.image_key) if segment.image_key else b""
         text = read(image, "\n".join(line for _, line in detected))

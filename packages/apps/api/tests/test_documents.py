@@ -1472,3 +1472,35 @@ def test_a_recording_is_not_sent_to_be_transcribed_when_its_project_turned_it_of
     ).json()
     assert refused["status"] == "failed" and "not_transcribable" in refused["error"]
     assert transcriber.jobs == {}
+
+
+def test_a_scanned_page_is_read_by_the_documents_model_on_its_metered_client(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """The vision reading of a page with no text layer is counted as every other call of
+    the document is (its cost, its import's budget), with the document's model."""
+    from application.documents import document_pipeline
+
+    pipeline = documents_app.state.document_starter._pipeline
+    asked, spent = [], []
+
+    class Bedrock:
+        def converse(self, **request):
+            asked.append(request["modelId"])
+            return {
+                "output": {"message": {"content": [{"text": "1쪽 글"}]}},
+                "stopReason": "end_turn",
+                "usage": {"inputTokens": 1000, "outputTokens": 50},
+            }
+
+    monkeypatch.setattr(pipeline, "read_fn", None)
+    monkeypatch.setattr(pipeline, "model_client", lambda: Bedrock())
+    monkeypatch.setattr(
+        document_pipeline.cost_metrics, "spent", lambda tokens, model, stage: spent.append(stage)
+    )
+    document_id = upload_scan(documents_app, client, project_id, as_user, pages=1)
+    client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    )
+    assert asked[0] == "test-model"
+    assert spent and spent[0] == "documents"
