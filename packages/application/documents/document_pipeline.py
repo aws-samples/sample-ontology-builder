@@ -76,7 +76,14 @@ from core.documents.prepare import Prepared, UnsupportedDocument, prepare
 from core.documents.rdf import document_graph
 from core.documents.reading import PROMPT_VERSION as READING_PROMPT_VERSION
 from core.documents.reading import SegmentReading, read_segment, structural_page
-from core.documents.rendering import MODERN_TYPES, OFFICE_TYPES, OfficeRender, combine_rendering
+from core.documents.rendering import (
+    MODERN_TYPES,
+    OFFICE_TYPES,
+    OfficeRender,
+    combine_rendering,
+    on_rendered_pages,
+    page_placer,
+)
 from core.documents.resolve import resolve
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.outside_errors import answered
@@ -1024,9 +1031,15 @@ class DocumentPipeline:
             issues=list(dict.fromkeys(issues)),
             notes=reading_notes(segments),
         )
-        resolved = resolved.model_copy(
-            update={"summary": overview.summary, "statements": statements}
+        resolved = on_rendered_pages(
+            resolved.model_copy(update={"summary": overview.summary, "statements": statements}),
+            segments,
         )
+        placed = page_placer(segments)
+        findings = [
+            f.model_copy(update={"evidence": [placed(e) for e in f.evidence]})
+            for f in overview.overview.findings
+        ]
         analysis = DocumentAnalysis(
             project_id=document.project_id,
             document_id=document.id,
@@ -1048,7 +1061,7 @@ class DocumentPipeline:
             ),
             knowledge_version=snapshot.version if snapshot else None,
             content_version=document.content_version,
-            overview=overview.overview,
+            overview=overview.overview.model_copy(update={"findings": findings}),
             quality=quality,
             **resolved.model_dump(),
         )
@@ -1302,13 +1315,15 @@ class DocumentPipeline:
         return run
 
     def _save_outline(self, document: Document, analysis: DocumentAnalysis) -> None:
+        # Where each is read, and the rendered page that draws an Office file's own words.
         count = Counter(
-            e.segment
+            at
             for e in [
                 *(m for entity in analysis.entities for m in entity.mentions),
                 *(r.evidence for r in analysis.relations),
                 *(s.evidence for s in analysis.statements),
             ]
+            for at in ([e.segment, e.page.segment] if e.page else [e.segment])
         )
         latest = self.documents.get(document.project_id, document.id) or document
         items = []

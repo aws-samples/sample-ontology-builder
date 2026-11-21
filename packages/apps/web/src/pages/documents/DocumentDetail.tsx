@@ -117,16 +117,29 @@ function evidenceOf(analysis: DocumentAnalysis, chosen: Chosen): Evidence[] {
   return p?.evidence ?? [];
 }
 
+/** The evidence, and an Office file's own words again on the page its rendering drew them:
+ * a box there, with no place in that page's text (its words are the file's, not the page's). */
+function shown(evidence: Evidence): Evidence[] {
+  if (!evidence.page) return [evidence];
+  const { segment, box } = evidence.page;
+  return [evidence, { ...evidence, segment, box, start: 0, end: 0, page: null }];
+}
+
+/** Where a claim is best seen: the page that draws it, else where it was read. */
+const seenAt = (evidence: Evidence) => evidence.page?.segment ?? evidence.segment;
+
 function marksFor(analysis: DocumentAnalysis, chosen: Chosen): Mark[] {
   // Every mention is marked faintly, so the document shows what was read in it.
   const marks: Mark[] = analysis.entities.flatMap((e) =>
-    e.mentions.map((evidence) => ({
+    e.mentions.flatMap(shown).map((evidence) => ({
       evidence,
       id: `entity:${e.id}`,
       active: chosen?.kind === 'entity' && chosen.id === e.id,
     })),
   );
-  const lit = (evidence: Evidence, id: string) => marks.push({ evidence, id, active: true });
+  const lit = (evidence: Evidence, id: string) => {
+    for (const each of shown(evidence)) marks.push({ evidence: each, id, active: true });
+  };
   if (chosen?.kind === 'finding') {
     for (const evidence of evidenceOf(analysis, chosen)) lit(evidence, `finding:${chosen.id}`);
   }
@@ -287,7 +300,8 @@ export function DocumentDetail({
     if (to) setTab(to);
     // A claim on another page takes the viewer there.
     const where = analysis.data ? evidenceOf(analysis.data, next) : [];
-    if (where.length && !where.some((e) => e.segment === at)) setPage(where[0].segment);
+    if (where.length && !where.some((e) => e.segment === at || seenAt(e) === at))
+      setPage(seenAt(where[0]));
   };
 
   return (

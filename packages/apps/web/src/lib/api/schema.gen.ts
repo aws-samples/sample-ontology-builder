@@ -7661,6 +7661,7 @@ export interface components {
              * @enum {string}
              */
             origin: "native" | "ocr" | "vision" | "rendered";
+            page?: components["schemas"]["PageSpot"] | null;
         };
         /** EvidenceMembership */
         EvidenceMembership: {
@@ -10083,6 +10084,16 @@ export interface components {
              * @enum {string}
              */
             status: "read" | "failed" | "refused";
+        };
+        /**
+         * PageSpot
+         * @description Where an Office document's own words are drawn on its rendered page: the page's
+         *     segment and the quote's region on it.
+         */
+        PageSpot: {
+            /** Segment */
+            segment: number;
+            box: components["schemas"]["Box"];
         };
         /** PairLabel */
         PairLabel: {
