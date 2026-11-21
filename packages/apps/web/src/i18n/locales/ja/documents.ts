@@ -302,6 +302,7 @@ export default {
     pendingTitle: 'この文書からの保留中の変更',
   },
   viewer: {
+    ownText: '原文テキスト',
     recording: '録音・録画の原本',
     playFrom: '{{time}} から再生',
     zoom: '原文の表示倍率',

@@ -763,3 +763,48 @@ test('a website reads as one more row, and its window holds its knowledge one ta
     vi.restoreAllMocks();
   }
 });
+
+test("an Office file's rendered pages lead the rail, its own text a group of its own", async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ url: 'https://example.com/page.png' })),
+  );
+  const item = (index: number, kind: Segment['kind'], has_image: boolean, title = '') => ({
+    index,
+    kind,
+    page: kind === 'page' ? index + 1 : null,
+    start_s: null,
+    end_s: null,
+    title,
+    has_image,
+    summary: '',
+    evidence: index === 2 ? 2 : 0,
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DocumentViewer
+        projectId="p1"
+        documentId="d1"
+        mediaType="application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        outline={[
+          item(0, 'page', true),
+          item(1, 'page', true),
+          item(2, 'section', false, '1. 목적'),
+        ]}
+        at={0}
+        segment={{ ...segment, kind: 'page', page: 1, image_key: 'pages/00000.png' }}
+        onGo={() => {}}
+        marks={[]}
+        onPick={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  const rail = screen.getByRole('navigation', { name: '쪽별 근거' });
+  // A presentation's rendered pages are its slides.
+  expect(within(rail).getByRole('button', { name: '슬라이드 1' })).toBeInTheDocument();
+  expect(within(rail).getByText('원문 텍스트')).toBeInTheDocument();
+  const own = within(rail).getByRole('button', { name: /조각 3/ });
+  // Named by its title, not by a number.
+  expect(own).toHaveTextContent('1. 목적');
+  expect(own).not.toHaveTextContent('조각 3');
+});

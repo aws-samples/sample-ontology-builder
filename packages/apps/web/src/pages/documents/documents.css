@@ -799,6 +799,16 @@
   scrollbar-width: thin;
 }
 
+.viewer-rail-group {
+  margin: 6px 0 0;
+  padding: 8px 4px 0;
+  border-top: 1px solid rgb(var(--shine-rgb) / 8%);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
 .viewer-rail > button {
   display: grid;
   gap: 4px;
