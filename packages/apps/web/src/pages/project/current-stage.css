@@ -210,17 +210,25 @@ button.current-stage-settled:focus-visible {
 
 /* The name's slot: one line tall, the old name rolling up out of it as the next rolls in. */
 .current-stage-name-slot {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
+  display: inline-grid;
   min-width: 0;
   height: 22px;
   overflow: hidden;
 }
 
+/* Every name in the one cell: the arriving one never lays out beside the leaving one. */
 .current-stage-name-slot .current-stage-name {
-  display: block;
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
   line-height: 22px;
+}
+
+.current-stage-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Under way: a light passes over the name, and three dots wait after it. */

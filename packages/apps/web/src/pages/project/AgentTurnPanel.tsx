@@ -1,6 +1,7 @@
 import { ChevronDown, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useState, type ReactNode } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useNow } from '../../components/useNow';
 import { locale } from '../../i18n';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
@@ -208,12 +209,44 @@ export function AgentCalculationContext({
   )
     return null;
   return (
-    <div className="agent-workspace-context">
+    <GlidingHeight className="agent-workspace-context">
       <CurrentCalculation
         plans={plans}
         completed={!active}
         empty={t(active ? 'calculation.updating' : 'calculation.unavailable')}
       />
-    </div>
+    </GlidingHeight>
+  );
+}
+
+/**
+ * A block whose height glides to its content's, from nothing when it first appears: what
+ * stands under it (the stage under way) slides down or up with it, never jumps a frame.
+ */
+function GlidingHeight({ className, children }: { className: string; children: ReactNode }) {
+  const still = useReducedMotion();
+  const content = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = content.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => setHeight(el.getBoundingClientRect().height);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <motion.div
+      className={className}
+      initial={{ height: 0, opacity: 0 }}
+      animate={{ height, opacity: 1 }}
+      transition={still ? { duration: 0 } : { duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+      style={{ overflow: 'hidden' }}
+    >
+      <div ref={content} style={{ display: 'flow-root' }}>
+        {children}
+      </div>
+    </motion.div>
   );
 }

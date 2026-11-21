@@ -156,8 +156,11 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
               <>
                 <div className="current-stage-head">
                   <Mark state={view.state === 'failed' ? 'failed' : 'now'} />
+                  {/* One cell: the name that ends and the next stand in the same place from
+                      the first frame (never beside each other), and the dots go with the
+                      name under way. */}
                   <span className="current-stage-name-slot">
-                    <AnimatePresence initial={false} mode="popLayout">
+                    <AnimatePresence initial={false}>
                       <motion.strong
                         key={view.key}
                         className="current-stage-name"
@@ -167,16 +170,16 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
                         animate="shown"
                         exit="leave"
                       >
-                        {view.name}
+                        <span className="current-stage-name-text">{view.name}</span>
+                        {view.state === 'now' && !leaving && (
+                          <span className="current-stage-dots" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                        )}
                       </motion.strong>
                     </AnimatePresence>
-                    {view.state === 'now' && !leaving && (
-                      <span className="current-stage-dots" aria-hidden="true">
-                        <i />
-                        <i />
-                        <i />
-                      </span>
-                    )}
                   </span>
                   {view.elapsed && (
                     <small className="current-stage-elapsed" aria-hidden="true">
