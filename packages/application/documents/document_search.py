@@ -1,12 +1,15 @@
 """Version-scoped hybrid retrieval over the document search index (OpenSearch Serverless).
 
-Each document's analysis version is cut into chunks, embedded with its context, and put in
+Each document's analysis version is cut into chunks, embedded with its context (where it
+is, what the page analysis read of its page — its summary, key information and what its
+figures show — and the entities and sayings the analysis found in it), and put in
 the index as `{project_id}#{document_id}#{analysis_version}#{chunk}`, with its project,
 document, version (and collection) as filter fields and its place in the source (segment,
 start, end, the segment's hash) beside them.
 A search asks the index, filtered to the project and to each allowed document at its
 current analysis version, for the chunks its words find (BM25, with Korean and Japanese
-analyzers beside the standard one) and those its meaning finds (k-NN), under the same
+analyzers beside the standard one: in a chunk's text or its context) and those its meaning
+finds (k-NN), under the same
 filter; the two orders are joined by rank (core.search.fusion), never by adding scores of
 different scales. Every hit's segment is then read to check its citation against the
 source as it is now.
@@ -69,6 +72,10 @@ log = logging.getLogger(__name__)
 SHARD_SIZE = 64
 CHUNK_SIZE = 2000
 OVERLAP = 200
+# A chunk's context: its page's reading and its concepts, each bounded, and all of it.
+READING_CHARS = 2000
+CONCEPT_CHARS = 1500
+CONTEXT_CHARS = 4000
 MAX_CHUNKS = 10_000
 # The shards' format: each chunk with its vector (what loading another index reads).
 FORMAT = "document-search-1"
@@ -113,13 +120,45 @@ def _key(project: str, document: str, version: int, chunk: int) -> str:
     return f"{project}#{document}#{version}#{chunk}"
 
 
-def _context(document: Document, title: str, summary: str, segment_summary: str) -> str:
-    # What a chunk is embedded with, and what its literal score reads beside it. A
+def _reading(segment: Segment) -> str:
+    """What the page analysis read of a segment: its summary, what one would look for on
+    it, and what its figures show (a chart's values are in no text of the page)."""
+    read = segment.analysis
+    if read is None:
+        return ""
+    figures = [" ".join(x for x in (f.title, f.description, *f.facts) if x) for f in read.figures]
+    return " · ".join(x for x in (read.summary, *read.key_information, *figures) if x)
+
+
+def _concepts(analysis: DocumentAnalysis, segment: int, start: int, end: int) -> list[str]:
+    """The things and the sayings the analysis found in a chunk: each entity mentioned in
+    it, with its aliases, and each definition or rule quoted from it."""
+    found = [
+        " ".join([e.name, *e.aliases])
+        for e in analysis.entities
+        if any(m.segment == segment and m.start < end and start < m.end for m in e.mentions)
+    ]
+    found += [
+        f"{st.term}: {st.text}" if st.term else st.text
+        for st in analysis.statements
+        if st.evidence.segment == segment and st.evidence.start < end and start < st.evidence.end
+    ]
+    return list(dict.fromkeys(found))
+
+
+def _context(
+    document: Document, title: str, summary: str, reading: str, concepts: list[str]
+) -> str:
+    # What a chunk is embedded with and what its words are found in beside its text: where
+    # it is, what the page analysis read of its page, and the concepts found in it. A
     # collection's document leads with its folder: one file name is often several
-    # folders' (the path is structure; nothing is read into its names).
+    # folders' (the path is structure; nothing is read into its names). The chunk's
+    # evidence stays its own text: these words only find it.
     folder = document.source.path.rpartition("/")[0] if document.source else ""
-    parts = [folder] if folder else []
-    return " · ".join([*parts, document.name, title, summary[:600], segment_summary[:500]])[:1400]
+    place = " · ".join([*([folder] if folder else []), document.name, title, summary[:400]])
+    return "\n".join(
+        x for x in (place, reading[:READING_CHARS], " · ".join(concepts)[:CONCEPT_CHARS]) if x
+    )[:CONTEXT_CHARS]
 
 
 def _pack(vector: list[float], dimension: int) -> str:
@@ -224,16 +263,18 @@ class DocumentSearch:
         entries: list[dict[str, Any]] = []
         for segment in segments:
             source_hash = _hash(segment.text)
-            context = _context(
-                document,
-                segment.title,
-                analysis.summary,
-                segment.analysis.summary if segment.analysis else "",
-            )
+            reading = _reading(segment)
             for start in range(0, len(segment.text), CHUNK_SIZE - OVERLAP):
                 text = segment.text[start : start + CHUNK_SIZE]
                 if not text.strip():
                     continue
+                context = _context(
+                    document,
+                    segment.title,
+                    analysis.summary,
+                    reading,
+                    _concepts(analysis, segment.index, start, start + len(text)),
+                )
                 if len(entries) >= MAX_CHUNKS:
                     raise ValueError("The document exceeds the semantic index bound")
                 entries.append(
@@ -678,6 +719,10 @@ class DocumentSearch:
                     "source": document.source.model_dump(mode="json") if document.source else None,
                     "locations": [location.model_dump() for location in segment.source_locations],
                     "evidence": evidence.model_dump(mode="json"),
+                    # What it was found by beside its words: its place, its page as the
+                    # analysis read it and the concepts in it (the analysis's words, not
+                    # the document's; the evidence above is the document's).
+                    "read_as": entry.get("context", "")[:1200],
                 }
             )
             seen.add(key)
@@ -705,4 +750,9 @@ def _placed(
         or not math.isfinite(hit.score)
     ):
         return None
-    return document, {**place, "source_sha256": fields["source_sha256"]}
+    context = fields.get("context")
+    return document, {
+        **place,
+        "source_sha256": fields["source_sha256"],
+        "context": context if isinstance(context, str) else "",
+    }
