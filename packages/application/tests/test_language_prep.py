@@ -699,3 +699,19 @@ def test_a_definition_whose_kept_texts_failed_to_write_is_written_again():
         candidate_texts.put = real  # type: ignore[assignment]
     assert candidate_texts.read(records, PROJECT, [candidate_id])[candidate_id].forms["ja"]
     assert with_texts(records, document(), words) == 0
+
+
+def test_a_graph_written_again_with_its_words_reads_the_knowledge_its_analysis_was_read_on():
+    """Its relations are approved as when it was published (the knowledge it was read
+    on), never by the knowledge active now."""
+    _, _, pipeline, _, loaded = stored_document()
+    asked = []
+    read_on = pipeline._read_on
+
+    def now(_project):
+        raise AssertionError("the graph was written against the knowledge now")
+
+    pipeline._snapshot = now
+    pipeline._read_on = lambda project, version: asked.append(version) or read_on(project, version)
+    pipeline.prepare_texts(PROJECT, "doc-policy")
+    assert len(loaded) == 1 and asked == [analysis().knowledge_version]

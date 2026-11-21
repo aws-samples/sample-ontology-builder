@@ -1178,15 +1178,12 @@ class DocumentPipeline:
                 material_key(document.project_id, material.ref), material.model_dump_json()
             )
         self._publish_compatibility_content(document)
-        approved = {r.name for r in snapshot.relation_types} if snapshot else set()
-        graph = document_graph(document, analysis, approved, self._base(document.project_id))
-        self.files.put_json(graph_key(document, version), graph.serialize(format="turtle"))
-        evidence_index = None
-        if self.graph_loader:
-            self.graph_loader(
-                document.project_id, document.id, graph_key(document, version), version
-            )
-            evidence_index = graph_membership(graph, document.project_id, document.id, version)
+        graph = self._write_graph(document, analysis, snapshot)
+        evidence_index = (
+            graph_membership(graph, document.project_id, document.id, version)
+            if self.graph_loader
+            else None
+        )
         self._texts_carried(analysis, "graph")
         # Grounded source knowledge is available without becoming a project-wide
         # definition; its definitions are candidates, a decision only where one
@@ -1292,7 +1289,11 @@ class DocumentPipeline:
             save_analysis(self.files, after)
         graph = due(self.files, after, "graph")
         if graph:
-            self._write_graph(current, after)
+            # Its relations approved as when it was published: by the knowledge it was
+            # read on, not the knowledge now.
+            self._write_graph(
+                current, after, self._read_on(current.project_id, after.knowledge_version)
+            )
             mark(self.files, after, "graph")
         return {
             "document": document_id,
@@ -1302,14 +1303,25 @@ class DocumentPipeline:
             "texts": _texts(after),
         }
 
-    def _write_graph(self, document: Document, analysis: DocumentAnalysis) -> None:
-        snapshot = self._snapshot(document.project_id)
+    def _write_graph(
+        self, document: Document, analysis: DocumentAnalysis, snapshot: KnowledgeSnapshot | None
+    ) -> Any:
+        """The analysis's graph, its relations approved by the knowledge it was read on
+        (`snapshot`), written and loaded; the one writer of a document's graph."""
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
-        turtle = document_graph(document, analysis, approved, self._base(document.project_id))
+        graph = document_graph(document, analysis, approved, self._base(document.project_id))
         key = graph_key(document, analysis.version)
-        self.files.put_json(key, turtle.serialize(format="turtle"))
+        self.files.put_json(key, graph.serialize(format="turtle"))
         if self.graph_loader:
             self.graph_loader(document.project_id, document.id, key, analysis.version)
+        return graph
+
+    def _read_on(self, project_id: str, version: int | None) -> KnowledgeSnapshot | None:
+        """The knowledge an analysis was read on (DocumentAnalysis.knowledge_version)."""
+        if version is None:
+            return None
+        kept = self.knowledge.get(project_id, version)
+        return load_snapshot(self.artifacts, kept) if kept else None
 
     def _after_publish(self, document: Document, analysis: DocumentAnalysis) -> None:
         if self.expansion is not None:
