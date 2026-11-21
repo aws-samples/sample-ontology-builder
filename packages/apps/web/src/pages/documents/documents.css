@@ -799,43 +799,35 @@
   scrollbar-width: thin;
 }
 
-/* An Office file's two views: its rendered pages and its own text. */
+/* An Office file's two views, small at the rail's top: its rendered pages, its own text. */
 .viewer-views {
-  display: inline-flex;
+  position: sticky;
+  z-index: 1;
+  top: -12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 2px;
-  align-self: flex-start;
-  margin: 0 0 8px;
-  padding: 3px;
+  margin: -4px 0 2px;
+  padding: 2px;
   border: 1px solid rgb(var(--shine-rgb) / 8%);
-  border-radius: 10px;
-  background: rgb(var(--shine-rgb) / 3%);
+  border-radius: 8px;
+  background: rgb(var(--surface-rgb) / 96%);
 }
 .viewer-views > button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
+  padding: 3px 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 10.5px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .viewer-views > button[aria-selected='true'] {
   background: var(--brand-soft);
   color: var(--ink);
-}
-.viewer-views-count {
-  min-width: 16px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: rgb(var(--metal-rgb) / 55%);
-  color: var(--ink);
-  font-size: 10.5px;
-  line-height: 16px;
-  text-align: center;
+  font-weight: 600;
 }
 
 .viewer-rail > button {

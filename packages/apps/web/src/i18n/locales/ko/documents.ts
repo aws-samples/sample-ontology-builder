@@ -300,6 +300,8 @@ export default {
     pendingTitle: '이 문서에서 온 검토 대기 제안',
   },
   viewer: {
+    ownTextShort: '원문',
+    viewCount: '{{name}} · 근거 {{count}}',
     views: '원문 보기',
     pages: '페이지',
     slides: '슬라이드',

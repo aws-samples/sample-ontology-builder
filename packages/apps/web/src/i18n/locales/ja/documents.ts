@@ -302,6 +302,8 @@ export default {
     pendingTitle: 'この文書からの保留中の変更',
   },
   viewer: {
+    ownTextShort: '原文',
+    viewCount: '{{name}} · 根拠 {{count}}',
     views: '表示',
     pages: 'ページ',
     slides: 'スライド',
