@@ -34,11 +34,19 @@ from core.project_graph.index import (
     search_index,
     searchable,
 )
-from core.project_graph.model import CLASSIFICATION, FORMAT, LINKING, GraphBasis, GraphFragment
+from core.project_graph.model import (
+    CLASSIFICATION,
+    FORMAT,
+    LINKING,
+    GraphBasis,
+    GraphFragment,
+    NodeObservation,
+)
 from core.project_graph.namesakes import (
     CANDIDATE_BASIS,
     DECISION_BASIS,
     IdentityDecision,
+    namesake_of,
     pair,
 )
 from core.project_graph.projection import document_unit, snapshot_projection, source_projection
@@ -50,8 +58,6 @@ from core.source_context.project import located_context
 
 # Editors' decisions on documents' namesakes, one record a pair (identity_decisions).
 IDENTITY_PREFIX = "ENTITY_IDENTITY#"
-# The other documents' units a document entity's read takes its namesakes from, at most.
-NAMESAKE_UNITS = 24
 
 
 def publication_unit(document):
@@ -286,9 +292,12 @@ class ProjectGraph:
             self.records.transact(project, expected, {key: decision})
         return decision
 
-    def _namesake_entries(self, project, node, outputs, others):
-        """Of `others` (manifest entries not read yet), those whose unit has an entity
-        named as `node` is (spacing and case aside), when `node` is a document's entity."""
+    def _namesakes(self, project, node, outputs, others, content):
+        """Every unit of `others` (readable manifest entries not read yet) holding an entity
+        of `node`'s concept and name (core.project_graph.namesakes), when `node` is a
+        document's entity: each as its search content cut to those entities and its
+        documents (one search artifact holds a refresh batch's units), or, a unit without
+        one, as its whole artifact. None is left out for being many."""
         focus = next(
             (
                 item
@@ -299,23 +308,57 @@ class ProjectGraph:
             ),
             None,
         )
-        if focus is None or focus["kind"] != "entity":
+        wanted = namesake_of(NodeObservation.model_validate(focus)) if focus else None
+        if wanted is None:
             return []
-        name = normalized(focus["label"])
+        name = wanted[1]
         refs = sorted({e["search_ref"] for e in others if e.get("search_ref")})
-        if not name or not refs:
-            return []
         indexes = {ref: self._search_index(project, ref) for ref in refs}
-        return [
-            e
-            for e in others
-            if any(
-                kind == "entity" and name in normalized(text)
-                for kind, text in indexes.get(e.get("search_ref", ""), {})
-                .get(e["unit"], {})
-                .get("nodes", [])
+
+        def indexed(entry):
+            return indexes.get(entry.get("search_ref", ""), {}).get(entry["unit"])
+
+        def named(entry):
+            unit = indexed(entry)
+            if unit is None:
+                return True  # no index to tell by: read whole, and matched below
+            return any(
+                kind == "entity" and name in normalized(text) for kind, text in unit["nodes"]
             )
-        ][:NAMESAKE_UNITS]
+
+        found = [e for e in others if named(e)]
+        bodies = {
+            ref: json.loads(self._load(ref))
+            for ref in sorted({e["search_ref"] for e in found if indexed(e) is not None})
+        }
+
+        def cut(value):
+            nodes = [
+                n
+                for n in value["nodes"]
+                if n["kind"] == "document"
+                or (
+                    n["kind"] == "entity"
+                    and namesake_of(NodeObservation.model_validate(n)) == wanted
+                )
+            ]
+            kept = {n["id"] for n in nodes}
+            # The links tying one to the data's identity: what keeps it from being a candidate.
+            links = [
+                e
+                for e in value["links"]
+                if e["kind"] == "entity_identity" and (e["subject"] in kept or e["object"] in kept)
+            ]
+            return {**value, "nodes": nodes, "links": links}
+
+        result = []
+        for entry in found:
+            searched = bodies.get(entry.get("search_ref", ""), {}).get(entry["unit"])
+            output = searched if searched is not None else content(entry)
+            result.append(
+                (entry, {**output, "fragments": [cut(value) for value in output["fragments"]]})
+            )
+        return result
 
     def _mappings(self, project, document):
         after, result, rows = "", [], []
@@ -1029,19 +1072,12 @@ class ProjectGraph:
             with ThreadPoolExecutor(max_workers=min(8, max(1, len(selected_entries)))) as pool:
                 outputs = list(pool.map(content, selected_entries))
             if node:
-                # A document's entity is read with its namesakes in the other documents the
-                # reader may read (core.project_graph.namesakes): their units found by its
-                # name in the search indexes, a bounded few.
-                more = self._namesake_entries(
-                    project,
-                    node,
-                    outputs,
-                    [e for e in readable_entries if e not in selected_entries],
-                )
-                if more:
-                    with ThreadPoolExecutor(max_workers=min(8, len(more))) as pool:
-                        outputs.extend(pool.map(content, more))
-                    selected_entries = [*selected_entries, *more]
+                # A document's entity is read with every namesake of it in the other
+                # documents the reader may read (core.project_graph.namesakes).
+                unread = [e for e in readable_entries if e not in selected_entries]
+                for entry, output in self._namesakes(project, node, outputs, unread, content):
+                    selected_entries.append(entry)
+                    outputs.append(output)
             for entry, output in zip(selected_entries, outputs, strict=True):
                 if output["project"] != project:
                     raise ValueError("Projection belongs to another project")
@@ -1198,7 +1234,7 @@ class ProjectGraph:
                 )
                 for fragment in fragments
             ]
-        view = authorized(fragments, permits, project=project, decisions=decisions)
+        view = authorized(fragments, permits, project=project, decisions=decisions, focus=node)
         starts = (
             {"table", "declared_table", "code_set"}
             if perspective == "data"

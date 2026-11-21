@@ -54,11 +54,14 @@ def namesake_links(
     nodes: Mapping[str, NodeObservation],
     links: tuple[LinkObservation, ...],
     decisions: Mapping[frozenset[str], IdentityDecision],
+    focus: str = "",
 ) -> list[LinkObservation]:
     """The candidates among `nodes` (each pair of documents' entities of one concept and
     one name, neither tied to the data's identity), and the decisions on them. A decided
     pair is its decision, not a candidate; a decision whose nodes are no longer namesakes
-    (a document read again names it otherwise) is left out."""
+    (a document read again names it otherwise) is left out. Undecided, each of a group is
+    linked to one of it: the node read (`focus`), so it is shown every namesake, else the
+    group's first."""
     tied = {
         endpoint
         for e in links
@@ -72,14 +75,15 @@ def namesake_links(
             groups[key].append(node)
     found: list[LinkObservation] = []
     for members in groups.values():
-        members.sort(key=lambda n: n.id)
+        # The centre first: the node read, if it is of this group.
+        members.sort(key=lambda n: (n.id != focus, n.id))
         for i, a in enumerate(members):
             for b in members[i + 1 :]:
                 if _documents(a) & _documents(b):
                     continue  # one document's own two: merged within it, if one
                 decided = decisions.get(pair(a.id, b.id))
-                # Undecided, one candidate per thing (to the group's first) is enough to
-                # show the group; every decided pair is shown as decided.
+                # Undecided, one candidate per thing (to the centre) is enough to show the
+                # group; every decided pair is shown as decided.
                 if decided is None and i != 0:
                     continue
                 scope = a.scope if a.scope == b.scope else GraphScope()

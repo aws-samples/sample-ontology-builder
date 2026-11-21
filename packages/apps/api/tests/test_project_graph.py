@@ -300,3 +300,35 @@ def test_one_team_named_in_two_documents_is_a_candidate_until_an_editor_decides(
     assert identity() == [("distinct", "person-decision")]
     client.post(decide, json={**body, "judgment": "open"}, headers=as_user("alice"))
     assert identity() == [("candidate", "same-concept-and-name")]
+
+
+def test_every_namesake_is_shown_however_many_documents_name_it(app, client, as_user):
+    project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    for n in range(30):  # past one refresh batch (16) and past any page of a read
+        seed_team(app, project, f"doc{n:02d}", f"{n}번 문서: 라이브운영팀이 맡는다.")
+    root = f"/projects/{project}/knowledge/project-graph"
+    offset, batch = 0, ""
+    while offset is not None:
+        done = client.post(
+            root + "/refresh", json={"offset": offset, "batch": batch}, headers=as_user("alice")
+        ).json()
+        offset, batch = done["next"], done["batch"]
+    teams = sorted(
+        node["id"]
+        for page in (0, 100)
+        for node in client.get(
+            root, params={"kind": "entity", "offset": page, "limit": 100}, headers=as_user("alice")
+        ).json()["nodes"]
+        if node["label"] == "라이브운영팀"
+    )
+    assert len(teams) == 30
+    opened = teams[17]  # not the first of them, in a later refresh batch
+    links = client.get(root, params={"node": opened}, headers=as_user("alice")).json()["links"]
+    shown = {
+        e["object"] if e["subject"] == opened else e["subject"]
+        for e in links
+        if e["kind"] == "entity_identity" and opened in (e["subject"], e["object"])
+    }
+    assert shown == set(teams) - {opened}

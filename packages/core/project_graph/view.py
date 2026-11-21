@@ -40,6 +40,7 @@ def authorized(
     *,
     project: str,
     decisions: Mapping[frozenset[str], IdentityDecision] | None = None,
+    focus: str = "",
 ) -> GraphView:
     """One readable observation is enough; mixed observations require all dependencies.
 
@@ -95,7 +96,7 @@ def authorized(
         # Documents' namesakes among what may be read: candidates, or as decided.
         links = tuple(
             sorted(
-                (*links, *namesake_links(project, nodes, links, decisions)),
+                (*links, *namesake_links(project, nodes, links, decisions, focus)),
                 key=lambda e: (e.id, e.decision_revision),
             )
         )
