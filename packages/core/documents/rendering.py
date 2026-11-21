@@ -117,9 +117,13 @@ def page_placer(segments: list[Segment]) -> Callable[[Evidence], Evidence]:
     return placed
 
 
-def on_rendered_pages(read: Validated, segments: list[Segment]) -> Validated:
-    """Every quote of what was read, placed by `page_placer`."""
-    placed = page_placer(segments)
+def on_rendered_pages(
+    read: Validated,
+    segments: list[Segment],
+    placed: Callable[[Evidence], Evidence] | None = None,
+) -> Validated:
+    """Every quote of what was read, placed by `placed` (page_placer of the segments)."""
+    placed = placed or page_placer(segments)
     return read.model_copy(
         update={
             "entities": [

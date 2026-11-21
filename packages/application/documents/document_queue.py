@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from application.analysis.deadlines import CANCELLED, DEADLINE_PASSED, START_FAILED
 from application.documents.collection_store import CollectionChanged
 from application.documents.document_store import DocumentRepository
+from application.documents.transcription import is_recording
 from core.documents.bundle import digest
 from core.documents.model import Document, DocumentKnowledgeBasis
 
@@ -91,7 +92,7 @@ class InMemoryModelCalls:
 
 
 # What a document whose vectors a collection's publish deleted is marked
-# (Collections.retire): never searched (only one marked document_search.VECTORS is), and
+# (Collections.retire): never searched (only one marked document_search.INDEXED is), and
 # put in the index again by a reindex job's turn when a later import includes it.
 RETIRED = "retired"
 
@@ -254,7 +255,7 @@ class QueueTurns:
                 "started_at": now.isoformat(),
                 "pages_at_once": pages_at_once(self.lanes),
                 # A recording is transcribed before it is prepared (DocumentTranscribe).
-                "recording": begun.media_type.startswith(("audio/", "video/")),
+                "recording": is_recording(begun),
             },
         }
 

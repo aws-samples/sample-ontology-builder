@@ -384,13 +384,16 @@ def locate(segment: Segment, quote: str) -> Evidence | None:
 
 
 class Validated(BaseModel):
-    summary: str
-    entities: list[DocumentEntity]
-    relations: list[DocumentRelation]
-    statements: list[DocumentStatement]
-    class_proposals: list[ClassProposal]
-    relation_proposals: list[RelationProposal]
-    rejected: list[str]
+    """What a reading kept: its claims found in their source, and what it refused. Empty
+    by default (a batch with nothing to read, or one that failed)."""
+
+    summary: str = ""
+    entities: list[DocumentEntity] = []
+    relations: list[DocumentRelation] = []
+    statements: list[DocumentStatement] = []
+    class_proposals: list[ClassProposal] = []
+    relation_proposals: list[RelationProposal] = []
+    rejected: list[str] = []
 
 
 def joined(parts: list[Validated]) -> Validated:

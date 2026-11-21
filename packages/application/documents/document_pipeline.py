@@ -128,6 +128,7 @@ BATCH_SEGMENTS = 8
 PAGE_WORKERS = 30
 # A local run asks after a recording's transcript this often (the state machine waits its own).
 TRANSCRIPTION_POLL_S = 5.0
+TRANSCRIPTION_MOST_S = 2 * 3600.0
 # The most pages (segments) a document may have: past it, it is refused by its code
 # before any page is read.
 MOST_PAGES = 300
@@ -701,7 +702,7 @@ class DocumentPipeline:
             )
         )
         cut = batches(segments)
-        schema = self._schema_segments(document, event["version"], [i for b in cut for i in b])
+        schema = self._schema_segments(document, event["version"])
         imaged = {s.index for s in segments if s.image_key is not None}
         return {
             "project_id": document.project_id,
@@ -713,17 +714,11 @@ class DocumentPipeline:
             "pages_at_once": _pages_at_once(event),
         }
 
-    def _schema_segments(self, document: Document, version: int, segments: list[int]) -> set[int]:
+    def _schema_segments(self, document: Document, version: int) -> set[int]:
         """The segments of a schema material read from its rows (exact, typed evidence):
         no page or extraction call reads them."""
-        purpose = self.material_purpose(document.project_id, document.id)
-        try:
-            return set(json.loads(self.files.get_json(_schema_segments_key(document, version))))
-        except Exception as error:
-            # Documents already in flight before automatic reading have no manifest.
-            if not missing(error):
-                raise
-            return set(segments) if purpose == "schema" else set()
+        # prepare writes it for every analysis (the typed segments, schema rows among them).
+        return set(json.loads(self.files.get_json(_schema_segments_key(document, version))))
 
     def wave(self, event: dict[str, Any]) -> dict[str, Any]:
         """The next wave of a document's pages or batches (`items` from `cursor`): as
@@ -759,19 +754,11 @@ class DocumentPipeline:
 
     def extract(self, event: dict[str, Any]) -> dict[str, Any]:
         document = self._document(event)
-        schema_segments = self._schema_segments(document, event["version"], event["segments"])
+        schema_segments = self._schema_segments(document, event["version"])
         reference_segments = [i for i in event["segments"] if i not in schema_segments]
         if not reference_segments:
             # Schema rows already carry exact, typed evidence. No page/model extraction.
-            empty = Validated(
-                summary="",
-                entities=[],
-                relations=[],
-                statements=[],
-                class_proposals=[],
-                relation_proposals=[],
-                rejected=[],
-            )
+            empty = Validated()
             self.files.put_json(
                 _part_key(document, event["version"], event["number"]), empty.model_dump_json()
             )
@@ -839,15 +826,7 @@ class DocumentPipeline:
         document = self._document(event)
         caught = event.get("error") or {}
         why = f"{caught.get('Error', '')}: {str(caught.get('Cause', ''))[:400]}".strip(": ")
-        empty = Validated(
-            summary="",
-            entities=[],
-            relations=[],
-            statements=[],
-            class_proposals=[],
-            relation_proposals=[],
-            rejected=[],
-        )
+        empty = Validated()
         key = _part_key(document, event["version"], event["number"])
         self.files.put_json(key, empty.model_dump_json())
         self.files.put_json(_failed_key(key), json.dumps({"error": why}, ensure_ascii=False))
@@ -1100,11 +1079,12 @@ class DocumentPipeline:
             issues=list(dict.fromkeys(issues)),
             notes=reading_notes(segments),
         )
+        placed = page_placer(segments)
         resolved = on_rendered_pages(
             resolved.model_copy(update={"summary": overview.summary, "statements": statements}),
             segments,
+            placed,
         )
-        placed = page_placer(segments)
         findings = [
             f.model_copy(update={"evidence": [placed(e) for e in f.evidence]})
             for f in overview.overview.findings
@@ -1142,6 +1122,8 @@ class DocumentPipeline:
                 search_index = self.index_document(document, analysis, segments)
                 analysis = analysis.model_copy(update={"search_indexed": True})
             except Exception as error:
+                # Published without its search index, said in its quality; why, in the log.
+                log.exception("document search index failed for %s", document.id)
                 quality = quality.model_copy(
                     update={
                         "state": "partial",
@@ -1152,11 +1134,11 @@ class DocumentPipeline:
                     }
                 )
                 analysis = analysis.model_copy(update={"quality": quality})
-        self._document(event)  # A late result from an older attempt cannot publish.
+        # Read again: a late result from an older attempt cannot publish.
         self._save(self._document(event).model_copy(update={"stage": "publish", "step": None}))
         save_input(self.files, document, version)
         save_analysis(self.files, analysis)
-        self._save_outline(document, analysis)
+        self._save_outline(document, analysis, segments)
         if document.previous_publication and document.previous_publication.content_version is None:
             snapshot_legacy_content(self.files, document)
             # Only the CURRENT attempt's recovery pointer changes. The historical
@@ -1177,7 +1159,7 @@ class DocumentPipeline:
             self.files.put_json(
                 material_key(document.project_id, material.ref), material.model_dump_json()
             )
-        self._publish_compatibility_content(document)
+        self._publish_compatibility_content(document, segments)
         graph = self._write_graph(document, analysis, snapshot)
         evidence_index = (
             graph_membership(graph, document.project_id, document.id, version)
@@ -1362,14 +1344,11 @@ class DocumentPipeline:
 
         return Comparer(structure=structure, measure=measure)
 
-    def _publish_compatibility_content(self, document: Document) -> None:
+    def _publish_compatibility_content(self, document: Document, segments: list[Segment]) -> None:
         """Old readers can read the latest result; new readers pin its immutable version."""
         if document.content_version is None:
             return
-        for index in range(document.segments):
-            segment = load_segment(
-                self.files, document.project_id, document.id, index, document.content_version
-            )
+        for index, segment in enumerate(segments):
             save_segment(self.files, document.project_id, document.id, segment)
             if segment.image_key:
                 self.files.write(
@@ -1395,7 +1374,9 @@ class DocumentPipeline:
 
         return run
 
-    def _save_outline(self, document: Document, analysis: DocumentAnalysis) -> None:
+    def _save_outline(
+        self, document: Document, analysis: DocumentAnalysis, segments: list[Segment]
+    ) -> None:
         # Where each is read, and the rendered page that draws an Office file's own words.
         count = Counter(
             at
@@ -1406,12 +1387,8 @@ class DocumentPipeline:
             ]
             for at in ([e.segment, e.page.segment] if e.page else [e.segment])
         )
-        latest = self.documents.get(document.project_id, document.id) or document
         items = []
-        for index in range(latest.segments):
-            segment = load_segment(
-                self.files, document.project_id, document.id, index, document.content_version
-            )
+        for index, segment in enumerate(segments):
             items.append(
                 OutlineItem(
                     index=index,
@@ -1483,8 +1460,12 @@ class DocumentPipeline:
             },
         }
         try:
-            # As the state machine's transcription: asked after until it is in.
+            # As the state machine's transcription: asked after until it is in, no longer
+            # than the state machine's run may last.
+            deadline = time.monotonic() + TRANSCRIPTION_MOST_S
             while not self.transcribe(ids)["done"]:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("The recording's transcription did not finish")
                 time.sleep(TRANSCRIPTION_POLL_S)
             prepared = self.prepare(ids)
             # As the state machine's ReadPages, one page an item.
