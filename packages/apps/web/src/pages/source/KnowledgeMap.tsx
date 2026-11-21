@@ -1,3 +1,4 @@
+import { pressable } from '../../components/press';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { percent } from '../../lib/format';
@@ -122,11 +123,13 @@ export function KnowledgeMap({
             data-from={grown.from[index]}
             style={bornAt(grown.from[index] === 'a' ? join.parent_table : join.child_table)}
             className={`map-join${on ? ' lit' : ''}${join.inner_safe ? '' : ' partial'}${selectedJoin?.id === join.id ? ' selected' : ''}`}
-            onClick={() =>
-              selectedJoin?.id === join.id
-                ? onDrill(join.child_table, { kind: 'join', id: join.id })
-                : onFocus({ kind: 'join', id: join.id })
-            }
+            {...pressable(
+              () =>
+                selectedJoin?.id === join.id
+                  ? onDrill(join.child_table, { kind: 'join', id: join.id })
+                  : onFocus({ kind: 'join', id: join.id }),
+              `${join.child_table} → ${join.parent_table} · ${label}`,
+            )}
           >
             <path d={joinPath(child, parent)} className="map-join-hit" />
             <path

@@ -373,6 +373,7 @@ export default {
       send: 'Send',
       thanks: 'Thank you. It goes into the gap queue.',
       undo: 'Undo',
+      failed: 'Could not send. Try again in a moment.',
     },
   },
   fix: {

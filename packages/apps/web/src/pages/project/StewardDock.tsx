@@ -95,6 +95,9 @@ function useDrag(
   onMove: (p: Place) => void,
 ) {
   const moved = useRef(false);
+  // A drag under way, ended on unmount too: its listeners never outlive the dock.
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
   const start = (event: ReactPointerEvent) => {
     if (event.button !== 0) return;
     // A control inside the handle keeps its click; the handle itself may be a button.
@@ -116,12 +119,18 @@ function useDrag(
         );
       }
     };
+    // Ended by its release, or by a touch or pen the system takes back (pointercancel).
     const up = () => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', up);
+      stop.current = null;
     };
+    stop.current?.();
+    stop.current = up;
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
   };
   return { start, moved };
 }

@@ -1,3 +1,4 @@
+import { pressable } from '../../components/press';
 import { useMemo } from 'react';
 import { BookOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -199,11 +200,12 @@ export function ConceptMap({
             edge.link && !edge.link.measured ? ' stated' : ''
           }`}
           data-selectable={edge.kind === 'relation' || undefined}
-          onClick={
-            edge.kind === 'relation'
-              ? () => onFocus({ kind: 'concept', id: edge.source.ref, tab: 'overview' })
-              : undefined
-          }
+          {...(edge.kind === 'relation'
+            ? pressable(
+                () => onFocus({ kind: 'concept', id: edge.source.ref, tab: 'overview' }),
+                `${edge.source.ref} → ${edge.target.ref}`,
+              )
+            : {})}
         >
           <path
             d={edgePath(

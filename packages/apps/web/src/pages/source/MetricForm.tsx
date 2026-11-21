@@ -18,6 +18,8 @@ import {
 } from './knowledge-edits';
 
 /** A metric's form, edited or added: how it counts, over what, under which conditions. */
+const shownValue = (value: string | string[]) => (Array.isArray(value) ? value.join(', ') : value);
+
 export function MetricForm({
   table,
   initial,
@@ -45,7 +47,11 @@ export function MetricForm({
   const [aggregation, setAggregation] = useState(initial.aggregation);
   const [target, setTarget] = useState(initial.target_column ?? '');
   const [time, setTime] = useState(initial.time_column ?? '');
-  const [filters, setFilters] = useState<MetricFilter[]>(initial.filters);
+  // Each condition with its value as typed: a list is read from it when saved (or its
+  // operator changes), never as each key is pressed, which ate a comma or a space.
+  const [filters, setFilters] = useState<(MetricFilter & { text: string })[]>(() =>
+    initial.filters.map((f) => ({ ...f, text: shownValue(f.value) })),
+  );
   const columns = table.columns;
   return (
     <EditDialog
@@ -54,7 +60,17 @@ export function MetricForm({
       onClose={onClose}
       danger={danger}
       onSave={() =>
-        onSave(metricOfForm({ label, description, synonyms, aggregation, target, filters, time }))
+        onSave(
+          metricOfForm({
+            label,
+            description,
+            synonyms,
+            aggregation,
+            target,
+            filters: filters.map(({ text, ...f }) => ({ ...f, value: filterValue(f.op, text) })),
+            time,
+          }),
+        )
       }
     >
       <Field label={t('editor.name')}>
@@ -120,7 +136,11 @@ export function MetricForm({
               value={filter.op}
               onChange={(e) =>
                 setFilters((all) =>
-                  all.map((f, i) => (i === index ? { ...f, op: e.target.value } : f)),
+                  all.map((f, i) =>
+                    i === index
+                      ? { ...f, op: e.target.value, value: filterValue(e.target.value, f.text) }
+                      : f,
+                  ),
                 )
               }
             >
@@ -130,11 +150,13 @@ export function MetricForm({
             </select>
             <input
               aria-label={t('editor.value')}
-              value={Array.isArray(filter.value) ? filter.value.join(', ') : filter.value}
+              value={filter.text}
               onChange={(e) =>
                 setFilters((all) =>
                   all.map((f, i) =>
-                    i === index ? { ...f, value: filterValue(f.op, e.target.value) } : f,
+                    i === index
+                      ? { ...f, text: e.target.value, value: filterValue(f.op, e.target.value) }
+                      : f,
                   ),
                 )
               }
@@ -151,7 +173,7 @@ export function MetricForm({
         <button
           type="button"
           className="edit-add"
-          onClick={() => setFilters((all) => [...all, blankFilter(table)])}
+          onClick={() => setFilters((all) => [...all, { ...blankFilter(table), text: '' }])}
         >
           <Plus size={13} aria-hidden="true" />
           {t('editor.addCondition')}
