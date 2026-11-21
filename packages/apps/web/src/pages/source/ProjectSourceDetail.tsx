@@ -3,6 +3,7 @@ import { BookOpen, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   projectGraphApi,
+  type IdentityJudgment,
   type ProjectGraphLink,
   type ProjectGraphNode,
 } from '../../lib/project-graph';
@@ -196,11 +197,8 @@ function Namesakes({
   const { t } = useTranslation('concepts');
   const queryClient = useQueryClient();
   const decide = useMutation({
-    mutationFn: (body: {
-      subject: string;
-      object: string;
-      judgment: 'confirmed' | 'distinct' | 'open';
-    }) => projectGraphApi.decideIdentity(projectId, body),
+    mutationFn: (body: { subject: string; object: string; judgment: IdentityJudgment }) =>
+      projectGraphApi.decideIdentity(projectId, body),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.projectGraph(projectId) }),
   });
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -225,7 +223,7 @@ function Namesakes({
         {pairs.map(([other, edge]) => {
           const found = byId.get(other);
           const document = found?.provenance.find((p) => p.kind === 'source')?.document_id;
-          const ask = (judgment: 'confirmed' | 'distinct' | 'open') =>
+          const ask = (judgment: IdentityJudgment) =>
             decide.mutate({ subject: node, object: other, judgment });
           return (
             <li key={other} className="item namesake" data-judgment={edge.judgment}>

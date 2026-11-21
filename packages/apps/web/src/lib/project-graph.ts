@@ -32,6 +32,9 @@ export type ProjectGraphLink = {
    * namesakes not yet decided, `person-decision` for an editor's word on them. */
   basis?: string;
 };
+/** An editor's word on two documents' namesakes: one thing, two, or undecided again. */
+export type IdentityJudgment = 'confirmed' | 'distinct' | 'open';
+
 export type ProjectGraphRead = {
   filters?: { origin: string; perspective: string; kind: string; query: string };
   basis: { manifest: string; knowledge_version: number | null; graph_revision: string };
@@ -57,7 +60,7 @@ export const projectGraphApi = {
   /** An editor's word on two documents' namesakes: one thing, two, or undecided again. */
   decideIdentity: (
     project: string,
-    body: { subject: string; object: string; judgment: 'confirmed' | 'distinct' | 'open' },
+    body: { subject: string; object: string; judgment: IdentityJudgment },
   ) =>
     request<{ decision: unknown }>(`${root(project)}/identities`, {
       method: 'POST',

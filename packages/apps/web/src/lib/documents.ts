@@ -165,6 +165,9 @@ export type Evidence = {
   page?: { segment: number; box: Box } | null;
 };
 
+/** A span of a segment's text to mark, and what picking it opens. */
+export type Mark = { evidence: Evidence; id: string; active: boolean };
+
 export type EntityLink = {
   iri: string | null;
   by: 'key' | 'code' | 'term' | 'document' | 'none';
@@ -461,7 +464,6 @@ export function shortIri(iri: string): string {
 
 type Place = Pick<Segment, 'kind' | 'page' | 'index' | 'start_s' | 'end_s'>;
 
-/** Where a segment is, as people count: page 3, slide 2, 1:20–2:05. */
 /** A recording's moment as its transcript writes it (mm:ss, or h:mm:ss past an hour). */
 export function clock(seconds: number): string {
   const whole = Math.floor(seconds);
@@ -473,6 +475,7 @@ export function clock(seconds: number): string {
 export const isRecording = (mediaType: string) =>
   ['audio', 'video'].includes(mediaFamily(mediaType));
 
+/** Where a segment is, as people count: page 3, slide 2, 01:20–02:05. */
 export function segmentPlace(segment: Place): string {
   const number = segment.page ?? segment.index + 1;
   if (segment.kind === 'page') return i18n.t('documents:place.page', { number });

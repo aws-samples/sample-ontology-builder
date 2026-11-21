@@ -4,7 +4,7 @@ import { forwardRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { clock, documentsApi, type Segment } from '../../lib/documents';
 import { keys } from '../../lib/query-keys';
-import type { Mark } from './DocumentViewer';
+import type { Mark } from '../../lib/documents';
 import { marked } from './SourceText';
 
 /** The recording itself, played beside its transcript: the original file, as it was

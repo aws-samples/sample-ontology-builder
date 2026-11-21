@@ -3,7 +3,8 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, vi } from 'vitest';
 import type { Segment } from '../../lib/documents';
-import { DocumentViewer, type Mark } from './DocumentViewer';
+import type { Mark } from '../../lib/documents';
+import { DocumentViewer } from './DocumentViewer';
 import { momentOf } from './RecordingView';
 
 const text =
