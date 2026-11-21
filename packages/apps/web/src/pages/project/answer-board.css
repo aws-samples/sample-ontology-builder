@@ -163,12 +163,6 @@
   stroke-width: 5px;
   stroke-linejoin: round;
 }
-.board-operator {
-  fill: #decba0;
-  font-size: 21px;
-  font-family: Georgia, serif !important;
-  text-anchor: middle;
-}
 .board-plot-top {
   fill: #375363;
   stroke: #718e99;
