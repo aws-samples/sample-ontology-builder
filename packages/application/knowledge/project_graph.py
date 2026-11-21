@@ -83,6 +83,8 @@ class ProjectGraph:
         self.documents, self.artifacts, self.knowledge = visible_documents, artifacts, knowledge
         self.records, self.changes, self.access = records, changes, access
         self.capture, self.context = capture, context
+        # Told when a refresh publishes (the runtime wires the live readers' notice).
+        self.on_published = None
         self._cache = OrderedDict()
         self._links_cache = OrderedDict()
         self._snapshots = OrderedDict()
@@ -120,20 +122,26 @@ class ProjectGraph:
             while len(self._cache) > 256:
                 self._cache.popitem(last=False)
 
-    def _snapshot(self, active):
+    @staticmethod
+    def _snapshot_key(active):
+        """A published knowledge version's key (for the cache) and its locator's path."""
         key = (
             active.project_id,
             active.version,
             active.snapshot_key,
             fingerprint(active.model_dump(mode="json")),
         )
-        with self._lock:
-            if key in self._snapshots:
-                return self._snapshots[key]
         locator = (
             f"projects/{active.project_id}/project-graph/manifests/snapshots/"
             f"{fingerprint(key)}.json"
         )
+        return key, locator
+
+    def _snapshot(self, active):
+        key, locator = self._snapshot_key(active)
+        with self._lock:
+            if key in self._snapshots:
+                return self._snapshots[key]
         try:
             saved = json.loads(self._load(locator))
             ref = saved["ref"]
@@ -163,19 +171,10 @@ class ProjectGraph:
         return snapshot, ref
 
     def _snapshot_reference(self, active):
-        key = (
-            active.project_id,
-            active.version,
-            active.snapshot_key,
-            fingerprint(active.model_dump(mode="json")),
-        )
+        key, locator = self._snapshot_key(active)
         with self._lock:
             if key in self._snapshots:
                 return self._snapshots[key][1]
-        locator = (
-            f"projects/{active.project_id}/project-graph/manifests/snapshots/"
-            f"{fingerprint(key)}.json"
-        )
         try:
             ref = json.loads(self._load(locator))["ref"]
             prefix = f"projects/{active.project_id}/project-graph/snapshots/"
@@ -603,9 +602,9 @@ class ProjectGraph:
                     **item["metadata"],
                     search_ref=search_ref,
                 )
-                callback = getattr(self, "on_published", None)
-                if callback:
-                    callback(project)
+        if compiled and self.on_published:
+            # Once a refresh: its readers read the graph again once, not once a document.
+            self.on_published(project)
         return {
             "completed": completed,
             "reused": reused,
@@ -1074,7 +1073,8 @@ class ProjectGraph:
             if node:
                 # A document's entity is read with every namesake of it in the other
                 # documents the reader may read (core.project_graph.namesakes).
-                unread = [e for e in readable_entries if e not in selected_entries]
+                taken = {e["unit"] for e in selected_entries}
+                unread = [e for e in readable_entries if e["unit"] not in taken]
                 for entry, output in self._namesakes(project, node, outputs, unread, content):
                     selected_entries.append(entry)
                     outputs.append(output)
