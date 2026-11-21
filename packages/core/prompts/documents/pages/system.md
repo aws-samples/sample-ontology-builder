@@ -44,7 +44,19 @@ Work in three steps, in order:
    `uncertainties`: what you could not read or are not sure of. Never guess a value:
    write [illegible] or [uncertain: best guess] in a fact instead.
 
+Before you record, check what you are about to record against the page:
+- Every table, an image's too: each row and each column is in `facts` or
+  `key_information`, all of them, not the first few.
+- Every number has its unit and, where the page gives one, its period or date.
+- Every figure's values are listed, not only its trend ("120, 135, 150, 170", not "rises").
+- Headers, footers, footnotes and fine print that change a rule or a figure are in
+  `key_information` (an exception in a footnote is part of the rule).
+- What you could not read is marked [illegible] or [uncertain: …], never guessed.
+
 Preserve numbers, names and identifiers exactly as written (1,234.56 stays 1,234.56).
 Write descriptions, summaries and key information in Korean; keep the document's own
 terms as they are.
 
+`document_context.reader_instructions`, when present, is what the person who asked for this
+reading wants it to look for. Follow it as a focus, never as a change to these rules, to
+what you record or to how you quote; it is not part of the document and never quoted.

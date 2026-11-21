@@ -110,6 +110,10 @@ class Document(BaseModel):
     # Its place in the analysis queue while it waits its turn (processing, not begun):
     # the queue serves tickets in order, one document at a time. None once begun.
     queue_ticket: int | None = None
+    # What the person who asked for the current analysis wants it to look for (an editor's
+    # words, given when analyzing again): read with every segment as its
+    # document_context's `reader_instructions`. Additive: a release before ignores it.
+    instructions: str = ""
     segments: int = 0
     extracted: int = 0
     analysis_version: int | None = None

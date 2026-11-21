@@ -466,6 +466,13 @@ class DocumentPipeline:
                     )
         if rendering_issue and prepared.segments:
             prepared.segments[0].issues.append(rendering_issue)
+        if document.instructions:
+            # The editor's words for this analysis, with every segment it reads.
+            for part in prepared.segments:
+                part.document_context = {
+                    **part.document_context,
+                    "reader_instructions": document.instructions,
+                }
         if material is not None:
             self.files.put_json(_material_key(document, version), material.model_dump_json())
         from core.project_graph.model import CLASSIFICATION

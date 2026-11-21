@@ -441,6 +441,41 @@ def test_approved_kinds_are_recognized_when_analyzed_again(app, client, project_
     assert client.get(f"{base}/analysis?version=1", headers=as_user("vera")).status_code == 200
 
 
+def test_a_reanalysis_reads_with_the_editors_instructions_and_only_that_once(
+    documents_app, client, project_id, as_user
+):
+    pipeline = documents_app.state.document_starter._pipeline
+    seen, reading = [], pipeline.read_text
+
+    def read(segment, context, whole):
+        seen.append(segment.document_context.get("reader_instructions"))
+        return reading(segment, context, whole)
+
+    pipeline.read_text = read
+    document_id = upload(documents_app, client, project_id, as_user)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    client.post(f"{base}/complete", headers=as_user("alice"))
+    assert seen and set(seen) == {None}
+
+    seen.clear()
+    again = client.post(
+        f"{base}/reanalyze", json={"instructions": "  표의 각주까지  "}, headers=as_user("alice")
+    )
+    assert again.status_code == 200, again.text
+    assert seen and set(seen) == {"표의 각주까지"}
+
+    seen.clear()
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert seen and set(seen) == {None}  # a reanalysis without them reads as before
+
+    too_long = client.post(
+        f"{base}/reanalyze", json={"instructions": "가" * 2001}, headers=as_user("alice")
+    )
+    assert too_long.status_code == 422
+    viewer = client.post(f"{base}/reanalyze", json={"instructions": "x"}, headers=as_user("vera"))
+    assert viewer.status_code == 403
+
+
 def test_viewers_read_editors_upload_and_unknown_formats_are_refused(
     app, client, project_id, as_user
 ):

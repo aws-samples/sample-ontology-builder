@@ -2780,7 +2780,8 @@ export interface paths {
         put?: never;
         /**
          * Reanalyze
-         * @description Analyze again with the knowledge as it is now; the earlier analysis stays viewable.
+         * @description Analyze again with the knowledge as it is now, and with what the editor adds to look
+         *     for; the earlier analysis stays viewable.
          */
         post: operations["reanalyze_projects__project_id__documents__document_id__reanalyze_post"];
         delete?: never;
@@ -6425,6 +6426,11 @@ export interface components {
             /** Queue Ticket */
             queue_ticket?: number | null;
             /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
+            /**
              * Segments
              * @default 0
              */
@@ -9039,6 +9045,11 @@ export interface components {
             /** Queue Ticket */
             queue_ticket?: number | null;
             /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
+            /**
              * Segments
              * @default 0
              */
@@ -11223,6 +11234,14 @@ export interface components {
             id: string;
             /** Label */
             label: string;
+        };
+        /** Reanalysis */
+        Reanalysis: {
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
         };
         /** Reason */
         Reason: {
@@ -20349,7 +20368,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["Reanalysis"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -9842,7 +9842,7 @@
      "documents"
     ],
     "summary": "Reanalyze",
-    "description": "Analyze again with the knowledge as it is now; the earlier analysis stays viewable.",
+    "description": "Analyze again with the knowledge as it is now, and with what the editor adds to look\nfor; the earlier analysis stays viewable.",
     "operationId": "reanalyze_projects__project_id__documents__document_id__reanalyze_post",
     "parameters": [
      {
@@ -9864,6 +9864,23 @@
       }
      }
     ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/Reanalysis"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -19513,6 +19530,11 @@
       ],
       "title": "Queue Ticket"
      },
+     "instructions": {
+      "type": "string",
+      "title": "Instructions",
+      "default": ""
+     },
      "segments": {
       "type": "integer",
       "title": "Segments",
@@ -25180,6 +25202,11 @@
       ],
       "title": "Queue Ticket"
      },
+     "instructions": {
+      "type": "string",
+      "title": "Instructions",
+      "default": ""
+     },
      "segments": {
       "type": "integer",
       "title": "Segments",
@@ -30100,6 +30127,18 @@
      "label"
     ],
     "title": "ReadTable"
+   },
+   "Reanalysis": {
+    "properties": {
+     "instructions": {
+      "type": "string",
+      "maxLength": 2000,
+      "title": "Instructions",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "Reanalysis"
    },
    "Reason": {
     "properties": {
