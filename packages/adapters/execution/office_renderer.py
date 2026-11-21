@@ -14,36 +14,43 @@ from core.documents.model import Document
 from core.documents.rendering import MODERN_TYPES, OFFICE_TYPES, OfficeRender
 
 OfficeRenderer = Callable[[Document, int], OfficeRender]
+# How long the renderer's links are good for: past its own five minutes.
+SIGNED_FOR_S = 600
 
 
 def lambda_renderer(function_name: str, files: DocumentFiles) -> OfficeRenderer | None:
+    """The renderer Lambda, given signed links for this document alone: the original (its
+    version) to read, and where its rendering goes. Its own role reads no documents."""
     if not function_name:
         return None
 
     def render(document: Document, version: int) -> OfficeRender:
+        suffix = OFFICE_TYPES[document.media_type]
+        prefix = content_prefix(document.project_id, document.id, version)
+        rendered_key = f"{prefix}/rendered.pdf"
+        modern = MODERN_TYPES.get(suffix)
+        native_key = f"{prefix}/converted{modern[1]}" if modern else ""
         found = lambdas.call(
             function_name,
             {
-                "project_id": document.project_id,
-                "document_id": document.id,
-                "key": original_key(document),
-                "file_version": document.file_version,
-                "content_version": version,
+                "suffix": suffix,
+                "source_url": files.view_url(
+                    original_key(document), SIGNED_FOR_S, document.file_version
+                ),
+                "rendered_url": files.upload_url(rendered_key, "application/pdf", SIGNED_FOR_S),
+                **(
+                    {"converted_url": files.upload_url(native_key, modern[0], SIGNED_FOR_S)}
+                    if modern
+                    else {}
+                ),
             },
             read_timeout=290,
         )
-        prefix = content_prefix(document.project_id, document.id, version) + "/"
-        key = found["key"]
-        native_key = found.get("native_key", "")
-        if key != prefix + "rendered.pdf" or (
-            native_key and not native_key.startswith(prefix + "converted.")
-        ):
-            raise ValueError("Rendered Office content is outside its document")
         return OfficeRender(
-            pdf=files.read(key),
+            pdf=files.read(rendered_key),
             reader=found["reader"],
-            native=files.read(native_key) if native_key else None,
-            native_media_type=found.get("native_media_type", ""),
+            native=files.read(native_key) if modern else None,
+            native_media_type=modern[0] if modern else "",
         )
 
     return render

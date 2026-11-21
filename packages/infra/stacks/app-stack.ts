@@ -1313,25 +1313,12 @@ export class AppStack extends Stack {
       timeout: Duration.minutes(5),
       reservedConcurrentExecutions: 4,
       environment: {
-        KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,
         KNORIA_RENDERER_VERSION: rendererReader(props.repoRoot),
       },
     });
-    renderer.addToRolePolicy(
-      new PolicyStatement({
-        actions: ['s3:GetObject', 's3:GetObjectVersion'],
-        resources: [props.documents.arnForObjects('projects/*/documents/*/original/*')],
-      }),
-    );
-    renderer.addToRolePolicy(
-      new PolicyStatement({
-        actions: ['s3:PutObject'],
-        resources: [
-          props.documents.arnForObjects('projects/*/documents/*/content/*/rendered.pdf'),
-          props.documents.arnForObjects('projects/*/documents/*/content/*/converted.*'),
-        ],
-      }),
-    );
+    // Its role reads no documents: the worker gives it signed links for the one it renders
+    // (packages/adapters/execution/office_renderer.py). The converter it runs parses
+    // untrusted files and, Lambda refusing prctl(PR_SET_DUMPABLE), could read its keys.
     new Policy(this, 'RenderOfficeDocuments', {
       roles: [workerRole],
       statements: [

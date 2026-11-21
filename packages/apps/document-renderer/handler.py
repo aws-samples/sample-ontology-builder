@@ -1,78 +1,77 @@
-"""Render a pinned original into a PDF under the same document's content version."""
+"""Render a pinned original into a PDF under the same document's content version.
+
+The renderer holds no access to the documents: the worker gives it a link to read this one
+original (its version) and links to write its rendering, each signed for this object
+alone and for minutes. The converter it runs parses untrusted files; whatever it could
+read of this process holds nothing beyond this one document.
+"""
 
 import os
 import re
 import tempfile
+import urllib.request
 from pathlib import Path
 
-import boto3
 from convert import MAX_BYTES, convert
+
+MODERN = {
+    ".doc": (".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    ".ppt": (
+        ".pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    ".xls": (".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+}
+SIGNED = re.compile(r"https://[A-Za-z0-9.-]+\.amazonaws\.com/")
+
+
+def _link(event, name):
+    url = event.get(name, "")
+    if not isinstance(url, str) or not SIGNED.match(url):
+        raise ValueError(f"{name} is not a signed S3 link")
+    return url
+
+
+def _read(url):
+    with urllib.request.urlopen(url, timeout=60) as response:  # nosec B310 - a signed S3 https link (_link)
+        body = response.read(MAX_BYTES + 1)
+    if not 0 < len(body) <= MAX_BYTES:
+        raise ValueError("Office document exceeds conversion size limit")
+    return body
+
+
+def _write(url, body, media_type):
+    request = urllib.request.Request(  # nosec B310 - a signed S3 https link (_link)
+        url, data=body, method="PUT", headers={"Content-Type": media_type}
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:  # nosec B310
+        if response.status not in (200, 204):
+            raise ValueError("The rendering could not be stored")
 
 
 def handler(event, _context):
-    project, document = event["project_id"], event["document_id"]
-    if not all(re.fullmatch(r"[A-Za-z0-9_-]{1,180}", value) for value in (project, document)):
-        raise ValueError("Invalid document scope")
-    prefix = f"projects/{project}/documents/{document}/"
-    key = event["key"]
-    if not key.startswith(prefix + "original/") or ".." in key.split("/"):
-        raise ValueError("Original is outside document scope")
-    version = event["content_version"]
-    if type(version) is not int or version < 1:
-        raise ValueError("Invalid content version")
-    suffix = Path(key).suffix.lower()
+    suffix = event["suffix"]
     if suffix not in {".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx"}:
         raise ValueError("Unsupported Office format")
-    bucket = os.environ["KNORIA_DOCUMENT_BUCKET"]
-    client = boto3.client("s3")
-    request = {"Bucket": bucket, "Key": key}
-    if event.get("file_version"):
-        request["VersionId"] = event["file_version"]
-    found = client.get_object(**request)
-    if not 0 < found["ContentLength"] <= MAX_BYTES:
-        found["Body"].close()
-        raise ValueError("Office document exceeds conversion size limit")
+    source_url, rendered_url = _link(event, "source_url"), _link(event, "rendered_url")
+    converted_url = _link(event, "converted_url") if suffix in MODERN else ""
     with tempfile.TemporaryDirectory(prefix="document-render-") as directory:
         source = Path(directory) / ("source" + suffix)
         output = Path(directory) / "rendered.pdf"
-        try:
-            source.write_bytes(found["Body"].read(MAX_BYTES + 1))
-        finally:
-            found["Body"].close()
+        source.write_bytes(_read(source_url))
         convert(source, output)
-        target = f"{prefix}content/v{version:04d}/rendered.pdf"
-        client.put_object(
-            Bucket=bucket, Key=target, Body=output.read_bytes(), ContentType="application/pdf"
-        )
+        _write(rendered_url, output.read_bytes(), "application/pdf")
         result = {
-            "key": target,
             "reader": (
                 os.environ.get("KNORIA_RENDERER_VERSION", "local")
                 + "|"
                 + Path(__file__).with_name("renderer-version.txt").read_text().strip()
             ),
         }
-        modern = {
-            ".doc": (
-                ".docx",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            ),
-            ".ppt": (
-                ".pptx",
-                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            ),
-            ".xls": (".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-        }.get(suffix)
-        if modern:
-            native = output.with_suffix(modern[0])
+        if suffix in MODERN:
+            native = output.with_suffix(MODERN[suffix][0])
             if not native.is_file() or not 0 < native.stat().st_size <= MAX_BYTES:
                 raise ValueError("Native Office conversion is missing or too large")
-            native_key = f"{prefix}content/v{version:04d}/converted{modern[0]}"
-            client.put_object(
-                Bucket=bucket,
-                Key=native_key,
-                Body=native.read_bytes(),
-                ContentType=modern[1],
-            )
-            result.update({"native_key": native_key, "native_media_type": modern[1]})
+            _write(converted_url, native.read_bytes(), MODERN[suffix][1])
+            result.update({"native": True, "native_media_type": MODERN[suffix][1]})
         return result
