@@ -9,6 +9,9 @@ import tempfile
 import time
 from pathlib import Path
 
+# How long Office may take to start before the conversion gives up on it.
+START_S = 90
+
 
 def restrict() -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -107,7 +110,9 @@ def render(source: Path, destination: Path) -> None:
             resolver = context.ServiceManager.createInstanceWithContext(
                 "com.sun.star.bridge.UnoUrlResolver", context
             )
-            deadline = time.monotonic() + 25
+            # A fresh Lambda's first Office start (its font cache, its profile) took past
+            # 25 s; the conversion's own limit is 240 s (convert.py).
+            deadline = time.monotonic() + START_S
             remote = None
             while time.monotonic() < deadline:
                 try:
