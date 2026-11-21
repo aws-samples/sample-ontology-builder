@@ -116,3 +116,17 @@ def test_documents_of_other_scopes_or_unreadable_ones_are_never_one_or_a_candida
     assert graph.original_to_representative["e2"] == "e2"
     # A document the reader may not read is no candidate of theirs, nor named to them.
     assert "e3" not in graph.nodes
+
+
+def test_the_node_read_is_shown_every_namesake_not_only_the_groups_first():
+    nodes = [entity(f"e{n}", f"doc{n}", "운영팀") for n in range(5)]
+    fragment = GraphFragment(
+        project_id="p", unit="u", input_fingerprint="f", nodes=tuple(nodes), links=()
+    )
+    graph = authorized([fragment], lambda _: True, project="p", decisions={}, focus="e3")
+    assert {e.object if e.subject == "e3" else e.subject for e in graph.links} == {
+        "e0",
+        "e1",
+        "e2",
+        "e4",
+    }
