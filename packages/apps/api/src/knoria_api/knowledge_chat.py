@@ -21,6 +21,7 @@ from application.knowledge.chat_store import (
 )
 from application.knowledge.impact_reading import impact_token
 from application.projects.access import Role, require, require_whole_data
+from core.knowledge.proposal_identity import fingerprint
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.evaluation_review import ApplyReading, checked_evaluation
 from knoria_api.knowledge import Knowledge
@@ -109,9 +110,12 @@ def _withdrawn(
     return withdrawn
 
 
-def _new_set(chat: KnowledgeChat, proposal: ChatProposal, user: str) -> ChangeSet | None:
+def _new_set(
+    chat: KnowledgeChat, proposal: ChatProposal, user: str, index: int
+) -> ChangeSet | None:
     if not proposal.changes:
         return None
+    # Named by the message it is of: sent twice at once, it is one change set, not two.
     return new_change_set(
         chat.project_id,
         proposal.changes,
@@ -119,7 +123,7 @@ def _new_set(chat: KnowledgeChat, proposal: ChatProposal, user: str) -> ChangeSe
         author=user,
         base_version=chat.knowledge_version or 0,
         origin=f"chat:{chat.id}",
-    )
+    ).model_copy(update={"id": "chat-" + fingerprint([chat.project_id, chat.id, index])[:24]})
 
 
 def _recorded(
@@ -164,10 +168,8 @@ def accept_proposal(
     )
     if unified:
         require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
-        if proposal.applies or proposal.replaces:
-            raise HTTPException(409, "기존 변경의 적용·철회는 해당 검토 화면에서 처리하세요.")
     withdrawn = _withdrawn(changes, chat, proposal, principal.sub, role)
-    change = _new_set(chat, proposal, principal.sub)
+    change = _new_set(chat, proposal, principal.sub, index)
     if change and intake is not None:
         intake.conversation(
             project_id,
@@ -229,7 +231,7 @@ def apply_proposal(
         (pending_set(changes, project_id, i) for i in dict.fromkeys(proposal.applies)),
         key=lambda s: (s.created_at, s.id),
     )
-    change = _new_set(chat, proposal, principal.sub)
+    change = _new_set(chat, proposal, principal.sub, index)
     sets = [*waiting, *([change] if change else [])]
     if any(s.origin.startswith(("document:", "collection:")) for s in sets):
         require_whole_data(projects, project_id, principal.sub, Role.EDITOR)

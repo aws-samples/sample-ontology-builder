@@ -161,3 +161,23 @@ def test_a_conversation_is_its_starters_alone(client, project_id, as_user):
 @pytest.fixture
 def client(reviewed_client):
     return reviewed_client
+
+
+def test_a_proposal_sent_twice_at_once_waits_as_one_change_set(client, project_id, as_user):
+    """Both reads saw it undecided (two clicks at once): its change set is named by its
+    message, so the second is the first again, not a second set to review."""
+    connected(client, project_id, as_user)
+    chat = chat_with(client, project_id, {"summary": "용어", "changes": [TERM]})
+    accept = f"/projects/{project_id}/knowledge/chats/chat-1/messages/1/accept"
+    first = client.post(accept, headers=as_user("alice")).json()
+    # As if the second click had read the chat before the first wrote it back.
+    client.app.state.knowledge_chats.put(chat)
+    second = client.post(accept, headers=as_user("alice")).json()
+    assert (
+        first["messages"][1]["proposal"]["change_id"]
+        == second["messages"][1]["proposal"]["change_id"]
+    )
+    pending = [
+        c for c in changes_of(client, project_id, as_user).values() if c["status"] == "pending"
+    ]
+    assert len(pending) == 1
