@@ -836,3 +836,57 @@ test("an Office file's rendered pages and its own text are two views, a tab each
   await userEvent.click(within(tabs).getByRole('tab', { name: '슬라이드' }));
   expect(went).toEqual([2, 0]);
 });
+
+test("a page image that fails is fetched again once, and one page's failure is not the next's", async () => {
+  const { fireEvent } = await import('@testing-library/react');
+  let served = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ url: `https://example.com/page-${++served}.png` })),
+  );
+  const page = (index: number): Segment => ({
+    ...segment,
+    index,
+    kind: 'page',
+    page: index + 1,
+    image_key: `pages/0000${index}.png`,
+  });
+  const outline = [0, 1].map((index) => ({
+    index,
+    kind: 'page' as const,
+    page: index + 1,
+    start_s: null,
+    end_s: null,
+    title: '',
+    has_image: true,
+    summary: '',
+    evidence: 0,
+  }));
+  const client = new QueryClient();
+  const view = (at: number) => (
+    <QueryClientProvider client={client}>
+      <DocumentViewer
+        projectId="p1"
+        documentId="d1"
+        mediaType="application/pdf"
+        outline={outline}
+        at={at}
+        segment={page(at)}
+        onGo={() => {}}
+        marks={[]}
+        onPick={() => {}}
+      />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(0));
+  const image = () => document.querySelector('.segment-image img') as HTMLImageElement;
+  await waitUntil(() => expect(image()).not.toBeNull());
+  const first = image().src;
+  fireEvent.error(image());
+  // A lapsed link is fetched again: a new one, shown.
+  await waitUntil(() => expect(image()?.src).not.toBe(first));
+  fireEvent.error(image());
+  expect(await screen.findByText('이 쪽의 원본 이미지를 불러오지 못했습니다.')).toBeInTheDocument();
+  rerender(view(1));
+  await waitUntil(() => expect(image()).not.toBeNull());
+});

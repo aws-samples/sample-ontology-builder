@@ -460,10 +460,7 @@ export function segmentPlace(segment: Place): string {
   if (segment.kind === 'slide') return i18n.t('documents:place.slide', { number });
   if (segment.kind === 'sheet')
     return i18n.t('documents:place.sheet', { number: segment.index + 1 });
-  if (segment.start_s !== null) {
-    const time = (s: number) =>
-      `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-    return `${time(segment.start_s)}–${time(segment.end_s ?? segment.start_s)}`;
-  }
+  if (segment.start_s !== null)
+    return `${clock(segment.start_s)}–${clock(segment.end_s ?? segment.start_s)}`;
   return i18n.t('documents:place.segment', { number: segment.index + 1 });
 }

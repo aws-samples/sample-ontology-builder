@@ -32,9 +32,7 @@ export default {
     overviewCounts: '文書{{count}}件・異なる定義{{conflicts}}件',
     currentVersion: '現在使用中の資料を表示',
     sourceRows: '原本ファイル・行の位置',
-    title: '資料コレクション',
     add: 'フォルダーを追加',
-    intro: '文書フォルダーをまとめて取り込みます。フォルダー構成はそのまま保持します。',
     update: '新しい版を取り込む',
     folder: 'フォルダーを選択',
     name: 'コレクション名',
@@ -80,7 +78,6 @@ export default {
     },
     find: 'タイトル・パスで検索',
     failedOnly: '失敗のみ',
-    back: '資料一覧へ戻る',
     afterAnalysis: 'コレクションの分析完了後に利用できます。',
     reviewHint:
       'このコレクションの文書から集めた提案です。矛盾する定義は一つ選ぶか保留してください。選択した内容は確認待ちとなり、直ちには適用されません。',
@@ -114,7 +111,6 @@ export default {
       configuration: 'APIの仕様ではない設定ファイルです。',
       unreadable_yaml: 'YAMLを読めませんでした。',
     },
-    metadata: 'メタデータ',
     grouping: '行のまとまり',
     managedDocument: '再分析と除外はコレクションで管理します。',
   },
@@ -208,7 +204,6 @@ export default {
     previous: '前のページ',
     next: '次のページ',
     range: '{{from}}–{{to}} / {{total}}',
-    earlier: '以前の記録 {{count}}',
     proposals: '確認待ちの提案 {{count}}',
     analysisVersion: '分析 v{{version}}',
     dropTitle: '文書をドラッグ＆ドロップするか、ファイルを選んでアップロードしてください',
@@ -220,13 +215,6 @@ export default {
     loading: '文書を読み込み中',
     empty: '文書はまだありません。ファイル、フォルダー、ウェブサイトを追加してください。',
     panel: '文書',
-  },
-  history: {
-    label: 'ドキュメント履歴',
-    search: '日付で履歴を検索',
-    count: '履歴 {{count}}件',
-    current: '現在の記録',
-    viewingEarlier: '過去の記録を表示中',
   },
   detail: {
     usedForConnection: '接続資料で使用中です。削除する前に接続先での利用状況を確認してください。',
@@ -243,7 +231,6 @@ export default {
     cancel: 'キャンセル',
     confirmDelete: '原文・分析・グラフからすべて削除',
     delete: '削除',
-    stages: '分析ステージ',
     failed: '分析できませんでした',
     failedAt: '分析できませんでした({{stage}})',
     legacyTitle: 'この文書は以前の方式で分析されたため、ページ一覧がありません。',
@@ -369,7 +356,6 @@ export default {
     hint: 'アップロードした文書の分析は一覧で続きます。このウィンドウは閉じてもかまいません。',
   },
   web: {
-    add: 'Webサイトを追加',
     title: 'Webサイト',
     url: '開始URL',
     urlHint:
@@ -421,7 +407,6 @@ export default {
     summaryNotWritten: 'サイトの要約はまだありません。作成するとセクション別の要点を確認できます。',
     importInfo: '取り込み情報',
     raise: '上限を上げて取り込む',
-    imported: '資料のまとまりとして取り込みました。下の一覧で分析の進み具合を確認できます。',
     failed: '失敗しました: {{error}}',
   },
 } satisfies Messages<typeof ko>;

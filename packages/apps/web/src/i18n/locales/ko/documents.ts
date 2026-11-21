@@ -29,9 +29,7 @@ export default {
     overviewCounts: '문서 {{count}}개 · 서로 다른 정의 {{conflicts}}개',
     currentVersion: '현재 사용 중인 자료 보기',
     sourceRows: '원본 파일 · 행 위치',
-    title: '자료 묶음',
     add: '폴더 추가',
-    intro: '문서 폴더를 묶음으로 가져옵니다. 폴더 구조는 그대로 보존됩니다.',
     update: '새 버전 가져오기',
     folder: '폴더 선택',
     name: '자료 묶음 이름',
@@ -77,7 +75,6 @@ export default {
     },
     find: '제목·경로 검색',
     failedOnly: '실패만 보기',
-    back: '묶음 목록으로',
     afterAnalysis: '묶음 분석이 완료되면 사용할 수 있습니다.',
     reviewHint:
       '이 묶음의 문서에서 모은 제안입니다. 충돌하는 정의는 하나를 선택하거나 보류하세요. 선택한 내용은 검토 대기 변경으로 만들며, 지식에 바로 적용하지 않습니다.',
@@ -111,7 +108,6 @@ export default {
       configuration: 'API 명세가 아닌 설정 파일입니다.',
       unreadable_yaml: 'YAML을 읽지 못했습니다.',
     },
-    metadata: '메타데이터',
     grouping: '행 묶음',
     managedDocument: '새 분석·제외는 자료 묶음에서 관리합니다.',
   },
@@ -206,7 +202,6 @@ export default {
     previous: '이전 쪽',
     next: '다음 쪽',
     range: '{{from}}–{{to}} / {{total}}',
-    earlier: '이전 기록 {{count}}',
     proposals: '검토할 제안 {{count}}',
     analysisVersion: '분석 v{{version}}',
     dropTitle: '문서를 끌어 놓거나 골라서 올리세요',
@@ -218,13 +213,6 @@ export default {
     loading: '문서를 불러오는 중',
     empty: '아직 문서가 없습니다. 파일, 폴더 또는 웹사이트를 추가해 보세요.',
     panel: '문서',
-  },
-  history: {
-    label: '문서 기록',
-    search: '날짜로 기록 찾기',
-    count: '기록 {{count}}개',
-    current: '현재 기록',
-    viewingEarlier: '이전 기록 보는 중',
   },
   detail: {
     usedForConnection:
@@ -242,7 +230,6 @@ export default {
     cancel: '취소',
     confirmDelete: '원문·분석·그래프에서 모두 지우기',
     delete: '삭제',
-    stages: '분석 단계',
     failed: '분석하지 못했습니다',
     failedAt: '분석하지 못했습니다 ({{stage}})',
     legacyTitle: '이 문서는 이전 방식으로 분석되어 쪽 목록이 없습니다.',
@@ -367,7 +354,6 @@ export default {
     hint: '올린 문서는 목록에서 분석이 이어집니다. 창을 닫아도 됩니다.',
   },
   web: {
-    add: '웹 사이트 추가',
     title: '웹 사이트',
     url: '시작 URL',
     urlHint:
@@ -420,7 +406,6 @@ export default {
       '아직 사이트 요약이 없습니다. 요약을 만들면 섹션별 핵심 내용을 볼 수 있습니다.',
     importInfo: '수집 정보',
     raise: '상한을 올려 가져오기',
-    imported: '자료 묶음으로 가져왔습니다. 아래 자료 묶음 목록에서 분석 진행을 볼 수 있습니다.',
     failed: '실패했습니다: {{error}}',
   },
 } as const;
