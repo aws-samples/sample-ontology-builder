@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -31,6 +32,7 @@ import { marked, SourceText } from './SourceText';
 import { momentOf, RecordingLines, RecordingPlayer } from './RecordingView';
 import { keys } from '../../lib/query-keys';
 import { scrollMotion } from '../../components/motion';
+import { panelId, tabId, TabList } from '../../components/Tabs';
 
 /** A span of a segment's text to mark, and what picking it opens. */
 export type Mark = { evidence: Evidence; id: string; active: boolean };
@@ -86,9 +88,12 @@ function PageImage({
   onAspect?: (heightOverWidth: number) => void;
 }) {
   const { t } = useTranslation('documents');
-  const [broken, setBroken] = useState(false);
+  // A page's image link is signed for a while: one that fails is fetched again once
+  // (it may have lapsed) before the page says it has none.
+  const [broken, setBroken] = useState<string | null>(null);
+  const retried = useRef(false);
   const page = usePageImage(projectId, documentId, segment.index, version);
-  if (page.isError || broken) {
+  if (page.isError || (broken !== null && broken === page.data?.url)) {
     return <p className="segment-image-missing">{t('viewer.imageMissing')}</p>;
   }
   if (!page.data) return <div className="segment-image loading" aria-hidden="true" />;
@@ -106,7 +111,13 @@ function PageImage({
           const { naturalWidth, naturalHeight } = event.currentTarget;
           if (naturalWidth) onAspect?.(naturalHeight / naturalWidth);
         }}
-        onError={() => setBroken(true)}
+        onError={() => {
+          if (retried.current) setBroken(page.data?.url ?? '');
+          else {
+            retried.current = true;
+            void page.refetch();
+          }
+        }}
       />
       {figure && <span className="segment-figure" style={place(figure)} aria-hidden="true" />}
       {lines &&
@@ -276,6 +287,8 @@ export function SegmentReading({
 /** A page in the rail: its image once it scrolls into view, else its place and words. */
 /** The rail's pieces: an Office file's rendered pages first, then its own text (the same
  * words as the file holds them, read beside the pages) as a group of its own. */
+const viewKey = (view: { own: boolean }) => (view.own ? 'own' : 'drawn');
+
 function railGroups(outline: OutlineItem[]) {
   const drawn = outline.filter((item) => item.has_image);
   const own = outline.filter((item) => !item.has_image);
@@ -404,12 +417,13 @@ export function DocumentViewer({
   // An Office file's rendered pages and its own text are two views of it, a tab each:
   // the one shown is the one the piece read is of, and moving stays within it.
   const views = useMemo(() => railGroups(outline), [outline]);
+  const viewsId = useId();
   const view = views.find((v) => v.items.some((item) => item.index === at)) ?? views[0];
   const shown = view.items;
   const lastOf = useRef<Record<string, number>>({});
   useEffect(() => {
-    lastOf.current[view.own ? 'own' : 'drawn'] = at;
-  }, [at, view.own]);
+    lastOf.current[viewKey(view)] = at;
+  }, [at, view]);
   const presentation = /presentation|powerpoint/.test(mediaType);
   const position = shown.findIndex((item) => item.index === at);
   // A presentation's rendered pages are its slides.
@@ -658,79 +672,79 @@ export function DocumentViewer({
           <nav className="viewer-strip viewer-rail" aria-label={t('viewer.strip')}>
             {views.length > 1 && (
               // The file's two views, small at the rail's top: its pages, its own text.
-              <div className="viewer-views" role="tablist" aria-label={t('viewer.views')}>
-                {views.map((v) => {
-                  const key = v.own ? 'own' : 'drawn';
+              <TabList
+                className="viewer-views"
+                label={t('viewer.views')}
+                idBase={viewsId}
+                tabs={views.map(viewKey)}
+                value={viewKey(view)}
+                onChange={(key) => {
+                  const chosen = views.find((v) => viewKey(v) === key)!;
+                  if (chosen === view) return;
+                  const back = lastOf.current[key];
+                  onGo(
+                    chosen.items.some((item) => item.index === back)
+                      ? back!
+                      : chosen.items[0].index,
+                  );
+                }}
+                render={(key) => {
+                  const v = views.find((each) => viewKey(each) === key)!;
                   const count = v.items.reduce((sum, item) => sum + item.evidence, 0);
                   const name = t(
                     v.own ? 'viewer.ownText' : presentation ? 'viewer.slides' : 'viewer.pages',
                   );
+                  const said = count ? t('viewer.viewCount', { name, count }) : name;
                   return (
-                    <button
-                      key={key}
-                      type="button"
-                      role="tab"
-                      aria-selected={v === view}
-                      aria-label={count ? t('viewer.viewCount', { name, count }) : name}
-                      title={count ? t('viewer.viewCount', { name, count }) : name}
-                      onClick={() => {
-                        if (v === view) return;
-                        const back = lastOf.current[key];
-                        onGo(
-                          v.items.some((item) => item.index === back) ? back! : v.items[0].index,
-                        );
-                      }}
-                    >
-                      {t(
-                        v.own
-                          ? 'viewer.ownTextShort'
-                          : presentation
-                            ? 'viewer.slides'
-                            : 'viewer.pages',
-                      )}
-                    </button>
+                    <>
+                      <span aria-hidden="true" title={said}>
+                        {v.own ? t('viewer.ownTextShort') : name}
+                      </span>
+                      <span className="visually-hidden">{said}</span>
+                    </>
                   );
-                })}
-              </div>
+                }}
+              />
             )}
-            {[view].map(({ items, own }) =>
-              items.map((item) => (
-                <button
-                  key={item.index}
-                  type="button"
-                  aria-label={
-                    item.evidence
-                      ? t('viewer.stripItem', { place: railPlace(item), count: item.evidence })
-                      : railPlace(item)
-                  }
-                  aria-current={item.index === at || undefined}
-                  data-evidence={item.evidence > 0}
-                  data-lit={
-                    marks.some((m) => m.active && m.evidence.segment === item.index) || undefined
-                  }
-                  title={item.summary || item.title || railPlace(item)}
-                  onClick={() => onGo(item.index)}
-                >
-                  <Thumbnail
-                    projectId={projectId}
-                    documentId={documentId}
-                    item={item}
-                    version={version}
-                  />
-                  <span className="viewer-thumb-place">
-                    {/* A section of the file's own text is named by its card's title. */}
-                    {own && item.kind === 'section' ? '' : railPlace(item)}
-                    {item.evidence > 0 && (
-                      <span className="viewer-thumb-count">{item.evidence}</span>
-                    )}
-                  </span>
-                </button>
-              )),
-            )}
+            {shown.map((item) => (
+              <button
+                key={item.index}
+                type="button"
+                aria-label={
+                  item.evidence
+                    ? t('viewer.stripItem', { place: railPlace(item), count: item.evidence })
+                    : railPlace(item)
+                }
+                aria-current={item.index === at || undefined}
+                data-evidence={item.evidence > 0}
+                data-lit={
+                  marks.some((m) => m.active && m.evidence.segment === item.index) || undefined
+                }
+                title={item.summary || item.title || railPlace(item)}
+                onClick={() => onGo(item.index)}
+              >
+                <Thumbnail
+                  projectId={projectId}
+                  documentId={documentId}
+                  item={item}
+                  version={version}
+                />
+                <span className="viewer-thumb-place">
+                  {/* A section of the file's own text is named by its card's title. */}
+                  {view.own && item.kind === 'section' ? '' : railPlace(item)}
+                  {item.evidence > 0 && <span className="viewer-thumb-count">{item.evidence}</span>}
+                </span>
+              </button>
+            ))}
           </nav>
         )}
         <div
           className="viewer-canvas"
+          {...(views.length > 1 && {
+            role: 'tabpanel',
+            id: panelId(viewsId, viewKey(view)),
+            'aria-labelledby': tabId(viewsId, viewKey(view)),
+          })}
           ref={canvas}
           data-zoomed={zoom > 100 || undefined}
           onPointerDown={startDrag}
@@ -758,6 +772,7 @@ export function DocumentViewer({
                 ) : segment.image_key ? (
                   <div className="segment-page">
                     <PageImage
+                      key={segment.index}
                       projectId={projectId}
                       documentId={documentId}
                       version={version}

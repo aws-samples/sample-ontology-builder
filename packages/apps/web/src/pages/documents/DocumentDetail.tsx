@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useState, useId, type ReactNode } from 'react';
+import { useEffect, useState, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { PreparingMark } from '../../components/PreparingMark';
@@ -170,7 +170,6 @@ export function DocumentDetail({
   canEdit,
   onBack,
   closeable = false,
-  history,
   usage,
 }: {
   projectId: string;
@@ -179,7 +178,6 @@ export function DocumentDetail({
   onBack: () => void;
   /** Beside the list, as a panel of its own: it closes rather than going back. */
   closeable?: boolean;
-  history?: ReactNode;
   usage?: { source_id: string; source_name: string }[];
 }) {
   const { t } = useTranslation('documents');
@@ -248,7 +246,10 @@ export function DocumentDetail({
       queryClient.setQueryData<{ documents: DocumentRecord[] }>(
         keys.documents(projectId),
         (list) =>
-          list && { documents: list.documents.map((d) => (d.id === running.id ? running : d)) },
+          // Merged: the list's own fields (its connections, its place in line) stay.
+          list && {
+            documents: list.documents.map((d) => (d.id === running.id ? { ...d, ...running } : d)),
+          },
       );
       setAsking(false);
       refresh();
@@ -410,7 +411,6 @@ export function DocumentDetail({
               {t('analysis.discussTitle')}
             </Button>
           )}
-          {history}
         </div>
         {asking && (
           <form

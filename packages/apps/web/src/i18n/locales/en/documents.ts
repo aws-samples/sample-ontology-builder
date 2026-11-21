@@ -33,9 +33,7 @@ export default {
     overviewCounts: '{{count}} documents · {{conflicts}} conflicting definitions',
     currentVersion: 'View currently published documents',
     sourceRows: 'Original file and row locations',
-    title: 'Document collections',
     add: 'Add folder',
-    intro: 'Import a folder of documents as a collection. Its structure is kept as it is.',
     update: 'Import a new version',
     folder: 'Choose folder',
     name: 'Collection name',
@@ -81,7 +79,6 @@ export default {
     },
     find: 'Find by title or path',
     failedOnly: 'Failed only',
-    back: 'Back to collection',
     afterAnalysis: 'Available after collection analysis completes.',
     reviewHint:
       'Proposals gathered from this collection’s documents. Choose one conflicting definition or leave it for later. Selected proposals go to review; they are not applied immediately.',
@@ -116,7 +113,6 @@ export default {
       configuration: 'A configuration file, not an API specification.',
       unreadable_yaml: 'The YAML could not be read.',
     },
-    metadata: 'Metadata',
     grouping: 'Row groups',
     managedDocument: 'Manage new analysis and exclusions through the collection.',
   },
@@ -216,7 +212,6 @@ export default {
     previous: 'Previous page',
     next: 'Next page',
     range: '{{from}}–{{to}} of {{total}}',
-    earlier: 'Earlier versions {{count}}',
     proposals: 'Proposals to review {{count}}',
     analysisVersion: 'Analysis v{{version}}',
     dropTitle: 'Drop documents here or choose files to upload',
@@ -228,13 +223,6 @@ export default {
     loading: 'Loading documents',
     empty: 'No documents yet. Add a file, folder, or website.',
     panel: 'Document',
-  },
-  history: {
-    label: 'Document history',
-    search: 'Find a record by date',
-    count: '{{count}} records',
-    current: 'Current record',
-    viewingEarlier: 'Viewing an earlier record',
   },
   detail: {
     usedForConnection: 'Used by connection materials. Review its connections before deleting it.',
@@ -251,7 +239,6 @@ export default {
     cancel: 'Cancel',
     confirmDelete: 'Delete from source, analysis and graph',
     delete: 'Delete',
-    stages: 'Analysis stages',
     failed: 'Could not analyze',
     failedAt: 'Could not analyze ({{stage}})',
     legacyTitle: 'This document was analyzed the old way and has no page list.',
@@ -379,7 +366,6 @@ export default {
     hint: 'Uploaded documents go on being analysed in the list; you can close this window.',
   },
   web: {
-    add: 'Add website',
     title: 'Website',
     url: 'Start URL',
     urlHint:
@@ -432,7 +418,6 @@ export default {
     summaryNotWritten: 'No site summary yet. Create one to explore the key findings by section.',
     importInfo: 'Import details',
     raise: 'Raise the caps and import',
-    imported: 'Imported as a collection. Its analysis shows in the collection list below.',
     failed: 'Failed: {{error}}',
   },
 } satisfies Messages<typeof ko>;
