@@ -499,6 +499,64 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
   expect(document.querySelector('.segment-line')).not.toBeNull();
 });
 
+test("an Office file's own words are lit on the page its rendering drew them", async () => {
+  const user = userEvent.setup();
+  const drawn = { left: 0.1, top: 0.4, width: 0.6, height: 0.05 };
+  // The rendered slide first (an image, its text layer), then the slide's own text.
+  const slides: Segment[] = [
+    { ...segment, kind: 'page', page: 1, title: '', image_key: 'pages/00000.png' },
+    { ...segment, index: 1, kind: 'slide', page: 1, title: '운영 계획' },
+  ];
+  const own = { ...evidence('운영은 라이브운영팀이 맡는다'), segment: 1 };
+  const office: DocumentAnalysis = {
+    ...analysis,
+    entities: analysis.entities.map((e) => ({
+      ...e,
+      mentions: e.mentions.map((m) => ({ ...m, segment: 1 })),
+    })),
+    relations: [
+      { ...analysis.relations[0], evidence: { ...own, page: { segment: 0, box: drawn } } },
+    ],
+    class_proposals: [],
+  };
+  renderDocuments((url) => {
+    if (url.includes('/documents/d-new/segments')) {
+      const start = Number(new URL(url, 'http://x').searchParams.get('start'));
+      return Response.json({ segments: [slides[start]], total: slides.length });
+    }
+    if (url.endsWith('/documents/d-new/outline'))
+      return Response.json({
+        document_id: 'd-new',
+        analysis_version: 1,
+        items: slides.map((p) => ({
+          ...p,
+          has_image: !!p.image_key,
+          summary: '',
+          evidence: p.index === 0 ? 1 : 3,
+        })),
+      });
+    if (url.endsWith('/documents/d-new/analysis')) return Response.json(office);
+    if (url.includes('/documents/d-new/pages/0'))
+      return Response.json({ url: 'https://example.com/slide-1.png' });
+    return null;
+  });
+  await user.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
+  const analysisPanel = await screen.findByRole('complementary', { name: '분석 결과' });
+  await user.click(within(analysisPanel).getByRole('tab', { name: /관계/ }));
+  await user.click(within(analysisPanel).getByRole('button', { name: /운영한다/ }));
+  // Taken to the slide's page, its words lit where the page shows them.
+  const lit = await screen.findByRole('button', { name: '운영은 라이브운영팀이 맡는다' });
+  expect(lit).toHaveAttribute('data-active', 'true');
+  expect(lit).toHaveStyle({ left: '10%', top: '40%', width: '60%' });
+  // The page's own read text is not marked by the file's words: they are not its words.
+  expect(document.querySelector('.segment-read mark[data-active="true"]')).toBeNull();
+  // In the slide's own text, the same claim lights its words.
+  await user.click(screen.getByRole('button', { name: '다음 쪽' }));
+  await waitUntil(() =>
+    expect(document.querySelector('mark[data-active="true"]')).toHaveTextContent('운영은'),
+  );
+});
+
 test('documents are added from a dialog, and a long list pages and filters by name', async () => {
   const user = userEvent.setup();
   const many = Array.from({ length: 25 }, (_, i) => ({

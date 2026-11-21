@@ -61,7 +61,7 @@ from core.documents.extract import (
 from core.documents.pages import analyze_page, with_analysis
 from core.documents.prepare import prepare
 from core.documents.reading import read_segment
-from core.documents.rendering import OFFICE_TYPES, combine_rendering
+from core.documents.rendering import OFFICE_TYPES, combine_rendering, on_rendered_pages
 from core.documents.resolve import merge_within
 from core.knowledge.model import KnowledgeSnapshot
 
@@ -148,8 +148,9 @@ def read_document(
         "pages_with_image": len(prepared.images),
         "read_by_vision": unread,
     }
-    # As the document's publish makes one of its batches (resolve.merge_within).
-    return merge_within(parts), facts
+    # As the document's publish makes one of its batches (resolve.merge_within), its
+    # Office text placed on the rendered pages.
+    return on_rendered_pages(merge_within(parts), list(segments.values())), facts
 
 
 def norm(text: str) -> str:

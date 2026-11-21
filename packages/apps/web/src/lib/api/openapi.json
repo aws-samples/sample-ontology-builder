@@ -21848,6 +21848,16 @@
       ],
       "title": "Origin",
       "default": "native"
+     },
+     "page": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PageSpot"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -27588,6 +27598,24 @@
     ],
     "title": "PageCheck",
     "description": "A bounded additional reading, including why and which image area it examined."
+   },
+   "PageSpot": {
+    "properties": {
+     "segment": {
+      "type": "integer",
+      "title": "Segment"
+     },
+     "box": {
+      "$ref": "#/components/schemas/Box"
+     }
+    },
+    "type": "object",
+    "required": [
+     "segment",
+     "box"
+    ],
+    "title": "PageSpot",
+    "description": "Where an Office document's own words are drawn on its rendered page: the page's\nsegment and the quote's region on it."
    },
    "PairLabel": {
     "properties": {

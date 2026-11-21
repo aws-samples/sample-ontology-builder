@@ -298,6 +298,14 @@ class Segment(BaseModel):
     prepared_by: str = ""
 
 
+class PageSpot(BaseModel):
+    """Where an Office document's own words are drawn on its rendered page: the page's
+    segment and the quote's region on it."""
+
+    segment: int
+    box: Box
+
+
 class Evidence(BaseModel):
     segment: int
     quote: str
@@ -306,6 +314,10 @@ class Evidence(BaseModel):
     end: int
     box: Box | None = None
     origin: EvidenceOrigin = "native"
+    # A quote of an Office file's own text (no box of its own), found on the page its
+    # rendering drew it (core.documents.rendering.on_rendered_pages). Additive: a release
+    # before reads the evidence without it.
+    page: PageSpot | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Attribute(BaseModel):

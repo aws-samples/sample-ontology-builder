@@ -160,6 +160,8 @@ export type Evidence = {
   end: number;
   box: Box | null;
   origin?: 'native' | 'ocr' | 'vision' | 'rendered';
+  /** An Office file's own words, where its rendered page draws them. */
+  page?: { segment: number; box: Box } | null;
 };
 
 export type EntityLink = {
