@@ -619,3 +619,22 @@ def test_a_page_is_found_by_what_its_analysis_read_and_the_concepts_in_it_cited_
         # Cited by the page's own words, as any hit; why it was found beside them.
         assert hit["evidence"]["quote"] == text and hit["evidence"]["start"] == 0
         assert query in hit["read_as"]
+
+
+def test_a_segment_is_cut_into_chunks_with_none_held_whole_in_the_one_before():
+    search = service()
+    step = module.CHUNK_SIZE - module.OVERLAP
+    # Its end within the first chunk's overlap: one chunk, not one more of its tail.
+    indexed(search, "project", "short", "가" * (step + module.OVERLAP // 2))
+    # Past it: the tail is new words, a chunk of its own.
+    indexed(search, "project", "long", "나" * (step + module.OVERLAP + 50))
+    chunks = {}
+    for record in search.items.values():
+        chunks.setdefault(record.fields["document_id"], []).append(
+            (record.fields["start"], record.fields["end"])
+        )
+    assert chunks["short"] == [(0, step + module.OVERLAP // 2)]
+    assert sorted(chunks["long"]) == [
+        (0, module.CHUNK_SIZE),
+        (step, step + module.OVERLAP + 50),
+    ]

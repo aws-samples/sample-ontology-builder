@@ -39,7 +39,7 @@ import math
 import struct
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -130,20 +130,23 @@ def _reading(segment: Segment) -> str:
     return " · ".join(x for x in (read.summary, *read.key_information, *figures) if x)
 
 
-def _concepts(analysis: DocumentAnalysis, segment: int, start: int, end: int) -> list[str]:
-    """The things and the sayings the analysis found in a chunk: each entity mentioned in
-    it, with its aliases, and each definition or rule quoted from it."""
-    found = [
-        " ".join([e.name, *e.aliases])
-        for e in analysis.entities
-        if any(m.segment == segment and m.start < end and start < m.end for m in e.mentions)
-    ]
-    found += [
-        f"{st.term}: {st.text}" if st.term else st.text
-        for st in analysis.statements
-        if st.evidence.segment == segment and st.evidence.start < end and start < st.evidence.end
-    ]
-    return list(dict.fromkeys(found))
+def _found_in(analysis: DocumentAnalysis) -> dict[int, list[tuple[int, int, str]]]:
+    """Each segment's things and sayings the analysis found, where each is in it: every
+    entity's mention (its name and aliases), every definition or rule's quote."""
+    found: dict[int, list[tuple[int, int, str]]] = defaultdict(list)
+    for e in analysis.entities:
+        named = " ".join([e.name, *e.aliases])
+        for m in e.mentions:
+            found[m.segment].append((m.start, m.end, named))
+    for st in analysis.statements:
+        said = f"{st.term}: {st.text}" if st.term else st.text
+        found[st.evidence.segment].append((st.evidence.start, st.evidence.end, said))
+    return found
+
+
+def _concepts(found: list[tuple[int, int, str]], start: int, end: int) -> list[str]:
+    """Of a segment's things and sayings (_found_in), those in the chunk [start, end)."""
+    return list(dict.fromkeys(text for at, to, text in found if at < end and start < to))
 
 
 def _context(
@@ -261,11 +264,14 @@ class DocumentSearch:
             raise ValueError("A project and document id name their vectors' keys")
         project, version = document.project_id, analysis.version
         entries: list[dict[str, Any]] = []
+        found = _found_in(analysis)
         for segment in segments:
             source_hash = _hash(segment.text)
             reading = _reading(segment)
             for start in range(0, len(segment.text), CHUNK_SIZE - OVERLAP):
                 text = segment.text[start : start + CHUNK_SIZE]
+                if start and len(segment.text) <= start + OVERLAP:
+                    break  # all of it in the chunk before's overlap: nothing new to find
                 if not text.strip():
                     continue
                 context = _context(
@@ -273,7 +279,7 @@ class DocumentSearch:
                     segment.title,
                     analysis.summary,
                     reading,
-                    _concepts(analysis, segment.index, start, start + len(text)),
+                    _concepts(found[segment.index], start, start + len(text)),
                 )
                 if len(entries) >= MAX_CHUNKS:
                     raise ValueError("The document exceeds the semantic index bound")
@@ -294,7 +300,6 @@ class DocumentSearch:
         def embedded(entry: dict[str, Any]) -> list[float]:
             return self._vector(entry["context"] + "\n" + entry["text"], "GENERIC_INDEX")
 
-        centroid = [0.0] * self.dimensions
         sample: list[str] = []
         with ThreadPoolExecutor(max_workers=8) as pool:
             for offset in range(0, len(entries), WRITE_BLOCK):
@@ -335,7 +340,6 @@ class DocumentSearch:
                     "dimensions": self.dimensions,
                     "shards": math.ceil(len(entries) / SHARD_SIZE),
                     "chunks": len(entries),
-                    "centroid": _pack(centroid, self.dimensions),
                 }
             ),
         )

@@ -95,16 +95,25 @@ def merge_within(parts: list[Validated]) -> Validated:
     """Batches of one document as one: entities sharing a concept and a name are one."""
     groups: list[DocumentEntity] = []
     renamed: dict[str, str] = {}
+    # (concept, name) -> the first group holding it: an entity joins the first group in
+    # order that shares a concept and a name with it, found without scanning them all.
+    first: dict[tuple[str, str], int] = {}
+
+    def holds(index: int, entity: DocumentEntity) -> None:
+        for name in _names(entity):
+            key = (entity.concept, name)
+            first[key] = min(first.get(key, index), index)
+
     for entity in (e for part in parts for e in part.entities):
-        same = next(
-            (g for g in groups if g.concept == entity.concept and _names(g) & _names(entity)),
-            None,
-        )
-        if same is None:
+        found = [first[(entity.concept, n)] for n in _names(entity) if (entity.concept, n) in first]
+        if not found:
             groups.append(entity)
+            holds(len(groups) - 1, entity)
             renamed[entity.id] = entity.id
             continue
-        index = groups.index(same)
+        index = min(found)
+        same = groups[index]
+        holds(index, entity)
         groups[index] = same.model_copy(
             update={
                 "aliases": sorted({*same.aliases, *entity.aliases, entity.name} - {same.name}),
@@ -124,10 +133,16 @@ def merge_within(parts: list[Validated]) -> Validated:
         )
         relations.setdefault((moved.subject, moved.predicate, moved.object), moved)
     statements: list[DocumentStatement] = []
+    # Only a statement of the same kind and word can be the same saying (_one_saying).
+    alike: dict[tuple[str, str], list[int]] = defaultdict(list)
     for statement in (s for part in parts for s in part.statements):
         moved = statement.model_copy(update={"entities": ids(statement.entities)})
-        same = next((i for i, s in enumerate(statements) if _one_saying(s, moved)), None)
+        same = next(
+            (i for i in alike[(moved.kind, moved.term)] if _one_saying(statements[i], moved)),
+            None,
+        )
         if same is None:
+            alike[(moved.kind, moved.term)].append(len(statements))
             statements.append(moved)
         elif moved.evidence.box is not None and statements[same].evidence.box is None:
             # The same saying read twice (an Office slide's text and its rendered page):
