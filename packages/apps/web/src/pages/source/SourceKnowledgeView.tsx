@@ -1,3 +1,4 @@
+import { keys } from '../../lib/query-keys';
 import { useMemo, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { BookOpen, ChevronRight, Network, Search } from 'lucide-react';
@@ -117,12 +118,7 @@ export function SourceKnowledgeView({
         node.source.analysis_version === selected.source.analysis_version,
     );
   const evidence = useQuery({
-    queryKey: [
-      'source-knowledge-evidence',
-      projectId,
-      selection?.id,
-      selection?.source.analysis_version,
-    ],
+    queryKey: keys.sourceEvidence(projectId, selection?.id, selection?.source.analysis_version),
     queryFn: () => sourceKnowledgeApi.evidence(projectId, selection!),
     enabled: Boolean(selection),
     retry: false,

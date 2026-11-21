@@ -118,7 +118,7 @@ function DecisionInboxSession({
         decision_total?: number;
         counts?: Record<'all' | 'open' | 'blocked' | 'deferred', number>;
       }>(
-        `/projects/${projectId}/knowledge/decisions?limit=20&offset=${offset}&include_deferred=true&target=${encodeURIComponent(filterTarget)}&grouped=${!filterTarget}&review_state=${filterTarget ? 'all' : reviewState}&search=${encodeURIComponent(search)}`,
+        `/projects/${encodeURIComponent(projectId)}/knowledge/decisions?limit=20&offset=${offset}&include_deferred=true&target=${encodeURIComponent(filterTarget)}&grouped=${!filterTarget}&review_state=${filterTarget ? 'all' : reviewState}&search=${encodeURIComponent(search)}`,
         { signal },
       );
       return {
@@ -186,7 +186,7 @@ function DecisionInboxSession({
         reason,
         assignee,
       };
-      await request(`/projects/${projectId}/knowledge/decisions/state`, {
+      await request(`/projects/${encodeURIComponent(projectId)}/knowledge/decisions/state`, {
         method: 'PUT',
         body: JSON.stringify(body),
       });

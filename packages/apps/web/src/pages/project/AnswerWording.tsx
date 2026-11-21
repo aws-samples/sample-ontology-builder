@@ -1,3 +1,4 @@
+import { keys } from '../../lib/query-keys';
 import { createContext } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { request } from '../../lib/api';
@@ -61,7 +62,7 @@ export function useAnswerWording(projectId: string, question: Question) {
   const original = answerTexts(question);
   const needed = needsWording(question, language);
   const read = useQuery({
-    queryKey: ['answer-wording', projectId, question.id, language, original],
+    queryKey: keys.answerWording(projectId, question.id, language, original),
     queryFn: async () => {
       const result = await request<Wording>(
         `/projects/${encodeURIComponent(projectId)}/chat/questions/${encodeURIComponent(question.id)}/wording`,
