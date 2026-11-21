@@ -29,7 +29,6 @@ from adapters.models.document_embeddings import DIMENSIONS, DocumentEmbeddings
 from adapters.models.document_pipeline import (
     document_client,
     overview_with_bedrock,
-    read_with_bedrock,
 )
 from adapters.models.evaluation import evaluation_client, grader
 from adapters.models.translation import translate_with_bedrock
@@ -655,7 +654,6 @@ def create_app(
                 settings.llm_model_id,
                 tier_models=settings.document_tier_models,
                 expansion=app.state.expansion_intake,
-                read_fn=read_with_bedrock(settings.llm_model_id),
                 summary_invoke=overview_with_bedrock(settings.llm_model_id),
                 render_office=(
                     docker_renderer(settings.document_renderer_image, app.state.document_files)
