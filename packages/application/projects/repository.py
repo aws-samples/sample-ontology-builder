@@ -33,6 +33,9 @@ class Project:
     # once it is analysed (its knowledge is written in it), while those may be any.
     # None: a project stored before it was kept, whose first language it is.
     base: str | None = None
+    # Whether its audio and video documents are transcribed by the speech-to-text service
+    # (application.documents.transcription) to be analyzed: on unless its owner turns it off.
+    transcribe_media: bool = True
 
     @property
     def base_language(self) -> str:
@@ -74,6 +77,9 @@ class ProjectRepository(Protocol):
     ) -> Project | None:
         """The project with its knowledge languages now `languages` and its base `base`;
         None when it does not exist."""
+
+    def set_transcribe_media(self, project_id: str, on: bool, at: datetime) -> Project | None:
+        """The project with its recordings transcribed or not; None when it does not exist."""
 
     def add_member(self, project_id: str, sub: str, role: Role) -> None: ...
 
@@ -151,6 +157,14 @@ class InMemoryProjectRepository:
         if project is None:
             return None
         changed = replace(project, knowledge_languages=languages, base=base, updated_at=at)
+        self._projects[project_id] = changed
+        return changed
+
+    def set_transcribe_media(self, project_id: str, on: bool, at: datetime) -> Project | None:
+        project = self.get(project_id)
+        if project is None:
+            return None
+        changed = replace(project, transcribe_media=on, updated_at=at)
         self._projects[project_id] = changed
         return changed
 
@@ -238,6 +252,13 @@ class InMemoryProjectRepository:
             (c for c in self._scope_changes if c.project_id == project_id and c.member_sub == sub),
             key=lambda c: (c.at, c.id),
         )
+
+
+def transcribes_media(projects: ProjectRepository, project_id: str) -> bool:
+    """Whether the project's recordings are transcribed to be analyzed (on for one gone:
+    its job is stopped elsewhere)."""
+    project = projects.get(project_id)
+    return project is None or project.transcribe_media
 
 
 def knowledge_languages(projects: ProjectRepository, project_id: str) -> tuple[str, ...]:

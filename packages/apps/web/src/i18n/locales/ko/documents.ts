@@ -300,6 +300,8 @@ export default {
     pendingTitle: '이 문서에서 온 검토 대기 제안',
   },
   viewer: {
+    recording: '녹음·녹화 원본',
+    playFrom: '{{time}}부터 재생',
     zoom: '원문 배율',
     fitPage: '쪽 맞춤',
     zoomHint: 'Ctrl/⌘ + 휠로 확대, 확대한 쪽은 끌어서 이동',

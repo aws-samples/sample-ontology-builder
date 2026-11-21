@@ -32,6 +32,7 @@ from adapters.models.document_pipeline import (
     overview_with_bedrock,
     read_with_bedrock,
 )
+from adapters.models.transcribe import AwsTranscriber
 from adapters.models.translation import translate_with_bedrock
 from adapters.persistence.analysis_progress import DynamoProgressRepository
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
@@ -101,7 +102,7 @@ from application.projects.project_deletion import (
     redrive,
     split_s3,
 )
-from application.projects.repository import knowledge_languages
+from application.projects.repository import knowledge_languages, transcribes_media
 from application.projects.source_access import target_for
 from application.projects.source_context import ContextService
 from application.projects.source_context_jobs import ContextJobs
@@ -463,6 +464,10 @@ def _documents() -> DocumentPipeline:
         summary_invoke=overview_with_bedrock(settings.llm_model_id),
         render_office=lambda_renderer(
             settings.document_renderer_function_name, S3DocumentFiles(settings.document_bucket)
+        ),
+        transcriber=AwsTranscriber(settings.document_bucket),
+        transcribe_media=lambda project_id: transcribes_media(
+            DynamoProjectRepository(settings.table_name), project_id
         ),
         index_document=_document_search().index,
         retire_index=_document_search().retire,
@@ -1518,6 +1523,7 @@ ACTIONS = {
     "web_fail": lambda: _web_fail,
     "document_queue_claim": lambda: _queue_claim,
     "document_queue_done": lambda: _queue_done,
+    "document_transcribe": lambda: _documents().transcribe,
     "document_prepare": lambda: _documents().prepare,
     "document_read_page": lambda: _documents().read_page,
     "document_batches": lambda: _documents().batches,

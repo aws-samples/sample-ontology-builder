@@ -87,6 +87,11 @@ export default {
     outOfScope: '読める範囲の外のテーブルです。',
     scopeTooFine:
       '読めるテーブルの範囲が細かすぎて守れないため、質問に答えられません。プロジェクトの所有者に知らせてください。',
+    transcriptionOff:
+      'このプロジェクトは音声・動画の文字起こしがオフのため分析していません。プロジェクトのオーナーが設定でオンにすると分析します。',
+    notTranscribable:
+      'この形式の録音は文字起こしできません。MP4、MP3、WAV、M4A、FLAC、WebM でアップロードしてください。',
+    noTranscriber: 'この環境では音声・動画を文字起こしできません。',
   },
   upload: {
     failed: 'アップロードに失敗しました ({{status}})',

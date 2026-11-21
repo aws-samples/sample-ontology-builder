@@ -140,6 +140,7 @@ WRITES = frozenset(
         "set_scope",
         "rename",
         "set_languages",
+        "set_transcribe_media",
         "close",
         "claim_json",
         "start_json",

@@ -17,6 +17,7 @@ from core.documents import markdown
 from core.documents.html_markdown import markdown_of, markdown_table
 from core.documents.layout import pdf_blocks
 from core.documents.model import Segment
+from core.documents.transcript import TRANSCRIPT_TYPES, transcript_segments
 
 # A section longer than this is cut at paragraph boundaries.
 MAX_SECTION_CHARS = 6000
@@ -46,6 +47,10 @@ def prepare(
 ) -> Prepared:
     if media_type == "application/pdf":
         return _pdf(data, image_sink)
+    if media_type in TRANSCRIPT_TYPES.values():
+        # A recording, as its transcript (document_pipeline.transcribe made it).
+        kind = "audio" if media_type == TRANSCRIPT_TYPES["audio"] else "video"
+        return Prepared(segments=transcript_segments(data, kind))
     if media_type.startswith("image/"):
         from PIL import Image
 

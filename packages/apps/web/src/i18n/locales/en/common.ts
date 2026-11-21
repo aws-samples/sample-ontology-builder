@@ -84,6 +84,11 @@ export default {
     outOfScope: 'That table is outside what you can read.',
     scopeTooFine:
       'What you can read is set too finely to be held, so questions cannot be answered. Tell the project owner.',
+    transcriptionOff:
+      'Not analyzed: audio and video transcription is off for this project. The project owner can turn it on in the project settings.',
+    notTranscribable:
+      'This recording format cannot be transcribed. Upload it as MP4, MP3, WAV, M4A, FLAC or WebM.',
+    noTranscriber: 'Audio and video cannot be transcribed in this environment.',
   },
   upload: {
     failed: 'Upload failed ({{status}})',

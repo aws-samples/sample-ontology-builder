@@ -133,7 +133,8 @@ export type Segment = {
   title: string;
   /** Markdown. */
   text: string;
-  blocks: { text: string; box: Box | null }[];
+  /** Its lines: where each is on its page, or when it is said in a recording. */
+  blocks: { text: string; box: Box | null; start_s?: number | null; end_s?: number | null }[];
   image_key: string | null;
   analysis?: PageAnalysis | null;
   source_text?: string | null;
@@ -443,6 +444,16 @@ export function shortIri(iri: string): string {
 type Place = Pick<Segment, 'kind' | 'page' | 'index' | 'start_s' | 'end_s'>;
 
 /** Where a segment is, as people count: page 3, slide 2, 1:20–2:05. */
+/** A recording's moment as its transcript writes it (mm:ss, or h:mm:ss past an hour). */
+export function clock(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const [h, m, s] = [Math.floor(whole / 3600), Math.floor((whole % 3600) / 60), whole % 60];
+  const two = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`;
+}
+
+export const isRecording = (mediaType: string) => /^(audio|video)\//.test(mediaType);
+
 export function segmentPlace(segment: Place): string {
   const number = segment.page ?? segment.index + 1;
   if (segment.kind === 'page') return i18n.t('documents:place.page', { number });

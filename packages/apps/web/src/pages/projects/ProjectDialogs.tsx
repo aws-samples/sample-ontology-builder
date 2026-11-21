@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -28,6 +28,8 @@ export function EditProjectDialog({
   const languages = (project.knowledge_languages ?? ['ko']) as KnowledgeLanguage[];
   const [chosen, setChosen] = useState<KnowledgeLanguage[]>(languages);
   const base = languages[0] ?? 'ko';
+  const transcribing = project.transcribe_media !== false;
+  const [transcribe, setTranscribe] = useState(transcribing);
   const save = useMutation({
     mutationFn: () =>
       projectsApi.rename(project.id, {
@@ -37,6 +39,7 @@ export function EditProjectDialog({
         ...(chosen.join() !== languages.join() && {
           knowledge_languages: chosen as KnowledgeLanguage[],
         }),
+        ...(transcribe !== transcribing && { transcribe_media: transcribe }),
       }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: keys.projects });
@@ -47,7 +50,8 @@ export function EditProjectDialog({
   const unchanged =
     name.trim() === project.name &&
     description.trim() === project.description &&
-    chosen.join() === languages.join();
+    chosen.join() === languages.join() &&
+    transcribe === transcribing;
   return (
     <Dialog open title={title ?? t('edit.title')} onClose={onClose}>
       <form
@@ -71,6 +75,11 @@ export function EditProjectDialog({
             language: tk(`languages.${base as KnowledgeLanguage}`),
           })}
         />
+        <TranscribeField
+          on={transcribe}
+          onChange={setTranscribe}
+          owner={project.role === 'owner'}
+        />
         {save.isError && (
           <p className="create-project-error" role="alert">
             {save.error.message}
@@ -89,6 +98,38 @@ export function EditProjectDialog({
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** Whether the project's recordings are sent to be transcribed: its owner's to say, since
+ * their speech goes to a speech-to-text service (what it says is read as any document). */
+function TranscribeField({
+  on,
+  onChange,
+  owner,
+}: {
+  on: boolean;
+  onChange: (on: boolean) => void;
+  owner: boolean;
+}) {
+  const { t } = useTranslation('projects');
+  const hint = useId();
+  return (
+    <div className="project-transcribe-field">
+      <label>
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={!owner}
+          aria-describedby={hint}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        {t('edit.transcribe')}
+      </label>
+      <span id={hint} className="field-hint">
+        {owner ? t('edit.transcribeHint') : t('edit.transcribeOwner')}
+      </span>
+    </div>
   );
 }
 

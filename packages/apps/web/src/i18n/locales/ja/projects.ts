@@ -78,6 +78,10 @@ export default {
     title: 'プロジェクトを編集',
     submit: '保存',
     saving: '保存しています',
+    transcribe: '音声・動画の文字起こし',
+    transcribeHint:
+      '音声・動画ドキュメントの発話を AWS Transcribe で文字に起こし、ほかのドキュメントと同じように分析します。オフにすると音声・動画ドキュメントは分析しません。',
+    transcribeOwner: 'プロジェクトのオーナーだけが変更できます。',
   },
   remove: {
     title: 'プロジェクトを削除',

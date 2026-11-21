@@ -11,6 +11,8 @@ export type Project = {
   updated_at: string;
   /** The languages its knowledge is written in, its base first. */
   knowledge_languages: string[];
+  /** Whether its audio and video are transcribed (AWS Transcribe) to be analyzed. */
+  transcribe_media?: boolean;
   role: Role;
 };
 
@@ -20,6 +22,8 @@ export type ProjectInput = {
   description?: string | null;
   /** Left out: a new project's are every language; an edit keeps them. */
   knowledge_languages?: KnowledgeLanguage[] | null;
+  /** Left out: a new project's is on; an edit keeps it. Its owner's to change. */
+  transcribe_media?: boolean | null;
 };
 
 export const projectsApi = {

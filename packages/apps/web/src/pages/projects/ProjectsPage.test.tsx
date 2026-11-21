@@ -226,3 +226,45 @@ test('a new project is in every language unless one is chosen', async () => {
   expect(await screen.findByText('opened')).toBeInTheDocument();
   expect(bodies).toEqual([{ name: '게임 매출', description: '', knowledge_languages: ['en'] }]);
 });
+
+test('only the owner turns audio and video transcription off, and it is sent only when changed', async () => {
+  const bodies: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        bodies.push(JSON.parse(String(init.body)));
+        return Response.json({ ...project('project-a', '알파', '2026-09-01T00:00:00Z') });
+      }
+      return Response.json({
+        projects: [
+          { ...project('project-a', '알파', '2026-09-01T00:00:00Z'), transcribe_media: true },
+          {
+            ...project('project-b', '베타', '2026-09-02T00:00:00Z'),
+            role: 'editor',
+            transcribe_media: true,
+          },
+        ],
+      });
+    }),
+  );
+  renderPage();
+  await userEvent.click(await screen.findByRole('button', { name: '베타 수정' }));
+  let edit = screen.getByRole('dialog', { name: '프로젝트 수정' });
+  const theirs = within(edit).getByRole('checkbox', { name: '음성·영상 받아쓰기' });
+  expect(theirs).toBeChecked();
+  expect(theirs).toBeDisabled();
+  expect(within(edit).getByText('프로젝트 소유자만 바꿀 수 있습니다.')).toBeInTheDocument();
+  await userEvent.click(within(edit).getByRole('button', { name: '취소' }));
+
+  await userEvent.click(screen.getByRole('button', { name: '알파 수정' }));
+  edit = screen.getByRole('dialog', { name: '프로젝트 수정' });
+  const save = within(edit).getByRole('button', { name: '저장' });
+  expect(save).toBeDisabled();
+  await userEvent.click(within(edit).getByRole('checkbox', { name: '음성·영상 받아쓰기' }));
+  expect(save).toBeEnabled();
+  await userEvent.click(save);
+  await waitUntil(() =>
+    expect(bodies).toEqual([{ name: '알파', description: '', transcribe_media: false }]),
+  );
+});

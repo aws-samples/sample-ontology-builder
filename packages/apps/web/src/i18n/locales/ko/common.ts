@@ -80,6 +80,11 @@ export default {
     outOfScope: '읽을 수 있는 범위 밖의 테이블입니다.',
     scopeTooFine:
       '읽을 수 있는 테이블이 너무 잘게 정해져 있어 질문에 답할 수 없습니다. 프로젝트 소유자에게 알려 주세요.',
+    transcriptionOff:
+      '이 프로젝트는 음성·영상 받아쓰기를 끄고 있어 분석하지 않았습니다. 프로젝트 소유자가 프로젝트 설정에서 켜면 분석합니다.',
+    notTranscribable:
+      '이 형식의 녹음은 받아쓸 수 없습니다. MP4, MP3, WAV, M4A, FLAC, WebM으로 올려 주세요.',
+    noTranscriber: '이 환경에서는 음성·영상을 받아쓸 수 없습니다.',
   },
   upload: { failed: '업로드 실패 ({{status}})', disconnected: '업로드 중 연결이 끊겼습니다.' },
   landing: {

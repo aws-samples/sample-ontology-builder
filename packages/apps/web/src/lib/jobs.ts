@@ -9,7 +9,15 @@ import { serverMessage } from './server-messages';
 // not know is its own words, without the code; any other error is the job's own words.
 const CODES: Record<
   string,
-  'deadlinePassed' | 'startFailed' | 'cancelled' | 'budgetReached' | 'outOfScope' | 'scopeTooFine'
+  | 'deadlinePassed'
+  | 'startFailed'
+  | 'cancelled'
+  | 'budgetReached'
+  | 'outOfScope'
+  | 'scopeTooFine'
+  | 'transcriptionOff'
+  | 'notTranscribable'
+  | 'noTranscriber'
 > = {
   'job.deadline_passed': 'deadlinePassed',
   'job.start_failed': 'startFailed',
@@ -17,6 +25,10 @@ const CODES: Record<
   'job.budget_reached': 'budgetReached',
   'source.out_of_scope': 'outOfScope',
   'scope.policy_too_large': 'scopeTooFine',
+  // A recording not analyzed (application/documents/document_pipeline.py transcribe).
+  'document.transcription_off': 'transcriptionOff',
+  'document.not_transcribable': 'notTranscribable',
+  'document.no_transcriber': 'noTranscriber',
 };
 
 // Older and current agent turns store these application messages as Korean text.

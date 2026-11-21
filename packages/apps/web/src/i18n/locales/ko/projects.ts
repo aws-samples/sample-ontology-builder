@@ -75,6 +75,10 @@ export default {
     title: '프로젝트 수정',
     submit: '저장',
     saving: '저장하는 중',
+    transcribe: '음성·영상 받아쓰기',
+    transcribeHint:
+      '음성·영상 문서의 말을 AWS Transcribe로 받아 적고, 받아 적은 글을 다른 문서처럼 분석합니다. 끄면 음성·영상 문서는 분석하지 않습니다.',
+    transcribeOwner: '프로젝트 소유자만 바꿀 수 있습니다.',
   },
   remove: {
     title: '프로젝트 삭제',

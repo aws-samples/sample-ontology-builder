@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -36,6 +37,15 @@ from application.documents.document_store import (
     save_segment,
 )
 from application.documents.knowledge_input import input_snapshot, save_input
+from application.documents.transcription import (
+    SPOKEN,
+    TRANSCRIBABLE,
+    Transcriber,
+    is_recording,
+    job_name,
+    media_key,
+    transcript_key,
+)
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from application.projects.repository import STORED_LANGUAGES
 from application.projects.source_context_objects import material_key, missing
@@ -85,6 +95,7 @@ from core.documents.rendering import (
     page_placer,
 )
 from core.documents.resolve import resolve
+from core.documents.transcript import transcript_type
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.outside_errors import answered
 from core.prompts import text
@@ -115,6 +126,8 @@ BATCH_SEGMENTS = 8
 # its maxTokens from the model's tokens-a-minute quota as it starts (core.bedrock), so
 # the page reading's ceiling is pages.PAGE_OUTPUT_TOKENS, not LONG_OUTPUT_TOKENS.
 PAGE_WORKERS = 30
+# A local run asks after a recording's transcript this often (the state machine waits its own).
+TRANSCRIPTION_POLL_S = 5.0
 # The most pages (segments) a document may have: past it, it is refused by its code
 # before any page is read.
 MOST_PAGES = 300
@@ -250,6 +263,10 @@ class DocumentPipeline:
     source_knowledge: Any = None
     summary_invoke: OverviewInvoke | None = None
     render_office: Callable[[Document, int], OfficeRender] | None = None
+    # Speech to text for a recording (application.documents.transcription), and whether a
+    # project has it on (Project.transcribe_media, on unless its owner turns it off).
+    transcriber: Transcriber | None = None
+    transcribe_media: Callable[[str], bool] = lambda _project: True
     # Puts the version's search vectors; what the record is to say of their index.
     index_document: Callable[[Document, DocumentAnalysis, list[Segment]], str] | None = None
     # Deletes the vectors of the versions before the one published (DocumentSearch.retire).
@@ -329,10 +346,59 @@ class DocumentPipeline:
         active = self.knowledge.active(project_id)
         return load_snapshot(self.artifacts, active) if active else None
 
+    def transcribe(self, event: dict[str, Any]) -> dict[str, Any]:
+        """A recording's speech as text, before it is prepared: begun, or asked after, until
+        {"done": True} (the state machine waits between asks). Anything else is done at once."""
+        document = self._document(event)
+        if not is_recording(document):
+            return {"done": True}
+        if not self.transcribe_media(document.project_id):
+            raise UnsupportedDocument(
+                "[document.transcription_off] 이 프로젝트는 음성·영상 받아쓰기를 끄고 "
+                "있습니다. 프로젝트 설정에서 켜면 분석합니다."
+            )
+        if self.transcriber is None:
+            raise UnsupportedDocument(
+                "[document.no_transcriber] 이 환경에서는 음성·영상을 받아쓸 수 없습니다."
+            )
+        if document.media_type not in TRANSCRIBABLE:
+            raise UnsupportedDocument(
+                "[document.not_transcribable] 이 형식의 녹음은 받아쓸 수 없습니다. "
+                "MP4, MP3, WAV, M4A, FLAC, WebM으로 올려 주세요."
+            )
+        output, media, job = transcript_key(document), media_key(document), job_name(document)
+        if self.files.stat(output) is not None:
+            return {"done": True}  # this file's transcript is in: not asked again
+        found = self.transcriber.status(job)
+        if found.state == "absent":
+            self.transcriber.start(
+                job,
+                original=original_key(document),
+                version=document.file_version,
+                media=media,
+                media_format=TRANSCRIBABLE[document.media_type][1],
+                output=output,
+                languages=tuple(
+                    dict.fromkeys(
+                        SPOKEN[language]
+                        for language in self.languages(document.project_id)
+                        if language in SPOKEN
+                    )
+                )
+                or (SPOKEN["ko"],),
+            )
+            return {"done": False}
+        if found.state == "running":
+            return {"done": False}
+        self.transcriber.forget(job, media)
+        if found.state == "failed" or self.files.stat(output) is None:
+            raise UnsupportedDocument(
+                f"[document.transcription_failed] 받아쓰기를 하지 못했습니다: {found.reason[:200]}"
+            )
+        return {"done": True}
+
     def prepare(self, event: dict[str, Any]) -> dict[str, Any]:
         document = self._document(event)
-        if document.media_type.startswith(("audio/", "video/")):
-            raise UnsupportedDocument("음성·영상 문서는 아직 분석하지 못합니다(곧 지원).")
         same_attempt = (
             document.status == "processing"
             and document.processing_version > (document.analysis_version or 0)
@@ -341,7 +407,13 @@ class DocumentPipeline:
         if not same_attempt or document.knowledge_basis is None:
             raise ValueError("접수 시 고정한 입력 지식이 없습니다. 문서 분석을 새로 시작하세요.")
         version = document.processing_version
-        original = self.files.read(original_key(document), document.file_version)
+        recording = is_recording(document)
+        # A recording is read as its transcript (transcribe): never the recording itself.
+        original = (
+            self.files.read(transcript_key(document))
+            if recording
+            else self.files.read(original_key(document), document.file_version)
+        )
         purpose = self.material_purpose(document.project_id, document.id)
         prior = (
             document.previous_publication
@@ -365,7 +437,8 @@ class DocumentPipeline:
 
         rendered = None
         rendering_issue = ""
-        native, media_type = original, document.media_type
+        native = original
+        media_type = (recording and transcript_type(document.media_type)) or document.media_type
         suffix = OFFICE_TYPES.get(media_type)
         if suffix and self.render_office:
             visual = suffix != ".xlsx"
@@ -1402,6 +1475,9 @@ class DocumentPipeline:
             },
         }
         try:
+            # As the state machine's transcription: asked after until it is in.
+            while not self.transcribe(ids)["done"]:
+                time.sleep(TRANSCRIPTION_POLL_S)
             prepared = self.prepare(ids)
             # As the state machine's ReadPages, one page an item.
             with ThreadPoolExecutor(max_workers=PAGE_WORKERS) as pool:
