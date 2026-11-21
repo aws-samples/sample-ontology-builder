@@ -22,7 +22,14 @@ def _xml_text(data: bytes) -> str:
 
 
 def read_word(data: bytes) -> Prepared:
-    from core.documents.prepare import Prepared, UnsupportedDocument, _docx, _png, _sections
+    from core.documents.prepare import (
+        Prepared,
+        UnsupportedDocument,
+        _docx,
+        _png,
+        _sections,
+        room_for,
+    )
 
     with office_archive(data) as archive:
         # The main body keeps paragraphs, tables, and heading order.
@@ -49,6 +56,7 @@ def read_word(data: bytes) -> Prepared:
         for name in archive.namelist():
             if not name.startswith("word/media/"):
                 continue
+            room_for(prepared)
             index = len(prepared.segments)
             try:
                 image = _png(archive.read(name))
@@ -104,13 +112,14 @@ def read_word(data: bytes) -> Prepared:
 
 def enrich_slides(data: bytes, prepared: Prepared) -> Prepared:
     """Preserve embedded pictures and diagram/chart text alongside native slide text."""
-    from core.documents.prepare import _png
+    from core.documents.prepare import _png, room_for
 
     with office_archive(data) as archive:
         for segment in prepared.segments:
             segment.source_text = segment.text
         for name in archive.namelist():
             if name.startswith("ppt/media/"):
+                room_for(prepared)
                 try:
                     image = _png(archive.read(name))
                 except Exception as error:

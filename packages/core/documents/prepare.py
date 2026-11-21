@@ -24,6 +24,7 @@ MAX_SECTION_CHARS = 6000
 # A PDF page with less text than this is read from its image.
 MIN_PAGE_TEXT = 40
 PAGE_SCALE = 2.5  # 180 dpi, retaining small text for region reading.
+# The most pieces (pages, sections, pictures) a document may have, for every format.
 MAX_PAGES = 300
 MAX_IMAGE_PIXELS = 30_000_000
 ImageSink = Callable[[int, bytes], str]
@@ -31,6 +32,21 @@ ImageSink = Callable[[int, bytes], str]
 
 class UnsupportedDocument(ValueError):
     """The file cannot be cut into segments; the message says why, for the user."""
+
+
+def too_many_pages(count: int) -> UnsupportedDocument:
+    """A document past MAX_PAGES pieces, refused by its code before any is read."""
+    return UnsupportedDocument(
+        f"[document.too_many_pages] 쪽이 너무 많습니다({count}쪽). "
+        f"최대 {MAX_PAGES}쪽까지 분석합니다."
+    )
+
+
+def room_for(prepared: Prepared) -> None:
+    """Refuses a piece past MAX_PAGES as it is added (an Office file's every embedded
+    picture is a page to read): none is encoded past the limit."""
+    if len(prepared.segments) >= MAX_PAGES:
+        raise too_many_pages(len(prepared.segments) + 1)
 
 
 @dataclass
@@ -58,7 +74,7 @@ def prepare(
         with Image.open(io.BytesIO(data)) as image:
             count = getattr(image, "n_frames", 1)
             if count > MAX_PAGES:
-                raise UnsupportedDocument("이미지 문서의 페이지 수가 상한을 넘었습니다.")
+                raise too_many_pages(count)
             for index in range(count):
                 image.seek(index)
                 if image.width * image.height > MAX_IMAGE_PIXELS:
@@ -127,7 +143,7 @@ def _pdf(data: bytes, image_sink: ImageSink | None = None) -> Prepared:
     prepared = Prepared(segments=[])
     try:
         if len(pdf) > MAX_PAGES:
-            raise UnsupportedDocument("PDF의 페이지 수가 상한을 넘었습니다.")
+            raise too_many_pages(len(pdf))
         for index in range(len(pdf)):
             page = pdf[index]
             try:
