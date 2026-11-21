@@ -224,3 +224,79 @@ def test_applied_mapping_reuses_unchanged_meaning_but_not_a_changed_definition(
         [load_segment(files, project, changed.id, 0, 3)],
     )
     assert validated(files, project, changed, changed_source, [mapping]) == []
+
+
+def seed_team(app, project, id, text):
+    """A document naming a team, found in it alone (no key, code or term)."""
+    from core.documents.model import DocumentEntity
+
+    seed(app, project, id=id, text=text)
+    quote = "라이브운영팀"
+    start = text.index(quote)
+    analysis = DocumentAnalysis(
+        project_id=project,
+        document_id=id,
+        version=1,
+        content_version=1,
+        created_at=datetime.now(UTC),
+        model="already-stored",
+        prompt_version="already-stored",
+        entities=[
+            DocumentEntity(
+                id="e1",
+                name=quote,
+                concept="team",
+                mentions=[Evidence(segment=0, start=start, end=start + len(quote), quote=quote)],
+            )
+        ],
+    )
+    save_analysis(app.state.document_files, analysis)
+
+
+def test_one_team_named_in_two_documents_is_a_candidate_until_an_editor_decides(
+    app, client, as_user
+):
+    project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    app.state.projects.add_member(project, "vera", Role.VIEWER)
+    seed_team(app, project, "memo", "라이브운영팀이 운영한다.")
+    seed_team(app, project, "plan", "다음 분기에도 라이브운영팀이 맡는다.")
+    root = f"/projects/{project}/knowledge/project-graph"
+    assert (
+        client.post(root + "/refresh", json={}, headers=as_user("alice")).json()["completed"] == 2
+    )
+    teams = client.get(root, params={"kind": "entity"}, headers=as_user("alice")).json()["nodes"]
+    first, second = sorted(n["id"] for n in teams if n["label"] == "라이브운영팀")
+
+    def identity(reader="alice"):
+        links = client.get(root, params={"node": first}, headers=as_user(reader)).json()["links"]
+        return [
+            (e["judgment"], e["basis"])
+            for e in links
+            if e["kind"] == "entity_identity" and {e["subject"], e["object"]} == {first, second}
+        ]
+
+    # Shown as maybe one, taken as one by no one.
+    assert identity() == [("candidate", "same-concept-and-name")]
+    overview = client.get(root, headers=as_user("alice")).json()
+    entities = client.get(root, params={"kind": "entity"}, headers=as_user("alice")).json()
+    assert not any(first in members for members in entities["representatives"].values())
+
+    decide = root + "/identities"
+    body = {"subject": first, "object": second, "judgment": "confirmed"}
+    assert client.post(decide, json=body, headers=as_user("vera")).status_code == 403
+    unrelated = {**body, "object": overview["nodes"][0]["id"]}
+    assert client.post(decide, json=unrelated, headers=as_user("alice")).status_code == 404
+    decided = client.post(decide, json=body, headers=as_user("alice"))
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["decision"]["judgment"] == "confirmed"
+    assert identity("vera") == [("confirmed", "person-decision")]
+    entities = client.get(root, params={"kind": "entity"}, headers=as_user("alice")).json()
+    assert any(set(members) == {first, second} for members in entities["representatives"].values())
+
+    # Two after all, then undecided again: a candidate once more.
+    client.post(decide, json={**body, "judgment": "distinct"}, headers=as_user("alice"))
+    assert identity() == [("distinct", "person-decision")]
+    client.post(decide, json={**body, "judgment": "open"}, headers=as_user("alice"))
+    assert identity() == [("candidate", "same-concept-and-name")]

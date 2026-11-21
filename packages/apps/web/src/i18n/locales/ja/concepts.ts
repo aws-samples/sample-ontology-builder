@@ -21,6 +21,16 @@ export default {
     refreshing: '更新中…',
   },
   projectGraph: {
+    namesakes: {
+      title: 'ほかのドキュメントの同じ名前',
+      lead: '概念と名前は同じですが、同じものかはまだわかりません。同じものにすると一つのノードとして表示します。',
+      candidate: '同じものかもしれない',
+      confirmed: '同じもの',
+      distinct: '別のもの',
+      same: '同じものにする',
+      different: '別のものにする',
+      undo: '判定を取り消す',
+    },
     scopeLabels: {
       namespace: '資料の範囲',
       service: 'サービス',

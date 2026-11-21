@@ -5902,6 +5902,61 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/project-graph/identities": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Decide Identity",
+    "description": "An editor's word on two namesakes: shown as one, as two, or as a candidate again.",
+    "operationId": "decide_identity_projects__project_id__knowledge_project_graph_identities_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/IdentityDecisionInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Decide Identity Projects  Project Id  Knowledge Project Graph Identities Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/project-graph/document-access": {
    "put": {
     "tags": [
@@ -23325,6 +23380,38 @@
     },
     "type": "object",
     "title": "HTTPValidationError"
+   },
+   "IdentityDecisionInput": {
+    "properties": {
+     "subject": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Subject"
+     },
+     "object": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Object"
+     },
+     "judgment": {
+      "type": "string",
+      "enum": [
+       "confirmed",
+       "distinct",
+       "open"
+      ],
+      "title": "Judgment"
+     }
+    },
+    "type": "object",
+    "required": [
+     "subject",
+     "object",
+     "judgment"
+    ],
+    "title": "IdentityDecisionInput"
    },
    "Impact": {
     "properties": {

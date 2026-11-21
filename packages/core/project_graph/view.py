@@ -1,7 +1,7 @@
 """Authorization first, then reversible representation, deterministic rank and search."""
 
 from collections import defaultdict, deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from core.project_graph.index import query_words, words_of
@@ -13,6 +13,7 @@ from core.project_graph.model import (
     NodeObservation,
     Provenance,
 )
+from core.project_graph.namesakes import DECISION_BASIS, IdentityDecision, namesake_links
 
 STARTS = frozenset({"concept", "declared_table", "table", "api_service", "code_set"})
 STRUCTURES = frozenset({"table", "declared_table", "api_service"})
@@ -38,6 +39,7 @@ def authorized(
     permits: Callable[[Provenance], bool],
     *,
     project: str,
+    decisions: Mapping[frozenset[str], IdentityDecision] | None = None,
 ) -> GraphView:
     """One readable observation is enough; mixed observations require all dependencies.
 
@@ -89,6 +91,14 @@ def authorized(
             key=lambda e: (e.id, e.decision_revision),
         )
     )
+    if decisions is not None:
+        # Documents' namesakes among what may be read: candidates, or as decided.
+        links = tuple(
+            sorted(
+                (*links, *namesake_links(project, nodes, links, decisions)),
+                key=lambda e: (e.id, e.decision_revision),
+            )
+        )
     # Never infer identity from an explanation, type relation or candidate.
     parents = {id: id for id in nodes}
 
@@ -113,7 +123,9 @@ def authorized(
             continue
         # Empty scope does not demonstrate shared identity scope. Explicit
         # correspondence still remains a visible link, but is not a physical merge.
-        if edge.scope == GraphScope() or edge.scope != a.scope:
+        # A person's decision on two of one scope is that demonstration (namesakes).
+        decided = edge.basis == DECISION_BASIS and bool(edge.decision_id)
+        if not decided and (edge.scope == GraphScope() or edge.scope != a.scope):
             continue
         left, right = root(a.id), root(b.id)
         if left == right:

@@ -18,6 +18,16 @@ export default {
     refreshing: '갱신 중…',
   },
   projectGraph: {
+    namesakes: {
+      title: '다른 문서의 같은 이름',
+      lead: '개념과 이름이 같지만 같은 것인지는 아직 모릅니다. 같은 것으로 정하면 한 노드로 보입니다.',
+      candidate: '같은 것일 수 있음',
+      confirmed: '같은 것',
+      distinct: '다른 것',
+      same: '같은 것으로',
+      different: '다른 것으로',
+      undo: '판정 취소',
+    },
     scopeLabels: {
       namespace: '자료 범위',
       service: '서비스',

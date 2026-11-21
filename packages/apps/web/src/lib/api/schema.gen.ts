@@ -1759,6 +1759,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/project-graph/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Identity
+         * @description An editor's word on two namesakes: shown as one, as two, or as a candidate again.
+         */
+        post: operations["decide_identity_projects__project_id__knowledge_project_graph_identities_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/project-graph/document-access": {
         parameters: {
             query?: never;
@@ -8273,6 +8293,18 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** IdentityDecisionInput */
+        IdentityDecisionInput: {
+            /** Subject */
+            subject: string;
+            /** Object */
+            object: string;
+            /**
+             * Judgment
+             * @enum {string}
+             */
+            judgment: "confirmed" | "distinct" | "open";
         };
         /** Impact */
         Impact: {
@@ -18103,6 +18135,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Rebuild"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_identity_projects__project_id__knowledge_project_graph_identities_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityDecisionInput"];
             };
         };
         responses: {

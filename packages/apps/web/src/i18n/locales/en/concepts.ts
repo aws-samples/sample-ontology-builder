@@ -21,6 +21,16 @@ export default {
     refreshing: 'Refreshing…',
   },
   projectGraph: {
+    namesakes: {
+      title: 'Same name in other documents',
+      lead: 'Same concept and name, but not yet known to be the same thing. Marked the same, they show as one node.',
+      candidate: 'May be the same',
+      confirmed: 'Same',
+      distinct: 'Different',
+      same: 'Mark as same',
+      different: 'Mark as different',
+      undo: 'Undo decision',
+    },
     scopeLabels: {
       namespace: 'Source scope',
       service: 'Service',

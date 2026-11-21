@@ -3720,3 +3720,23 @@
   color: var(--success-ink);
   font-size: 12.5px;
 }
+
+/* Documents' namesakes: maybe one thing, until an editor says. */
+.namesake {
+  display: grid;
+  gap: 8px;
+}
+.namesake-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.namesake[data-judgment='candidate'] .tag {
+  border-style: dashed;
+}
+.namesake-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

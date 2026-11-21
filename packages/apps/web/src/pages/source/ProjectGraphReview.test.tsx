@@ -226,3 +226,64 @@ test.each(['focus', 'context'] as const)(
     await inspector.findByRole('button', { name: 'Attribute 119' });
   },
 );
+
+test('the same name in another document is shown as maybe the same, and an editor decides', async () => {
+  const { DraftProvider } = await import('./DraftContext');
+  const team = { ...source, id: 'source:p1:memo:entity:t', kind: 'entity', label: '라이브운영팀' };
+  const other = {
+    ...team,
+    id: 'source:p1:plan:entity:t',
+    provenance: [{ ...source.provenance[0], document_id: 'plan', source_unit: 'plan' }],
+  };
+  let judgment: 'candidate' | 'confirmed' = 'candidate';
+  const posted: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/identities')) {
+        posted.push(JSON.parse(String(init?.body)));
+        judgment = 'confirmed';
+        return Response.json({ decision: { judgment } });
+      }
+      return Response.json({
+        ...read([team, other]),
+        focus: team,
+        links: [
+          {
+            id: 'l1',
+            subject: team.id,
+            object: other.id,
+            kind: 'entity_identity',
+            label: '',
+            judgment,
+            basis: judgment === 'candidate' ? 'same-concept-and-name' : 'person-decision',
+          },
+        ],
+      });
+    }),
+  );
+  const opened: string[] = [];
+  render(
+    <QueryClientProvider client={client()}>
+      <DraftProvider projectId="p1" canApply>
+        <ProjectSourceDetail
+          projectId="p1"
+          manifest="fixed"
+          node={team}
+          snapshot={initialKnowledge('p1')}
+          onFocus={() => {}}
+          onOpenDocument={(id) => opened.push(id)}
+        />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  const section = await screen.findByRole('region', { name: '다른 문서의 같은 이름' });
+  expect(section).toHaveTextContent('같은 것일 수 있음');
+  await userEvent.click(screen.getAllByRole('button', { name: '자료 열기' })[0]);
+  expect(opened).toEqual(['plan']);
+  await userEvent.click(screen.getByRole('button', { name: '같은 것으로' }));
+  expect(posted).toEqual([{ subject: team.id, object: other.id, judgment: 'confirmed' }]);
+  await waitFor(() => expect(section).toHaveTextContent('같은 것'));
+  expect(await screen.findByRole('button', { name: '판정 취소' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '같은 것으로' })).toBeNull();
+});

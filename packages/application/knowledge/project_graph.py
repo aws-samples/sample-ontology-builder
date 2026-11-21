@@ -18,6 +18,7 @@ from application.knowledge.project_graph_mapping import validated
 from application.knowledge.project_graph_store import GraphChanged
 from application.projects.access import Role, reads_within, require
 from application.projects.source_context_objects import load_revisions, material_key, missing
+from core.documents.resolve import normalized
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.project_graph.connections import connections
@@ -34,12 +35,23 @@ from core.project_graph.index import (
     searchable,
 )
 from core.project_graph.model import CLASSIFICATION, FORMAT, LINKING, GraphBasis, GraphFragment
+from core.project_graph.namesakes import (
+    CANDIDATE_BASIS,
+    DECISION_BASIS,
+    IdentityDecision,
+    pair,
+)
 from core.project_graph.projection import document_unit, snapshot_projection, source_projection
 from core.project_graph.structure import structured
 from core.project_graph.view import authorized, neighbors, ranked, search
 from core.query.firewall import EVERYTHING, visible
 from core.source_context.model import Material
 from core.source_context.project import located_context
+
+# Editors' decisions on documents' namesakes, one record a pair (identity_decisions).
+IDENTITY_PREFIX = "ENTITY_IDENTITY#"
+# The other documents' units a document entity's read takes its namesakes from, at most.
+NAMESAKE_UNITS = 24
 
 
 def publication_unit(document):
@@ -234,6 +246,76 @@ class ProjectGraph:
             if following is None:
                 return result
             after = following
+
+    def identity_decisions(self, project):
+        """Editors' decisions on documents' namesakes (core.project_graph.namesakes)."""
+        after, decided = "", {}
+        while True:
+            rows, following = self.records.page(project, IDENTITY_PREFIX, 100, after)
+            for row in rows:
+                a, b = row.data["nodes"]
+                decided[pair(a, b)] = IdentityDecision(row.data["judgment"], row.key, row.revision)
+            if following is None:
+                return decided
+            after = following
+
+    def decide_identity(self, project, user, subject, other, judgment, at):
+        """An editor's word on two namesakes the editor is shown as a candidate (or decided
+        before): one thing, two, or undecided again ("open")."""
+        require(self.access.projects, project, user, Role.EDITOR)
+        if subject == other:
+            raise ValueError("Two different nodes are decided on")
+        shown = self.read(project, user, node=subject, limit=100)
+        if not any(
+            e["kind"] == "entity_identity"
+            and e.get("basis") in {CANDIDATE_BASIS, DECISION_BASIS}
+            and {e["subject"], e["object"]} == {subject, other}
+            for e in shown["links"]
+        ):
+            raise LookupError("These two are not namesakes shown to this reader")
+        nodes = sorted((subject, other))
+        key = IDENTITY_PREFIX + fingerprint(nodes)[:32]
+        kept = self.records.get(project, key)
+        expected = {key: kept.revision if kept else None}
+        if judgment == "open":
+            if kept is not None:
+                self.records.transact(project, expected, {}, {key})
+            return None
+        decision = {"nodes": nodes, "judgment": judgment, "by": user, "at": at.isoformat()}
+        if kept is None or kept.data != decision:
+            self.records.transact(project, expected, {key: decision})
+        return decision
+
+    def _namesake_entries(self, project, node, outputs, others):
+        """Of `others` (manifest entries not read yet), those whose unit has an entity
+        named as `node` is (spacing and case aside), when `node` is a document's entity."""
+        focus = next(
+            (
+                item
+                for output in outputs
+                for value in output["fragments"]
+                for item in value["nodes"]
+                if item["id"] == node
+            ),
+            None,
+        )
+        if focus is None or focus["kind"] != "entity":
+            return []
+        name = normalized(focus["label"])
+        refs = sorted({e["search_ref"] for e in others if e.get("search_ref")})
+        if not name or not refs:
+            return []
+        indexes = {ref: self._search_index(project, ref) for ref in refs}
+        return [
+            e
+            for e in others
+            if any(
+                kind == "entity" and name in normalized(text)
+                for kind, text in indexes.get(e.get("search_ref", ""), {})
+                .get(e["unit"], {})
+                .get("nodes", [])
+            )
+        ][:NAMESAKE_UNITS]
 
     def _mappings(self, project, document):
         after, result, rows = "", [], []
@@ -816,10 +898,12 @@ class ProjectGraph:
         # Cache the unchanged overview, never an unbounded collection of search text.
         # Current authorization and source availability are still checked above and below.
         view_key = ""
+        decisions = self.identity_decisions(project)
         if not query and not kind and not node:
             view_key = fingerprint(
                 [
                     "overview-1",
+                    sorted((d.key, d.revision, d.judgment) for d in decisions.values()),
                     basis.model_dump(mode="json"),
                     permission,
                     epoch,
@@ -871,6 +955,7 @@ class ProjectGraph:
         fragments = []
         if body["entries"]:
             selected_entries = [e for e in body["entries"] if e["document"] in allowed_documents]
+            readable_entries = selected_entries
             if node:
                 selected_entries = [
                     e
@@ -943,6 +1028,20 @@ class ProjectGraph:
 
             with ThreadPoolExecutor(max_workers=min(8, max(1, len(selected_entries)))) as pool:
                 outputs = list(pool.map(content, selected_entries))
+            if node:
+                # A document's entity is read with its namesakes in the other documents the
+                # reader may read (core.project_graph.namesakes): their units found by its
+                # name in the search indexes, a bounded few.
+                more = self._namesake_entries(
+                    project,
+                    node,
+                    outputs,
+                    [e for e in readable_entries if e not in selected_entries],
+                )
+                if more:
+                    with ThreadPoolExecutor(max_workers=min(8, len(more))) as pool:
+                        outputs.extend(pool.map(content, more))
+                    selected_entries = [*selected_entries, *more]
             for entry, output in zip(selected_entries, outputs, strict=True):
                 if output["project"] != project:
                     raise ValueError("Projection belongs to another project")
@@ -1099,7 +1198,7 @@ class ProjectGraph:
                 )
                 for fragment in fragments
             ]
-        view = authorized(fragments, permits, project=project)
+        view = authorized(fragments, permits, project=project, decisions=decisions)
         starts = (
             {"table", "declared_table", "code_set"}
             if perspective == "data"
