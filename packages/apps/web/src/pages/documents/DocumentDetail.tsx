@@ -30,14 +30,16 @@ import {
   type DocumentEntity,
   type DocumentRecord,
   type Evidence,
+  type Box,
   type PageAnalysis,
+  type Segment,
 } from '../../lib/documents';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { DraftProvider } from '../source/DraftContext';
 import { PendingChanges } from '../source/PendingChanges';
 import { useKnowledge } from '../source/KnowledgeView';
 import { useSteward } from '../project/StewardDock';
-import { DocumentViewer, PageReading, type Mark } from './DocumentViewer';
+import { DocumentViewer, SegmentReading, type Mark } from './DocumentViewer';
 import { DocumentWorking } from './DocumentWorking';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
@@ -201,7 +203,13 @@ export function DocumentDetail({
     enabled: analysed,
     retry: false,
   });
-  const [page, setPage] = useState<number | null>(null);
+  const [page, setPageState] = useState<number | null>(null);
+  // A figure of the page shown that its reading pointed out; cleared with the page.
+  const [figure, setFigure] = useState<Box | undefined>();
+  const setPage = (next: number | null) => {
+    setPageState(next);
+    setFigure(undefined);
+  };
   const items = outline.data?.items ?? [];
   // Open where the analysis found something, or at the start.
   const at = page ?? items.find((i) => i.evidence > 0)?.index ?? items[0]?.index ?? null;
@@ -216,7 +224,8 @@ export function DocumentDetail({
     void queryClient.invalidateQueries({ queryKey: keys.document(projectId, documentId) });
   };
   const reanalyze = useMutation({
-    mutationFn: () => documentsApi.reanalyze(projectId, documentId),
+    mutationFn: (instructions: string) =>
+      documentsApi.reanalyze(projectId, documentId, instructions),
     // Started: it is running from now, shown so at once and read until it settles,
     // whatever a trailing read says.
     onSuccess: (answered) => {
@@ -228,9 +237,13 @@ export function DocumentDetail({
         (list) =>
           list && { documents: list.documents.map((d) => (d.id === running.id ? running : d)) },
       );
+      setAsking(false);
       refresh();
     },
   });
+  // Analyzing again first asks what to look for this time (optional).
+  const [asking, setAsking] = useState(false);
+  const [instructions, setInstructions] = useState('');
   const remove = useMutation({
     mutationFn: () => documentsApi.remove(projectId, documentId),
     onSuccess: () => {
@@ -333,8 +346,13 @@ export function DocumentDetail({
             <>
               <Button
                 variant="secondary"
+                aria-expanded={asking}
                 disabled={working || reanalyze.isPending || !!d.source}
-                onClick={() => reanalyze.mutate()}
+                onClick={() => {
+                  // Start from what the current analysis was asked to look for.
+                  if (!asking) setInstructions(d.instructions ?? '');
+                  setAsking(!asking);
+                }}
               >
                 <RefreshCw size={14} aria-hidden="true" />
                 {t('detail.reanalyze')}
@@ -380,6 +398,35 @@ export function DocumentDetail({
           )}
           {history}
         </div>
+        {asking && (
+          <form
+            className="document-reanalysis"
+            onSubmit={(event) => {
+              event.preventDefault();
+              reanalyze.mutate(instructions);
+            }}
+          >
+            <label>
+              <span>{t('detail.instructions')}</span>
+              <textarea
+                value={instructions}
+                maxLength={2000}
+                rows={3}
+                placeholder={t('detail.instructionsHint')}
+                onChange={(event) => setInstructions(event.target.value)}
+              />
+            </label>
+            <div className="document-reanalysis-actions">
+              <Button variant="ghost" onClick={() => setAsking(false)}>
+                {t('detail.cancel')}
+              </Button>
+              <Button type="submit" disabled={reanalyze.isPending}>
+                <RefreshCw size={14} aria-hidden="true" />
+                {t('detail.reanalyzeStart')}
+              </Button>
+            </div>
+          </form>
+        )}
         {(reanalyze.isError || remove.isError) && (
           <p className="form-error" role="alert">
             {(reanalyze.error ?? remove.error)?.message}
@@ -425,6 +472,7 @@ export function DocumentDetail({
             sourceFocused={sourceFocused}
             onFocusSource={() => setSourceFocused((value) => !value)}
             onGo={setPage}
+            figure={figure}
             onPick={(id) => {
               setSourceFocused(false);
               const [kind, rest] = id.split(':') as [NonNullable<Chosen>['kind'], string];
@@ -441,6 +489,12 @@ export function DocumentDetail({
               documentId={documentId}
               analysis={analysis.data}
               pageAnalysis={segment.data?.analysis}
+              pageSegment={segment.data}
+              version={contentVersion}
+              onShowFigure={(box) => {
+                setFigure(box);
+                setSourceFocused(false);
+              }}
               snapshot={knowledge.data?.snapshot}
               canEdit={canEdit}
               tab={tab}
@@ -460,6 +514,9 @@ function Analysis({
   documentId,
   analysis,
   pageAnalysis,
+  pageSegment,
+  version,
+  onShowFigure,
   snapshot,
   canEdit,
   tab,
@@ -471,6 +528,9 @@ function Analysis({
   documentId: string;
   analysis: DocumentAnalysis;
   pageAnalysis?: PageAnalysis | null;
+  pageSegment?: Segment;
+  version?: number;
+  onShowFigure?: (box: Box) => void;
   snapshot: KnowledgeSnapshot | undefined;
   canEdit: boolean;
   tab: Tab;
@@ -543,8 +603,14 @@ function Analysis({
         aria-labelledby={tabId(tabsId, tab)}
       >
         {tab === 'page' &&
-          (pageAnalysis ? (
-            <PageReading analysis={pageAnalysis} />
+          (pageAnalysis && pageSegment ? (
+            <SegmentReading
+              projectId={projectId}
+              documentId={documentId}
+              segment={pageSegment}
+              version={version}
+              onShowFigure={onShowFigure}
+            />
           ) : (
             <p className="inspector-lead">{t('reading.noAnalysis')}</p>
           ))}

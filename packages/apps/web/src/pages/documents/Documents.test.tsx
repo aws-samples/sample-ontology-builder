@@ -545,23 +545,37 @@ test('a document analysed again shows as running at once, and reads stay so unti
   // after it, still say "analyzed" as before, until the new analysis is there.
   let settled = false;
   const posted: string[] = [];
+  const bodies: unknown[] = [];
   renderDocuments((url, init) => {
     if (url.endsWith('/documents/d-new/reanalyze') && init?.method === 'POST') {
       posted.push(url);
+      bodies.push(JSON.parse(String(init.body)));
       return Response.json(record('d-new', 'analyzed', ''));
     }
     if (url.endsWith('/documents/d-new') && posted.length) {
       return Response.json(
         settled
-          ? { ...record('d-new', 'analyzed', ''), analysis_version: 2 }
+          ? {
+              ...record('d-new', 'analyzed', ''),
+              analysis_version: 2,
+              instructions: '표의 각주까지',
+            }
           : record('d-new', 'analyzed', ''),
       );
     }
     return null;
   });
   await user.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
+  // It asks first what to look for this time; the words go with the request.
   await user.click(await screen.findByRole('button', { name: '다시 분석' }));
+  expect(posted).toHaveLength(0);
+  await user.type(
+    screen.getByRole('textbox', { name: '이번 분석에서 더 살펴볼 것 (선택)' }),
+    '표의 각주까지',
+  );
+  await user.click(screen.getByRole('button', { name: '다시 분석 시작' }));
   expect(posted).toHaveLength(1);
+  expect(bodies).toEqual([{ instructions: '표의 각주까지' }]);
   // Running from the start, in the document and on its card, whatever the reads say.
   const head = await screen.findByRole('heading', { name: 'memo.md' });
   const status = () => head.parentElement!.querySelector('.document-status')!.textContent;
@@ -577,6 +591,11 @@ test('a document analysed again shows as running at once, and reads stay so unti
   // The new analysis comes: it settles, read again without a reload.
   settled = true;
   await waitUntil(() => expect(status()).toContain('분석 완료'));
+  // Asked again, the form starts from what this analysis was asked to look for.
+  await user.click(screen.getByRole('button', { name: '다시 분석' }));
+  expect(screen.getByRole('textbox', { name: '이번 분석에서 더 살펴볼 것 (선택)' })).toHaveValue(
+    '표의 각주까지',
+  );
 }, 20_000);
 
 test('connection materials show their source and can be filtered without hiding same-name documents', async () => {

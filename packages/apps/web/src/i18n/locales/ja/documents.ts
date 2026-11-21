@@ -237,6 +237,10 @@ export default {
     metaAnalysis: ' · 分析 v{{version}}(ナレッジ v{{knowledge}} 基準、{{model}})',
     openOriginal: '原本を開く',
     reanalyze: '再分析',
+    instructions: '今回の分析で特に見る点(任意)',
+    instructionsHint: '例: 表の脚注と単位まで丁寧に、契約条件と期限を中心に',
+    reanalyzeStart: '分析を開始',
+    cancel: 'キャンセル',
     confirmDelete: '原文・分析・グラフからすべて削除',
     delete: '削除',
     stages: '分析ステージ',
@@ -299,6 +303,8 @@ export default {
   },
   viewer: {
     zoom: '原文の表示倍率',
+    fitPage: 'ページに合わせる',
+    zoomHint: 'Ctrl/⌘ + ホイールで拡大、拡大したページはドラッグで移動',
     zoomIn: '拡大',
     zoomOut: '縮小',
     fitWidth: '幅に合わせる',
@@ -316,6 +322,8 @@ export default {
     readText: '認識した文字',
   },
   reading: {
+    figureOnPage: 'ページで見る',
+    figureCrop: '{{kind}}の領域',
     checks: '追加の読み取り {{count}}回',
     checkIncomplete: 'この部分の確認を完了できませんでした。',
     transcriptions: '画像から読み取った原文',
