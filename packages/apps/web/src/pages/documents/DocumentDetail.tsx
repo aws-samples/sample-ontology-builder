@@ -30,6 +30,7 @@ import {
   type DocumentEntity,
   type DocumentRecord,
   type Evidence,
+  type Mark,
   type Box,
   type PageAnalysis,
   type Segment,
@@ -39,7 +40,8 @@ import { DraftProvider } from '../source/DraftContext';
 import { PendingChanges } from '../source/PendingChanges';
 import { useKnowledge } from '../source/KnowledgeView';
 import { useSteward } from '../project/StewardDock';
-import { DocumentViewer, SegmentReading, type Mark } from './DocumentViewer';
+import { DocumentViewer } from './DocumentViewer';
+import { SegmentReading } from './PageReading';
 import { DocumentWorking } from './DocumentWorking';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';

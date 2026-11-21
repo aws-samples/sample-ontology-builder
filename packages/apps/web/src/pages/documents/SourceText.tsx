@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import type { Mark } from './DocumentViewer';
+import type { Mark } from '../../lib/documents';
 import { useTranslation } from 'react-i18next';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { DocumentLoading } from './DocumentLoading';
