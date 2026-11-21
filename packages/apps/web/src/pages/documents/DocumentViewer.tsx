@@ -268,6 +268,19 @@ export function SegmentReading({
 }
 
 /** A page in the rail: its image once it scrolls into view, else its place and words. */
+/** The rail's pieces: an Office file's rendered pages first, then its own text (the same
+ * words as the file holds them, read beside the pages) as a group of its own. */
+function railGroups(outline: OutlineItem[]) {
+  const drawn = outline.filter((item) => item.has_image);
+  const own = outline.filter((item) => !item.has_image);
+  return drawn.length && own.length
+    ? [
+        { items: drawn, own: false },
+        { items: own, own: true },
+      ]
+    : [{ items: outline, own: false }];
+}
+
 function Thumbnail({
   projectId,
   documentId,
@@ -383,6 +396,11 @@ export function DocumentViewer({
   const [aspect, setAspect] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const position = outline.findIndex((item) => item.index === at);
+  // A presentation's rendered pages are its slides.
+  const railPlace = (item: OutlineItem) =>
+    item.kind === 'page' && /presentation|powerpoint/.test(mediaType) && item.page !== null
+      ? t('place.slide', { number: item.page })
+      : segmentPlace(item);
   const go = (step: number) => {
     const next = outline[position + step];
     if (next) onGo(next.index);
@@ -621,35 +639,45 @@ export function DocumentViewer({
       <div className="viewer-stage" data-rail={outline.length > 1 || undefined}>
         {outline.length > 1 && (
           <nav className="viewer-strip viewer-rail" aria-label={t('viewer.strip')}>
-            {outline.map((item) => (
-              <button
-                key={item.index}
-                type="button"
-                aria-label={
-                  item.evidence
-                    ? t('viewer.stripItem', { place: segmentPlace(item), count: item.evidence })
-                    : segmentPlace(item)
-                }
-                aria-current={item.index === at || undefined}
-                data-evidence={item.evidence > 0}
-                data-lit={
-                  marks.some((m) => m.active && m.evidence.segment === item.index) || undefined
-                }
-                title={item.summary || segmentPlace(item)}
-                onClick={() => onGo(item.index)}
-              >
-                <Thumbnail
-                  projectId={projectId}
-                  documentId={documentId}
-                  item={item}
-                  version={version}
-                />
-                <span className="viewer-thumb-place">
-                  {segmentPlace(item)}
-                  {item.evidence > 0 && <span className="viewer-thumb-count">{item.evidence}</span>}
-                </span>
-              </button>
-            ))}
+            {railGroups(outline).map(({ items, own }) => [
+              own && (
+                <p key="own" className="viewer-rail-group">
+                  {t('viewer.ownText')}
+                </p>
+              ),
+              ...items.map((item) => (
+                <button
+                  key={item.index}
+                  type="button"
+                  aria-label={
+                    item.evidence
+                      ? t('viewer.stripItem', { place: railPlace(item), count: item.evidence })
+                      : railPlace(item)
+                  }
+                  aria-current={item.index === at || undefined}
+                  data-evidence={item.evidence > 0}
+                  data-lit={
+                    marks.some((m) => m.active && m.evidence.segment === item.index) || undefined
+                  }
+                  title={item.summary || item.title || railPlace(item)}
+                  onClick={() => onGo(item.index)}
+                >
+                  <Thumbnail
+                    projectId={projectId}
+                    documentId={documentId}
+                    item={item}
+                    version={version}
+                  />
+                  <span className="viewer-thumb-place">
+                    {/* A section of the file's own text is named by its card's title. */}
+                    {own && item.kind === 'section' ? '' : railPlace(item)}
+                    {item.evidence > 0 && (
+                      <span className="viewer-thumb-count">{item.evidence}</span>
+                    )}
+                  </span>
+                </button>
+              )),
+            ])}
           </nav>
         )}
         <div

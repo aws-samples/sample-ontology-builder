@@ -300,6 +300,7 @@ export default {
     pendingTitle: '이 문서에서 온 검토 대기 제안',
   },
   viewer: {
+    ownText: '원문 텍스트',
     recording: '녹음·녹화 원본',
     playFrom: '{{time}}부터 재생',
     zoom: '원문 배율',
