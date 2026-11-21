@@ -550,8 +550,8 @@ test("an Office file's own words are lit on the page its rendering drew them", a
   expect(lit).toHaveStyle({ left: '10%', top: '40%', width: '60%' });
   // The page's own read text is not marked by the file's words: they are not its words.
   expect(document.querySelector('.segment-read mark[data-active="true"]')).toBeNull();
-  // In the slide's own text, the same claim lights its words.
-  await user.click(screen.getByRole('button', { name: '다음 쪽' }));
+  // In the slide's own text (its own tab), the same claim lights its words.
+  await user.click(screen.getByRole('tab', { name: /원문 텍스트/ }));
   await waitUntil(() =>
     expect(document.querySelector('mark[data-active="true"]')).toHaveTextContent('운영은'),
   );
@@ -764,7 +764,7 @@ test('a website reads as one more row, and its window holds its knowledge one ta
   }
 });
 
-test("an Office file's rendered pages lead the rail, its own text a group of its own", async () => {
+test("an Office file's rendered pages and its own text are two views, a tab each", async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => Response.json({ url: 'https://example.com/page.png' })),
@@ -780,31 +780,59 @@ test("an Office file's rendered pages lead the rail, its own text a group of its
     summary: '',
     evidence: index === 2 ? 2 : 0,
   });
-  render(
+  const outline = [
+    item(0, 'page', true),
+    item(1, 'page', true),
+    item(2, 'section', false, '1. 목적'),
+    item(3, 'section', false, '2. 지점'),
+  ];
+  const went: number[] = [];
+  const view = (at: number) => (
     <QueryClientProvider client={new QueryClient()}>
       <DocumentViewer
         projectId="p1"
         documentId="d1"
         mediaType="application/vnd.openxmlformats-officedocument.presentationml.presentation"
-        outline={[
-          item(0, 'page', true),
-          item(1, 'page', true),
-          item(2, 'section', false, '1. 목적'),
-        ]}
-        at={0}
-        segment={{ ...segment, kind: 'page', page: 1, image_key: 'pages/00000.png' }}
-        onGo={() => {}}
+        outline={outline}
+        at={at}
+        segment={
+          at < 2
+            ? { ...segment, index: at, kind: 'page', page: at + 1, image_key: 'pages/00000.png' }
+            : { ...segment, index: at, title: '1. 목적' }
+        }
+        onGo={(index) => went.push(index)}
         marks={[]}
         onPick={() => {}}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(0));
+  const tabs = screen.getByRole('tablist', { name: '원문 보기' });
+  // A presentation's rendered pages are its slides; its own text is a tab apart.
+  expect(within(tabs).getByRole('tab', { name: '슬라이드' })).toHaveAttribute(
+    'aria-selected',
+    'true',
   );
   const rail = screen.getByRole('navigation', { name: '쪽별 근거' });
-  // A presentation's rendered pages are its slides.
-  expect(within(rail).getByRole('button', { name: '슬라이드 1' })).toBeInTheDocument();
-  expect(within(rail).getByText('원문 텍스트')).toBeInTheDocument();
-  const own = within(rail).getByRole('button', { name: /조각 3/ });
-  // Named by its title, not by a number.
-  expect(own).toHaveTextContent('1. 목적');
-  expect(own).not.toHaveTextContent('조각 3');
+  expect(
+    within(rail)
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label')),
+  ).toEqual(['슬라이드 1', '슬라이드 2']);
+  expect(screen.getByText('1 / 2')).toBeInTheDocument();
+  await userEvent.click(within(tabs).getByRole('tab', { name: /원문 텍스트/ }));
+  expect(went).toEqual([2]);
+  // On a piece of the own text (a claim there takes the viewer to it), that tab is shown.
+  rerender(view(2));
+  expect(within(tabs).getByRole('tab', { name: /원문 텍스트/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const own = within(screen.getByRole('navigation', { name: '쪽별 근거' })).getAllByRole('button');
+  expect(own).toHaveLength(2);
+  expect(own[0]).toHaveTextContent('1. 목적');
+  expect(own[0]).not.toHaveTextContent('조각 3');
+  // Back to the slides, where it was.
+  await userEvent.click(within(tabs).getByRole('tab', { name: '슬라이드' }));
+  expect(went).toEqual([2, 0]);
 });
