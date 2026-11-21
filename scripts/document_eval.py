@@ -47,7 +47,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from model_account import as_profile
 
 from adapters.models.bedrock import model_client
-from adapters.models.document_pipeline import read_with_bedrock
 from application.documents.document_pipeline import batches
 from application.settings import Settings
 from core.documents.extract import (
@@ -58,6 +57,7 @@ from core.documents.extract import (
     ontology_context,
     validate,
 )
+from core.documents.page_text import read_page_text
 from core.documents.pages import analyze_page, with_analysis
 from core.documents.prepare import prepare
 from core.documents.reading import read_segment
@@ -103,9 +103,9 @@ def read_document(
     known = {c.name for c in snapshot.concepts} if snapshot else set()
     approved = {r.name for r in snapshot.relation_types} if snapshot else set()
     unread = [i for i in prepared.unread if not segments[i].text.strip()]
-    read_page = read_with_bedrock(model)
     for index in unread:
-        text = read_page(prepared.images[index], "")
+        # Within the budget, as the worker reads it on its counted client.
+        text = read_page_text(prepared.images[index], "", budget.converse, model)
         segments[index] = segments[index].model_copy(
             update={"text": text, "source_text": text, "origin": "vision", "unread": False}
         )
