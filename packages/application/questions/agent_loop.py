@@ -1372,15 +1372,52 @@ class AgentLoop:
                 turn.cleanup_pending = turn.status in {"failed", "cancelled"}
                 metrics_due = not turn.response_timing_reported
                 turn.response_timing_reported = True
-                try:
-                    await self.checkpoint(turn)
-                    written = True
-                except TurnChanged:
-                    written = False
+                written = await self._write_end(turn)
                 if written:
                     if metrics_due:
                         server_finished(turn)
                     await asyncio.to_thread(self.service.settle, turn)
+
+    async def _write_end(self, turn: AgentTurn) -> bool:
+        """Its end written, while this runner holds it; whether it was. A write met by
+        another between its read and its put (a Stop pressed then) is tried again: the
+        save reads the turn again, a Stop with it. One that cannot be written as it is
+        (past the record's size, or a value no JSON holds) is written without its private
+        transcript, and if even that fails, as failed: never left running, to be claimed
+        and run again and again."""
+        for _ in range(3):
+            try:
+                await self.checkpoint(turn)
+                return True
+            except TurnChanged:
+                turns = getattr(self.service, "turns", None)
+                latest = (
+                    await asyncio.to_thread(turns.get, turn.project_id, turn.id) if turns else None
+                )
+                if latest is None or latest.lease != turn.lease:
+                    return False  # taken over: its end is the other runner's
+            except Exception:
+                log.exception("agent.turn_end_unwritten turn=%s", turn.id)
+                break
+        turn.messages = []
+        for call in turn.calls:
+            call.arguments, call.result = {}, None
+        try:
+            await self.checkpoint(turn)
+            return True
+        except TurnChanged:
+            return False
+        except Exception:
+            log.exception("agent.turn_end_unwritten_shed turn=%s", turn.id)
+        turn.status, turn.error = "failed", "에이전트 실행을 완료하지 못했습니다."
+        turn.text, turn.answer_sections, turn.published_sections = "", [], []
+        turn.document_evidence, turn.cleanup_pending = [], True
+        try:
+            await self.checkpoint(turn)
+            return True
+        except Exception:
+            log.exception("agent.turn_end_lost turn=%s", turn.id)
+            return False
 
     def _room(self, turn: AgentTurn, results: list[dict[str, Any]]) -> int:
         """The bytes a new tool result may take: older results are compacted to make room

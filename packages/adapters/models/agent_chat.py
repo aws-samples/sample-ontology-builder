@@ -6,7 +6,7 @@ from typing import Any
 from botocore.config import Config
 
 from adapters.models.bedrock import model_client
-from adapters.models.reasoning import without_reasoning
+from adapters.models.reasoning import storable, without_reasoning
 from application.questions.agent_errors import ModelUnavailable
 from application.questions.agent_loop import ModelReply, system
 from application.questions.cost_metrics import spent, unmeasured
@@ -176,7 +176,7 @@ class ClaudeAgentModel:
             else:
                 unmeasured(model_id, self.engine)
         return ModelReply(
-            content=response["output"]["message"]["content"],
+            content=storable(response["output"]["message"]["content"]),
             input_tokens=tokens["input"] + tokens["cached"] + tokens["written"],
             output_tokens=tokens["output"],
             usd=usd(tokens, model_id) if known else None,
