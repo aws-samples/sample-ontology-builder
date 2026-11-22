@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import {
   Box,
   FlaskConical,
@@ -303,6 +303,9 @@ export function CanonicalKnowledgeView({
         signal,
       ),
     enabled: mode === 'graph' && !past && Boolean(projectGraph.data && selectedSource),
+    // The last node's neighbours stay drawn until the next node's come: what is clicked
+    // (often one of them) does not vanish and come back in between.
+    placeholderData: keepPreviousData,
     retry: false,
   });
   const unifiedRead = useMemo((): ProjectGraphRead | undefined => {
