@@ -64,9 +64,30 @@ export type ConnectionReason =
       own: ConnectionNode;
       other: ConnectionNode[];
       /** Its words compared as written: whether a different wording means otherwise is
-       * the reader's to judge. */
+       * the reader's to judge, or the model's once someone asks (`meaning`). */
       wording: 'same' | 'different';
+      meaning?: TermMeaning | null;
     };
+
+/** Whether two documents' definitions of a term mean the same, as the model read them. */
+export type TermMeaning = { verdict: 'same' | 'different' | 'unclear'; reason: string };
+
+/** A definition of the document as compared with the data's metrics when it was read. */
+export type DefinitionCompared = {
+  word: string;
+  meaning: string;
+  quote: string;
+  compared: {
+    metric: string;
+    label: string;
+    verdict: 'different' | 'equivalent' | 'pending';
+    reason: string;
+  }[];
+  /** A person's terms of the same word kept in the knowledge, of another meaning. */
+  terms: string[];
+  status: 'open' | 'adopted' | 'rejected' | 'separate';
+  case_state: string;
+};
 
 export type DocumentConnections = {
   basis: { manifest: string; knowledge_version: number | null };
@@ -92,6 +113,8 @@ export type DocumentConnections = {
     differs: boolean;
     reasons: ConnectionReason[];
   }[];
+  /** Its definitions as compared with the data's metrics, defined otherwise first. */
+  metrics: DefinitionCompared[];
 };
 
 const root = (project: string) =>
@@ -106,10 +129,26 @@ export const projectGraphApi = {
     ),
   /** What one document is connected to: the data it names, and the documents naming
    * the same data, things or terms. */
-  documentConnections: (project: string, document: string, signal?: AbortSignal) =>
-    request<DocumentConnections>(`${root(project)}/documents/${encodeURIComponent(document)}`, {
-      signal,
-    }),
+  documentConnections: (
+    project: string,
+    document: string,
+    language: string,
+    signal?: AbortSignal,
+  ) =>
+    request<DocumentConnections>(
+      `${root(project)}/documents/${encodeURIComponent(document)}?language=${language}`,
+      { signal },
+    ),
+  /** Asks whether this document's and another's definitions of a term mean the same. */
+  compareMeaning: (
+    project: string,
+    document: string,
+    body: { other: string; term: string; language: string },
+  ) =>
+    request<{ meaning: TermMeaning }>(
+      `${root(project)}/documents/${encodeURIComponent(document)}/meanings`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
   /** An editor's word on two documents' namesakes: one thing, two, or undecided again. */
   decideIdentity: (
     project: string,

@@ -262,6 +262,20 @@ export default {
     thisDocument: 'This document',
     thatDocument: '{{name}}',
     open: 'Open {{name}}',
+    metricsTitle: 'Compared with metrics',
+    metricsLead:
+      'This document’s definitions beside the data’s metrics of the same word, compared when the document was analysed.',
+    status: { adopted: 'Adopted', rejected: 'Rejected', separate: 'Kept apart' },
+    verdict: {
+      different: 'Defined differently',
+      equivalent: 'Same',
+      pending: 'Not compared yet',
+      term: 'Term of another meaning',
+    },
+    meaning: { same: 'Same meaning', different: 'Different meaning', unclear: 'Unclear' },
+    compare: 'Compare meanings',
+    comparing: 'Comparing…',
+    compareFailed: 'Could not compare the meanings. Try again.',
     reason: {
       shared_data: 'Same data: {{data}}',
       namesake_candidate: 'Same name: {{name}} · not yet known to be the same',

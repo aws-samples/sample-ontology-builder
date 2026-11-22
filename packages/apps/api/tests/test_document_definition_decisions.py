@@ -237,3 +237,33 @@ def test_the_order_is_blocked_then_confirmed_conflicts_then_the_rest_by_rank():
         "definition_pair:a",
         "exclusion:b",
     ]
+
+
+def test_a_document_shows_its_definitions_as_compared_with_the_data(app, client, as_user):
+    project = seeded(app, client, as_user)
+    root = f"/projects/{project}/knowledge/project-graph/documents/"
+
+    def compared(document, user="alice"):
+        read = client.get(root + document.id, headers=as_user(user))
+        assert read.status_code == 200, read.text
+        return [
+            (d["word"], [(c["label"], c["verdict"]) for c in d["compared"]])
+            for d in read.json()["metrics"]
+        ]
+
+    # As registered against the data: defined otherwise first, then the one that agrees.
+    assert compared(POLICY_DOC) == [
+        ("Active vendor", [("Active vendors", "different")]),
+        ("Purchase amount", [("Purchase amount", "equivalent")]),
+    ]
+    assert compared(BANDS_DOC) == [("active Vendor", [("Active vendors", "pending")])]
+    # A reader kept to the purchases is not told of the vendors' metric or its verdict.
+    grant = {
+        "target_kind": "document",
+        "target_id": POLICY_DOC.id,
+        "readers": ["bob"],
+        "reason": "r",
+    }
+    access = f"/projects/{project}/knowledge/project-graph/document-access"
+    assert client.put(access, json=grant, headers=as_user("alice")).status_code == 200
+    assert compared(POLICY_DOC, "bob") == [("Purchase amount", [("Purchase amount", "equivalent")])]

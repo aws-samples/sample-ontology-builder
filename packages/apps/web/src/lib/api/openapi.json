@@ -5856,8 +5856,77 @@
      "knowledge"
     ],
     "summary": "Document Connections",
-    "description": "What one document is connected to: the data it names and the documents that name\nthe same data, things or terms (core.project_graph.document_links).",
+    "description": "What one document is connected to: the data it names and the documents that name\nthe same data, things or terms (core.project_graph.document_links), its definitions as\ncompared with the data's metrics, and of a term worded otherwise in another document,\nwhether the two mean the same once someone has asked (`compare_meaning`).",
     "operationId": "document_connections_projects__project_id__knowledge_project_graph_documents__document_id__get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "document_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Document Id"
+      }
+     },
+     {
+      "name": "language",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "ko",
+        "en",
+        "ja"
+       ],
+       "type": "string",
+       "default": "ko",
+       "title": "Language"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Document Connections Projects  Project Id  Knowledge Project Graph Documents  Document Id  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/project-graph/documents/{document_id}/meanings": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Compare Meaning",
+    "description": "Whether this document's and another's definitions of a term mean the same, asked of\nthe model once (term_meanings). Both definitions are those the reader's own read of\nthe connections shows: never words a caller sends.",
+    "operationId": "compare_meaning_projects__project_id__knowledge_project_graph_documents__document_id__meanings_post",
     "parameters": [
      {
       "name": "project_id",
@@ -5878,6 +5947,16 @@
       }
      }
     ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MeaningAsked"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -5886,7 +5965,7 @@
         "schema": {
          "type": "object",
          "additionalProperties": true,
-         "title": "Response Document Connections Projects  Project Id  Knowledge Project Graph Documents  Document Id  Get"
+         "title": "Response Compare Meaning Projects  Project Id  Knowledge Project Graph Documents  Document Id  Meanings Post"
         }
        }
       }
@@ -25786,6 +25865,38 @@
     ],
     "title": "Meaning",
     "description": "One business meaning several items name: 재방문율, Return Visit Rate and 청솔지표\nlinked as one, each item keeping its own definition (an item names it by\n`meaning_id`). The id never changes with a label, translation or alias; a different\ncomputation (another period, denominator, exclusion) is another meaning or variant,\nnever the same one (knowledge/meanings.py). Published as a skos:Concept."
+   },
+   "MeaningAsked": {
+    "properties": {
+     "other": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Other"
+     },
+     "term": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Term"
+     },
+     "language": {
+      "type": "string",
+      "enum": [
+       "ko",
+       "en",
+       "ja"
+      ],
+      "title": "Language",
+      "default": "ko"
+     }
+    },
+    "type": "object",
+    "required": [
+     "other",
+     "term"
+    ],
+    "title": "MeaningAsked"
    },
    "MeaningDecision": {
     "properties": {

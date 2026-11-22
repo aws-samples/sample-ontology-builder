@@ -1752,11 +1752,35 @@ export interface paths {
         /**
          * Document Connections
          * @description What one document is connected to: the data it names and the documents that name
-         *     the same data, things or terms (core.project_graph.document_links).
+         *     the same data, things or terms (core.project_graph.document_links), its definitions as
+         *     compared with the data's metrics, and of a term worded otherwise in another document,
+         *     whether the two mean the same once someone has asked (`compare_meaning`).
          */
         get: operations["document_connections_projects__project_id__knowledge_project_graph_documents__document_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/knowledge/project-graph/documents/{document_id}/meanings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare Meaning
+         * @description Whether this document's and another's definitions of a term mean the same, asked of
+         *     the model once (term_meanings). Both definitions are those the reader's own read of
+         *     the connections shows: never words a caller sends.
+         */
+        post: operations["compare_meaning_projects__project_id__knowledge_project_graph_documents__document_id__meanings_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9291,6 +9315,19 @@ export interface components {
             /** Broader */
             broader?: string | null;
             decision: components["schemas"]["MeaningDecision"];
+        };
+        /** MeaningAsked */
+        MeaningAsked: {
+            /** Other */
+            other: string;
+            /** Term */
+            term: string;
+            /**
+             * Language
+             * @default ko
+             * @enum {string}
+             */
+            language: "ko" | "en" | "ja";
         };
         /**
          * MeaningDecision
@@ -18146,7 +18183,9 @@ export interface operations {
     };
     document_connections_projects__project_id__knowledge_project_graph_documents__document_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                language?: "ko" | "en" | "ja";
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -18155,6 +18194,44 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_meaning_projects__project_id__knowledge_project_graph_documents__document_id__meanings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeaningAsked"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -25,6 +25,24 @@ const read: Read = {
       documents: ['b'],
     },
   ],
+  metrics: [
+    {
+      word: '활성 사용자',
+      meaning: '최근 7일 접속',
+      quote: '최근 7일 접속',
+      compared: [
+        {
+          metric: 'm1',
+          label: '활성 사용자 수',
+          verdict: 'different',
+          reason: '문서는 기간을 7일로 둡니다',
+        },
+      ],
+      terms: [],
+      status: 'open',
+      case_state: 'open',
+    },
+  ],
   documents: [
     {
       document_id: 'b',
@@ -98,6 +116,7 @@ test('nothing connected says so', async () => {
     ...read,
     data: [],
     documents: [],
+    metrics: [],
   });
   show();
   expect(
@@ -110,4 +129,25 @@ test('documents listed only when they cannot be opened from here', async () => {
   show();
   await screen.findByRole('region', { name: /이어진 문서/ });
   expect(screen.queryByRole('button', { name: 'b.pdf 열기' })).toBeNull();
+});
+
+test('a definition beside the data’s metric, and a meaning compared on asking', async () => {
+  vi.spyOn(projectGraphApi, 'documentConnections').mockResolvedValue(read);
+  const compare = vi.spyOn(projectGraphApi, 'compareMeaning').mockResolvedValue({
+    meaning: { verdict: 'different', reason: '7일 접속과 30일 결제는 다릅니다.' },
+  });
+  show();
+  const metrics = await screen.findByRole('region', { name: /지표와 비교/ });
+  expect(metrics).toHaveTextContent('다르게 정의');
+  expect(metrics).toHaveTextContent('활성 사용자 수');
+  expect(metrics).toHaveTextContent('문서는 기간을 7일로 둡니다');
+  await userEvent.click(screen.getByRole('button', { name: '뜻 비교' }));
+  expect(compare).toHaveBeenCalledWith('p', 'a', {
+    other: 'b',
+    term: '활성 사용자',
+    language: 'ko',
+  });
+  expect(await screen.findByText('7일 접속과 30일 결제는 다릅니다.')).toBeVisible();
+  expect(screen.getByText('뜻이 다름')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '뜻 비교' })).toBeNull();
 });
