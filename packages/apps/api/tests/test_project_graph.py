@@ -536,3 +536,28 @@ def test_the_documents_map_is_kept_until_what_it_was_read_under_changes(app, cli
     assert sum(e["kinds"].get("namesake", 0) for e in after["links"]) < sum(
         e["kinds"].get("namesake", 0) for e in first["links"]
     )
+
+
+def test_the_agent_and_mcp_reach_a_documents_connections_through_the_private_api(
+    app, client, as_user
+):
+    import asyncio
+
+    from knoria_api.auth import Principal
+    from knoria_api.mcp_bridge import project_client
+
+    project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    seed_said(app, project, "memo", "라이브운영팀 기준: 최근 7일 접속", "최근 7일 접속")
+    seed_said(app, project, "plan", "라이브운영팀 기준: 최근 30일 결제", "최근 30일 결제")
+    client.post(
+        f"/projects/{project}/knowledge/project-graph/refresh", json={}, headers=as_user("alice")
+    )
+
+    async def related():
+        async with project_client(app, Principal(sub="alice", username="alice"), project) as c:
+            return await c.call("get_related_knowledge", project_id=project, document_id="memo")
+
+    found = asyncio.run(related())
+    assert [d["document_id"] for d in found["documents"]] == ["plan"]

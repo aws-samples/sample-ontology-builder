@@ -1986,3 +1986,35 @@ def test_scope_selection_is_validated_before_an_agent_turn_is_created(
         assert response.status_code == 422, response.text
     assert len(enabled.turns.list(connected, first_turn.conversation_id, "alice")) == before
     assert app.state.questions.get(connected, child.id).status == "needs_clarification"
+
+
+def test_a_definition_read_alone_is_an_answer_it_can_cite(app, client, as_user, connected, enabled):
+    # Told the project's definitions it read (knowledge:{version}): a definition's answer
+    # names what it rests on, not an id it must guess and be refused for.
+    routing = Model(
+        tool("list_metrics", {}),
+        ModelReply([{"text": "placeholder"}]),
+    )
+    receipt = create(client, as_user, connected, nonce="agent-request-definition")
+    turn_id = receipt["turn"]["id"]
+    turn = enabled.get(connected, turn_id, "alice")
+    routing.responses[-1] = tool(
+        "compose_answer",
+        {
+            "sections": [
+                {
+                    "text": "결제 건수 정의입니다.",
+                    "references": [f"knowledge:{turn.knowledge_version}"],
+                }
+            ]
+        },
+        "call-compose",
+    )
+    run(app, routing, connected, turn_id)
+    told = tool_results(routing.requests)[0]
+    assert {r["id"] for r in told["host_answer_references"]} == {
+        f"knowledge:{turn.knowledge_version}"
+    }
+    done = enabled.get(connected, turn_id, "alice")
+    assert done.status == "completed", done.error
+    assert [s["kinds"] for s in done.answer_sections] == [["project"]]
