@@ -83,11 +83,15 @@ def graph_refresh(args: argparse.Namespace) -> None:
             table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
         )
         projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    from application.knowledge.project_graph import publication_unit
+
     graph = create_app(settings).state.project_graph
     for project in projects:
-        heads = graph.repository.heads(project)
+        # Of the documents read now: a replaced or deleted one's head is read by no one.
+        current = {publication_unit(d) for d in graph.documents.list(project) if d.analysis_version}
+        heads = [h for h in graph.repository.heads(project) if h.unit in current]
         lacking = [h for h in heads if not (h.connections or h.connections_ref)]
-        print(f"{project}: {len(lacking)} of {len(heads)} units keep no connections")
+        print(f"{project}: {len(lacking)} of {len(heads)} current units keep no connections")
         if not args.apply or not lacking:
             continue
         offset, batch, written = 0, "", 0
