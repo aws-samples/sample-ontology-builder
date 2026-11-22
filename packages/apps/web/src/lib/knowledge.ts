@@ -48,6 +48,16 @@ export function formWords(item: Worded): string[] {
   return Object.values(item.i18n ?? {}).flatMap((f) => [f.label, f.description, ...f.synonyms]);
 }
 
+/** A metric's unknowns as the reader reads them: each one's form there, else its own. */
+export function shownUnknowns(
+  metric: Pick<MetricKnowledge, 'unknowns' | 'unknown_forms'>,
+  language: string = locale(),
+): string[] {
+  return metric.unknowns.map(
+    (said) => metric.unknown_forms?.[said]?.[language]?.description || said,
+  );
+}
+
 /** An item's label as the reader reads it, else `fallback` (its raw name). */
 export const shownLabel = (item: Worded, fallback = ''): string => shown(item).label || fallback;
 
@@ -181,6 +191,8 @@ export type MetricKnowledge = {
   /** A ratio: the metric (its id) this one's value is divided by. */
   divide_by?: string | null;
   unknowns: string[];
+  /** Each unknown's words in the other languages, by its own words (forms.unknown_id). */
+  unknown_forms?: Record<string, Record<string, TextForm>>;
   status: 'valid' | 'invalid';
   problems: string[];
   /** Why its last check has no verdict (the engine turned it away): `status` is held. */

@@ -23,7 +23,7 @@ QUESTION = "(관리자 계정으로) 서비스 svc-x의 디바이스 수"
 AS = "(관리자 계정으로)"
 
 
-def _asked(known, question: str, asked_as: str = AS, rows=ROWS):
+def _asked(known, question: str, asked_as: str = AS, rows=ROWS, **language):
     db = loaded(known, rows)
 
     def run_sql(table_id, sql, *checked, **limits):
@@ -34,7 +34,7 @@ def _asked(known, question: str, asked_as: str = AS, rows=ROWS):
     spec = devices().model_copy(update={"asked_as": asked_as})
     return answer(
         question, known, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
-        run_sql=run_sql, today=T,
+        run_sql=run_sql, today=T, **language,
     )  # fmt: skip
 
 
@@ -55,6 +55,16 @@ def test_a_question_asked_as_someone_asks_whose_rows_with_each_figure():
     ours, every = asked.clarification.options
     assert OURS in ours.label and "c-001" in ours.label and ours.description.endswith("2")
     assert every.label.startswith("전체") and every.description.endswith("4")
+
+
+def test_whose_rows_are_asked_in_the_readers_language():
+    known = knowing()
+    asked = _asked(known, QUESTION, response_language="en")
+    assert asked.status == "needs_clarification", asked.message
+    ours, every = asked.clarification.options
+    assert ours.label.endswith(" only") and "c-001" in ours.label
+    assert every.label.startswith("All ")
+    assert not [o for o in (ours, every) if "기준" in o.label]
 
 
 def test_a_plain_question_keeps_the_default():

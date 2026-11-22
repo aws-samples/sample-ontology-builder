@@ -244,3 +244,36 @@ def test_a_numeric_condition_is_read_as_a_number():
         table="music.playlist", column="score", op=">=", value="ten")]})  # fmt: skip
     asked.clear()
     assert shared_name_notes(known, odd, run) == [] and asked == []
+
+
+def test_a_metrics_unknown_is_noted_in_the_readers_language():
+    from core.knowledge.forms import unknown_id
+    from core.knowledge.model import TextForm
+
+    said = "환불 여부를 나타내는 컬럼이 없어 모든 결제가 포함된다."
+    english = "No column tells refunds apart, so every payment is included."
+    metric = next(m for m in SNAPSHOT.metrics if m.id == "dw.sales.revenue")
+    assert unknown_id(metric, said).startswith("dw.sales.revenue#")
+    noted = metric.model_copy(
+        update={
+            "unknowns": [said],
+            "unknown_forms": {
+                said: {"en": TextForm(description=english, origin="generated", basis="b")}
+            },
+        }
+    )
+    known = SNAPSHOT.model_copy(
+        update={"metrics": [noted if m.id == metric.id else m for m in SNAPSHOT.metrics]}
+    )
+
+    def caveats(question, **language):
+        found = answer(
+            question, known, client=FakeModel(by_country().model_dump(mode="json")),
+            model_id="m", run_sql=lambda *a: result_rows(), today=date(2026, 7, 29), **language,
+        )  # fmt: skip
+        return [n.params["text"] for n in found.notes if n.code == "metric.caveat"]
+
+    assert caveats("국가별 매출") == [said]
+    assert caveats("Revenue by country", response_language="en") == [english]
+    # A language it has no form in says its own words.
+    assert caveats("国別の売上", response_language="ja") == [said]

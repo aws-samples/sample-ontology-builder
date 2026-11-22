@@ -13,6 +13,7 @@ import { fullKo, percent } from '../../lib/format';
 import {
   shown,
   shownLabel,
+  shownUnknowns,
   formWords,
   AGGREGATION,
   COLUMN_ROLE,
@@ -540,7 +541,7 @@ function MetricItem({
           </dl>
           {metric.unknowns.length > 0 && (
             <p className="inspector-note">
-              {t('table.unknowns', { list: metric.unknowns.join(', ') })}
+              {t('table.unknowns', { list: shownUnknowns(metric).join(', ') })}
             </p>
           )}
           {metric.status === 'invalid' && (

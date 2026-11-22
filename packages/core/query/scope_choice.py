@@ -167,9 +167,10 @@ def scope_choice(
     term, kind = defaults[0]
     meanings = _meanings(asked, term, kind)
     values = ", ".join(sorted({v for r in term.refers for v in r.values}))
+    # In the reader's language, as outside_default's same choice is.
     labels: dict[Reading, str] = {
-        "ours": f"{term.term}({values}) 기준",
-        "all": f"전체 {kind} 기준".replace("  ", " "),
+        "ours": asked_sentence("default_scope_option", options="", word=term.term, values=values),
+        "all": asked_sentence("all_scope_option", options="", word=kind).replace("  ", " "),
     }
     options = [
         Option(
@@ -215,8 +216,16 @@ def uncovered_choice(
     labels = {c.name: c.label or c.name for c in table.columns}
     options = [
         Option(
-            label=f"{labels.get(column, column)} 기준"[:120],
-            description=f"{shown}의 {labels.get(column, column)}이(가) {values}인 행"[:300],
+            label=asked_sentence(
+                "column_scope_option", options="", word=labels.get(column, column)
+            )[:120],
+            description=asked_sentence(
+                "column_scope_rows",
+                options="",
+                word=labels.get(column, column),
+                table=shown,
+                values=values,
+            )[:300],
             meaning=(
                 f"'{term.term}'은(는) {shown}에서 {labels.get(column, column)}({column})이 "
                 f"{values}인 행"

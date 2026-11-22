@@ -17627,6 +17627,16 @@
       "title": "I18N",
       "default": {}
      },
+     "unknown_forms": {
+      "additionalProperties": {
+       "additionalProperties": {
+        "$ref": "#/components/schemas/TextForm"
+       },
+       "type": "object"
+      },
+      "type": "object",
+      "title": "Unknown Forms"
+     },
      "meaning_id": {
       "anyOf": [
        {
@@ -27059,6 +27069,16 @@
       "type": "object",
       "title": "I18N",
       "default": {}
+     },
+     "unknown_forms": {
+      "additionalProperties": {
+       "additionalProperties": {
+        "$ref": "#/components/schemas/TextForm"
+       },
+       "type": "object"
+      },
+      "type": "object",
+      "title": "Unknown Forms"
      },
      "meaning_id": {
       "anyOf": [

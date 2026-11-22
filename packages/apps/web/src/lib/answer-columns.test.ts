@@ -1,4 +1,6 @@
+import { act } from '@testing-library/react';
 import { expect, test } from 'vitest';
+import i18n from '../i18n';
 import {
   answerColumns,
   cellText,
@@ -180,4 +182,15 @@ test("the answer's own column types are read, and a position the engine left emp
   expect(answerColumns(answer({ columns: ['n'], rows: [['1']] })).map((f) => f.numeric)).toEqual([
     false,
   ]);
+});
+
+test("a group of no value is shown in the reader's language", async () => {
+  expect(cellText('(값 없음)', TEXT)).toBe('(값 없음)');
+  await act(() => i18n.changeLanguage('ja'));
+  try {
+    expect(cellText('(값 없음)', TEXT)).toBe('(値なし)');
+    expect(cellText('값 없음', TEXT)).toBe('값 없음');
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
 });

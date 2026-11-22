@@ -5504,6 +5504,12 @@ export interface components {
             i18n: {
                 [key: string]: components["schemas"]["TextForm"];
             };
+            /** Unknown Forms */
+            unknown_forms?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["TextForm"];
+                };
+            };
             /** Meaning Id */
             meaning_id?: string | null;
         };
@@ -9804,6 +9810,12 @@ export interface components {
              */
             i18n: {
                 [key: string]: components["schemas"]["TextForm"];
+            };
+            /** Unknown Forms */
+            unknown_forms?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["TextForm"];
+                };
             };
             /** Meaning Id */
             meaning_id?: string | null;

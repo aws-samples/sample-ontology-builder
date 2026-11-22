@@ -81,3 +81,12 @@ def test_a_stored_note_of_a_code_this_release_does_not_know_reads_as_its_words()
         Note(code="no.such.code", params={"other": "payments"})
     with pytest.raises(ValueError, match="unknown note"):
         Note.model_validate({"code": "no.such.code", "params": {}})
+
+
+def test_the_web_knows_a_group_of_no_value_by_the_words_the_core_shows_it_in():
+    """The screen tells the shown NO_VALUE by its Korean words (answer-columns.isNoValue:
+    the ko project locale's answer.noValue, in parentheses) to say it in the reader's."""
+    from core.query.shown_values import NO_VALUE
+
+    project = (WEB_KO.parent / "project.ts").read_text()
+    assert re.search(r"noValue: '([^']+)'", project)[1] == NO_VALUE.strip("()")

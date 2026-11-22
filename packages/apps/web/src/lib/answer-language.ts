@@ -3,6 +3,7 @@ import { shown, type KnowledgeSnapshot, type Worded } from './knowledge';
 import type { Answer } from './questions';
 import type { AnswerRead } from './answer-basis';
 import type { Note } from './notes';
+import { isNoValue, noValueText } from './answer-columns';
 
 // The params of a note (core.query.notes) that name a table, a column, a metric or a
 // concept by its label, or a list of them (", ").
@@ -160,7 +161,9 @@ export function answerLanguage(
           ? worded(value)
           : typeof value === 'string' && LABEL_PARAMS.has(key)
             ? renamed(value)
-            : value,
+            : typeof value === 'string' && isNoValue(value)
+              ? noValueText(language)
+              : value,
       ]),
     ),
   });
