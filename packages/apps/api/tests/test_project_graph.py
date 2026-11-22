@@ -524,11 +524,15 @@ def test_the_documents_map_is_kept_until_what_it_was_read_under_changes(app, cli
 
     graph._load = counted
     first = client.get(root + "/documents", headers=as_user("alice")).json()
-    read_whole = len(loads)
+    # Read off the connections the manifest gathered: no unit's graph opened.
+    assert not [key for key in loads if "/fragments/" in key or "/manifests/links/" in key]
+    assert any("/manifests/connections/" in key for key in loads)
+    read_first = len(loads)
     loads.clear()
     again = client.get(root + "/documents", headers=as_user("alice")).json()
-    # The second read opens the kept map, not every unit again.
-    assert again == first and len(loads) < read_whole / 2
+    # The second read opens the kept map.
+    assert again == first and len(loads) < read_first
+    assert any("/manifests/views/" in key for key in loads)
     # A person's decision on two of them is a new map.
     teams = client.get(root, params={"kind": "entity"}, headers=as_user("alice")).json()["nodes"]
     a, b = sorted(n["id"] for n in teams if n["label"] == "라이브운영팀")[:2]
@@ -571,3 +575,56 @@ def test_the_agent_and_mcp_reach_a_documents_connections_through_the_private_api
     # again before an answer resting on them is shown (mcp_contract.agent).
     assert found["analysis_version"] == 1
     assert [d["analysis_version"] for d in found["documents"]] == [1]
+
+
+def test_a_documents_connections_read_the_units_sharing_its_names_and_terms_alone(
+    app, client, as_user
+):
+    """Found by the connections the manifest gathered (connection_index): the units of
+    the documents sharing a name, a term or the data with it are read whole, no other,
+    and no batch's search text is read for its namesakes and terms."""
+    project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    seed_said(app, project, "memo", "라이브운영팀 기준: 최근 7일 접속", "최근 7일 접속")
+    seed_said(app, project, "plan", "라이브운영팀 기준: 최근 30일 결제", "최근 30일 결제")
+    seed(app, project, id="other", text="Customers have accounts.")
+    root = f"/projects/{project}/knowledge/project-graph"
+    client.post(root + "/refresh", json={}, headers=as_user("alice"))
+    graph = app.state.project_graph
+    loads = []
+    original = graph._load
+    graph._load = lambda key: loads.append(key) or original(key)
+    read = client.get(root + "/documents/memo", headers=as_user("alice")).json()
+    assert [d["document_id"] for d in read["documents"]] == ["plan"]
+    assert not [key for key in loads if "/search/" in key or "/search-index" in key]
+    artifact = {h.document_id: h.artifact for h in graph.repository.heads(project)}
+    opened = {key for key in loads if "/fragments/" in key}
+    assert opened == {artifact["memo"], artifact["plan"]}  # never other's
+
+
+def test_a_unit_published_before_its_connections_were_kept_is_read_whole_then_published_again(
+    app, client, as_user
+):
+    from dataclasses import replace
+
+    project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    seed_said(app, project, "memo", "라이브운영팀 기준: 최근 7일 접속", "최근 7일 접속")
+    seed_said(app, project, "plan", "라이브운영팀 기준: 최근 30일 결제", "최근 30일 결제")
+    root = f"/projects/{project}/knowledge/project-graph"
+    client.post(root + "/refresh", json={}, headers=as_user("alice"))
+    graph = app.state.project_graph
+    first = client.get(root + "/documents", headers=as_user("alice")).json()
+    repository = graph.repository
+    for key, head in list(repository._heads.items()):
+        repository._heads[key] = replace(head, connections="", connections_ref="")
+    graph._cache.clear()
+    before = client.get(root + "/documents", headers=as_user("alice")).json()
+    assert before["links"] == first["links"]
+    connected = client.get(root + "/documents/memo", headers=as_user("alice")).json()
+    assert [d["document_id"] for d in connected["documents"]] == ["plan"]
+    again = client.post(root + "/refresh", json={}, headers=as_user("alice")).json()
+    assert again["completed"] == 2 and again["reused"] == 0
+    assert all(h.connections or h.connections_ref for h in repository._heads.values())
