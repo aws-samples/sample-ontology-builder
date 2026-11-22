@@ -72,7 +72,8 @@ def searchable(fragments: list[GraphFragment]) -> list[dict]:
 
 # What a query read knows of a search artifact before opening it (search_index). A new
 # shape is a new name: an older index is never read as this one.
-SEARCH_INDEX = "search-index-1"
+# -2: a node's words in other languages are searched (searched).
+SEARCH_INDEX = "search-index-2"
 
 
 def query_words(query: str) -> list[str]:
@@ -83,6 +84,17 @@ def query_words(query: str) -> list[str]:
 def words_of(label: str, description: str, search_text: str = "") -> str:
     """The text a query's words are found in, as search and the index both read it."""
     return f"{label} {description} {search_text}".casefold()
+
+
+def searched(properties: dict) -> str:
+    """A node's searched words besides its label and description: its names
+    (`search_text`) and its words in other languages (`label@`, `description@`)."""
+    return " ".join(
+        [
+            properties.get("search_text", ""),
+            *(v for k, v in properties.items() if k.startswith(("label@", "description@"))),
+        ]
+    )
 
 
 def search_index(body: dict[str, dict]) -> dict[str, dict]:
@@ -105,7 +117,7 @@ def search_index(body: dict[str, dict]) -> dict[str, dict]:
             "nodes": [
                 [
                     n["kind"],
-                    words_of(n["label"], n["description"], n["properties"].get("search_text", "")),
+                    words_of(n["label"], n["description"], searched(n["properties"])),
                 ]
                 for f in fragments
                 if not f["unit"].startswith("links:")
@@ -143,8 +155,7 @@ def found_in(fragment: dict, words: list[str], kind: str = "") -> dict:
         or (
             (not kind or kind == "all" or n["kind"] == kind)
             and any(
-                word
-                in words_of(n["label"], n["description"], n["properties"].get("search_text", ""))
+                word in words_of(n["label"], n["description"], searched(n["properties"]))
                 for word in words
             )
         )

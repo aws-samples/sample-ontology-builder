@@ -984,7 +984,8 @@ class ProjectGraph:
         if not query and not kind and not around and (not _whole or _cache_as):
             view_key = fingerprint(
                 [
-                    f"{_cache_as}-1" if _whole else "overview-1",
+                    # -2: a scoped reader's nodes keep no withheld words in search_text.
+                    f"{_cache_as}-2" if _whole else "overview-2",
                     sorted((d.key, d.revision, d.judgment) for d in decisions.values()),
                     basis.model_dump(mode="json"),
                     permission,
@@ -1219,6 +1220,11 @@ class ProjectGraph:
                         updates["label"] = item.properties["table"]
                     elif item.kind == "column":
                         updates["label"] = item.properties["name"]
+                    if item.kind in {"table", "column"}:
+                        # Found by that name alone, not by its synonyms.
+                        updates["properties"]["search_text"] = " ".join(
+                            filter(None, (item.origin_id, updates["label"]))
+                        )
                     item = item.model_copy(update=updates)
                     sanitized.append(item)
                 projected = projected.model_copy(

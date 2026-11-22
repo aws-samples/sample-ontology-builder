@@ -1,6 +1,7 @@
 import json
 import time
 
+from core.project_graph.index import SEARCH_INDEX
 from packages.apps.api.tests.test_project_graph import seed
 
 
@@ -48,7 +49,7 @@ def test_thousand_publications_use_overviews_and_batched_search_without_reviews(
     assert found["total"] == 1
     # The indexes tell which batch holds what the query finds: that one is read alone.
     assert len([key for key in reads if "/search/" in key]) == 1
-    assert len([key for key in reads if "/search-index-1/" in key]) <= 63
+    assert len([key for key in reads if f"/{SEARCH_INDEX}/" in key]) <= 63
     reads.clear()
     # A query of several words finds what any of them names, read from those batches.
     either = service.read(
@@ -57,17 +58,17 @@ def test_thousand_publications_use_overviews_and_batched_search_without_reviews(
     assert either["total"] == 2
     # 0001's batch is read; 0999's is kept from the read before.
     assert len([key for key in reads if "/search/" in key]) == 1
-    assert not [key for key in reads if "/search-index-1/" in key]
+    assert not [key for key in reads if f"/{SEARCH_INDEX}/" in key]
     # Published before indexes were written: a query indexes each batch once, and finds
     # the same.
     store = app.state.artifacts
-    indexes = [key for key in list(store._items) if "/search-index-1/" in key]
+    indexes = [key for key in list(store._items) if f"/{SEARCH_INDEX}/" in key]
     assert indexes and service.artifacts is store
     for key in indexes:
         store.delete(key)
     service._search_indexes.clear()
     assert service.read(project, "alice", query="0999")["total"] == 1
-    assert sorted(key for key in store._items if "/search-index-1/" in key) == sorted(indexes)
+    assert sorted(key for key in store._items if f"/{SEARCH_INDEX}/" in key) == sorted(indexes)
     assert not any("/fragments/" in key for key in reads)
     assert app.state.knowledge.active(project) is None
     assert not app.state.knowledge_changes.pending(project)

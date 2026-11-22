@@ -267,10 +267,12 @@ def shown_properties(forms: dict[str, TextForm]) -> dict[str, str]:
 
 
 def _search_text(item, *identifiers: str) -> str:
-    """All stored names retain the same access dependencies as their owning item."""
+    """Its names a search finds it by: identifiers and synonyms, in every language. Its
+    words in other languages are searched as kept (`label@`, `description@`), so a reader
+    to whom those are withheld (a scoped read drops them) does not find it by them."""
     words = [*identifiers, *getattr(item, "synonyms", ())]
     for form in item.i18n.values():
-        words.extend((form.label, form.description, *form.synonyms))
+        words.extend(form.synonyms)
     return " ".join(words)
 
 
