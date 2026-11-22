@@ -8,7 +8,7 @@ from collections import defaultdict
 from itertools import combinations
 from typing import Any
 
-from core.project_graph.document_links import OWNS, SHARED_KINDS, is_data, wording
+from core.project_graph.document_links import OWNS, SHARED_KINDS, _brief, is_data, wording
 from core.project_graph.namesakes import namesake_of, term_of
 from core.project_graph.view import GraphView
 
@@ -78,9 +78,7 @@ def document_map(view: GraphView) -> dict[str, Any]:
         ],
         "data": [
             {
-                "id": id,
-                "kind": view.nodes[id].kind,
-                "label": view.nodes[id].label,
+                **_brief(view.nodes[id]),
                 "documents": sorted(named[id]),
             }
             for id in kept

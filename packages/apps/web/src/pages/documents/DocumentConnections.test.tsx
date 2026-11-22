@@ -151,3 +151,24 @@ test('a definition beside the data’s metric, and a meaning compared on asking'
   expect(screen.getByText('뜻이 다름')).toBeVisible();
   expect(screen.queryByRole('button', { name: '뜻 비교' })).toBeNull();
 });
+
+test('what it is connected to is said in the screen’s language where it was prepared', async () => {
+  const { default: i18n } = await import('../../i18n');
+  await i18n.changeLanguage('ja');
+  try {
+    vi.spyOn(projectGraphApi, 'documentConnections').mockResolvedValue({
+      ...read,
+      data: [
+        {
+          ...read.data[0],
+          i18n: { ja: { label: 'アカウント 123456789', description: '' } },
+        },
+      ],
+    });
+    show();
+    expect(await screen.findByText('アカウント 123456789')).toBeVisible();
+    expect(screen.queryByText('계정 123456789')).toBeNull();
+  } finally {
+    await i18n.changeLanguage('ko');
+  }
+});

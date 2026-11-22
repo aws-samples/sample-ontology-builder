@@ -317,6 +317,7 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                     "table": table.name,
                     "rows": table.rows,
                     "search_text": _search_text(table, table.id, table.name),
+                    **shown_properties(table.i18n),
                 },
             )
         )
@@ -340,6 +341,7 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                         "name": column.name,
                         "type": column.type,
                         "search_text": _search_text(column, column.name),
+                        **shown_properties(column.i18n),
                     },
                 )
             )
@@ -365,7 +367,10 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                 source_type="database",
                 classification_basis="applied-project-concept",
                 scope=GraphScope(namespace=f"project:{project}"),
-                properties={"search_text": _search_text(concept, concept.name)},
+                properties={
+                    "search_text": _search_text(concept, concept.name),
+                    **shown_properties(concept.i18n),
+                },
             )
         )
         for binding in concept.bindings:
@@ -403,6 +408,7 @@ def snapshot_projection(snapshot: KnowledgeSnapshot) -> GraphFragment:
                 properties={
                     "status": metric.status,
                     "search_text": _search_text(metric, metric.name),
+                    **shown_properties(metric.i18n),
                 },
             )
         )

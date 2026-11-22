@@ -1204,7 +1204,17 @@ class ProjectGraph:
                 for item in projected.nodes:
                     if item.id not in permitted_ids:
                         continue
-                    updates = {"description": ""}
+                    # A reader kept to part of the data is shown names, not descriptions:
+                    # in any language, and a table's or column's its raw name alone.
+                    hidden = ("description@",) + (
+                        ("label@",) if item.kind in {"table", "column"} else ()
+                    )
+                    updates = {
+                        "description": "",
+                        "properties": {
+                            k: v for k, v in item.properties.items() if not k.startswith(hidden)
+                        },
+                    }
                     if item.kind == "table":
                         updates["label"] = item.properties["table"]
                     elif item.kind == "column":

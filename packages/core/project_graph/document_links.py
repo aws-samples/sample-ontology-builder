@@ -43,8 +43,22 @@ def own_nodes(view: GraphView, document_node: str) -> set[str]:
     return {e.object for e in view.links if e.subject == document_node and e.kind in OWNS}
 
 
+def forms(node: NodeObservation) -> dict[str, dict[str, str]]:
+    """Its words in the project's other languages, as its analysis or the knowledge
+    prepared them (projection.shown_properties): by language, a label and description."""
+    found: dict[str, dict[str, str]] = {}
+    for key, value in node.properties.items():
+        field, _, language = key.partition("@")
+        if language and field in {"label", "description"} and isinstance(value, str):
+            found.setdefault(language, {"label": "", "description": ""})[field] = value
+    return found
+
+
 def _brief(node: NodeObservation) -> dict[str, Any]:
-    return {"id": node.id, "kind": node.kind, "label": node.label}
+    brief: dict[str, Any] = {"id": node.id, "kind": node.kind, "label": node.label}
+    if shown := forms(node):
+        brief["i18n"] = shown
+    return brief
 
 
 def _quote(node: NodeObservation, document_id: str) -> dict[str, Any] | None:

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { LoadError } from '../../components/LoadError';
 import { locale } from '../../i18n';
 import {
+  briefText,
   projectGraphApi,
   type ConnectionReason,
   type DefinitionCompared,
@@ -114,16 +115,18 @@ export function DocumentConnections({
                 <div className="connection-data">
                   <span className="connection-data-head">
                     <em className="tag">{t(`connections.kind.${item.kind}`, item.kind)}</em>
-                    <strong>{item.label}</strong>
+                    <strong>{briefText(item).label}</strong>
                   </span>
-                  {item.description && <small>{item.description}</small>}
+                  {briefText({ ...item, text: item.description }).text && (
+                    <small>{briefText({ ...item, text: item.description }).text}</small>
+                  )}
                   {item.via.map((via) => (
                     <span key={`${via.own.id}:${via.relation}`} className="connection-via">
-                      {t('connections.via', { own: via.own.label })}
+                      {t('connections.via', { own: briefText(via.own).label })}
                       {via.judgment === 'candidate' && (
                         <em className="tag">{t('connections.candidate')}</em>
                       )}
-                      {via.evidence?.quote && via.evidence.quote !== via.own.label && (
+                      {via.evidence?.quote && via.evidence.quote !== briefText(via.own).label && (
                         <q>{via.evidence.quote}</q>
                       )}
                     </span>
@@ -232,25 +235,27 @@ function Reason({
       ),
   });
   if (reason.kind === 'shared_data')
-    return <li>{t('connections.reason.shared_data', { data: reason.data.label })}</li>;
+    return <li>{t('connections.reason.shared_data', { data: briefText(reason.data).label })}</li>;
   if (reason.kind === 'namesake')
     return (
-      <li>{t(`connections.reason.namesake_${reason.judgment}`, { name: reason.own.label })}</li>
+      <li>
+        {t(`connections.reason.namesake_${reason.judgment}`, { name: briefText(reason.own).label })}
+      </li>
     );
   const [theirs] = reason.other;
   return (
     <li data-wording={reason.wording}>
-      {t(`connections.reason.term_${reason.wording}`, { term: reason.own.label })}
+      {t(`connections.reason.term_${reason.wording}`, { term: briefText(reason.own).label })}
       {reason.wording === 'different' && (
         <>
           <dl className="connection-compare">
             <div>
               <dt>{t('connections.thisDocument')}</dt>
-              <dd>{reason.own.text}</dd>
+              <dd>{briefText(reason.own).text}</dd>
             </div>
             <div>
               <dt>{t('connections.thatDocument', { name: other })}</dt>
-              <dd>{theirs?.text}</dd>
+              <dd>{theirs ? briefText(theirs).text : ''}</dd>
             </div>
           </dl>
           {reason.meaning ? (

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { LoadError } from '../../components/LoadError';
 import { pressable } from '../../components/press';
 import { settle, type SettleLink, type SettleNode } from '../../lib/graph-settle';
-import { projectGraphApi, type DocumentMap as Read } from '../../lib/project-graph';
+import { briefText, projectGraphApi, type DocumentMap as Read } from '../../lib/project-graph';
 import { keys } from '../../lib/query-keys';
 import { fit } from '../source/FocusMap';
 import { MapCanvas } from '../source/MapCanvas';
@@ -178,9 +178,9 @@ export function DocumentMap({
               >
                 <rect width={PILL.width} height={PILL.height} rx={PILL.height / 2} />
                 <text x={PILL.width / 2} y={16} textAnchor="middle">
-                  {fit(d.label, PILL.width - 18, 10.5)}
+                  {fit(briefText(d).label, PILL.width - 18, 10.5)}
                 </text>
-                <title>{`${t(`connections.kind.${d.kind}`, d.kind)} · ${d.label}`}</title>
+                <title>{`${t(`connections.kind.${d.kind}`, d.kind)} · ${briefText(d).label}`}</title>
               </g>
             );
           })}
