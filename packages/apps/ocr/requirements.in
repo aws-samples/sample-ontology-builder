@@ -2,3 +2,8 @@ rapidocr==3.9.2
 onnxruntime==1.30.0
 boto3==1.42.97
 opencv-python-headless==5.0.0.93
+# Measured 2026-11-22 against PP-OCRv6 (RapidOCR 3.10): 452 text-layer lines of 13 rendered
+# pages, clean and blurred as scans. v5 mobile found 96.9% of them and its lines paired with
+# the model's reading 79.6% of the time; v6 small found 95.8% (79.0%), medium 96.7% (78.3%,
+# 3.5x slower), tiny 95.4%. v6 has no Korean recognizer, so v5 stays (docs/local/ocr-bench).
+
