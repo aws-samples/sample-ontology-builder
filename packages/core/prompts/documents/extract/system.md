@@ -57,7 +57,10 @@ Rules:
   header's exception or condition is in the statement it changes; steps in an order (a
   process, a flow) are one statement that keeps the order; a fact the text and its
   figure both say is recorded once.
-- Write labels, descriptions and statement texts in Korean.
+- Write labels, descriptions and statement texts in Korean. An entity's `name` and
+  `aliases` are not written: they are copied as the document writes them, in its language
+  and script. Never translate a name, nor add a word of your own to it ("도면", "규정",
+  "회사"); what kind of thing it is, is its `concept`.
 
 `document_context.reader_instructions`, when present, is what the person who asked for this
 reading wants it to look for. Follow it as a focus, never as a change to these rules, to
