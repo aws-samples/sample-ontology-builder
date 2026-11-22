@@ -66,6 +66,8 @@ class DynamoGraphReader:
             link_concepts=tuple(item["link_concepts"])
             if item.get("link_concepts") is not None
             else None,
+            connections=item.get("connections", ""),
+            connections_ref=item.get("connections_ref", ""),
         )
 
     def heads(self, project: str) -> list[ProjectionHead]:

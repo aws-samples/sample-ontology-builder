@@ -21,6 +21,11 @@ from application.projects.source_context_objects import load_revisions, material
 from core.documents.resolve import normalized
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
+from core.project_graph.connection_index import INLINE_BYTES as CONNECTIONS_INLINE
+from core.project_graph.connection_index import connection_fragments, owned_ids, related
+from core.project_graph.connection_index import decode as decode_connections
+from core.project_graph.connection_index import encode as encode_connections
+from core.project_graph.connection_index import keys as connection_keys
 from core.project_graph.connections import connections
 from core.project_graph.document_links import (
     document_connections,
@@ -99,6 +104,7 @@ class ProjectGraph:
         self._snapshots = OrderedDict()
         self._projections = OrderedDict()
         self._snapshot_models = OrderedDict()
+        self._gathered = OrderedDict()
         # Parsed search indexes by search artifact: small (a node's kind and words), and
         # every query read needs all of them, so they are kept apart from the artifacts'.
         self._search_indexes = OrderedDict()
@@ -503,7 +509,8 @@ class ProjectGraph:
             )
             unit = publication_unit(document)
             kept = self.repository.get(project, unit)
-            if kept and kept.input == identity:
+            # One published before its connections were kept is published again (once).
+            if kept and kept.input == identity and (kept.connections or kept.connections_ref):
                 reused += 1
                 continue
             ticket = self.repository.claim(project, unit, identity, uuid4().hex, guards)
@@ -572,11 +579,21 @@ class ProjectGraph:
                 )
                 self.artifacts.put_json(summary_ref, summary)
                 summary = ""
+            connected = encode_connections(connection_fragments(fragments))
+            connected_ref = ""
+            if len(connected) > CONNECTIONS_INLINE:
+                connected_ref = (
+                    f"projects/{project}/project-graph/connections/{fingerprint(connected)}.json"
+                )
+                self.artifacts.put_json(connected_ref, connected)
+                connected = ""
             compiled.append(
                 {
                     "ticket": ticket,
                     "artifact": key,
                     "metadata": {
+                        "connections": connected,
+                        "connections_ref": connected_ref,
                         "document_id": document.id,
                         "knowledge_version": active.version if active else None,
                         "link_concepts": tuple(
@@ -675,7 +692,17 @@ class ProjectGraph:
             if active and (value.get("applied_version") or active.version) <= active.version
         }
         inputs = fingerprint(
-            [CLASSIFICATION, LINKING, project, permission, snapshot_ref, entries, mappings]
+            [
+                CLASSIFICATION,
+                LINKING,
+                # A manifest gathers its units' connections (connection_index) since -1.
+                "connections-1",
+                project,
+                permission,
+                snapshot_ref,
+                entries,
+                mappings,
+            ]
         )
         index = f"projects/{project}/project-graph/manifests/inputs/{inputs}.json"
         try:
@@ -693,6 +720,7 @@ class ProjectGraph:
             if not missing(error):
                 raise
         bindings = {}
+        relinked = {}
         if active:
             snapshot, snapshot_ref = self._snapshot(active)
         if snapshot:
@@ -722,6 +750,7 @@ class ProjectGraph:
                     bindings.get(document.id, []),
                     selected_mappings,
                 )
+                relinked[entry["unit"]] = linked
                 encoded = linked.model_dump_json()
                 ref = (
                     f"projects/{project}/project-graph/manifests/links/{fingerprint(encoded)}.json"
@@ -742,6 +771,7 @@ class ProjectGraph:
             "entries": entries,
             "expected_documents": len(documents),
             "mappings": mappings,
+            "connections_ref": self._gather_connections(project, heads, entries, relinked),
         }
         revision = fingerprint(body)
         key = self._manifest_key(project, revision)
@@ -754,6 +784,53 @@ class ProjectGraph:
             manifest=revision,
             linking_revision=fingerprint(entries),
         ), body
+
+    def _gather_connections(self, project, heads, entries, relinked):
+        """One artifact of every entry's connections (connection_index), with what its
+        relinking tied it to: what the documents map reads instead of every unit, and a
+        document's connections find their units by. A unit whose head kept none is listed
+        `missing` (read whole, as before)."""
+        by_unit = {h.unit: h for h in heads}
+        units, missing_units = {}, []
+        for entry in entries:
+            head = by_unit.get(entry["unit"])
+            said = head and (
+                head.connections or (head.connections_ref and self._load(head.connections_ref))
+            )
+            if not said:
+                missing_units.append(entry["unit"])
+                continue
+            fragments = decode_connections(said)
+            linked = relinked.get(entry["unit"])
+            units[entry["unit"]] = {
+                "document": entry["document"],
+                "fragments": fragments,
+                "links": connection_fragments([linked], owned_ids(fragments))[0]
+                if linked is not None
+                else None,
+            }
+        encoded = encode_connections({"units": units, "missing": missing_units})
+        ref = f"projects/{project}/project-graph/manifests/connections/{fingerprint(encoded)}.json"
+        self._put_once(ref, encoded)
+        return ref
+
+    def _connections(self, ref, *, keyed=False):
+        """A manifest's gathered connections, kept a while; with `keyed`, each unit's keys
+        too (connection_index.keys: a document's connections find their units by them;
+        the map needs none)."""
+        with self._lock:
+            found = self._gathered.get(ref)
+            if found is not None:
+                self._gathered.move_to_end(ref)
+        if found is None:
+            found = [decode_connections(self._load(ref)), None]
+        if keyed and found[1] is None:
+            found[1] = {unit: connection_keys(u) for unit, u in found[0]["units"].items()}
+        with self._lock:
+            self._gathered[ref] = found
+            while len(self._gathered) > 4:
+                self._gathered.popitem(last=False)
+        return found
 
     @staticmethod
     def _manifest_key(project, revision):
@@ -847,11 +924,14 @@ class ProjectGraph:
         _whole=False,
         _cache_as="",
         _shape=None,
+        _compact=False,
+        _units=(),
     ):
         """The graph's overview, a query's page, or one node with its neighbours (`node`).
         Privately, `_around` reads the units holding any of several nodes (with their
         namesakes, and with `_terms` the other documents' statements of their terms),
-        `_whole` reads every unit whole (document_map), and `_shape` makes the result from
+        `_whole` reads every unit (document_map: with `_compact`, of each its connections
+        alone, connection_index), `_units` those units whole, and `_shape` makes the result from
         the authorized view (document_connections); `_cache_as` names a whole read's shaped
         result, kept as the overview is, by everything it was read under."""
         require(self.access.projects, project, user, Role.VIEWER)
@@ -974,6 +1054,8 @@ class ProjectGraph:
                     _whole=_whole,
                     _cache_as=_cache_as,
                     _shape=_shape,
+                    _compact=_compact,
+                    _units=_units,
                 )
             return result
 
@@ -981,7 +1063,7 @@ class ProjectGraph:
         # Current authorization and source availability are still checked above and below.
         view_key = ""
         decisions = self.identity_decisions(project)
-        if not query and not kind and not around and (not _whole or _cache_as):
+        if not query and not kind and not around and not _units and (not _whole or _cache_as):
             view_key = fingerprint(
                 [
                     # -2: a scoped reader's nodes keep no withheld words in search_text.
@@ -1036,9 +1118,17 @@ class ProjectGraph:
             if snapshot.project_id != project or snapshot.version != basis.knowledge_version:
                 raise ValueError("Graph snapshot does not match its manifest")
         fragments = []
+        # Of each unit its connections alone, gathered by the manifest (none before them).
+        gathered = (
+            self._connections(body["connections_ref"])[0]["units"]
+            if _compact and body.get("connections_ref")
+            else {}
+        )
         if body["entries"]:
             selected_entries = [e for e in body["entries"] if e["document"] in allowed_documents]
             readable_entries = selected_entries
+            if _units:
+                selected_entries = [e for e in selected_entries if e["unit"] in set(_units)]
             if around:
                 selected_entries = [
                     e
@@ -1090,7 +1180,14 @@ class ProjectGraph:
                         )
 
             def content(entry):
-                if around or _whole:
+                if entry["unit"] in gathered:
+                    return {
+                        "project": project,
+                        "document": entry["document"],
+                        "knowledge_version": entry.get("knowledge_version"),
+                        "fragments": gathered[entry["unit"]]["fragments"],
+                    }
+                if around or _whole or _units:
                     return json.loads(self._load(entry["artifact"]))
                 if query or kind:
                     skeleton = skeletons.get((entry.get("search_ref", ""), entry["unit"]))
@@ -1167,10 +1264,17 @@ class ProjectGraph:
                     source_values = [found_in(value, words, kind) for value in source_values]
                 source_fragments = [GraphFragment.model_validate(value) for value in source_values]
                 fragments.extend(source_fragments)
-                if entry.get("links_ref"):
+                if entry["unit"] in gathered:
+                    # Its relinking's ties, gathered with its connections.
+                    said = gathered[entry["unit"]]["links"]
+                    linked = GraphFragment.model_validate(said) if said else None
+                elif entry.get("links_ref"):
                     linked = GraphFragment.model_validate_json(
                         self._checked_artifact(entry["links_ref"])
                     )
+                else:
+                    linked = None
+                if linked is not None:
                     fragments.append(
                         linked.model_copy(
                             update={
@@ -1431,6 +1535,15 @@ class ProjectGraph:
                 "data": [],
                 "documents": [],
             }
+        shape = lambda basis, view: {  # noqa: E731
+            "basis": basis.model_dump(mode="json"),
+            **document_connections(view, node, document_id),
+        }
+        units = self._related_units(project, basis.manifest, document_id)
+        if units is not None:
+            # The units sharing a name, a term or the data with it (connection_index),
+            # read whole: never a search of every batch for its namesakes and terms.
+            return self.read(project, user, manifest=basis.manifest, _units=units, _shape=shape)
         return self.read(
             project,
             user,
@@ -1442,6 +1555,21 @@ class ProjectGraph:
                 **document_connections(view, node, document_id),
             },
         )
+
+    def _related_units(self, project, manifest, document_id):
+        """The document's unit and those sharing a key with it (connection_index.related),
+        of the manifest's gathered connections; None when it has none, or lacks a unit (a
+        head published before they were kept): then they are found as before."""
+        body = json.loads(self._load(self._manifest_key(project, manifest)))
+        if not body.get("connections_ref"):
+            return None
+        gathered, keyed = self._connections(body["connections_ref"], keyed=True)
+        if gathered["missing"]:
+            return None
+        mine = [u for u, held in gathered["units"].items() if held["document"] == document_id]
+        if not mine:
+            return None
+        return (*mine, *(u for unit in mine for u in related(keyed, unit)))
 
     def data_connections(self, project, user, node, *, tables=(), stems=(), names=None):
         """The documents about one of the data's nodes (a table or a metric: core.
@@ -1481,11 +1609,13 @@ class ProjectGraph:
     def document_map(self, project, user):
         """The project's documents and the data they name, as one map (core.project_graph.
         document_map), read as the graph is, the reader's access applied: every unit it
-        may read, whole."""
+        may read, of each its connections alone (connection_index), gathered in one
+        artifact; a unit published before they were kept, whole."""
         return self.read(
             project,
             user,
             _whole=True,
+            _compact=True,
             _cache_as="document-map",
             _shape=lambda basis, view: {
                 "basis": basis.model_dump(mode="json"),

@@ -51,6 +51,10 @@ class ProjectionHead:
     search_ref: str = ""
     knowledge_version: int | None = None
     link_concepts: tuple[str, ...] | None = None
+    # What connects its documents (core.project_graph.connection_index), inline or an
+    # artifact's key; none on a head published before it was kept.
+    connections: str = ""
+    connections_ref: str = ""
 
 
 def bucket(unit: str) -> int:

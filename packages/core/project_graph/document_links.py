@@ -211,13 +211,21 @@ def document_connections(view: GraphView, document_node: str, document_id: str) 
             "node": documents[other].id,
             # A term worded otherwise: what a reader should look at first.
             "differs": any(r.get("wording") == "different" for r in found),
+            # Then by what they name: the same whichever order the units were read in.
             "reasons": sorted(
-                found, key=lambda r: (r.get("wording") != "different", order[r["kind"]])
+                found,
+                key=lambda r: (
+                    r.get("wording") != "different",
+                    order[r["kind"]],
+                    json.dumps(r, sort_keys=True, ensure_ascii=False),
+                ),
             ),
         }
         for other, found in reasons.items()
     ]
-    connected.sort(key=lambda d: (not d["differs"], -len(d["reasons"]), d["name"]))
+    connected.sort(
+        key=lambda d: (not d["differs"], -len(d["reasons"]), d["name"], d["document_id"])
+    )
     return {
         "document": {"id": document_id, "node": document_node},
         "data": list(data.values()),
@@ -301,7 +309,10 @@ def documents_about(
     found = []
     for other, items in reasons.items():
         unique = {json.dumps(item, sort_keys=True, ensure_ascii=False): item for item in items}
-        items = sorted(unique.values(), key=lambda r: order[r["kind"]])
+        items = sorted(
+            unique.values(),
+            key=lambda r: (order[r["kind"]], json.dumps(r, sort_keys=True, ensure_ascii=False)),
+        )
         found.append(
             {
                 "document_id": other,
@@ -310,5 +321,12 @@ def documents_about(
                 "reasons": items,
             }
         )
-    found.sort(key=lambda d: (order[d["reasons"][0]["kind"]], -len(d["reasons"]), d["name"]))
+    found.sort(
+        key=lambda d: (
+            order[d["reasons"][0]["kind"]],
+            -len(d["reasons"]),
+            d["name"],
+            d["document_id"],
+        )
+    )
     return found
