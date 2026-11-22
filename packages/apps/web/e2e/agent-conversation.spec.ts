@@ -1416,6 +1416,9 @@ test('checked calculations stay in progress history until a certified result arr
       .filter({ visible: true })
       .click();
     await expect(page).toHaveURL(/\/$/);
+    // Left for the list (its conversation gone), not merely its address changed: on a
+    // slow runner the list's screen may still be loading, the conversation kept as it was.
+    await expect(folded).toHaveCount(0);
     await page.goBack();
     await expect(folded).not.toHaveAttribute('open');
     await folded.locator('summary').click();
@@ -2379,21 +2382,24 @@ for (const width of [1440, 390, 320]) {
       await expect(nameRows).toHaveCount(1);
       await expect(stage.locator('.current-stage-item')).toHaveCount(1);
       // Settling, the box glides down to its one line (the prose with it), not in a snap.
+      // Sampled for the settle's 1.5 s, however many frames the machine draws in it (a
+      // slow runner draws fewer than 60): the wait is for the sampling to end, not a count.
       await stage.evaluate((node) => {
         const heights: number[] = [];
-        (window as unknown as { heights: number[] }).heights = heights;
+        const held = window as unknown as { heights: number[]; sampled: boolean };
+        held.heights = heights;
+        held.sampled = false;
         const started = performance.now();
         const sample = () => {
           heights.push(node.getBoundingClientRect().height);
           if (performance.now() - started < 1500) requestAnimationFrame(sample);
+          else held.sampled = true;
         };
         requestAnimationFrame(sample);
       });
       await c.finish([c.child], '청구지 국가별 계산을 확인했습니다.');
       await expect(stage.locator('.current-stage-settled')).toContainText('확인 완료 · 20단계');
-      await page.waitForFunction(
-        () => (window as unknown as { heights: number[] }).heights.length > 60,
-      );
+      await page.waitForFunction(() => (window as unknown as { sampled: boolean }).sampled);
       const heights = await page.evaluate(
         () => (window as unknown as { heights: number[] }).heights,
       );
