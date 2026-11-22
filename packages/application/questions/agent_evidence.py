@@ -12,8 +12,12 @@ from typing import Any
 from application.questions.agent_models import AgentTurn, DocumentPassage
 
 PASSAGE_TOOLS = frozenset({"search_documents", "get_document_evidence"})
-# Bounds on what the turn record keeps (it is one stored item with its transcript).
-KEPT = 12
+# Bounds on what the turn record keeps (it is one stored item with its transcript): a
+# few passages a document, of the documents read latest. Bounded by document, not by
+# passage, so a later search's many hits of one document never push out the passages
+# of another the answer then cites (about 50 KB at most, beside a transcript of 96 KB).
+KEPT_PER_DOCUMENT = 3
+KEPT_DOCUMENTS = 16
 CITED = 8
 PER_DOCUMENT = 3
 TEXT = 1000
@@ -104,24 +108,27 @@ def passages_of(name: str, result: dict[str, Any]) -> list[DocumentPassage]:
 
 def kept_from(turn: AgentTurn, name: str, result: dict[str, Any]) -> None:
     """Keeps the passages a document tool returned: one a place, the evidence read over a
-    search hit of it, the newest KEPT."""
+    search hit of it; of each document its newest KEPT_PER_DOCUMENT (evidence read before
+    search hits), of the KEPT_DOCUMENTS documents read latest."""
     if name not in PASSAGE_TOOLS or result.get("tool_error"):
         return
-    kept = list(turn.document_evidence)
+    by_document: dict[str, list[DocumentPassage]] = {}
+    for passage in turn.document_evidence:
+        by_document.setdefault(passage.document_id, []).append(passage)
     for passage in passages_of(name, result):
-        at = next(
-            (
-                i
-                for i, p in enumerate(kept)
-                if (p.document_id, p.segment) == (passage.document_id, passage.segment)
-            ),
-            None,
-        )
+        # The document read now is the latest: it moves to the end of the order.
+        kept = by_document.pop(passage.document_id, [])
+        at = next((i for i, p in enumerate(kept) if p.segment == passage.segment), None)
         if at is None:
             kept.append(passage)
         elif passage.via == "get_document_evidence":
             kept[at] = passage
-    turn.document_evidence = kept[-KEPT:]
+        while len(kept) > KEPT_PER_DOCUMENT:
+            hits = [i for i, p in enumerate(kept) if p.via == "search_documents"]
+            kept.pop(hits[0] if hits else 0)
+        by_document[passage.document_id] = kept
+    latest = list(by_document.values())[-KEPT_DOCUMENTS:]
+    turn.document_evidence = [p for passages in latest for p in passages]
 
 
 def _referenced(turn: AgentTurn) -> set[str]:
