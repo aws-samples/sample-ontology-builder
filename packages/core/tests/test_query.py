@@ -3920,3 +3920,19 @@ def test_a_crash_in_core_is_logged_by_its_files_never_its_message(caplog):
     assert answering._own_file("/var/task/knoria_worker/handler.py") == "knoria_worker/handler.py"
     assert answering._own_file("/x/site-packages/pydantic/main.py") is None
     assert answering._own_file(str(answering._ROOT / "numpy" / "core" / "x.py")) is None
+
+
+def test_a_refusal_with_nothing_for_a_reader_is_said_in_the_readers_language():
+    result = answer(
+        "Weather",
+        SNAPSHOT,
+        client=FakeModel({"answerable": False, "reason": ""}),
+        model_id="m",
+        run_sql=lambda *_: pytest.fail("must not run"),
+        today=date(2026, 9, 24),
+        response_language="en",
+    )
+    assert result.status == "not_answerable"
+    assert (
+        result.message == "With the current knowledge and data, this question cannot be answered."
+    )

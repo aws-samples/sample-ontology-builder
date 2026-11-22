@@ -98,6 +98,34 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "All {word}",
         "ja": "すべての{word}",
     },
+    # Not questions back: what an answer says when no path answered it (answer.py's
+    # REFUSED_BY_SPEC, _PLAN_FAILED, _PLAN_CRASHED, _PATH_FAILED: the same Korean).
+    "refused_not_answerable": {
+        "ko": "지금의 지식과 데이터로는 이 질문에 답할 수 없다고 판단했습니다.",
+        "en": "With the current knowledge and data, this question cannot be answered.",
+        "ja": "現在のナレッジとデータでは、この質問に回答できないと判断しました。",
+    },
+    "refused_shape": {
+        "ko": "이 질문의 계산 모양은 아직 표현할 수 없어 답하지 못했습니다.",
+        "en": "This question's calculation cannot be expressed yet, so it was not answered.",
+        "ja": "この質問の計算の形はまだ表現できないため、回答できませんでした。",
+    },
+    "plan_failed": {
+        "ko": "이 질문의 계산을 만드는 중 오류가 나 이 경로로 답하지 못했습니다.",
+        "en": "An error occurred while building this question's calculation, so this path "
+        "could not answer it.",
+        "ja": "この質問の計算を作成中にエラーが発生したため、この経路では回答できませんでした。",
+    },
+    "plan_crashed": {
+        "ko": "이 질문을 계산하는 중 내부 오류가 났습니다. 오류는 기록되었습니다.",
+        "en": "An internal error occurred while calculating this question. It has been recorded.",
+        "ja": "この質問の計算中に内部エラーが発生しました。エラーは記録されました。",
+    },
+    "path_failed": {
+        "ko": "질문을 계산하는 중 오류가 나 이 경로로 답하지 못했습니다.",
+        "en": "An error occurred while calculating the question, so this path could not answer it.",
+        "ja": "質問の計算中にエラーが発生したため、この経路では回答できませんでした。",
+    },
     # One of a table's columns a default filter is held on (scope_choice.uncovered_choice).
     "column_scope_option": {"ko": "{word} 기준", "en": "By {word}", "ja": "{word}基準"},
     "column_scope_rows": {
