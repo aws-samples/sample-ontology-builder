@@ -19,6 +19,7 @@ import { reachedNodes, type KnowledgeSnapshot, type Reached } from '../../lib/kn
 import type { View } from '../source/knowledge-focus';
 import { useSpecular } from '../../components/Glass';
 import { TracedGraphGlance } from './GraphGlance';
+import { SourceGraphGlance } from './CosmicGraphGlance';
 import './deck.css';
 import type { SourceGraphPage } from '../../lib/source-knowledge';
 
@@ -259,20 +260,30 @@ export function KnowledgePanel({
                   </span>
                 </>
               ) : layout === 'sources' ? (
-                <span className="deck-figures deck-source-figures">
-                  <Figure
-                    value={hasSourceGraph ? sourceKnowledge?.indexed.nodes : undefined}
-                    label={t('panel.sourceNodes')}
-                  />
-                  <Figure
-                    value={hasSourceGraph ? sourceKnowledge?.indexed.edges : undefined}
-                    label={t('panel.deck.relations')}
-                  />
-                  <Figure
-                    value={hasSourceGraph ? sourceKnowledge?.indexed.documents : undefined}
-                    label={t('panel.sourceUnits')}
-                  />
-                </span>
+                <>
+                  {/* No database knowledge yet: the documents' own knowledge is the graph. */}
+                  <span className="deck-graph-slot">
+                    {hasSourceGraph && sourceKnowledge?.nodes?.length ? (
+                      <SourceGraphGlance page={sourceKnowledge} />
+                    ) : (
+                      <span aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className="deck-figures deck-source-figures">
+                    <Figure
+                      value={hasSourceGraph ? sourceKnowledge?.indexed.nodes : undefined}
+                      label={t('panel.sourceNodes')}
+                    />
+                    <Figure
+                      value={hasSourceGraph ? sourceKnowledge?.indexed.edges : undefined}
+                      label={t('panel.deck.relations')}
+                    />
+                    <Figure
+                      value={hasSourceGraph ? sourceKnowledge?.indexed.documents : undefined}
+                      label={t('panel.sourceUnits')}
+                    />
+                  </span>
+                </>
               ) : loading ? (
                 <span aria-hidden="true" />
               ) : (

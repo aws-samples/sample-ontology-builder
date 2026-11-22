@@ -8,6 +8,11 @@ import type { SourceGraphPage } from '../../lib/source-knowledge';
 vi.mock('./GraphGlance', () => ({
   TracedGraphGlance: () => <canvas data-testid="knowledge-preview" />,
 }));
+vi.mock('./CosmicGraphGlance', () => ({
+  SourceGraphGlance: ({ page }: { page: SourceGraphPage }) => (
+    <canvas data-testid="source-preview" data-nodes={page.nodes.length} />
+  ),
+}));
 
 function panel(props: Partial<Parameters<typeof KnowledgePanel>[0]> = {}) {
   render(
@@ -74,4 +79,20 @@ test('the review inbox opens independently from inside the knowledge card', asyn
 test('without an inbox action the deck has no review button', () => {
   panel();
   expect(screen.queryByRole('button', { name: '지식 검토함' })).toBeNull();
+});
+
+test('documents alone, their own knowledge is the graph preview', () => {
+  panel({
+    snapshot: initialKnowledge('p'),
+    sourceKnowledge: {
+      has_usable_knowledge: true,
+      indexed: { documents: 3, nodes: 906, edges: 258 },
+      nodes: [{ id: 'n1', kind: 'concept' }],
+      edges: [],
+    } as unknown as SourceGraphPage,
+  });
+  const card = screen.getByRole('button', { name: '지식 그래프 보기' });
+  expect(within(card).getByTestId('source-preview')).toHaveAttribute('data-nodes', '1');
+  expect(within(card).queryByTestId('knowledge-preview')).toBeNull();
+  expect(within(card).getByText('906')).toBeInTheDocument();
 });

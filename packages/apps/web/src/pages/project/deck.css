@@ -122,9 +122,11 @@
     minmax(var(--deck-recent-height), auto);
 }
 
+/* Documents alone: their own knowledge drawn where the graph is, its counts below. */
 .deck-knowledge-gist[data-layout='sources'] {
   grid-template-rows:
     auto
+    var(--deck-graph-slot-height)
     minmax(calc(var(--text-xl) * 1.2 + var(--deck-label-height)), auto)
     minmax(var(--deck-recent-height), auto);
 }
@@ -133,7 +135,8 @@
   grid-row: 3;
 }
 
-.deck-knowledge-gist[data-layout='preview'] > .deck-recent {
+.deck-knowledge-gist[data-layout='preview'] > .deck-recent,
+.deck-knowledge-gist[data-layout='sources'] > .deck-recent {
   grid-row: 4;
 }
 
