@@ -91,8 +91,17 @@ export function figure(value: string | null, format: ColumnFormat): number | nul
  * A cell as the screen writes it. `full`: every digit (a table), else short (a card).
  * A figure that is not a number is written as it came, never as 0.
  */
+/** A group of no value in the reader's language. */
+export const noValueText = (language?: string) =>
+  `(${i18n.t('project:answer.noValue', { lng: language })})`;
+
+/** What the server shows a group of no value as (core/query/shown_values.NO_VALUE): the
+ * Korean words, as the server writes them. */
+export const isNoValue = (value: string) => value === noValueText('ko');
+
 export function cellText(value: string | null, format: ColumnFormat, full = false): string {
   if (value === null) return '—';
+  if (isNoValue(value)) return noValueText();
   if (format.kind === 'time') return timeText(value, format.grain);
   const number = figure(value, format);
   if (number === null) return value;

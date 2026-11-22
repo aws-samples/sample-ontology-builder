@@ -1252,7 +1252,9 @@ def _form_set(snapshot: KnowledgeSnapshot, change: FormSet) -> KnowledgeSnapshot
         synonyms=change.synonyms,
     )
 
-    def rebuild(kind: FormKind, id_: str, _: str, held: dict[str, TextForm]) -> dict[str, TextForm]:
+    def rebuild(
+        kind: forms.TextKind, id_: str, _: str, held: dict[str, TextForm]
+    ) -> dict[str, TextForm]:
         if (kind, id_) != (item.kind, item.id):
             return held
         if form is None:

@@ -535,6 +535,12 @@ class Concept(Persisted):
     role_bindings: list[RoleBinding] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Its words in the knowledge's other languages (TextForm), by language.
     i18n: dict[str, TextForm] = {}
+    # And each of its unknowns', by that unknown's words, then language: a description
+    # alone (forms.py, kind "unknown"), written for those words (its basis). Additive: a
+    # release that does not know it keeps it.
+    unknown_forms: dict[str, dict[str, TextForm]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     # The business meaning it is one of (Meaning, knowledge/meanings.py): a person linked
     # it, with evidence and scope. Additive: a release that does not know it keeps it.
     meaning_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -637,6 +643,12 @@ class MetricKnowledge(Persisted):
     declined: list[MetricComputation] = []
     # Its words in the knowledge's other languages (TextForm), by language.
     i18n: dict[str, TextForm] = {}
+    # And each of its unknowns', by that unknown's words, then language: a description
+    # alone (forms.py, kind "unknown"), written for those words (its basis). Additive: a
+    # release that does not know it keeps it.
+    unknown_forms: dict[str, dict[str, TextForm]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     # The business meaning it is one of (Meaning, knowledge/meanings.py): a person linked
     # it, with evidence and scope. Additive: a release that does not know it keeps it.
     meaning_id: str | None = Field(default=None, exclude_if=lambda value: value is None)

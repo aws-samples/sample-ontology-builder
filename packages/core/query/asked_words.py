@@ -98,6 +98,13 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "All {word}",
         "ja": "すべての{word}",
     },
+    # One of a table's columns a default filter is held on (scope_choice.uncovered_choice).
+    "column_scope_option": {"ko": "{word} 기준", "en": "By {word}", "ja": "{word}基準"},
+    "column_scope_rows": {
+        "ko": "{table}의 {word}이(가) {values}인 행",
+        "en": "Rows of {table} whose {word} is {values}",
+        "ja": "{table}の{word}が{values}の行",
+    },
     "document_definition": {
         "ko": "문서의 정의 ({word})",
         "en": "Document definition ({word})",

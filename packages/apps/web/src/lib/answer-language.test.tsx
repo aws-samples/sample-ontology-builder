@@ -150,7 +150,8 @@ test('different knowledge versions and custom measure names are not substituted'
   expect(answerLanguage(custom, snapshot, 'en').columns).toEqual(custom.columns);
 });
 
-test("a note's and a refusal's knowledge names are shown in the reader's language", () => {
+test("a note's and a refusal's knowledge names are shown in the reader's language", async () => {
+  await act(() => i18n.changeLanguage('ja'));
   const source = {
     ...answer,
     notes: [
@@ -167,6 +168,7 @@ test("a note's and a refusal's knowledge names are shown in the reader's languag
         text: '',
       },
       { code: 'other', params: { column: '모르는 이름' }, text: '' },
+      { code: 'group.no_value', params: { column: '청구일', shown: '(값 없음)' }, text: '' },
     ],
     refusal: { code: 'spec.not_numeric', params: { column_label: '청구일', what: '청구서' } },
   } as unknown as Answer;
@@ -178,6 +180,7 @@ test("a note's and a refusal's knowledge names are shown in the reader's languag
     { value: '청구서', metric: '請求書数' },
     { asked: { code: 'x', params: { column: '請求日' }, text: '' } },
     { column: '모르는 이름' },
+    { column: '請求日', shown: '(値なし)' },
   ]);
   expect(displayed.refusal?.params).toEqual({ column_label: '請求日', what: '청구서' });
   expect(source.notes[0].params.table).toBe('청구서');

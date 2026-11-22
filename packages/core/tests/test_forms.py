@@ -323,3 +323,40 @@ def test_an_overlong_generated_name_does_not_replace_a_valid_form():
 )
 def test_ideographs_alone_are_japanese_where_the_base_is_not(question, base, language):
     assert forms.question_language(question, base) == language
+
+
+def test_a_metrics_unknowns_are_said_in_each_language_and_fall_away_with_their_words():
+    """What a metric's analysis could not tell of it is shown beside its answers and on its
+    table: each unknown is an item of its own (a description), written for its words,
+    kept on the metric by them, and gone once they change."""
+    said = "active=1이 활성을 뜻한다고 보았으나 출처 설명으로 확인되지 않았다."
+    other = "환불 여부를 나타내는 컬럼이 없다."
+    snapshot = knowledge()
+    metric = snapshot.metrics[0].model_copy(update={"unknowns": [said, other]})
+    snapshot = snapshot.model_copy(update={"metrics": [metric]})
+    asked = [i for i, lang in missing(snapshot, ["ko", "en"]) if i.kind == "unknown"]
+    assert [(i.description, i.about, i.label) for i in asked] == [
+        (said, "매출", ""),
+        (other, "매출", ""),
+    ]
+    english = "Assumed active=1 means active; no source description confirms it."
+    written, dropped = forms.with_generated(
+        snapshot,
+        [generated(snapshot, "unknown", forms.unknown_id(metric, said), "en", description=english)],
+    )
+    assert dropped == 0
+    kept = written.metrics[0]
+    assert forms.unknown_words(kept, "en") == [english, other]
+    assert forms.unknown_words(kept, "ko") == [said, other]
+    assert [i.id for i, _ in missing(written, ["en"]) if i.kind == "unknown"] == [
+        forms.unknown_id(metric, other)
+    ]
+    # Settled again, unchanged; its words changed, its form goes with them.
+    assert settled(written).metrics[0].unknown_forms == kept.unknown_forms
+    reworded = written.model_copy(
+        update={"metrics": [kept.model_copy(update={"unknowns": ["다른 문장", other]})]}
+    )
+    assert settled(reworded).metrics[0].unknown_forms == {}
+    # A re-analysis keeping the same words keeps their forms.
+    again = carried(snapshot, written)
+    assert forms.unknown_words(again.metrics[0], "en") == [english, other]

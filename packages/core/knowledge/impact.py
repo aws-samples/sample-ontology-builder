@@ -67,6 +67,8 @@ def _records(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, di
     def put(kind: str, key: str, label: str, record: BaseModel) -> None:
         content = record.model_dump(mode="json")
         content["$i18n"] = content.pop("i18n", {})
+        if "unknown_forms" in content:  # a metric's unknowns' (forms.unknown_id)
+            content["$i18n"] = {**content["$i18n"], "$unknowns": content.pop("unknown_forms")}
         found[(kind, key)] = (label, content)
 
     for table in snapshot.tables:

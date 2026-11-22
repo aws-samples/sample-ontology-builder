@@ -49,7 +49,9 @@ KINDS: tuple[Kind, ...] = (
 # The kinds of words that are not a snapshot's items, prepared the same way where they are
 # made (core.documents.texts): what a document's analysis states (a statement: its word
 # and what it says of it) and its summary. A person edits no form of these.
-TextKind = Kind | Literal["statement", "summary", "document_text"]
+# And of a snapshot's, what a metric's analysis could not tell of it (an unknown: one
+# sentence, said as a description), kept on the metric by its words (unknown_id).
+TextKind = Kind | Literal["statement", "summary", "document_text", "unknown"]
 # The words of each kind, as its forms hold them: a relation has a label alone, a table
 # and a relation type no synonyms. A term's label is the term, its description its meaning.
 FIELDS: dict[TextKind, tuple[str, ...]] = {
@@ -65,6 +67,7 @@ FIELDS: dict[TextKind, tuple[str, ...]] = {
     # Any other words a document's analysis writes (its overview, a relation's label, an
     # attribute's name, a page's reading): one text, said as a description.
     "document_text": ("description",),
+    "unknown": ("description",),
 }
 # What a form holds at most: synonyms past this are not the item's names but a list.
 MOST_SYNONYMS = 8
@@ -100,6 +103,22 @@ def basis(label: str, description: str, synonyms: Iterable[str]) -> str:
     return hashlib.sha256(said.encode()).hexdigest()[:16]
 
 
+def unknown_id(metric: MetricKnowledge, text: str) -> str:
+    """One of a metric's unknowns as an item (kind "unknown"): the metric's id and the
+    digest of its words. Its forms are kept on the metric by those words
+    (MetricKnowledge.unknown_forms), each written for them (its basis)."""
+    return f"{metric.id}#{basis('', text, ())}"
+
+
+def unknown_words(metric: MetricKnowledge, language: str) -> list[str]:
+    """A metric's unknowns as said in `language`: each one's form there, else its own."""
+    said = []
+    for text in metric.unknowns:
+        form = metric.unknown_forms.get(text, {}).get(language)
+        said.append(form.description if form is not None and form.description else text)
+    return said
+
+
 def _words(kind: Kind, model: Any) -> tuple[str, str, tuple[str, ...]]:
     if kind == "term":
         return model.term, model.meaning, tuple(model.synonyms)
@@ -124,6 +143,18 @@ def items(snapshot: KnowledgeSnapshot) -> list[Item]:
             put("column", f"{table.id}.{column.name}", column, table.label or table.name)
     for metric in snapshot.metrics:
         put("metric", metric.id, metric)
+        for text in dict.fromkeys(metric.unknowns):
+            found.append(
+                Item(
+                    "unknown",
+                    unknown_id(metric, text),
+                    "",
+                    text,
+                    (),
+                    dict(metric.unknown_forms.get(text, {})),
+                    metric.label,
+                )
+            )
     for concept in snapshot.concepts:
         put("concept", concept.name, concept)
     for relation in snapshot.concept_relations:
@@ -140,7 +171,7 @@ def find(snapshot: KnowledgeSnapshot, kind: Kind, id_: str) -> Item | None:
 
 
 # Each item's forms rebuilt: (kind, id, base basis, forms) -> its new forms.
-Rebuild = Callable[[Kind, str, str, dict[str, TextForm]], dict[str, TextForm]]
+Rebuild = Callable[[TextKind, str, str, dict[str, TextForm]], dict[str, TextForm]]
 
 
 def rebuilt(snapshot: KnowledgeSnapshot, rebuild: Rebuild) -> KnowledgeSnapshot:
@@ -160,7 +191,19 @@ def rebuilt(snapshot: KnowledgeSnapshot, rebuild: Rebuild) -> KnowledgeSnapshot:
         result: TableKnowledge = own.model_copy(update={"columns": columns})
         return result
 
-    metrics: list[MetricKnowledge] = [of("metric", m.id, m) for m in snapshot.metrics]
+    def metric(m: MetricKnowledge) -> MetricKnowledge:
+        own = of("metric", m.id, m)
+        forms: dict[str, dict[str, TextForm]] = {}
+        for text in dict.fromkeys(m.unknowns):
+            held = m.unknown_forms.get(text, {})
+            if kept := rebuild("unknown", unknown_id(m, text), basis("", text, ()), dict(held)):
+                forms[text] = kept
+        if forms == m.unknown_forms:
+            return own
+        result: MetricKnowledge = own.model_copy(update={"unknown_forms": forms})
+        return result
+
+    metrics: list[MetricKnowledge] = [metric(m) for m in snapshot.metrics]
     concepts: list[Concept] = [of("concept", c.name, c) for c in snapshot.concepts]
     relations: list[ConceptRelation] = [of("relation", r.id, r) for r in snapshot.concept_relations]
     kinds: list[RelationType] = [of("relation_type", r.name, r) for r in snapshot.relation_types]
@@ -183,7 +226,9 @@ def settled(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     marked for review."""
     base = snapshot.base_language
 
-    def rebuild(kind: Kind, id_: str, now: str, forms: dict[str, TextForm]) -> dict[str, TextForm]:
+    def rebuild(
+        kind: TextKind, id_: str, now: str, forms: dict[str, TextForm]
+    ) -> dict[str, TextForm]:
         kept: dict[str, TextForm] = {}
         for lang, form in forms.items():
             if lang == base:
@@ -207,7 +252,9 @@ def carried(snapshot: KnowledgeSnapshot, previous: KnowledgeSnapshot | None) -> 
         return snapshot
     before = {(i.kind, i.id): i.forms for i in items(previous) if i.forms}
 
-    def rebuild(kind: Kind, id_: str, now: str, forms: dict[str, TextForm]) -> dict[str, TextForm]:
+    def rebuild(
+        kind: TextKind, id_: str, now: str, forms: dict[str, TextForm]
+    ) -> dict[str, TextForm]:
         return {**before.get((kind, id_), {}), **forms}
 
     return rebuilt(snapshot, rebuild)
@@ -309,7 +356,9 @@ def with_generated(
         by_item.setdefault((g.kind, g.id), []).append(g)
     taken = 0
 
-    def rebuild(kind: Kind, id_: str, now: str, forms: dict[str, TextForm]) -> dict[str, TextForm]:
+    def rebuild(
+        kind: TextKind, id_: str, now: str, forms: dict[str, TextForm]
+    ) -> dict[str, TextForm]:
         nonlocal taken
         written, n = taking(
             current_items[kind, id_], forms, by_item.get((kind, id_), []), snapshot.base_language

@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from core.knowledge.counted import counts_rows
 from core.knowledge.days import earliest_day, newest_day
+from core.knowledge.forms import unknown_words
 from core.knowledge.model import (
     JoinKnowledge,
     KnowledgeSnapshot,
@@ -29,6 +30,7 @@ from core.knowledge.sql import (
     is_number,
     rule_only,
 )
+from core.query.asked_words import READER
 from core.query.plan.bound import (
     Additivity,
     Aggregation,
@@ -397,7 +399,8 @@ def _measure(
         ]
         conditions = list(m.filters)
         below = _denominator(snapshot, m, metric) if divide else None
-        caveats = tuple(metric.unknowns)
+        # Said in the reader's language (its forms), as the note they are shown by.
+        caveats = tuple(unknown_words(metric, READER.get()))
     else:
         if not m.table or not m.aggregation:
             raise incomplete(snapshot, spec, m)
