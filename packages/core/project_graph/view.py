@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
-from core.project_graph.index import query_words, words_of
+from core.project_graph.index import query_words, searched, words_of
 from core.project_graph.model import (
     RANKING,
     GraphFragment,
@@ -239,7 +239,7 @@ def search(view: GraphView, query: str, *, kinds: frozenset[str] = frozenset()) 
     for n in view.nodes.values():
         if kinds and n.kind not in kinds:
             continue
-        text = words_of(n.label, n.description, n.properties.get("search_text", ""))
+        text = words_of(n.label, n.description, searched(n.properties))
         found = [word for word in words if word in text]
         if words and not found:
             continue

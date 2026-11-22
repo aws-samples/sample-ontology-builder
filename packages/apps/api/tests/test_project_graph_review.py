@@ -379,3 +379,50 @@ def test_selected_node_evidence_is_returned_even_outside_the_neighbor_page(app, 
     )
     assert following["nodes"] and following["next"] is None
     assert following["focus"] == first["focus"]
+
+
+def test_a_scoped_reader_neither_reads_nor_finds_what_is_withheld_in_another_language(
+    app, client, as_user
+):
+    """A reader kept to part of the data is shown a table's raw name and no descriptions,
+    in any language: none is left in a node's searched words (search_text), in what is
+    returned or in what a search finds by. A whole reader finds them in every language."""
+    from core.knowledge.model import TextForm
+
+    def form(label="", description=""):
+        return TextForm(label=label, description=description, origin="generated", basis="b")
+
+    project = client.post("/projects", json={"name": "Scoped words"}, headers=as_user("alice"))
+    project = project.json()["id"]
+    snapshot = publish_snapshot(app, project)
+    table = snapshot.tables[0].model_copy(
+        update={
+            "label": "고객",
+            "description": "고객 원장",
+            "synonyms": ["회원표"],
+            "i18n": {"en": form("Customer ledger", "Holds every wholesale contract")},
+        }
+    )
+    concept = snapshot.concepts[0].model_copy(
+        update={"i18n": {"ja": form("顧客", "契約の当事者である法人")}}
+    )
+    # The same version's snapshot, its words prepared, before anything has read it.
+    app.state.artifacts.put_json(
+        f"projects/{project}/snapshot-1.json",
+        snapshot.model_copy(update={"tables": [table], "concepts": [concept]}).model_dump_json(),
+    )
+    app.state.projects.add_member(project, "scoped", Role.VIEWER)
+    app.state.projects.set_scope(project, "scoped", DataScope(tables=frozenset({"crm.customers"})))
+    root = f"/projects/{project}/knowledge/project-graph"
+    withheld = ("Customer ledger", "wholesale", "契約の当事者", "회원표", "고객 원장")
+
+    overview = client.get(root, headers=as_user("scoped"))
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["nodes"]
+    assert not [word for word in withheld if word in overview.text]
+    for query in ("wholesale", "契約", "회원표"):
+        found = client.get(root, params={"query": query}, headers=as_user("scoped")).json()
+        assert found["nodes"] == [], query
+    for query, kind in (("wholesale", "table"), ("契約", "concept"), ("회원표", "table")):
+        found = client.get(root, params={"query": query}, headers=as_user("alice")).json()
+        assert any(n["kind"] == kind for n in found["nodes"]), query

@@ -645,6 +645,13 @@ def get_analysis(
                     "summary": "",
                     # Its words in other languages say what the summary says.
                     "summary_i18n": {},
+                    # And the other languages' words of what is withheld here: only a
+                    # page's reading (read from the page alone) stays.
+                    "document_texts": {
+                        id: forms
+                        for id, forms in analysis.document_texts.items()
+                        if id.startswith("page/")
+                    },
                     "entities": [],
                     "relations": [],
                     "statements": [],

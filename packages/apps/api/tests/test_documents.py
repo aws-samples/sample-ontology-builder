@@ -1504,3 +1504,49 @@ def test_a_scanned_page_is_read_by_the_documents_model_on_its_metered_client(
     )
     assert asked[0] == "test-model"
     assert spent and spent[0] == "documents"
+
+
+def test_a_reader_kept_to_part_of_the_data_gets_no_other_language_words_of_what_is_withheld(
+    app, client, project_id, as_user, monkeypatch
+):
+    """An analysis made with the project's knowledge loses its prose for a reader kept to
+    part of the data; its words in the other languages say the same, so they go with it,
+    and only a page's reading (read from the page alone) keeps its forms."""
+    from application.documents.document_store import load_analysis, save_analysis
+    from core.documents.model import TextForm
+    from core.query.firewall import DataScope
+
+    def form(words):
+        return TextForm(description=words, origin="generated", basis="b")
+
+    document_id = upload(app, client, project_id, as_user)
+    client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    )
+    files = app.state.document_files
+    analysis = load_analysis(files, project_id, document_id, 1)
+    save_analysis(
+        files,
+        analysis.model_copy(
+            update={
+                "knowledge_version": 1,
+                "document_texts": {
+                    "overview/purpose": {"en": form("withheld purpose")},
+                    "relation/r1": {"en": form("withheld relation")},
+                    "page/0/summary": {"en": form("page zero summary")},
+                },
+            }
+        ),
+    )
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    app.state.projects.set_scope(project_id, "vera", DataScope(tables=frozenset({"dw.sales"})))
+    monkeypatch.setattr(app.state.document_access, "allows", lambda *_: True)
+    base = f"/projects/{project_id}/documents/{document_id}"
+
+    scoped = client.get(f"{base}/analysis", headers=as_user("vera"))
+    assert scoped.status_code == 200
+    assert scoped.json()["overview"] is None
+    assert set(scoped.json()["document_texts"]) == {"page/0/summary"}
+    assert "withheld" not in scoped.text
+    whole = client.get(f"{base}/analysis", headers=as_user("alice")).json()
+    assert set(whole["document_texts"]) == {"overview/purpose", "relation/r1", "page/0/summary"}
