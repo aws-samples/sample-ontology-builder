@@ -241,6 +241,27 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
 
     @server.tool(annotations=READ)
     @limited
+    async def get_related_knowledge(
+        project_id: Id,
+        document_id: Id | None = None,
+        table: Words = "",
+        metric: Words = "",
+    ) -> dict[str, Any]:
+        """What one document, table or metric is connected to (name exactly one). Of a
+        document: the data its words were tied to, the other documents naming the same data,
+        things or terms (a term worded otherwise in another document first, both wordings),
+        and its definitions as compared with the data's metrics. Of a table or metric: the
+        documents about it, and of a metric how each document's definition compared. Wording
+        is compared as written; a difference is a lead to read both, not a decision."""
+        try:
+            return await project_graph.related(
+                api, project_id, document_id=document_id or "", table=table, metric=metric
+            )
+        except ValueError as error:
+            raise ToolError(str(error)) from error
+
+    @server.tool(annotations=READ)
+    @limited
     async def get_source_context(
         project_id: Id,
         version: Version | None = None,

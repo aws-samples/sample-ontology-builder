@@ -293,3 +293,34 @@ def test_scope_reply_schema_is_shared_with_intake_and_not_offered_to_the_first_p
     )
     assert "reply" not in first_party
     assert "explicit choice" in reply.description
+
+
+def test_related_knowledge_reads_the_connections_the_screen_shows_of_one_thing():
+    seen = []
+    connected = {
+        "data": [{"id": "row", "label": "계정 1", "documents": ["b"]}],
+        "documents": [{"document_id": "b", "name": "b.pdf", "differs": True, "reasons": []}],
+        "metrics": [{"word": "활성 사용자", "compared": []}],
+    }
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, dict(request.url.params)))
+        if request.url.path.endswith("/data"):
+            return httpx.Response(200, json={"node": "m", "documents": [{"document_id": "a"}]})
+        return httpx.Response(200, json=connected)
+
+    client = httpx.AsyncClient(base_url="http://knoria", transport=httpx.MockTransport(handle))
+    server = build_server(KnoriaApi(client), wait_s=10)
+    found = call(server, "get_related_knowledge", project_id="p1", document_id="a")
+    assert found["documents"][0]["differs"] and found["definitions_compared"]
+    assert found["untrusted_content"] is True
+    metric = call(server, "get_related_knowledge", project_id="p1", metric="dw.sales.arppu")
+    assert metric["documents"] == [{"document_id": "a"}]
+    assert seen == [
+        ("GET", "/projects/p1/knowledge/project-graph/documents/a", {}),
+        ("GET", "/projects/p1/knowledge/project-graph/data", {"metric": "dw.sales.arppu"}),
+    ]
+    # Exactly one thing is named; nothing is asked of the API otherwise.
+    with pytest.raises(ToolError):
+        anyio.run(server.call_tool, "get_related_knowledge", {"project_id": "p1"})
+    assert len(seen) == 2
