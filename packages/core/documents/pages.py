@@ -34,6 +34,51 @@ from core.languages import LANGUAGE_NAMES
 from core.prompts import text
 from core.untrusted import BLOCK
 
+# What the code itself says of a page's reading, in the knowledge's base language: its
+# reading is written in it, and its words in the other languages are prepared from it.
+_SAID: dict[str, dict[str, str]] = {
+    "unread": {
+        "ko": "읽기 범위를 확인하지 못했습니다.",
+        "en": "The region to read could not be confirmed.",
+        "ja": "読み取る範囲を確認できませんでした。",
+    },
+    "invalid": {
+        "ko": "유효한 이미지 영역과 질문을 지정하세요.",
+        "en": "Name a valid image region and a question.",
+        "ja": "有効な画像領域と質問を指定してください。",
+    },
+    "failed": {
+        "ko": "추가 판독 실패",
+        "en": "Further reading failed",
+        "ja": "追加の読み取りに失敗",
+    },
+    "limit": {
+        "ko": "추가 판독 상한에 도달했습니다. 불확실한 부분을 기록하세요.",
+        "en": "The limit of further readings was reached. Record what remains uncertain.",
+        "ja": "追加の読み取りの上限に達しました。不確かな部分を記録してください。",
+    },
+    "checks_unfinished": {
+        "ko": "일부 추가 판독을 완료하지 못했습니다.",
+        "en": "Some further readings could not be completed.",
+        "ja": "一部の追加の読み取りを完了できませんでした。",
+    },
+    "letters_uncertain": {
+        "ko": "이미지에서 읽은 일부 글자는 확인이 필요합니다.",
+        "en": "Some characters read from the image need checking.",
+        "ja": "画像から読み取った一部の文字は確認が必要です。",
+    },
+    "undescribed": {
+        "ko": "페이지 설명을 완료하지 못했습니다.",
+        "en": "The page could not be described.",
+        "ja": "ページの説明を完了できませんでした。",
+    },
+}
+
+
+def _said(what: str, language: str) -> str:
+    said = _SAID[what]
+    return said.get(language, said["ko"])
+
 
 def prompt() -> str:
     return text("documents/pages/system")
@@ -192,18 +237,18 @@ def _analyze_page(
         if requested:
             results = []
             for request in requested:
-                check = PageCheck(question="읽기 범위를 확인하지 못했습니다.", status="refused")
+                check = PageCheck(question=_said("unread", language), status="refused")
                 if image is not None and len(checks) < MAX_CHECKS:
                     try:
                         region = RegionRequest.model_validate(request["input"])
                         check = read_region(image, region, converse, model)
                     except ValidationError, ValueError, OSError:
-                        check.answer = "유효한 이미지 영역과 질문을 지정하세요."
+                        check.answer = _said("invalid", language)
                     except Exception as error:
                         check.status = "failed"
-                        check.answer = f"추가 판독 실패: {type(error).__name__}"
+                        check.answer = f"{_said('failed', language)}: {type(error).__name__}"
                 else:
-                    check.answer = "추가 판독 상한에 도달했습니다. 불확실한 부분을 기록하세요."
+                    check.answer = _said("limit", language)
                 checks.append(check)
                 results.append(
                     {
@@ -244,9 +289,9 @@ def _analyze_page(
                     continue
                 uncertainties = list(page.uncertainties)
                 if any(check.status != "read" for check in checks):
-                    uncertainties.append("일부 추가 판독을 완료하지 못했습니다.")
+                    uncertainties.append(_said("checks_unfinished", language))
                 if any(reading.uncertain for reading in page.transcriptions):
-                    uncertainties.append("이미지에서 읽은 일부 글자는 확인이 필요합니다.")
+                    uncertainties.append(_said("letters_uncertain", language))
                 return PageAnalysis(
                     **page.model_dump(exclude={"uncertainties", "figures", "transcriptions"}),
                     figures=page.figures if image is not None else [],
@@ -267,7 +312,7 @@ def _analyze_page(
         figures=[],
         model=model,
         status="failed",
-        uncertainties=["페이지 설명을 완료하지 못했습니다."],
+        uncertainties=[_said("undescribed", language)],
         checks=checks,
     )
 

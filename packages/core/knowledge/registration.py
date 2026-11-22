@@ -7,9 +7,19 @@ from pydantic import BaseModel, Field
 from core.knowledge.model import KnowledgeSnapshot, MetricComputation
 
 
+class Said(BaseModel):
+    """A decision's question and reason as code says them: a code and its words, which
+    the screen says in the reader's language (review decisionText); `question` and
+    `reason` are the same in Korean."""
+
+    code: Literal["metric_change", "default_filter_spread"]
+    params: dict[str, str | int] = Field(default_factory=dict)
+
+
 class DecisionNeed(BaseModel):
     question: str
     reason: str
+    said: Said | None = Field(default=None, exclude_if=lambda value: value is None)
     alternatives: list[str] = Field(min_length=2)
     affected: list[str] = Field(min_length=1)
     convention: str = ""

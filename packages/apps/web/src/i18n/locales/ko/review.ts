@@ -42,6 +42,12 @@ export default {
     valueReason: '실행 중인 정책의 근거가 원천 설명과 충돌합니다.',
     identityTitle: '{{name}}: 대체 식별자',
     identityReason: '다른 컬럼으로 식별하면 고유 개체 수가 달라질 수 있습니다.',
+    metricChangeTitle: '{{name}}: 계산 기준을 바꿀까요?',
+    metricChangeReason: '사용 중인 지표의 계산 정의가 새 분석 결과와 다릅니다.',
+    defaultFilterSpreadTitle:
+      "기본 필터 '{{term}}'을(를) 아직 걸지 않은 표 {{count}}개에도 걸까요?",
+    defaultFilterSpreadReason:
+      "'{{term}}'이(가) 정해 둔 컬럼과 같은 개념의 컬럼이 이 표들에도 있지만 기본 필터에 들어 있지 않아, 그 표를 읽는 답은 필터 없이 셉니다: {{columns}}",
     pendingReason: '프로젝트 기준에 반영하기 위해 준비한 변경입니다.',
     currentDefinition: '현재 프로젝트 정의',
     originalEvidence: '결정과 근거 원문 보기',

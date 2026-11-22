@@ -1,0 +1,23 @@
+import i18n, { locale } from '../i18n';
+import ko from '../i18n/locales/ko/sources';
+
+// The phrases code writes a comparison's reason with, longest first: a phrase inside
+// another is said after it.
+const phrases = (
+  Object.entries(ko.definitionReason) as [keyof typeof ko.definitionReason, string][]
+).sort(([, a], [, b]) => b.length - a.length);
+
+/**
+ * A metric comparison's reason (core.knowledge.definition_structure,
+ * application.knowledge.document_definitions) in the reader's language. Code writes it in
+ * Korean from a closed set of phrases around names, conditions and figures, stored as it
+ * was written: each phrase is said in the reader's language, the names and figures kept.
+ */
+export function reasonText(reason: string, language: string = locale()): string {
+  if (!reason || language === 'ko') return reason;
+  let said = reason;
+  for (const [key, phrase] of phrases)
+    if (said.includes(phrase))
+      said = said.split(phrase).join(i18n.t(`sources:definitionReason.${key}`, { lng: language }));
+  return said;
+}

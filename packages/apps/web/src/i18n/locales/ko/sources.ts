@@ -576,4 +576,31 @@ export default {
     capturing: '테이블 정보를 가져오는 중',
     create: '연결하고 가져오기',
   },
+  // A metric comparison's reason, as code writes it in Korean around names and figures
+  // (core.knowledge.definition_structure, document_definitions): each phrase in this
+  // language (definition-reasons.reasonText).
+  definitionReason: {
+    pending: '비교 보류: ',
+    notMapped: '정의를 카탈로그로 옮기지 못함',
+    notRead: '정의를 구조로 읽지 못함',
+    otherSubject: '다른 대상: ',
+    documentAdds: '문서는 조건을 더합니다: ',
+    onlyDocument: '문서에만 있는 조건: ',
+    onlyMetric: '지표에만 있는 조건: ',
+    aggregation: '집계가 다릅니다: 문서 ',
+    metricSide: ', 지표 ',
+    same: '정의가 같습니다',
+    otherColumn: '같은 조건의 다른 컬럼: 문서 ',
+    measuredSame: '데이터로 측정해 같습니다 ',
+    measuredDifferent: '데이터로 측정해 다릅니다: 문서 ',
+    unmeasured: ' (측정하지 못함)',
+    noMeans: '측정 수단 없음',
+    otherSources: '다른 소스의 테이블',
+    largeTables: '행 수를 모르거나 큰 테이블',
+    otherTableCondition: '다른 테이블의 조건이 있어 같은 조건으로 셀 수 없음',
+    notComputable: '계산할 수 없는 정의',
+    unknownScan: '읽을 양을 미리 알 수 없음',
+    overLimit: '읽을 양이 한도를 넘음 ',
+    failed: '측정 실패',
+  },
 } as const;

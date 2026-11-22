@@ -895,4 +895,8 @@ export default {
   '이미지 {{value0}}개는 함께 올라오지 않아 alt 텍스트만 반영했습니다.':
     '画像 {{value0}} 件は一緒にアップロードされなかったため、alt テキストだけを反映しました。',
   '묶음 {{value0}}: {{value1}}': 'まとまり {{value0}}: {{value1}}',
+  '대화에서 배운 용어: {{value0}}': '会話で学んだ用語: {{value0}}',
+  'Knoria AI와의 대화: {{value0}}': 'Knoria AIとの会話: {{value0}}',
+  '{{value0}} · DB 연결': '{{value0}} · DB接続',
+  '변경 {{value0}}개': '変更 {{value0}}件',
 } satisfies Record<keyof typeof ko, string>;

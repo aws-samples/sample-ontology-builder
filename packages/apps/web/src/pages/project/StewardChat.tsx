@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Check, Database, GitPullRequestArrow, Minus, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState, type PointerEvent, memo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { changeSetTitle } from '../../lib/server-messages';
 import {
   describeChange,
   reviewReading,
@@ -112,7 +113,9 @@ function Waiting({ ids, pending, label }: { ids: string[]; pending: ChangeSet[];
       <ul>
         {ids.map((id) => {
           const change = pending.find((c) => c.id === id);
-          return <li key={id}>{change ? change.title : t('steward.settledChange')}</li>;
+          return (
+            <li key={id}>{change ? changeSetTitle(change.title) : t('steward.settledChange')}</li>
+          );
         })}
       </ul>
     </div>

@@ -27,6 +27,8 @@ export type Decision = {
   defer_reason?: string;
   aliases?: string[];
   changes?: Change[];
+  /** A registry decision's title and reason as code says them (registration.Said). */
+  said?: { code: string; params: Record<string, string | number> };
   definitions?: {
     word: string;
     documents: {
@@ -109,6 +111,17 @@ export function decisionDisplay(decision: Decision, snapshot?: KnowledgeSnapshot
         break;
       }
     }
+  } else if (decision.kind === 'registry' && decision.said?.code === 'metric_change') {
+    const { metric: id, name } = decision.said.params;
+    const found = metric(String(id));
+    title = i18n.t('review:decisionText.metricChangeTitle', {
+      name: found ? shownLabel(found, found.name) : name,
+    });
+    reason = i18n.t('review:decisionText.metricChangeReason');
+  } else if (decision.kind === 'registry' && decision.said?.code === 'default_filter_spread') {
+    const { term, count, columns } = decision.said.params;
+    title = i18n.t('review:decisionText.defaultFilterSpreadTitle', { term, count });
+    reason = i18n.t('review:decisionText.defaultFilterSpreadReason', { term, columns });
   } else if (decision.kind === 'pending' && decision.reason === ko.decisionText.pendingReason) {
     reason = i18n.t('review:decisionText.pendingReason');
   }

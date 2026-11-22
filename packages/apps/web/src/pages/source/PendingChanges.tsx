@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { changeSetTitle } from '../../lib/server-messages';
 import { Button } from '../../components/Button';
 import { describeChange, type Change, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { useDraft } from './DraftContext';
@@ -57,7 +58,7 @@ export function PendingChanges({
                 />
               )}
               <div>
-                <strong>{change.title}</strong>
+                <strong>{changeSetTitle(change.title)}</strong>
                 <small className="pending-origin">
                   {t(cameFrom(change.origin))} · {change.author} ·{' '}
                   {waitedSince().format(new Date(change.created_at))}

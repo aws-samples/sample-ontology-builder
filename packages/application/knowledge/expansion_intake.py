@@ -21,7 +21,7 @@ from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.edit import ConceptAdd, MetricAdd, MetricDefinition, RelationTypeAdd, TermAdd
 from core.knowledge.identifier_references import remap_references
 from core.knowledge.proposal_identity import fingerprint, source_family
-from core.knowledge.registration import DecisionNeed, classify
+from core.knowledge.registration import DecisionNeed, Said, classify
 
 log = logging.getLogger(__name__)
 
@@ -359,6 +359,10 @@ class ExpansionIntake:
                 DecisionNeed(
                     question=f"{existing.label or existing.name}: 계산 기준을 바꿀까요?",
                     reason="사용 중인 지표의 계산 정의가 새 분석 결과와 다릅니다.",
+                    said=Said(
+                        code="metric_change",
+                        params={"metric": existing.id, "name": existing.label or existing.name},
+                    ),
                     alternatives=["현재 계산 기준 유지", "새 정의의 영향을 확인한 뒤 적용"],
                     affected=[f"metric:{existing.id}"],
                     members=[existing.table],
@@ -457,15 +461,19 @@ class ExpansionIntake:
             if not missing:
                 continue
             tables = sorted({r.table for r in missing if r.table})
+            columns = ", ".join(f"{shown[r.table]}.{r.column}" for r in missing if r.table)
             need = DecisionNeed(
                 question=(
                     f"기본 필터 '{term.term}'을(를) 아직 걸지 않은 표 {len(tables)}개에도 걸까요?"
                 ),
                 reason=(
                     f"'{term.term}'이(가) 정해 둔 컬럼과 같은 개념의 컬럼이 이 표들에도 있지만 "
-                    "기본 필터에 들어 있지 않아, 그 표를 읽는 답은 필터 없이 셉니다: "
-                    + ", ".join(f"{shown[r.table]}.{r.column}" for r in missing if r.table)
+                    "기본 필터에 들어 있지 않아, 그 표를 읽는 답은 필터 없이 셉니다: " + columns
                 )[:1000],
+                said=Said(
+                    code="default_filter_spread",
+                    params={"term": term.term, "count": len(tables), "columns": columns[:800]},
+                ),
                 alternatives=["이 표들에도 기본 필터 적용", "지금처럼 정해 둔 표에만 적용"],
                 affected=[f"term:{term.term}"],
                 members=tables,

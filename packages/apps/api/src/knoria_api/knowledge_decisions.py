@@ -100,6 +100,9 @@ def all_decisions(
                 ),
                 "state": "deferred" if case.state == "deferred" else "open",
                 **({"definitions": definitions} if definitions else {}),
+                # Its title and reason as code says them (registration.Said), for the
+                # screen to say in the reader's language; none on what came before.
+                **({"said": need["said"]} if need.get("said") else {}),
             }
 
         with ThreadPoolExecutor(max_workers=8) as pool:

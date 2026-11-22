@@ -2,6 +2,7 @@ import { ReviewWorkbench } from '../source/ReviewWorkbench';
 import { Check, Search } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { changeSetTitle } from '../../lib/server-messages';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { Select } from '../../components/Select';
@@ -238,7 +239,7 @@ export function PendingReviewContent({
                       setReading(true);
                     }}
                   >
-                    <strong>{set.title}</strong>
+                    <strong>{changeSetTitle(set.title)}</strong>
                     <span>
                       {tk(cameFrom(set.origin))} · {set.author}
                     </span>
@@ -284,7 +285,7 @@ export function PendingReviewContent({
           <>
             {focused && (
               <>
-                <h3 tabIndex={-1}>{focused.title}</h3>
+                <h3 tabIndex={-1}>{changeSetTitle(focused.title)}</h3>
                 <p className="field-hint">
                   {tk(cameFrom(focused.origin))} · {focused.author} ·{' '}
                   {waitedSince().format(new Date(focused.created_at))}
