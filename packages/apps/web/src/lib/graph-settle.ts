@@ -20,6 +20,8 @@ export type SettleNode = {
   /** Where it starts. */
   x: number;
   y: number;
+  /** Already placed on screen: it stays where it is and only the others move. */
+  fixed?: boolean;
 };
 
 export type SettleLink = {
@@ -35,7 +37,7 @@ type Body = SettleNode & SimulationNodeDatum;
  * and links always come to the same places. Returns x, y for each node, in order.
  */
 export function settle(nodes: SettleNode[], links: SettleLink[]): number[] {
-  const bodies: Body[] = nodes.map((n) => ({ ...n }));
+  const bodies: Body[] = nodes.map((n) => (n.fixed ? { ...n, fx: n.x, fy: n.y } : { ...n }));
   const ties: (SimulationLinkDatum<Body> & { kind: SettleLink['kind'] })[] = links.map((l) => ({
     ...l,
   }));

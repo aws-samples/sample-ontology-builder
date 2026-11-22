@@ -183,6 +183,8 @@ export type GraphNode = {
   r: number;
   x: number;
   y: number;
+  /** Kept where it is drawn while a grown layout settles (use-graph-layout.ts). */
+  fixed?: boolean;
 };
 
 export type GraphEdge = {
