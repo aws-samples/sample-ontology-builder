@@ -180,3 +180,15 @@ def test_a_page_described_past_the_ceiling_is_asked_again_compactly(caplog):
     assert left.summary == "" and len(asked) == 2  # no third try: the text is still extracted
     [said] = [r.getMessage() for r in caplog.records if "page_undescribed" in r.getMessage()]
     assert json.loads(said.split(" ", 1)[1])["cut"] is True
+
+
+def test_what_the_code_says_of_a_page_it_could_not_read_is_in_the_knowledges_language():
+    """A page's reading is written in the knowledge's base language and its other
+    languages prepared from it: the code's own words of it are in that language too,
+    never Korean in an English project."""
+    for language, said in (
+        ("ko", "페이지 설명을 완료하지 못했습니다."),
+        ("en", "The page could not be described."),
+    ):
+        page = analyze_page(segment(5), None, lambda **r: cut(), "m", language)
+        assert page.status == "failed" and page.uncertainties == [said]

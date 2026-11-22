@@ -868,4 +868,10 @@ export default {
   '이미지 {{value0}}개는 함께 올라오지 않아 alt 텍스트만 반영했습니다.':
     '이미지 {{value0}}개는 함께 올라오지 않아 alt 텍스트만 반영했습니다.',
   '묶음 {{value0}}: {{value1}}': '묶음 {{value0}}: {{value1}}',
+  // Change-set titles code writes (question_terms, knowledge_chat, source_knowledge,
+  // knowledge_changes).
+  '대화에서 배운 용어: {{value0}}': '대화에서 배운 용어: {{value0}}',
+  'Knoria AI와의 대화: {{value0}}': 'Knoria AI와의 대화: {{value0}}',
+  '{{value0}} · DB 연결': '{{value0}} · DB 연결',
+  '변경 {{value0}}개': '변경 {{value0}}개',
 } as const;

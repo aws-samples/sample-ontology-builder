@@ -43,3 +43,8 @@ export function serverMessage(text: string): string | undefined {
     interpolation: { escapeValue: false },
   }) as string;
 }
+
+/** A change set's title in the reader's language where code wrote it (a term learned in
+ * a conversation, a steward conversation, a DB link, a count of changes); a person's own
+ * title as written. */
+export const changeSetTitle = (title: string): string => serverMessage(title) ?? title;

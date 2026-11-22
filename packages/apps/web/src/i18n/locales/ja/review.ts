@@ -47,6 +47,12 @@ export default {
     valueReason: '適用中のポリシーの根拠がソースの説明と矛盾しています。',
     identityTitle: '{{name}}：代替識別子',
     identityReason: '別のカラムで識別すると、一意なエンティティ数が変わる可能性があります。',
+    metricChangeTitle: '{{name}}: 計算基準を変更しますか?',
+    metricChangeReason: '使用中の指標の計算定義が、新しい分析結果と異なります。',
+    defaultFilterSpreadTitle:
+      '既定のフィルター「{{term}}」を、まだ適用していない{{count}}個の表にも適用しますか?',
+    defaultFilterSpreadReason:
+      '「{{term}}」を設定した列と同じ概念の列がこれらの表にもありますが、既定のフィルターに含まれていないため、それらの表を読む回答はフィルターなしで集計されます: {{columns}}',
     pendingReason: 'プロジェクトのナレッジに反映するために準備された変更です。',
     currentDefinition: '現在のプロジェクトの定義',
     originalEvidence: '決定と根拠の原文を表示',

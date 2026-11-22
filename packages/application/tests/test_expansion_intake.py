@@ -473,6 +473,13 @@ def test_a_default_filter_s_unreached_columns_are_one_decision_for_a_person():
     found = [registry.candidate("p", d) for d in decisions]
     [gap] = [c for c in found if c.kind == "term"]
     assert gap.target == "우리 회사"
+    # Its question as code says it too, for the screen to say in the reader's language.
+    rows, _ = registry.records.page("p", "DECISION_CONTEXT#", 100, "")
+    [need] = [r.data["need"] for r in rows if r.data.get("need", {}).get("said")]
+    assert need["said"] == {
+        "code": "default_filter_spread",
+        "params": {"term": "우리 회사", "count": 1, "columns": "uploads.customer_id"},
+    }
     # Another source's analysis proposes nothing for these tables.
     assert all(
         registry.candidate("p", d).kind != "term"

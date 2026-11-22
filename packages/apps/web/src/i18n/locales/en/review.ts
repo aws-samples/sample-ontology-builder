@@ -49,6 +49,11 @@ export default {
     valueReason: 'The evidence for the current policy conflicts with the source description.',
     identityTitle: '{{name}}: alternative identifier',
     identityReason: 'Using another column to identify entities may change the distinct count.',
+    metricChangeTitle: '{{name}}: change how it is calculated?',
+    metricChangeReason: 'A metric in use is defined differently by the new analysis.',
+    defaultFilterSpreadTitle: "Apply the default filter '{{term}}' to {{count}} more tables too?",
+    defaultFilterSpreadReason:
+      "These tables have a column of the same concept as the one '{{term}}' is set on, but the default filter does not cover them, so answers reading them count without it: {{columns}}",
     pendingReason: 'These changes are prepared for inclusion in the project knowledge.',
     currentDefinition: 'Current project definition',
     originalEvidence: 'View original decision and evidence',

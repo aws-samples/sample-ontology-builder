@@ -931,4 +931,8 @@ export default {
   '이미지 {{value0}}개는 함께 올라오지 않아 alt 텍스트만 반영했습니다.':
     '{{value0}} images were not uploaded with it, so only their alt text was used.',
   '묶음 {{value0}}: {{value1}}': 'Batch {{value0}}: {{value1}}',
+  '대화에서 배운 용어: {{value0}}': 'Term learned in a conversation: {{value0}}',
+  'Knoria AI와의 대화: {{value0}}': 'Conversation with Knoria AI: {{value0}}',
+  '{{value0}} · DB 연결': '{{value0}} · DB connection',
+  '변경 {{value0}}개': '{{value0}} changes',
 } satisfies Record<keyof typeof ko, string>;
