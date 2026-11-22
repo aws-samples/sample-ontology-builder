@@ -103,8 +103,17 @@ for (const viewport of [
     // The run's strip (state, bar, facts), held across tabs above what scrolls.
     const overview = dialog.locator('.collection-hero');
     const filters = dialog.locator('.collection-filters');
-    // Measured once the window has settled (its fonts and the run's strip laid out).
+    // Measured once the window has settled (its fonts and the run's strip laid out, and
+    // its content's opening, 8px up, run out: on a slow runner it outlasts a quiet 200ms).
     await page.evaluate(() => document.fonts.ready);
+    await dialog.evaluate((el) =>
+      Promise.all(
+        el
+          .getAnimations({ subtree: true })
+          .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+          .map((animation) => animation.finished),
+      ),
+    );
     await expect
       .poll(async () => {
         const first = (await overview.boundingBox())?.y;
