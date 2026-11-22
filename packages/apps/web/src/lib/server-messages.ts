@@ -20,8 +20,17 @@ const templates = Object.keys(messages)
       names.push(match[1]);
       offset = match.index + match[0].length;
     }
-    return { key, names, expression: new RegExp(expression + escape(key.slice(offset)) + '$') };
+    // A key ending in a value wraps another host message there ("변경 {{value0}}: …").
+    const tail = offset === key.length ? names[names.length - 1] : undefined;
+    return {
+      key,
+      names,
+      tail,
+      expression: new RegExp(expression + escape(key.slice(offset)) + '$'),
+    };
   });
+const HANGUL = /[가-힣]/;
+const CODE = /^\[[a-z_]+(?:\.[a-z_]+)+\]\s*/;
 
 /** Undefined means this is not a known host message: preserve it as received. */
 export function serverMessage(text: string): string | undefined {
@@ -33,6 +42,12 @@ export function serverMessage(text: string): string | undefined {
     const parts = matched.expression.exec(text)!;
     key = matched.key;
     values = Object.fromEntries(matched.names.map((name, index) => [name, parts[index + 1]]));
+    // The wrapped message in the reader's language too; a name or a diagnostic as written.
+    const { tail } = matched;
+    const inner = tail ? values[tail] : '';
+    if (tail && inner.length < text.length && HANGUL.test(inner)) {
+      values[tail] = serverMessage(inner.replace(CODE, '')) ?? inner;
+    }
   }
   return i18n.t(key as never, {
     ns: 'server',

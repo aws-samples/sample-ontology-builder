@@ -951,4 +951,555 @@ export default {
     'Where the data of {{value0}} is stored is not known.',
   '{{value0}}개 테이블을 읽지 못했습니다: {{value1}}':
     '{{value0}} tables could not be read: {{value1}}',
+  // Question, turn and path failures (question_runner, agent_loop, paths, intent, direct, sparql, Ontop, MCP client, Athena scan).
+  '모델 응답 연결이 완료 전에 끝났습니다.':
+    'The model response connection ended before it finished.',
+  '쿼리가 스캔 상한({{value0}}GB)을 넘어 멈췄습니다. 기간이나 조건을 좁혀 주세요.':
+    'The query stopped after passing the scan limit ({{value0}} GB). Narrow the period or conditions.',
+  '답변을 이어 쓸 수 있는 작업 한도에 도달했습니다. 다시 질문해 주세요.':
+    'The work limit for continuing the answer was reached. Please ask again.',
+  '답변 생성이 길이 한도에서 중단되었습니다. 다시 질문해 주세요.':
+    'The answer stopped at the length limit. Please ask again.',
+  '이 대화 차례에서 Ontop이 이미 실패해 건너뜁니다.':
+    'Ontop already failed in this conversation turn, so it is skipped.',
+  'Ontop이 매핑만으로 빈 결과를 증명했습니다: 질의가 그래프에 없는 것을 묻습니다.':
+    'Ontop proved an empty result from the mapping alone: the query asks for something not in the graph.',
+  '{{value0}}: GROUP BY가 두지 않는 값을 SELECT가 읽습니다(묶는 식은 GROUP BY (식 AS ?v)로 이름 붙여야 합니다).':
+    '{{value0}}: SELECT reads a value GROUP BY does not keep (a grouping expression must be named with GROUP BY (expression AS ?v)).',
+  '{{value0}}: 이 경로에서는 조인으로 닿은 행을 세거나 더하지 않습니다(그 테이블의 행이 아니라 조인된 행입니다).':
+    "{{value0}}: this path does not count or sum rows reached through a join (they are joined rows, not that table's rows).",
+  '{{value0}}: 같은 이름의 지표가 이 경로로 읽을 수 없는 테이블에도 있어, 어느 것을 묻는지 여기서 정하지 않습니다.':
+    '{{value0}}: a metric with the same name is also on a table this path cannot read, so which one is asked is not decided here.',
+  'Ontop의 SQL이 SPARQL이 고른 값보다 적은 컬럼을 돌려줍니다: 묶는 기준이 번역에서 빠졌습니다.':
+    "Ontop's SQL returns fewer columns than the values SPARQL chose: a grouping was lost in translation.",
+  '질문을 중지했습니다.': 'The question was stopped.',
+  '테이블 {{value0}}개로 답하지 못해 {{value1}}개로 넓혀 다시 물으려 했지만, 질문에 싣는 지식이 재시도 한도(약 {{value2}} 토큰) 안에 들지 않아 다시 묻지 않았습니다. 첫 시도의 결과입니다.':
+    "It could not answer with {{value0}} tables and tried to ask again with {{value1}}, but the knowledge sent with the question did not fit the retry limit (about {{value2}} tokens), so it was not asked again. This is the first attempt's result.",
+  '이 환경에는 Ontop이 없습니다.': 'Ontop is not available in this environment.',
+  '되물은 질문을 찾을 수 없습니다.': 'The question that was asked back could not be found.',
+  '{{value0}}의 소스 {{value1}}가 없습니다.': '{{value0}} has no source {{value1}}.',
+  'Ontop의 SQL이 지식 v{{value0}}이 아닌 {{value1}}의 매핑으로 번역됐습니다.':
+    "Ontop's SQL was translated with the mapping of {{value1}}, not knowledge v{{value0}}.",
+  'Ontop의 SQL이 매핑에 없는 {{value0}}을(를) 읽습니다.':
+    "Ontop's SQL reads {{value0}}, which is not in the mapping.",
+  'Ontop의 SQL이 {{value0}}에 없는 컬럼을 읽습니다: {{value1}}':
+    "Ontop's SQL reads columns not in {{value0}}: {{value1}}",
+  '질문이 고르지 않은 {{value0}}을(를) 읽었습니다.':
+    'It read {{value0}}, which the question did not choose.',
+  '질문이 고르지 않은 서비스의 {{value0}}을(를) 읽었습니다.':
+    'It read {{value0}} of a service the question did not choose.',
+  '모델이 SQL을 쓰지 않았습니다.': 'The model did not write SQL.',
+  'SQL 답이 형식에 맞지 않습니다: {{value0}}':
+    'The SQL answer is not in the expected format: {{value0}}',
+  '모델이 질문을 해석하지 못했습니다.': 'The model could not interpret the question.',
+  '물리 테이블 이름 대신 카탈로그에 표시된 테이블 id를 그대로 사용하세요.':
+    'Use the table id shown in the catalog as is, not the physical table name.',
+  '해석 결과가 형식에 맞지 않습니다(필드: {{value0}}).':
+    'The interpretation is not in the expected format (fields: {{value0}}).',
+  'Ontop이 SQL 하나로 번역하지 못했습니다 (NATIVE {{value0}}개).':
+    'Ontop could not translate it into a single SQL (NATIVE {{value0}}).',
+  '모델이 SPARQL을 쓰지 않았습니다.': 'The model did not write SPARQL.',
+  '모델의 답이 출력 한도에서 잘렸습니다.': "The model's answer was cut at the output limit.",
+  'MCP 요청을 처리하지 못했습니다.': 'The MCP request could not be processed.',
+  'MCP 응답 형식이 올바르지 않습니다.': 'The MCP response format is not valid.',
+  'MCP 응답을 받지 못했습니다. 대화 이력을 확인해 주세요.':
+    'No MCP response was received. Check the conversation history.',
+  'MCP 원본 데이터가 온전하지 않습니다.': 'The MCP source data is incomplete.',
+  '답을 저장하지 못했습니다: {{value0}}': 'The answer could not be saved: {{value0}}',
+  '이미 선택한 조건을 계산에 적용하지 못했습니다. 같은 선택을 다시 요청하지 않고 중단했습니다.':
+    'The conditions already selected could not be applied to the calculation. It stopped rather than ask for the same choice again.',
+  '넓힌 후보(테이블 {{value0}}개) 중 한도 안에 드는 것이 처음 물은 테이블과 같아 다시 묻지 않았습니다.':
+    'Of the widened candidates ({{value0}} tables), those within the limit were the same as the tables first asked with, so it was not asked again.',
+  '넓힌 후보(테이블 {{value0}}개)가 처음 물은 테이블과 같아 다시 묻지 않았습니다.':
+    'The widened candidates ({{value0}} tables) were the same as the tables first asked with, so it was not asked again.',
+  '행은 있지만 수치가 모두 비어 있습니다.': 'There are rows, but all their figures are empty.',
+  '{{value0}}: 해당 기준일까지 적재된 자료가 없습니다.':
+    '{{value0}}: no data has been loaded up to that reference date.',
+  '{{value0}}: 해당 기준일까지의 자료 범위를 확인하지 못했습니다.':
+    '{{value0}}: the data range up to that reference date could not be confirmed.',
+  '{{value0}}: 대화 {{value1}}가 없습니다.': '{{value0}}: conversation {{value1}} does not exist.',
+  '선택한 범위와 실제 조회 테이블이 다릅니다. 선택을 유지해 실행 명세를 수정해야 합니다.':
+    'The selected scope differs from the tables actually queried. The query spec must be corrected while keeping the selection.',
+  '응답 서버가 이 질문을 끝내지 못해 다음 질문으로 넘어갔습니다.':
+    'The response server did not finish this question, so it moved on to the next question.',
+  '에이전트 연결을 완료하지 못했습니다.': 'The agent connection could not be completed.',
+  '이 프로젝트에서 사용할 수 있는 질문 경로가 없습니다.':
+    'No question path is available in this project.',
+  '다른 실행이 이 턴을 처리 중입니다.': 'Another run is processing this turn.',
+  '질문 또는 되묻기 응답을 확인해 주세요.':
+    'Please check the question or the reply to the follow-up.',
+  '응답 연결이 끊겼습니다. 대화 이력에서 진행 상태를 확인해 주세요.':
+    'The response connection was lost. Check the progress in the conversation history.',
+  // Knowledge edits and promotion (edit.EditError, human_joins, partitions, change_store, knowledge_store, republish, references, sql).
+  '후보 준비 작업을 시작하지 못했습니다.': 'The candidate preparation could not be started.',
+  '검토 기억을 모두 읽지 못했습니다. 다시 시도하세요.':
+    'Not all review memories could be read. Please try again.',
+  '변경 기록을 모두 읽지 못했습니다. 다시 시도하세요.':
+    'Not all change records could be read. Please try again.',
+  '검토 기억의 범위가 맞지 않습니다.': "The review memory's scope does not match.",
+  '변경 기록의 범위가 맞지 않습니다.': "The change record's scope does not match.",
+  '저장된 분석에서 만든 검토 후보만 다시 준비할 수 있습니다.':
+    'Only a review candidate made from a saved analysis can be prepared again.',
+  '소스나 분석이 바뀌었습니다. 최신 분석의 후보를 확인해 주세요.':
+    'The source or analysis changed. Check the candidate of the latest analysis.',
+  '현재 적용된 지식이 없습니다.': 'There is no knowledge applied yet.',
+  '후보 준비 기록이 없습니다.': 'There is no record of the candidate preparation.',
+  '후보 준비 작업이 끝났거나 기한이 지났습니다.':
+    'The candidate preparation has finished or its deadline has passed.',
+  '후보 준비 기한 안에 새 검증을 시작할 시간이 부족합니다.':
+    "Not enough time is left before the candidate preparation's deadline to start a new verification.",
+  '후보의 분석이 바뀌었습니다.': "The candidate's analysis changed.",
+  '소스가 바뀌었습니다. 최신 분석을 확인해 주세요.':
+    'The source changed. Check the latest analysis.',
+  '준비된 후보가 없습니다.': 'There is no prepared candidate.',
+  '{{value0}}=1 이후에 기록합니다: 되돌릴 릴리스가 이 변경을 읽게 된 뒤입니다.':
+    'Recorded only after {{value0}}=1: once the release to roll back to reads this change.',
+  '{{value0}}: 선택한 정의가 기존 정의와 다릅니다. 별개의 이름으로 정의하거나 기존 정의를 먼저 정리하세요.':
+    '{{value0}}: the selected definition differs from the existing one. Define it under a separate name or clean up the existing definition first.',
+  '시간 안에 세지 못했습니다.': 'Could not count it in time.',
+  '이 지식 버전을 해석하려면 더 새로운 읽기 배포가 필요합니다.':
+    'Reading this knowledge version needs a newer read deployment.',
+  '새 식별자 형식은 읽기만 지원합니다. 이관 쓰기 배포가 필요합니다.':
+    'The new identifier format is read-only. A migration write deployment is needed.',
+  '지식 v{{value0}}은(는) 더 새로운 배포가 쓴 것이라 이 배포는 덮어쓰지 않습니다. 새 배포로 돌아간 뒤에 바꿔 주세요.':
+    'Knowledge v{{value0}} was written by a newer deployment, so this deployment does not overwrite it. Change it after returning to the new deployment.',
+  '이 지식 버전을 변경하려면 이관 쓰기 배포가 필요합니다.':
+    'Changing this knowledge version needs a migration write deployment.',
+  '새 식별자를 사용하는 지식을 옛 형식으로 덮어쓸 수 없습니다.':
+    'Knowledge that uses new identifiers cannot be overwritten in the old format.',
+  '이유를 적어 주세요.': 'Please give a reason.',
+  '지식 v{{value0}}이(가) 없습니다.': 'Knowledge v{{value0}} does not exist.',
+  '이 형식의 승격은 이관 쓰기 배포 이후에 가능합니다.':
+    'Promotion in this format is possible after the migration write deployment.',
+  'v{{value0}}은(는) 폐기된 버전입니다.': 'v{{value0}} is a discarded version.',
+  'v{{value0}}은(는) 이미 적용된 버전입니다.': 'v{{value0}} is already the applied version.',
+  'v{{value0}}은(는) {{value1}} 만들어졌고 지금은 v{{value2}}이 적용되어 있습니다. 그 사이에 적용된 변경(사람의 수정 포함)이 v{{value3}}에 없습니다. 후보의 분석을 지금 버전 위에 다시 게시한 뒤(knoria_ops.py republish) 승격하거나, 그 변경을 버리려면 force로 승격하세요.':
+    "v{{value0}} was made {{value1}}, and v{{value2}} is applied now. Changes applied in between (including people's edits) are not in v{{value3}}. Republish the candidate's analysis on the current version (knoria_ops.py republish) before promoting it, or promote with force to drop those changes.",
+  'v{{value0}}은(는) 후보가 아닙니다 ({{value1}}).': 'v{{value0}} is not a candidate ({{value1}}).',
+  '식별자 이관 후보의 필수 파일을 복구한 뒤 다시 준비하세요.':
+    'Restore the required files of the identifier migration candidate, then prepare it again.',
+  '옛 식별자 형식의 후보 버전이 남아 있습니다. 그 후보를 폐기하거나 이관하세요.':
+    'A candidate version in the old identifier format remains. Discard or migrate that candidate.',
+  '{{value0}}은(는) v{{value1}}의 평가가 아닙니다 (v{{value2}}).':
+    '{{value0}} is not an evaluation of v{{value1}} (v{{value2}}).',
+  '비교한 평가는 v{{value0}}과 v{{value1}}의 것입니다. 지금 버전 v{{value2}}과 v{{value3}}을(를) 비교해 주세요.':
+    'The compared evaluations are of v{{value0}} and v{{value1}}. Compare the current versions v{{value2}} and v{{value3}}.',
+  '옛 식별자 형식의 후보 버전이 남아 있어 새 형식으로 처음 쓸 수 없습니다. 그 후보를 폐기하거나 이관한 뒤 다시 하세요.':
+    'A candidate version in the old identifier format remains, so the new format cannot be written for the first time. Discard or migrate that candidate, then try again.',
+  '식별자 전환은 대응표를 가진 후보 버전으로 먼저 준비하세요.':
+    'Prepare an identifier switch first as a candidate version with a mapping table.',
+  '식별자 이관 후보는 대응표와 비교 결과를 확인한 경로로 승격하세요.':
+    'Promote an identifier migration candidate through the path that checks its mapping table and comparison results.',
+  '식별자 이관 비교 결과의 범위나 기준이 바뀌었습니다.':
+    'The scope or basis of the identifier migration comparison changed.',
+  '평가 {{value0}}을(를) 읽지 못했습니다: {{value1}}':
+    'Could not read evaluation {{value0}}: {{value1}}',
+  '식별자 후보의 대응표와 발행 작업이 다릅니다.':
+    "The identifier candidate's mapping table and its publish job differ.",
+  '식별자 대응표 밖의 변경은 이관 후보에 포함할 수 없습니다.':
+    'Changes outside the identifier mapping table cannot be included in a migration candidate.',
+  '참조 개체 범위 정책을 검증한 새 이관 후보를 준비하세요.':
+    'Prepare a new migration candidate whose reference scope policy has been verified.',
+  '없는 개념 {{value0}}': 'No concept {{value0}}',
+  '알 수 없는 변경 {{value0}}': 'Unknown change {{value0}}',
+  '분모 지표가 없습니다: {{value0}}': 'The denominator metric does not exist: {{value0}}',
+  '분모 지표는 같은 테이블의 지표여야 합니다.':
+    'The denominator metric must be a metric of the same table.',
+  '분모 지표가 다시 비율일 수는 없습니다.': 'The denominator metric cannot itself be a ratio.',
+  '대상 컬럼 없이 계산할 수 있는 것은 행 수(count)뿐입니다.':
+    'Without a target column, only the row count (count) can be computed.',
+  '{{value0}}은(는) 숫자 컬럼에만 쓸 수 있습니다.':
+    '{{value0}} can only be used on numeric columns.',
+  '기본 언어의 이름과 설명은 항목 자체를 고쳐 주세요. 다른 언어의 표현만 따로 둡니다.':
+    "Edit the item itself for its name and description in the default language. Only other languages' wording is kept separately.",
+  '없는 항목 {{value0}} {{value1}}': 'No item {{value0}} {{value1}}',
+  '{{value0}}: 라벨은 짧은 이름이어야 합니다({{value1}}자 이하, 문장이 아닌 것). 설명은 description에 적어 주세요.':
+    '{{value0}}: a label must be a short name ({{value1}} characters or fewer, not a sentence). Write explanations in the description.',
+  '테이블을 자기 자신과 잇지 않습니다': 'A table is not joined to itself',
+  '사람이 더한 조인은 데이터로 측정한 뒤에 씁니다':
+    'A join a person adds is written after it is measured on the data',
+  '이미 있는 조인입니다: {{value0}}': 'This join already exists: {{value0}}',
+  '{{value0}}: 의미 ID 형식이 아닙니다': '{{value0}}: not a meaning ID format',
+  '{{value0}}: {{value1}}에 없는 컬럼 {{value2}}':
+    '{{value0}}: {{value1}} has no column {{value2}}',
+  '{{value0}}: {{value1}}는 원천 설명에 별도의 의미가 제시되어 있습니다. 결측으로 확인하기 전에 원천 근거를 검토하세요.':
+    '{{value0}}: {{value1}} has its own meaning given in the source description. Review the source evidence before confirming it as missing.',
+  '원천 정의나 적용 범위가 바뀌었습니다.': 'The source definition or its scope changed.',
+  '의미 결정과 이전 방식의 표시값 결정은 따로 요청하세요.':
+    'Request a meaning decision and an old-style display value decision separately.',
+  '검토한 컬럼 집합에 대상 컬럼이 없습니다.': 'The reviewed column set has no target column.',
+  '원천 근거와 의미 결정이 충돌합니다.': 'The source evidence and the meaning decision conflict.',
+  '{{value0}}: 합쳐 읽도록 확인된 묶음이 아닙니다':
+    '{{value0}}: not a group confirmed to be read together',
+  '없는 {{value0}}: {{value1}}': 'No {{value0}}: {{value1}}',
+  '다른 의미에 연결된 항목입니다(먼저 해제): {{value0}}':
+    'This item is linked to another meaning (unlink it first): {{value0}}',
+  '의미에 연결할 항목이 없습니다': 'There are no items to link to the meaning',
+  '없는 의미 {{value0}}': 'No meaning {{value0}}',
+  '{{value0}}: 이 의미에 연결된 항목이 아닙니다': '{{value0}}: not an item linked to this meaning',
+  '값 없음 표시: {{value0}}': 'No-value marker: {{value0}}',
+  '{{value0}}: 원천 정의나 컬럼 구조가 달라졌습니다. 값 없음 판단을 다시 검토하세요.':
+    '{{value0}}: the source definition or column structure changed. Review the no-value judgment again.',
+  '이미 있는 지표 {{value0}}': 'Metric {{value0}} already exists',
+  '이 지표에는 검토할 제안이 없습니다.': 'This metric has no proposal to review.',
+  '없는 용어 {{value0}}': 'No term {{value0}}',
+  '{{value0}}: 같은 수치의 두 정의로 잰 짝이 없습니다':
+    '{{value0}}: no pair measured with two definitions of the same figure',
+  '{{value0}}: 이 짝의 지표가 아닙니다': '{{value0}}: not a metric of this pair',
+  '없는 조인 {{value0}}': 'No join {{value0}}',
+  '이미 있는 개념 {{value0}}': 'Concept {{value0}} already exists',
+  '개념을 참조하는 관계를 먼저 삭제하세요: {{value0}}':
+    'Delete the relations that refer to the concept first: {{value0}}',
+  '같은 개념끼리는 합칠 수 없습니다.': 'A concept cannot be merged with itself.',
+  '이미 있는 관계 {{value0}}': 'Relation {{value0}} already exists',
+  '없는 관계 {{value0}}': 'No relation {{value0}}',
+  '변경 {{value0}}: {{value1}}': 'Change {{value0}}: {{value1}}',
+  '다른 프로젝트의 의미 결정을 적용할 수 없습니다.':
+    "Another project's meaning decision cannot be applied.",
+  '{{value0}}: 대신할 컬럼은 다른 컬럼이어야 합니다':
+    '{{value0}}: the replacement column must be a different column',
+  '{{value0}}의 식별 컬럼이 아닙니다. 측정된 조인으로 이어졌다면 그 조인을 지우세요.':
+    'Not an identifying column of {{value0}}. If it was joined through a measured join, delete that join.',
+  '변경 {{value0}}: 없는 의미 {{value1}}': 'Change {{value0}}: no meaning {{value1}}',
+  '규약은 승인한 소스 범위를 넘을 수 없습니다.':
+    'A convention cannot go beyond the approved source scope.',
+  '타입이 다른 컬럼은 별도로 검토하세요.': 'Review columns of different types separately.',
+  '제외 값: {{value0}}': 'Excluded values: {{value0}}',
+  '적용 대상 컬럼을 확인할 수 없습니다.': 'The target columns cannot be identified.',
+  '규약 범위 확장은 별도 승인이 필요합니다.':
+    "Widening a convention's scope needs a separate approval.",
+  '부모 쪽 키가 한 행이 아닙니다: 한 키에 최대 {{value0}}행 {{value1}}':
+    "The parent side's key is not one row: up to {{value0}} rows for one key {{value1}}",
+  '대부분의 행이 부모를 찾지 못했습니다 {{value0}}': 'Most rows did not find a parent {{value0}}',
+  '없는 컬럼입니다: {{value0}} → {{value1}}': 'Column does not exist: {{value0}} → {{value1}}',
+  '두 컬럼의 타입이 달라 이을 수 없습니다: {{value0}}({{value1}}) → {{value2}}({{value3}})':
+    'The two columns have different types and cannot be joined: {{value0}}({{value1}}) → {{value2}}({{value3}})',
+  '조인을 측정하지 못했습니다: {{value0}}': 'Could not measure the join: {{value0}}',
+  '다른 소스가 이미 같은 이름의 테이블을 읽습니다: {{value0}}. 한 테이블은 한 소스에서만 읽습니다.':
+    'Another source already reads a table with the same name: {{value0}}. A table is read from one source only.',
+  '지표 {{value0}}의 분모 지표가 없습니다: {{value1}}':
+    'Metric {{value0}} has no denominator metric: {{value1}}',
+  '현재 지표와 맞지 않는 비교·제안·거절 참조를 먼저 정리해 주세요.':
+    'First clean up the comparison, proposal and rejection references that do not match the current metrics.',
+  '관계 {{value0}}이 참조하는 개념이 없습니다: {{value1}}':
+    'The concept relation {{value0}} refers to does not exist: {{value1}}',
+  '같은 구조의 테이블 묶음 하나를 빠짐없이 적어야 합니다: {{value0}}':
+    'List every table of one group with the same structure: {{value0}}',
+  '묶음의 테이블들은 컬럼과 그 읽는 법이 모두 같아야 합쳐 읽을 수 있습니다.':
+    "A group's tables can be read together only if their columns and how they are read are all the same.",
+  '묶음의 테이블들이 한 소스에 있어야 합니다.': "A group's tables must be in one source.",
+  '테이블마다 식별 키가 충분하고(각 {{value0}}개 이상) 서로 겹치지 않는다는 측정이 있어야 합니다.':
+    'Each table needs a measurement showing enough identifying keys ({{value0}} or more each) that do not overlap.',
+  '전체 집합 측정의 자료·스키마 기준이 바뀌었습니다.':
+    'The data or schema basis of the whole-set measurement changed.',
+  '이 묶음에는 기본 범위 용어가 있습니다. 합쳐 읽으려면 그 용어의 기본 범위를 먼저 풀어 주세요.':
+    "This group has a default scope term. To read it together, remove that term's default scope first.",
+  '확인된 질문 {{value0}}개({{value1}}{{value2}})의 답이 바뀌거나 답하지 못하게 됩니다. 영향을 검토하고 의도한 변경이면 동의한 뒤 적용하세요.':
+    'The answers of {{value0}} verified questions ({{value1}}{{value2}}) would change or no longer be answered. Review the impact and, if the change is intended, agree before applying it.',
+  '같은 분석을 v{{value0}}(으)로 다시 게시했습니다.':
+    'The same analysis was republished as v{{value0}}.',
+  // Sources and connections (source_context ContextError, bind, schema_sheet, SourceUnreachable, CSV and JSON imports, link).
+  '현재 계정 연결의 접근 설정을 읽지 못했습니다.':
+    'The access settings of the current account connection could not be read.',
+  '이 역할의 신뢰 정책이 External ID를 확인하지 않아, 다른 프로젝트도 이 역할로 접속할 수 있습니다. 신뢰 정책의 Condition에 "sts:ExternalId": "{{value0}}"를 넣은 뒤 다시 연결하세요.':
+    'This role\'s trust policy does not check the External ID, so other projects could connect with this role too. Add "sts:ExternalId": "{{value0}}" to the trust policy\'s Condition, then connect again.',
+  '고객 역할에 접속하지 못했습니다. {{value0}}':
+    'Could not connect to the customer role. {{value0}}',
+  '고객 역할을 확인하지 못했습니다. {{value0}}': 'Could not verify the customer role. {{value0}}',
+  'Glue 데이터베이스 목록을 읽지 못했습니다. {{value0}}':
+    'Could not read the list of Glue databases. {{value0}}',
+  '테이블 목록을 읽지 못했습니다. {{value0}}': 'Could not read the list of tables. {{value0}}',
+  'Athena 카탈로그 {{value0}}의 데이터베이스 목록을 읽지 못했습니다. {{value1}}':
+    'Could not read the list of databases in Athena catalog {{value0}}. {{value1}}',
+  '현재 AWS 계정을 확인하지 못했습니다.': 'Could not identify the current AWS account.',
+  '설명 자료를 적용할 테이블을 분석하지 못했습니다.':
+    'The tables the reference material applies to could not be analyzed.',
+  '분석 시작 이후 설명 자료가 적용되었습니다. 다시 분석해 주세요.':
+    'Reference material was applied after the analysis started. Please analyze again.',
+  '업로드한 파일을 찾을 수 없습니다.': 'The uploaded file could not be found.',
+  '타입으로 변환할 수 없는 값이 있습니다: {{value0}}. 타입을 문자열로 바꾸거나 파일을 고쳐 주세요.':
+    'Some values cannot be converted to their type: {{value0}}. Change the type to string or fix the file.',
+  '현재 계정의 데이터 저장소가 설정되지 않았습니다.':
+    "The current account's data storage is not set up.",
+  '이 프로젝트에 허용된 현재 계정 연결이 없습니다. 소유한 복사본을 사용하거나 관리자에게 카탈로그 접근 설정을 요청하세요.':
+    'No current account connection is allowed for this project. Use a copy you own, or ask an administrator to set up catalog access.',
+  '현재 계정 연결의 워크그룹과 결과 위치 설정이 서로 다릅니다.':
+    "The current account connection's workgroup and result location settings do not match.",
+  '이 프로젝트에 연결할 수 없는 현재 계정 데이터베이스입니다.':
+    'This current-account database cannot be connected to this project.',
+  '현재 계정의 워크그룹과 결과 위치는 자동 설정된 값을 사용하세요.':
+    'Use the automatically set workgroup and result location for the current account.',
+  '파일 크기가 상한을 넘었습니다.': 'The file is larger than the limit.',
+  '삭제된 프로젝트의 설명 자료는 변경할 수 없습니다.':
+    'The reference material of a deleted project cannot be changed.',
+  '분석에 고정한 자료와 카탈로그가 다릅니다.':
+    'The material pinned for the analysis differs from the catalog.',
+  '설명 자료를 현재 데이터 구조에 다시 연결해 주세요.':
+    'Please connect the reference material to the current data structure again.',
+  '설명 자료 검토를 찾지 못했습니다.': 'The reference material review could not be found.',
+  '설명 자료는 1~{{value0}}개 선택하세요.': 'Select 1 to {{value0}} reference materials.',
+  '같은 문서를 두 번 선택했습니다.': 'The same document was selected twice.',
+  '자료를 먼저 준비해 주세요.': 'Please prepare the material first.',
+  '자료의 고정한 버전과 저장된 해석이 다릅니다.':
+    "The material's pinned version differs from the saved reading.",
+  '확정된 자료는 새 검토로 준비해 주세요.': 'Prepare confirmed material as a new review.',
+  '기존 연결의 자료 검토를 새 연결에 사용할 수 없습니다.':
+    'A material review of the previous connection cannot be used for the new connection.',
+  '연결 설정이 바뀌었습니다. 자료를 새 검토로 연결해 주세요.':
+    'The connection settings changed. Connect the material through a new review.',
+  '설명 자료 준비가 끝난 뒤 연결해 주세요.':
+    'Connect it after the reference material has been prepared.',
+  '데이터 카탈로그를 먼저 가져와야 합니다.': 'The data catalog must be imported first.',
+  '데이터와 설명 자료를 아직 대조하지 않았습니다.':
+    'The data and the reference material have not been compared yet.',
+  '확정한 자료는 새 검토에서 변경하세요.': 'Change confirmed material in a new review.',
+  '데이터를 가져온 뒤 자료를 연결할 수 있습니다.':
+    'Material can be connected after the data is imported.',
+  '다른 연결의 자료 검토입니다.': 'This is a material review of another connection.',
+  '지식이 바뀌었습니다. 자료를 다시 대조해 주세요.':
+    'The knowledge changed. Please compare the material again.',
+  '데이터 구조가 바뀌었습니다. 자료를 다시 대조해 주세요.':
+    'The data structure changed. Please compare the material again.',
+  '데이터 구조가 바뀌었습니다. 다시 확인해 주세요.':
+    'The data structure changed. Please check again.',
+  '검토 중 지식이 바뀌었습니다. 자료를 다시 대조해 주세요.':
+    'The knowledge changed during the review. Please compare the material again.',
+  '서로 다른 용어 정의 중 적용할 정의를 먼저 선택해 주세요.':
+    'First select which of the differing term definitions to apply.',
+  '선택한 정의의 범위·근거가 달라졌습니다. 용어 선택을 다시 저장하세요.':
+    "The selected definition's scope or evidence changed. Save the term selection again.",
+  '적용할 설명이나 용어를 선택해 주세요.': 'Select the descriptions or terms to apply.',
+  '확정 기록이 올바르지 않습니다.': 'The confirmation record is not valid.',
+  '확정 후 데이터 구조가 바뀌었습니다. 다시 검토해 주세요.':
+    'The data structure changed after confirmation. Please review again.',
+  '확정한 자료만 분석에 반영할 수 있습니다.':
+    'Only confirmed material can be applied to the analysis.',
+  '첨부 자료의 검토 화면에서 설명을 확정하고 분석을 시작해 주세요.':
+    "Confirm the descriptions on the attached material's review screen, then start the analysis.",
+  '분석에 고정한 설명 자료 기록을 찾지 못했습니다.':
+    'The record of the reference material pinned for the analysis could not be found.',
+  '이 프로젝트에 없는 문서입니다.': 'This document is not in this project.',
+  '스키마 자료는 Excel(.xlsx) 파일을 선택하세요.':
+    'Select an Excel (.xlsx) file for schema material.',
+  '이미 다른 용도로 준비한 문서입니다. 새 파일로 첨부해 주세요.':
+    'This document was already prepared for another use. Attach it as a new file.',
+  '자료가 준비 이후 바뀌었습니다. 새로 확인해 주세요.':
+    'The material changed after it was prepared. Please check it again.',
+  '검토 내용이 허용 형식이나 한도를 벗어나 저장하지 않았습니다.':
+    'The review was not saved because it is outside the allowed format or limits.',
+  '조회 대상 용어에는 원본 컬렉션을 지정해 주세요.':
+    'Specify the source collection for a lookup term.',
+  '일부만 분석한 문서는 설명 자료로 확정할 수 없습니다.':
+    'A partly analyzed document cannot be confirmed as reference material.',
+  '고정할 수 없는 원본 파일이 변경되었습니다.': 'A source file that cannot be pinned was changed.',
+  "'{{value0}}'에 이미 다른 정의가 있습니다. 지식에서 정의를 검토하거나 이 자료의 용어 선택에서 제외해 주세요.":
+    "'{{value0}}' already has another definition. Review the definition in the knowledge, or leave it out of this material's term selection.",
+  '전체 이력의 보장에는 확인할 컬럼 근거가 필요합니다.':
+    'Guaranteeing the full history needs column evidence to check.',
+  '이력 근거는 적용할 설명으로 선택한 정확한 컬럼 연결이어야 합니다.':
+    'The history evidence must be an exact column link selected as a description to apply.',
+  '이력 근거가 용어의 원본 컬렉션 범위와 다릅니다.':
+    "The history evidence differs from the scope of the term's source collection.",
+  '중복되거나 빈 용어·동의어가 있습니다.': 'There are duplicate or empty terms or synonyms.',
+  'JSON 변환 계획의 버전이 다릅니다.': "The JSON conversion plan's version differs.",
+  '설명 자료 revision의 형식이 올바르지 않습니다.':
+    "The reference material revision's format is not valid.",
+  '설명 자료 revision의 범위가 다릅니다.': "The reference material revision's scope differs.",
+  'Ontop이 배포되지 않았습니다.': 'Ontop is not deployed.',
+  '결과가 {{value0}}행에서 잘려 전부 읽지 못했습니다 ({{value1}}): 부분 결과로 재지 않습니다.':
+    'The result was cut at {{value0}} rows and could not be read in full ({{value1}}): it is not measured from a partial result.',
+  '키 타입 변환의 비교 규칙을 명시적으로 확인해야 합니다.':
+    'The comparison rule for the key type conversion must be checked explicitly.',
+  '날짜 맞춤을 재지 못함: {{value0}}': 'Could not measure the date alignment: {{value0}}',
+  '같은 데이터셋을 두 번 지정했습니다.': 'The same dataset was specified twice.',
+  '이 소스에 없는 데이터셋입니다.': 'This dataset is not in this source.',
+  '자료에 없는 컬렉션을 선택했습니다.': 'A collection not in the material was selected.',
+  '용어가 자료에 없는 컬렉션을 가리킵니다.': 'A term points to a collection not in the material.',
+  '서로 다른 설명 중에서만 적용할 설명을 선택할 수 있습니다.':
+    'A description to apply can be chosen only among differing descriptions.',
+  '없는 연결을 승인할 수 없습니다.': 'A connection that does not exist cannot be approved.',
+  '경로·타입이 맞지 않는 연결은 먼저 해결해야 합니다.':
+    'A connection whose path or type does not match must be resolved first.',
+  '같은 컬럼의 설명을 하나만 선택해 주세요.': 'Select only one description per column.',
+  '테이블명과 컬럼명(또는 컬렉션과 필드 경로)이 있는 스키마 항목을 찾지 못했습니다.':
+    'No schema entries with a table name and column name (or a collection and field path) were found.',
+  '스키마 Excel을 열 수 없습니다.': 'The schema Excel file cannot be opened.',
+  '스키마 문서의 시트 수가 상한을 넘었습니다.':
+    'The schema document has more sheets than the limit.',
+  '스키마 문서의 압축 해제 크기가 상한을 넘었습니다.':
+    "The schema document's uncompressed size is past the limit.",
+  '외부 정의를 포함한 스키마 문서는 읽을 수 없습니다.':
+    'Schema documents that contain external definitions cannot be read.',
+  '스키마 문서의 행 수가 상한을 넘었습니다.': 'The schema document has more rows than the limit.',
+  '스키마 문서의 열 수가 상한을 넘었습니다.':
+    'The schema document has more columns than the limit.',
+  '스키마 문서의 텍스트가 상한을 넘었습니다.': "The schema document's text is past the limit.",
+  '스키마 항목의 원문 위치를 확인하지 못했습니다.':
+    'The source location of a schema entry could not be confirmed.',
+  '용어 {{value0}}의 정의·범위가 검토 한도를 초과했습니다.':
+    "Term {{value0}}'s definition and scope are past the review limit.",
+  '용어 {{value0}}의 동의어·범위 보충 결과가 검토 한도를 초과했습니다. 항목을 줄인 뒤 다시 저장해 주세요.':
+    "Term {{value0}}'s synonyms and scope additions are past the review limit. Reduce the items and save again.",
+  '테이블명과 컬럼명이 있는 스키마 항목을 찾지 못했습니다.':
+    'No schema entries with a table name and column name were found.',
+  '스키마 선언의 원문 셀을 문서에서 확인하지 못했습니다.':
+    'The source cell of a schema declaration could not be found in the document.',
+  '스키마 선언의 인용 셀이 비어 있습니다.': 'The quoted cell of a schema declaration is empty.',
+  'UTF-8 또는 CP949로 읽을 수 없는 파일입니다.': 'The file cannot be read as UTF-8 or CP949.',
+  '비어 있는 파일입니다.': 'The file is empty.',
+  'JSON 배열에 레코드가 없습니다.': 'The JSON array has no records.',
+  '압축을 해제한 JSON 파일이 크기 상한을 넘었습니다.':
+    'The uncompressed JSON file is past the size limit.',
+  'JSON 레코드 하나가 크기 상한을 넘었습니다.': 'A JSON record is past the size limit.',
+  'JSON에 {{value0}}자리 이상 이어진 숫자열이 있습니다. 문자열 안의 숫자열도 이 상한에 걸립니다.':
+    'The JSON has a run of {{value0}} or more digits. Digit runs inside strings also count toward this limit.',
+  'JSON 파일이 비어 있습니다.': 'The JSON file is empty.',
+  'JSON 레코드 앞의 공백이 너무 깁니다.': 'The whitespace before a JSON record is too long.',
+  'JSON 중첩 깊이가 상한을 넘었습니다.': 'The JSON nesting depth is past the limit.',
+  'JSON에서 생성되는 행 수가 상한을 넘었습니다.':
+    'The number of rows made from the JSON is past the limit.',
+  '변환된 JSON 데이터가 임시 저장 상한을 넘었습니다.':
+    'The converted JSON data is past the temporary storage limit.',
+  'gzip 파일을 끝까지 읽지 못했습니다.': 'The gzip file could not be read to the end.',
+  'JSON 필드 이름이 길이 상한을 넘었습니다.': 'A JSON field name is past the length limit.',
+  '같은 JSON 객체에 중복된 필드 이름이 있습니다.': 'A JSON object has duplicate field names.',
+  'JSON 또는 gzip을 끝까지 읽지 못했습니다. 파일 형식을 확인해 주세요.':
+    'The JSON or gzip could not be read to the end. Check the file format.',
+  'JSON에서 생성되는 테이블 수가 상한을 넘었습니다.':
+    'The number of tables made from the JSON is past the limit.',
+  'JSON 테이블의 컬럼 수가 상한을 넘었습니다.': 'A JSON table has more columns than the limit.',
+  'JSON 파일의 전체 컬럼 수가 상한을 넘었습니다.':
+    "The JSON file's total column count is past the limit.",
+  'JSON의 각 레코드는 객체여야 합니다.': 'Each JSON record must be an object.',
+  'JSON 레코드 하나의 값 개수가 상한을 넘었습니다.':
+    'A JSON record has more values than the limit.',
+  '테이블로 변환할 수 없는 JSON 값입니다.': 'This JSON value cannot be converted to a table.',
+  '잘못된 Extended JSON 타입입니다: {{value0}}': 'Invalid Extended JSON type: {{value0}}',
+  'JSON에는 유한한 숫자만 사용할 수 있습니다.': 'JSON can only use finite numbers.',
+  '스코프의 테이블이 많아({{value0}}개) 엔진이 지킬 정책({{value1}}자)이 {{value2}}자를 넘습니다. 데이터베이스 단위로 넓히거나 테이블을 줄여 주세요.':
+    'The scope has many tables ({{value0}}), so the policy the engine must enforce ({{value1}} characters) is over {{value2}} characters. Widen it to whole databases or reduce the tables.',
+  'JSON 파일 준비를 시작하지 못했습니다.': 'The JSON file preparation could not be started.',
+  'JSON 파일 준비에 실패했습니다.': 'The JSON file preparation failed.',
+  // Document reading failures (UnsupportedDocument, extract, reading, document_pipeline, collections).
+  '입력 지식 버전이 없는 가져오기입니다. 분석을 새로 시작하세요.':
+    'This import has no input knowledge version. Start a new analysis.',
+  '검토한 뒤 제안이나 지식이 바뀌었습니다.': 'The proposals or knowledge changed after the review.',
+  '검토 전제가 바뀌었습니다.': "The review's premises changed.",
+  '선택한 정의의 상태가 바뀌었습니다. 다시 확인하세요.':
+    "The selected definition's state changed. Please check it again.",
+  '같은 전제로 제외한 조합입니다. 제외 기억을 해제하세요.':
+    'This combination was excluded on the same premises. Clear the exclusion memory.',
+  '이 프로젝트는 음성·영상 받아쓰기를 끄고 있습니다. 프로젝트 설정에서 켜면 분석합니다.':
+    'This project has audio and video transcription turned off. It is analyzed once it is turned on in the project settings.',
+  '이 환경에서는 음성·영상을 받아쓸 수 없습니다.':
+    'Audio and video cannot be transcribed in this environment.',
+  '이 형식의 녹음은 받아쓸 수 없습니다. MP4, MP3, WAV, M4A, FLAC, WebM으로 올려 주세요.':
+    'Recordings in this format cannot be transcribed. Upload MP4, MP3, WAV, M4A, FLAC or WebM.',
+  '이 Office 형식에는 문서 변환기가 필요합니다.': 'This Office format needs a document converter.',
+  '소스 {{value0}}가 없습니다.': 'Source {{value0}} does not exist.',
+  '다시 분석하던 중 {{value0}}개 묶음이 실패해 이전 분석을 유지합니다. 다시 분석해 주세요.':
+    '{{value0}} batches failed during the re-analysis, so the previous analysis is kept. Please analyze again.',
+  'Office 원문 구조를 변환하지 못했습니다.':
+    "The Office document's structure could not be converted.",
+  '이 Office 문서의 변환을 완료하지 못했습니다.':
+    'The conversion of this Office document could not be completed.',
+  'Office 문서의 압축 해제 크기 또는 항목 수가 상한을 넘었습니다.':
+    "The Office document's uncompressed size or entry count is past the limit.",
+  'Office 파일을 열 수 없습니다.': 'The Office file cannot be opened.',
+  '외부 XML 정의를 포함한 문서는 읽을 수 없습니다.':
+    'Documents that contain external XML definitions cannot be read.',
+  '문서에 읽을 글이 없습니다.': 'The document has no text to read.',
+  'CSV 파일을 글로 읽지 못했습니다.': 'The CSV file could not be read as text.',
+  '추출 결과를 읽지 못했습니다: {{value0}}': 'Could not read the extraction result: {{value0}}',
+  '조각 {{value0}}의 {{value1}}자도 추출 결과가 출력 한도({{value2}} 토큰)를 넘어 더 나누지 못했습니다':
+    'Even {{value1}} characters of piece {{value0}} gave an extraction result past the output limit ({{value2}} tokens), and it could not be split further',
+  '추출 결과가 출력 한도({{value0}} 토큰)를 넘었습니다':
+    'The extraction result passed the output limit ({{value0}} tokens)',
+  'Word 문서에 읽을 내용이 없습니다.': 'The Word document has no content to read.',
+  '{{value0}}: 이 형식은 조각으로 나눌 수 없습니다 ({{value1}}).':
+    '{{value0}}: this format cannot be split into pieces ({{value1}}).',
+  '슬라이드가 없습니다.': 'There are no slides.',
+  '이미지의 픽셀 수가 상한을 넘었습니다.': "The image's pixel count is past the limit.",
+  'PDF를 열 수 없습니다: {{value0}}': 'The PDF cannot be opened: {{value0}}',
+  'Word 문서를 열 수 없습니다: {{value0}}': 'The Word document cannot be opened: {{value0}}',
+  'PowerPoint 문서를 열 수 없습니다: {{value0}}':
+    'The PowerPoint document cannot be opened: {{value0}}',
+  'PDF 페이지 크기가 유효하지 않습니다.': 'The PDF page size is not valid.',
+  '조각을 읽지 못했습니다: {{value0}}': 'Could not read the piece: {{value0}}',
+  '읽기 결과가 출력 한도({{value0}} 토큰)를 넘었습니다':
+    'The reading result passed the output limit ({{value0}} tokens)',
+  '조각 {{value0}}의 {{value1}}자도 읽기 결과가 출력 한도({{value2}} 토큰)를 넘어 더 나누지 못했습니다':
+    'Even {{value1}} characters of piece {{value0}} gave a reading result past the output limit ({{value2}} tokens), and it could not be split further',
+  '시트에 읽을 내용이 없습니다.': 'The sheet has no content to read.',
+  'Excel 문서를 열 수 없습니다: {{value0}}': 'The Excel document cannot be opened: {{value0}}',
+  'Excel 문서의 시트 수가 상한을 넘었습니다.': 'The Excel document has more sheets than the limit.',
+  'Excel 문서의 전체 셀 범위가 상한을 넘었습니다.':
+    "The Excel document's total cell range is past the limit.",
+  'Excel 시트의 행 또는 열 범위가 상한을 넘었습니다.':
+    "An Excel sheet's row or column range is past the limit.",
+  'Excel 문서의 셀 또는 행 수가 상한을 넘었습니다.':
+    'The Excel document has more cells or rows than the limit.',
+  'Excel의 한 셀에 담긴 내용이 상한을 넘었습니다.':
+    'The content of one Excel cell is past the limit.',
+  'Excel 문서의 텍스트 크기가 상한을 넘었습니다.':
+    "The Excel document's text size is past the limit.",
+  '분석에 실패했습니다.': 'The analysis failed.',
+  // Evaluation runs, registration and the steward (evaluation_store/runs/import, evaluation_agent, conversation).
+  '등록 초안이 변경되었습니다. 최신 내용을 다시 확인하세요.':
+    'The registration draft changed. Check the latest content again.',
+  '프로젝트나 개선 기록이 변경되었습니다.': 'The project or its improvement record changed.',
+  '중단된 평가만 이어서 실행할 수 있습니다.': 'Only a stopped evaluation can be resumed.',
+  '평가 결과가 바뀌었습니다. 다시 읽어 주세요.': 'The evaluation result changed. Please reload it.',
+  '평가 결과를 찾을 수 없습니다.': 'The evaluation result could not be found.',
+  '이 프로젝트에서 이미 평가가 실행 중입니다.': 'An evaluation is already running in this project.',
+  '평가가 다른 요청에서 변경되었습니다. 다시 읽어 주세요.':
+    'The evaluation was changed by another request. Please reload it.',
+  '기준 질문이 변경되었거나 프로젝트의 1,000개 등록 한도에 도달했습니다.':
+    'The reference questions changed, or the project reached its limit of 1,000.',
+  '평가는 운영 산출물을 삭제하지 않습니다.': 'An evaluation does not delete production outputs.',
+  '평가는 운영 산출물을 저장하지 않습니다.': 'An evaluation does not save production outputs.',
+  '등록 대화를 찾을 수 없습니다.': 'The registration conversation could not be found.',
+  '등록 초안이 바뀌었습니다. 최신 내용을 다시 확인하세요.':
+    'The registration draft changed. Check the latest content again.',
+  '앞의 작업을 마친 뒤 변경할 수 있습니다.': 'This can be changed once the previous task finishes.',
+  '이 대화의 파일을 찾을 수 없습니다.': "This conversation's file could not be found.",
+  '등록 작업이 취소되었거나 다른 요청에서 바뀌었습니다.':
+    'The registration was cancelled or changed by another request.',
+  '기준 초안이 바뀌었거나 이미 등록되었습니다.':
+    'The reference draft changed or was already registered.',
+  '등록 도우미는 기준 질문을 게시할 수 없습니다.':
+    'The registration assistant cannot publish reference questions.',
+  '선택한 초안이 바뀌었거나 확인할 내용이 남았습니다.':
+    'The selected draft changed or still has items to check.',
+  '이미 등록된 기준과 달라졌습니다. 기준 질문 목록에서 수정하세요.':
+    'It now differs from the registered reference. Edit it in the reference question list.',
+  '개선 기록이 변경되었습니다. 다시 읽어 주세요.':
+    'The improvement record changed. Please reload it.',
+  '프로젝트가 삭제되었습니다.': 'The project was deleted.',
+  '평가는 학습 예시를 저장하지 않습니다.': 'An evaluation does not save learned examples.',
+  '평가는 학습 예시를 삭제하지 않습니다.': 'An evaluation does not delete learned examples.',
+  '평가 작업자가 상태를 기록하지 못하고 멈췄습니다(메모리·실행 시간 한도 등). 완료한 사례를 보존했고 남은 사례부터 이어서 실행할 수 있습니다.':
+    'The evaluation worker stopped without recording its state (memory or run time limit, for example). Completed cases were kept, and the run can resume from the remaining cases.',
+  '의도한 변화로 검토할 결과가 아닙니다.': 'This is not a result to review as an intended change.',
+  '이 평가를 처리하던 실행 권한이 만료되었습니다.':
+    'The run permission that was processing this evaluation has expired.',
+  '다른 사람이 기준 질문을 수정했습니다. 다시 읽어 주세요.':
+    'Someone else edited the reference questions. Please reload them.',
+  '프로젝트에는 기준 질문을 1,000개까지 등록할 수 있습니다.':
+    'A project can register up to 1,000 reference questions.',
+  '이미 있는 평가입니다.': 'This evaluation already exists.',
+  '기준 SQL의 물리 테이블을 소스 하나로 식별할 수 없습니다.':
+    'The physical tables of the reference SQL cannot be identified with a single source.',
+  '평가에서는 Ontop 비교를 하지 않습니다.': 'Evaluations do not compare with Ontop.',
+  '평가는 지식을 저장하지 않습니다.': 'An evaluation does not save knowledge.',
+  '평가 질문을 시작하지 못했습니다.': 'The evaluation question could not be started.',
+  '평가의 질문은 평가 안에서 답합니다.':
+    "An evaluation's questions are answered within the evaluation.",
+  '다음 평가를 시작하지 못했습니다: {{value0}}':
+    'The next evaluation could not be started: {{value0}}',
+  '에이전트가 답을 끝내지 못했습니다.': 'The agent did not finish its answer.',
+  '작성을 중지했습니다. 저장된 초안은 유지합니다.':
+    'Drafting was stopped. The saved draft is kept.',
+  '답이 너무 길어져 멈췄습니다. 범위를 좁혀 다시 물어 주세요.':
+    'The answer became too long and stopped. Narrow the scope and ask again.',
 } satisfies Record<keyof typeof ko, string>;
