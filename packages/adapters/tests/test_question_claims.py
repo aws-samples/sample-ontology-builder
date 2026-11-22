@@ -119,12 +119,18 @@ def test_two_deliveries_at_once_are_one_run(questions, monkeypatch):
     both_read = threading.Barrier(2)
     waited = threading.local()
     put = questions.put
+    # DynamoDB checks a write's condition and writes it as one step; moto checks and
+    # stores in the caller's thread, so two threads can both pass the check before either
+    # stores (under load: a CI runner). The writes are made one at a time, as the table
+    # makes them; that the second is refused by the rev is what is tested.
+    one_at_a_time = threading.Lock()
 
     def put_after_both_read(question):
         if not getattr(waited, "once", False):  # each delivery's first write: its claim
             waited.once = True
             both_read.wait(10)
-        put(question)
+        with one_at_a_time:
+            put(question)
 
     monkeypatch.setattr(questions, "put", put_after_both_read)
     said: list[dict] = []
