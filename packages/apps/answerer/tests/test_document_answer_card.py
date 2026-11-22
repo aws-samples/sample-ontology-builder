@@ -171,13 +171,19 @@ def test_cited_passages_follow_the_sections_and_names_and_only_readable_document
 
 
 def test_kept_passages_are_bounded_and_a_web_link_is_only_http():
-    from application.questions.agent_evidence import KEPT, TEXT
+    from application.questions.agent_evidence import KEPT_DOCUMENTS, KEPT_PER_DOCUMENT, TEXT
 
     turn = turn_with()
-    for index in range(KEPT + 3):
+    for index in range(KEPT_PER_DOCUMENT + 3):
         kept_from(turn, "get_document_evidence", evidence("a", "alpha.md", index, "x" * 5000))
-    assert len(turn.document_evidence) == KEPT
+    # A document's newest places.
+    assert [p.segment for p in turn.document_evidence] == [3, 4, 5]
     assert {len(p.text) for p in turn.document_evidence} == {TEXT}
+    for n in range(KEPT_DOCUMENTS + 2):
+        kept_from(turn, "get_document_evidence", evidence(f"d{n}", f"d{n}.md"))
+    # Of the documents read latest: the first ones read go first.
+    assert len({p.document_id for p in turn.document_evidence}) == KEPT_DOCUMENTS
+    assert "a" not in {p.document_id for p in turn.document_evidence}
     unsafe = evidence("b", "beta.md")
     unsafe["document"]["source"]["metadata"]["sourceUrl"] = "javascript:alert(1)"
     kept_from(turn, "get_document_evidence", unsafe)
@@ -185,3 +191,43 @@ def test_kept_passages_are_bounded_and_a_web_link_is_only_http():
     kept_from(turn, "get_document_evidence", {"tool_error": True, "message": "no"})
     kept_from(turn, "list_documents", {"documents": [{"id": "z"}]})
     assert turn.document_evidence[-1].document_id == "b"
+
+
+def hits(id, name, segments):
+    return {
+        "matches": [
+            {
+                "document_id": id,
+                "name": name,
+                "analysis_version": 1,
+                "evidence": {"segment": segment, "quote": f"{name} {segment}"},
+            }
+            for segment in segments
+        ]
+    }
+
+
+def test_a_later_search_of_another_document_does_not_push_out_the_one_the_answer_cites():
+    # The answer cites the invoices the first search found; the second search's many
+    # hits are of an unrelated drawing. Kept by passage, those hits pushed the invoices'
+    # out and the answer's card had nothing to show once it was read again.
+    turn = turn_with()
+    kept_from(turn, "search_documents", hits("invoice", "invoice.pdf", [0]))
+    kept_from(turn, "search_documents", hits("receipt", "receipt.pdf", [0]))
+    kept_from(turn, "search_documents", hits("drawing", "drawing.pdf", range(20)))
+    turn.answer_sections = [
+        {
+            "text": "two invoices",
+            "kinds": ["source"],
+            "references": [
+                {"id": "invoice", "kind": "source", "document_id": "invoice"},
+                {"id": "receipt", "kind": "source", "document_id": "receipt"},
+            ],
+        }
+    ]
+    assert [(p.document_id, p.segment) for p in cited(turn)] == [("invoice", 0), ("receipt", 0)]
+    # A document's evidence read stays over its newer search hits.
+    kept_from(turn, "get_document_evidence", evidence("drawing", "drawing.pdf", 99))
+    kept_from(turn, "search_documents", hits("drawing", "drawing.pdf", range(30, 40)))
+    drawing = [p for p in turn.document_evidence if p.document_id == "drawing"]
+    assert len(drawing) == 3 and drawing[0].via == "get_document_evidence"
