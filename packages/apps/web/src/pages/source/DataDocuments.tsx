@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LoadError } from '../../components/LoadError';
-import { projectGraphApi, type DataReason } from '../../lib/project-graph';
+import { briefText, projectGraphApi, type DataReason } from '../../lib/project-graph';
 import { keys } from '../../lib/query-keys';
 import '../documents/document-connections.css';
 
@@ -83,10 +83,12 @@ function Reason({ reason }: { reason: DataReason }) {
   return (
     <li>
       {t(`dataDocuments.reason.${reason.kind}`, {
-        data: reason.data?.label ?? '',
-        own: reason.own?.label ?? '',
+        data: reason.data ? briefText(reason.data).label : '',
+        own: reason.own ? briefText(reason.own).label : '',
       })}
-      {reason.kind === 'term' && reason.own?.text && <small>{reason.own.text}</small>}
+      {reason.kind === 'term' && reason.own && briefText(reason.own).text && (
+        <small>{briefText(reason.own).text}</small>
+      )}
       {reason.evidence?.quote && reason.kind !== 'term' && <q>{reason.evidence.quote}</q>}
     </li>
   );

@@ -1,7 +1,7 @@
 import type { ConceptGraph, ConceptInfo, ConceptLink, DocumentSource } from './concept-graph';
 import type { ProjectGraphRead } from './project-graph';
 import i18n from '../i18n';
-import type { TextForm } from './knowledge';
+import { shown, type TextForm } from './knowledge';
 
 /**
  * A document node's words in the project's other languages, as its analysis prepared them
@@ -26,6 +26,21 @@ export function shownForms(
     forms[language][field as 'label' | 'description'] = value;
   }
   return Object.keys(forms).length ? forms : undefined;
+}
+
+/** A graph node's words as the reader reads them: its form in the screen's language, as
+ * its analysis prepared it (shownForms), else its own words. */
+export function nodeText(node: {
+  label: string;
+  description?: string;
+  properties?: Record<string, unknown>;
+}): { label: string; description: string } {
+  const { label, description } = shown({
+    label: node.label,
+    description: node.description ?? '',
+    i18n: shownForms(node.properties),
+  });
+  return { label, description };
 }
 
 /** Adapt the common graph to the existing map, without modifying an execution snapshot. */

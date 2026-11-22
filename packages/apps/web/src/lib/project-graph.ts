@@ -1,4 +1,5 @@
 import { request } from './api';
+import { locale } from '../i18n';
 
 export type GraphProof = {
   kind: 'source' | 'project' | 'database';
@@ -47,8 +48,24 @@ export type ProjectGraphRead = {
   next: number | null;
 };
 
-/** A node of a document's connections, in brief. */
-export type ConnectionNode = { id: string; kind: string; label: string; text?: string };
+/** A node of a document's connections, in brief: its words in the project's other
+ * languages (`i18n`) as its analysis or the knowledge prepared them. */
+export type ConnectionNode = {
+  id: string;
+  kind: string;
+  label: string;
+  text?: string;
+  i18n?: Record<string, { label: string; description: string }>;
+};
+
+/** A connection node's words in the screen's language, else its own. */
+export function briefText(
+  node: ConnectionNode,
+  language: string = locale(),
+): { label: string; text: string } {
+  const form = node.i18n?.[language];
+  return { label: form?.label || node.label, text: form?.description || node.text || '' };
+}
 
 /** One reason two documents are connected (core.project_graph.document_links). */
 export type ConnectionReason =
@@ -145,7 +162,7 @@ export type DataConnections = {
 /** The project's documents and the data they name as one map (document_map). */
 export type DocumentMap = {
   documents: { document_id: string; node: string; name: string; differs: boolean }[];
-  data: { id: string; kind: string; label: string; documents: string[] }[];
+  data: (ConnectionNode & { documents: string[] })[];
   links: {
     a: string;
     b: string;

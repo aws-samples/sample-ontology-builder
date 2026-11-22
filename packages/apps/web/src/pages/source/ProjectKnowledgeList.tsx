@@ -4,6 +4,7 @@ import { Button } from '../../components/Button';
 import { LoadError } from '../../components/LoadError';
 import { DocumentLoading } from '../documents/DocumentLoading';
 import { projectFocus, type Focus, type KnowledgeScope } from './knowledge-focus';
+import { nodeText } from '../../lib/unified-concept-graph';
 
 export function ProjectKnowledgeList({
   scope,
@@ -44,7 +45,7 @@ export function ProjectKnowledgeList({
                   }}
                 >
                   <span>
-                    <strong>{node.label}</strong>
+                    <strong>{nodeText(node).label}</strong>
                     <small>
                       {t(`projectGraph.kinds.${node.kind}`, { defaultValue: node.kind })} ·{' '}
                       {t(node.applied ? 'projectGraph.applied' : 'projectGraph.sourceBased')}

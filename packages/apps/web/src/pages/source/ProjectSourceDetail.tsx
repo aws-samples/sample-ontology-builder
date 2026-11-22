@@ -15,6 +15,7 @@ import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { useDraft } from './DraftContext';
 import { SourceMapping } from './SourceMapping';
 import { keys } from '../../lib/query-keys';
+import { nodeText } from '../../lib/unified-concept-graph';
 import { Button } from '../../components/Button';
 
 /** Source knowledge uses the existing inspector; it is not an executable concept edit. */
@@ -71,9 +72,11 @@ export function ProjectSourceDetail({
           {t('projectGraph.sourceBased')}
         </p>
         <div className="inspector-title">
-          <h3>{selected.label}</h3>
+          <h3>{nodeText(selected).label}</h3>
         </div>
-        {selected.description && <p className="inspector-lead">{selected.description}</p>}
+        {nodeText(selected).description && (
+          <p className="inspector-lead">{nodeText(selected).description}</p>
+        )}
         {selected.scope && Object.values(selected.scope).some(Boolean) && (
           <div className="item-refs" aria-label={t('sourceGraph.context')}>
             {Object.entries(selected.scope)
@@ -116,7 +119,7 @@ export function ProjectSourceDetail({
                       }}
                     >
                       <span>
-                        <strong>{neighbor.label}</strong>
+                        <strong>{nodeText(neighbor).label}</strong>
                       </span>
                       <ChevronRight size={14} className="item-chevron" />
                     </button>
@@ -228,7 +231,7 @@ function Namesakes({
           return (
             <li key={other} className="item namesake" data-judgment={edge.judgment}>
               <div className="namesake-head">
-                <strong>{found?.label ?? other}</strong>
+                <strong>{found ? nodeText(found).label : other}</strong>
                 <span className="tag">{t(`projectGraph.namesakes.${edge.judgment}`)}</span>
                 {document && onOpenDocument && (
                   <button

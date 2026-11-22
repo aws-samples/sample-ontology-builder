@@ -148,3 +148,24 @@ def test_the_documents_about_a_table_are_those_tied_to_its_rows_and_those_defini
     assert row["data"]["label"] == "계정 123456789"
     # No word to define, no rows of it: nothing.
     assert documents_about(graph(), {"table:other"}, tables=frozenset({"dw.other"})) == []
+
+
+def test_the_datas_nodes_carry_its_words_in_the_projects_other_languages():
+    from datetime import UTC, datetime
+
+    from core.knowledge.model import Concept, KnowledgeSnapshot, TextForm
+    from core.project_graph.document_links import forms
+    from core.project_graph.projection import snapshot_projection
+
+    ja = TextForm(label="顧客", description="取引する相手", basis="b", origin="generated")
+    snapshot = KnowledgeSnapshot(
+        project_id="p", version=1, created_at=datetime.now(UTC), analysis_runs=[], tables=[],
+        joins=[], code_domains=[], metrics=[],
+        concepts=[
+            Concept(name="customer", label="고객", description="거래 상대", bindings=[],
+                    i18n={"ja": ja})
+        ],
+    )  # fmt: skip
+    [concept] = [n for n in snapshot_projection(snapshot).nodes if n.kind == "concept"]
+    # Shown as the knowledge prepared it, as a document's node is (shown_properties).
+    assert forms(concept) == {"ja": {"label": "顧客", "description": "取引する相手"}}
