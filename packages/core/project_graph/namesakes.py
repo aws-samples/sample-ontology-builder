@@ -49,6 +49,20 @@ def namesake_of(node: NodeObservation) -> tuple[str, str] | None:
     return concept, name
 
 
+def term_of(node: NodeObservation) -> str | None:
+    """The word a document's statement says what it means, normalized: None for a
+    statement of no term (its label is its text's start) or a finding."""
+    if (
+        node.kind != "statement"
+        or node.source_type not in SOURCE_TYPES
+        or node.origin_id.startswith("finding:")
+        or not node.description
+        or node.label == node.description[:120]
+    ):
+        return None
+    return normalized(node.label) or None
+
+
 def namesake_links(
     project: str,
     nodes: Mapping[str, NodeObservation],

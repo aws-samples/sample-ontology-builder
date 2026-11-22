@@ -465,10 +465,12 @@ export function CollectionContents({
       {documentId ? (
         <div className="collection-detail-scroll">
           <DocumentDetail
+            key={documentId}
             projectId={projectId}
             documentId={documentId}
             canEdit={canEdit}
             onBack={() => setDocumentId('')}
+            onOpenDocument={setDocumentId}
           />
         </div>
       ) : (

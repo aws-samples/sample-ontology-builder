@@ -332,3 +332,69 @@ def test_every_namesake_is_shown_however_many_documents_name_it(app, client, as_
         if e["kind"] == "entity_identity" and opened in (e["subject"], e["object"])
     }
     assert shown == set(teams) - {opened}
+
+
+def seed_said(app, project, id, text, meaning):
+    """A document naming the team and saying what 활성 사용자 means."""
+    from core.documents.model import DocumentEntity, DocumentStatement
+
+    seed(app, project, id=id, text=text)
+
+    def at(quote):
+        start = text.index(quote)
+        return Evidence(segment=0, start=start, end=start + len(quote), quote=quote)
+
+    analysis = DocumentAnalysis(
+        project_id=project,
+        document_id=id,
+        version=1,
+        content_version=1,
+        created_at=datetime.now(UTC),
+        model="already-stored",
+        prompt_version="already-stored",
+        entities=[
+            DocumentEntity(
+                id="e1", name="라이브운영팀", concept="team", mentions=[at("라이브운영팀")]
+            )
+        ],
+        statements=[
+            DocumentStatement(
+                id="s1", kind="definition", term="활성 사용자", text=meaning, evidence=at(meaning)
+            )
+        ],
+    )
+    save_analysis(app.state.document_files, analysis)
+
+
+def test_a_document_shows_the_documents_naming_its_things_and_terms(app, client, as_user):
+    project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    seed_said(app, project, "memo", "라이브운영팀 기준: 최근 7일 접속", "최근 7일 접속")
+    seed_said(app, project, "plan", "라이브운영팀 기준: 최근 30일 결제", "최근 30일 결제")
+    seed_said(app, project, "note", "라이브운영팀 기준: 최근 7일 접속", "최근 7일 접속")
+    seed(app, project, id="other", text="Customers have accounts.")
+    root = f"/projects/{project}/knowledge/project-graph"
+    assert (
+        client.post(root + "/refresh", json={}, headers=as_user("alice")).json()["completed"] == 4
+    )
+    read = client.get(root + "/documents/memo", headers=as_user("alice"))
+    assert read.status_code == 200, read.text
+    found = {d["document_id"]: d for d in read.json()["documents"]}
+    # The one saying the term otherwise first; the unrelated one not at all.
+    assert list(found) == ["plan", "note"]
+    assert found["plan"]["differs"] and not found["note"]["differs"]
+    assert {r["kind"] for r in found["note"]["reasons"]} == {"term", "namesake"}
+    # A reader who may not read a document is not told of it, nor of the document itself.
+    app.state.projects.add_member(project, "scoped", Role.VIEWER)
+    app.state.projects.set_scope(project, "scoped", DataScope(tables=frozenset()))
+    for id in ("memo", "note"):
+        grant = {"target_kind": "document", "target_id": id, "readers": ["scoped"], "reason": "r"}
+        assert (
+            client.put(root + "/document-access", json=grant, headers=as_user("alice")).status_code
+            == 200
+        )
+    scoped = client.get(root + "/documents/memo", headers=as_user("scoped")).json()
+    assert [d["document_id"] for d in scoped["documents"]] == ["note"]
+    assert client.get(root + "/documents/plan", headers=as_user("scoped")).status_code == 404
+    assert client.get(root + "/documents/missing", headers=as_user("alice")).status_code == 404

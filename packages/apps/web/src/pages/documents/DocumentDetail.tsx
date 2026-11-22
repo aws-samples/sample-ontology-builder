@@ -88,6 +88,7 @@ export function DocumentDetail({
   onBack,
   closeable = false,
   usage,
+  onOpenDocument,
 }: {
   projectId: string;
   documentId: string;
@@ -96,6 +97,8 @@ export function DocumentDetail({
   /** Beside the list, as a panel of its own: it closes rather than going back. */
   closeable?: boolean;
   usage?: { source_id: string; source_name: string }[];
+  /** Opens another document (one it is connected to) in its place. */
+  onOpenDocument?: (documentId: string) => void;
 }) {
   const { t } = useTranslation('documents');
   const queryClient = useQueryClient();
@@ -416,6 +419,7 @@ export function DocumentDetail({
               chosen={chosen}
               onTab={setTab}
               onChoose={choose}
+              onOpenDocument={onOpenDocument}
             />
           </aside>
         </div>

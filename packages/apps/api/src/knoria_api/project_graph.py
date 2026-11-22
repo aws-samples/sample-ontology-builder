@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from application.knowledge.project_graph_store import GraphChanged
 from application.projects.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.documents import permitted_document
 from knoria_api.projects import Repository as ProjectRepo
 
 router = APIRouter(prefix="/projects/{project_id}/knowledge/project-graph", tags=["knowledge"])
@@ -53,6 +54,33 @@ def graph(
         raise HTTPException(409, "자료가 바뀌었습니다. 새 지식을 불러오세요.") from error
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
+
+
+@router.get("/documents/{document_id}")
+def document_connections(
+    project_id: str,
+    document_id: str,
+    request: Request,
+    response: Response,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, Any]:
+    """What one document is connected to: the data it names and the documents that name
+    the same data, things or terms (core.project_graph.document_links)."""
+    response.headers["Cache-Control"] = "no-store"
+    state = request.app.state
+    permitted_document(
+        projects, project_id, principal.sub, state.documents, document_id, state.document_access
+    )
+    try:
+        return cast(
+            dict[str, Any],
+            state.project_graph.document_connections(project_id, principal.sub, document_id),
+        )
+    except (KeyError, LookupError) as error:
+        raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.") from error
+    except GraphChanged as error:
+        raise HTTPException(409, "자료가 바뀌었습니다. 새 지식을 불러오세요.") from error
 
 
 class Rebuild(BaseModel):

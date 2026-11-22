@@ -1,0 +1,138 @@
+/* A document's connections (DocumentConnections): the documents first, their reasons
+   beneath each, a term worded otherwise with both wordings side by side. */
+.document-connections {
+  display: grid;
+  gap: 14px;
+}
+
+.document-connections .item {
+  display: grid;
+  gap: 6px;
+  padding: 9px 11px;
+}
+
+.document-connections .item[data-differs] {
+  border-color: var(--warning-border);
+}
+
+.connection-document {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.connection-document strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-document-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--ink);
+}
+
+.connection-document-open svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.connection-document-open:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.connection-document .tag {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.connection-reasons {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  list-style: none;
+}
+
+.connection-reasons > li[data-wording='different'] {
+  color: var(--warning-ink);
+}
+
+.connection-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 6px 0 0;
+}
+
+.connection-compare > div {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgb(var(--shine-rgb) / 5%);
+}
+
+.connection-compare dt {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-compare dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.connection-data {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.connection-data-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.connection-data-head strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-data small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.connection-via,
+.connection-also {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--link);
+  font-size: 11.5px;
+}
+
+.connection-via q {
+  color: var(--muted);
+}
+
+.connection-also {
+  color: var(--muted);
+}
