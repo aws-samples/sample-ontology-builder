@@ -29,8 +29,9 @@ from functools import cache
 
 from pydantic import BaseModel
 
-from core.knowledge.labels import labelled, table_label
+from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot, TermRef
+from core.query.asked_words import READER
 from core.query.intent import PAYLOAD_KEYS, fitted_catalog
 from core.query.notes import plain
 from core.query.over_columns import INNER_NAME
@@ -136,6 +137,16 @@ def _language(text: str) -> str:
     return "ko" if re.search("[가-힣]", text) else "en"
 
 
+def _shown(item, snapshot: KnowledgeSnapshot, language: str | None) -> str:
+    """An item's label as said in `language`: its own in the base language (or none
+    given), its form in another; none there, its catalog name, never base-language words
+    in a sentence the model already wrote in the reader's language."""
+    if language and language != snapshot.base_language:
+        form = item.i18n.get(language)
+        return form.label if form and form.label else item.name
+    return item.label or item.name
+
+
 def _labels(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, language: str | None = None
 ) -> dict[str, str]:
@@ -144,12 +155,7 @@ def _labels(
     id or name; a column or a metric by its name alone when all of that name read the same."""
 
     def display(item) -> str:
-        if language and language != snapshot.base_language:
-            form = item.i18n.get(language)
-            # No translation: keep the catalog name instead of injecting base-language
-            # words into a sentence the model already wrote in the reader's language.
-            return form.label if form and form.label else item.name
-        return item.label or item.name
+        return _shown(item, snapshot, language)
 
     named: dict[str, str] = {}
     bare: dict[str, set[str]] = {}
@@ -327,19 +333,30 @@ def _by_labels(text: str, labels: dict[str, str]) -> str:
     return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], said)
 
 
-def _referred(snapshot: KnowledgeSnapshot, refs: list[TermRef]) -> str:
+def _referred(snapshot: KnowledgeSnapshot, refs: list[TermRef], language: str) -> str:
     """What an option refers to, in labels: a column's label and its values, a table's."""
     said = []
     for ref in refs:
         if ref.table and ref.column:
-            named = labelled(snapshot, ref.table, ref.column)
+            column = next(
+                (c for c in snapshot.table(ref.table).columns if c.name == ref.column), None
+            )
+            named = _shown(column, snapshot, language) if column else ref.column
         elif ref.table:
-            named = table_label(snapshot, ref.table)
+            named = _table(snapshot, ref.table, language)
         else:
             named = ""
         values = ", ".join(ref.values)
         said.append(f"{named} ({values})" if named and values else named or values)
     return " · ".join(s for s in said if s)
+
+
+def _table(snapshot: KnowledgeSnapshot, table_id: str, language: str) -> str:
+    """A table's short label (labels.table_label), its form in another language."""
+    table = snapshot.table(table_id)
+    if language != snapshot.base_language and (form := table.i18n.get(language)) and form.label:
+        return form.label
+    return table_label(snapshot, table_id)
 
 
 def shown_clarification(
@@ -352,18 +369,22 @@ def shown_clarification(
     same are told apart by their tables. What an option refers to (`refers`, the ids) is
     kept as given: the answer chosen is learned from it (terms.term_from_option)."""
     known = {t.id for t in snapshot.tables}
-    labels = _labels(snapshot, spec)
+    # In the reader's language (answer.answer sets it), as the model wrote the question.
+    language = READER.get()
+    labels = _labels(snapshot, spec, language)
 
     def of(refs: list[TermRef]) -> dict[str, str]:
         own = dict(labels)
         for table in dict.fromkeys(r.table for r in refs if r.table in known):
-            own.update({c.name: c.label or c.name for c in snapshot.table(table).columns})
+            own.update(
+                {c.name: _shown(c, snapshot, language) for c in snapshot.table(table).columns}
+            )
         return own
 
     shown: list[Option] = []
     for option in clarification.options:
         own = of(option.refers)
-        label = _by_labels(option.label, own) or _referred(snapshot, option.refers)
+        label = _by_labels(option.label, own) or _referred(snapshot, option.refers, language)
         shown.append(
             option.model_copy(
                 update={"label": label, "description": _by_labels(option.description, own)}
@@ -373,7 +394,7 @@ def shown_clarification(
     for i, option in enumerate(shown):
         tables = [r.table for r in option.refers if r.table in known]
         if said.count(option.label) > 1 and tables:
-            told = f"{option.label} ({table_label(snapshot, tables[0])})"
+            told = f"{option.label} ({_table(snapshot, tables[0], language)})"
             shown[i] = option.model_copy(update={"label": told})
     return clarification.model_copy(
         update={
