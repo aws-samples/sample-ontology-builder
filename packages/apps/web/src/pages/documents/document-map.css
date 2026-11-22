@@ -1,0 +1,149 @@
+/* The documents and the data they name, as a map of cards (DocumentMap): knowledge laid
+   out flat, cards and lines, no space or orbit. */
+.document-map {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 8px;
+  height: 100%;
+  min-height: 420px;
+}
+
+.document-map-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  font-size: 12.5px;
+}
+
+.document-map-tools label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.document-map-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.document-map-legend i {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  margin-left: 6px;
+  border-top: 2px solid var(--graph-edge);
+}
+
+.document-map-legend i[data-line='differs'] {
+  border-top: 2px dashed var(--warning-ink);
+}
+
+.document-map-legend i[data-line='data'] {
+  border-top: 1px dotted var(--muted);
+}
+
+.document-map .knowledge-map {
+  min-height: 0;
+  border: 1px solid rgb(var(--shine-rgb) / 8%);
+  border-radius: var(--radius-md);
+}
+
+.document-map-link line {
+  stroke: var(--graph-edge);
+  stroke-width: 1.6;
+  opacity: 0.7;
+}
+
+.document-map-link line[data-differs] {
+  stroke: var(--warning-ink);
+  stroke-dasharray: 6 4;
+  opacity: 0.9;
+}
+
+.document-map-data-line {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 1 3;
+  opacity: 0.45;
+}
+
+.document-map-card {
+  cursor: pointer;
+}
+
+.document-map-card rect:first-child {
+  fill: rgb(var(--surface-rgb) / 94%);
+  stroke: rgb(var(--shine-rgb) / 18%);
+}
+
+.document-map-card[data-differs] rect:first-child {
+  stroke: var(--warning-border);
+}
+
+.document-map-card:hover rect:first-child,
+.document-map-card:focus-visible rect:first-child {
+  stroke: rgb(var(--shine-rgb) / 50%);
+}
+
+.document-map-card.selected rect:first-child {
+  stroke: var(--brand);
+  stroke-width: 2;
+}
+
+.document-map-card:focus-visible {
+  outline: none;
+}
+
+.document-map-mark {
+  fill: var(--brand);
+}
+
+.document-map-card[data-differs] .document-map-mark {
+  fill: var(--warning-ink);
+}
+
+.document-map-card text {
+  fill: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.document-map-data rect {
+  fill: rgb(var(--shine-rgb) / 6%);
+  stroke: rgb(var(--shine-rgb) / 14%);
+}
+
+.document-map-data text {
+  fill: var(--muted);
+  font-size: 10.5px;
+}
+
+.document-map .dim {
+  opacity: 0.18;
+}
+
+.documents-view-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: rgb(var(--shine-rgb) / 5%);
+}
+
+.documents-view-toggle button {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.documents-view-toggle button[aria-pressed='true'] {
+  background: rgb(var(--shine-rgb) / 12%);
+  color: var(--ink);
+}

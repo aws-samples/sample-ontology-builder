@@ -5850,6 +5850,51 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/project-graph/documents": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Document Map",
+    "description": "The project's documents and the data they name as one map, and what connects two\ndocuments (core.project_graph.document_map), as the reader may see them.",
+    "operationId": "document_map_projects__project_id__knowledge_project_graph_documents_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Document Map Projects  Project Id  Knowledge Project Graph Documents Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/project-graph/documents/{document_id}": {
    "get": {
     "tags": [
