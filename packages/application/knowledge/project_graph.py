@@ -28,6 +28,7 @@ from core.project_graph.document_links import (
     is_data,
     own_nodes,
 )
+from core.project_graph.document_map import document_map
 from core.project_graph.index import (
     SEARCH_INDEX,
     decode_overview,
@@ -843,12 +844,14 @@ class ProjectGraph:
         _around=(),
         _terms=False,
         _words=(),
+        _whole=False,
         _shape=None,
     ):
         """The graph's overview, a query's page, or one node with its neighbours (`node`).
         Privately, `_around` reads the units holding any of several nodes (with their
         namesakes, and with `_terms` the other documents' statements of their terms),
-        and `_shape` makes the result from the authorized view (document_connections)."""
+        `_whole` reads every unit whole (document_map), and `_shape` makes the result from
+        the authorized view (document_connections)."""
         require(self.access.projects, project, user, Role.VIEWER)
         around = tuple(_around) or ((node,) if node else ())
         epoch = self.knowledge.source_revision(project)
@@ -966,6 +969,7 @@ class ProjectGraph:
                     _around=_around,
                     _terms=_terms,
                     _words=_words,
+                    _whole=_whole,
                     _shape=_shape,
                 )
             return result
@@ -974,7 +978,7 @@ class ProjectGraph:
         # Current authorization and source availability are still checked above and below.
         view_key = ""
         decisions = self.identity_decisions(project)
-        if not query and not kind and not around:
+        if not query and not kind and not around and not _whole:
             view_key = fingerprint(
                 [
                     "overview-1",
@@ -1082,7 +1086,7 @@ class ProjectGraph:
                         )
 
             def content(entry):
-                if around:
+                if around or _whole:
                     return json.loads(self._load(entry["artifact"]))
                 if query or kind:
                     skeleton = skeletons.get((entry.get("search_ref", ""), entry["unit"]))
@@ -1445,6 +1449,20 @@ class ProjectGraph:
                 "basis": basis.model_dump(mode="json"),
                 "node": node,
                 "documents": documents_about(view, around, tables=frozenset(tables), names=names),
+            },
+        )
+
+    def document_map(self, project, user):
+        """The project's documents and the data they name, as one map (core.project_graph.
+        document_map), read as the graph is, the reader's access applied: every unit it
+        may read, whole."""
+        return self.read(
+            project,
+            user,
+            _whole=True,
+            _shape=lambda basis, view: {
+                "basis": basis.model_dump(mode="json"),
+                **document_map(view),
             },
         )
 

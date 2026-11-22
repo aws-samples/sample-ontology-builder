@@ -57,6 +57,28 @@ def graph(
         raise HTTPException(422, str(error)) from error
 
 
+@router.get("/documents")
+def document_map(
+    project_id: str,
+    request: Request,
+    response: Response,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, Any]:
+    """The project's documents and the data they name as one map, and what connects two
+    documents (core.project_graph.document_map), as the reader may see them."""
+    response.headers["Cache-Control"] = "no-store"
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    try:
+        return cast(
+            dict[str, Any], request.app.state.project_graph.document_map(project_id, principal.sub)
+        )
+    except (KeyError, LookupError) as error:
+        raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.") from error
+    except GraphChanged as error:
+        raise HTTPException(409, "자료가 바뀌었습니다. 새 지식을 불러오세요.") from error
+
+
 @router.get("/documents/{document_id}")
 def document_connections(
     project_id: str,

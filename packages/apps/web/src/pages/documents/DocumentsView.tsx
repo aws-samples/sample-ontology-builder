@@ -27,6 +27,7 @@ import {
   type DocumentRecord,
 } from '../../lib/documents';
 import { usePendingChanges } from '../source/usePendingReview';
+import { DocumentMap } from './DocumentMap';
 import { DocumentDetail } from './DocumentDetail';
 import { DocumentLoading } from './DocumentLoading';
 import { AddDocumentDialog, LibraryDocumentDialog } from './DocumentLibraryDialogs';
@@ -242,6 +243,8 @@ export function DocumentsView({
       .filter((c) => c.origin === `document:${id}`)
       .reduce((n, c) => n + c.changes.length, 0);
   const [opened, setOpened] = useState<string | null>(initial);
+  // The library as a list, or as a map of what connects its documents (DocumentMap).
+  const [view, setView] = useState<'list' | 'map'>('list');
   useLayoutEffect(() => onOpenedChange?.(opened !== null), [opened, onOpenedChange]);
   const [adding, setAdding] = useState(false);
   const [openedRoot, setOpenedRoot] = useState<Exclude<LibraryEntry, { kind: 'file' }>>();
@@ -303,6 +306,18 @@ export function DocumentsView({
           {!loading && !errors.length && (
             <span className="documents-count">{t('list.count', { count: groups.length })}</span>
           )}
+          <span className="documents-view-toggle" role="group" aria-label={t('map.view')}>
+            {(['list', 'map'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={view === value}
+                onClick={() => setView(value)}
+              >
+                {t(`map.${value}`)}
+              </button>
+            ))}
+          </span>
           {canEdit && (
             <Button onClick={() => setAdding(true)}>
               <Plus size={16} aria-hidden="true" />
@@ -310,23 +325,27 @@ export function DocumentsView({
             </Button>
           )}
         </div>
-        <div className="document-purpose-filters" role="group" aria-label={t('list.purpose')}>
-          {(['all', 'general', 'connection'] as const).map((value) => (
-            <button
-              type="button"
-              key={value}
-              aria-pressed={purpose === value}
-              onClick={() => {
-                setPurpose(value);
-                setPage(0);
-              }}
-            >
-              {t(`list.filter.${value}`)}
-            </button>
-          ))}
-        </div>
+        {view === 'list' && (
+          <div className="document-purpose-filters" role="group" aria-label={t('list.purpose')}>
+            {(['all', 'general', 'connection'] as const).map((value) => (
+              <button
+                type="button"
+                key={value}
+                aria-pressed={purpose === value}
+                onClick={() => {
+                  setPurpose(value);
+                  setPage(0);
+                }}
+              >
+                {t(`list.filter.${value}`)}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="document-library-scroll">
-          {loading ? (
+          {view === 'map' ? (
+            <DocumentMap projectId={projectId} onOpenDocument={setOpened} />
+          ) : loading ? (
             <DocumentLoading label={t('list.loading')} />
           ) : errors.length ? (
             errors.map((query, index) => (

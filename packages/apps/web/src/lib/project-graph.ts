@@ -142,6 +142,19 @@ export type DataConnections = {
   }[];
 };
 
+/** The project's documents and the data they name as one map (document_map). */
+export type DocumentMap = {
+  documents: { document_id: string; node: string; name: string; differs: boolean }[];
+  data: { id: string; kind: string; label: string; documents: string[] }[];
+  links: {
+    a: string;
+    b: string;
+    kinds: Partial<Record<'shared_data' | 'namesake' | 'term_same' | 'term_different', number>>;
+    differs: boolean;
+  }[];
+  truncated: boolean;
+};
+
 const root = (project: string) =>
   `/projects/${encodeURIComponent(project)}/knowledge/project-graph`;
 export const projectGraphApi = {
@@ -164,6 +177,9 @@ export const projectGraphApi = {
       `${root(project)}/documents/${encodeURIComponent(document)}?language=${language}`,
       { signal },
     ),
+  /** The project's documents and the data they name as one map. */
+  documentMap: (project: string, signal?: AbortSignal) =>
+    request<DocumentMap>(`${root(project)}/documents`, { signal }),
   /** The documents about one table or one metric of the active knowledge. */
   dataConnections: (
     project: string,

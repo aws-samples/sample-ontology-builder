@@ -468,3 +468,33 @@ def test_a_term_worded_otherwise_is_compared_for_its_meaning_once_on_request(app
     # Only a term the two documents word otherwise: never words a caller sends.
     other = client.post(asked, json={**body, "term": "anything"}, headers=as_user("alice"))
     assert other.status_code == 404
+
+
+def test_the_documents_map_shows_what_connects_them_as_the_reader_may_see_it(app, client, as_user):
+    project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    seed_said(app, project, "memo", "라이브운영팀 기준: 최근 7일 접속", "최근 7일 접속")
+    seed_said(app, project, "plan", "라이브운영팀 기준: 최근 30일 결제", "최근 30일 결제")
+    seed_said(app, project, "note", "라이브운영팀 기준: 최근 7일 접속", "최근 7일 접속")
+    root = f"/projects/{project}/knowledge/project-graph"
+    client.post(root + "/refresh", json={}, headers=as_user("alice"))
+    found = client.get(root + "/documents", headers=as_user("alice"))
+    assert found.status_code == 200, found.text
+    links = {(e["a"], e["b"]): e["kinds"] for e in found.json()["links"]}
+    assert links[("memo", "note")] == {"namesake": 1, "term_same": 1}
+    assert links[("memo", "plan")]["term_different"] == 1
+    assert {d["document_id"]: d["differs"] for d in found.json()["documents"]} == {
+        "memo": True,
+        "note": True,
+        "plan": True,
+    }
+    # A scoped reader is shown only the documents granted, and what connects those.
+    app.state.projects.add_member(project, "scoped", Role.VIEWER)
+    app.state.projects.set_scope(project, "scoped", DataScope(tables=frozenset()))
+    for id in ("memo", "note"):
+        grant = {"target_kind": "document", "target_id": id, "readers": ["scoped"], "reason": "r"}
+        client.put(root + "/document-access", json=grant, headers=as_user("alice"))
+    scoped = client.get(root + "/documents", headers=as_user("scoped")).json()
+    assert [d["document_id"] for d in scoped["documents"]] == ["memo", "note"]
+    assert [(e["a"], e["b"]) for e in scoped["links"]] == [("memo", "note")]

@@ -1742,6 +1742,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/project-graph/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Document Map
+         * @description The project's documents and the data they name as one map, and what connects two
+         *     documents (core.project_graph.document_map), as the reader may see them.
+         */
+        get: operations["document_map_projects__project_id__knowledge_project_graph_documents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/project-graph/documents/{document_id}": {
         parameters: {
             query?: never;
@@ -18173,6 +18194,39 @@ export interface operations {
                 origin?: "" | "document" | "web" | "database";
                 perspective?: "business" | "data" | "api";
             };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    document_map_projects__project_id__knowledge_project_graph_documents_get: {
+        parameters: {
+            query?: never;
             header?: never;
             path: {
                 project_id: string;
