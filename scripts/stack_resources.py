@@ -5,11 +5,14 @@ DescribeStackResources returns at most 100 resources and the app stack holds mor
 ListStackResources is paged, so every page is read.
 """
 
+import os
 from typing import Any
 
 import boto3
 
-STACK = "Knoria-App"
+# The app stack of the install the operator's profile reaches: one of an install id
+# (Knoria-apne2-App, deploy.sh --install-id) is named so with KNORIA_APP_STACK.
+STACK = os.environ.get("KNORIA_APP_STACK", "Knoria-App")
 
 
 def stack_resource(kind: str, prefix: str, client: Any = None) -> str:
