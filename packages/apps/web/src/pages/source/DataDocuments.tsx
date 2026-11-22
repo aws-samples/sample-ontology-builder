@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LoadError } from '../../components/LoadError';
-import { briefText, projectGraphApi, type DataReason } from '../../lib/project-graph';
+import { reasonText } from '../../lib/definition-reasons';
+import { briefText, formsText, projectGraphApi, type DataReason } from '../../lib/project-graph';
 import { keys } from '../../lib/query-keys';
 import '../documents/document-connections.css';
 
@@ -62,10 +63,12 @@ export function DataDocuments({
                       <em className={`tag${c.verdict === 'different' ? ' warning' : ''}`}>
                         {t(`dataDocuments.verdict.${c.verdict}`)}
                       </em>
-                      {c.word}
+                      {formsText(c, { label: c.word }).label}
                     </span>
-                    <small>{c.meaning}</small>
-                    {c.reason && <small>{c.reason}</small>}
+                    <small>
+                      {formsText(c, { label: c.word, description: c.meaning }).description}
+                    </small>
+                    {c.reason && <small>{reasonText(c.reason)}</small>}
                   </li>
                 ))}
                 {!doc.compared?.length && doc.reasons.map((r, i) => <Reason key={i} reason={r} />)}

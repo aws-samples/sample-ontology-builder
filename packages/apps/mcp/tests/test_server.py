@@ -295,6 +295,33 @@ def test_scope_reply_schema_is_shared_with_intake_and_not_offered_to_the_first_p
     assert "explicit choice" in reply.description
 
 
+def test_related_knowledge_of_a_well_connected_document_is_shortened_never_refused():
+    """Was refused past the tool's budget (a glossary sharing many terms: each reason two
+    texts and their forms), an error the reader could not shorten: the tool takes no
+    limit."""
+    said = "가" * 600
+    reason = {"kind": "term", "own": {"label": "용어", "text": said}, "other": [{"text": said}]}
+    connected = {
+        "document": {"id": "a", "analysis_version": 3},
+        "data": [],
+        "documents": [
+            {"document_id": f"d{n}", "name": f"d{n}.pdf", "reasons": [reason] * 30}
+            for n in range(40)
+        ],
+        "metrics": [],
+    }
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=connected)
+
+    client = httpx.AsyncClient(base_url="http://knoria", transport=httpx.MockTransport(handle))
+    server = build_server(KnoriaApi(client), wait_s=10)
+    found = call(server, "get_related_knowledge", project_id="p1", document_id="a")
+    assert found["truncated"] and found["analysis_version"] == 3
+    assert 0 < len(found["documents"]) < 40
+    assert all(len(d["reasons"]) <= 12 for d in found["documents"])
+
+
 def test_related_knowledge_reads_the_connections_the_screen_shows_of_one_thing():
     seen = []
     connected = {

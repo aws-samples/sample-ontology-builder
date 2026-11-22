@@ -3,8 +3,10 @@ import { ArrowUpRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LoadError } from '../../components/LoadError';
 import { locale } from '../../i18n';
+import { reasonText } from '../../lib/definition-reasons';
 import {
   briefText,
+  formsText,
   projectGraphApi,
   type ConnectionReason,
   type DefinitionCompared,
@@ -153,16 +155,20 @@ export function DocumentConnections({
 function Compared({ definition }: { definition: DefinitionCompared }) {
   const { t } = useTranslation('documents');
   const differs = definition.compared.some((c) => c.verdict === 'different');
+  const said = formsText(definition, {
+    label: definition.word,
+    description: definition.meaning,
+  });
   return (
     <li className="item" data-differs={differs || undefined}>
       <div className="connection-data">
         <span className="connection-data-head">
-          <strong>{definition.word}</strong>
+          <strong>{said.label}</strong>
           {definition.status !== 'open' && (
             <em className="tag">{t(`connections.status.${definition.status}`)}</em>
           )}
         </span>
-        <small>{definition.meaning}</small>
+        <small>{said.description}</small>
         <ul className="connection-reasons">
           {definition.compared.map((c) => (
             <li key={c.metric} data-verdict={c.verdict}>
@@ -170,9 +176,9 @@ function Compared({ definition }: { definition: DefinitionCompared }) {
                 <em className={`tag${c.verdict === 'different' ? ' warning' : ''}`}>
                   {t(`connections.verdict.${c.verdict}`)}
                 </em>
-                {c.label}
+                {formsText(c, { label: c.label }).label}
               </span>
-              {c.reason && <small>{c.reason}</small>}
+              {c.reason && <small>{reasonText(c.reason)}</small>}
             </li>
           ))}
           {definition.terms.map((term) => (
@@ -212,6 +218,7 @@ function Reason({
         other: ask.other,
         term: reason.kind === 'term' ? reason.own.label : '',
         language: ask.language,
+        ...(reason.kind === 'term' && { own: reason.own.id, theirs: reason.other[0]?.id ?? '' }),
       }),
     onSuccess: ({ meaning }) =>
       queryClient.setQueryData<Connections>(ask.key, (held) =>
@@ -224,7 +231,10 @@ function Reason({
                   : {
                       ...d,
                       reasons: d.reasons.map((r) =>
-                        r.kind === 'term' && reason.kind === 'term' && r.own.id === reason.own.id
+                        r.kind === 'term' &&
+                        reason.kind === 'term' &&
+                        r.own.id === reason.own.id &&
+                        r.other[0]?.id === reason.other[0]?.id
                           ? { ...r, meaning }
                           : r,
                       ),

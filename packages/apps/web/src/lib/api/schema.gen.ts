@@ -9387,6 +9387,16 @@ export interface components {
              * @enum {string}
              */
             language: "ko" | "en" | "ja";
+            /**
+             * Own
+             * @default
+             */
+            own: string;
+            /**
+             * Theirs
+             * @default
+             */
+            theirs: string;
         };
         /**
          * MeaningDecision

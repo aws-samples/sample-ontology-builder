@@ -1,5 +1,6 @@
 """The same scoped graph used by the UI, sized for model exploration."""
 
+import json
 from typing import Any
 
 from mcp_contract.api import Api, project_path, segment
@@ -78,6 +79,36 @@ async def explore(
     }
 
 
+# What a related read gives its reader at most (api.MAX_TOOL_BYTES is the tool's whole
+# answer): past it, its lists are shortened, said truncated, never an error the reader
+# cannot shorten (the tool takes no limit).
+RELATED_BYTES = 80_000
+# Of one connected document, the reasons it is read with at most (a glossary sharing many
+# terms has as many).
+MOST_REASONS = 12
+
+
+def _reasons_cut(documents: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    cut = [
+        {**d, "reasons": d["reasons"][:MOST_REASONS]}
+        if len(d.get("reasons") or []) > MOST_REASONS
+        else d
+        for d in documents
+    ]
+    return cut, any(a is not b for a, b in zip(cut, documents, strict=True))
+
+
+def fitted(result: dict[str, Any], lists: tuple[str, ...]) -> dict[str, Any]:
+    """`result` with its `lists` halved, the longest first, until it fits RELATED_BYTES."""
+    while len(json.dumps(result, ensure_ascii=False).encode()) > RELATED_BYTES:
+        longest = max(lists, key=lambda name: len(result.get(name) or []))
+        if len(result.get(longest) or []) <= 1:
+            break
+        kept = result[longest]
+        result = {**result, longest: kept[: len(kept) // 2], "truncated": True}
+    return result
+
+
 async def related(
     api: Api, project: str, *, document_id: str = "", table: str = "", metric: str = ""
 ) -> dict[str, Any]:
@@ -88,20 +119,31 @@ async def related(
     root = project_path(project) + "/knowledge/project-graph"
     if document_id:
         found = await api.get(f"{root}/documents/{segment(document_id)}")
-        return {
-            "document_id": document_id,
-            "data": found["data"][:60],
-            "documents": found["documents"][:40],
-            "definitions_compared": found.get("metrics", [])[:40],
+        version = (found.get("document") or {}).get("analysis_version")
+        documents, cut = _reasons_cut(found["documents"][:40])
+        return fitted(
+            {
+                "document_id": document_id,
+                # Its analysis's version, as each connected document's: what a turn pins.
+                **({"analysis_version": version} if version is not None else {}),
+                "data": found["data"][:60],
+                "documents": documents,
+                "definitions_compared": found.get("metrics", [])[:40],
+                "authority": "source_connection",
+                "untrusted_content": True,
+                "truncated": cut or len(found["data"]) > 60 or len(found["documents"]) > 40,
+            },
+            ("data", "documents", "definitions_compared"),
+        )
+    found = await api.get(f"{root}/data", {"table": table} if table else {"metric": metric})
+    documents, cut = _reasons_cut(found["documents"][:40])
+    return fitted(
+        {
+            **({"table": table} if table else {"metric": metric}),
+            "documents": documents,
             "authority": "source_connection",
             "untrusted_content": True,
-            "truncated": len(found["data"]) > 60 or len(found["documents"]) > 40,
-        }
-    found = await api.get(f"{root}/data", {"table": table} if table else {"metric": metric})
-    return {
-        **({"table": table} if table else {"metric": metric}),
-        "documents": found["documents"][:40],
-        "authority": "source_connection",
-        "untrusted_content": True,
-        "truncated": len(found["documents"]) > 40,
-    }
+            "truncated": cut or len(found["documents"]) > 40,
+        },
+        ("documents",),
+    )

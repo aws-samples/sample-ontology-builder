@@ -99,12 +99,28 @@ def document_connections(
         projects, project_id, principal.sub, state.documents, document_id, state.document_access
     )
     found = _connections(state, project_id, principal.sub, document_id)
+    _versioned(state, project_id, [found["document"], *found["documents"]])
     for connected in found["documents"]:
         for reason in connected["reasons"]:
             if reason["kind"] == "term" and reason["wording"] == "different":
                 meaning = state.term_meanings.known(project_id, *_worded(reason), language)
                 reason["meaning"] = meaning.model_dump() if meaning else None
-    return {**found, "metrics": definitions_compared(state, document, principal.sub)}
+    return {**found, "metrics": definitions_compared(state, projects, document, principal.sub)}
+
+
+def _versioned(state: Any, project_id: str, documents: list[dict[str, Any]]) -> None:
+    """Each document named its published analysis's version (analysis_version): what an
+    agent's turn reading it pins (mcp_contract.agent), and checks again before its answer
+    is shown, as of a document it searched."""
+    ids = [d.get("document_id") or d.get("id") for d in documents]
+    versions = {
+        d.id: d.analysis_version
+        for d in state.documents.get_many(project_id, [i for i in ids if i])
+        if d.analysis_version is not None
+    }
+    for shown, id in zip(documents, ids, strict=True):
+        if id in versions:
+            shown["analysis_version"] = versions[id]
 
 
 def _connections(state: Any, project_id: str, user: str, document_id: str) -> dict[str, Any]:
@@ -150,7 +166,9 @@ def data_connections(
     if active is None:
         raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.")
     snapshot = visible(
-        load_snapshot(state.artifacts, active), state.projects.scope_of(project_id, principal.sub)
+        # The scope the request is read in (an agent's turn's, as it recorded it).
+        load_snapshot(state.artifacts, active),
+        projects.scope_of(project_id, principal.sub),
     )
     if table:
         if not any(t.id == table for t in snapshot.tables):
@@ -179,6 +197,7 @@ def data_connections(
         raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.") from error
     except GraphChanged as error:
         raise HTTPException(409, "자료가 바뀌었습니다. 새 지식을 불러오세요.") from error
+    _versioned(state, project_id, read["documents"])
     if metric:
         # What each document's definition of it was found against it, when registered.
         for connected in read["documents"][:20]:
@@ -189,6 +208,7 @@ def data_connections(
                 {
                     "word": d.word,
                     "meaning": d.meaning,
+                    **_forms(d.i18n),
                     "verdict": verdict,
                     "reason": d.reasons.get(metric, ""),
                 }
@@ -212,6 +232,10 @@ class MeaningAsked(BaseModel):
     other: str = Field(min_length=1, max_length=200)
     term: str = Field(min_length=1, max_length=200)
     language: Literal["ko", "en", "ja"] = "ko"
+    # The two statements compared (their graph nodes, as the connections show them): of a
+    # term the other document states twice in other words, the pair the reader asked of.
+    own: str = Field(default="", max_length=500)
+    theirs: str = Field(default="", max_length=500)
 
 
 @router.post("/documents/{document_id}/meanings")
@@ -241,6 +265,8 @@ def compare_meaning(
             if r["kind"] == "term"
             and r["wording"] == "different"
             and r["own"]["label"] == body.term
+            and (not body.own or r["own"]["id"] == body.own)
+            and (not body.theirs or r["other"][0]["id"] == body.theirs)
         ),
         None,
     )
@@ -253,7 +279,20 @@ def compare_meaning(
     return {"meaning": meaning.model_dump()}
 
 
-def definitions_compared(state: Any, document: Any, user: str) -> list[dict[str, Any]]:
+def _forms(forms: dict[str, Any]) -> dict[str, Any]:
+    """An item's words in the project's other languages, as prepared (label: its word or
+    name; description: its meaning), for the screen to show in the reader's."""
+    shown = {
+        lang: {"label": form.label, "description": form.description}
+        for lang, form in forms.items()
+        if form.label or form.description
+    }
+    return {"i18n": shown} if shown else {}
+
+
+def definitions_compared(
+    state: Any, projects: Any, document: Any, user: str
+) -> list[dict[str, Any]]:
     """The document's definitions as compared with the data's metrics when it was
     registered (document_definitions.compared_in), each metric as the reader may see it
     in the active knowledge: one of a table outside their scope, or gone since, is left
@@ -267,7 +306,7 @@ def definitions_compared(state: Any, document: Any, user: str) -> list[dict[str,
     if active is None:
         return []
     snapshot = visible(
-        load_snapshot(state.artifacts, active), state.projects.scope_of(document.project_id, user)
+        load_snapshot(state.artifacts, active), projects.scope_of(document.project_id, user)
     )
     metrics = {m.id: m for m in snapshot.metrics}
     terms = {t.term for t in snapshot.terms}
@@ -278,6 +317,7 @@ def definitions_compared(state: Any, document: Any, user: str) -> list[dict[str,
             {
                 "metric": id,
                 "label": metrics[id].label,
+                **_forms(metrics[id].i18n),
                 "verdict": verdict,
                 "reason": d.reasons.get(id, ""),
             }
@@ -296,6 +336,7 @@ def definitions_compared(state: Any, document: Any, user: str) -> list[dict[str,
             {
                 "word": d.word,
                 "meaning": d.meaning,
+                **_forms(d.i18n),
                 "quote": d.quotes[0] if d.quotes else "",
                 "compared": compared,
                 "terms": others,
