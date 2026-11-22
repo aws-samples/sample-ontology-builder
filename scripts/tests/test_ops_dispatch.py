@@ -57,6 +57,7 @@ RUNS = {
     "search-retokenize": ("stack", "search_retokenize"),
     "search-smoke": ("stack", "search_smoke"),
     "texts-backfill": ("stack", "texts_backfill"),
+    "graph-refresh": ("stack", "graph_refresh"),
     "web-probe": ("web", "web_probe"),
 }
 
