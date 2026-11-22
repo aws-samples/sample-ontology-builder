@@ -28,6 +28,8 @@ entities/relations/statements, and get_document_evidence when an excerpt is inco
 necessary context. Pass the returned source_revision and, for semantic hits, analysis_version when
 reading evidence; a changed source must be searched again. Document assertions are source claims,
 not necessarily approved definitions.
+Use get_related_knowledge for what one document, table or metric is connected to: shared
+data, namesakes, terms worded otherwise in other documents, and definitions compared with metrics.
 Cite document name, page/sheet/time and the returned source URI.
 Search is bounded: follow next_cursor; missing or unread sources are not evidence of absence.
 Read next_offset/next_start for long results. A truncated data result is not its complete dataset.
