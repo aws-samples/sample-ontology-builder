@@ -22,6 +22,7 @@ from core.documents.resolve import normalized
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.project_graph.connections import connections
+from core.project_graph.document_links import document_connections, is_data, own_nodes
 from core.project_graph.index import (
     SEARCH_INDEX,
     decode_overview,
@@ -41,6 +42,7 @@ from core.project_graph.model import (
     GraphBasis,
     GraphFragment,
     NodeObservation,
+    graph_id,
 )
 from core.project_graph.namesakes import (
     CANDIDATE_BASIS,
@@ -48,6 +50,7 @@ from core.project_graph.namesakes import (
     IdentityDecision,
     namesake_of,
     pair,
+    term_of,
 )
 from core.project_graph.projection import document_unit, snapshot_projection, source_projection
 from core.project_graph.structure import structured
@@ -299,26 +302,26 @@ class ProjectGraph:
             self.records.transact(project, expected, {key: decision})
         return decision
 
-    def _namesakes(self, project, node, outputs, others, content):
+    def _namesakes(self, project, nodes, outputs, others, content, *, terms=False):
         """Every unit of `others` (readable manifest entries not read yet) holding an entity
-        of `node`'s concept and name (core.project_graph.namesakes), when `node` is a
-        document's entity: each as its search content cut to those entities and its
-        documents (one search artifact holds a refresh batch's units), or, a unit without
-        one, as its whole artifact. None is left out for being many."""
-        focus = next(
-            (
-                item
-                for output in outputs
-                for value in output["fragments"]
-                for item in value["nodes"]
-                if item["id"] == node
-            ),
-            None,
-        )
-        wanted = namesake_of(NodeObservation.model_validate(focus)) if focus else None
-        if wanted is None:
+        of the concept and name of one of `nodes` that is a document's entity (core.
+        project_graph.namesakes), and with `terms` a statement of the term of one that is a
+        document's statement: each as its search content cut to those and its documents
+        (one search artifact holds a refresh batch's units), or, a unit without one, as its
+        whole artifact. None is left out for being many."""
+        ids = set(nodes)
+        focus = [
+            NodeObservation.model_validate(item)
+            for output in outputs
+            for value in output["fragments"]
+            for item in value["nodes"]
+            if item["id"] in ids
+        ]
+        wanted = {key for node in focus if (key := namesake_of(node))}
+        worded = {key for node in focus if (key := term_of(node))} if terms else set()
+        if not wanted and not worded:
             return []
-        name = wanted[1]
+        names = {name for _, name in wanted}
         refs = sorted({e["search_ref"] for e in others if e.get("search_ref")})
         indexes = {ref: self._search_index(project, ref) for ref in refs}
 
@@ -329,9 +332,13 @@ class ProjectGraph:
             unit = indexed(entry)
             if unit is None:
                 return True  # no index to tell by: read whole, and matched below
-            return any(
-                kind == "entity" and name in normalized(text) for kind, text in unit["nodes"]
-            )
+            for kind, text in unit["nodes"]:
+                if kind not in {"entity", "statement"}:
+                    continue
+                words = normalized(text)
+                if any(word in words for word in (names if kind == "entity" else worded)):
+                    return True
+            return False
 
         found = [e for e in others if named(e)]
         bodies = {
@@ -339,15 +346,15 @@ class ProjectGraph:
             for ref in sorted({e["search_ref"] for e in found if indexed(e) is not None})
         }
 
+        def alike(item):
+            node = NodeObservation.model_validate(item)
+            return namesake_of(node) in wanted or (bool(worded) and term_of(node) in worded)
+
         def cut(value):
             nodes = [
                 n
                 for n in value["nodes"]
-                if n["kind"] == "document"
-                or (
-                    n["kind"] == "entity"
-                    and namesake_of(NodeObservation.model_validate(n)) == wanted
-                )
+                if n["kind"] == "document" or (n["kind"] in {"entity", "statement"} and alike(n))
             ]
             kept = {n["id"] for n in nodes}
             # The links tying one to the data's identity: what keeps it from being a candidate.
@@ -820,8 +827,16 @@ class ProjectGraph:
         origin="",
         perspective="business",
         _attempt=0,
+        _around=(),
+        _terms=False,
+        _shape=None,
     ):
+        """The graph's overview, a query's page, or one node with its neighbours (`node`).
+        Privately, `_around` reads the units holding any of several nodes (with their
+        namesakes, and with `_terms` the other documents' statements of their terms),
+        and `_shape` makes the result from the authorized view (document_connections)."""
         require(self.access.projects, project, user, Role.VIEWER)
+        around = tuple(_around) or ((node,) if node else ())
         epoch = self.knowledge.source_revision(project)
         protection = self._protection(project)
         heads = self.repository.heads(project)
@@ -934,6 +949,9 @@ class ProjectGraph:
                     perspective=perspective,
                     scope=requested_scope,
                     _attempt=_attempt + 1,
+                    _around=_around,
+                    _terms=_terms,
+                    _shape=_shape,
                 )
             return result
 
@@ -941,7 +959,7 @@ class ProjectGraph:
         # Current authorization and source availability are still checked above and below.
         view_key = ""
         decisions = self.identity_decisions(project)
-        if not query and not kind and not node:
+        if not query and not kind and not around:
             view_key = fingerprint(
                 [
                     "overview-1",
@@ -998,13 +1016,14 @@ class ProjectGraph:
         if body["entries"]:
             selected_entries = [e for e in body["entries"] if e["document"] in allowed_documents]
             readable_entries = selected_entries
-            if node:
+            if around:
                 selected_entries = [
                     e
                     for e in selected_entries
-                    if (
-                        may_contain(e.get("lookup", ""), node)
-                        or (e.get("link_lookup") and may_contain(e["link_lookup"], node))
+                    if any(
+                        may_contain(e.get("lookup", ""), id)
+                        or (e.get("link_lookup") and may_contain(e["link_lookup"], id))
+                        for id in around
                     )
                 ]
             search_cache = {}
@@ -1012,7 +1031,7 @@ class ProjectGraph:
             # others, their documents alone (index.search_index): what it finds and its
             # context are the same, without opening every unit's search text.
             skeletons = {}
-            if (query or kind) and not node:
+            if (query or kind) and not around:
                 refs = sorted(
                     {e.get("search_ref") for e in selected_entries if e.get("search_ref")}
                 )
@@ -1048,7 +1067,7 @@ class ProjectGraph:
                         )
 
             def content(entry):
-                if node:
+                if around:
                     return json.loads(self._load(entry["artifact"]))
                 if query or kind:
                     skeleton = skeletons.get((entry.get("search_ref", ""), entry["unit"]))
@@ -1070,12 +1089,14 @@ class ProjectGraph:
 
             with ThreadPoolExecutor(max_workers=min(8, max(1, len(selected_entries)))) as pool:
                 outputs = list(pool.map(content, selected_entries))
-            if node:
+            if around:
                 # A document's entity is read with every namesake of it in the other
                 # documents the reader may read (core.project_graph.namesakes).
                 taken = {e["unit"] for e in selected_entries}
                 unread = [e for e in readable_entries if e["unit"] not in taken]
-                for entry, output in self._namesakes(project, node, outputs, unread, content):
+                for entry, output in self._namesakes(
+                    project, around, outputs, unread, content, terms=_terms
+                ):
                     selected_entries.append(entry)
                     outputs.append(output)
             for entry, output in zip(selected_entries, outputs, strict=True):
@@ -1086,7 +1107,7 @@ class ProjectGraph:
                 source_values = [
                     value for value in output["fragments"] if not value["unit"].startswith("links:")
                 ]
-                if snapshot is None and query and not node:
+                if snapshot is None and query and not around:
                     # All permissions are checked before matching source text.
                     source_values = [
                         {
@@ -1116,7 +1137,7 @@ class ProjectGraph:
                         }
                         for value in source_values
                     ]
-                if query and not node:
+                if query and not around:
                     # Avoid constructing every entity/attribute merely to return a page of
                     # matches: the authorization below sees fewer nodes, never more.
                     words = query_words(query)
@@ -1235,6 +1256,8 @@ class ProjectGraph:
                 for fragment in fragments
             ]
         view = authorized(fragments, permits, project=project, decisions=decisions, focus=node)
+        if _shape is not None:
+            return finish(_shape(basis, view))
         starts = (
             {"table", "declared_table", "code_set"}
             if perspective == "data"
@@ -1331,6 +1354,49 @@ class ProjectGraph:
             self._put_once(ref, encoded)
             self._put_once(view_index, json.dumps({"ref": ref}))
         return finish(result)
+
+    def document_connections(self, project, user, document_id):
+        """What a document is connected to (core.project_graph.document_links): read as the
+        graph is, the reader's access applied, in two reads of one manifest. The first finds
+        the document's own nodes and the data they are tied to; the second reads the units
+        holding those (the other documents tied to the same data), the namesakes of its
+        entities and the other documents' statements of its terms."""
+        [document] = self.source.documents.get_many(project, [document_id]) or [None]
+        if document is None:
+            raise LookupError("Document not found")
+        node = graph_id(project, "document", document_unit(document))
+
+        def first(basis, view):
+            if node not in view.nodes:
+                return basis, (), ()
+            own = own_nodes(view, node)
+            ties = {
+                end
+                for e in view.links
+                for start, end in ((e.subject, e.object), (e.object, e.subject))
+                if start in own and end in view.nodes and is_data(view.nodes[end])
+            }
+            return basis, tuple(sorted(own)), tuple(sorted(ties))
+
+        basis, own, ties = self.read(project, user, _around=(node,), _shape=first)
+        if not own:
+            return {
+                "basis": basis.model_dump(mode="json"),
+                "document": {"id": document_id, "node": node},
+                "data": [],
+                "documents": [],
+            }
+        return self.read(
+            project,
+            user,
+            manifest=basis.manifest,
+            _around=(node, *own, *ties),
+            _terms=True,
+            _shape=lambda basis, view: {
+                "basis": basis.model_dump(mode="json"),
+                **document_connections(view, node, document_id),
+            },
+        )
 
     @staticmethod
     def _brief_provenance(proofs):

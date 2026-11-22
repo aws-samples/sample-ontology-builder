@@ -47,6 +47,53 @@ export type ProjectGraphRead = {
   next: number | null;
 };
 
+/** A node of a document's connections, in brief. */
+export type ConnectionNode = { id: string; kind: string; label: string; text?: string };
+
+/** One reason two documents are connected (core.project_graph.document_links). */
+export type ConnectionReason =
+  | { kind: 'shared_data'; data: ConnectionNode; other: ConnectionNode[] }
+  | {
+      kind: 'namesake';
+      own: ConnectionNode;
+      other: ConnectionNode[];
+      judgment: 'confirmed' | 'candidate';
+    }
+  | {
+      kind: 'term';
+      own: ConnectionNode;
+      other: ConnectionNode[];
+      /** Its words compared as written: whether a different wording means otherwise is
+       * the reader's to judge. */
+      wording: 'same' | 'different';
+    };
+
+export type DocumentConnections = {
+  basis: { manifest: string; knowledge_version: number | null };
+  document: { id: string; node: string };
+  /** The data its words were tied to (a key, a code or a term matched), each with how,
+   * and the other documents tied to it too. */
+  data: (ConnectionNode & {
+    description: string;
+    via: {
+      own: ConnectionNode;
+      relation: string;
+      judgment: 'confirmed' | 'candidate';
+      basis: string;
+      evidence: { segment: number; quote: string } | null;
+    }[];
+    documents: string[];
+  })[];
+  documents: {
+    document_id: string;
+    name: string;
+    node: string;
+    /** A term worded otherwise among its reasons: shown first. */
+    differs: boolean;
+    reasons: ConnectionReason[];
+  }[];
+};
+
 const root = (project: string) =>
   `/projects/${encodeURIComponent(project)}/knowledge/project-graph`;
 export const projectGraphApi = {
@@ -57,6 +104,12 @@ export const projectGraphApi = {
       )}`,
       { signal },
     ),
+  /** What one document is connected to: the data it names, and the documents naming
+   * the same data, things or terms. */
+  documentConnections: (project: string, document: string, signal?: AbortSignal) =>
+    request<DocumentConnections>(`${root(project)}/documents/${encodeURIComponent(document)}`, {
+      signal,
+    }),
   /** An editor's word on two documents' namesakes: one thing, two, or undecided again. */
   decideIdentity: (
     project: string,

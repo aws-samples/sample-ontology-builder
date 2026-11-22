@@ -17,6 +17,7 @@ import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { DraftProvider } from '../source/DraftContext';
 import { PendingChanges } from '../source/PendingChanges';
 import { SegmentReading } from './PageReading';
+import { DocumentConnections } from './DocumentConnections';
 import type { Chosen, Tab } from './document-marks';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 
@@ -31,7 +32,8 @@ const statementKey = (kind: string) =>
   kind in STATEMENT ? STATEMENT[kind as keyof typeof STATEMENT] : undefined;
 
 /** What the analysis read in the document, a tab each (summary, the page's reading,
- * entities, relations, definitions and rules, proposals): choosing one lights its words. */
+ * entities, relations, definitions and rules, proposals, and what it is connected to):
+ * choosing one lights its words. */
 export function DocumentAnalysisPanel({
   projectId,
   documentId,
@@ -46,6 +48,7 @@ export function DocumentAnalysisPanel({
   chosen,
   onTab,
   onChoose,
+  onOpenDocument,
 }: {
   projectId: string;
   documentId: string;
@@ -60,6 +63,8 @@ export function DocumentAnalysisPanel({
   chosen: Chosen;
   onTab: (tab: Tab) => void;
   onChoose: (chosen: Chosen, tab?: Tab) => void;
+  /** Opens another document, from its connections. */
+  onOpenDocument?: (documentId: string) => void;
 }) {
   const { t } = useTranslation('documents');
   const tabsId = useId();
@@ -88,6 +93,7 @@ export function DocumentAnalysisPanel({
     { tab: 'relations', title: t('analysis.tabs.relations'), count: analysis.relations.length },
     { tab: 'statements', title: t('analysis.tabs.statements'), count: analysis.statements.length },
     { tab: 'proposals', title: t('analysis.tabs.proposals'), count: proposals },
+    { tab: 'connections', title: t('analysis.tabs.connections') },
   ];
   const isChosen = (kind: NonNullable<Chosen>['kind'], id: string) =>
     chosen?.kind === kind && chosen.id === id;
@@ -413,6 +419,14 @@ export function DocumentAnalysisPanel({
               );
             })}
           </ul>
+        )}
+
+        {tab === 'connections' && (
+          <DocumentConnections
+            projectId={projectId}
+            documentId={documentId}
+            onOpenDocument={onOpenDocument}
+          />
         )}
 
         {tab === 'proposals' && (

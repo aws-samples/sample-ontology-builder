@@ -402,6 +402,7 @@ export function DocumentsView({
             canEdit={canEdit}
             closeable
             onBack={() => setOpened(null)}
+            onOpenDocument={setOpened}
             usage={openedRecord?.connection_material ? (openedRecord.connections ?? []) : undefined}
           />
         </section>

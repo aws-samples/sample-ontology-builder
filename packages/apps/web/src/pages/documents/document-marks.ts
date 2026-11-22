@@ -1,7 +1,8 @@
 import type { DocumentAnalysis, Evidence, Mark } from '../../lib/documents';
 
 /** The analysis panel's tabs. */
-export type Tab = 'summary' | 'page' | 'entities' | 'relations' | 'statements' | 'proposals';
+export type Tab =
+  'summary' | 'page' | 'entities' | 'relations' | 'statements' | 'proposals' | 'connections';
 /** What is chosen on the right; its words light up on the left. */
 export type Chosen = {
   kind: 'entity' | 'relation' | 'statement' | 'proposal' | 'finding';
