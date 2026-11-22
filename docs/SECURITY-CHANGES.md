@@ -149,3 +149,9 @@
 - **의존성:** 실배포 Python 패키지를 올렸다: pillow 13.0.0, pypdf 7.1.1, pyjwt 2.15.1, mcp 2.3.0(strands-agents 1.65.0), opentelemetry 1.45.2, certifi 2026.11.20. 웹 개발 도구(vite 8.3.8, vitest 5.1.1, undici·source-map-js·zod 하위 의존성)도 올렸다. 남은 것: bedrock-agentcore 1.1.5(취약점은 Code Interpreter `install_packages`, 쓰지 않음), Rust quick-xml(lancedb의 object_store·opendal이 고정, 읽는 XML은 S3 응답뿐), eslint의 minimatch(개발 도구, 메이저 고정).
 - **라이선스:** `THIRD-PARTY-LICENSES.md`(`scripts/gen_third_party_licenses.py`). 강한 카피레프트 없음. Ontop 이미지의 Java 런타임(Temurin, GPL-2.0 + Classpath 예외)은 수정 없이 실행만 한다.
 - 점검 원본과 분류: `docs/local/security-prep/`.
+
+### 2026-11-22 — 문서 분석 r2: Office 렌더러 격리, 녹음 받아쓰기(Transcribe), 문서 연결
+
+- **보안 diff:** 배포된 `Knoria-App`(945125518)과 `cdk diff Knoria-App --exclusively`로 fadbb6741을 비교했다(`docs/local/review/security-diff-connections-2026-11-22.log`). API 역할(DbAccessRole)에 `transcribe:StartTranscriptionJob`·`GetTranscriptionJob`·`DeleteTranscriptionJob`이 더해지며, 리소스는 이 계정·리전의 `transcription-job/knoria-*`뿐이다. Office 렌더러 역할은 문서 버킷의 `s3:GetObject`·`GetObjectVersion`(원본)과 `s3:PutObject`(변환본·렌더 PDF)를 잃고, 미리 서명된 URL로만 읽고 쓴다. 대신 VPC에 붙기 위한 관리형 정책 `AWSLambdaVPCAccessExecutionRole`을 받는다. 렌더러 전용 보안 그룹을 새로 만들며 송신은 전체를 허용하지만, 그래프 VPC의 격리 서브넷(인터넷·NAT 경로 없음, S3 게이트웨이 엔드포인트만)에 두므로 실제로 나갈 수 있는 곳은 S3뿐이다. 다른 역할·액션·고객 역할 신뢰는 그대로다. 사용자가 2026-11-22 배포를 지시했다. 롤백하면 IAM과 보안 그룹은 CDK 커밋과 함께 되돌아간다.
+- **모델과 데이터:** 녹음·영상의 말소리를 글로 옮기는 데만 AWS Transcribe를 쓴다(2026-11-21 승인 범위, 프로젝트 설정으로 끌 수 있음). 분석은 계속 Claude만 쓴다. 문서 연결 화면의 "뜻 비교"는 사람이 누를 때만 Claude(Sonnet 5.5)에 두 문서의 정의 문장과 용어를 보내고, 결과는 artifacts 버킷 `projects/<id>/knowledge/term-meanings/`에 둔다.
+- **새 API:** `GET …/knowledge/project-graph/documents`(문서 지도), `GET …/project-graph/documents/{id}`(문서 연결, 문서 읽기 권한), `POST …/project-graph/documents/{id}/meanings`(두 문서 모두 읽기 권한, Claude 호출 1회, 화면이 보여 준 정의만 비교), `GET …/project-graph/data?table|metric`(보는 사람의 범위 안 테이블·지표만). 모두 보는 사람의 권한이 적용된 프로젝트 그래프에서 읽는다. MCP와 에이전트는 GET 두 경로(`get_related_knowledge`)만 쓴다.
