@@ -27,6 +27,7 @@ from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
+from core.query.asked_words import asked as asked_sentence
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
 from core.query.code_set_choice import code_set_choice
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema, unknown_schema
@@ -478,8 +479,7 @@ class _Compile:
 # words are the answer: an internal error, kept with the question (answer.plan_crash). Not
 # a reason of the question's own (a code set's crash is never said to be "a count per
 # period bucket", the one construct the words were first written for).
-_PLAN_FAILED = "이 질문의 계산을 만드는 중 오류가 나 이 경로로 답하지 못했습니다."
-_PLAN_CRASHED = "이 질문을 계산하는 중 내부 오류가 났습니다. 오류는 기록되었습니다."
+# These words are asked_words' plan_failed and plan_crashed, in the reader's language.
 
 
 def _compiled(
@@ -536,7 +536,7 @@ def _compiled(
 
 
 def _failed(code: str, spec: QuerySpec, crash: PlanCrash | None = None) -> _Compile:
-    said = _PLAN_CRASHED if plan_only(spec) else _PLAN_FAILED
+    said = asked_sentence("plan_crashed" if plan_only(spec) else "plan_failed", options="")
     return _Compile(told=said, said=said, refusal=_refusal(code, {}), ended=True, crash=crash)
 
 
@@ -700,7 +700,8 @@ def _by_spec(
             # Preparatory checks may resolve a relationship before _compiled does.
             return _ambiguous_path(result, hinted, _refusal(error.code, error.params), error.text)
         log.warning("answer.spec_path_failed %s", json.dumps(failure_of(error)))
-        return result.model_copy(update={"message": _PATH_FAILED}), _fell("crash", _PATH_FAILED)
+        said = asked_sentence("path_failed", options="")
+        return result.model_copy(update={"message": said}), _fell("crash", said)
 
 
 def _ambiguous_path(
@@ -737,8 +738,8 @@ def _ambiguous_path(
     ), _fell("not_answerable", said).model_copy(update={"code": refusal.code})
 
 
-# The QuerySpec path failing on its own mistake: said so, a later path tries.
-_PATH_FAILED = "질문을 계산하는 중 오류가 나 이 경로로 답하지 못했습니다."
+# The QuerySpec path failing on its own mistake: said so (asked_words' path_failed), a
+# later path tries.
 
 
 # Where knoria's own packages sit: the folder holding core (packages/ in the repo,
@@ -1395,7 +1396,7 @@ def _spec_path(
             if isinstance(error, SelectionMismatch):
                 result.refusal = Refusal(code=error.code)
                 state = replace(state, mismatched=result.refusal)
-            detail = _PATH_FAILED if state.roles_locked else str(error)
+            detail = asked_sentence("path_failed", options="") if state.roles_locked else str(error)
             state = replace(
                 state,
                 failed=(spec, f"쿼리 실행 실패: {detail}"),
@@ -1626,7 +1627,7 @@ def _what_it_asks(
         # A question back about a row of a table a column of the same table names (a
         # manager in the employee table): the plan reads no such role, so the person is
         # never asked about it; a later path, writing SQL, answers.
-        said = REFUSED_BY_SPEC["shape"]
+        said = asked_sentence("refused_shape", options="")
         refused = result.model_copy(update={"status": "not_answerable", "message": said})
         return spec, (refused, _fell("shape", said, shape="join.self_role"))
     if not spec.answerable and spec.clarify:
@@ -1656,13 +1657,15 @@ def _what_it_asks(
         kind = "shape" if spec.unsupported else "not_answerable"
         # Said to the person in their words; a reason all of the spec's own words is
         # never an empty refusal: the refusal's kind is said then.
-        said = shown_reason(spec.reason, spec, snapshot) or REFUSED_BY_SPEC[kind]
+        said = shown_reason(spec.reason, spec, snapshot) or asked_sentence(
+            f"refused_{kind}", options=""
+        )
         refused = result.model_copy(update={"status": "not_answerable", "message": said})
         return spec, (refused, _fell(kind, said, shape=spec.unsupported))
     if needs_another_path(snapshot, question):
         # A document's definition the question is read with compares two columns of a row:
         # no condition of a spec says it, so a later path, writing SQL, answers.
-        said = REFUSED_BY_SPEC["shape"]
+        said = asked_sentence("refused_shape", options="")
         refused = result.model_copy(update={"status": "not_answerable", "message": said})
         return spec, (refused, _fell("shape", said, shape="definition.column_comparison"))
     # A table one of a family (one per game) the question did not pick: the member it
@@ -2856,10 +2859,11 @@ def _breakdown_apart(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
     return bool(figures) and not figures & {d.table for d in spec.dimensions}
 
 
-# What the spec's refusal says when its reason has nothing for a reader (shown_reason).
+# What the spec's refusal says when its reason has nothing for a reader (shown_reason),
+# in Korean: said in the reader's language (asked_words, refused_{kind}).
 REFUSED_BY_SPEC = {
-    "not_answerable": "지금의 지식과 데이터로는 이 질문에 답할 수 없다고 판단했습니다.",
-    "shape": "이 질문의 계산 모양은 아직 표현할 수 없어 답하지 못했습니다.",
+    kind: asked_sentence(f"refused_{kind}", options="", language="ko")
+    for kind in ("not_answerable", "shape")
 }
 
 
