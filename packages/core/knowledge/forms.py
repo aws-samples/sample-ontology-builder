@@ -283,7 +283,9 @@ def clean(kind: TextKind, label: str, description: str, synonyms: Iterable[str])
 
 def generated_error(item: Item, label: str, description: str) -> str:
     """Reject an incomplete generated form before cleaning can silently empty its name."""
-    if label.strip() and not a_name(label):
+    # A label for an item that has none (a statement of no term) is not asked: it is
+    # left out (taking, translate), never a reason to refuse the rest of the form.
+    if item.label and label.strip() and not a_name(label):
         return (
             f"label must be a short name (at most {NAME_LENGTH} characters, not a sentence); "
             "keep the rest in the description"
@@ -335,7 +337,7 @@ def taking(
             continue
         if generated_error(item, g.label, g.description):
             continue
-        form = clean(item.kind, g.label, g.description, g.synonyms)
+        form = clean(item.kind, g.label if item.label else "", g.description, g.synonyms)
         if form is None:
             continue
         forms[g.lang] = form.model_copy(update={"basis": now})
