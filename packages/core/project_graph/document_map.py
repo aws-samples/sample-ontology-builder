@@ -9,11 +9,14 @@ from itertools import combinations
 from typing import Any
 
 from core.project_graph.document_links import OWNS, SHARED_KINDS, _brief, is_data, wording
-from core.project_graph.namesakes import namesake_of, term_of
+from core.project_graph.namesakes import candidate_pairs, namesake_of, term_of
 from core.project_graph.view import GraphView
 
-# A map a person can read: the data named by the most documents, at most this many.
+# A map a person can read: the data named by the most documents, at most this many, and
+# of the connections between two documents (one per pair: as many as pairs, so of many
+# documents naming one table, their square) the strongest this many.
 MOST_DATA = 200
+MOST_LINKS = 2000
 
 
 def document_map(view: GraphView) -> dict[str, Any]:
@@ -49,12 +52,16 @@ def document_map(view: GraphView) -> dict[str, Any]:
         if view.nodes[data_id].kind in SHARED_KINDS:
             for a, b in combinations(sorted(by), 2):
                 connect(a, b, "shared_data")
-    for edge in view.links:
-        if edge.kind != "entity_identity" or edge.judgment == "distinct":
-            continue
-        a, b = owner.get(edge.subject), owner.get(edge.object)
-        subject, other = view.nodes[edge.subject], view.nodes[edge.object]
-        if a and b and namesake_of(subject) and namesake_of(other):
+    # Every pair of namesakes, not the graph's one link of each group (candidate_pairs).
+    said = [
+        (edge.subject, edge.object)
+        for edge in view.links
+        if edge.kind == "entity_identity" and edge.judgment == "confirmed"
+    ]
+    said += [(a.id, b.id) for a, b in candidate_pairs(view.nodes, view.links)]
+    for one, two in said:
+        a, b = owner.get(one), owner.get(two)
+        if a and b and namesake_of(view.nodes[one]) and namesake_of(view.nodes[two]):
             connect(a, b, "namesake")
     terms: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for id, document in owner.items():
@@ -66,6 +73,11 @@ def document_map(view: GraphView) -> dict[str, Any]:
             connect(a, b, "term_same" if first == second else "term_different")
 
     differing = {d for pair, kinds in pairs.items() if kinds.get("term_different") for d in pair}
+    # A term worded otherwise first, then the most that connect two: what a reader looks at.
+    strongest = sorted(
+        pairs.items(),
+        key=lambda item: (not item[1].get("term_different"), -sum(item[1].values()), item[0]),
+    )[:MOST_LINKS]
     return {
         "documents": [
             {
@@ -85,7 +97,7 @@ def document_map(view: GraphView) -> dict[str, Any]:
         ],
         "links": [
             {"a": a, "b": b, "kinds": dict(kinds), "differs": bool(kinds.get("term_different"))}
-            for (a, b), kinds in sorted(pairs.items())
+            for (a, b), kinds in sorted(strongest)
         ],
-        "truncated": len(named) > MOST_DATA,
+        "truncated": len(named) > MOST_DATA or len(pairs) > MOST_LINKS,
     }

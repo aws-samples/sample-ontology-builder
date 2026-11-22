@@ -437,6 +437,9 @@ class ModelTools:
                 "get_document_evidence",
                 "get_document_collection",
                 "explore_project_knowledge",
+                # The documents a document or a table is connected to: read once and
+                # checked again before the answer resting on them is shown.
+                "get_related_knowledge",
             }:
                 found: dict[str, dict[str, Any]] = {}
 

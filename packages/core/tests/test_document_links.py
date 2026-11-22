@@ -169,3 +169,25 @@ def test_the_datas_nodes_carry_its_words_in_the_projects_other_languages():
     [concept] = [n for n in snapshot_projection(snapshot).nodes if n.kind == "concept"]
     # Shown as the knowledge prepared it, as a document's node is (shown_properties).
     assert forms(concept) == {"ja": {"label": "顧客", "description": "取引する相手"}}
+
+
+def test_every_pair_of_namesakes_is_connected_not_only_each_to_the_first():
+    """The graph links each group of namesakes to one of it (namesake_links); a document
+    naming the thing is connected to every other that does, the first or not, and the
+    map holds each pair."""
+    from core.project_graph.document_map import document_map
+
+    teams = [entity(d, "라이브운영팀") for d in ("a", "b", "c")]
+    fragments = [
+        GraphFragment(
+            project_id="p", unit="u", input_fingerprint="f",
+            nodes=(*[doc(d) for d in ("a", "b", "c")], *teams),
+            links=tuple(link for d, t in zip("abc", teams, strict=True) for link in owned(d, t)),
+        )
+    ]  # fmt: skip
+    view = authorized(fragments, lambda proof: True, project="p", decisions={})
+    for document, others in (("a", {"b", "c"}), ("b", {"a", "c"}), ("c", {"a", "b"})):
+        found = document_connections(view, f"doc:{document}", document)
+        assert {d["document_id"] for d in found["documents"]} == others, document
+    links = {(e["a"], e["b"]): e["kinds"] for e in document_map(view)["links"]}
+    assert links == {pair: {"namesake": 1} for pair in (("a", "b"), ("a", "c"), ("b", "c"))}

@@ -4,6 +4,7 @@ Not mounted on the public API. Remote MCP keeps its original routes and schemas.
 """
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
@@ -12,6 +13,7 @@ from application.projects.repository import ProjectRepository
 from application.questions.agent_models import AgentTurn, ToolCall
 from application.questions.agent_service import AgentService
 from application.questions.question_intake import ClarificationReply, QuestionInput, asked, replied
+from application.questions.question_runner import CANCELLED
 from application.questions.question_store import Question, update
 from application.questions.reply_batch import validate_batch_item
 from application.refusals import Refused
@@ -76,6 +78,28 @@ def binding() -> AgentBinding:
 Binding = Annotated[AgentBinding, Depends(binding)]
 
 
+def _stopped(current: Question) -> Question | None:
+    """A running question its turn's stop reached: ended cancelled when no worker
+    started it, its stop recorded when one did; one no longer running stays as it is."""
+    if current.status != "running":
+        return None
+    if current.started_at is not None:
+        return current.model_copy(update={"cancel_requested": True})
+    return current.model_copy(
+        update={
+            "status": "cancelled",
+            "error": CANCELLED,
+            "cancel_requested": True,
+            "finished_at": datetime.now(UTC),
+            "stage": "",
+            "step": "",
+            "tried": [],
+            "pending_calculation": None,
+            "calculation_preview": None,
+        }
+    )
+
+
 def _dispatch(
     q: Question,
     agent: AgentBinding,
@@ -85,13 +109,14 @@ def _dispatch(
     starter: Starter,
 ) -> Question:
     live = agent.service.get(q.project_id, agent.turn.id, principal.sub)
-    if live.cancel_requested or live.lease != agent.turn.lease:
-        update(
-            questions,
-            q.project_id,
-            q.id,
-            lambda current: current.model_copy(update={"cancel_requested": True}),
-        )
+    if live.cancel_requested:
+        # The turn was stopped: a question it asked and no worker started ends with it,
+        # else it holds its asker's query slot until its deadline; one started is stopped.
+        update(questions, q.project_id, q.id, _stopped)
+        raise Refused(409, "턴이 중지되어 질문을 시작하지 않았습니다.")
+    if live.lease != agent.turn.lease:
+        # Another run holds the turn now: the question is its to start (asked again by
+        # the same id), never stopped for it.
         raise Refused(409, "턴이 중지되어 질문을 시작하지 않았습니다.")
     if q.status == "running" and q.started_at is None:
         q = _start(questions, starter, q)

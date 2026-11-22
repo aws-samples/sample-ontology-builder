@@ -326,3 +326,16 @@ def test_a_metric_shows_the_documents_defining_it_and_how_each_compared(app, cli
     assert client.get(root + "/data", headers=as_user("alice")).status_code == 422
     table = client.get(root + "/data", params={"table": "shop.purchase"}, headers=as_user("bob"))
     assert table.status_code == 200, table.text
+
+
+def test_a_compared_definition_and_metric_carry_their_words_in_the_other_languages():
+    from core.knowledge.model import TextForm
+    from knoria_api.project_graph import _forms
+
+    def form(label, description=""):
+        return TextForm(label=label, description=description, origin="generated", basis="b")
+
+    assert _forms({}) == {}
+    assert _forms({"en": form("Active vendor", "A vendor with a paid order"), "ja": form("")}) == {
+        "i18n": {"en": {"label": "Active vendor", "description": "A vendor with a paid order"}}
+    }

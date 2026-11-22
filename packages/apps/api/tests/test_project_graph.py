@@ -468,6 +468,12 @@ def test_a_term_worded_otherwise_is_compared_for_its_meaning_once_on_request(app
     # Only a term the two documents word otherwise: never words a caller sends.
     other = client.post(asked, json={**body, "term": "anything"}, headers=as_user("alice"))
     assert other.status_code == 404
+    # The pair asked of, by its two statements: one the connections do not show is none.
+    shown = term(client.get(root + "/documents/memo", headers=as_user("alice")).json())
+    pinned = {**body, "own": shown["own"]["id"], "theirs": shown["other"][0]["id"]}
+    assert client.post(asked, json=pinned, headers=as_user("alice")).status_code == 200
+    elsewhere = client.post(asked, json={**pinned, "theirs": "x"}, headers=as_user("alice"))
+    assert elsewhere.status_code == 404
 
 
 def test_the_documents_map_shows_what_connects_them_as_the_reader_may_see_it(app, client, as_user):
@@ -561,3 +567,7 @@ def test_the_agent_and_mcp_reach_a_documents_connections_through_the_private_api
 
     found = asyncio.run(related())
     assert [d["document_id"] for d in found["documents"]] == ["plan"]
+    # Each named with its analysis's version: what the agent's turn pins and checks
+    # again before an answer resting on them is shown (mcp_contract.agent).
+    assert found["analysis_version"] == 1
+    assert [d["analysis_version"] for d in found["documents"]] == [1]

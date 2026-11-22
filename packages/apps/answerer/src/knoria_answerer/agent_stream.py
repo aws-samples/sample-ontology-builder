@@ -6,7 +6,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from fastapi import FastAPI, HTTPException
@@ -31,7 +31,7 @@ from application.questions.agent_steps import (
     progress_key,
     step_documents,
 )
-from application.questions.agent_store import TurnChanged
+from application.questions.agent_store import LEASE_GRACE_SECONDS, TurnChanged
 from application.questions.answer_scope import SAID_QUESTION, within_scope
 from application.questions.execution_trace import keep as keep_trace
 from application.questions.question_store import Question, as_served
@@ -465,6 +465,22 @@ def launch(services: AgentServices, turn: AgentTurn) -> None:
     task.add_done_callback(ended)
 
 
+def lapsed(lease_until: datetime) -> datetime:
+    """When a runner's lease is another's to take: its end and the grace after it."""
+    return lease_until + timedelta(seconds=LEASE_GRACE_SECONDS)
+
+
+def wake_in(turn: AgentTurn, now: datetime, heartbeat: float) -> float:
+    """Seconds until the stream reads the turn again unasked: its deadline, its lease's
+    end or that lease lapsed (taken over), whichever comes first of those still ahead; a
+    heartbeat when all have passed: never a wait of none, which reads the turn again at
+    once, over and over (a deadline passed while its runner is still in a model call)."""
+    lease = turn.lease_until
+    times = (turn.deadline, lease, lapsed(lease) if lease else None)
+    ahead = [t for t in times if t is not None and t > now]
+    return (min(ahead) - now).total_seconds() if ahead else heartbeat
+
+
 async def stream(
     services: AgentServices, user: str, project: str, turn_id: str
 ) -> AsyncIterator[dict[str, Any]]:
@@ -643,7 +659,10 @@ async def stream(
                 }
                 yield {"type": "done", "question_id": turn_id}
                 return
-            if turn.lease_until and turn.lease_until < datetime.now(UTC):
+            if turn.lease_until and lapsed(turn.lease_until) < datetime.now(UTC):
+                # Past its grace (agent_store.stalled's): a runner in one long model call
+                # (thinking, then a tool call) renews nothing until it answers, and taking
+                # it over then asks the same call again.
                 reclaimed = await asyncio.to_thread(services.agent.claim, turn)
                 if reclaimed:
                     launch(services, reclaimed)
@@ -651,9 +670,8 @@ async def stream(
                 continue
             # Heartbeats keep the SSE alive without reading its full durable records.
             # A remote checkpoint, a local draft, or the existing lease/deadline wakes it.
-            now = datetime.now(UTC)
-            deadline = min(turn.deadline, turn.lease_until or turn.deadline)
-            changed_task = asyncio.create_task(changes.wait((deadline - now).total_seconds()))
+            wake = wake_in(turn, datetime.now(UTC), services.base.heartbeat)
+            changed_task = asyncio.create_task(changes.wait(wake))
             local_task = asyncio.create_task(updates.get())
             try:
                 while True:

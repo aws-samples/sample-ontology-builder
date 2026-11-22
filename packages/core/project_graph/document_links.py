@@ -16,7 +16,7 @@ from typing import Any
 
 from core.documents.resolve import normalized
 from core.project_graph.model import LinkObservation, NodeObservation
-from core.project_graph.namesakes import namesake_of, term_of
+from core.project_graph.namesakes import candidate_pairs, namesake_of, term_of
 from core.project_graph.view import GraphView
 
 # The links from a document to what is its own in the graph.
@@ -72,10 +72,15 @@ def _quote(node: NodeObservation, document_id: str) -> dict[str, Any] | None:
 
 
 def _other(edge: LinkObservation, ids: set[str]) -> tuple[str, str] | None:
-    if edge.subject in ids and edge.object not in ids:
-        return edge.subject, edge.object
-    if edge.object in ids and edge.subject not in ids:
-        return edge.object, edge.subject
+    return _ends(edge.subject, edge.object, ids)
+
+
+def _ends(a: str, b: str, ids: set[str]) -> tuple[str, str] | None:
+    """(the end in `ids`, the other) of two nodes one of which is in `ids`, else None."""
+    if a in ids and b not in ids:
+        return a, b
+    if b in ids and a not in ids:
+        return b, a
     return None
 
 
@@ -155,10 +160,15 @@ def document_connections(view: GraphView, document_node: str, document_id: str) 
             )
     # Namesakes: the graph's candidates of one identity, and those a person said are one
     # (said two, they are not connected).
-    for edge in view.links:
-        if edge.kind != "entity_identity" or edge.judgment == "distinct":
-            continue
-        pair = _other(edge, own)
+    # Every pair, not the graph's one link of each group to one of it (candidate_pairs).
+    said: list[tuple[str, str, str]] = [
+        (edge.subject, edge.object, edge.judgment)
+        for edge in view.links
+        if edge.kind == "entity_identity" and edge.judgment == "confirmed"
+    ]
+    said += [(a.id, b.id, "candidate") for a, b in candidate_pairs(view.nodes, view.links)]
+    for subject, object_, judgment in said:
+        pair = _ends(subject, object_, own)
         if pair is None:
             continue
         mine, theirs = view.nodes[pair[0]], view.nodes[pair[1]]
@@ -170,7 +180,7 @@ def document_connections(view: GraphView, document_node: str, document_id: str) 
                 "kind": "namesake",
                 "own": _brief(mine),
                 "other": [_brief(theirs)],
-                "judgment": edge.judgment,
+                "judgment": judgment,
             }
         )
     # Terms: a statement of each says what the same word means.

@@ -142,10 +142,13 @@ test('a definition beside the data’s metric, and a meaning compared on asking'
   expect(metrics).toHaveTextContent('활성 사용자 수');
   expect(metrics).toHaveTextContent('문서는 기간을 7일로 둡니다');
   await userEvent.click(screen.getByRole('button', { name: '뜻 비교' }));
+  // The pair asked of, by its two statements.
   expect(compare).toHaveBeenCalledWith('p', 'a', {
     other: 'b',
     term: '활성 사용자',
     language: 'ko',
+    own: 'a:t',
+    theirs: 'b:t',
   });
   expect(await screen.findByText('7일 접속과 30일 결제는 다릅니다.')).toBeVisible();
   expect(screen.getByText('뜻이 다름')).toBeVisible();

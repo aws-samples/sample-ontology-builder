@@ -26028,6 +26028,18 @@
       ],
       "title": "Language",
       "default": "ko"
+     },
+     "own": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Own",
+      "default": ""
+     },
+     "theirs": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Theirs",
+      "default": ""
      }
     },
     "type": "object",

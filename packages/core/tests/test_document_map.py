@@ -23,3 +23,13 @@ def test_the_map_holds_each_document_the_data_they_name_and_what_connects_them()
     assert links[("a", "c")]["kinds"] == {"namesake": 1, "term_same": 1}
     assert links[("b", "c")]["kinds"] == {"term_different": 1}
     assert not found["truncated"]
+
+
+def test_the_map_keeps_the_strongest_connections_of_many(monkeypatch):
+    import core.project_graph.document_map as module
+
+    monkeypatch.setattr(module, "MOST_LINKS", 2)
+    found = document_map(graph())
+    # Of three pairs: the two whose term is worded otherwise, the one sharing a row first.
+    assert [(e["a"], e["b"]) for e in found["links"]] == [("a", "b"), ("b", "c")]
+    assert found["truncated"]

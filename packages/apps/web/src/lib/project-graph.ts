@@ -86,6 +86,22 @@ export type ConnectionReason =
       meaning?: TermMeaning | null;
     };
 
+/** An item's words in the project's other languages, by language, as the API sends them. */
+type Forms = Record<string, { label: string; description: string }>;
+
+/** A definition's word and meaning (or a metric's name), as the reader reads them. */
+export function formsText(
+  item: { i18n?: Forms },
+  own: { label: string; description?: string },
+  language: string = locale(),
+): { label: string; description: string } {
+  const form = item.i18n?.[language];
+  return {
+    label: form?.label || own.label,
+    description: form?.description || own.description || '',
+  };
+}
+
 /** Whether two documents' definitions of a term mean the same, as the model read them. */
 export type TermMeaning = { verdict: 'same' | 'different' | 'unclear'; reason: string };
 
@@ -93,10 +109,14 @@ export type TermMeaning = { verdict: 'same' | 'different' | 'unclear'; reason: s
 export type DefinitionCompared = {
   word: string;
   meaning: string;
+  /** Its word (label) and meaning (description) in the project's other languages. */
+  i18n?: Forms;
   quote: string;
   compared: {
     metric: string;
     label: string;
+    /** The metric's name in the project's other languages. */
+    i18n?: Forms;
     verdict: 'different' | 'equivalent' | 'pending';
     reason: string;
   }[];
@@ -153,6 +173,7 @@ export type DataConnections = {
     compared?: {
       word: string;
       meaning: string;
+      i18n?: Forms;
       verdict: 'different' | 'equivalent' | 'pending';
       reason: string;
     }[];
@@ -207,7 +228,7 @@ export const projectGraphApi = {
   compareMeaning: (
     project: string,
     document: string,
-    body: { other: string; term: string; language: string },
+    body: { other: string; term: string; language: string; own?: string; theirs?: string },
   ) =>
     request<{ meaning: TermMeaning }>(
       `${root(project)}/documents/${encodeURIComponent(document)}/meanings`,

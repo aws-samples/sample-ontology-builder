@@ -10,7 +10,7 @@ stored but the decisions.
 """
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -61,6 +61,41 @@ def term_of(node: NodeObservation) -> str | None:
     ):
         return None
     return normalized(node.label) or None
+
+
+def candidate_pairs(
+    nodes: Mapping[str, NodeObservation], links: Iterable[LinkObservation]
+) -> list[tuple[NodeObservation, NodeObservation]]:
+    """Every undecided pair of namesakes among `nodes`, of different documents. The graph
+    links each group to one of it (namesake_links: a view of the group, not of each
+    pair); a document's connections and the documents map are of every pair, so they
+    read the pairs here. A pair a person decided is the graph's edge of it."""
+    decided = {
+        pair(e.subject, e.object)
+        for e in links
+        if e.kind == "entity_identity" and e.basis == DECISION_BASIS
+    }
+    tied = {
+        endpoint
+        for e in links
+        if e.kind == "entity_identity"
+        and e.judgment == "confirmed"
+        and e.basis not in {DECISION_BASIS, CANDIDATE_BASIS}
+        for endpoint in (e.subject, e.object)
+    }
+    groups: dict[tuple[str, str], list[NodeObservation]] = defaultdict(list)
+    for node in nodes.values():
+        key = namesake_of(node)
+        if key and node.id not in tied and _documents(node):
+            groups[key].append(node)
+    found = []
+    for members in groups.values():
+        members.sort(key=lambda n: n.id)
+        for i, a in enumerate(members):
+            for b in members[i + 1 :]:
+                if not _documents(a) & _documents(b) and pair(a.id, b.id) not in decided:
+                    found.append((a, b))
+    return found
 
 
 def namesake_links(
