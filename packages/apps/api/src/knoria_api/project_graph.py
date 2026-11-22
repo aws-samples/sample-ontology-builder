@@ -160,7 +160,11 @@ def data_connections(
         found = next((m for m in snapshot.metrics if m.id == metric), None)
         if found is None:
             raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.")
-        node, tables, stems = graph_id(project_id, "metric", metric), set(), name_stems(found)
+        node, tables, stems = (
+            graph_id(project_id, "metric", metric),
+            set(),
+            name_stems(found, snapshot),
+        )
 
         names = partial(names_metric, snapshot, found)
 

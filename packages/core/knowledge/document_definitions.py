@@ -193,14 +193,31 @@ def names_metric(snapshot: KnowledgeSnapshot, metric: MetricKnowledge, word: str
     return any(named(word, n, canon) for n in names_of(metric))
 
 
-def name_stems(metric: MetricKnowledge) -> set[str]:
-    """What every word naming `metric` begins with, compacted: each of its names, and each
-    without its ending (named: one is the other with an ending after it). A search finds
-    the words that may name it by these; `names_metric` says which do."""
-    stems = set()
-    for name in names_of(metric):
-        whole = _compact(name)
-        stems.add(whole)
+# The words of a metric's names a search tries, at most (name_stems).
+MOST_STEMS = 64
+
+
+def name_stems(metric: MetricKnowledge, snapshot: KnowledgeSnapshot | None = None) -> set[str]:
+    """What every word naming `metric` begins with, compacted: each of its names, each
+    with a concept's word in it written as another name of that concept (canonical: "활성
+    공급사 수" is said "활성 공급업체 수" too), and each of those without its ending (named:
+    one is the other with an ending after it). A search finds the words that may name it
+    by these; `names_metric` says which do."""
+    forms: dict[str, set[str]] = {}
+    for c in snapshot.concepts if snapshot else []:
+        written = {_compact(w) for w in {c.name, c.label, *c.synonyms}}
+        written = {w for w in written if len(w) >= (4 if w.isascii() else 2)}
+        for w in written:
+            forms.setdefault(w, set()).update(written)
+    wholes = {_compact(name) for name in names_of(metric)}
+    for whole in sorted(wholes):
+        for word, others in forms.items():
+            if word in whole and len(forms[word]) > 1:
+                wholes |= {whole.replace(word, other) for other in others}
+        if len(wholes) >= MOST_STEMS:
+            break
+    stems = set(wholes)
+    for whole in wholes:
         stems.update(whole[: -len(e)] for e in _ENDINGS if whole.endswith(e) and whole != e)
     return {s for s in stems if s}
 

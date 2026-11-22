@@ -845,13 +845,15 @@ class ProjectGraph:
         _terms=False,
         _words=(),
         _whole=False,
+        _cache_as="",
         _shape=None,
     ):
         """The graph's overview, a query's page, or one node with its neighbours (`node`).
         Privately, `_around` reads the units holding any of several nodes (with their
         namesakes, and with `_terms` the other documents' statements of their terms),
         `_whole` reads every unit whole (document_map), and `_shape` makes the result from
-        the authorized view (document_connections)."""
+        the authorized view (document_connections); `_cache_as` names a whole read's shaped
+        result, kept as the overview is, by everything it was read under."""
         require(self.access.projects, project, user, Role.VIEWER)
         around = tuple(_around) or ((node,) if node else ())
         epoch = self.knowledge.source_revision(project)
@@ -970,6 +972,7 @@ class ProjectGraph:
                     _terms=_terms,
                     _words=_words,
                     _whole=_whole,
+                    _cache_as=_cache_as,
                     _shape=_shape,
                 )
             return result
@@ -978,10 +981,10 @@ class ProjectGraph:
         # Current authorization and source availability are still checked above and below.
         view_key = ""
         decisions = self.identity_decisions(project)
-        if not query and not kind and not around and not _whole:
+        if not query and not kind and not around and (not _whole or _cache_as):
             view_key = fingerprint(
                 [
-                    "overview-1",
+                    f"{_cache_as}-1" if _whole else "overview-1",
                     sorted((d.key, d.revision, d.judgment) for d in decisions.values()),
                     basis.model_dump(mode="json"),
                     permission,
@@ -1276,7 +1279,10 @@ class ProjectGraph:
             ]
         view = authorized(fragments, permits, project=project, decisions=decisions, focus=node)
         if _shape is not None:
-            return finish(_shape(basis, view))
+            shaped = _shape(basis, view)
+            if view_key:
+                self._keep_view(project, view_key, view_index, shaped)
+            return finish(shaped)
         starts = (
             {"table", "declared_table", "code_set"}
             if perspective == "data"
@@ -1366,13 +1372,17 @@ class ProjectGraph:
                 for edge in result["links"]
             ]
         if view_key:
-            encoded = json.dumps(
-                {"key": view_key, "result": result}, ensure_ascii=False, sort_keys=True
-            )
-            ref = f"projects/{project}/project-graph/manifests/views/{fingerprint(encoded)}.json"
-            self._put_once(ref, encoded)
-            self._put_once(view_index, json.dumps({"ref": ref}))
+            self._keep_view(project, view_key, view_index, result)
         return finish(result)
+
+    def _keep_view(self, project, view_key, view_index, result):
+        """A read's result kept by the conditions it was read under (view_key)."""
+        encoded = json.dumps(
+            {"key": view_key, "result": result}, ensure_ascii=False, sort_keys=True
+        )
+        ref = f"projects/{project}/project-graph/manifests/views/{fingerprint(encoded)}.json"
+        self._put_once(ref, encoded)
+        self._put_once(view_index, json.dumps({"ref": ref}))
 
     def document_connections(self, project, user, document_id):
         """What a document is connected to (core.project_graph.document_links): read as the
@@ -1460,6 +1470,7 @@ class ProjectGraph:
             project,
             user,
             _whole=True,
+            _cache_as="document-map",
             _shape=lambda basis, view: {
                 "basis": basis.model_dump(mode="json"),
                 **document_map(view),

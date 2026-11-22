@@ -159,6 +159,7 @@ export default {
     search_documents: '文書の内容を検索',
     get_document_knowledge: '文書の知識を確認',
     get_document_evidence: '原文の根拠を確認',
+    get_related_knowledge: 'つながる文書とデータを確認',
     ask: 'データを照会',
     get_question: '照会結果を確認',
     reply: '選択した基準で再照会',
