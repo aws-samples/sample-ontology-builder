@@ -17,10 +17,14 @@ export function PageReading({
   analysis,
   pageUrl,
   onShowFigure,
+  words = (_field, text) => text,
 }: {
   analysis: PageAnalysis;
   pageUrl?: string;
   onShowFigure?: (box: Box) => void;
+  /** Its words in the screen's language, as prepared with the document's analysis: by
+   * field (document_type, purpose, summary, key/n, doubt/n). */
+  words?: (field: string, text: string) => string;
 }) {
   const { t } = useTranslation('documents');
   if (analysis.kind === 'blank' || analysis.kind === 'decorative') {
@@ -36,10 +40,10 @@ export function PageReading({
       <h4>
         <Sparkles size={13} aria-hidden="true" />
         {t('reading.title')}
-        {analysis.document_type && <em>{analysis.document_type}</em>}
+        {analysis.document_type && <em>{words('document_type', analysis.document_type)}</em>}
       </h4>
-      {analysis.purpose && <p className="page-purpose">{analysis.purpose}</p>}
-      <p>{analysis.summary}</p>
+      {analysis.purpose && <p className="page-purpose">{words('purpose', analysis.purpose)}</p>}
+      <p>{words('summary', analysis.summary)}</p>
       {!!analysis.checks?.length && (
         <details className="page-figure">
           <summary>{t('reading.checks', { count: analysis.checks.length })}</summary>
@@ -64,8 +68,8 @@ export function PageReading({
         <section className="page-figure">
           <h5>{t('reading.keyInformation')}</h5>
           <ul>
-            {analysis.key_information!.map((item) => (
-              <li key={item}>{item}</li>
+            {analysis.key_information!.map((item, n) => (
+              <li key={item}>{words(`key/${n}`, item)}</li>
             ))}
           </ul>
         </section>
@@ -104,8 +108,8 @@ export function PageReading({
         <section className="page-figure page-uncertain">
           <h5>{t('reading.uncertainties')}</h5>
           <ul>
-            {analysis.uncertainties!.map((item) => (
-              <li key={item}>{item}</li>
+            {analysis.uncertainties!.map((item, n) => (
+              <li key={item}>{words(`doubt/${n}`, item)}</li>
             ))}
           </ul>
         </section>
@@ -121,12 +125,14 @@ export function SegmentReading({
   segment,
   version,
   onShowFigure,
+  words,
 }: {
   projectId: string;
   documentId: string;
   segment: Segment;
   version?: number;
   onShowFigure?: (box: Box) => void;
+  words?: (field: string, text: string) => string;
 }) {
   const hasFigures = !!segment.analysis?.figures.some((f) => f.box);
   const page = usePageImage(
@@ -141,6 +147,7 @@ export function SegmentReading({
       analysis={segment.analysis!}
       pageUrl={page.data?.url}
       onShowFigure={onShowFigure}
+      words={words}
     />
   );
 }

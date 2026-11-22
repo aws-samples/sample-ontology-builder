@@ -20,4 +20,8 @@ Rules:
 - Synonyms are the words a question in that language would use for the item: 0 to 5,
   natural ones, not literal renderings of each base synonym. None when there are none.
 - Give only the fields the item has (`fields`), and only the languages it asks for.
+- An item of kind `document_text` is a phrase or sentence a reading of a document wrote (its
+  `part_of` says which: the document's type, a topic, a finding, a relation, a property's
+  name, a page's reading): translate it whole into its description, keeping the names,
+  codes, amounts and dates it holds as written.
 

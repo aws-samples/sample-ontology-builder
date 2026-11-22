@@ -900,4 +900,35 @@ export default {
   '같은 이름의 후보를 찾을 수 없습니다.': 'No candidate of the same name was found.',
   '음성·영상 받아쓰기는 프로젝트 소유자만 바꿀 수 있습니다.':
     'Only the project owner can change speech transcription for audio and video.',
+  '원문 근거가 맞지 않는 요약 항목을 제외했습니다.':
+    'Summary items whose evidence did not match the source were left out.',
+  '요약할 원문이 없습니다.': 'There is no source text to summarize.',
+  '전체 요약 종합 실패: {{value0}}': 'The whole summary could not be put together: {{value0}}',
+  '전체 요약의 종합 단계 상한에 도달했습니다.':
+    'The whole summary reached its limit of combining steps.',
+  '전체 요약을 충분히 줄이지 못해 검증된 부분 요약을 유지합니다.':
+    'The whole summary could not be shortened enough; the verified partial summaries are kept.',
+  '원문에 없는 수치가 들어간 목적 설명을 제외했습니다.':
+    'A purpose statement with figures not in the source was left out.',
+  '문서 요약 묶음 {{value0}} 실패: {{value1}}':
+    'Document summary batch {{value0}} failed: {{value1}}',
+  '도형·차트의 시각적 배치는 렌더링이 필요합니다.':
+    'The visual layout of shapes and charts needs rendering.',
+  '차트 데이터·참조를 읽었습니다. 시각적 배치는 렌더링이 필요합니다.':
+    'The chart’s data and references were read; its visual layout needs rendering.',
+  '차트의 데이터·참조를 읽었습니다. 시각적 배치는 렌더링이 필요합니다.':
+    'The chart’s data and references were read; its visual layout needs rendering.',
+  '{{value0}}: 이미지 준비 실패({{value1}})':
+    '{{value0}}: the image could not be prepared ({{value1}})',
+  '삽입 이미지 판독 준비 실패: {{value0}}':
+    'An embedded image could not be prepared for reading: {{value0}}',
+  '페이지 렌더링을 완료하지 못했습니다: {{value0}}': 'The pages could not be rendered: {{value0}}',
+  '페이지 렌더링이 준비되지 않아 원본 구조와 삽입 이미지를 읽었습니다.':
+    'Page rendering was not ready, so the file’s structure and embedded images were read.',
+  '페이지 설명을 완료하지 못했습니다.': 'The page could not be fully described.',
+  '본문 없이 머리말(메타데이터)만 있는 페이지라 그 정보만 반영했습니다.':
+    'The page has only its header (metadata) and no body, so only that was used.',
+  '이미지 {{value0}}개는 함께 올라오지 않아 alt 텍스트만 반영했습니다.':
+    '{{value0}} images were not uploaded with it, so only their alt text was used.',
+  '묶음 {{value0}}: {{value1}}': 'Batch {{value0}}: {{value1}}',
 } satisfies Record<keyof typeof ko, string>;

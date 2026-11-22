@@ -6679,6 +6679,16 @@ export interface components {
                 [key: string]: components["schemas"]["TextForm"];
             };
             texts?: components["schemas"]["PreparedTexts"] | null;
+            /** Page Words */
+            page_words?: {
+                [key: string]: string;
+            };
+            /** Document Texts */
+            document_texts?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["TextForm"];
+                };
+            };
         };
         /**
          * DocumentCell

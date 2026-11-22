@@ -180,3 +180,90 @@ def test_the_graph_keeps_the_base_comment_and_each_language_beside_it_for_eviden
     assert same.texts == {} and same.model_dump(exclude={"texts"}) == found.model_dump(
         exclude={"texts"}
     )
+
+
+def test_its_overview_relations_attributes_and_pages_are_prepared_too_and_mean_the_same():
+    from core.documents.model import (
+        Attribute,
+        DocumentEntity,
+        DocumentFinding,
+        DocumentOverview,
+        DocumentRelation,
+        PageAnalysis,
+    )
+    from core.documents.texts import meaning_revision, page_words
+
+    quote = Evidence(segment=0, quote="팀은", start=0, end=2)
+    page = PageAnalysis(
+        document_type="청구서",
+        summary="1월 청구 요약",
+        key_information=["총액 USD 22.13", " "],
+        uncertainties=["주소가 흐림"],
+    )
+    read = analysis(
+        overview=DocumentOverview(
+            document_type="AWS 청구서",
+            purpose="요금 청구",
+            topics=["청구 기간"],
+            findings=[DocumentFinding(text="총액은 USD 22.13이다", evidence=[quote])],
+        ),
+        entities=[
+            DocumentEntity(
+                id=f"e{n}",
+                name="Amazon CloudWatch",
+                concept="service",
+                mentions=[quote],
+                attributes=[Attribute(name="요금", value="USD 21.00", evidence=quote)],
+            )
+            for n in (1, 2)
+        ],
+        relations=[
+            DocumentRelation(
+                id="r1",
+                subject="e1",
+                predicate="bills",
+                label="청구한다",
+                object="e2",
+                evidence=quote,
+            )
+        ],
+        page_words=page_words([(0, page), (1, None)]),
+    )
+    texts = {i.id: i.description for i in items(read) if i.kind == "document_text"}
+    # Each one text; an attribute's name once however many entities have it; a value,
+    # a name and an empty line are not words to prepare.
+    assert texts == {
+        "overview/type": "AWS 청구서",
+        "overview/purpose": "요금 청구",
+        "overview/topic/0": "청구 기간",
+        "overview/finding/0": "총액은 USD 22.13이다",
+        "relation/r1": "청구한다",
+        "attribute/요금": "요금",
+        "page/0/document_type": "청구서",
+        "page/0/summary": "1월 청구 요약",
+        "page/0/key/0": "총액 USD 22.13",
+        "page/0/doubt/0": "주소가 흐림",
+    }
+    kept = {i.id: i for i in items(read)}
+    said = [
+        Generated(
+            kind="document_text", id=id_, lang="ja", basis=kept[id_].basis, label="",
+            description=f"ja:{text}", synonyms=(),
+        )
+        for id_, text in texts.items()
+    ]  # fmt: skip
+    prepared, dropped = with_generated(read, said, ["ko", "ja"])
+    assert dropped == 0
+    assert not [i for i, _ in missing(prepared, ["ko", "ja"]) if i.kind == "document_text"]
+    assert prepared.document_texts["page/0/summary"]["ja"].description == "ja:1월 청구 요약"
+    # What it says is the same: a pin of it (meaning_revision) does not move.
+    assert meaning_revision(prepared.model_dump(mode="json")) == meaning_revision(
+        read.model_dump(mode="json")
+    )
+    # A page read again in other words is a new text: its form is for the words before.
+    again = prepared.model_copy(
+        update={"page_words": {**prepared.page_words, "page/0/summary": "2월"}}
+    )
+    assert ("document_text", "page/0/summary") in {
+        (i.kind, i.id) for i, _ in missing(again, ["ko", "ja"])
+    }

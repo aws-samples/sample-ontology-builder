@@ -54,6 +54,7 @@ from application.projects.source_store import SourceRepository
 from application.questions import cost_metrics
 from core.analysis.athena import QueryResult
 from core.bedrock import tokens_of, usd
+from core.documents import texts as analysis_words
 from core.documents.bundle_reading import METADATA_ONLY
 from core.documents.evidence_index import graph_membership
 from core.documents.extract import (
@@ -1100,6 +1101,9 @@ class DocumentPipeline:
             content_version=document.content_version,
             overview=overview.overview.model_copy(update={"findings": findings}),
             quality=quality,
+            # Its pages' readings, as the segments hold them: their words are prepared in
+            # the project's other languages with the rest (core.documents.texts).
+            page_words=analysis_words.page_words((s.index, s.analysis) for s in segments),
             **resolved.model_dump(),
         )
         analysis = self._with_texts(document, analysis)
@@ -1223,6 +1227,21 @@ class DocumentPipeline:
             )
         return written
 
+    def _page_words(self, document: Document, analysis: DocumentAnalysis) -> dict[str, str]:
+        """Its pages' readings' words, from the segments of the content it was read on."""
+        found = []
+        for index in range(document.segments):
+            try:
+                segment = load_segment(
+                    self.files, document.project_id, document.id, index, analysis.content_version
+                )
+            except Exception as error:
+                if not missing(error):
+                    raise
+                continue
+            found.append((segment.index, segment.analysis))
+        return analysis_words.page_words(found)
+
     def _texts_carried(self, analysis: DocumentAnalysis, step: str) -> None:
         """Said done for the words the analysis was published with; unsaid, it is done
         again by the backfill, never lost."""
@@ -1248,6 +1267,10 @@ class DocumentPipeline:
             return {"document": document_id, "skipped": "not analyzed"}
         version = document.analysis_version
         before = load_analysis(self.files, project_id, document_id, version)
+        if not before.page_words and document.segments:
+            # Published before its pages' words were kept on it: read from its segments
+            # now, the words its forms are prepared for (no meaning of it changes).
+            before = before.model_copy(update={"page_words": self._page_words(document, before)})
         after, said = prepared(self.texts, before, self.languages(project_id))
         if after != before and not same_meaning(before, after):
             raise ValueError("a text preparation changed more than the analysis's forms")

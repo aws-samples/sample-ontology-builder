@@ -466,6 +466,15 @@ class DocumentAnalysis(BaseModel):
         default_factory=dict, exclude_if=lambda value: not value
     )
     texts: PreparedTexts | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The words of its pages' readings, as the segments hold them when it is published
+    # (core.documents.texts.page_words): by text id ("page/3/summary"), what its words in
+    # other languages are prepared for. Additive: absent, none.
+    page_words: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The forms of its other words (core.documents.texts: its overview, its relations'
+    # labels, its attributes' names, its pages' readings), by text id and language.
+    document_texts: dict[str, dict[str, TextForm]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
 
 class OutlineItem(BaseModel):
