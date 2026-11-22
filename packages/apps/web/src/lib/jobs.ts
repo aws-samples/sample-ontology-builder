@@ -47,7 +47,8 @@ export function jobError(error: string): string {
   const [, code, words] = CODED.exec(error) ?? [null, error, error];
   const known = CODES[code];
   if (known) return i18n.t(`common:job.${known}`);
-  const translated = serverMessage(error) ?? serverMessage(words);
+  // The words after a code first: a template opening with a value would take the code in.
+  const translated = serverMessage(words) ?? serverMessage(error);
   if (translated !== undefined) return translated;
   // Workers retain the exception type with a failure. Localize only a recognized
   // host message after it; unrecognized diagnostics and their type remain intact.

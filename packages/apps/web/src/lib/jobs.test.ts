@@ -48,3 +48,25 @@ test('stored agent failures follow the current language without masking unknown 
     await i18n.changeLanguage('ko');
   }
 });
+
+test("a coded failure with its details is said in the reader's language, the details kept", async () => {
+  const { default: i18n } = await import('../i18n');
+  await i18n.changeLanguage('en');
+  try {
+    expect(
+      jobError(
+        '[context.too_large] direct: 질문에 싣는 지식이 약 210,000 토큰으로 한도 200,000 토큰을 넘어 이 경로로 묻지 않았습니다.',
+      ),
+    ).toBe(
+      'direct: the knowledge sent with the question, about 210,000 tokens, is past the limit of 200,000 tokens, so this path was not asked.',
+    );
+    expect(
+      jobError('[document.too_many_pages] 쪽이 너무 많습니다(812쪽). 최대 500쪽까지 분석합니다.'),
+    ).toBe('It has too many pages (812). Up to 500 pages are analyzed.');
+    expect(jobError('[document.transcription_failed] 받아쓰기를 하지 못했습니다: bad')).toBe(
+      'It could not be transcribed: bad',
+    );
+  } finally {
+    await i18n.changeLanguage('ko');
+  }
+});

@@ -935,4 +935,20 @@ export default {
   'Knoria AI와의 대화: {{value0}}': 'Conversation with Knoria AI: {{value0}}',
   '{{value0}} · DB 연결': '{{value0}} · DB connection',
   '변경 {{value0}}개': '{{value0}} changes',
+  '{{value0}}: 질문에 싣는 지식이 약 {{value1}} 토큰으로 한도 {{value2}} 토큰을 넘어 이 경로로 묻지 않았습니다.':
+    '{{value0}}: the knowledge sent with the question, about {{value1}} tokens, is past the limit of {{value2}} tokens, so this path was not asked.',
+  '{{value0}}: 모델이 지금 요청이 많아 답하지 못했습니다. 잠시 뒤 다시 물어 주세요.':
+    '{{value0}}: the model is too busy to answer right now. Please ask again in a moment.',
+  '{{value0}}: {{value1}}번째 메시지({{value2}})의 글이 비어 있어 묻지 않았습니다.':
+    '{{value0}}: message {{value1}} ({{value2}}) was empty, so it was not asked.',
+  '쪽이 너무 많습니다({{value0}}쪽). 최대 {{value1}}쪽까지 분석합니다.':
+    'It has too many pages ({{value0}}). Up to {{value1}} pages are analyzed.',
+  '받아쓰기를 하지 못했습니다: {{value0}}': 'It could not be transcribed: {{value0}}',
+  '현재 계정의 제한된 조회 권한이 설정되지 않았습니다.':
+    'The limited read access of your account is not set up.',
+  '스코프에 이 소스의 테이블이 없습니다.': 'The scope holds no table of this source.',
+  '{{value0}}의 데이터 위치를 알 수 없습니다.':
+    'Where the data of {{value0}} is stored is not known.',
+  '{{value0}}개 테이블을 읽지 못했습니다: {{value1}}':
+    '{{value0}} tables could not be read: {{value1}}',
 } satisfies Record<keyof typeof ko, string>;
