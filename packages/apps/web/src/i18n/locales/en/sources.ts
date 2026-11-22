@@ -253,6 +253,22 @@ export default {
     bannerBody:
       '{{elapsed}} · When it finishes, the table map switches to the new version. View progress',
   },
+  dataDocuments: {
+    loading: 'Finding the documents about this…',
+    failed: 'Could not load the documents.',
+    noneTable: 'No document describes this table or deals with its rows yet.',
+    noneMetric: 'No document defines this metric’s words yet.',
+    tableLead: 'Documents describing this table, or dealing with its rows or concepts.',
+    metricTitle: 'Documents defining this metric',
+    open: 'Open {{name}}',
+    reason: {
+      row: 'Deals with the row {{data}}',
+      describes: 'Describes {{data}}',
+      term: 'Defines “{{own}}”',
+      concept: 'Deals with the concept {{data}}',
+    },
+    verdict: { different: 'Defined differently', equivalent: 'Same', pending: 'Not compared yet' },
+  },
   table: {
     grainOne: 'One {{entity}}',
     grainCombination: 'One combination of {{entities}}',
@@ -263,6 +279,7 @@ export default {
       metrics: 'Metrics',
       joins: 'Joins',
       columns: 'Columns',
+      documents: 'Documents',
     },
     alsoCalled: 'Also called',
     drill: 'Show columns and joins',

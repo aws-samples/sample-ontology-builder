@@ -22,7 +22,12 @@ from core.documents.resolve import normalized
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.project_graph.connections import connections
-from core.project_graph.document_links import document_connections, is_data, own_nodes
+from core.project_graph.document_links import (
+    document_connections,
+    documents_about,
+    is_data,
+    own_nodes,
+)
 from core.project_graph.index import (
     SEARCH_INDEX,
     decode_overview,
@@ -302,13 +307,15 @@ class ProjectGraph:
             self.records.transact(project, expected, {key: decision})
         return decision
 
-    def _namesakes(self, project, nodes, outputs, others, content, *, terms=False):
+    def _namesakes(self, project, nodes, outputs, others, content, *, terms=False, words=()):
         """Every unit of `others` (readable manifest entries not read yet) holding an entity
         of the concept and name of one of `nodes` that is a document's entity (core.
         project_graph.namesakes), and with `terms` a statement of the term of one that is a
         document's statement: each as its search content cut to those and its documents
         (one search artifact holds a refresh batch's units), or, a unit without one, as its
-        whole artifact. None is left out for being many."""
+        whole artifact. None is left out for being many. `words` (normalized) are what
+        other terms sought begin with: a metric's names (name_stems), any statement of a
+        term holding one of them kept, for its reader to say which name it."""
         ids = set(nodes)
         focus = [
             NodeObservation.model_validate(item)
@@ -319,7 +326,8 @@ class ProjectGraph:
         ]
         wanted = {key for node in focus if (key := namesake_of(node))}
         worded = {key for node in focus if (key := term_of(node))} if terms else set()
-        if not wanted and not worded:
+        stems = set(words)
+        if not wanted and not worded and not stems:
             return []
         names = {name for _, name in wanted}
         refs = sorted({e["search_ref"] for e in others if e.get("search_ref")})
@@ -335,8 +343,8 @@ class ProjectGraph:
             for kind, text in unit["nodes"]:
                 if kind not in {"entity", "statement"}:
                     continue
-                words = normalized(text)
-                if any(word in words for word in (names if kind == "entity" else worded)):
+                said = normalized(text)
+                if any(word in said for word in (names if kind == "entity" else worded | stems)):
                     return True
             return False
 
@@ -348,7 +356,12 @@ class ProjectGraph:
 
         def alike(item):
             node = NodeObservation.model_validate(item)
-            return namesake_of(node) in wanted or (bool(worded) and term_of(node) in worded)
+            term = term_of(node)
+            return (
+                namesake_of(node) in wanted
+                or (term is not None and term in worded)
+                or (term is not None and any(stem in term for stem in stems))
+            )
 
         def cut(value):
             nodes = [
@@ -829,6 +842,7 @@ class ProjectGraph:
         _attempt=0,
         _around=(),
         _terms=False,
+        _words=(),
         _shape=None,
     ):
         """The graph's overview, a query's page, or one node with its neighbours (`node`).
@@ -951,6 +965,7 @@ class ProjectGraph:
                     _attempt=_attempt + 1,
                     _around=_around,
                     _terms=_terms,
+                    _words=_words,
                     _shape=_shape,
                 )
             return result
@@ -1095,7 +1110,7 @@ class ProjectGraph:
                 taken = {e["unit"] for e in selected_entries}
                 unread = [e for e in readable_entries if e["unit"] not in taken]
                 for entry, output in self._namesakes(
-                    project, around, outputs, unread, content, terms=_terms
+                    project, around, outputs, unread, content, terms=_terms, words=_words
                 ):
                     selected_entries.append(entry)
                     outputs.append(output)
@@ -1395,6 +1410,41 @@ class ProjectGraph:
             _shape=lambda basis, view: {
                 "basis": basis.model_dump(mode="json"),
                 **document_connections(view, node, document_id),
+            },
+        )
+
+    def data_connections(self, project, user, node, *, tables=(), stems=(), names=None):
+        """The documents about one of the data's nodes (a table or a metric: core.
+        project_graph.document_links.documents_about), read as the graph is, the reader's
+        access applied, in two reads of one manifest: the node with what it holds (a
+        table's columns and concepts, a metric's table and columns), then the units holding
+        any of those, a row of one of `tables`' concepts, or a statement of a term `names`
+        says names it (found by its `stems`: name_stems)."""
+
+        def first(basis, view):
+            if node not in view.nodes:
+                raise LookupError("Graph node not found")
+            near = {
+                end
+                for e in view.links
+                if e.kind in {"contains", "stored_in", "uses", "computes"}
+                for start, end in ((e.subject, e.object), (e.object, e.subject))
+                if start == node and end in view.nodes and is_data(view.nodes[end])
+            }
+            return basis, tuple(sorted(near))
+
+        basis, near = self.read(project, user, _around=(node,), _shape=first)
+        around = {node, *near}
+        return self.read(
+            project,
+            user,
+            manifest=basis.manifest,
+            _around=tuple(sorted(around)),
+            _words=tuple(normalized(stem) for stem in stems),
+            _shape=lambda basis, view: {
+                "basis": basis.model_dump(mode="json"),
+                "node": node,
+                "documents": documents_about(view, around, tables=frozenset(tables), names=names),
             },
         )
 

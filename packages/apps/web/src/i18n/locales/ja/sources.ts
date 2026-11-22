@@ -248,6 +248,22 @@ export default {
     bannerBody:
       '{{elapsed}} · 完了するとテーブルマップが新しいバージョンに切り替わります。進捗を見る',
   },
+  dataDocuments: {
+    loading: 'このナレッジを扱う文書を探しています…',
+    failed: '文書を読み込めませんでした。',
+    noneTable: 'このテーブルを説明する、またはその行を扱う文書はまだありません。',
+    noneMetric: 'この指標の言葉を定義した文書はまだありません。',
+    tableLead: 'このテーブルを説明する、またはその行や概念を扱う文書です。',
+    metricTitle: 'この指標を定義する文書',
+    open: '{{name}} を開く',
+    reason: {
+      row: '行 {{data}} を扱う',
+      describes: '{{data}} を説明',
+      term: '「{{own}}」を定義',
+      concept: '概念 {{data}} を扱う',
+    },
+    verdict: { different: '定義が異なる', equivalent: '同じ', pending: '比較保留' },
+  },
   table: {
     grainOne: '{{entity}}単位',
     grainCombination: '{{entities}}の組み合わせ',
@@ -258,6 +274,7 @@ export default {
       metrics: '指標',
       joins: '結合',
       columns: '列',
+      documents: '文書',
     },
     alsoCalled: '別の呼び方',
     drill: '列と結合を展開',

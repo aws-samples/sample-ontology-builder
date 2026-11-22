@@ -186,6 +186,25 @@ def metrics_named(
     ]
 
 
+def names_metric(snapshot: KnowledgeSnapshot, metric: MetricKnowledge, word: str) -> bool:
+    """Whether `word` names `metric` as a definition's word is matched to the metrics it
+    is compared with (metrics_named)."""
+    canon = canonical(snapshot)
+    return any(named(word, n, canon) for n in names_of(metric))
+
+
+def name_stems(metric: MetricKnowledge) -> set[str]:
+    """What every word naming `metric` begins with, compacted: each of its names, and each
+    without its ending (named: one is the other with an ending after it). A search finds
+    the words that may name it by these; `names_metric` says which do."""
+    stems = set()
+    for name in names_of(metric):
+        whole = _compact(name)
+        stems.add(whole)
+        stems.update(whole[: -len(e)] for e in _ENDINGS if whole.endswith(e) and whole != e)
+    return {s for s in stems if s}
+
+
 def terms_named(
     snapshot: KnowledgeSnapshot, word: str, canon: Canon | None = None
 ) -> list[TermKnowledge]:

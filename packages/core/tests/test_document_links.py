@@ -129,3 +129,22 @@ def test_another_document_is_never_its_own_connection_and_an_unknown_document_is
 
     with pytest.raises(LookupError):
         document_connections(graph(), "doc:z", "z")
+
+
+def test_the_documents_about_a_table_are_those_tied_to_its_rows_and_those_defining_its_words():
+    from core.project_graph.document_links import documents_about
+
+    found = documents_about(
+        graph(),
+        {"table:accounts"},
+        tables=frozenset({"dw.accounts"}),
+        names=lambda word: word == "활성 사용자",
+    )
+    by = {d["document_id"]: [r["kind"] for r in d["reasons"]] for d in found}
+    # Rows its words were tied to come before a term merely defined.
+    assert by == {"a": ["row", "term"], "b": ["row", "term"], "c": ["term"]}
+    assert [d["document_id"] for d in found][-1] == "c"
+    row = next(r for r in found[0]["reasons"] if r["kind"] == "row")
+    assert row["data"]["label"] == "계정 123456789"
+    # No word to define, no rows of it: nothing.
+    assert documents_about(graph(), {"table:other"}, tables=frozenset({"dw.other"})) == []

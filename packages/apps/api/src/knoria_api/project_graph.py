@@ -1,6 +1,7 @@
 """Versioned project-graph exploration, independent of SQL knowledge publication."""
 
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -97,6 +98,88 @@ def _connections(state: Any, project_id: str, user: str, document_id: str) -> di
 
 def _worded(reason: dict[str, Any]) -> tuple[str, str, str]:
     return reason["own"]["label"], reason["own"]["text"], reason["other"][0]["text"]
+
+
+@router.get("/data")
+def data_connections(
+    project_id: str,
+    request: Request,
+    response: Response,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    table: str = Query("", max_length=300),
+    metric: str = Query("", max_length=300),
+) -> dict[str, Any]:
+    """The documents about one table or one metric of the active knowledge, as the reader
+    may see both (document_links.documents_about); of a metric, each document's
+    definitions of it as compared when the document was registered."""
+    from application.knowledge.document_definitions import compared_in
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.knowledge.document_definitions import name_stems, names_metric
+    from core.project_graph.model import graph_id
+    from core.query.firewall import visible
+
+    response.headers["Cache-Control"] = "no-store"
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    if bool(table) == bool(metric):
+        raise HTTPException(422, "테이블이나 지표 하나를 지정하세요.")
+    state = request.app.state
+    active = state.knowledge.active(project_id)
+    if active is None:
+        raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.")
+    snapshot = visible(
+        load_snapshot(state.artifacts, active), state.projects.scope_of(project_id, principal.sub)
+    )
+    if table:
+        if not any(t.id == table for t in snapshot.tables):
+            raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.")
+        node, tables, stems, names = graph_id(project_id, "table", table), {table}, set(), None
+    else:
+        found = next((m for m in snapshot.metrics if m.id == metric), None)
+        if found is None:
+            raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.")
+        node, tables, stems = graph_id(project_id, "metric", metric), set(), name_stems(found)
+
+        names = partial(names_metric, snapshot, found)
+
+    try:
+        read = cast(
+            dict[str, Any],
+            state.project_graph.data_connections(
+                project_id, principal.sub, node, tables=tables, stems=stems, names=names
+            ),
+        )
+    except (KeyError, LookupError) as error:
+        raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.") from error
+    except GraphChanged as error:
+        raise HTTPException(409, "자료가 바뀌었습니다. 새 지식을 불러오세요.") from error
+    if metric:
+        # What each document's definition of it was found against it, when registered.
+        for connected in read["documents"][:20]:
+            document = state.documents.get(project_id, connected["document_id"])
+            if document is None:
+                continue
+            connected["compared"] = [
+                {
+                    "word": d.word,
+                    "meaning": d.meaning,
+                    "verdict": verdict,
+                    "reason": d.reasons.get(metric, ""),
+                }
+                for item in compared_in(state.expansion_registry, document)
+                for d in [item["definition"]]
+                for verdict, ids in (
+                    ("different", d.metrics),
+                    ("equivalent", d.equivalent),
+                    ("pending", d.pending),
+                )
+                if metric in ids
+            ]
+        # A document defining it otherwise first: what a reader should look at.
+        read["documents"].sort(
+            key=lambda d: not any(c["verdict"] == "different" for c in d.get("compared", []))
+        )
+    return read
 
 
 class MeaningAsked(BaseModel):
