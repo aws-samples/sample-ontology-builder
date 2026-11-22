@@ -346,6 +346,7 @@ def tool_phase(name: str) -> Phase:
         "search_documents",
         "get_document_knowledge",
         "get_document_evidence",
+        "get_related_knowledge",
     }:
         return "documents"
     return "knowledge"

@@ -182,6 +182,7 @@ export default {
     search_documents: 'Search document text',
     get_document_knowledge: 'Read document knowledge',
     get_document_evidence: 'Check the original evidence',
+    get_related_knowledge: 'Check connected documents and data',
     ask: 'Query the data',
     get_question: 'Read query results',
     reply: 'Query using your clarification',

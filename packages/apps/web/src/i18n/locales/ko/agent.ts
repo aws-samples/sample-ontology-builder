@@ -166,6 +166,7 @@ export default {
     search_documents: '문서 내용 검색',
     get_document_knowledge: '문서에서 배운 지식 확인',
     get_document_evidence: '원문 근거 확인',
+    get_related_knowledge: '이어진 문서와 데이터 확인',
     ask: '데이터 조회',
     get_question: '조회 결과 확인',
     reply: '선택한 기준으로 다시 조회',

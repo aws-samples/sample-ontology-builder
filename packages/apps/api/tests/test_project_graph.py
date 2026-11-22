@@ -498,3 +498,41 @@ def test_the_documents_map_shows_what_connects_them_as_the_reader_may_see_it(app
     scoped = client.get(root + "/documents", headers=as_user("scoped")).json()
     assert [d["document_id"] for d in scoped["documents"]] == ["memo", "note"]
     assert [(e["a"], e["b"]) for e in scoped["links"]] == [("memo", "note")]
+
+
+def test_the_documents_map_is_kept_until_what_it_was_read_under_changes(app, client, as_user):
+    project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    for n in range(6):
+        seed_said(app, project, f"doc{n}", "라이브운영팀 기준: 최근 7일 접속", "최근 7일 접속")
+    root = f"/projects/{project}/knowledge/project-graph"
+    client.post(root + "/refresh", json={}, headers=as_user("alice"))
+    graph = app.state.project_graph
+    loads = []
+    original = graph._load
+
+    def counted(key):
+        loads.append(key)
+        return original(key)
+
+    graph._load = counted
+    first = client.get(root + "/documents", headers=as_user("alice")).json()
+    read_whole = len(loads)
+    loads.clear()
+    again = client.get(root + "/documents", headers=as_user("alice")).json()
+    # The second read opens the kept map, not every unit again.
+    assert again == first and len(loads) < read_whole / 2
+    # A person's decision on two of them is a new map.
+    teams = client.get(root, params={"kind": "entity"}, headers=as_user("alice")).json()["nodes"]
+    a, b = sorted(n["id"] for n in teams if n["label"] == "라이브운영팀")[:2]
+    decided = client.post(
+        root + "/identities",
+        json={"subject": a, "object": b, "judgment": "distinct"},
+        headers=as_user("alice"),
+    )
+    assert decided.status_code == 200, decided.text
+    after = client.get(root + "/documents", headers=as_user("alice")).json()
+    assert sum(e["kinds"].get("namesake", 0) for e in after["links"]) < sum(
+        e["kinds"].get("namesake", 0) for e in first["links"]
+    )
