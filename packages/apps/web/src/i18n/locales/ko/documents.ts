@@ -253,6 +253,20 @@ export default {
     thisDocument: '이 문서',
     thatDocument: '{{name}}',
     open: '{{name}} 열기',
+    metricsTitle: '지표와 비교',
+    metricsLead:
+      '이 문서의 정의를 같은 말의 데이터 지표와 비교한 결과입니다. 문서를 분석할 때 비교했습니다.',
+    status: { adopted: '반영됨', rejected: '반려됨', separate: '따로 둠' },
+    verdict: {
+      different: '다르게 정의',
+      equivalent: '같음',
+      pending: '비교 보류',
+      term: '다른 뜻의 용어',
+    },
+    meaning: { same: '뜻이 같음', different: '뜻이 다름', unclear: '판단 어려움' },
+    compare: '뜻 비교',
+    comparing: '비교 중…',
+    compareFailed: '뜻을 비교하지 못했습니다. 다시 시도해 주세요.',
     reason: {
       shared_data: '같은 데이터: {{data}}',
       namesake_candidate: '같은 이름: {{name}} · 같은 것인지 아직 모름',

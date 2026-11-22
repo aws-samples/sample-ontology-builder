@@ -136,3 +136,50 @@
 .connection-also {
   color: var(--muted);
 }
+
+.connection-reasons > li[data-verdict='different'] .connection-verdict {
+  color: var(--warning-ink);
+}
+
+.connection-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+
+.connection-reasons small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.connection-meaning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 6px 0 0;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.connection-ask {
+  margin-top: 6px;
+  padding: 3px 10px;
+  border: 1px solid rgb(var(--shine-rgb) / 18%);
+  border-radius: var(--radius-pill);
+  color: var(--link);
+  font-size: 12px;
+}
+
+.connection-ask:hover:not(:disabled) {
+  background: rgb(var(--shine-rgb) / 6%);
+}
+
+.connection-ask:disabled {
+  opacity: 0.6;
+}

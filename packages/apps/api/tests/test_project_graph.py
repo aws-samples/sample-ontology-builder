@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 from application.documents.document_store import save_analysis, save_segment
@@ -398,3 +399,72 @@ def test_a_document_shows_the_documents_naming_its_things_and_terms(app, client,
     assert [d["document_id"] for d in scoped["documents"]] == ["note"]
     assert client.get(root + "/documents/plan", headers=as_user("scoped")).status_code == 404
     assert client.get(root + "/documents/missing", headers=as_user("alice")).status_code == 404
+
+
+class Judge:
+    """A model that records the comparisons it is asked and says they differ."""
+
+    def __init__(self):
+        self.asked = []
+
+    def converse(self, **request):
+        self.asked.append(json.loads(request["messages"][0]["content"][0]["text"]))
+        verdict = {"verdict": "different", "reason": "7일 접속과 30일 결제는 다릅니다."}
+        return {
+            "stopReason": "tool_use",
+            "output": {
+                "message": {"content": [{"toolUse": {"name": "record_meaning", "input": verdict}}]}
+            },
+        }
+
+
+def test_a_term_worded_otherwise_is_compared_for_its_meaning_once_on_request(app, client, as_user):
+    from application.knowledge.term_meanings import TermMeanings
+
+    judge = Judge()
+    app.state.term_meanings = TermMeanings(app.state.artifacts, lambda: judge, "model")
+    project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    seed_said(app, project, "memo", "라이브운영팀 기준: 최근 7일 접속", "최근 7일 접속")
+    seed_said(app, project, "plan", "라이브운영팀 기준: 최근 30일 결제", "최근 30일 결제")
+    root = f"/projects/{project}/knowledge/project-graph"
+    client.post(root + "/refresh", json={}, headers=as_user("alice"))
+
+    def term(read):
+        [plan] = read["documents"]
+        return next(r for r in plan["reasons"] if r["kind"] == "term")
+
+    # Not asked until someone asks: a wording is not a meaning.
+    assert (
+        term(client.get(root + "/documents/memo", headers=as_user("alice")).json())["meaning"]
+        is None
+    )
+    assert judge.asked == []
+    asked = root + "/documents/memo/meanings"
+    body = {"other": "plan", "term": "활성 사용자"}
+    meaning = client.post(asked, json=body, headers=as_user("alice"))
+    assert meaning.status_code == 200, meaning.text
+    assert meaning.json()["meaning"]["verdict"] == "different"
+    # Sent the two documents' own words, as data.
+    assert judge.asked == [
+        {
+            "language": "Korean",
+            "term": "활성 사용자",
+            "definitions": ["최근 7일 접속", "최근 30일 결제"],
+        }
+    ]
+    # Kept: the next read shows it, and asking again (either way round) asks no one.
+    assert (
+        term(client.get(root + "/documents/memo", headers=as_user("alice")).json())["meaning"][
+            "verdict"
+        ]
+        == "different"
+    )
+    client.post(
+        root + "/documents/plan/meanings", json={**body, "other": "memo"}, headers=as_user("alice")
+    )
+    assert len(judge.asked) == 1
+    # Only a term the two documents word otherwise: never words a caller sends.
+    other = client.post(asked, json={**body, "term": "anything"}, headers=as_user("alice"))
+    assert other.status_code == 404

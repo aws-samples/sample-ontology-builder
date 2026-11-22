@@ -21,6 +21,7 @@ Additive records only: a release before this reads the case as it read any regis
 case, and the context's need as any analysis decision's.
 """
 
+import json
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -703,6 +704,54 @@ def pending(
             break
         after = following
     return found
+
+
+def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[str, Any]]:
+    """The document's definitions as its published analysis registered them, each with
+    what it was found against the data then (metrics defined otherwise, equivalent, or
+    pending of their comparison, and why: `compared`) and where its candidate stands now
+    (open, adopted, rejected, separate) with its case's state. Read off the registry's
+    observations of the document (no model call): a document analysed before registration
+    or of no definition has none."""
+    project, run = (
+        document.project_id,
+        f"document:{document.id}:analysis:{document.analysis_version}",
+    )
+    prefix = f"SOURCE#{fingerprint(['document', document.id])}#"
+    found: dict[str, dict[str, Any]] = {}
+    after = ""
+    while True:
+        rows, following = registry.records.page(project, prefix, 100, after)
+        for row in rows:
+            observed = registry.records.get(project, "OBSERVATION#" + row.data["observation_id"])
+            if observed is None:
+                continue
+            observation = observed.data["observation"]
+            if observation.get("extractor") != EXTRACTOR or observation.get("run_id") != run:
+                continue
+            try:
+                original = json.loads(registry.artifacts.get_json(observation["original_key"]))
+                definition = DocumentDefinition.model_validate(
+                    original["statement"], context=STORED
+                )
+            except Exception:
+                log.warning("document.definition_unread", extra={"document": document.id})
+                continue
+            candidate = registry.records.get(project, "CANDIDATE#" + row.data["candidate_id"])
+            case = (
+                registry.records.get(project, "CASE#" + candidate.data["case_id"])
+                if candidate
+                else None
+            )
+            found[row.data["candidate_id"]] = {
+                "definition": definition,
+                "status": candidate.data.get("status", "open") if candidate else "open",
+                "case_state": case.data.get("state", "") if case else "",
+            }
+        if following is None or len(found) >= MOST_DEFINITIONS:
+            break
+        after = following
+    return list(found.values())
 
 
 def usable_documents(documents: Any, records: ExpansionRepository) -> Callable[[str, str], bool]:

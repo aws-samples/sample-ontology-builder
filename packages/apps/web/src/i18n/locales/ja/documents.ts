@@ -254,6 +254,20 @@ export default {
     thisDocument: 'この文書',
     thatDocument: '{{name}}',
     open: '{{name}} を開く',
+    metricsTitle: '指標との比較',
+    metricsLead:
+      'この文書の定義を同じ言葉のデータ指標と比べた結果です。文書の分析時に比較しました。',
+    status: { adopted: '反映済み', rejected: '却下', separate: '別扱い' },
+    verdict: {
+      different: '定義が異なる',
+      equivalent: '同じ',
+      pending: '比較保留',
+      term: '別の意味の用語',
+    },
+    meaning: { same: '意味が同じ', different: '意味が異なる', unclear: '判断が難しい' },
+    compare: '意味を比較',
+    comparing: '比較中…',
+    compareFailed: '意味を比較できませんでした。もう一度お試しください。',
     reason: {
       shared_data: '同じデータ: {{data}}',
       namesake_candidate: '同じ名前: {{name}} · 同じものかはまだ不明',

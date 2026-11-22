@@ -55,7 +55,7 @@ from adapters.models.evaluation_diagnosis import ModelDiagnoses, diagnose_cases
 from adapters.models.expansion import SemanticComparison, compare_candidates
 from application.artifacts import InMemoryArtifactStore
 from application.documents.document_store import InMemoryDocumentFiles
-from application.knowledge import answer_fix, evaluation_checks
+from application.knowledge import answer_fix, evaluation_checks, term_meanings
 from application.knowledge.evaluation_control import EvaluationControl
 from application.knowledge.evaluation_import_models import ImportSession
 from application.knowledge.evaluation_import_service import Registration
@@ -1560,6 +1560,17 @@ def paths(model: str) -> list[Path]:
                 "en",
             ),
             tool_input(answer_wording.Translation.model_validate, name="translate_answer"),
+        ),
+        Path(
+            "term_meanings.compare",
+            lambda c, m: term_meanings.TermMeanings(InMemoryArtifactStore(), lambda: c, m).compare(
+                "p",
+                "활성 사용자",
+                "최근 7일 안에 접속한 사용자",
+                "최근 30일 안에 결제한 사용자",
+                "ko",
+            ),
+            tool_input(term_meanings.Meaning.model_validate, name="record_meaning"),
         ),
         Path("agent_chat.complete", agent_turn, agent_tool_input),
         Path("agent_chat.coverage_repair", agent_repair_batch, agent_tool_input, retry=False),

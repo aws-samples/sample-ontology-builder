@@ -570,6 +570,12 @@ def create_app(
 
     app.state.answer_translation_enabled = settings.answer_translation
     app.state.answer_translator = AnswerTranslator(runner.model_client, runner.model_id)
+    from application.knowledge.term_meanings import TermMeanings
+
+    # Two documents' definitions of a term compared on a person's request (connections).
+    app.state.term_meanings = TermMeanings(
+        app.state.artifacts, runner.model_client, runner.model_id
+    )
     app.state.question_runner = runner
     app.state.table_samples = (
         local_samples(app.state.artifacts, query_factory)

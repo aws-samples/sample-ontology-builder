@@ -64,23 +64,139 @@ def document_connections(
     response: Response,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
+    language: Literal["ko", "en", "ja"] = "ko",
 ) -> dict[str, Any]:
     """What one document is connected to: the data it names and the documents that name
-    the same data, things or terms (core.project_graph.document_links)."""
+    the same data, things or terms (core.project_graph.document_links), its definitions as
+    compared with the data's metrics, and of a term worded otherwise in another document,
+    whether the two mean the same once someone has asked (`compare_meaning`)."""
     response.headers["Cache-Control"] = "no-store"
     state = request.app.state
-    permitted_document(
+    document = permitted_document(
         projects, project_id, principal.sub, state.documents, document_id, state.document_access
     )
+    found = _connections(state, project_id, principal.sub, document_id)
+    for connected in found["documents"]:
+        for reason in connected["reasons"]:
+            if reason["kind"] == "term" and reason["wording"] == "different":
+                meaning = state.term_meanings.known(project_id, *_worded(reason), language)
+                reason["meaning"] = meaning.model_dump() if meaning else None
+    return {**found, "metrics": definitions_compared(state, document, principal.sub)}
+
+
+def _connections(state: Any, project_id: str, user: str, document_id: str) -> dict[str, Any]:
     try:
         return cast(
-            dict[str, Any],
-            state.project_graph.document_connections(project_id, principal.sub, document_id),
+            dict[str, Any], state.project_graph.document_connections(project_id, user, document_id)
         )
     except (KeyError, LookupError) as error:
         raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.") from error
     except GraphChanged as error:
         raise HTTPException(409, "자료가 바뀌었습니다. 새 지식을 불러오세요.") from error
+
+
+def _worded(reason: dict[str, Any]) -> tuple[str, str, str]:
+    return reason["own"]["label"], reason["own"]["text"], reason["other"][0]["text"]
+
+
+class MeaningAsked(BaseModel):
+    other: str = Field(min_length=1, max_length=200)
+    term: str = Field(min_length=1, max_length=200)
+    language: Literal["ko", "en", "ja"] = "ko"
+
+
+@router.post("/documents/{document_id}/meanings")
+def compare_meaning(
+    project_id: str,
+    document_id: str,
+    body: MeaningAsked,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, Any]:
+    """Whether this document's and another's definitions of a term mean the same, asked of
+    the model once (term_meanings). Both definitions are those the reader's own read of
+    the connections shows: never words a caller sends."""
+    state = request.app.state
+    for id in (document_id, body.other):
+        permitted_document(
+            projects, project_id, principal.sub, state.documents, id, state.document_access
+        )
+    found = _connections(state, project_id, principal.sub, document_id)
+    reason = next(
+        (
+            r
+            for d in found["documents"]
+            if d["document_id"] == body.other
+            for r in d["reasons"]
+            if r["kind"] == "term"
+            and r["wording"] == "different"
+            and r["own"]["label"] == body.term
+        ),
+        None,
+    )
+    if reason is None:
+        raise HTTPException(404, "두 문서에 다르게 적힌 그 용어가 없습니다.")
+    try:
+        meaning = state.term_meanings.compare(project_id, *_worded(reason), body.language)
+    except ValueError as error:
+        raise HTTPException(502, "뜻을 비교하지 못했습니다. 다시 시도해 주세요.") from error
+    return {"meaning": meaning.model_dump()}
+
+
+def definitions_compared(state: Any, document: Any, user: str) -> list[dict[str, Any]]:
+    """The document's definitions as compared with the data's metrics when it was
+    registered (document_definitions.compared_in), each metric as the reader may see it
+    in the active knowledge: one of a table outside their scope, or gone since, is left
+    out (its verdict with it)."""
+    from application.knowledge.document_definitions import compared_in
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.query.firewall import visible
+
+    found = compared_in(state.expansion_registry, document)
+    active = state.knowledge.active(document.project_id) if found else None
+    if active is None:
+        return []
+    snapshot = visible(
+        load_snapshot(state.artifacts, active), state.projects.scope_of(document.project_id, user)
+    )
+    metrics = {m.id: m for m in snapshot.metrics}
+    terms = {t.term for t in snapshot.terms}
+    shown = []
+    for item in found:
+        d = item["definition"]
+        compared = [
+            {
+                "metric": id,
+                "label": metrics[id].label,
+                "verdict": verdict,
+                "reason": d.reasons.get(id, ""),
+            }
+            for verdict, ids in (
+                ("different", d.metrics),
+                ("equivalent", d.equivalent),
+                ("pending", d.pending),
+            )
+            for id in ids
+            if id in metrics
+        ]
+        others = [t for t in d.terms if t in terms]
+        if not compared and not others:
+            continue
+        shown.append(
+            {
+                "word": d.word,
+                "meaning": d.meaning,
+                "quote": d.quotes[0] if d.quotes else "",
+                "compared": compared,
+                "terms": others,
+                "status": item["status"],
+                "case_state": item["case_state"],
+            }
+        )
+    # A definition the data defines otherwise first: what a reader should look at.
+    shown.sort(key=lambda d: not any(c["verdict"] == "different" for c in d["compared"]))
+    return shown
 
 
 class Rebuild(BaseModel):
