@@ -1,7 +1,7 @@
 """The deployed stack itself: the environment a local API runs in over its data, what
 questions cost, the CSP reports browsers sent, and the once-only migrations around a
 deploy (index-pending, hold-conversations, search-backfill, texts-backfill,
-texts-backfill): counted, written with --apply;
+graph-refresh): counted, written with --apply;
 and the check of the search collection after a deploy (search-smoke)."""
 
 import argparse
@@ -47,6 +47,13 @@ def add(commands: Commands) -> None:
     texts.add_argument("--apply", action="store_true", help="write; without, only count")
     texts.add_argument("--project", help="one project; every project without it")
     texts.set_defaults(handler=texts_backfill)
+    graph = commands.add_parser(
+        "graph-refresh",
+        help="publish again the project graph's units whose heads keep no connections",
+    )
+    graph.add_argument("--apply", action="store_true", help="publish; without, only count")
+    graph.add_argument("--project", help="one project; every project without it")
+    graph.set_defaults(handler=graph_refresh)
     hold = commands.add_parser("hold-conversations")
     hold.add_argument("--apply", action="store_true")
     hold.set_defaults(handler=hold_conversations)
@@ -54,6 +61,43 @@ def add(commands: Commands) -> None:
     csp.add_argument("--hours", type=float, default=24)
     csp.add_argument("--top", type=int, default=15)
     csp.set_defaults(handler=csp_reports)
+
+
+def graph_refresh(args: argparse.Namespace) -> None:
+    """Once, after the deploy that keeps each unit's connections beside its head
+    (core.project_graph.connection_index): the project graph's units published before
+    are published again by the graph's own refresh (no model call, no analysis), so the
+    documents map and a document's connections are read off the gathered index; until
+    then they are read whole, as before. Counted per project; published with --apply."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_settings, scan_all
+
+    from knoria_api.app import create_app
+
+    settings = deployed_settings()
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    graph = create_app(settings).state.project_graph
+    for project in projects:
+        heads = graph.repository.heads(project)
+        lacking = [h for h in heads if not (h.connections or h.connections_ref)]
+        print(f"{project}: {len(lacking)} of {len(heads)} units keep no connections")
+        if not args.apply or not lacking:
+            continue
+        offset, batch, written = 0, "", 0
+        while True:
+            done = graph.refresh(project, limit=16, offset=offset, batch=batch)
+            written += done["completed"]
+            if done["next"] is None:
+                break
+            offset, batch = done["next"], done["batch"]
+        print(f"  published {written}")
 
 
 def live_env(args: argparse.Namespace) -> None:
