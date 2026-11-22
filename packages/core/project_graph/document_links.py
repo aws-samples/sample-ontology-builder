@@ -9,7 +9,9 @@ statement of each document says what it means, its wording compared as written (
 or worded otherwise: whether that is a different meaning is the reader's to judge).
 """
 
+import json
 from collections import defaultdict
+from collections.abc import Callable
 from typing import Any
 
 from core.documents.resolve import normalized
@@ -197,3 +199,92 @@ def document_connections(view: GraphView, document_node: str, document_id: str) 
         "data": list(data.values()),
         "documents": connected,
     }
+
+
+def documents_about(
+    view: GraphView,
+    around: set[str],
+    *,
+    tables: frozenset[str] = frozenset(),
+    names: Callable[[str], bool] | None = None,
+) -> list[dict[str, Any]]:
+    """The documents about some of the data (`around`: a table with its columns and the
+    concepts stored in it, or a metric with its table), each with why: a node of it tied to
+    one of them (a declared table or column, a concept mapped, an entity), a row of one of
+    `tables` its words were tied to, or a statement of a term `names` says names it (a
+    metric's: document_definitions.names_metric) saying what it means. The other direction of
+    `document_connections`, from the same authorized view."""
+    documents = {
+        node.origin_id: node
+        for node in view.nodes.values()
+        if node.kind == "document" and node.origin_id
+    }
+    by_node = {node.id: node.origin_id for node in documents.values()}
+
+    def of(node: NodeObservation) -> str | None:
+        if node.id in by_node:
+            return by_node[node.id]
+        found = sorted(_documents(node))
+        return found[0] if len(found) == 1 else None
+
+    reasons: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    rows = {
+        id
+        for id, node in view.nodes.items()
+        if node.kind == "entity"
+        and not _documents(node)
+        and any(set(p.tables) & tables for p in node.provenance if p.kind == "database")
+    }
+    for edge in view.links:
+        if edge.judgment == "distinct":
+            continue
+        for data_id, end in ((edge.subject, edge.object), (edge.object, edge.subject)):
+            if data_id not in around and data_id not in rows:
+                continue
+            node = view.nodes[end]
+            other = of(node)
+            if other not in documents or end in around:
+                continue
+            data = view.nodes[data_id]
+            if data_id in rows:
+                kind = "row"
+            elif data.kind == "concept" and node.kind != "document":
+                kind = "concept"
+            else:
+                kind = "describes"
+            reasons[other].append(
+                {
+                    "kind": kind,
+                    "data": _brief(data),
+                    "own": _brief(node) if node.kind != "document" else None,
+                    "evidence": _quote(node, other),
+                }
+            )
+    for node in view.nodes.values():
+        other = of(node)
+        if names is None or term_of(node) is None or other not in documents:
+            continue
+        if not names(node.label):
+            continue
+        reasons[other].append(
+            {
+                "kind": "term",
+                "own": {**_brief(node), "text": node.description[:600]},
+                "evidence": _quote(node, other),
+            }
+        )
+    order = {"row": 0, "describes": 1, "term": 2, "concept": 3}
+    found = []
+    for other, items in reasons.items():
+        unique = {json.dumps(item, sort_keys=True, ensure_ascii=False): item for item in items}
+        items = sorted(unique.values(), key=lambda r: order[r["kind"]])
+        found.append(
+            {
+                "document_id": other,
+                "name": documents[other].label,
+                "node": documents[other].id,
+                "reasons": items,
+            }
+        )
+    found.sort(key=lambda d: (order[d["reasons"][0]["kind"]], -len(d["reasons"]), d["name"]))
+    return found

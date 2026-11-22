@@ -42,7 +42,7 @@ export type ListKind =
   | 'proposals'
   | 'reviews'
   | 'project';
-export type TableTab = 'overview' | 'metrics' | 'joins' | 'columns';
+export type TableTab = 'overview' | 'metrics' | 'joins' | 'columns' | 'documents';
 export type ConceptTab = 'overview' | 'metrics' | 'tables';
 
 /** What the inspector shows. `item` opens one metric (metrics tab) or column (columns tab). */

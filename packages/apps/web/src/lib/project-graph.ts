@@ -117,6 +117,31 @@ export type DocumentConnections = {
   metrics: DefinitionCompared[];
 };
 
+/** Why a document is about a table or a metric (document_links.documents_about). */
+export type DataReason = {
+  kind: 'row' | 'describes' | 'term' | 'concept';
+  data?: ConnectionNode;
+  own: ConnectionNode | null;
+  evidence: { segment: number; quote: string } | null;
+};
+
+/** The documents about one table or metric, and of a metric how each compared. */
+export type DataConnections = {
+  node: string;
+  documents: {
+    document_id: string;
+    name: string;
+    node: string;
+    reasons: DataReason[];
+    compared?: {
+      word: string;
+      meaning: string;
+      verdict: 'different' | 'equivalent' | 'pending';
+      reason: string;
+    }[];
+  }[];
+};
+
 const root = (project: string) =>
   `/projects/${encodeURIComponent(project)}/knowledge/project-graph`;
 export const projectGraphApi = {
@@ -139,6 +164,12 @@ export const projectGraphApi = {
       `${root(project)}/documents/${encodeURIComponent(document)}?language=${language}`,
       { signal },
     ),
+  /** The documents about one table or one metric of the active knowledge. */
+  dataConnections: (
+    project: string,
+    of: { table: string } | { metric: string },
+    signal?: AbortSignal,
+  ) => request<DataConnections>(`${root(project)}/data?${new URLSearchParams(of)}`, { signal }),
   /** Asks whether this document's and another's definitions of a term mean the same. */
   compareMeaning: (
     project: string,

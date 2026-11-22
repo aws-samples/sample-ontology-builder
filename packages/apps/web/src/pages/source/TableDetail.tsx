@@ -45,6 +45,7 @@ import { useDraft } from './DraftContext';
 import { ColumnEdit, DraftButton, MetricAddButton, MetricEdit, TableEdit } from './KnowledgeEditor';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 import { tableGrain } from './table-grain';
+import { DataDocuments } from './DataDocuments';
 
 type Go = (focus: Focus, replace?: boolean) => void;
 
@@ -97,9 +98,11 @@ export function TableDetail({
     },
     { tab: 'joins', title: t('table.tab.joins'), count: joins.length },
     { tab: 'columns', title: t('table.tab.columns'), count: table.columns.length },
+    { tab: 'documents', title: t('table.tab.documents') },
   ];
   const open = (next: TableTab, nextItem?: string) =>
     onFocus({ kind: 'table', id: table.id, tab: next, item: nextItem }, true);
+  const openDocument = (id: string) => onFocus({ kind: 'document', id });
 
   return (
     <div className="inspector">
@@ -170,6 +173,14 @@ export function TableDetail({
             all={snapshot.metrics}
             item={item}
             onToggle={(id) => open('metrics', id === item ? undefined : id)}
+            onOpenDocument={openDocument}
+          />
+        )}
+        {tab === 'documents' && (
+          <DataDocuments
+            projectId={snapshot.project_id}
+            of={{ table: table.id }}
+            onOpenDocument={openDocument}
           />
         )}
         {tab === 'joins' && <Joins table={table} joins={joins} tables={tables} onFocus={onFocus} />}
@@ -406,6 +417,7 @@ function Metrics({
   all,
   item,
   onToggle,
+  onOpenDocument,
 }: {
   projectId: string;
   table: TableKnowledge;
@@ -414,6 +426,7 @@ function Metrics({
   all: MetricKnowledge[];
   item?: string;
   onToggle: (id: string) => void;
+  onOpenDocument: (id: string) => void;
 }) {
   const { t } = useTranslation('sources');
   const [words, setWords] = useState('');
@@ -439,6 +452,7 @@ function Metrics({
             all={all}
             open={item === metric.id}
             onToggle={() => onToggle(metric.id)}
+            onOpenDocument={onOpenDocument}
           />
         ))}
       </ul>
@@ -453,6 +467,7 @@ function MetricItem({
   all,
   open,
   onToggle,
+  onOpenDocument,
 }: {
   projectId: string;
   metric: MetricKnowledge;
@@ -460,6 +475,7 @@ function MetricItem({
   all: MetricKnowledge[];
   open: boolean;
   onToggle: () => void;
+  onOpenDocument: (id: string) => void;
 }) {
   const { t } = useTranslation('sources');
   const ref = useRevealed<HTMLLIElement>(open);
@@ -540,6 +556,16 @@ function MetricItem({
           )}
           {metric.proposed && (
             <ProposalDiff metric={metric} table={table} metrics={all} projectId={projectId} />
+          )}
+          {metric.status === 'valid' && !metric.proposed && (
+            <section className="metric-documents" aria-label={t('dataDocuments.metricTitle')}>
+              <h5>{t('dataDocuments.metricTitle')}</h5>
+              <DataDocuments
+                projectId={projectId}
+                of={{ metric: metric.id }}
+                onOpenDocument={onOpenDocument}
+              />
+            </section>
           )}
           <div className="item-edit">
             {metric.proposed && (

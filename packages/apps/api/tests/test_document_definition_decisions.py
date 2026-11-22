@@ -267,3 +267,62 @@ def test_a_document_shows_its_definitions_as_compared_with_the_data(app, client,
     access = f"/projects/{project}/knowledge/project-graph/document-access"
     assert client.put(access, json=grant, headers=as_user("alice")).status_code == 200
     assert compared(POLICY_DOC, "bob") == [("Purchase amount", [("Purchase amount", "equivalent")])]
+
+
+def test_a_metric_shows_the_documents_defining_it_and_how_each_compared(app, client, as_user):
+    from application.documents.document_store import save_analysis, save_segment
+    from core.documents.model import Segment
+
+    project = seeded(app, client, as_user)
+    for document, analysis in ((POLICY_DOC, POLICY_READ), (BANDS_DOC, BANDS_READ)):
+        # As a stored document is: its segments and content version, its analysis saved.
+        document = document.model_copy(
+            update={
+                "project_id": project,
+                "segments": len(analysis.statements),
+                "content_version": 1,
+            }
+        )
+        app.state.documents.put(document)
+        save_analysis(
+            app.state.document_files,
+            analysis.model_copy(update={"project_id": project, "content_version": 1}),
+        )
+        # Each segment's text holds its quotes where the evidence says they are.
+        texts: dict[int, list[str]] = {}
+        for e in [s.evidence for s in analysis.statements] + [
+            m for entity in analysis.entities for m in entity.mentions
+        ]:
+            text = texts.setdefault(e.segment, [])
+            text.extend(" " * max(0, e.end - len(text)))
+            text[e.start : e.end] = list(e.quote)
+        for index, text in texts.items():
+            save_segment(
+                app.state.document_files,
+                project,
+                document.id,
+                Segment(index=index, kind="section", text="".join(text)),
+                document.analysis_version,
+            )
+    root = f"/projects/{project}/knowledge/project-graph"
+    assert client.post(root + "/refresh", json={}, headers=as_user("alice")).status_code == 200
+    read = client.get(root + "/data", params={"metric": ACTIVE.id}, headers=as_user("alice"))
+    assert read.status_code == 200, read.text
+    found = [
+        (d["name"], d["reasons"][0]["own"]["label"], [c["verdict"] for c in d["compared"]])
+        for d in read.json()["documents"]
+    ]
+    # Each document saying what its word means (written otherwise too), defined otherwise
+    # first; the one defining another word not at all.
+    assert found == [
+        ("Purchasing policy.pdf", "Active vendor", ["different"]),
+        ("Approval bands.pdf", "active  Vendor", ["pending"]),
+    ]
+    # A table or metric outside the reader's scope is not found; one must be named.
+    assert (
+        client.get(root + "/data", params={"metric": ACTIVE.id}, headers=as_user("bob")).status_code
+        == 404
+    )
+    assert client.get(root + "/data", headers=as_user("alice")).status_code == 422
+    table = client.get(root + "/data", params={"table": "shop.purchase"}, headers=as_user("bob"))
+    assert table.status_code == 200, table.text
