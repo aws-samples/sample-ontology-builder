@@ -281,6 +281,15 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "The data holds {word} in several years. Which year do you mean? {options}",
         "ja": "データには複数の年の{word}があります。どの年の{word}で見ますか? {options}",
     },
+    # Not a question back: what a later path's answer says of the attempt before it, in
+    # its reason (claims.held_spec_reason). The note's words (notes.KO, the screen's).
+    "other_path": {
+        "ko": "구조화 질의로는 이 계산을 표현하지 못해 다른 경로로 계산했습니다.",
+        "en": (
+            "The structured query could not express this calculation, so another path computed it."
+        ),
+        "ja": "構造化クエリではこの計算を表せなかったため、別の経路で計算しました。",
+    },
 }
 
 
