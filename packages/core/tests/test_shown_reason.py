@@ -267,3 +267,40 @@ def test_english_reason_does_not_reinsert_korean_catalog_labels():
         == "Counted Revenue using Net revenue."
     )
     assert SNAPSHOT.metrics[0].label == "총 매출액"
+
+
+def test_a_question_back_names_columns_in_the_readers_language():
+    """Asked in English, a column the model named by its id is said by its English form;
+    one with none by its catalog name: never the base language's label in an English
+    sentence ("Customer's home store (매장 ID)" was)."""
+    from core.knowledge.model import TextForm
+    from core.query.asked_words import READER
+
+    def form(label):
+        return TextForm(label=label, origin="generated", basis="b")
+
+    columns = [
+        DEVICES.columns[0].model_copy(update={"i18n": {"en": form("Days recorded")}}),
+        *DEVICES.columns[1:],
+    ]
+    known = DEVICE_SNAPSHOT.model_copy(
+        update={"tables": [DEVICES.model_copy(update={"columns": columns}), BATTERY]}
+    )
+    said = Clarification(
+        term="heavy",
+        question="Is 'heavy use' by devices.day or by device_state?",
+        options=[
+            Option(label="Days on record (day)", refers=column("mdm.devices", "day")),
+            Option(label="By state (device_state)", refers=column("mdm.devices", "device_state")),
+        ],
+    )
+    reading = READER.set("en")
+    try:
+        got = shown_clarification(said, spec(), known)
+    finally:
+        READER.reset(reading)
+    assert [o.label for o in got.options] == [
+        "Days on record (Days recorded)",
+        "By state (device_state)",
+    ]
+    assert "기록" not in got.question and "단말" not in got.question
