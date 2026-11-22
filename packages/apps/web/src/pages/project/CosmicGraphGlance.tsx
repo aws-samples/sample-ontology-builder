@@ -4,6 +4,7 @@ import { useAmbient } from '../../components/useAmbient';
 import { prefersReducedMotion } from '../../components/motion';
 import { conceptGraph } from '../../lib/concept-graph';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import type { SourceGraphPage, SourceNode } from '../../lib/source-knowledge';
 import { useGraphLayout } from '../../lib/use-graph-layout';
 
 type Point = { x: number; y: number; z: number };
@@ -89,9 +90,49 @@ export function CosmicGraphGlance({
 }) {
   const graph = useMemo(() => conceptGraph(snapshot, snapshot.tables), [snapshot]);
   const layout = useGraphLayout(graph, snapshot.tables);
+  return <GlanceSky shape={layout} recent={recent} tracing={tracing} />;
+}
+
+/** A graph's nodes and connections, as the sky draws them: what kind each node is. */
+export type GlanceShape = {
+  nodes: { id: string; kind: string; x?: number }[];
+  edges: { source: { id: string; kind: string }; target: { id: string; kind: string } }[];
+};
+
+/**
+ * Knowledge read from documents alone (no database knowledge yet): its concepts, the
+ * things named and what is said, and the relations between them, drawn as the sky.
+ */
+export function SourceGraphGlance({ page }: { page: SourceGraphPage }) {
+  const shape = useMemo((): GlanceShape => {
+    const kind = (node: SourceNode) =>
+      node.kind === 'concept' ? 'concept' : node.kind === 'statement' ? 'term' : 'entity';
+    const nodes = page.nodes.map((node) => ({ id: node.id, kind: kind(node) }));
+    const at = new Map(nodes.map((node) => [node.id, node]));
+    const edges = page.edges.flatMap((edge) => {
+      const source = at.get(edge.subject);
+      const target = at.get(edge.object);
+      return source && target ? [{ source, target }] : [];
+    });
+    return { nodes, edges };
+  }, [page]);
+  return <GlanceSky shape={shape} />;
+}
+
+function GlanceSky({
+  shape: layout,
+  recent,
+  tracing = null,
+}: {
+  shape: GlanceShape | undefined;
+  recent?: Map<string, 'added' | 'changed'>;
+  tracing?: Set<string> | null;
+}) {
   const scene = useMemo(() => {
     if (!layout) return { nodes: [] as StarPoint[], edges: [] as ConstellationLink[] };
-    const ordered = [...layout.nodes].sort((a, b) => a.x - b.x || a.id.localeCompare(b.id));
+    const ordered = [...layout.nodes].sort(
+      (a, b) => (a.x ?? 0) - (b.x ?? 0) || a.id.localeCompare(b.id),
+    );
     const nodes: StarPoint[] = ordered.map((node, i) => {
       const latitude = Math.acos(1 - (2 * (i + 0.5)) / Math.max(1, ordered.length));
       const longitude = i * 2.399963;
