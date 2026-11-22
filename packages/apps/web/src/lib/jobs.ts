@@ -39,7 +39,10 @@ const AGENT_ERRORS = new Map<string, keyof typeof ko.agentError>(
 );
 
 const CODED = /^\[([a-z_]+(?:\.[a-z_]+)+)\]\s*([\s\S]*)$/;
-const EXCEPTION = /^([A-Za-z_][A-Za-z_0-9.]*: )([\s\S]+)$/;
+
+/** A host message, read after its "[code] " if it has one. */
+const hostMessage = (text: string): string | undefined =>
+  serverMessage(CODED.exec(text)?.[2] ?? text) ?? serverMessage(text);
 
 export function jobError(error: string): string {
   const agentError = AGENT_ERRORS.get(error);
@@ -48,14 +51,18 @@ export function jobError(error: string): string {
   const known = CODES[code];
   if (known) return i18n.t(`common:job.${known}`);
   // The words after a code first: a template opening with a value would take the code in.
-  const translated = serverMessage(words) ?? serverMessage(error);
+  const translated = hostMessage(error);
   if (translated !== undefined) return translated;
-  // Workers retain the exception type with a failure. Localize only a recognized
-  // host message after it; unrecognized diagnostics and their type remain intact.
-  const exception = EXCEPTION.exec(words);
-  if (exception) {
-    const message = serverMessage(exception[2]);
-    if (message !== undefined) return exception[1] + message;
+  // A recognized host message after a prefix: the exception type a worker keeps with a
+  // failure ("ValueError: …"), or a change set's title an edit's refusal names ("title:
+  // [join.column] …"). The prefix stays as written unless it is a host message itself;
+  // unrecognized diagnostics remain intact.
+  for (let at = words.indexOf(': '); at > 0; at = words.indexOf(': ', at + 1)) {
+    const message = hostMessage(words.slice(at + 2));
+    if (message !== undefined) {
+      const prefix = words.slice(0, at);
+      return `${serverMessage(prefix) ?? prefix}: ${message}`;
+    }
   }
   return words;
 }

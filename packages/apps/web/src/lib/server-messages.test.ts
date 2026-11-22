@@ -180,3 +180,25 @@ test('structured API fields still use their specific translation', async () => {
     }),
   ).toContain('v5');
 });
+
+test("a message wrapped by another host message is said in the reader's language", async () => {
+  await i18n.changeLanguage('en');
+  // An edit's refusal numbered by its change (edit.apply_changes), and that under the
+  // change set's title (api/knowledge_changes): the inner words with their code.
+  expect(serverMessage('변경 2: 이미 있는 지표 orders.revenue')).toBe(
+    'Change 2: Metric orders.revenue already exists',
+  );
+  expect(jobError('주문 정리: 변경 1: [join.column] 없는 컬럼입니다: a.x → b.y')).toBe(
+    '주문 정리: Change 1: Column does not exist: a.x → b.y',
+  );
+  expect(jobError('ValueError: 프로젝트를 찾을 수 없습니다.')).toBe(
+    'ValueError: The project could not be found.',
+  );
+  expect(jobError('실행 실패: Ontop의 SQL이 매핑에 없는 t1을(를) 읽습니다.')).toBe(
+    "Execution failed: Ontop's SQL reads t1, which is not in the mapping.",
+  );
+  // Unknown words inside stay as written; a wrapper's names and diagnostics are not read.
+  expect(serverMessage('변경 3: 새 오류')).toBe('Change 3: 새 오류');
+  expect(serverMessage('실행 실패: Athena timed out')).toBe('Execution failed: Athena timed out');
+  expect(jobError('주문 정리: 새 오류')).toBe('주문 정리: 새 오류');
+});
