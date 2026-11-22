@@ -267,3 +267,18 @@ def test_its_overview_relations_attributes_and_pages_are_prepared_too_and_mean_t
     assert ("document_text", "page/0/summary") in {
         (i.kind, i.id) for i, _ in missing(again, ["ko", "ja"])
     }
+
+
+def test_a_label_written_for_a_statement_of_no_term_is_left_out_not_refused():
+    from core.knowledge.forms import Item, generated_error, taking
+
+    rule = Item("statement", "s9", "", "모든 도면은 예비 계획으로 시공용이 아니다.", (), {})
+    sentence = "All drawings are preliminary plans and are not for construction purposes."
+    # The translator gave a sentence as its label though none was asked: the form stands.
+    assert generated_error(rule, sentence, sentence) == ""
+    said = Generated(
+        kind="statement", id="s9", lang="en", basis=rule.basis, label=sentence,
+        description=sentence, synonyms=(),
+    )  # fmt: skip
+    forms, taken = taking(rule, {}, [said], "ko")
+    assert taken == 1 and forms["en"].label == "" and forms["en"].description == sentence
