@@ -124,8 +124,10 @@ test('a document analysed again shows as running at once, without a reload', asy
   await withdraw.getByRole('button', { name: '닫기', exact: true }).click();
   await expect(withdraw).not.toBeVisible();
   await expect(page.getByRole('heading', { name: 'policy.pdf' })).toBeVisible();
-  const again = page.getByRole('button', { name: '다시 분석' });
+  // Asked what to look for, then started: the button stays off while it runs.
+  const again = page.getByRole('button', { name: '다시 분석', exact: true });
   await again.click();
+  await page.getByRole('button', { name: '다시 분석 시작', exact: true }).click();
   await expect(again).toBeDisabled();
   await expect(page.getByRole('heading', { name: 'policy.pdf' }).locator('..')).toContainText(
     '원문 나누기',

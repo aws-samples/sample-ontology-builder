@@ -892,4 +892,12 @@ export default {
   '후보 버전은 다른 변경과 함께 검토하지 않습니다.':
     'A candidate version is not reviewed together with other changes.',
   '빈틈 묶음을 찾을 수 없습니다.': 'The gap group was not found.',
+  '테이블이나 지표 하나를 지정하세요.': 'Name one table or one metric.',
+  '두 문서에 다르게 적힌 그 용어가 없습니다.':
+    'The two documents do not word that term differently.',
+  '뜻을 비교하지 못했습니다. 다시 시도해 주세요.':
+    'Could not compare the meanings. Please try again.',
+  '같은 이름의 후보를 찾을 수 없습니다.': 'No candidate of the same name was found.',
+  '음성·영상 받아쓰기는 프로젝트 소유자만 바꿀 수 있습니다.':
+    'Only the project owner can change speech transcription for audio and video.',
 } satisfies Record<keyof typeof ko, string>;

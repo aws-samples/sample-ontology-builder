@@ -41,7 +41,12 @@ def test_the_ocr_image_installs_only_what_its_requirements_hash():
     packages = re.findall(r"^([a-z0-9][a-z0-9._-]*)==", compiled, re.M)
     blocks = re.split(r"\n(?=[a-z0-9])", compiled.strip())
     assert packages and all("--hash=sha256:" in b for b in blocks if not b.startswith("#"))
-    for pinned in (ROOT / "packages/apps/ocr/requirements.in").read_text().split():
+    # What requirements.in pins, its comments (why a version stays) aside.
+    pins = [
+        line.split("#", 1)[0].strip()
+        for line in (ROOT / "packages/apps/ocr/requirements.in").read_text().splitlines()
+    ]
+    for pinned in filter(None, pins):
         assert pinned.lower() in compiled, pinned  # compiled from what requirements.in pins
 
 

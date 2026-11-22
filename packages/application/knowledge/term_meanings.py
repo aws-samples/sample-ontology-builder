@@ -18,6 +18,8 @@ from core import prompts
 from core.knowledge.proposal_identity import fingerprint
 from core.response_language import ResponseLanguage
 
+# Who calls the model here (adapters/tests/test_aws_calls): the API, on a person's asking.
+RUNS_AS = {"TermMeanings": ("api",)}
 VERSION = "term-meaning-1"
 TOOL = "record_meaning"
 LANGUAGES = {"en": "English", "ja": "Japanese", "ko": "Korean"}
