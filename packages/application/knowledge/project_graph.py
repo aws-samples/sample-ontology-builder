@@ -74,7 +74,7 @@ from core.source_context.project import located_context
 IDENTITY_PREFIX = "ENTITY_IDENTITY#"
 
 
-def publication_unit(document):
+def publication_unit(document: Any) -> str:
     return f"{document_unit(document)}:{document.id}:v{document.analysis_version}"
 
 
