@@ -874,4 +874,21 @@ export default {
   'Knoria AI와의 대화: {{value0}}': 'Knoria AI와의 대화: {{value0}}',
   '{{value0}} · DB 연결': '{{value0}} · DB 연결',
   '변경 {{value0}}개': '변경 {{value0}}개',
+  // Coded job and question failures with their details (context.py, prepare.py,
+  // document_pipeline, scoped_sql, scope_policy, analysis): read after their [code].
+  '{{value0}}: 질문에 싣는 지식이 약 {{value1}} 토큰으로 한도 {{value2}} 토큰을 넘어 이 경로로 묻지 않았습니다.':
+    '{{value0}}: 질문에 싣는 지식이 약 {{value1}} 토큰으로 한도 {{value2}} 토큰을 넘어 이 경로로 묻지 않았습니다.',
+  '{{value0}}: 모델이 지금 요청이 많아 답하지 못했습니다. 잠시 뒤 다시 물어 주세요.':
+    '{{value0}}: 모델이 지금 요청이 많아 답하지 못했습니다. 잠시 뒤 다시 물어 주세요.',
+  '{{value0}}: {{value1}}번째 메시지({{value2}})의 글이 비어 있어 묻지 않았습니다.':
+    '{{value0}}: {{value1}}번째 메시지({{value2}})의 글이 비어 있어 묻지 않았습니다.',
+  '쪽이 너무 많습니다({{value0}}쪽). 최대 {{value1}}쪽까지 분석합니다.':
+    '쪽이 너무 많습니다({{value0}}쪽). 최대 {{value1}}쪽까지 분석합니다.',
+  '받아쓰기를 하지 못했습니다: {{value0}}': '받아쓰기를 하지 못했습니다: {{value0}}',
+  '현재 계정의 제한된 조회 권한이 설정되지 않았습니다.':
+    '현재 계정의 제한된 조회 권한이 설정되지 않았습니다.',
+  '스코프에 이 소스의 테이블이 없습니다.': '스코프에 이 소스의 테이블이 없습니다.',
+  '{{value0}}의 데이터 위치를 알 수 없습니다.': '{{value0}}의 데이터 위치를 알 수 없습니다.',
+  '{{value0}}개 테이블을 읽지 못했습니다: {{value1}}':
+    '{{value0}}개 테이블을 읽지 못했습니다: {{value1}}',
 } as const;
