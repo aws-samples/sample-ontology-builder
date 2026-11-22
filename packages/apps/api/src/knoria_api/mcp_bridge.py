@@ -39,6 +39,8 @@ ENDPOINTS = (
     knowledge.list_versions,
     knowledge_decisions.pending_definitions,
     project_graph.graph,
+    project_graph.document_connections,
+    project_graph.data_connections,
     source_context.effective,
     documents.list_documents,
     document_collections.list_collections,

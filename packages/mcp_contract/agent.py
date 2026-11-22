@@ -518,7 +518,10 @@ class ModelTools:
                         pin["analysis_revision"] = prior["analysis_revision"]
                 turn.source_revisions.update(found)
                 kept_from(turn, call.name, result)
-            if turn.source_revisions or turn.graph_manifest:
+            # The references an answer may cite, once there is one: a document's, the
+            # graph's, or the project's definitions read (knowledge:{version}), without
+            # which a definition's answer cannot name what it rests on.
+            if turn.source_revisions or turn.graph_manifest or turn.graph_references:
                 result["host_answer_references"] = list(references(turn).values())
             return result
         except McpCallError as error:
