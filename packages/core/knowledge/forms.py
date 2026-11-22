@@ -49,7 +49,7 @@ KINDS: tuple[Kind, ...] = (
 # The kinds of words that are not a snapshot's items, prepared the same way where they are
 # made (core.documents.texts): what a document's analysis states (a statement: its word
 # and what it says of it) and its summary. A person edits no form of these.
-TextKind = Kind | Literal["statement", "summary"]
+TextKind = Kind | Literal["statement", "summary", "document_text"]
 # The words of each kind, as its forms hold them: a relation has a label alone, a table
 # and a relation type no synonyms. A term's label is the term, its description its meaning.
 FIELDS: dict[TextKind, tuple[str, ...]] = {
@@ -62,11 +62,16 @@ FIELDS: dict[TextKind, tuple[str, ...]] = {
     "term": ("label", "description", "synonyms"),
     "statement": ("label", "description"),
     "summary": ("description",),
+    # Any other words a document's analysis writes (its overview, a relation's label, an
+    # attribute's name, a page's reading): one text, said as a description.
+    "document_text": ("description",),
 }
 # What a form holds at most: synonyms past this are not the item's names but a list.
 MOST_SYNONYMS = 8
-# And a description's length, as an analysis writes them (a few sentences).
+# And a description's length, as an analysis writes them (a few sentences); a page's
+# reading or a document's purpose may run longer.
 DESCRIPTION_LENGTH = 600
+DESCRIPTION_LENGTHS: dict[str, int] = {"document_text": 2000}
 
 
 @dataclass(frozen=True)
@@ -264,7 +269,8 @@ def clean(kind: TextKind, label: str, description: str, synonyms: Iterable[str])
     named = label.strip() if "label" in fields else ""
     if named and not a_name(named):
         named = ""
-    said = description.strip()[:DESCRIPTION_LENGTH] if "description" in fields else ""
+    longest = DESCRIPTION_LENGTHS.get(kind, DESCRIPTION_LENGTH)
+    said = description.strip()[:longest] if "description" in fields else ""
     words = (
         [w for w in dict.fromkeys(s.strip() for s in synonyms) if w and w != named][:MOST_SYNONYMS]
         if "synonyms" in fields

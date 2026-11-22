@@ -9,6 +9,13 @@ and kept on the analysis: every screen and the document's graph read them from t
 model asked when one is shown. Nothing else is a form's: ids, the entities' names, quotes
 and where they are, the relations and their status stay the analysis's own, once.
 
+Its other words are prepared the same way, each one text (kind `document_text`, kept in
+`document_texts` by an id): its overview (the document's type, its purpose, each topic and
+finding), each relation's label, each attribute's name (once, however many entities have
+it), and its pages' readings (each page's type, purpose, summary, key information and
+uncertainties), whose words the segments hold and the analysis keeps beside (`page_words`,
+written when it is published: page_words). A name, a value, a quote stays as written.
+
 A form is taken only for the words it was written for (forms.taking: a late answer for
 words changed since is dropped). A language some item still misses a form in is
 `preparing` (PreparedTexts): shown so, never as if the base words were that language's.
@@ -17,15 +24,61 @@ words changed since is dropped). A language some item still misses a form in is
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from core.documents.model import DocumentAnalysis, PreparedTexts
+from core.documents.model import DocumentAnalysis, PageAnalysis, PreparedTexts
 from core.knowledge.forms import Generated, Item, TextKind, gaps, taking
 from core.knowledge.model import TextForm
+
+
+def page_words(pages: Iterable[tuple[int, PageAnalysis | None]]) -> dict[str, str]:
+    """The words of each page's reading by text id: its type, purpose and summary, and
+    each item of its key information and uncertainties."""
+    found: dict[str, str] = {}
+    for index, page in pages:
+        if page is None:
+            continue
+        for field in ("document_type", "purpose", "summary"):
+            if text := getattr(page, field).strip():
+                found[f"page/{index}/{field}"] = text
+        for field, said in (("key", page.key_information), ("doubt", page.uncertainties)):
+            for n, text in enumerate(said):
+                if text.strip():
+                    found[f"page/{index}/{field}/{n}"] = text.strip()
+    return found
+
+
+def document_words(analysis: DocumentAnalysis) -> dict[str, tuple[str, str]]:
+    """Its other words by text id: each one's text, and what it is (for the translator)."""
+    found: dict[str, tuple[str, str]] = {}
+    overview = analysis.overview
+    if overview is not None:
+        if overview.document_type.strip():
+            found["overview/type"] = (overview.document_type.strip(), "the document's type")
+        if overview.purpose.strip():
+            found["overview/purpose"] = (overview.purpose.strip(), "the document's purpose")
+        for n, topic in enumerate(overview.topics):
+            if topic.strip():
+                found[f"overview/topic/{n}"] = (topic.strip(), "a topic of the document")
+        for n, finding in enumerate(overview.findings):
+            if finding.text.strip():
+                found[f"overview/finding/{n}"] = (finding.text.strip(), "a finding of the document")
+    for r in analysis.relations:
+        if r.label.strip():
+            found[f"relation/{r.id}"] = (r.label.strip(), "a relation between two named things")
+    for e in analysis.entities:
+        for a in e.attributes:
+            if a.name.strip():
+                found.setdefault(
+                    f"attribute/{a.name.strip()}", (a.name.strip(), "a property's name")
+                )
+    for id_, text in analysis.page_words.items():
+        found[id_] = (text, "a page's reading")
+    return found
 
 
 def items(analysis: DocumentAnalysis) -> list[Item]:
     """Every item of the analysis that has words, with its forms: the summary, each
     statement (its term as a label, its text as a description), each proposed class
-    (a concept's words) and relation type."""
+    (a concept's words) and relation type, and its other words (document_words)."""
     found = []
     if analysis.summary.strip():
         found.append(Item("summary", "summary", "", analysis.summary, (), analysis.summary_i18n))
@@ -35,6 +88,10 @@ def items(analysis: DocumentAnalysis) -> list[Item]:
         found.append(Item("concept", c.name, c.label, c.description, (), c.i18n))
     for r in analysis.relation_proposals:
         found.append(Item("relation_type", r.name, r.label, "", (), r.i18n))
+    for id_, (text, about) in document_words(analysis).items():
+        found.append(
+            Item("document_text", id_, "", text, (), analysis.document_texts.get(id_, {}), about)
+        )
     return found
 
 
@@ -136,6 +193,11 @@ def _rebuilt(analysis: DocumentAnalysis, forms_of: Any) -> DocumentAnalysis:
     }
     if ("summary", "summary") in by_key:
         update["summary_i18n"] = of("summary", "summary")
+    update["document_texts"] = {
+        id_: forms
+        for (kind, id_) in by_key
+        if kind == "document_text" and (forms := of("document_text", id_))
+    }
     return analysis.model_copy(update=update)
 
 
@@ -153,7 +215,11 @@ def meaning_revision(analysis: dict[str, Any]) -> str:
     analysis with no words prepared digests as its whole JSON did."""
     from core.knowledge.proposal_identity import fingerprint
 
-    said = {k: v for k, v in analysis.items() if k not in {"summary_i18n", "texts"}}
+    said = {
+        k: v
+        for k, v in analysis.items()
+        if k not in {"summary_i18n", "texts", "page_words", "document_texts"}
+    }
     for field in ("statements", "class_proposals", "relation_proposals"):
         if isinstance(said.get(field), list):
             said[field] = [

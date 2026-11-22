@@ -41,6 +41,8 @@ def _without_texts(analysis: DocumentAnalysis) -> dict[str, object]:
         exclude={
             "summary_i18n": True,
             "texts": True,
+            "page_words": True,
+            "document_texts": True,
             "statements": {"__all__": {"i18n"}},
             "class_proposals": {"__all__": {"i18n"}},
             "relation_proposals": {"__all__": {"i18n"}},

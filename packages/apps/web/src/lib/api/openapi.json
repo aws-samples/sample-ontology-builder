@@ -20155,6 +20155,23 @@
         "type": "null"
        }
       ]
+     },
+     "page_words": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Page Words"
+     },
+     "document_texts": {
+      "additionalProperties": {
+       "additionalProperties": {
+        "$ref": "#/components/schemas/TextForm"
+       },
+       "type": "object"
+      },
+      "type": "object",
+      "title": "Document Texts"
      }
     },
     "type": "object",

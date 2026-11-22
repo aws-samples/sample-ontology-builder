@@ -7,6 +7,8 @@ import {
   linkKind,
   shortIri,
   analysisWords,
+  documentText,
+  readingNote,
   type DocumentAnalysis,
   type DocumentEntity,
   type Box,
@@ -95,6 +97,8 @@ export function DocumentAnalysisPanel({
     { tab: 'proposals', title: t('analysis.tabs.proposals'), count: proposals },
     { tab: 'connections', title: t('analysis.tabs.connections') },
   ];
+  // Its other words (overview, relations' labels, attributes' names) as the reader reads them.
+  const said = (id: string, text: string) => documentText(analysis, id, text).description;
   const isChosen = (kind: NonNullable<Chosen>['kind'], id: string) =>
     chosen?.kind === kind && chosen.id === id;
 
@@ -139,6 +143,7 @@ export function DocumentAnalysisPanel({
               segment={pageSegment}
               version={version}
               onShowFigure={onShowFigure}
+              words={(field, text) => said(`page/${pageSegment.index}/${field}`, text)}
             />
           ) : (
             <p className="inspector-lead">{t('reading.noAnalysis')}</p>
@@ -149,7 +154,7 @@ export function DocumentAnalysisPanel({
               {legacySchema
                 ? t('analysis.schemaLegacySummary')
                 : analysis.overview?.findings.length
-                  ? analysis.overview.purpose
+                  ? said('overview/purpose', analysis.overview.purpose)
                   : summary.description}
               {!legacySchema && !analysis.overview?.findings.length && (
                 <PreparingMark picked={summary} />
@@ -159,7 +164,11 @@ export function DocumentAnalysisPanel({
               <dl className="inspector-facts">
                 <div>
                   <dt>{t('analysis.documentType')}</dt>
-                  <dd>{analysis.overview.document_type || t('analysis.none')}</dd>
+                  <dd>
+                    {analysis.overview.document_type
+                      ? said('overview/type', analysis.overview.document_type)
+                      : t('analysis.none')}
+                  </dd>
                 </div>
                 {analysis.overview.schema_tables > 0 && (
                   <div>
@@ -183,7 +192,11 @@ export function DocumentAnalysisPanel({
                 {!!analysis.overview.topics.length && (
                   <div>
                     <dt>{t('analysis.topics')}</dt>
-                    <dd>{analysis.overview.topics.join(' · ')}</dd>
+                    <dd>
+                      {analysis.overview.topics
+                        .map((topic, i) => said(`overview/topic/${i}`, topic))
+                        .join(' · ')}
+                    </dd>
                   </div>
                 )}
               </dl>
@@ -193,7 +206,7 @@ export function DocumentAnalysisPanel({
                 <strong>{t(`analysis.quality.${analysis.quality.state}`)}</strong>
                 <p>{t('analysis.readingCounts', analysis.quality)}</p>
                 {analysis.quality.notes.map((note, i) => (
-                  <p key={i}>{note}</p>
+                  <p key={i}>{readingNote(analysis, note)}</p>
                 ))}
                 {!!analysis.quality.issues.length && (
                   <details>
@@ -202,7 +215,7 @@ export function DocumentAnalysisPanel({
                     </summary>
                     <ul>
                       {analysis.quality.issues.map((issue, i) => (
-                        <li key={i}>{issue}</li>
+                        <li key={i}>{readingNote(analysis, issue)}</li>
                       ))}
                     </ul>
                   </details>
@@ -220,7 +233,7 @@ export function DocumentAnalysisPanel({
                         type="button"
                         onClick={() => onChoose({ kind: 'finding', id: String(index) })}
                       >
-                        <span>{finding.text}</span>
+                        <span>{said(`overview/finding/${index}`, finding.text)}</span>
                       </button>
                     </li>
                   ))}
@@ -345,7 +358,7 @@ export function DocumentAnalysisPanel({
                             )}
                             {e.attributes.map((a) => (
                               <div key={`${a.name}:${a.value}`}>
-                                <dt>{a.name}</dt>
+                                <dt>{said(`attribute/${a.name.trim()}`, a.name)}</dt>
                                 <dd>{a.value}</dd>
                               </div>
                             ))}
@@ -373,7 +386,7 @@ export function DocumentAnalysisPanel({
                       <strong className="document-relation">
                         {entity(r.subject)?.name ?? r.subject}
                         <em>
-                          {r.label || relationLabel(r.predicate)}
+                          {r.label ? said(`relation/${r.id}`, r.label) : relationLabel(r.predicate)}
                           <ArrowRight size={12} aria-hidden="true" />
                         </em>
                         {entity(r.object)?.name ?? r.object}

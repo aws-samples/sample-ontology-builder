@@ -1,6 +1,7 @@
 import i18n from '../i18n';
 import { putFile, request } from './api';
-import type { Readiness, Worded } from './display-text';
+import { pickText, type Readiness, type Worded } from './display-text';
+import { serverMessage } from './server-messages';
 import type { TextForm } from './knowledge';
 
 // A document, the segments it is cut into, and what its analysis asserts, each claim
@@ -226,6 +227,50 @@ export function analysisWords(
   };
 }
 
+/**
+ * One of an analysis's other words (its overview, a relation's label, an attribute's name,
+ * a page's reading) as the reader reads it: its form in the screen's language, as prepared
+ * with the analysis, else `text`. A page's words are taken only while they are the words
+ * the analysis was published with (a page read again since is said as it now is).
+ */
+export function documentText(
+  analysis: Pick<DocumentAnalysis, 'texts' | 'document_texts' | 'page_words'>,
+  id: string,
+  text: string,
+) {
+  const stale = id.startsWith('page/') && analysis.page_words?.[id] !== text.trim();
+  return pickText(
+    analysisWords(
+      analysis,
+      { description: text },
+      stale ? undefined : analysis.document_texts?.[id],
+    ),
+  );
+}
+
+/**
+ * A reading's note or issue as the reader reads it. One is a page's uncertainty after its
+ * page ("3: …", said as the page's reading is: documentText), or the reading's own words
+ * (a fixed message, after a page or not: server-messages); anything else stays as written.
+ */
+export function readingNote(
+  analysis: Pick<DocumentAnalysis, 'texts' | 'document_texts' | 'page_words'>,
+  note: string,
+): string {
+  for (const [id, text] of Object.entries(analysis.page_words ?? {})) {
+    if (id.includes('/doubt/') && note.endsWith(`: ${text}`)) {
+      return (
+        note.slice(0, note.length - text.length) + documentText(analysis, id, text).description
+      );
+    }
+  }
+  const whole = serverMessage(note);
+  if (whole !== undefined) return whole;
+  const at = note.indexOf(': ');
+  const rest = at > 0 ? serverMessage(note.slice(at + 2)) : undefined;
+  return rest !== undefined ? note.slice(0, at + 2) + rest : note;
+}
+
 export type DocumentAnalysis = {
   document_id: string;
   version: number;
@@ -255,6 +300,11 @@ export type DocumentAnalysis = {
   /** The summary in the project's other languages, and which languages are prepared. */
   summary_i18n?: Record<string, TextForm>;
   texts?: PreparedTexts | null;
+  /** Its pages' readings' words as it was published with them, by text id. */
+  page_words?: Record<string, string>;
+  /** Its other words in other languages (overview, relation labels, attribute names, its
+   * pages' readings), by text id and language (core.documents.texts). */
+  document_texts?: Record<string, Record<string, TextForm>>;
   rejected: string[];
   quality?: DocumentQuality | null;
   content_version?: number | null;
