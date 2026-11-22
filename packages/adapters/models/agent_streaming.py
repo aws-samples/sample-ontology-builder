@@ -12,6 +12,7 @@ from botocore.exceptions import ClientError
 
 from adapters.models.agent_chat import ClaudeAgentModel, cached, provider_error, tool_effort
 from adapters.models.forced_tool import asked_as, cut
+from adapters.models.reasoning import storable
 from application.questions.agent_errors import ModelUnavailable, ModelUsage
 from application.questions.agent_loop import ModelReply, system
 from application.questions.answer_grounding import AnswerPiece
@@ -106,7 +107,7 @@ class ResponseBlocks:
             raise RuntimeError("모델 응답 연결이 완료 전에 끝났습니다.")
         tokens = tokens_of(self.usage)
         return ModelReply(
-            content=[self.blocks[index] for index in sorted(self.blocks)],
+            content=storable([self.blocks[index] for index in sorted(self.blocks)]),
             input_tokens=tokens["input"] + tokens["cached"] + tokens["written"],
             output_tokens=tokens["output"],
             usd=usd(tokens, model_id) if self.usage_known else None,
