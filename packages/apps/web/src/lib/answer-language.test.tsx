@@ -150,6 +150,39 @@ test('different knowledge versions and custom measure names are not substituted'
   expect(answerLanguage(custom, snapshot, 'en').columns).toEqual(custom.columns);
 });
 
+test("a note's and a refusal's knowledge names are shown in the reader's language", () => {
+  const source = {
+    ...answer,
+    notes: [
+      {
+        code: 'scan.all_partitions',
+        params: { table: '청구서', column: '청구일', key: 'dt' },
+        text: '',
+      },
+      { code: 'period.on', params: { column: '청구서 ID, 청구일' }, text: '' },
+      { code: 'metric.read_as', params: { value: '청구서', metric: '청구서 수' }, text: '' },
+      {
+        code: 'period.relative',
+        params: { asked: { code: 'x', params: { column: '청구일' }, text: '' } },
+        text: '',
+      },
+      { code: 'other', params: { column: '모르는 이름' }, text: '' },
+    ],
+    refusal: { code: 'spec.not_numeric', params: { column_label: '청구일', what: '청구서' } },
+  } as unknown as Answer;
+  const displayed = answerLanguage(source, snapshot, 'ja');
+  expect(displayed.notes.map((n) => n.params)).toEqual([
+    { table: '請求書', column: '請求日', key: 'dt' },
+    { column: '請求書ID, 請求日' },
+    // A value is the data's, whatever it equals.
+    { value: '청구서', metric: '請求書数' },
+    { asked: { code: 'x', params: { column: '請求日' }, text: '' } },
+    { column: '모르는 이름' },
+  ]);
+  expect(displayed.refusal?.params).toEqual({ column_label: '請求日', what: '청구서' });
+  expect(source.notes[0].params.table).toBe('청구서');
+});
+
 test('a literal equal to a Korean field label remains a data value', () => {
   const source = {
     ...answer,

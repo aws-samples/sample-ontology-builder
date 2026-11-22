@@ -226,9 +226,10 @@ def held_spec_reason(reason: str, sql: str) -> str:
     held = held_to_sql(reason, sql)
     if held == reason.strip():
         return reason
-    from core.query.notes import KO
+    from core.query.asked_words import asked
 
-    return " ".join(p for p in (held, KO[OTHER_PATH]) if p)
+    # In the reader's language, as the reason around it is written.
+    return " ".join(p for p in (held, asked("other_path", options="")) if p)
 
 
 def held_note(said: Note, sql: str) -> Note | None:

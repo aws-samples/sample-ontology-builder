@@ -2,6 +2,24 @@ import { locale } from '../i18n';
 import { shown, type KnowledgeSnapshot, type Worded } from './knowledge';
 import type { Answer } from './questions';
 import type { AnswerRead } from './answer-basis';
+import type { Note } from './notes';
+
+// The params of a note (core.query.notes) that name a table, a column, a metric or a
+// concept by its label, or a list of them (", ").
+const LABEL_PARAMS = new Set([
+  'table',
+  'tables',
+  'column',
+  'columns',
+  'metric',
+  'measure',
+  'measures',
+  'dimension',
+  'concept',
+  // A refusal's (core.query.refusals) besides.
+  'table_label',
+  'column_label',
+]);
 
 /** Display copies only: identifiers, filter literals and the saved calculation stay intact. */
 export function answerKnowledgeLanguage(
@@ -109,14 +127,63 @@ export function answerLanguage(
       containing_records: namedTable(answer.read.population.containing_records),
     },
   };
+  // Each knowledge label (a table's, a column's, a metric's, a concept's) by the words it
+  // is shown in here; a label two items show differently is left as it is.
+  const named = new Map<string, Set<string>>();
+  const know = (item: Worded | undefined, ...names: (string | undefined)[]) => {
+    if (!item) return;
+    const said = label(item, '');
+    for (const name of names)
+      if (name && said) named.set(name, (named.get(name) ?? new Set()).add(said));
+  };
+  for (const t of snapshot.tables) {
+    know(t, t.label, t.name);
+    for (const c of t.columns) know(c, c.label);
+  }
+  for (const m of snapshot.metrics) know(m, m.label);
+  for (const c of snapshot.concepts ?? []) know(c, c.label);
+  const renamed = (said: string) => {
+    const one = (part: string) => {
+      const found = named.get(part);
+      return found?.size === 1 ? [...found][0] : part;
+    };
+    return said.split(', ').map(one).join(', ');
+  };
+  // A note's words that name knowledge (LABEL_PARAMS), in the reader's language: a value,
+  // a period or a count is the note's own and stays as written.
+  const worded = (note: Note): Note => ({
+    ...note,
+    params: Object.fromEntries(
+      Object.entries(note.params).map(([key, value]) => [
+        key,
+        typeof value === 'object'
+          ? worded(value)
+          : typeof value === 'string' && LABEL_PARAMS.has(key)
+            ? renamed(value)
+            : value,
+      ]),
+    ),
+  });
+  const refusal = answer.refusal && {
+    ...answer.refusal,
+    params:
+      answer.refusal.params &&
+      Object.fromEntries(
+        Object.entries(answer.refusal.params).map(([key, value]) => [
+          key,
+          typeof value === 'string' && LABEL_PARAMS.has(key) ? renamed(value) : value,
+        ]),
+      ),
+  };
   return {
     ...answer,
     spec,
     read,
+    ...(answer.refusal !== undefined && { refusal }),
     columns: answer.columns.map((name) => resultLabels.get(name) ?? name),
     notes: answer.notes.map((note) => {
       if (note.code !== 'period.counted_to_data' || typeof note.params.column !== 'string')
-        return note;
+        return worded(note);
       // The note names a date field but has no table ID. Only an unambiguous field
       // among the tables actually read may supply its translated name.
       const names = new Set(

@@ -94,6 +94,15 @@ def test_a_later_path_s_reason_is_its_own_words_held_to_its_sql():
     assert attempt.reason == said and attempt.shown is not None
     assert attempt.shown.code == OTHER_PATH
     assert found.spec is not None and found.spec.reason == KO[OTHER_PATH]
+    # Said in the reader's language, as the reason it ends is written.
+    english = answer("What is the average track length in minutes?", SNAPSHOT,
+                     client=FakeModel(refused.model_dump(mode="json")), model_id="m",
+                     run_sql=lambda *a: result_rows(), today=date(2026, 7, 29),
+                     later=[LaterPath("ontop", ontop)], response_language="en")  # fmt: skip
+    assert english.spec is not None
+    assert english.spec.reason == (
+        "The structured query could not express this calculation, so another path computed it."
+    )
     # An attempt whose words the SQL does not contradict is shown as it is.
     plain = by_country(answerable=False, unsupported="자기 참조", reason="자기 참조 조회입니다.")
     kept = answer("트랙 평균 길이는 몇 분이야?", SNAPSHOT,
