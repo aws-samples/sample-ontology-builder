@@ -309,7 +309,7 @@ export default {
     judged: 'Judged by analysis',
     stated: 'Stated by a document',
     documents: 'Documents that speak of this concept',
-    terms: 'Terms learned in conversations',
+    terms: 'Concepts defined in conversations',
     noLinks:
       'No other concept connects to this one: no measured join points to its tables, and its tables hold no identifying column of another concept. If they are in fact connected, link the identifying columns in the knowledge editor.',
     problems: 'To check',

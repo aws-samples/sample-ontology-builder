@@ -161,17 +161,7 @@ export default {
     measured: '{{rows}}行中 {{matched}}行({{coverage}}%)が対応を見つけました · {{cardinality}}',
   },
   editor: {
-    addTerm: '用語を追加',
-    addTermTitle: '用語を追加',
-    termWord: '単語',
-    termWordPlaceholder: '例: 主要国',
     termReplaces: '同じ単語がすでにあります。追加すると、その意味をこの内容に置き換えます。',
-    termMeaningPlaceholder: '例: 韓国、日本、米国',
-    termRefersHint:
-      'この単語が特定の行を指す場合は、テーブル・カラム・値を選んでください(任意)。質問にこの単語が出ると、その値で絞り込みます。',
-    termColumn: 'カラム',
-    termValues: '値 (カンマ区切り)',
-    termValuesPlaceholder: '例: KR, JP, US',
     edit: '編集',
     editLabel: '{{name}} を編集',
     cancel: 'キャンセル',

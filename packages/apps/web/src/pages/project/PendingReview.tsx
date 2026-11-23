@@ -7,8 +7,10 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { Select } from '../../components/Select';
 import { ProposalEvidence } from '../source/ProposalEvidence';
+import { DefinitionTree } from '../source/DefinitionTree';
 import {
   changeFamily,
+  definitionParent,
   describeChange,
   describeMetric,
   overlapping,
@@ -302,6 +304,14 @@ export function PendingReviewContent({
                       )}
                       <strong>{tr('incoming')}</strong>
                       <p>{describeChange(c, snapshot)}</p>
+                      {c.kind === 'term.add' && c.term.structure && snapshot && (
+                        <DefinitionTree
+                          name={c.term.term}
+                          structure={c.term.structure}
+                          parent={definitionParent(snapshot, c.term.structure.table)}
+                          snapshot={snapshot}
+                        />
+                      )}
                       {!!focused.evidence_by_change?.[i]?.length && (
                         <ProposalEvidence
                           projectId={projectId}
