@@ -744,6 +744,10 @@ class DefinitionStructure(Persisted):
     conditions: list[DefinitionCondition] = []
     related_rows: list[DefinitionRelated] = []
     unmapped: list[str] = []
+    # The other concepts people defined it is made of, by their words ("프리미엄 장편
+    # 영화는 프리미엄 영화 중 장편 영화"): referred to, never copied, so a change of one
+    # is a change of this. Additive.
+    uses: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class TermKnowledge(Persisted):

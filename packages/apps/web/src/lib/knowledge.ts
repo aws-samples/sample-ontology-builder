@@ -239,6 +239,8 @@ export type DefinitionStructure = {
     absent?: boolean;
   }[];
   unmapped: string[];
+  /** The other defined concepts it is made of, by their words (referred to, never copied). */
+  uses?: string[];
 };
 
 /** A sentence drafted as a concept's definition, for a person to confirm. */

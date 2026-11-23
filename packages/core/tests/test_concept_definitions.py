@@ -161,3 +161,64 @@ def test_rows_that_must_not_exist_are_kept_as_absent_and_key_apart_from_those_th
     assert structure_key(reading(True)) != structure_key(reading(False))
     # One that must exist keys as it did before absent was read (stored keys hold).
     assert "absent" not in structure_key(reading(False))
+
+
+def _defined(term, *conditions, uses=()):
+    return TermKnowledge(
+        term=term, meaning=term, source="person", added_by="alice", added_at=AT,
+        structure=DefinitionStructure(
+            table="db.film",
+            conditions=[DefinitionCondition(table="db.film", column=c, op=o, value=v)
+                        for c, o, v in conditions],
+            uses=list(uses),
+        ),
+    )  # fmt: skip
+
+
+def test_a_definition_naming_another_refers_to_it_never_copying_it():
+    premium = _defined("프리미엄 영화", ("rental_rate", "=", "4.99"))
+    known = SNAPSHOT.model_copy(update={"terms": [premium]})
+
+    def structure(snapshot, tables, word, meaning):
+        return StructuredDefinition(
+            mapped=False,
+            table="db.film",
+            conditions=[DefinedCondition(table="db.film", column="rating", op="=", value="R")],
+            unmapped=["프리미엄 영화 중"],
+        )
+
+    found = draft(known, "성인 프리미엄 영화는 프리미엄 영화 중 R 등급인 영화", structure)
+    assert found.name == "성인 프리미엄 영화"
+    # Its own condition, and the other definition by name: a part only naming it said so.
+    assert found.structure.uses == ["프리미엄 영화"]
+    assert found.structure.unmapped == []
+    assert [c.column for c in found.structure.conditions] == ["rating"]
+
+
+def test_a_definition_refers_only_to_concepts_defined_and_never_back_to_itself():
+    premium = _defined("프리미엄 영화", ("rental_rate", "=", "4.99"))
+    adult = _defined("성인 프리미엄 영화", ("rating", "=", "R"), uses=["프리미엄 영화"])
+    kept = apply_changes(SNAPSHOT.model_copy(update={"terms": [premium]}), [TermAdd(term=adult)])
+    assert {t.term for t in kept.terms} == {"프리미엄 영화", "성인 프리미엄 영화"}
+    with pytest.raises(EditError):
+        apply_changes(SNAPSHOT, [TermAdd(term=adult)])  # 프리미엄 영화 is no concept defined
+    # Redefined to be made of the one made of it: refused.
+    looped = _defined("프리미엄 영화", ("rental_rate", "=", "4.99"), uses=["성인 프리미엄 영화"])
+    with pytest.raises(EditError):
+        apply_changes(kept, [TermAdd(term=looped)])
+
+
+def test_a_definition_is_named_by_its_words_in_the_sentence_s_language_too():
+    from core.knowledge.model import TextForm
+
+    premium = _defined("프리미엄 영화", ("rental_rate", "=", "4.99")).model_copy(
+        update={"i18n": {"en": TextForm(label="Premium film", origin="generated", basis="b")}}
+    )
+    known = SNAPSHOT.model_copy(update={"terms": [premium]})
+    found = draft(
+        known,
+        "Adult premium films are premium films rated R",
+        lambda *a: StructuredDefinition(mapped=False, table="db.film", unmapped=["premium films"]),
+    )
+    assert found.name == "Adult premium films"
+    assert found.structure.uses == ["프리미엄 영화"] and found.structure.unmapped == []

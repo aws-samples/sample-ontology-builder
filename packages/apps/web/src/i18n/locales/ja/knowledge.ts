@@ -434,6 +434,8 @@ export default {
     incomplete: '翻訳は完了しましたが、{{count}}件が未完了です。再試行できます。',
   },
   define: {
+    again: '定義し直す',
+    againLabel: '{{name}}を定義し直す',
     button: '概念を定義',
     title: '概念を定義',
     lead: '社内で使う言葉を一文で書いてください。データに合わせて図で整理します。',
@@ -454,6 +456,7 @@ export default {
       table: 'テーブル',
     },
     state: {
+      uses: '定義した概念をそのまま使う',
       applied: '質問に適用',
       later: '次の段階で適用',
       unknown: 'データで決められません',

@@ -6414,6 +6414,8 @@ export interface components {
              * @default []
              */
             unmapped: string[];
+            /** Uses */
+            uses?: string[];
         };
         /** DefinitionUndecide */
         DefinitionUndecide: {

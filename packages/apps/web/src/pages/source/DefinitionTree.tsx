@@ -13,7 +13,13 @@ import {
   type KnowledgeSnapshot,
 } from '../../lib/knowledge';
 
-type Branch = { key: string; text: string; state: 'applied' | 'later' | 'unknown' };
+type Branch = {
+  key: string;
+  text: string;
+  state: 'applied' | 'later' | 'unknown' | 'uses';
+  /** Of a defined concept it is made of: that one's own conditions, beneath it. */
+  inner?: string[];
+};
 
 const tree: Variants = { shown: { transition: { staggerChildren: 0.09, delayChildren: 0.04 } } };
 const node: Variants = {
@@ -89,6 +95,15 @@ export function DefinitionTree({
         state: 'later' as const,
       };
     }),
+    ...(structure.uses ?? []).map((used, i) => {
+      const term = snapshot.terms?.find((x) => x.term === used);
+      return {
+        key: `d${i}`,
+        text: term ? shownLabel({ label: term.term, i18n: term.i18n }, used) : used,
+        state: 'uses' as const,
+        inner: term?.structure?.conditions.map(said) ?? (term ? [term.meaning] : []),
+      };
+    }),
     ...structure.unmapped.map((u, i) => ({ key: `u${i}`, text: u, state: 'unknown' as const })),
   ];
   const parentLabel = !parent
@@ -128,6 +143,13 @@ export function DefinitionTree({
             <motion.li key={b.key} data-state={b.state} variants={branch}>
               <span className="def-condition">{b.text}</span>
               <em className="def-state">{t(`define.state.${b.state}`)}</em>
+              {!!b.inner?.length && (
+                <ul className="def-inner">
+                  {b.inner.map((said) => (
+                    <li key={said}>{said}</li>
+                  ))}
+                </ul>
+              )}
             </motion.li>
           ))}
         </motion.ul>

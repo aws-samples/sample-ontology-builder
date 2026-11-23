@@ -439,6 +439,8 @@ export default {
     incomplete: 'Translation finished with {{count}} still missing. You can retry.',
   },
   define: {
+    again: 'Redefine',
+    againLabel: 'Redefine {{name}}',
     button: 'Define a concept',
     title: 'Define a concept',
     lead: "Write in one sentence a word your company uses. We'll lay it out against your data as a picture.",
@@ -459,6 +461,7 @@ export default {
       table: 'Table',
     },
     state: {
+      uses: 'Uses a defined concept',
       applied: 'Applied to questions',
       later: 'Applied in a later step',
       unknown: 'No data says this yet',

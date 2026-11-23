@@ -151,6 +151,39 @@ def _tables(snapshot: KnowledgeSnapshot, meaning: str) -> list[str]:
     return found[:MOST_TABLES]
 
 
+def _referring(
+    snapshot: KnowledgeSnapshot, name: str, meaning: str, structure: DefinitionStructure
+) -> DefinitionStructure:
+    """The structure with the other defined concepts its sentence names (`uses`), by
+    their words or synonyms, longest first; a part left unread that only names one of
+    them is said by the reference, not kept as words."""
+    own = name.casefold()
+    # What it is said to be: the sentence past its own name (which may hold another's).
+    folded = meaning.casefold()
+    if own and own in folded:
+        folded = folded.split(own, 1)[1]
+    uses: list[str] = []
+    said: list[str] = []
+    for term in sorted(snapshot.terms, key=lambda t: -len(t.term)):
+        if term.term.casefold() == own:
+            continue
+        # Its words in every language the knowledge holds (an English sentence names it so).
+        words = [
+            term.term,
+            *term.synonyms,
+            *(w for form in term.i18n.values() for w in (form.label, *form.synonyms)),
+        ]
+        named = any(w and w.casefold() in folded for w in words)
+        # One inside a longer one named already ("영화" in "프리미엄 영화") is that one.
+        if named and not any(term.term.casefold() in used.casefold() for used in uses):
+            uses.append(term.term)
+            said.extend(w.casefold() for w in words if w)
+    if not uses:
+        return structure
+    unmapped = [u for u in structure.unmapped if not any(w in u.casefold() for w in said)]
+    return structure.model_copy(update={"uses": uses, "unmapped": unmapped})
+
+
 def draft(snapshot: KnowledgeSnapshot, text: str, structure: Structure, name: str = "") -> Draft:
     """The sentence read as a concept's definition (module doc): `structure` reads it onto
     the tables its words rank first (definition_structure.tables_for)."""
@@ -163,7 +196,7 @@ def draft(snapshot: KnowledgeSnapshot, text: str, structure: Structure, name: st
         return Draft(
             name=named, meaning=meaning, structure=kept, refers=[], parent=None, mapped=False
         )
-    kept = structure_of(found)
+    kept = _referring(snapshot, named, meaning, structure_of(found))
     return Draft(
         name=named,
         meaning=meaning,
