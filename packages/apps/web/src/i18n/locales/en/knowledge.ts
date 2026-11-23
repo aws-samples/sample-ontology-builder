@@ -161,17 +161,7 @@ export default {
     measured: '{{matched}} of {{rows}} rows ({{coverage}}%) found their match · {{cardinality}}',
   },
   editor: {
-    addTerm: 'Add a term',
-    addTermTitle: 'Add a term',
-    termWord: 'Word',
-    termWordPlaceholder: 'e.g. key markets',
     termReplaces: 'This word is already defined. Adding it replaces its meaning with this one.',
-    termMeaningPlaceholder: 'e.g. Korea, Japan and the US',
-    termRefersHint:
-      'If the word names some rows, choose the table, column and values (optional). A question using the word is filtered to those values.',
-    termColumn: 'Column',
-    termValues: 'Values (comma-separated)',
-    termValuesPlaceholder: 'e.g. KR, JP, US',
     edit: 'Edit',
     editLabel: 'Edit {{name}}',
     cancel: 'Cancel',

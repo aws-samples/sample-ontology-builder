@@ -407,3 +407,46 @@ test('what needs a decision is what the server counts as one; an observed marker
   const region = within(dialog).getByRole('button', { name: 'region 검토' });
   expect(region).toHaveTextContent('관측');
 });
+
+test('a concept defined in words is drawn as its definition where it waits for review', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const side = sideKnowledge(url);
+      if (side) return Response.json({ ...(await side.json()), base_version: snapshot.version });
+      if (url.includes('/knowledge/changes?status=pending'))
+        return Response.json({
+          changes: [
+            set('cs9', '골드 고객', 'conversation:c9', [
+              {
+                kind: 'term.add',
+                term: {
+                  term: '골드 고객',
+                  meaning: '골드 고객은 region이 NONE이 아닌 고객',
+                  refers: [],
+                  synonyms: [],
+                  source: '',
+                  added_by: 'mina',
+                  added_at: '2026-11-24T00:00:00Z',
+                  structure: {
+                    table: 'shop.customers',
+                    conditions: [
+                      { table: 'shop.customers', column: 'region', op: '!=', value: 'NONE' },
+                    ],
+                    related_rows: [],
+                    unmapped: [],
+                  },
+                },
+              },
+            ]),
+          ],
+        });
+      return Response.json({});
+    }),
+  );
+  inClient(<PendingReview projectId="p1" snapshot={snapshot} canApply open onClose={() => {}} />);
+  const dialog = await screen.findByRole('dialog', { name: '검토 대기 제안' });
+  const tree = await within(dialog).findByLabelText('골드 고객의 정의');
+  expect(tree).toHaveTextContent('Customers의 한 종류');
+  expect(tree).toHaveTextContent('region ≠ NONE');
+});
