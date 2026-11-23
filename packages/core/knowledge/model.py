@@ -712,6 +712,38 @@ class TermRef(Persisted):
     values: list[str] = Field(default=[], description="이 컬럼의 값 중 이 용어가 뜻하는 것")
 
 
+class DefinitionCondition(Persisted):
+    """One condition of a concept's definition: a column of a table, an operator and the
+    value as the catalog writes it (definition_structure.DefinedCondition, kept)."""
+
+    table: str
+    column: str
+    op: str
+    value: str | list[str]
+
+
+class DefinitionRelated(Persisted):
+    """A requirement that rows of another table exist for it ("주문이 있는 고객"): that
+    table, its conditions, and the days they fall in, counted on its time column."""
+
+    table: str
+    conditions: list[DefinitionCondition] = []
+    within_days: int | None = None
+    time_column: str | None = None
+
+
+class DefinitionStructure(Persisted):
+    """A concept's definition read onto the catalog (core.knowledge.concept_definitions):
+    the rows of `table` it names, under its conditions and requirements; `unmapped`, the
+    parts of its words no column says (kept as words, never guessed). Which of it a
+    question applies today is concept_definitions.applied."""
+
+    table: str | None = None
+    conditions: list[DefinitionCondition] = []
+    related_rows: list[DefinitionRelated] = []
+    unmapped: list[str] = []
+
+
 class TermKnowledge(Persisted):
     """A word of this project's own ("하늘별", "주요 국가"), defined by its users.
 
@@ -746,6 +778,12 @@ class TermKnowledge(Persisted):
     # knowledge/meanings.py; a person linked it, with evidence and scope. Additive: a
     # release that does not know it keeps it.
     meaning_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Its meaning read onto the catalog when a person defined it in words (a concept
+    # definition): what its refers are made from (concept_definitions.refers_of) and what
+    # the screen draws. Additive: a release that does not know it keeps it.
+    structure: DefinitionStructure | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class MeaningDecision(Persisted):

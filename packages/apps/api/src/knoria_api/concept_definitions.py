@@ -1,0 +1,59 @@
+"""A concept defined in words, drafted for a person to confirm (core.knowledge.
+concept_definitions): the sentence read onto the catalog the asker may read, one model
+call. Nothing is kept here: the confirmed draft is a term.add of the change sets."""
+
+from collections.abc import Sequence
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from application.projects.access import Role, require
+from core.knowledge.concept_definitions import Draft, draft
+from core.knowledge.definition_structure import StructuredDefinition, structured
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.firewall import visible
+from knoria_api.auth import CurrentPrincipal
+from knoria_api.knowledge import Knowledge
+from knoria_api.knowledge_changes import _active
+from knoria_api.projects import Repository as ProjectRepo
+from knoria_api.sources import Artifacts
+
+router = APIRouter(prefix="/projects/{project_id}/knowledge/definitions", tags=["knowledge"])
+
+
+class DraftAsked(BaseModel):
+    text: str = Field(min_length=2, max_length=1000)
+    # The name the person wrote, when the sentence names none plainly.
+    name: str = Field(default="", max_length=120)
+
+
+@router.post("/draft")
+def draft_definition(
+    project_id: str,
+    body: DraftAsked,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+) -> Draft:
+    """The sentence as a concept's definition: its name, its structure on the catalog the
+    asker may read (a table outside their scope is never offered to the model), what a
+    question applies of it, and what it is a kind of."""
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    snapshot = visible(
+        _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
+    )
+    runner = request.app.state.question_runner
+
+    def structure(
+        catalog: KnowledgeSnapshot, tables: Sequence[str], word: str, meaning: str
+    ) -> StructuredDefinition | None:
+        client: Any = runner.model_client()
+        return structured(client, runner.model_id, catalog, tables, word, meaning)
+
+    try:
+        return draft(snapshot, body.text, structure, body.name)
+    except ValueError as error:
+        raise HTTPException(502, "정의를 정리하지 못했습니다. 다시 시도해 주세요.") from error

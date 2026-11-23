@@ -5,8 +5,7 @@ import { afterEach, vi } from 'vitest';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import { DraftBar } from './DraftBar';
 import { DraftProvider } from './DraftContext';
-import { ConceptBindButton, ConceptEdit, TableEdit, TermAddButton } from './KnowledgeEditor';
-import { draftKey } from './knowledge-draft';
+import { ConceptBindButton, ConceptEdit, TableEdit } from './KnowledgeEditor';
 import { PendingChanges } from './PendingChanges';
 import { sideKnowledge } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
@@ -306,57 +305,4 @@ test('an apply refused because the knowledge moved on says so, and the knowledge
   await userEvent.click(apply);
   expect(await screen.findByText(/지식이 v7에서 v8로 바뀌었습니다/)).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['project', 'p1', 'knowledge'] });
-});
-
-test('a person adds a word of their own, pointing at the rows it names, into the draft', async () => {
-  const user = userEvent.setup();
-  localStorage.clear();
-  const country = {
-    id: 'dw.users',
-    name: 'users',
-    label: '유저',
-    description: '',
-    columns: [{ name: 'country', label: '국가' }],
-  } as unknown as TableKnowledge;
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <DraftProvider projectId="p1" canApply>
-        <TermAddButton tables={[table, country]} taken={['핵심 국가']} />
-      </DraftProvider>
-    </QueryClientProvider>,
-  );
-  await user.click(screen.getByRole('button', { name: '용어 추가' }));
-  await user.type(screen.getByLabelText('단어'), '주요 국가');
-  await user.type(screen.getByLabelText('뜻'), '한국과 일본');
-  await user.type(screen.getByLabelText('같은 뜻의 다른 말 (쉼표로 구분)'), '주력 국가');
-  await user.selectOptions(screen.getByLabelText('테이블'), 'dw.users');
-  await user.selectOptions(screen.getByLabelText('컬럼'), 'country');
-  await user.type(screen.getByLabelText('값 (쉼표로 구분)'), 'KR, JP');
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
-  const [change] = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
-  expect(change).toMatchObject({
-    kind: 'term.add',
-    term: {
-      term: '주요 국가',
-      meaning: '한국과 일본',
-      synonyms: ['주력 국가'],
-      refers: [{ table: 'dw.users', column: 'country', values: ['KR', 'JP'] }],
-      // Who added it is the server's to say (edit.minted).
-      added_by: '',
-    },
-  });
-  localStorage.clear();
-});
-
-test('adding a word the knowledge holds says it replaces its meaning', async () => {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <DraftProvider projectId="p1" canApply>
-        <TermAddButton tables={[table]} taken={['주요 국가']} />
-      </DraftProvider>
-    </QueryClientProvider>,
-  );
-  await userEvent.click(screen.getByRole('button', { name: '용어 추가' }));
-  await userEvent.type(screen.getByLabelText('단어'), '주요 국가');
-  expect(screen.getByText(/같은 단어가 이미 있습니다/)).toBeInTheDocument();
 });

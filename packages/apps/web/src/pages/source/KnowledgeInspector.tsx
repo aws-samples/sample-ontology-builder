@@ -191,7 +191,7 @@ function Start({
       <button
         type="button"
         className="inspector-callout learned"
-        onClick={() => onFocus({ kind: 'list', list: 'terms' })}
+        onClick={() => onFocus({ kind: 'list', list: 'concepts' })}
       >
         <span>
           <strong>{t('start.terms', { count: terms.length })}</strong>

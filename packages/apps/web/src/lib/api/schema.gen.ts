@@ -1884,6 +1884,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/definitions/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Draft Definition
+         * @description The sentence as a concept's definition: its name, its structure on the catalog the
+         *     asker may read (a table outside their scope is never offered to the model), what a
+         *     question applies of it, and what it is a kind of.
+         */
+        post: operations["draft_definition_projects__project_id__knowledge_definitions_draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/decisions": {
         parameters: {
             query?: never;
@@ -6232,6 +6254,21 @@ export interface components {
             assignee: string;
         };
         /**
+         * DefinitionCondition
+         * @description One condition of a concept's definition: a column of a table, an operator and the
+         *     value as the catalog writes it (definition_structure.DefinedCondition, kept).
+         */
+        DefinitionCondition: {
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+            /** Op */
+            op: string;
+            /** Value */
+            value: string | string[];
+        };
+        /**
          * DefinitionDay
          * @description One measured day of a definition pair: each metric's value that day, in the pair's
          *     order (None: no value that day).
@@ -6328,6 +6365,50 @@ export interface components {
             /** Decided */
             decided?: string | null;
             summary?: components["schemas"]["SummaryMatch"] | null;
+        };
+        /**
+         * DefinitionRelated
+         * @description A requirement that rows of another table exist for it ("주문이 있는 고객"): that
+         *     table, its conditions, and the days they fall in, counted on its time column.
+         */
+        DefinitionRelated: {
+            /** Table */
+            table: string;
+            /**
+             * Conditions
+             * @default []
+             */
+            conditions: components["schemas"]["DefinitionCondition"][];
+            /** Within Days */
+            within_days?: number | null;
+            /** Time Column */
+            time_column?: string | null;
+        };
+        /**
+         * DefinitionStructure
+         * @description A concept's definition read onto the catalog (core.knowledge.concept_definitions):
+         *     the rows of `table` it names, under its conditions and requirements; `unmapped`, the
+         *     parts of its words no column says (kept as words, never guessed). Which of it a
+         *     question applies today is concept_definitions.applied.
+         */
+        DefinitionStructure: {
+            /** Table */
+            table?: string | null;
+            /**
+             * Conditions
+             * @default []
+             */
+            conditions: components["schemas"]["DefinitionCondition"][];
+            /**
+             * Related Rows
+             * @default []
+             */
+            related_rows: components["schemas"]["DefinitionRelated"][];
+            /**
+             * Unmapped
+             * @default []
+             */
+            unmapped: string[];
         };
         /** DefinitionUndecide */
         DefinitionUndecide: {
@@ -7169,6 +7250,32 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * Draft
+         * @description A concept's definition as the model read it, for a person to confirm.
+         */
+        Draft: {
+            /** Name */
+            name: string;
+            /** Meaning */
+            meaning: string;
+            structure: components["schemas"]["DefinitionStructure"];
+            /** Refers */
+            refers: components["schemas"]["TermRef"][];
+            parent: components["schemas"]["Parent"] | null;
+            /** Mapped */
+            mapped: boolean;
+        };
+        /** DraftAsked */
+        DraftAsked: {
+            /** Text */
+            text: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
         };
         /** DraftEdit */
         DraftEdit: {
@@ -10318,6 +10425,18 @@ export interface components {
              * @default
              */
             reason: string;
+        };
+        /**
+         * Parent
+         * @description What a definition is a kind of: the concept identified on its table, else the table.
+         */
+        Parent: {
+            /** Kind */
+            kind: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
         };
         /**
          * PartitionLag
@@ -13483,6 +13602,7 @@ export interface components {
             };
             /** Meaning Id */
             meaning_id?: string | null;
+            structure?: components["schemas"]["DefinitionStructure"] | null;
         };
         /**
          * TermRef
@@ -18497,6 +18617,41 @@ export interface operations {
                     "application/json": {
                         [key: string]: boolean;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draft_definition_projects__project_id__knowledge_definitions_draft_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftAsked"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
                 };
             };
             /** @description Validation Error */

@@ -252,7 +252,7 @@ export function ConceptDetail({
                   <button
                     key={term.term}
                     type="button"
-                    onClick={() => onFocus({ kind: 'list', list: 'terms' })}
+                    onClick={() => onFocus({ kind: 'list', list: 'concepts' })}
                   >
                     #{term.term}
                   </button>

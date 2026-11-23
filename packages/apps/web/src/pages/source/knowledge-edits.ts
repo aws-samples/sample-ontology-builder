@@ -1,6 +1,7 @@
 import type {
   Change,
   ConceptKnowledge,
+  DefinitionDraft,
   MetricFilter,
   MetricKnowledge,
   TableKnowledge,
@@ -171,28 +172,21 @@ export function metricAdd(table: TableKnowledge, metric: MetricDraft, now: numbe
 }
 
 /** A word a person adds from the form: who added it and when are the server's (minted). */
-export function termAdd(
-  edited: { term: string; meaning: string; synonyms: string },
-  refer: { table: string; column: string; values: string },
+/** A concept defined in words, as confirmed: a term holding its structure, its refers the
+ * draft's (the knowledge makes them again from the structure, concept_definitions). */
+export function definitionAdd(
+  draft: DefinitionDraft,
+  edited: { name: string; synonyms: string },
   now: Date,
 ): Change {
   return {
     kind: 'term.add',
     term: {
-      term: edited.term.trim(),
-      meaning: edited.meaning.trim(),
+      term: edited.name.trim(),
+      meaning: draft.meaning,
       synonyms: words(edited.synonyms),
-      refers: refer.table
-        ? [
-            {
-              table: refer.table,
-              ...(refer.column ? { column: refer.column } : {}),
-              ...(refer.column && words(refer.values).length
-                ? { values: words(refer.values) }
-                : {}),
-            },
-          ]
-        : [],
+      refers: draft.refers,
+      structure: draft.structure,
       source: '',
       added_by: '',
       added_at: now.toISOString(),

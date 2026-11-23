@@ -286,10 +286,12 @@ test('a document concept can add its first manual mapping after database tables 
 
 const inspector = () => screen.getByRole('complementary', { name: '선택한 항목' });
 
-test('the counts open what they count: learned terms and changes to review', async () => {
+test('the counts open what they count: defined concepts among the concepts, and changes to review', async () => {
   const user = userEvent.setup();
-  renderView();
-  await user.click(await screen.findByRole('button', { name: '배운 용어 1' }));
+  renderView('graph');
+  // A concept a person defined is one of the concepts, listed under them.
+  await user.click(await screen.findByRole('button', { name: /^개념 \d+/ }));
+  expect(within(inspector()).getByText('정의한 개념')).toBeInTheDocument();
   expect(within(inspector()).getByText('카오스 제로 나이트메어')).toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: '검토할 변경 제안 1' }));
@@ -680,11 +682,7 @@ test('a search finds terms, metrics, tables and columns, and each opens where it
 test('a count opened lights what it counts on the map, and says so', async () => {
   const user = userEvent.setup();
   renderView('graph');
-  await user.click(await screen.findByRole('button', { name: '배운 용어 1' }));
-  expect(screen.getByRole('status')).toHaveTextContent(
-    '배운 용어 1개와 그 용어가 가리키는 개념을 밝혔습니다',
-  );
-  await user.click(screen.getByRole('button', { name: '테이블 2' }));
+  await user.click(await screen.findByRole('button', { name: '테이블 2' }));
   expect(screen.getByRole('status')).toHaveTextContent('테이블 2개를 밝혔습니다');
   await user.click(screen.getByRole('button', { name: '밝힌 것 지우기' }));
   expect(screen.queryByRole('status')).toBeNull();
@@ -732,7 +730,7 @@ test('an analysis without published knowledge shows live progress until the grap
   expect(screen.getByText('지식을 연결하고 있습니다')).toBeInTheDocument();
   ready = true;
   await client.invalidateQueries({ queryKey: keys.knowledge.active('p1') });
-  expect(await screen.findByRole('button', { name: '배운 용어 1' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^지표 \d+/ })).toBeInTheDocument();
   expect(screen.queryByText('지식을 연결하고 있습니다')).not.toBeInTheDocument();
 });
 
@@ -773,7 +771,7 @@ test('knowledge not applied yet is empty; knowledge that failed to load says it 
   expect(failed).toHaveTextContent('status 500');
   status = 200;
   await user.click(within(failed).getByRole('button', { name: '다시 시도' }));
-  expect(await screen.findByRole('button', { name: '배운 용어 1' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^지표 \d+/ })).toBeInTheDocument();
 });
 
 test('a metric whose last check the engine turned away says its verdict is held, and why', async () => {

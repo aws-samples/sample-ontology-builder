@@ -214,7 +214,58 @@ export type TermKnowledge = {
   source: string;
   added_by: string;
   added_at: string;
+  /** Its meaning read onto the catalog when a person defined it in words. */
+  structure?: DefinitionStructure | null;
 };
+
+/** One condition of a concept's definition (core.knowledge.model.DefinitionCondition). */
+export type DefinitionCondition = {
+  table: string;
+  column: string;
+  op: string;
+  value: string | string[];
+};
+
+/** A concept's definition read onto the catalog (core.knowledge.model.DefinitionStructure). */
+export type DefinitionStructure = {
+  table?: string | null;
+  conditions: DefinitionCondition[];
+  related_rows: {
+    table: string;
+    conditions: DefinitionCondition[];
+    within_days?: number | null;
+    time_column?: string | null;
+  }[];
+  unmapped: string[];
+};
+
+/** A sentence drafted as a concept's definition, for a person to confirm. */
+export type DefinitionDraft = {
+  name: string;
+  meaning: string;
+  structure: DefinitionStructure;
+  refers: TermKnowledge['refers'];
+  parent: { kind: 'concept' | 'table'; id: string; label: string } | null;
+  mapped: boolean;
+};
+
+/** What a definition on `table` is a kind of: the concept identified on that table, else the
+ * table (core.knowledge.concept_definitions.parent_of). */
+export function definitionParent(
+  snapshot: KnowledgeSnapshot,
+  table?: string | null,
+): DefinitionDraft['parent'] {
+  if (!table) return null;
+  const concept = snapshot.concepts?.find((c) =>
+    c.bindings.some((b) => b.table === table && b.identity),
+  );
+  if (concept) return { kind: 'concept', id: concept.name, label: concept.label || concept.name };
+  const found = snapshot.tables.find((t) => t.id === table);
+  return found ? { kind: 'table', id: found.id, label: found.label || found.name } : null;
+}
+
+/** The operators a question applies today (core.knowledge.concept_definitions.APPLIED_OPS). */
+export const APPLIED_OPS = new Set(['=', 'in']);
 
 /** A business thing (유저, 결제, 상품 …) and the columns that identify one, across tables. */
 /** Where a concept appears: columns of a table holding one instance's key. */
@@ -784,6 +835,12 @@ export type PublicationJob = {
 };
 
 export const knowledgeApi = {
+  /** A sentence read as a concept's definition (one model call; nothing kept). */
+  draftDefinition: (projectId: string, body: { text: string; name?: string }) =>
+    request<DefinitionDraft>(`${project(projectId)}/knowledge/definitions/draft`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   republish: (projectId: string, version: number) =>
     request<PublicationJob>(`${project(projectId)}/knowledge/versions/${version}/republish`, {
       method: 'POST',

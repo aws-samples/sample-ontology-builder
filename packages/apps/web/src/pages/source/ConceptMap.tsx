@@ -163,7 +163,7 @@ export function ConceptMap({
       ? edge.source.id === selected || edge.target.id === selected
       : !highlight || (highlight.has(edge.source.id) && highlight.has(edge.target.id));
   const pick = (node: GraphNode) => {
-    if (node.kind === 'term') return onFocus({ kind: 'list', list: 'terms' });
+    if (node.kind === 'term') return onFocus({ kind: 'list', list: 'concepts' });
     if (node.kind === 'document') {
       if (selected === node.id) onOpenDocument?.(node.ref);
       else onFocus({ kind: 'document', id: node.ref });

@@ -1,0 +1,103 @@
+"""A concept defined in words, drafted through the API (concept_definitions.py): read onto
+the catalog the asker may read, one model call, nothing kept; confirmed, it is a term."""
+
+import json
+
+from application.projects.access import Role
+from core.query.firewall import DataScope
+from packages.apps.api.tests.test_project_graph_review import publish_snapshot
+
+
+class Recorder:
+    """The model reading the definition: it records the structure it is told to."""
+
+    def __init__(self, said):
+        self.said, self.asked = said, []
+
+    def converse(self, **request):
+        self.asked.append(request)
+        return {
+            "output": {
+                "message": {
+                    "content": [{"toolUse": {"name": "record_definition", "input": self.said}}]
+                }
+            },
+            "usage": {"inputTokens": 1, "outputTokens": 1},
+        }
+
+
+def project(client, as_user):
+    return client.post("/projects", json={"name": "Definitions"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+
+
+def test_a_sentence_is_drafted_onto_the_catalog_and_confirmed_as_a_term(app, client, as_user):
+    pid = project(client, as_user)
+    publish_snapshot(app, pid)
+    model = Recorder(
+        {
+            "mapped": True,
+            "table": "crm.customers",
+            "aggregation": "count",
+            "conditions": [
+                {"table": "crm.customers", "column": "id", "op": "in", "value": ["C001"]}
+            ],
+        }
+    )
+    app.state.question_runner.model_client = lambda: model
+    root = f"/projects/{pid}/knowledge/definitions/draft"
+    got = client.post(
+        root, json={"text": "VIP 고객은 Customer 중 C001인 고객"}, headers=as_user("alice")
+    )
+    assert got.status_code == 200, got.text
+    drafted = got.json()
+    assert drafted["name"] == "VIP 고객"
+    assert drafted["parent"] == {"kind": "concept", "id": "customer", "label": "Customer"}
+    assert drafted["refers"] == [{"table": "crm.customers", "column": "id", "values": ["C001"]}]
+    # The catalog it was read against is in what the model was told; one call.
+    [asked] = model.asked
+    assert "crm.customers" in json.dumps(asked["system"], ensure_ascii=False)
+    # Confirmed: a term of the change sets, its refers made from its structure.
+    term = {
+        "term": drafted["name"],
+        "meaning": drafted["meaning"],
+        "structure": drafted["structure"],
+        "source": "person",
+        "added_by": "alice",
+        "added_at": "2026-11-24T00:00:00Z",
+    }
+    made = client.post(
+        f"/projects/{pid}/knowledge/changes",
+        json={"title": "VIP 고객", "changes": [{"kind": "term.add", "term": term}]},
+        headers=as_user("alice"),
+    )
+    assert made.status_code == 201, made.text
+    [change] = made.json()["changes"]
+    assert change["term"]["structure"]["conditions"][0]["column"] == "id"
+
+
+def test_a_reader_kept_to_part_of_the_data_drafts_against_that_part_alone(app, client, as_user):
+    pid = project(client, as_user)
+    publish_snapshot(app, pid)
+    app.state.projects.add_member(pid, "vera", Role.VIEWER)
+    app.state.projects.set_scope(pid, "vera", DataScope(tables=frozenset()))
+    app.state.question_runner.model_client = lambda: Recorder({}) and pytest_fail()
+    got = client.post(
+        f"/projects/{pid}/knowledge/definitions/draft",
+        json={"text": "VIP 고객은 Customer 중 C001인 고객"},
+        headers=as_user("vera"),
+    )
+    # No table of theirs: nothing offered to the model, the sentence kept as words.
+    assert got.status_code == 200, got.text
+    assert got.json()["structure"]["unmapped"] == ["VIP 고객은 Customer 중 C001인 고객"]
+    outsider = client.post(
+        f"/projects/{pid}/knowledge/definitions/draft",
+        json={"text": "VIP 고객은 C001"},
+        headers=as_user("mallory"),
+    )
+    assert outsider.status_code in {403, 404}
+
+
+def pytest_fail():
+    raise AssertionError("the model was asked")

@@ -82,8 +82,8 @@ export type KnowledgeMode = 'graph' | 'tables';
 
 /** The concept graph counts concepts first; a database's map counts its tables and joins. */
 const CHIPS: Record<KnowledgeMode, ListKind[]> = {
-  graph: ['concepts', 'tables', 'metrics', 'terms', 'reviews', 'proposals'],
-  tables: ['tables', 'joins', 'metrics', 'codes', 'terms', 'proposals'],
+  graph: ['concepts', 'tables', 'metrics', 'reviews', 'proposals'],
+  tables: ['tables', 'joins', 'metrics', 'codes', 'proposals'],
 };
 
 const sameDrill = (a: Drill | null, b: Drill | null) => a?.kind === b?.kind && a?.id === b?.id;

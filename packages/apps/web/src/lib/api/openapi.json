@@ -6260,6 +6260,59 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/definitions/draft": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Draft Definition",
+    "description": "The sentence as a concept's definition: its name, its structure on the catalog the\nasker may read (a table outside their scope is never offered to the model), what a\nquestion applies of it, and what it is a kind of.",
+    "operationId": "draft_definition_projects__project_id__knowledge_definitions_draft_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DraftAsked"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Draft"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/decisions": {
    "get": {
     "tags": [
@@ -19152,6 +19205,46 @@
     ],
     "title": "DecisionState"
    },
+   "DefinitionCondition": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "op": {
+      "type": "string",
+      "title": "Op"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table",
+     "column",
+     "op",
+     "value"
+    ],
+    "title": "DefinitionCondition",
+    "description": "One condition of a concept's definition: a column of a table, an operator and the\nvalue as the catalog writes it (definition_structure.DefinedCondition, kept)."
+   },
    "DefinitionDay": {
     "properties": {
      "day": {
@@ -19380,6 +19473,94 @@
     ],
     "title": "DefinitionPair",
     "description": "Two valid metrics that count one entity on different tables, with no filter: two\ndefinitions of one figure, or one figure written twice. Found from the structure only\n(knowledge/definitions.py), measured per day over the newest days; which is the\nproject's definition is a person's decision (definition.decide), never a rule.\n\n`agree`: equal on every measured day (None: not measured); `smaller`: the metric whose\nvalue is below the other's on some measured day and above it on none, if one is (a\nsmaller count, not a subset: containment is not measured)."
+   },
+   "DefinitionRelated": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "conditions": {
+      "items": {
+       "$ref": "#/components/schemas/DefinitionCondition"
+      },
+      "type": "array",
+      "title": "Conditions",
+      "default": []
+     },
+     "within_days": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Within Days"
+     },
+     "time_column": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Time Column"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table"
+    ],
+    "title": "DefinitionRelated",
+    "description": "A requirement that rows of another table exist for it (\"주문이 있는 고객\"): that\ntable, its conditions, and the days they fall in, counted on its time column."
+   },
+   "DefinitionStructure": {
+    "properties": {
+     "table": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Table"
+     },
+     "conditions": {
+      "items": {
+       "$ref": "#/components/schemas/DefinitionCondition"
+      },
+      "type": "array",
+      "title": "Conditions",
+      "default": []
+     },
+     "related_rows": {
+      "items": {
+       "$ref": "#/components/schemas/DefinitionRelated"
+      },
+      "type": "array",
+      "title": "Related Rows",
+      "default": []
+     },
+     "unmapped": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Unmapped",
+      "default": []
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "DefinitionStructure",
+    "description": "A concept's definition read onto the catalog (core.knowledge.concept_definitions):\nthe rows of `table` it names, under its conditions and requirements; `unmapped`, the\nparts of its words no column says (kept as words, never guessed). Which of it a\nquestion applies today is concept_definitions.applied."
    },
    "DefinitionUndecide": {
     "properties": {
@@ -21007,6 +21188,74 @@
      "created_at"
     ],
     "title": "DomainAsset"
+   },
+   "Draft": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "meaning": {
+      "type": "string",
+      "title": "Meaning"
+     },
+     "structure": {
+      "$ref": "#/components/schemas/DefinitionStructure"
+     },
+     "refers": {
+      "items": {
+       "$ref": "#/components/schemas/TermRef"
+      },
+      "type": "array",
+      "title": "Refers"
+     },
+     "parent": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Parent"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "mapped": {
+      "type": "boolean",
+      "title": "Mapped"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "meaning",
+     "structure",
+     "refers",
+     "parent",
+     "mapped"
+    ],
+    "title": "Draft",
+    "description": "A concept's definition as the model read it, for a person to confirm."
+   },
+   "DraftAsked": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "maxLength": 1000,
+      "minLength": 2,
+      "title": "Text"
+     },
+     "name": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Name",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "title": "DraftAsked"
    },
    "DraftEdit": {
     "properties": {
@@ -28182,6 +28431,30 @@
     "title": "PairRead",
     "description": "One pair's query of an analysis: the two metrics, what it scanned, how it ended."
    },
+   "Parent": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "id",
+     "label"
+    ],
+    "title": "Parent",
+    "description": "What a definition is a kind of: the concept identified on its table, else the table."
+   },
    "PartitionLag": {
     "properties": {
      "min_days": {
@@ -35179,6 +35452,16 @@
        }
       ],
       "title": "Meaning Id"
+     },
+     "structure": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DefinitionStructure"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "additionalProperties": false,

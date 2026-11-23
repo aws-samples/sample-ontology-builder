@@ -812,10 +812,11 @@ def create_app(
     )
     app.include_router(agent_turns.router)
     app.include_router(knowledge_changes.router)
-    from knoria_api import knowledge_decisions, project_graph, source_knowledge
+    from knoria_api import concept_definitions, knowledge_decisions, project_graph, source_knowledge
 
     app.include_router(source_knowledge.router)
     app.include_router(project_graph.router)
+    app.include_router(concept_definitions.router)
     app.include_router(knowledge_decisions.router)
     from knoria_api import expansion, expansion_tools
 
