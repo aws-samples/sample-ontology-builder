@@ -1502,4 +1502,10 @@ export default {
     'Drafting was stopped. The saved draft is kept.',
   '답이 너무 길어져 멈췄습니다. 범위를 좁혀 다시 물어 주세요.':
     'The answer became too long and stopped. Narrow the scope and ask again.',
+  '정의를 정리하지 못했습니다. 다시 시도해 주세요.':
+    'The definition could not be drafted. Please try again.',
+  '{{value0}}: 정의에 쓴 개념 {{value1}}이(가) 없습니다':
+    '{{value0}}: the concept {{value1}} used in the definition does not exist',
+  '{{value0}}: 정의가 자기 자신을 거쳐 이어집니다':
+    '{{value0}}: the definition leads back to itself',
 } satisfies Record<keyof typeof ko, string>;
