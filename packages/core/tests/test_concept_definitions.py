@@ -56,7 +56,8 @@ SNAPSHOT = KnowledgeSnapshot(
         ("프리미엄 영화는 대여료가 4.99인 영화다", "프리미엄 영화"),
         ("휴면 고객이란 90일 동안 주문이 없는 고객", "휴면 고객"),
         ("VIP: 매출 상위 10% 고객", "VIP"),
-        ("A premium film is a film whose rental rate is 4.99", "A premium film"),
+        ("A premium film is a film whose rental rate is 4.99", "premium film"),
+        ("The family films are films rated G or PG", "family films"),
         ("プレミアム映画とはレンタル料金が4.99の映画", "プレミアム映画"),
         ("대여료가 4.99인 영화", ""),
     ],
@@ -137,3 +138,26 @@ def test_a_defined_term_is_kept_with_refers_made_from_its_structure_and_its_colu
     )
     with pytest.raises(EditError):
         apply_changes(SNAPSHOT, [TermAdd(term=sent.model_copy(update={"structure": wrong}))])
+
+
+def test_rows_that_must_not_exist_are_kept_as_absent_and_key_apart_from_those_that_must():
+    from core.knowledge.definition_structure import described, structure_key
+
+    def reading(absent):
+        return StructuredDefinition(
+            mapped=True,
+            table="db.film",
+            related_rows=[
+                RelatedRows(
+                    table="db.rental", within_days=90, time_column="rental_date", absent=absent
+                )
+            ],
+        )
+
+    found = draft(SNAPSHOT, "휴면 영화는 최근 90일 동안 대여가 없는 영화", lambda *a: reading(True))
+    [kept] = found.structure.related_rows
+    assert kept.absent and kept.within_days == 90 and found.refers == []
+    assert "db.rental의 행이 없음" in described(SNAPSHOT, reading(True))
+    assert structure_key(reading(True)) != structure_key(reading(False))
+    # One that must exist keys as it did before absent was read (stored keys hold).
+    assert "absent" not in structure_key(reading(False))

@@ -6383,6 +6383,11 @@ export interface components {
             within_days?: number | null;
             /** Time Column */
             time_column?: string | null;
+            /**
+             * Absent
+             * @default false
+             */
+            absent: boolean;
         };
         /**
          * DefinitionStructure

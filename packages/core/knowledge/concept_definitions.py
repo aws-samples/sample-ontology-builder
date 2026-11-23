@@ -33,7 +33,11 @@ _SPLITS = (
     re.compile(r"^\s*(?P<name>[^,.:=]{1,40}?)\s*(?:이란|란|이라는 것은|라는 것은)\s*(?P<rest>.+)$"),
     re.compile(r"^\s*(?P<name>[^,.:=]{1,40}?)(?:은|는)\s+(?P<rest>.+)$"),
     re.compile(r"^\s*(?P<name>[^:=]{1,40}?)\s*[:=]\s*(?P<rest>.+)$"),
-    re.compile(r"^\s*(?P<name>[^,.]{1,40}?)\s+(?:is|are|means|refers to)\s+(?P<rest>.+)$", re.I),
+    re.compile(
+        r"^\s*(?:(?:a|an|the)\s+)?(?P<name>[^,.]{1,40}?)"
+        r"\s+(?:is|are|means|refers to)\s+(?P<rest>.+)$",
+        re.I,
+    ),
     re.compile(r"^\s*(?P<name>[^、。]{1,40}?)(?:とは|は)(?P<rest>.+)$"),
 )
 
@@ -65,6 +69,7 @@ def structure_of(found: StructuredDefinition) -> DefinitionStructure:
                 ],
                 within_days=r.within_days,
                 time_column=r.time_column,
+                absent=r.absent,
             )
             for r in found.related_rows
         ],

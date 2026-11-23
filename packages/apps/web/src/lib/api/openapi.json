@@ -19509,6 +19509,11 @@
        }
       ],
       "title": "Time Column"
+     },
+     "absent": {
+      "type": "boolean",
+      "title": "Absent",
+      "default": false
      }
     },
     "additionalProperties": false,

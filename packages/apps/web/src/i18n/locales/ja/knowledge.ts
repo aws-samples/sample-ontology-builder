@@ -476,6 +476,8 @@ export default {
       isNotNull: '{{column}}の値あり',
     },
     related: {
+      none: '{{table}}に行がない{{where}}',
+      noneWithin: '直近{{days}}日以内に{{table}}の行がない{{where}}',
       any: '{{table}}に行がある{{where}}',
       within: '直近{{days}}日以内に{{table}}の行がある{{where}}',
     },

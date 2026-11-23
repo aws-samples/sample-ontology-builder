@@ -730,6 +730,8 @@ class DefinitionRelated(Persisted):
     conditions: list[DefinitionCondition] = []
     within_days: int | None = None
     time_column: str | None = None
+    # No such rows may exist ("90일 동안 대여가 없는 고객").
+    absent: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class DefinitionStructure(Persisted):

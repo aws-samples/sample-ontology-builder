@@ -79,12 +79,16 @@ class CodeLabel(BaseModel):
 
 
 class RelatedRows(BaseModel):
-    table: str = Field(description="database.table whose rows must exist")
+    table: str = Field(description="database.table whose rows must exist (or not: absent)")
     conditions: list[DefinedCondition] = []
     within_days: int | None = Field(
         default=None, description="the period those rows fall in, in days; null: any time"
     )
     time_column: str | None = Field(default=None, description="its column the period is on")
+    absent: bool = Field(
+        default=False,
+        description='true: no such rows may exist for it ("no order in the last 90 days")',
+    )
 
 
 class StructuredDefinition(BaseModel):
@@ -179,7 +183,7 @@ def described(snapshot: KnowledgeSnapshot, definition: StructuredDefinition) -> 
         for c in definition.comparisons
     ]
     parts += [
-        f"{r.table}의 행이 있음"
+        f"{r.table}의 행이 {'없음' if r.absent else '있음'}"
         + (f"(최근 {r.within_days}일, {r.time_column})" if r.within_days else "")
         for r in definition.related_rows
     ]
@@ -327,10 +331,11 @@ def structure_key(definition: StructuredDefinition) -> str:
         str((c.table, c.column, c.op, _one(repr(c.factor)), c.other))
         for c in definition.comparisons
     )
+    # An absent one is told apart; one that exists keys as it did before absent was read.
     body["related_rows"] = sorted(
         str((r.table, r.within_days, r.time_column, sorted(
             str(_condition(c.table, c.column, c.op, c.value)) for c in r.conditions
-        )))
+        ), *(("absent",) if r.absent else ())))
         for r in definition.related_rows
     )  # fmt: skip
     body["code_labels"] = sorted(
@@ -388,6 +393,7 @@ def compare(
     if definition.related_rows:
         required = "; ".join(
             f"{r.table}의 행"
+            + (" 없음" if r.absent else "")
             + (f" (최근 {r.within_days}일, {r.time_column})" if r.within_days else "")
             for r in definition.related_rows
         )
