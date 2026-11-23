@@ -65,8 +65,9 @@ for (const width of [1440, 390]) {
     const tree = dialog.getByLabel('골드 고객의 정의');
     await expect(tree).toBeVisible();
     await expect(tree.locator('li')).toHaveCount(3);
-    await expect(tree.locator('li[data-state="applied"]')).toContainText('gold');
-    await expect(tree.locator('li[data-state="later"]')).toContainText('90');
+    // Every condition, rows required too, is counted as defined (core.query.defined_concepts).
+    await expect(tree.locator('li[data-state="applied"]').first()).toContainText('gold');
+    await expect(tree.locator('li[data-state="applied"]').nth(1)).toContainText('90');
     await expect(tree.locator('li[data-state="unknown"]')).toContainText('매장 근처');
     // Settled (its motion run out) before it is shot.
     await tree.evaluate((el) =>
