@@ -45,3 +45,42 @@ test('the map draws the documents and data; conflicts only keeps those worded ot
   expect(screen.queryByText('계정 123')).toBeNull();
   expect(screen.getByRole('button', { name: 'b.pdf' })).toBeInTheDocument();
 });
+
+test('no two cards or pills lie over each other, of two documents or of many', async () => {
+  const { layout } = await import('./DocumentMap');
+  const size = (id: string) => (id.startsWith('d:') ? [168, 38] : [120, 24]);
+  const overlaps = (placed: { id: string; x: number; y: number }[]) =>
+    placed.flatMap((a, i) =>
+      placed.slice(i + 1).flatMap((b) => {
+        const [aw, ah] = size(a.id);
+        const [bw, bh] = size(b.id);
+        const apart = Math.abs(a.x - b.x) >= (aw + bw) / 2 || Math.abs(a.y - b.y) >= (ah + bh) / 2;
+        return apart ? [] : [`${a.id}~${b.id}`];
+      }),
+    );
+  const two: Read = {
+    documents: [
+      { document_id: 'a', node: 'doc:a', name: 'DVD 대여점 운영 가이드.pdf', differs: true },
+      { document_id: 'b', node: 'doc:b', name: '2026년 10월 월간 보고.pdf', differs: true },
+    ],
+    data: [],
+    links: [{ a: 'a', b: 'b', kinds: { term_different: 1 }, differs: true }],
+    truncated: false,
+  };
+  expect(overlaps([...layout(two, false).at.values()])).toEqual([]);
+  const ids = Array.from({ length: 12 }, (_, i) => `d${i}`);
+  const many: Read = {
+    documents: ids.map((id) => ({ document_id: id, node: `doc:${id}`, name: id, differs: false })),
+    data: Array.from({ length: 8 }, (_, i) => ({
+      id: `t${i}`,
+      kind: 'table',
+      label: `table ${i}`,
+      documents: ids.filter((_, j) => j % (i + 2) === 0),
+    })),
+    links: ids.flatMap((a, i) =>
+      ids.slice(i + 1, i + 4).map((b) => ({ a, b, kinds: { shared_data: 1 }, differs: false })),
+    ),
+    truncated: false,
+  };
+  expect(overlaps([...layout(many, false).at.values()])).toEqual([]);
+});

@@ -12,11 +12,15 @@ import './document-map.css';
 
 const CARD = { width: 168, height: 38 };
 const PILL = { width: 120, height: 24 };
+// Cards and pills are wide: each keeps others a half width and a gap from its centre
+// (else two cards side by side lie over each other), a line between two at that length.
+export const CARD_KEEP = CARD.width / 2 + 22;
+const PILL_KEEP = PILL.width / 2 + 12;
 
 type Placed = { id: string; x: number; y: number };
 
 /** Where each document and datum rests: the same map always draws the same picture. */
-function layout(read: Read, conflicts: boolean) {
+export function layout(read: Read, conflicts: boolean) {
   const documents = conflicts ? read.documents.filter((d) => d.differs) : read.documents;
   const shown = new Set(documents.map((d) => d.document_id));
   const links = read.links.filter(
@@ -30,6 +34,7 @@ function layout(read: Read, conflicts: boolean) {
       id: `d:${d.document_id}`,
       kind: 'concept' as const,
       r: 40,
+      collide: CARD_KEEP,
       x: 140 * Math.cos(i * 2.399963) * Math.sqrt(i + 1),
       y: 140 * Math.sin(i * 2.399963) * Math.sqrt(i + 1),
     })),
@@ -37,16 +42,27 @@ function layout(read: Read, conflicts: boolean) {
       id: `t:${d.id}`,
       kind: 'table' as const,
       r: 16,
+      collide: PILL_KEEP,
       x: 90 * Math.cos(i * 2.399963 + 1) * Math.sqrt(i + 1),
       y: 90 * Math.sin(i * 2.399963 + 1) * Math.sqrt(i + 1),
     })),
   ];
   const ties: SettleLink[] = [
-    ...links.map((l) => ({ source: `d:${l.a}`, target: `d:${l.b}`, kind: 'relation' as const })),
+    ...links.map((l) => ({
+      source: `d:${l.a}`,
+      target: `d:${l.b}`,
+      kind: 'relation' as const,
+      distance: CARD_KEEP * 2 + 40,
+    })),
     ...data.flatMap((d) =>
       d.documents
         .filter((id) => shown.has(id))
-        .map((id) => ({ source: `d:${id}`, target: `t:${d.id}`, kind: 'document' as const })),
+        .map((id) => ({
+          source: `d:${id}`,
+          target: `t:${d.id}`,
+          kind: 'document' as const,
+          distance: CARD_KEEP + PILL_KEEP + 30,
+        })),
     ),
   ];
   const positions = nodes.length ? settle(nodes, ties) : [];

@@ -22,12 +22,16 @@ export type SettleNode = {
   y: number;
   /** Already placed on screen: it stays where it is and only the others move. */
   fixed?: boolean;
+  /** How far another keeps from its centre, where it is wider than its kind's (a card). */
+  collide?: number;
 };
 
 export type SettleLink = {
   source: string;
   target: string;
   kind: 'relation' | 'record' | 'mention' | 'term' | 'document';
+  /** Its length at rest, where its ends are wider than its kind's. */
+  distance?: number;
 };
 
 type Body = SettleNode & SimulationNodeDatum;
@@ -38,22 +42,26 @@ type Body = SettleNode & SimulationNodeDatum;
  */
 export function settle(nodes: SettleNode[], links: SettleLink[]): number[] {
   const bodies: Body[] = nodes.map((n) => (n.fixed ? { ...n, fx: n.x, fy: n.y } : { ...n }));
-  const ties: (SimulationLinkDatum<Body> & { kind: SettleLink['kind'] })[] = links.map((l) => ({
-    ...l,
-  }));
+  const ties: (SimulationLinkDatum<Body> & Pick<SettleLink, 'kind' | 'distance'>)[] = links.map(
+    (l) => ({
+      ...l,
+    }),
+  );
   forceSimulation<Body>(bodies)
     .force(
       'link',
       forceLink<Body, (typeof ties)[number]>(ties)
         .id((n) => n.id)
         .distance((l) =>
-          l.kind === 'relation'
-            ? 150
-            : l.kind === 'mention'
-              ? 110
-              : l.kind === 'document'
-                ? 96
-                : 64,
+          l.distance !== undefined
+            ? l.distance
+            : l.kind === 'relation'
+              ? 150
+              : l.kind === 'mention'
+                ? 110
+                : l.kind === 'document'
+                  ? 96
+                  : 64,
         )
         .strength((l) =>
           l.kind === 'relation'
@@ -73,7 +81,7 @@ export function settle(nodes: SettleNode[], links: SettleLink[]): number[] {
     )
     .force(
       'collide',
-      forceCollide<Body>((n) => (n.kind === 'concept' ? n.r + 34 : 30)),
+      forceCollide<Body>((n) => n.collide ?? (n.kind === 'concept' ? n.r + 34 : 30)),
     )
     .force('x', forceX<Body>(0).strength(0.07))
     .force('y', forceY<Body>(0).strength(0.12))
