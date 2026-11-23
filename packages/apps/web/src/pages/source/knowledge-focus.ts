@@ -33,15 +33,7 @@ export type KnowledgeScope = {
 };
 
 export type ListKind =
-  | 'concepts'
-  | 'tables'
-  | 'joins'
-  | 'metrics'
-  | 'codes'
-  | 'terms'
-  | 'proposals'
-  | 'reviews'
-  | 'project';
+  'concepts' | 'tables' | 'joins' | 'metrics' | 'codes' | 'proposals' | 'reviews' | 'project';
 export type TableTab = 'overview' | 'metrics' | 'joins' | 'columns' | 'documents';
 export type ConceptTab = 'overview' | 'metrics' | 'tables';
 
@@ -83,7 +75,7 @@ export function projectFocus(node: ProjectGraphNode, snapshot: KnowledgeSnapshot
     return metric ? { kind: 'table', id: metric.table, tab: 'metrics', item: metric.id } : null;
   }
   if (node.properties.role === 'term')
-    return { kind: 'list', list: 'terms', words: node.origin_id };
+    return { kind: 'list', list: 'concepts', words: node.origin_id };
   return { kind: 'concept', id: node.applied ? node.origin_id : node.id };
 }
 
@@ -99,7 +91,6 @@ const LISTS: ListKind[] = [
   'joins',
   'metrics',
   'codes',
-  'terms',
   'proposals',
   'reviews',
   'project',

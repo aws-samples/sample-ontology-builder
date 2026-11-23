@@ -178,7 +178,7 @@ export default {
       label: 'Read by the model, confirmed in the data',
       note: 'The model read the name in the document as a known name, and that value is in the data',
     },
-    term: { label: 'Learned term', note: 'Found through a term defined in the project' },
+    term: { label: 'Defined concept', note: 'Found through a term defined in the project' },
     document: { label: 'Only in the document', note: 'No matching entity was found in the data' },
     none: { label: 'Not linked', note: 'Could not tell which entity this is' },
   },

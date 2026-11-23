@@ -1,0 +1,139 @@
+"""A concept a person defines in words (core.knowledge.concept_definitions): its name split
+from the sentence, the sentence read onto the catalog, what a question applies of it, and
+what it is a kind of; kept as a term whose refers are made from its structure."""
+
+from datetime import UTC, datetime
+
+import pytest
+
+from core.knowledge.concept_definitions import draft, refers_of, split_sentence
+from core.knowledge.definition_structure import DefinedCondition, RelatedRows, StructuredDefinition
+from core.knowledge.edit import EditError, TermAdd, apply_changes
+from core.knowledge.model import (
+    ColumnKnowledge,
+    Concept,
+    ConceptBinding,
+    DefinitionCondition,
+    DefinitionStructure,
+    KnowledgeSnapshot,
+    TableKnowledge,
+    TermKnowledge,
+    TermRef,
+)
+
+AT = datetime(2026, 11, 24, tzinfo=UTC)
+FILM = TableKnowledge(
+    id="db.film", source_id="s", database="db", name="film", label="영화",
+    columns=[
+        ColumnKnowledge(name="film_id", type="int", label="영화 ID", role="identifier"),
+        ColumnKnowledge(name="rental_rate", type="double", label="대여 요금"),
+        ColumnKnowledge(name="rating", type="string", label="관람 등급", values=["G", "PG", "R"]),
+    ],
+)  # fmt: skip
+RENTAL = TableKnowledge(
+    id="db.rental", source_id="s", database="db", name="rental", label="대여",
+    columns=[
+        ColumnKnowledge(name="rental_id", type="int", label="대여 ID", role="identifier"),
+        ColumnKnowledge(name="film_id", type="int", label="영화 ID"),
+        ColumnKnowledge(name="rental_date", type="timestamp", label="대여 일시", role="time"),
+    ],
+)  # fmt: skip
+SNAPSHOT = KnowledgeSnapshot(
+    project_id="p", version=1, created_at=AT, analysis_runs=[], tables=[FILM, RENTAL],
+    joins=[], code_domains=[], metrics=[],
+    concepts=[
+        Concept(
+            name="film", label="영화", identifiers=["db.film.film_id"],
+            bindings=[ConceptBinding(table="db.film", columns=["film_id"], identity=True)],
+        )
+    ],
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("프리미엄 영화는 대여료가 4.99인 영화다", "프리미엄 영화"),
+        ("휴면 고객이란 90일 동안 주문이 없는 고객", "휴면 고객"),
+        ("VIP: 매출 상위 10% 고객", "VIP"),
+        ("A premium film is a film whose rental rate is 4.99", "A premium film"),
+        ("プレミアム映画とはレンタル料金が4.99の映画", "プレミアム映画"),
+        ("대여료가 4.99인 영화", ""),
+    ],
+)
+def test_a_sentence_names_its_concept_where_it_says_one(text, name):
+    assert split_sentence(text) == (name, text)
+
+
+def test_a_sentence_is_drafted_as_a_kind_of_its_table_s_concept_with_what_a_question_applies():
+    asked = []
+
+    def structure(snapshot, tables, word, meaning):
+        asked.append((tables, word, meaning))
+        return StructuredDefinition(
+            mapped=True,
+            table="db.film",
+            aggregation="count",
+            conditions=[
+                DefinedCondition(table="db.film", column="rental_rate", op="=", value="4.99"),
+                DefinedCondition(table="db.film", column="rating", op="in", value=["PG", "R"]),
+                DefinedCondition(table="db.film", column="rental_rate", op=">", value="0"),
+            ],
+            related_rows=[
+                RelatedRows(table="db.rental", within_days=90, time_column="rental_date")
+            ],
+        )
+
+    found = draft(SNAPSHOT, "프리미엄 영화는 대여료가 4.99이고 PG나 R 등급인 영화다", structure)
+    [(tables, word, _)] = asked
+    assert word == "프리미엄 영화" and "db.film" in tables
+    assert found.parent is not None and (found.parent.kind, found.parent.id) == ("concept", "film")
+    # `=` and `in` are applied, as a term's values; `>` and the rows required are kept.
+    assert found.refers == [
+        TermRef(table="db.film", column="rental_rate", values=["4.99"]),
+        TermRef(table="db.film", column="rating", values=["PG", "R"]),
+    ]
+    assert len(found.structure.conditions) == 3 and found.structure.related_rows
+    assert found.mapped
+
+
+def test_what_no_column_says_is_kept_in_the_person_s_words():
+    def structure(snapshot, tables, word, meaning):
+        return StructuredDefinition(mapped=False, unmapped=["소비상권이 있는"], table="db.film")
+
+    found = draft(SNAPSHOT, "역세권 영화는 소비상권이 있는 영화", structure)
+    assert found.structure.unmapped == ["소비상권이 있는"] and not found.mapped
+    # A small catalog is read whole, whatever its words rank.
+    asked = []
+    draft(SNAPSHOT, "역세권은 500m에 소비상권이 있는 곳", lambda *a: asked.append(a[1]))
+    assert asked == [["db.film", "db.rental"]]
+    # No table to read it against: nothing asked of the model, the sentence kept.
+    empty = SNAPSHOT.model_copy(update={"tables": [], "concepts": []})
+    nowhere = draft(empty, "역세권은 500m에 소비상권이 있는 곳", lambda *a: pytest.fail("asked"))
+    assert nowhere.structure.unmapped == ["역세권은 500m에 소비상권이 있는 곳"]
+    assert nowhere.name == "역세권" and nowhere.refers == []
+
+
+def test_a_defined_term_is_kept_with_refers_made_from_its_structure_and_its_columns_checked():
+    structure = DefinitionStructure(
+        table="db.film",
+        conditions=[
+            DefinitionCondition(table="db.film", column="rental_rate", op="=", value="4.99")
+        ],
+    )
+    sent = TermKnowledge(
+        term="프리미엄 영화", meaning="대여료가 4.99인 영화", structure=structure,
+        # Whatever it was sent with, its refers are its structure's.
+        refers=[TermRef(table="db.film", column="rating", values=["G"])],
+        source="person", added_by="alice", added_at=AT,
+    )  # fmt: skip
+    [kept] = apply_changes(SNAPSHOT, [TermAdd(term=sent)]).terms
+    assert kept.refers == refers_of(structure)
+    assert kept.refers == [TermRef(table="db.film", column="rental_rate", values=["4.99"])]
+    wrong = structure.model_copy(
+        update={
+            "conditions": [DefinitionCondition(table="db.film", column="price", op="=", value="1")]
+        }
+    )
+    with pytest.raises(EditError):
+        apply_changes(SNAPSHOT, [TermAdd(term=sent.model_copy(update={"structure": wrong}))])

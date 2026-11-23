@@ -5,6 +5,7 @@ import { fullKo } from '../../lib/format';
 import {
   shown,
   shownLabel,
+  definitionParent,
   formWords,
   columnName,
   describeMetric,
@@ -17,7 +18,9 @@ import {
 import { LANES, laneOf } from '../../lib/knowledge-map';
 import { CodeValues, Coverage, Filter, matches } from './inspector-parts';
 import { LIST_TITLE, type Focus, type KnowledgeScope, type ListKind } from './knowledge-focus';
-import { ConceptAddButton, TermAddButton, TermEdit } from './KnowledgeEditor';
+import { ConceptAddButton, TermEdit } from './KnowledgeEditor';
+import { ConceptDefineButton } from './ConceptDefine';
+import { DefinitionTree } from './DefinitionTree';
 import { MeaningLinkButton, MeaningList } from './MeaningLink';
 import { JoinAddButton } from './JoinAdd';
 import { ReviewLauncher } from './ReviewLauncher';
@@ -29,10 +32,11 @@ export function listCount(list: ListKind, scope: KnowledgeScope): number {
     case 'project':
       return scope.projectList?.total ?? 0;
     case 'concepts':
+      // A concept a person defined (a term) is one of the project's concepts too.
       return (
-        scope.projectGraph?.counts.concept ??
-        scope.concepts.concepts.filter((c) => !c.projectNode || c.projectNode.kind === 'concept')
-          .length
+        (scope.projectGraph?.counts.concept ??
+          scope.concepts.concepts.filter((c) => !c.projectNode || c.projectNode.kind === 'concept')
+            .length) + (scope.snapshot.terms?.length ?? 0)
       );
     case 'tables':
       return scope.tables.length;
@@ -42,8 +46,6 @@ export function listCount(list: ListKind, scope: KnowledgeScope): number {
       return scope.metrics.filter((m) => m.status === 'valid').length;
     case 'codes':
       return codeDomains(scope).length;
-    case 'terms':
-      return scope.snapshot.terms?.length ?? 0;
     case 'proposals':
       // What the analysis proposes and what people's changes wait for: one count everywhere.
       return (
@@ -108,6 +110,10 @@ export function KnowledgeList({
       {placeholder && <Filter value={words} placeholder={placeholder} onChange={setWords} />}
       {list === 'concepts' && (
         <div className="item-list-tools">
+          <ConceptDefineButton
+            snapshot={scope.snapshot}
+            taken={(scope.snapshot.terms ?? []).map((x) => x.term)}
+          />
           <ConceptAddButton concepts={scope.snapshot.concepts ?? []} tables={scope.tables} />
         </div>
       )}
@@ -178,6 +184,21 @@ export function KnowledgeList({
               </li>
             ))}
         </ul>
+      )}
+      {list === 'concepts' && (
+        <section className="item-group definitions">
+          <h5>
+            {t('define.section')} <span>{scope.snapshot.terms?.length ?? 0}</span>
+          </h5>
+          <Terms
+            terms={(scope.snapshot.terms ?? []).filter((term) =>
+              matches(words, term.term, term.meaning, ...term.synonyms, ...formWords(term)),
+            )}
+            tables={tables}
+            snapshot={scope.snapshot}
+            onFocus={onFocus}
+          />
+        </section>
       )}
       {list === 'tables' && <Tables scope={scope} words={words} onFocus={onFocus} />}
       {list === 'joins' && (
@@ -273,14 +294,7 @@ export function KnowledgeList({
             })}
         </ul>
       )}
-      {list === 'terms' && (
-        <Terms
-          terms={scope.snapshot.terms ?? []}
-          tables={tables}
-          snapshot={scope.snapshot}
-          onFocus={onFocus}
-        />
-      )}
+
       {list === 'proposals' && <ReviewLauncher scope={scope} onFocus={onFocus} />}
     </div>
   );
@@ -387,7 +401,8 @@ const learnedAt = () =>
     minute: '2-digit',
   });
 
-/** Words this project's users taught it in conversations, newest first. */
+/** The concepts this project's people defined (in words, or answering a question back),
+ * newest first: each drawn as its definition where it was defined in words. */
 function Terms({
   terms,
   tables,
@@ -402,7 +417,6 @@ function Terms({
   const { t } = useTranslation('knowledge');
   const adding = (
     <div className="item-list-tools">
-      <TermAddButton tables={[...tables.values()]} taken={terms.map((x) => x.term)} />
       <MeaningLinkButton snapshot={snapshot} />
     </div>
   );
@@ -435,7 +449,16 @@ function Terms({
                   <strong className="term-word">{term.term}</strong>
                   <TermEdit term={term} />
                 </span>
-                <p>{said.description}</p>
+                {term.structure ? (
+                  <DefinitionTree
+                    name={said.label || term.term}
+                    structure={term.structure}
+                    parent={definitionParent(snapshot, term.structure.table)}
+                    snapshot={snapshot}
+                  />
+                ) : (
+                  <p>{said.description}</p>
+                )}
                 {said.synonyms.length > 0 && (
                   <p className="chips">
                     {said.synonyms.map((s) => (
@@ -443,7 +466,7 @@ function Terms({
                     ))}
                   </p>
                 )}
-                <div className="item-refs">
+                <div className="item-refs" hidden={Boolean(term.structure)}>
                   <h6>{t('lists.refersTo')}</h6>
                   {term.refers.map((ref, i) => {
                     const table = ref.table ? tables.get(ref.table) : undefined;

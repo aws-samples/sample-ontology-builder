@@ -784,6 +784,26 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
     return applied
 
 
+def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
+    """A term defined in words as it is kept: its refers made from its structure, the one
+    place they are (concept_definitions.refers_of), every table and column it names one
+    of the catalog's."""
+    if term.structure is None:
+        return term
+    from core.knowledge.concept_definitions import refers_of
+
+    structure = term.structure
+    for table, column in [
+        *((c.table, c.column) for c in structure.conditions),
+        *((c.table, c.column) for r in structure.related_rows for c in r.conditions),
+        *((r.table, r.time_column) for r in structure.related_rows if r.time_column),
+    ]:
+        _column(snapshot, _table(snapshot, table).id, column)
+    if structure.table is not None:
+        _table(snapshot, structure.table)
+    return term.model_copy(update={"refers": refers_of(structure)})
+
+
 def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
     match change:
         case TableUpdate():
@@ -1010,7 +1030,9 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             )
         case TermAdd():
             others = [t for t in snapshot.terms if t.term.casefold() != change.term.term.casefold()]
-            return _one_default(snapshot.model_copy(update={"terms": [*others, change.term]}))
+            return _one_default(
+                snapshot.model_copy(update={"terms": [*others, _defined(snapshot, change.term)]})
+            )
         case TermUpdate():
             terms = [t for t in snapshot.terms if t.term == change.term]
             if not terms:

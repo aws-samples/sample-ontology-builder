@@ -29,7 +29,7 @@ export function SearchResults({
       key: term.term,
       title: `#${term.term}`,
       detail: term.meaning,
-      focus: { kind: 'list', list: 'terms' } as Focus,
+      focus: { kind: 'list', list: 'concepts' } as Focus,
     })),
     metrics: found.metrics.map(({ metric, table }) => ({
       key: metric.id,

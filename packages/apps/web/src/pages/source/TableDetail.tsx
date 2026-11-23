@@ -80,8 +80,15 @@ export function TableDetail({
   const joins = snapshot.joins.filter(
     (j) => j.child_table === table.id || j.parent_table === table.id,
   );
-  const namedBy = (snapshot.terms ?? []).filter((term) =>
-    term.refers.some((r) => r.table === table.id),
+  const namedBy = (snapshot.terms ?? []).filter(
+    (term) => !term.structure && term.refers.some((r) => r.table === table.id && !r.values?.length),
+  );
+  // The concepts people defined on its rows (a kind of what it holds): read as a tree in
+  // the concepts' list.
+  const kinds = (snapshot.terms ?? []).filter(
+    (term) =>
+      term.structure?.table === table.id ||
+      (!term.structure && term.refers.some((r) => r.table === table.id && r.values?.length)),
   );
   const waiting =
     metrics.filter((m) => m.proposed).length +
@@ -123,9 +130,23 @@ export function TableDetail({
               <button
                 key={term.term}
                 type="button"
-                onClick={() => onFocus({ kind: 'list', list: 'terms' })}
+                onClick={() => onFocus({ kind: 'list', list: 'concepts', words: term.term })}
               >
                 #{term.term}
+              </button>
+            ))}
+          </p>
+        )}
+        {kinds.length > 0 && (
+          <p className="inspector-named">
+            {t('table.kinds')}{' '}
+            {kinds.map((term) => (
+              <button
+                key={term.term}
+                type="button"
+                onClick={() => onFocus({ kind: 'list', list: 'concepts', words: term.term })}
+              >
+                {term.term}
               </button>
             ))}
           </p>
@@ -864,7 +885,7 @@ function ColumnItem({
                 <button
                   key={term.term}
                   type="button"
-                  onClick={() => onFocus({ kind: 'list', list: 'terms' })}
+                  onClick={() => onFocus({ kind: 'list', list: 'concepts', words: term.term })}
                 >
                   #{term.term}
                 </button>

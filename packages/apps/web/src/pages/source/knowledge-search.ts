@@ -129,7 +129,11 @@ export function listNodes(list: ListKind, scope: KnowledgeScope): Lit | null {
     case 'project':
       return null;
     case 'concepts':
-      nodes = concepts(scope.concepts.concepts.map((c) => c.concept.name));
+      // The concepts, and those people defined (the map's term nodes).
+      nodes = [
+        ...concepts(scope.concepts.concepts.map((c) => c.concept.name)),
+        ...(scope.snapshot.terms ?? []).map((t) => `w:${t.term}`),
+      ];
       count = nodes.length;
       break;
     case 'tables':
@@ -148,15 +152,6 @@ export function listNodes(list: ListKind, scope: KnowledgeScope): Lit | null {
       const valid = scope.metrics.filter((m) => m.status === 'valid');
       nodes = tables(valid.map((m) => m.table));
       count = nodes.length;
-      break;
-    }
-    case 'terms': {
-      const terms = scope.snapshot.terms ?? [];
-      nodes = [
-        ...terms.map((t) => `w:${t.term}`),
-        ...scope.concepts.concepts.filter((c) => c.terms.length).map((c) => `c:${c.concept.name}`),
-      ];
-      count = terms.length;
       break;
     }
     case 'reviews':
