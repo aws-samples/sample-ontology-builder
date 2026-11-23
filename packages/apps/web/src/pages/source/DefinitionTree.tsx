@@ -4,7 +4,6 @@ import { motion, type Variants } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { spring } from '../../components/motion';
 import {
-  APPLIED_OPS,
   shownLabel,
   tableTitle,
   type DefinitionCondition,
@@ -16,7 +15,7 @@ import {
 type Branch = {
   key: string;
   text: string;
-  state: 'applied' | 'later' | 'unknown' | 'uses';
+  state: 'applied' | 'unknown' | 'uses';
   /** Of a defined concept it is made of: that one's own conditions, beneath it. */
   inner?: string[];
 };
@@ -73,9 +72,7 @@ export function DefinitionTree({
     ...structure.conditions.map((c, i) => ({
       key: `c${i}`,
       text: c.table === structure.table ? said(c) : `${tableTitle(table(c.table)!)} · ${said(c)}`,
-      state: (APPLIED_OPS.has(c.op.toLowerCase()) && c.table === structure.table
-        ? 'applied'
-        : 'later') as Branch['state'],
+      state: 'applied' as const,
     })),
     ...structure.related_rows.map((r, i) => {
       const of = table(r.table);
@@ -92,7 +89,7 @@ export function DefinitionTree({
               table: of ? tableTitle(of) : r.table,
               where: where ? ` (${where})` : '',
             }),
-        state: 'later' as const,
+        state: 'applied' as const,
       };
     }),
     ...(structure.uses ?? []).map((used, i) => {

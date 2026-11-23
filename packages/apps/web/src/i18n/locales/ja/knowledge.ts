@@ -458,7 +458,6 @@ export default {
     state: {
       uses: '定義した概念をそのまま使う',
       applied: '質問に適用',
-      later: '次の段階で適用',
       unknown: 'データで決められません',
     },
     op: {

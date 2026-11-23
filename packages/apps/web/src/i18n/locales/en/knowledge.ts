@@ -463,7 +463,6 @@ export default {
     state: {
       uses: 'Uses a defined concept',
       applied: 'Applied to questions',
-      later: 'Applied in a later step',
       unknown: 'No data says this yet',
     },
     op: {

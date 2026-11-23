@@ -158,11 +158,14 @@ def read_meaning(
     today: date,
     question: str,
 ) -> MeaningReading:
-    spec = period.spec
+    from core.query.defined_concepts import with_definitions
+
+    # The concepts people defined, counted as defined: its days resolved, before the reading.
+    spec, defined = with_definitions(snapshot, period.spec, question, today)
     spec, aged = age_reference(snapshot, spec, question, today)
     spec = settle(snapshot, spec)
     reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
-    return MeaningReading(reading, (*period.notes, *aged))
+    return MeaningReading(reading, (*period.notes, *defined, *aged))
 
 
 @dataclass(frozen=True)

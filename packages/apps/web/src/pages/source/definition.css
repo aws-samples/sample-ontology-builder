@@ -149,10 +149,6 @@
   background: var(--success-ink);
 }
 
-.define-legend [data-state='later']::before {
-  background: var(--warning-ink);
-}
-
 .define-legend [data-state='unknown']::before {
   border: 1px dashed var(--muted);
 }
@@ -251,10 +247,6 @@
   border-color: var(--success-border);
 }
 
-.def-branches > li[data-state='later'] {
-  border-color: rgb(var(--shine-rgb) / 14%);
-}
-
 .def-branches > li[data-state='unknown'] {
   border-style: dashed;
   color: var(--muted);
@@ -268,10 +260,6 @@
 
 .def-branches > li[data-state='applied'] .def-state {
   color: var(--success-ink);
-}
-
-.def-branches > li[data-state='later'] .def-state {
-  color: var(--warning-ink);
 }
 
 .item-group.definitions {

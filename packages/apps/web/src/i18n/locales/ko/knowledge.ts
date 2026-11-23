@@ -454,7 +454,6 @@ export default {
     state: {
       uses: '정의한 개념을 그대로 씀',
       applied: '질문에 적용',
-      later: '다음 단계에서 적용',
       unknown: '데이터로 정하지 못함',
     },
     op: {

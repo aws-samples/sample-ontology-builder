@@ -127,6 +127,18 @@ export default {
     parent_repeats:
       '{{table}}에는 같은 키의 행이 둘인 키가 {{keys}}개 있어, 그 키를 가리키는 행은 두 번 셌을 수 있습니다.',
   },
+  defined: {
+    data_ends:
+      "{{other}}의 자료는 {{newest}}까지라, '{{term}}' 정의의 기간 중 그 뒤의 날에는 행이 없는 것으로 셌습니다.",
+    conditions: "'{{term}}'은(는) 정의대로 {{conditions}}인 것만 셌습니다.",
+    rows: "'{{term}}'은(는) 정의대로 {{start}}~{{end}}에 {{other}} 행이 있는 대상만 셌습니다.",
+    no_rows: "'{{term}}'은(는) 정의대로 {{start}}~{{end}}에 {{other}} 행이 없는 대상만 셌습니다.",
+    rows_ever: "'{{term}}'은(는) 정의대로 {{other}} 행이 있는 대상만 셌습니다.",
+    no_rows_ever: "'{{term}}'은(는) 정의대로 {{other}} 행이 없는 대상만 셌습니다.",
+    undated:
+      "'{{term}}' 정의의 '{{other}} {{days}}일' 조건은 날짜를 읽을 컬럼을 알 수 없어 반영하지 않았습니다.",
+    unplaced: "'{{term}}' 정의 중 데이터로 정하지 못한 부분({{parts}})은 반영하지 않았습니다.",
+  },
   rows_in: {
     range_partial:
       '{{other}}의 데이터가 {{newest}}까지라, {{anchor}}부터 {{end}}일이 그 뒤로 넘어가는 대상은 덜 셌을 수 있습니다.',

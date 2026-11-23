@@ -575,6 +575,16 @@ SAID_NOTES = frozenset(
         "scope.lookup_found_in_copy",
         "answer.literal_unlike_values",
         "scope.default_filter_lifted",
+        # A concept people defined, named by its word as a default filter's term is
+        # (query/defined_concepts.py): counted as defined, or what of it was not.
+        "defined.conditions",
+        "defined.rows",
+        "defined.no_rows",
+        "defined.rows_ever",
+        "defined.no_rows_ever",
+        "defined.undated",
+        "defined.data_ends",
+        "defined.unplaced",
         "metric.read_as",  # the senses of namesake metrics it did not count
         "measure.namesake_period",  # a namesake metric it did not count
         "measure.covering_period",  # the namesake whose data does not cover the period
