@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from typing import BinaryIO
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from adapters.warehouse import athena_glue as glue_access
@@ -28,7 +29,16 @@ class AwsCsvWarehouse:
         self._bucket = bucket
         self._target = target
         self._session = boto3.Session()
-        self._s3 = self._session.client("s3")
+        # Signed for the regional host, as the document store's: a bucket made lately
+        # answers the global one with a redirect a browser's upload does not follow
+        # (no CORS headers on it), and a signature is bound to the host it was made for.
+        region = self._session.region_name
+        self._s3 = self._session.client(
+            "s3",
+            region_name=region,
+            endpoint_url=f"https://s3.{region}.amazonaws.com",
+            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+        )
         self._glue = self._session.client("glue")
 
     def location(self, key: str) -> str:
