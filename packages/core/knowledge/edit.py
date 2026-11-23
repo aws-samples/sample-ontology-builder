@@ -801,6 +801,21 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
         _column(snapshot, _table(snapshot, table).id, column)
     if structure.table is not None:
         _table(snapshot, structure.table)
+    defined = {t.term: t for t in snapshot.terms}
+    for used in structure.uses:
+        if used == term.term or used not in defined:
+            raise EditError(f"{term.term}: 정의에 쓴 개념 {used}이(가) 없습니다")
+    # No definition made, however far, of itself.
+    seen, waiting = set(), list(structure.uses)
+    while waiting:
+        used = waiting.pop()
+        if used == term.term:
+            raise EditError(f"{term.term}: 정의가 자기 자신을 거쳐 이어집니다")
+        if used in seen or used not in defined:
+            continue
+        seen.add(used)
+        found = defined[used].structure
+        waiting.extend(found.uses if found else [])
     return term.model_copy(update={"refers": refers_of(structure)})
 
 

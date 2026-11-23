@@ -430,6 +430,8 @@ export default {
     incomplete: '번역이 끝났지만 {{count}}개가 남았습니다. 다시 시도할 수 있습니다.',
   },
   define: {
+    again: '다시 정의',
+    againLabel: '{{name}} 다시 정의',
     button: '개념 정의',
     title: '개념 정의',
     lead: '우리 회사가 쓰는 말을 한 문장으로 적어 주세요. 데이터에 맞춰 그림으로 정리해 드려요.',
@@ -450,6 +452,7 @@ export default {
       table: '테이블',
     },
     state: {
+      uses: '정의한 개념을 그대로 씀',
       applied: '질문에 적용',
       later: '다음 단계에서 적용',
       unknown: '데이터로 정하지 못함',

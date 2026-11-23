@@ -19560,6 +19560,13 @@
       "type": "array",
       "title": "Unmapped",
       "default": []
+     },
+     "uses": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Uses"
      }
     },
     "additionalProperties": false,

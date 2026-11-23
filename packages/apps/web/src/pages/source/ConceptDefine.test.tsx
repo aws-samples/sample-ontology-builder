@@ -116,3 +116,83 @@ test('rewriting goes back to the sentence', async () => {
   await user.click(screen.getByRole('button', { name: '다시 쓰기' }));
   expect(await screen.findByLabelText('정의 문장')).toHaveValue(drafted.meaning);
 });
+
+test('a definition made of another draws that one with its own conditions beneath it', async () => {
+  const user = userEvent.setup();
+  const known = {
+    ...snapshot,
+    terms: [
+      {
+        term: '프리미엄 영화',
+        meaning: '대여료가 4.99인 영화',
+        refers: [],
+        synonyms: [],
+        source: '',
+        added_by: 'a',
+        added_at: '2026-11-24T00:00:00Z',
+        structure: {
+          table: 'db.film',
+          conditions: [{ table: 'db.film', column: 'rental_rate', op: '=', value: '4.99' }],
+          related_rows: [],
+          unmapped: [],
+        },
+      },
+    ],
+  } as unknown as KnowledgeSnapshot;
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue({
+    ...drafted,
+    name: '성인 프리미엄 영화',
+    structure: {
+      table: 'db.film',
+      conditions: [{ table: 'db.film', column: 'rating', op: '=', value: 'R' }],
+      related_rows: [],
+      unmapped: [],
+      uses: ['프리미엄 영화'],
+    },
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton snapshot={known} taken={['프리미엄 영화']} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(
+    screen.getByLabelText('정의 문장'),
+    '성인 프리미엄 영화는 프리미엄 영화 중 R 등급',
+  );
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  const tree = await screen.findByLabelText('성인 프리미엄 영화의 정의');
+  const used = tree.querySelector('li[data-state="uses"]')!;
+  expect(used).toHaveTextContent('프리미엄 영화');
+  expect(used).toHaveTextContent('정의한 개념을 그대로 씀');
+  expect(used).toHaveTextContent('대여 요금 = 4.99');
+});
+
+test('a concept defined before is defined again from its own sentence, under its own name', async () => {
+  const user = userEvent.setup();
+  const asked = vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(drafted);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton
+          snapshot={snapshot}
+          taken={['프리미엄 영화']}
+          again={{ name: '프리미엄 영화', meaning: '대여료가 4.99인 영화' }}
+        />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '프리미엄 영화 다시 정의' }));
+  const sentence = screen.getByLabelText('정의 문장');
+  expect(sentence).toHaveValue('대여료가 4.99인 영화');
+  await user.clear(sentence);
+  await user.type(sentence, '대여료가 4.99 이상인 영화');
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  expect(asked).toHaveBeenCalledWith('p1', {
+    text: '대여료가 4.99 이상인 영화',
+    name: '프리미엄 영화',
+  });
+  expect(await screen.findByLabelText('이름')).toHaveValue('프리미엄 영화');
+});

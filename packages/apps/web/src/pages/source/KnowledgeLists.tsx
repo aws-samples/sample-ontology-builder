@@ -447,6 +447,11 @@ function Terms({
               <div className="item-body">
                 <span className="item-edit-row">
                   <strong className="term-word">{term.term}</strong>
+                  <ConceptDefineButton
+                    snapshot={snapshot}
+                    taken={[term.term]}
+                    again={{ name: term.term, meaning: term.meaning }}
+                  />
                   <TermEdit term={term} />
                 </span>
                 {term.structure ? (

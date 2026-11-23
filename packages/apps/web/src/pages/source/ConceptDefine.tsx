@@ -21,26 +21,33 @@ import { definitionAdd } from './knowledge-edits';
 export function ConceptDefineButton({
   snapshot,
   taken,
+  again,
 }: {
   snapshot: KnowledgeSnapshot;
   /** The words the knowledge holds already (a definition of one replaces it). */
   taken: string[];
+  /** A concept defined before, defined again: its sentence and name to start from. */
+  again?: { name: string; meaning: string };
 }) {
   const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState('');
-  const [name, setName] = useState('');
+  const [text, setText] = useState(again?.meaning ?? '');
+  const [name, setName] = useState(again?.name ?? '');
   const [synonyms, setSynonyms] = useState('');
   const read = useMutation({
-    mutationFn: () => knowledgeApi.draftDefinition(draft!.projectId!, { text: text.trim() }),
-    onSuccess: (found: DefinitionDraft) => setName(found.name),
+    mutationFn: () =>
+      knowledgeApi.draftDefinition(draft!.projectId!, {
+        text: text.trim(),
+        ...(again ? { name: again.name } : {}),
+      }),
+    onSuccess: (found: DefinitionDraft) => setName(again?.name ?? found.name),
   });
   if (!draft?.projectId) return null;
   const close = () => {
     setOpen(false);
-    setText('');
-    setName('');
+    setText(again?.meaning ?? '');
+    setName(again?.name ?? '');
     setSynonyms('');
     read.reset();
   };
@@ -48,9 +55,14 @@ export function ConceptDefineButton({
   const replaces = taken.some((w) => w.toLowerCase() === name.trim().toLowerCase());
   return (
     <>
-      <button type="button" className="edit-button define-button" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="edit-button define-button"
+        aria-label={again ? t('define.againLabel', { name: again.name }) : undefined}
+        onClick={() => setOpen(true)}
+      >
         <Sparkles size={13} aria-hidden="true" />
-        {t('define.button')}
+        {again ? t('define.again') : t('define.button')}
       </button>
       <Dialog open={open} title={t('define.title')} onClose={close} className="define-dialog">
         <AnimatePresence mode="wait" initial={false}>
