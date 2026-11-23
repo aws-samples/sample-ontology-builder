@@ -481,6 +481,8 @@ export default {
       isNotNull: '{{column}} has a value',
     },
     related: {
+      none: 'Has no rows in {{table}}{{where}}',
+      noneWithin: 'Has no rows in {{table}} in the last {{days}} days{{where}}',
       any: 'Has rows in {{table}}{{where}}',
       within: 'Has rows in {{table}} in the last {{days}} days{{where}}',
     },

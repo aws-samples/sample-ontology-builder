@@ -472,6 +472,8 @@ export default {
       isNotNull: '{{column}} 값 있음',
     },
     related: {
+      none: '{{table}}에 행이 없음{{where}}',
+      noneWithin: '최근 {{days}}일 안에 {{table}} 행이 없음{{where}}',
       any: '{{table}}에 행이 있음{{where}}',
       within: '최근 {{days}}일 안에 {{table}} 행이 있음{{where}}',
     },

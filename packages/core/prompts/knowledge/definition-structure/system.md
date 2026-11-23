@@ -24,7 +24,8 @@ itself says, never as a column's name suggests:
   procedure or a schedule alone) has no assigns: mapped false, its words in unmapped.
 - related_rows: a requirement that rows of another table exist for it ("at least one
   purchase order in the last 6 months"): that table, its conditions, and within_days
-  with the time column it is counted on.
+  with the time column it is counted on; or that none exist ("no rental in the last 90
+  days", "주문이 없는 고객"): the same, absent true.
 What the definition says the figure is used for or reported in ("used for approval",
 "승인 기준", "in the monthly report") is no condition on its rows; nor is a description
 of how it is made up ("the subtotal plus tax and freight") when a column holds it.

@@ -235,6 +235,8 @@ export type DefinitionStructure = {
     conditions: DefinitionCondition[];
     within_days?: number | null;
     time_column?: string | null;
+    /** No such rows may exist ("no rental in the last 90 days"). */
+    absent?: boolean;
   }[];
   unmapped: string[];
 };

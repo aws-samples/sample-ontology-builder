@@ -77,12 +77,12 @@ export function DefinitionTree({
       return {
         key: `r${i}`,
         text: r.within_days
-          ? t('define.related.within', {
+          ? t(r.absent ? 'define.related.noneWithin' : 'define.related.within', {
               table: of ? tableTitle(of) : r.table,
               days: r.within_days,
               where: where ? ` (${where})` : '',
             })
-          : t('define.related.any', {
+          : t(r.absent ? 'define.related.none' : 'define.related.any', {
               table: of ? tableTitle(of) : r.table,
               where: where ? ` (${where})` : '',
             }),
