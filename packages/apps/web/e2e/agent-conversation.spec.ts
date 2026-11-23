@@ -2382,23 +2382,31 @@ for (const width of [1440, 390, 320]) {
       await expect(nameRows).toHaveCount(1);
       await expect(stage.locator('.current-stage-item')).toHaveCount(1);
       // Settling, the box glides down to its one line (the prose with it), not in a snap.
-      // Sampled for the settle's 1.5 s, however many frames the machine draws in it (a
-      // slow runner draws fewer than 60): the wait is for the sampling to end, not a count.
+      // Sampled from before the finish until the settle's 1.5 s after it settled, however
+      // many frames the machine draws (a slow runner draws fewer than 60) and however long
+      // the finish takes to arrive: the window is counted from the settling, not the start.
       await stage.evaluate((node) => {
         const heights: number[] = [];
-        const held = window as unknown as { heights: number[]; sampled: boolean };
+        const held = window as unknown as {
+          heights: number[];
+          sampled: boolean;
+          until: number | null;
+        };
         held.heights = heights;
         held.sampled = false;
-        const started = performance.now();
+        held.until = null;
         const sample = () => {
           heights.push(node.getBoundingClientRect().height);
-          if (performance.now() - started < 1500) requestAnimationFrame(sample);
+          if (held.until === null || performance.now() < held.until) requestAnimationFrame(sample);
           else held.sampled = true;
         };
         requestAnimationFrame(sample);
       });
       await c.finish([c.child], '청구지 국가별 계산을 확인했습니다.');
       await expect(stage.locator('.current-stage-settled')).toContainText('확인 완료 · 20단계');
+      await page.evaluate(() => {
+        (window as unknown as { until: number }).until = performance.now() + 1500;
+      });
       await page.waitForFunction(() => (window as unknown as { sampled: boolean }).sampled);
       const heights = await page.evaluate(
         () => (window as unknown as { heights: number[] }).heights,
