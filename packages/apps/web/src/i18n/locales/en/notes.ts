@@ -120,6 +120,20 @@ export default {
     parent_repeats:
       '{{table}} has {{keys}} keys held by two rows each: a row naming one of them may be counted twice.',
   },
+  defined: {
+    data_ends:
+      "The data of {{other}} goes up to {{newest}}: the days of the definition of '{{term}}' after it were counted as having no rows.",
+    conditions: "'{{term}}' was counted as defined: only where {{conditions}}.",
+    rows: "'{{term}}' was counted as defined: only subjects with rows of {{other}} in {{start}}–{{end}}.",
+    no_rows:
+      "'{{term}}' was counted as defined: only subjects with no rows of {{other}} in {{start}}–{{end}}.",
+    rows_ever: "'{{term}}' was counted as defined: only subjects with rows of {{other}}.",
+    no_rows_ever: "'{{term}}' was counted as defined: only subjects with no rows of {{other}}.",
+    undated:
+      "The '{{other}}, {{days}} days' part of the definition of '{{term}}' was not applied: no column tells the days of its rows.",
+    unplaced:
+      "The parts of the definition of '{{term}}' that no data tells ({{parts}}) were not applied.",
+  },
   rows_in: {
     range_partial:
       'The data of {{other}} goes up to {{newest}}: a subject whose {{end}} days after {{anchor}} run past it may be undercounted.',

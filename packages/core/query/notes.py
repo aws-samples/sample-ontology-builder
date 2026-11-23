@@ -143,6 +143,23 @@ KO = {
     "rows_in.undated": "{other}에는 날짜가 없어 기간으로 거르지 않고 모든 행을 봤습니다.",
     # Whom a population picked first is (the definition table's rows_in.period, rows_in.having).
     "rows_in.conditions": "{other}의 행은 {conditions}인 것만 봤습니다.",
+    # A concept a person defined, counted as defined (query/defined_concepts.py).
+    "defined.conditions": "'{term}'은(는) 정의대로 {conditions}인 것만 셌습니다.",
+    "defined.rows": "'{term}'은(는) 정의대로 {start}~{end}에 {other} 행이 있는 대상만 셌습니다.",
+    "defined.no_rows": "'{term}'은(는) 정의대로 {start}~{end}에 {other} 행이 없는 대상만 셌습니다.",
+    "defined.rows_ever": "'{term}'은(는) 정의대로 {other} 행이 있는 대상만 셌습니다.",
+    "defined.no_rows_ever": "'{term}'은(는) 정의대로 {other} 행이 없는 대상만 셌습니다.",
+    "defined.undated": (
+        "'{term}' 정의의 '{other} {days}일' "
+        "조건은 날짜를 읽을 컬럼을 알 수 없어 반영하지 않았습니다."
+    ),
+    "defined.data_ends": (
+        "{other}의 자료는 {newest}까지라, "
+        "'{term}' 정의의 기간 중 그 뒤의 날에는 행이 없는 것으로 셌습니다."
+    ),
+    "defined.unplaced": (
+        "'{term}' 정의 중 데이터로 정하지 못한 부분({parts})은 반영하지 않았습니다."
+    ),
     "rows_in.own_period": "{other}의 행은 질문 기간과 따로 {start}~{end}의 것만 봤습니다.",
     "rows_in.period_partial": (
         "{other}의 데이터가 {newest}까지라, {start}~{end} 중 그 뒤의 날은 읽지 못했습니다."

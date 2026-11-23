@@ -268,9 +268,6 @@ export function definitionParent(
   return found ? { kind: 'table', id: found.id, label: found.label || found.name } : null;
 }
 
-/** The operators a question applies today (core.knowledge.concept_definitions.APPLIED_OPS). */
-export const APPLIED_OPS = new Set(['=', 'in']);
-
 /** A business thing (유저, 결제, 상품 …) and the columns that identify one, across tables. */
 /** Where a concept appears: columns of a table holding one instance's key. */
 export type ConceptBinding = {

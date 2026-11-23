@@ -118,6 +118,19 @@ export default {
     parent_repeats:
       '{{table}}には同じキーの行が2つあるキーが{{keys}}個あり、そのキーを指す行は2回数えられた可能性があります。',
   },
+  defined: {
+    data_ends:
+      '{{other}}のデータは{{newest}}までのため、「{{term}}」の定義の期間のうちそれ以降の日は行がないものとして数えました。',
+    conditions: '「{{term}}」は定義どおり、{{conditions}} のものだけを数えました。',
+    rows: '「{{term}}」は定義どおり、{{start}}〜{{end}}に{{other}}の行がある対象だけを数えました。',
+    no_rows:
+      '「{{term}}」は定義どおり、{{start}}〜{{end}}に{{other}}の行がない対象だけを数えました。',
+    rows_ever: '「{{term}}」は定義どおり、{{other}}の行がある対象だけを数えました。',
+    no_rows_ever: '「{{term}}」は定義どおり、{{other}}の行がない対象だけを数えました。',
+    undated:
+      '「{{term}}」の定義のうち「{{other}} {{days}}日」の条件は、日付を読む列がわからないため反映していません。',
+    unplaced: '「{{term}}」の定義のうちデータで決められない部分（{{parts}}）は反映していません。',
+  },
   rows_in: {
     range_partial:
       '{{other}}のデータは{{newest}}までのため、{{anchor}}から{{end}}日がその後に及ぶ対象は少なく数えられている可能性があります。',

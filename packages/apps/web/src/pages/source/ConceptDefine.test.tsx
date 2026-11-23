@@ -75,9 +75,10 @@ test('a sentence is drawn as a kind of its concept with its conditions, and adde
   expect(tree).toHaveTextContent('대여 요금 = 4.99');
   expect(tree).toHaveTextContent('관람 등급 ≠ R');
   expect(tree).toHaveTextContent('소비상권 근처');
-  const [applied, later, unknown] = tree.querySelectorAll('li');
+  // Every condition is counted as defined (core.query.defined_concepts), any operator.
+  const [applied, compared, unknown] = tree.querySelectorAll('li');
   expect(applied).toHaveAttribute('data-state', 'applied');
-  expect(later).toHaveAttribute('data-state', 'later');
+  expect(compared).toHaveAttribute('data-state', 'applied');
   expect(unknown).toHaveAttribute('data-state', 'unknown');
   // The name as drafted, changed by the person; then into the draft as a term.
   const name = screen.getByLabelText('이름');

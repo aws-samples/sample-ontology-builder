@@ -154,7 +154,6 @@ export function ConceptDefineButton({
               />
               <p className="define-legend">
                 <span data-state="applied">{t('define.state.applied')}</span>
-                <span data-state="later">{t('define.state.later')}</span>
                 <span data-state="unknown">{t('define.state.unknown')}</span>
               </p>
               <p className="define-meaning">“{found.meaning}”</p>

@@ -4,10 +4,10 @@ structured, one model call), and what of it a question applies.
 
 The model drafts; a person confirms (the screen shows the draft as a picture, every part
 named by its label) and it is kept as a term of the knowledge (TermKnowledge.structure),
-reviewed and published as any change. Of its conditions, a question applies today those
-naming a column's values (`=`, `in`: the term's refers, as a term learned in a
-conversation); the others are kept with it, said as not applied yet, never dropped or
-guessed. A part no column says (`unmapped`) is kept in the person's words.
+reviewed and published as any change. A question using it is counted as defined, every
+condition and rows required (core.query.defined_concepts); those naming a column's values
+(`=`, `in`) are also the term's refers, what a catalog and the other paths read of a term. A
+part no column says (`unmapped`) is kept in the person's words, said as not applied.
 """
 
 import re
@@ -24,7 +24,7 @@ from core.knowledge.model import (
     TermRef,
 )
 
-# The operators a question applies today, as a term's refers (a column's values).
+# The operators kept as a term's refers too (a column's values).
 APPLIED_OPS = frozenset({"=", "in"})
 
 # "X는 …", "X란 …", "X: …", "X is …", "X means …", "Xとは…", "Xは…": the name, then what
@@ -82,7 +82,7 @@ def structure_of(found: StructuredDefinition) -> DefinitionStructure:
 
 
 def applied(condition: DefinitionCondition) -> bool:
-    """Whether a question applies the condition today (as a term's refers)."""
+    """Whether the condition is one of the term's refers (a column's values)."""
     return condition.op in APPLIED_OPS
 
 

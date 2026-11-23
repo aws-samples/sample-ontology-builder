@@ -22,6 +22,7 @@ const TIME = [
   'over',
 ];
 const ROWS = [
+  'defined',
   'filter',
   'presence',
   'membership',
