@@ -55,6 +55,10 @@ def draft_definition(
     search: Search | None = None
     if index is not None:
         tables, columns = hidden(whole, snapshot)
+        # An index behind the active version is asked up (a definition just kept is found
+        # by the next draft), and searched as it is: the view drops what it no longer holds.
+        if hasattr(runner, "index_current"):
+            runner.index_current(project_id, whole.version)
 
         def search(text: str, kinds: Sequence[str]) -> list[tuple[str, str]]:
             return index.lookup(snapshot, text, kinds, hidden_tables=tables, hidden_columns=columns)

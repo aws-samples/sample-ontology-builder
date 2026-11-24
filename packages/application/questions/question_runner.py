@@ -1073,6 +1073,30 @@ class QuestionRunner(TermLearning, NewestData):
             )
         return snapshot
 
+    def _ask_index(self, project_id: str, version: int) -> None:
+        """Ask the knowledge index to be brought up to `version`, once a version."""
+        if self.request_index is None or self._index_requested.get(project_id) == version:
+            return
+        self._index_requested[project_id] = version
+        try:
+            self.request_index(project_id)
+        except Exception as error:
+            log.warning("knowledge_search.request_failed error=%s", type(error).__name__)
+
+    def index_current(self, project_id: str, version: int) -> None:
+        """A reader of the index other than a question (a definition's words looked up): the
+        index behind the active version is asked up, as a question asks it (once a
+        version), and searched as it is meanwhile."""
+        if self.knowledge_search is None or self.version is not None:
+            return
+        try:
+            indexed = self.knowledge_search.indexed_version(project_id)
+        except Exception as error:
+            log.warning("knowledge_search.ledger_unread error=%s", type(error).__name__)
+            return
+        if indexed != version:
+            self._ask_index(project_id, version)
+
     def _searched(self, project_id: str, snapshot: KnowledgeSnapshot, text: str) -> Seeds | None:
         """The items the knowledge index finds for the question in the person's view; None
         when there is no index for the project yet. An index behind the active version is
@@ -1086,13 +1110,8 @@ class QuestionRunner(TermLearning, NewestData):
             log.warning("knowledge_search.ledger_unread error=%s", type(error).__name__)
             return None
         behind = indexed != snapshot.version and self.version is None
-        asked_at = self._index_requested.get(project_id)
-        if behind and self.request_index is not None and asked_at != snapshot.version:
-            self._index_requested[project_id] = snapshot.version
-            try:
-                self.request_index(project_id)
-            except Exception as error:
-                log.warning("knowledge_search.request_failed error=%s", type(error).__name__)
+        if behind:
+            self._ask_index(project_id, snapshot.version)
         if indexed is None:
             return None
         tables, columns = snapshot._hidden or (frozenset(), frozenset())
