@@ -153,6 +153,9 @@ KO = {
         "'{term}'의 정의({parts})에 드는 것 중 {condition}인 것은 없어, "
         "정의대로 빈 결과로 셌습니다."
     ),
+    "defined.unlisted": (
+        "질문의 '{term}'은(는) 정의대로 세지 않았습니다: 정의한 개념으로 읽지 않았습니다."
+    ),
     "defined.excluded": "'{term}'은(는) 정의({parts})에 드는 것을 빼고 셌습니다.",
     # Said by answers kept before a definition the data cannot decide was refused instead.
     "defined.undated": (

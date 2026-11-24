@@ -132,6 +132,8 @@ export default {
       "'{{term}}' was counted as defined: only subjects with no rows of {{other}} in {{start}}–{{end}}.",
     rows_ever: "'{{term}}' was counted as defined: only subjects with rows of {{other}}.",
     no_rows_ever: "'{{term}}' was counted as defined: only subjects with no rows of {{other}}.",
+    unlisted:
+      "'{{term}}' in the question was not counted as defined: it was not read as the defined concept.",
     undated:
       "The '{{other}}, {{days}} days' part of the definition of '{{term}}' was not applied: no column tells the days of its rows.",
     unplaced:

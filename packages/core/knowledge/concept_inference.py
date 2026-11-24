@@ -121,6 +121,10 @@ def _number(value: str) -> float | None:
 
 
 def _add(parts: Parts, condition: DefinitionCondition) -> None:
+    from core.knowledge.model import normalized
+
+    # One reading of it, as the query's ("IN", "!= [a, b]" is "not in", review M06).
+    condition = normalized(condition)
     key = (condition.table, condition.column)
     op = condition.op.lower()
     values = condition.value if isinstance(condition.value, list) else [condition.value]
@@ -345,6 +349,23 @@ def inferred(
     mine = among if among is not None else defined
     others = [t for t in whole.terms if t.structure is not None]
     parts = {t.term: parts_of(whole, t) for t in others}
+    by_name = {t.term: t for t in others}
+
+    def rests_on(name: str) -> set[str]:
+        """What `name` is made of or said a kind of, however far: a kind of it offered to one
+        of those would be a cycle, refused when kept (review M04)."""
+        seen: set[str] = set()
+        stack = [name]
+        while stack:
+            t = by_name.get(stack.pop())
+            if t is None or t.structure is None:
+                continue
+            for n in (*t.structure.uses, *t.structure.broader):
+                if n not in seen:
+                    seen.add(n)
+                    stack.append(n)
+        return seen
+
     found: list[Inference] = []
     for term in mine:
         if term.structure is None:
@@ -364,17 +385,9 @@ def inferred(
             if down and up:
                 if term.term < other.term or other not in mine:
                     found.append(Inference("same", term.term, other.term))
-            elif down:
+            elif down and term.term not in rests_on(other.term):
                 found.append(Inference("kind_of", term.term, other.term))
-            elif (
-                up
-                and other not in mine
-                and term.term
-                not in {
-                    *other.structure.uses,  # type: ignore[union-attr]
-                    *other.structure.broader,  # type: ignore[union-attr]
-                }
-            ):
+            elif up and other not in mine and term.term not in rests_on(other.term):
                 found.append(Inference("kind_of", other.term, term.term))
     return found
 

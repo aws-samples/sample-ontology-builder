@@ -582,6 +582,7 @@ SAID_NOTES = frozenset(
         "defined.conditions",
         "defined.empty",
         "defined.excluded",
+        "defined.unlisted",
         "defined.rows",
         "defined.no_rows",
         "defined.rows_ever",

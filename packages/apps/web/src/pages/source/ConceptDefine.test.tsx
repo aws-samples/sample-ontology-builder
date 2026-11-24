@@ -1254,3 +1254,43 @@ test('defined again, the one it replaces is read no more beside it (review N07)'
   await expect.poll(() => asked.mock.calls.length).toBeGreaterThan(0);
   expect(asked.mock.calls.at(-1)![2]).toEqual(['프리미엄 영화']);
 });
+
+test('defined again, an edit of the version it replaces is taken out of the draft (review M08)', async () => {
+  const user = userEvent.setup();
+  const kept = {
+    term: '프리미엄 영화',
+    meaning: '프리미엄 영화는 대여료가 4.99인 영화',
+    synonyms: [],
+    refers: [],
+    source: 'person',
+    added_by: 'a',
+    added_at: '2026-11-24T00:00:00Z',
+    structure: drafted.structure,
+  };
+  localStorage.setItem(
+    draftKey('p1'),
+    JSON.stringify({
+      base: 3,
+      changes: [{ kind: 'term.update', term: '프리미엄 영화', synonyms: ['고급'] }],
+    }),
+  );
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(drafted);
+  vi.spyOn(knowledgeApi, 'definitionInferences').mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton
+          snapshot={{ ...snapshot, terms: [kept] } as unknown as KnowledgeSnapshot}
+          taken={['프리미엄 영화']}
+          again={{ name: '프리미엄 영화', meaning: kept.meaning }}
+        />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '프리미엄 영화 다시 정의' }));
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  await screen.findByRole('button', { name: '변경에 담기' });
+  await addToDraft(user);
+  const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
+  expect(changes.map((c: { kind: string }) => c.kind)).not.toContain('term.update');
+});

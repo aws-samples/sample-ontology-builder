@@ -133,21 +133,56 @@ full DL reasoner (an OWL export is there for one, §8):
 
 ## 7. Answering questions (what the data can say)
 
-`core.query.defined_concepts` compiles the expression instead of the flat structure:
-`value` → conditions; `related` over a join the catalog holds → a condition on the joined
-table; `count` / `none` → `rows_in` (present/absent, `having` for counts); `uses` →
-followed; a relation with no realization in the data, or `unsaid` → a note, as today. A
-realization of a relation (e.g. 근처 as distance over two coordinate columns) is a later,
+`core.query.defined_concepts.with_definitions` holds a question's spec to the definitions it
+uses, in `read_meaning`, before the plan compiles it.
+
+- **Which concepts.** Only those the spec lists: `used_terms` (within it) or
+  `excluded_terms` (outside of it), on the whole question or on one figure (`Measure.*`, of
+  the question's measures or its inner query's), by any name the concept goes by (spaces and
+  case aside, a plural or a particle after it). The model is shown a defined concept by its
+  name and table only (`intent.py`; the prompt rule `query/intent/defined-terms` is sent only
+  to projects holding one), never its conditions, which it would otherwise write in its own
+  reading. A name listed outside of that no concept goes by is refused (`defined.unread`).
+  The question's words never apply a definition: a word may hold another's letters
+  ("비프리미엄", "PU" in "purchased") and a language without spaces has no word to tell
+  it by.
+- **Within it**: its parts, its own and those of every concept it is made of, are added
+  beside the question's conditions, never in place of one ("장편 영화 중 150분 이상"). A
+  condition none of its things meets leaves an empty set, counted (a count 0, an average
+  none) and said (`defined.empty`); a clashing equality is written as the range of its value
+  (`between v and v`) so no check reads two values at once and the SQL still shows it.
+- **Outside of it**: its one condition the other way (`!=`, `not in`, `not like`, null
+  checks: a row of no value is outside of it), or its one rows requirement the other way.
+  Several parts, or a bound (`>= 120`, which would leave rows of no value out), are refused
+  (`defined.no_complement`).
+- **Undecidable**: a part the data cannot decide (words no column says, a relation, a concept
+  it is made of that is not defined, rows whose days no column tells, a condition the query
+  cannot read) refuses the question with its parts (`defined.undecidable`), never counted by
+  the rest; so does a funnel using one (`defined.funnel`). A clarification the model asks of
+  such a concept is said undecidable instead.
+- **Kept specs**: what the code placed is marked (`Condition.defined`, `RowsIn.defined`, not
+  in the model's schema) and placed again from the knowledge read, so `impact.reread` sees a
+  changed definition; one placed before and gone since is refused.
+- **Later paths**: a question its spec lists a concept for, or whose words hold one's letters
+  (`named`, wide on purpose), goes to no Ontop or model SQL path (`answer._held`,
+  `defined.paths`): they read no definition.
+
+A realization of a relation (e.g. 근처 as distance over two coordinate columns) is a later,
 separate piece: a relation's binding to columns, reviewed like a join.
 
 ## 8. Publishing
 
-- `rdf.ontology_graph`: a defined concept becomes `owl:Class` + `skos:Concept` (labels,
-  definition sentence, other words, other languages) with `owl:equivalentClass` (or
-  `rdfs:subClassOf`) to its expression; individuals as `owl:NamedIndividual`; relations as
-  today with their parameter.
-- A shapes graph (SHACL) holds the closed-world parts (`none`, windowed `count`), apart
-  from the ontology, so an OWL reasoner reads only what OWL means.
+- `definitions_owl.definitions_graph` (apart from the OWL 2 QL ontology Ontop reads): a
+  defined concept is an `owl:Class` equivalent to its expression only when every part is a
+  class expression; one with words unsaid, rows, a condition OWL does not say or a relation's
+  value (an annotation, `kn:threshold`) is `rdfs:subClassOf` it (a necessary condition).
+  Every entity used is declared; individuals are `owl:NamedIndividual`.
+- `shapes_graph` (SHACL) holds rows required or barred as a SPARQL constraint over the join,
+  literals of the column's type, days counted on the query's time column by day; one it
+  cannot check is said `kn:unchecked`, never checked as another.
+- Both are of what the asker may see: a definition reading anything hidden from them (its
+  table, columns, rows, a concept it is made of or related to) is hidden whole
+  (`firewall._defined_seen`), and a named thing's kind of a hidden one is dropped.
 - MCP `describe_knowledge` returns the expression and the inferred kinds.
 
 ## 9. Screen
@@ -188,3 +223,22 @@ The expression's conjunction is the definition's list of parts (`all_of` implici
 today; a part is a condition, rows required, a concept it uses, a **relation to a
 concept or an individual with its value**, or words unsaid. `any_of` beyond a column's
 values (`in`) is later. Each part names the vocabulary item it rests on.
+
+
+## Decisions and review (2026-11-25)
+
+Three reviews of the day's work (records in docs/local/reviews/, 2026-11-24 F01–F15,
+R01–R09; 2026-11-25 E01–E13, U01–U15, N01–N11) were each fixed with its case as a test:
+
+- **The spec's lists are the only use.** Reading uses from the question's words was tried
+  three ways (substring, word-bounded regex) and was wrong each way in some language;
+  the model lists them reliably (live, 11-25: every question).
+- **An empty set by definition is an answer**, not a refusal: a multi-figure question keeps
+  its other figures.
+- **Edits keep definitions honest**: each condition kept as one reading (`normalized`),
+  refused when unreadable (`structure_problems`); a redefinition refused where a concept
+  made of it, or said a kind of it, no longer holds; no removal of a concept a definition
+  is made of, is a kind of, or is related to; a default filter only of a definition its
+  refers say whole; a kind the engine decides false refused.
+- **Inferences read the draft**: `POST /knowledge/definitions/inferences` with the draft's
+  definitions in place (`drafted`, `replacing`), skipping one it cannot read.

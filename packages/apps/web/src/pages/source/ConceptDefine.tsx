@@ -384,10 +384,16 @@ export function ConceptDefineButton({
       return kind ? [kind] : [];
     });
     for (const kind of kinds) if (kind.index !== null) draft.replace(kind.index, kind.change);
-    // A name the draft holds is defined again in its place, never held twice (U10).
+    // An edit of it in the draft is of the version this one replaces: taken out, never
+    // applied over the new one (review M08). A name the draft holds is defined again in its
+    // place, never held twice (U10). Last place first, so no place moves before it is used.
     const replaced = draftedTerm(draft.changes, named);
-    if (replaced) draft.replace(replaced.index, [...first, main]);
-    else for (const change of [...first, main]) draft.add(change);
+    const steps: [number, Change[]][] = draft.changes.flatMap((change, at): [number, Change[]][] =>
+      change.kind === 'term.update' && sameName(change.term, named) ? [[at, []]] : [],
+    );
+    if (replaced) steps.push([replaced.index, [...first, main]]);
+    for (const [at, put] of steps.sort((a, b) => b[0] - a[0])) draft.replace(at, put);
+    if (!replaced) for (const change of [...first, main]) draft.add(change);
     for (const kind of kinds) if (kind.index === null) draft.add(kind.change);
     close();
   };

@@ -71,6 +71,8 @@ export default {
     'Questions that use defined concepts ({{terms}}) are answered only by the path that counts them as defined, and that path could not answer: {{reason}}',
   'defined.undecidable':
     "Part of the definition of '{{term}}' ({{parts}}) cannot be decided from the data, so it cannot be counted as defined.",
+  'defined.unknown':
+    "The question was read as counting everything except '{{term}}', but no defined concept has that name. Ask again with a defined concept's name.",
   'defined.unread':
     "Could not read whether the question counts within '{{term}}' or everything except '{{term}}'. Say which in the question.",
   'derive.fields':

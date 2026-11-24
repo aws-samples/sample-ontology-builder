@@ -322,3 +322,19 @@ def test_a_defined_concept_others_rest_on_is_not_made_a_word_of_no_definition():
     )  # fmt: skip
     with pytest.raises(EditError, match="성인 프리미엄 영화"):
         apply_changes(KNOWN, [TermAdd(term=plain)])
+
+
+def test_a_concept_a_named_thing_is_one_of_is_not_made_a_word_of_no_definition():
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import Individual, TermKnowledge
+
+    # Review M09: removing it is refused; replacing it by a plain word is too.
+    known = KNOWN.model_copy(
+        update={"individuals": [Individual(name="스타벅스", kind_of="장편 영화")]}
+    )
+    plain = TermKnowledge(
+        term="장편 영화", meaning="긴 영화", source="person", added_by="a",
+        added_at=PREMIUM.added_at,
+    )  # fmt: skip
+    with pytest.raises(EditError, match="스타벅스"):
+        apply_changes(known, [TermAdd(term=plain)])

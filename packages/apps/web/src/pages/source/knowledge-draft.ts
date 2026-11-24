@@ -36,6 +36,7 @@ function needs(change: Change): string[] {
       `relation:${nameKey(r.relation)}`,
       ...(r.target_kind === 'term' ? [`term:${nameKey(r.target)}`] : []),
       ...(r.target_kind === 'individual' ? [`individual:${nameKey(r.target)}`] : []),
+      ...(r.target_kind === 'concept' ? [`concept:${nameKey(r.target)}`] : []),
     ]),
   ];
 }
@@ -44,6 +45,7 @@ function gives(change: Change): string | null {
   if (change.kind === 'term.add') return `term:${nameKey(change.term.term)}`;
   if (change.kind === 'relation_type.add') return `relation:${nameKey(change.relation.name)}`;
   if (change.kind === 'individual.add') return `individual:${nameKey(change.individual.name)}`;
+  if (change.kind === 'concept.add') return `concept:${nameKey(change.name)}`;
   return null;
 }
 
