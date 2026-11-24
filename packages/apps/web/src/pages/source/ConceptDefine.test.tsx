@@ -1223,3 +1223,34 @@ test('U10: a name the draft holds is defined again in its place, said so, never 
     ['골드', 'gold'],
   ]);
 });
+
+test('defined again, the one it replaces is read no more beside it (review N07)', async () => {
+  const user = userEvent.setup();
+  const kept = {
+    term: '프리미엄 영화',
+    meaning: '프리미엄 영화는 대여료가 4.99인 영화',
+    synonyms: [],
+    refers: [],
+    source: 'person',
+    added_by: 'a',
+    added_at: '2026-11-24T00:00:00Z',
+    structure: drafted.structure,
+  };
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(drafted);
+  const asked = vi.spyOn(knowledgeApi, 'definitionInferences').mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton
+          snapshot={{ ...snapshot, terms: [kept] } as unknown as KnowledgeSnapshot}
+          taken={['프리미엄 영화']}
+          again={{ name: '프리미엄 영화', meaning: kept.meaning }}
+        />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '프리미엄 영화 다시 정의' }));
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  await expect.poll(() => asked.mock.calls.length).toBeGreaterThan(0);
+  expect(asked.mock.calls.at(-1)![2]).toEqual(['프리미엄 영화']);
+});

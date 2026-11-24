@@ -760,11 +760,27 @@ _NONE = frozenset({"is null", "is not null"})
 MOST_DAYS = 36_500
 
 
+def normalized(c: DefinitionCondition) -> DefinitionCondition:
+    """A definition's condition as one reading of it: its operator as the query writes it
+    ("IN" is "in"), "=" of several values "in" of them, "!=" of several "not in", one value
+    of a list of one (review N05, N06: a reading of "= [R, PG]" is "R or PG")."""
+    op = c.op.strip().lower()
+    value = c.value
+    if isinstance(value, list) and len(value) > 1 and op in ("=", "!="):
+        op = "in" if op == "=" else "not in"
+    elif isinstance(value, list) and len(value) == 1 and op in _ONE:
+        value = value[0]
+    if op == c.op and value == c.value:
+        return c
+    return c.model_copy(update={"op": op, "value": value})
+
+
 def condition_problem(c: DefinitionCondition) -> str | None:
-    """What makes a definition's condition one the query cannot read, said in its words; None
-    when it is one (review E06: an operator of no meaning, a bound of no value, "=" of two)."""
+    """What makes a definition's condition (normalized) one the query cannot read, said in its
+    words; None when it is one (review E06: an operator of no meaning, a bound of no value)."""
+    c = normalized(c)
     values = c.value if isinstance(c.value, list) else ([c.value] if c.value != "" else [])
-    op = c.op.lower()
+    op = c.op
     said = f"{c.column} {c.op}"
     if op in _ONE:
         return None if len(values) == 1 else f"{said}: 값 하나"

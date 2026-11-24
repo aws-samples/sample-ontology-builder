@@ -133,3 +133,31 @@ test('a change replaced keeps its place; the latest version of a term in the dra
     changes: [term('first'), one, one, term('third'), two],
   });
 });
+
+test('each change comes after what it needs, the order otherwise kept (review N08)', async () => {
+  const { inDependencyOrder } = await import('./knowledge-draft');
+  const term = (name: string, uses: string[] = []): Change =>
+    ({
+      kind: 'term.add',
+      term: {
+        term: name,
+        meaning: name,
+        synonyms: [],
+        refers: [],
+        source: 'person',
+        added_by: '',
+        added_at: '2026-11-25T00:00:00Z',
+        structure: { table: null, conditions: [], related_rows: [], unmapped: [], uses },
+      },
+    }) as Change;
+  // 좋은 영화 defined again in its place, now made of 고가 영화 drafted after it.
+  const order = inDependencyOrder([
+    term('다른 것'),
+    term('좋은 영화', ['고가 영화']),
+    term('고가 영화'),
+  ]).map((c) => (c.kind === 'term.add' ? c.term.term : c.kind));
+  expect(order).toEqual(['다른 것', '고가 영화', '좋은 영화']);
+  // Already in order, as it was.
+  const kept = [term('고가 영화'), term('좋은 영화', ['고가 영화'])];
+  expect(inDependencyOrder(kept)).toEqual(kept);
+});

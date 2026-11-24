@@ -331,7 +331,12 @@ export function ConceptDefineButton({
   const others = pendingTerms.filter((x) => !sameName(x.term, name));
   const selfChange = found && definitionAdd(found, { name: SELF, synonyms: '' }, new Date(0));
   const self = selfChange?.kind === 'term.add' ? selfChange.term : undefined;
-  const asked = self?.structure ? JSON.stringify(forInference([...linked, ...others, self])) : null;
+  // Defined again (a name kept, or one the draft holds): the one it replaces is read no more
+  // beside it, sent as "?" (review N07: never "a kind of itself").
+  const replacing = replaces ? [name.trim()] : [];
+  const asked = self?.structure
+    ? JSON.stringify({ drafted: forInference([...linked, ...others, self]), replacing })
+    : null;
   const settled = useSettled(open ? asked : null, 300);
   const reading = useQuery({
     queryKey: [
@@ -341,8 +346,10 @@ export function ConceptDefineButton({
       snapshot.version,
       settled,
     ],
-    queryFn: () =>
-      knowledgeApi.definitionInferences(draft!.projectId!, JSON.parse(settled!) as TermKnowledge[]),
+    queryFn: () => {
+      const sent = JSON.parse(settled!) as { drafted: TermKnowledge[]; replacing: string[] };
+      return knowledgeApi.definitionInferences(draft!.projectId!, sent.drafted, sent.replacing);
+    },
     enabled: Boolean(open && draft?.projectId && settled),
     // What was read stays drawn while it is read again (no block gone and back), not taken.
     placeholderData: keepPreviousData,

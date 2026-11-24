@@ -80,6 +80,8 @@ class InferencesAsked(BaseModel):
     # kept, a new one beside them; "?" one not named yet): read as they are now, never as
     # they were when first read.
     drafted: list[TermKnowledge] = Field(default=[], max_length=200)
+    # The kept ones a drafted one defines again under another name for now ("?").
+    replacing: list[str] = Field(default=[], max_length=200)
 
 
 @router.post("/inferences")
@@ -95,20 +97,23 @@ def definition_inferences(
     may read with the draft's in place of those they define again: a kind of which, the
     same, or no thing at all. Offered; nothing is written."""
     require(projects, project_id, principal.sub, Role.VIEWER)
-    for term in body.drafted:
-        if term.structure is not None and (problems := structure_problems(term.structure)):
-            parts = "; ".join(problems)
-            raise HTTPException(422, f"{term.term}: 정의를 읽을 수 없습니다 ({parts})")
+    # A drafted one the query cannot read (model.structure_problems) is read as nothing here,
+    # never failing the rest (review N06): the edit refuses it, with its parts, when applied.
+    drafted = [
+        t for t in body.drafted if t.structure is None or not structure_problems(t.structure)
+    ]
     snapshot = visible(
         _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
     )
-    if body.drafted:
-        again = {t.term.casefold() for t in body.drafted}
+    if drafted or body.replacing:
+        # Defined again under another name for now ("?" while it is written): the one it
+        # replaces is read no more beside it (review N07).
+        again = {t.term.casefold() for t in drafted} | {n.casefold() for n in body.replacing}
         snapshot = snapshot.model_copy(
             update={
                 "terms": [
                     *(t for t in snapshot.terms if t.term.casefold() not in again),
-                    *body.drafted,
+                    *drafted,
                 ]
             }
         )
