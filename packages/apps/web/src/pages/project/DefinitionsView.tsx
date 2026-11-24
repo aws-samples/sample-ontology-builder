@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
+import { KnowledgeLoader } from '../../components/KnowledgeLoader';
 import { spring } from '../../components/motion';
 import {
   definitionParent,
@@ -36,7 +37,12 @@ export function DefinitionsView({
   canEdit: boolean;
 }) {
   const { t } = useTranslation('common');
-  if (!snapshot) return <p className="page-status">{t('loading')}</p>;
+  if (!snapshot)
+    return (
+      <div className="definitions-loading">
+        <KnowledgeLoader label={t('loading')} />
+      </div>
+    );
   return (
     <DraftProvider projectId={projectId} canApply={canEdit}>
       <Definitions projectId={projectId} snapshot={snapshot} canEdit={canEdit} />
