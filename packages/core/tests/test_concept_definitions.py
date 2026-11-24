@@ -471,6 +471,14 @@ def test_a_value_said_in_another_unit_is_kept_in_the_relation_s_own():
 
     [far] = draft(known, "외곽 매장은 역에서 2km 이상 떨어진 매장", reading).structure.relations
     assert (far.value, far.op) == (2000, ">=")
-    assert in_unit(90, "분", "시간") == 1.5 and in_unit(3, "주", "일") == 21
-    # Of different things, or unknown: as said.
-    assert in_unit(5, "km", "일") == 5 and in_unit(5, "개", "m") == 5
+    assert in_unit(90, "min", "h") == 1.5 and in_unit(3, "week", "day") == 21
+    # Of different things, or no fixed size (a month), or not a code: as said.
+    assert in_unit(5, "km", "day") == 5 and in_unit(2, "month", "day") == 2
+    assert in_unit(5, "other", "m") == 5
+
+
+def test_a_unit_the_model_spells_is_one_of_the_codes_else_other():
+    # The model's own spelling is no unit the engine reads: kept, as other.
+    assert DefinedRelates(relation="거리", to="역", value=2, unit="킬로").unit == "other"
+    assert DefinedRelates(relation="거리", to="역", value=2, unit="km").unit == "km"
+    assert Vague(asks="근처는?", unit="미터").unit == "other"

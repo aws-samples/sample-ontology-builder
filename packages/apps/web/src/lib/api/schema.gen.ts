@@ -14397,9 +14397,10 @@ export interface components {
             asks: string;
             /**
              * Unit
-             * @description its unit (m, km, 일, 회)
+             * @description its unit, one of the codes
+             * @enum {string}
              */
-            unit: string;
+            unit: "m" | "km" | "cm" | "s" | "min" | "h" | "day" | "week" | "month" | "count" | "percent" | "currency" | "other";
         };
         /** ValidationError */
         ValidationError: {

@@ -27,7 +27,7 @@ import json
 from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from core.analysis.interpret import Aggregation, Filter, FilterOp
 from core.bedrock import SHORT_ANSWER_TOKENS
@@ -47,8 +47,12 @@ TOLERANCE = 0.005
 Outcome = Literal["equivalent", "different", "measure", "pending", "unrelated"]
 
 
-def system() -> str:
-    return text("knowledge/definition-structure/system")
+def system(named: bool = False) -> str:
+    """The instructions of a reading: a document's definition, or (`named`) a person's sentence
+    defining a concept, read by its own prompt (knowledge/concept-definition)."""
+    return text(
+        "knowledge/concept-definition/system" if named else "knowledge/definition-structure/system"
+    )
 
 
 class DefinedCondition(BaseModel):
@@ -209,6 +213,22 @@ def catalog_text(snapshot: KnowledgeSnapshot, tables: Sequence[str]) -> str:
     return json.dumps({"tables": shown, "joins": joins}, ensure_ascii=False)
 
 
+# The units a relation's value is said in, as codes the engine converts between (a model's
+# spelling of a unit is never read: concept_definitions.in_unit).
+Unit = Literal[
+    "m", "km", "cm", "s", "min", "h", "day", "week", "month", "count", "percent", "currency",
+    "other",
+]  # fmt: skip
+UNITS: frozenset[str] = frozenset(Unit.__args__)  # type: ignore[attr-defined]
+
+
+def _unit(value: Any) -> Any:
+    """A unit not one of the codes is "other": kept, never converted, never a failure."""
+    if value is None or value in UNITS:
+        return value
+    return "other"
+
+
 class Vague(BaseModel):
     """A value a relation needs that the sentence left unstated ("근처" with no distance)."""
 
@@ -217,7 +237,9 @@ class Vague(BaseModel):
             "the question asking for it, in the sentence's language (근처는 몇 m 이내인가요?)"
         )
     )
-    unit: str = Field(description="its unit (m, km, 일, 회)")
+    unit: Unit = Field(description="its unit, one of the codes")
+
+    _coded = field_validator("unit", mode="before")(staticmethod(_unit))
 
 
 class DefinedWord(BaseModel):
@@ -244,7 +266,9 @@ class DefinedRelates(BaseModel):
     value: float | None = Field(
         default=None, description="the value the sentence states for it (500 of 500m 이내)"
     )
-    unit: str | None = None
+    unit: Unit | None = Field(default=None, description="its unit, one of the codes")
+
+    _coded = field_validator("unit", mode="before")(staticmethod(_unit))
     bound: Literal["at_most", "at_least", "exactly"] | None = Field(
         default=None,
         description=(
@@ -329,7 +353,7 @@ def structured(
         "definitions",
         modelId=model_id,
         system=[
-            {"text": system()},
+            {"text": system(named)},
             BLOCK,
             {"text": catalog_text(snapshot, tables)},
             {"cachePoint": {"type": "default"}},

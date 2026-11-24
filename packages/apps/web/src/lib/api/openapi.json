@@ -37167,8 +37167,23 @@
      },
      "unit": {
       "type": "string",
+      "enum": [
+       "m",
+       "km",
+       "cm",
+       "s",
+       "min",
+       "h",
+       "day",
+       "week",
+       "month",
+       "count",
+       "percent",
+       "currency",
+       "other"
+      ],
       "title": "Unit",
-      "description": "its unit (m, km, 일, 회)"
+      "description": "its unit, one of the codes"
      }
     },
     "type": "object",
