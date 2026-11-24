@@ -403,6 +403,7 @@ SNAPSHOT: dict[str, str] = {}
 # The answer's checks of a spec before the plan compiles it (query/ratio_keys.py), and of
 # the concepts people defined it uses (query/defined_concepts.py, answer._held).
 SPEC = {
+    "defined.funnel": "'{term}'의 정의를 단계별 도달(퍼널) 계산에는 아직 적용하지 못합니다.",
     "defined.no_complement": (
         "'{term}'을(를) 빼고 세려면 그 정의의 반대가 필요한데, 이 정의의 반대는 아직 셀 수 "
         "없습니다."

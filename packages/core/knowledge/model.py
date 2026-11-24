@@ -752,6 +752,43 @@ class DefinitionCondition(Persisted):
     value: str | list[str]
 
 
+# How many values each operator of a definition's condition takes (the query's FilterOp).
+_ONE = frozenset({"=", "!=", ">", ">=", "<", "<=", "like", "not like"})
+_SOME = frozenset({"in", "not in"})
+_NONE = frozenset({"is null", "is not null"})
+# The most days a definition's rows may be counted within (a hundred years).
+MOST_DAYS = 36_500
+
+
+def condition_problem(c: DefinitionCondition) -> str | None:
+    """What makes a definition's condition one the query cannot read, said in its words; None
+    when it is one (review E06: an operator of no meaning, a bound of no value, "=" of two)."""
+    values = c.value if isinstance(c.value, list) else ([c.value] if c.value != "" else [])
+    op = c.op.lower()
+    said = f"{c.column} {c.op}"
+    if op in _ONE:
+        return None if len(values) == 1 else f"{said}: 값 하나"
+    if op in _SOME:
+        return None if values else f"{said}: 값 하나 이상"
+    if op == "between":
+        return None if len(values) == 2 else f"{said}: 값 둘"
+    if op in _NONE:
+        return None if not values else f"{said}: 값 없음"
+    return f"{said}: 모르는 비교"
+
+
+def structure_problems(structure: DefinitionStructure) -> list[str]:
+    """Every part of a definition the query cannot read (condition_problem; days of rows out of
+    1..MOST_DAYS), in its words: refused when kept, said when one kept before is asked."""
+    found = [p for c in structure.conditions if (p := condition_problem(c))]
+    for related in structure.related_rows:
+        found += [p for c in related.conditions if (p := condition_problem(c))]
+        days = related.within_days
+        if days is not None and not 1 <= days <= MOST_DAYS:
+            found.append(f"{related.table} {days}일: 1~{MOST_DAYS}일")
+    return found
+
+
 class DefinitionRelated(Persisted):
     """A requirement that rows of another table exist for it ("주문이 있는 고객"): that
     table, its conditions, and the days they fall in, counted on its time column."""

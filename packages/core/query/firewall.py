@@ -545,7 +545,10 @@ def _terms_read(structure: DefinitionStructure) -> list[str]:
 
 
 def _defined_seen(
-    terms: list[TermKnowledge], ok: Callable[..., bool], every: set[str]
+    terms: list[TermKnowledge],
+    ok: Callable[..., bool],
+    every: set[str],
+    concepts: tuple[set[str], set[str]] = (set(), set()),
 ) -> list[TermKnowledge]:
     """The concepts people defined a person may see: only those whose definition reads
     nothing kept from them, the concepts they are made of followed (a definition of a hidden
@@ -557,8 +560,15 @@ def _defined_seen(
             *structure.conditions,
             *(c for r in structure.related_rows for c in r.conditions),
         ]
+        seen_concepts, every_concept = concepts
         return (
             (structure.table is None or ok(structure.table))
+            # Related to a concept kept from them (review E10): its name is theirs not to read.
+            and all(
+                r.target in seen_concepts or r.target not in every_concept
+                for r in structure.relations
+                if r.target_kind == "concept"
+            )
             and all(ok(c.table, c.column) for c in conditions)
             and all(
                 ok(r.table, *([r.time_column] if r.time_column else []))
@@ -728,7 +738,18 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         if term.refers and not refers:
             continue
         terms.append(term.model_copy(update={"refers": refers}))
-    terms = _defined_seen(terms, ok, {t.term for t in snapshot.terms})
+    terms = _defined_seen(
+        terms, ok, {t.term for t in snapshot.terms}, (names, {c.name for c in snapshot.concepts})
+    )
+    # A named thing said one of a concept or a concept defined kept from them is said one of
+    # none to them (review E10): the thing is theirs, the hidden one's name is not.
+    hidden = ({c.name for c in snapshot.concepts} - names) | (
+        {t.term for t in snapshot.terms} - {t.term for t in terms}
+    )
+    individuals = [
+        i.model_copy(update={"kind_of": None}) if i.kind_of in hidden else i
+        for i in snapshot.individuals
+    ]
 
     def both(axis) -> bool:
         return ok(axis.table, axis.column) and ok(axis.other_table, axis.other_column)
@@ -765,6 +786,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                 if len(kept := [i for i in c.metrics if i in {m.id for m in metrics}]) > 1
             ],
             "terms": terms,
+            "individuals": individuals,
             # A family combined only where every member and its identity key is seen: one
             # a member of which is kept from them is another family to them (and asked).
             "partitioned_families": [

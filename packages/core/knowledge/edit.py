@@ -25,6 +25,7 @@ from core.knowledge.model import (
     STORED,
     ColumnKnowledge,
     Concept,
+    DefinitionStructure,
     FamilyPartition,
     Individual,
     JoinKnowledge,
@@ -801,6 +802,57 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
     return applied
 
 
+def _held_by_refers(name: str, structure: DefinitionStructure) -> None:
+    """A defined concept read by its refers (a default filter, a default scope) is one they
+    say whole (concept_definitions.said_by_refers), never one read in part (review E04)."""
+    from core.knowledge.concept_definitions import said_by_refers
+
+    if not said_by_refers(structure):
+        raise EditError(f"{name}: 이 정의는 기본 조건으로 쓸 수 없습니다")
+
+
+def _holds(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> None:
+    """`term`'s definition as `snapshot` holds it, refused where the engine decides: one no
+    thing can be (its parts named), or said a kind of another it is not, both read whole (no
+    words no column says, no condition read only as itself, on the other's side): a kind
+    confirmed before a definition changed."""
+    from core.knowledge.concept_inference import contradiction, implies, parts_of, why_said
+
+    structure = term.structure
+    assert structure is not None
+    if why := contradiction(parts_of(snapshot, term)):
+        raise EditError(f"{term.term}: 정의가 서로 맞지 않습니다 ({why_said(why)})")
+    # Its own parts, not those it is said a kind of (parts_of follows `broader` too).
+    own = term.model_copy(update={"structure": structure.model_copy(update={"broader": []})})
+    mine = parts_of(snapshot, own)
+    by_name = {t.term: t for t in snapshot.terms}
+    for wider in structure.broader:
+        other = by_name.get(wider)
+        if other is None or other.structure is None:
+            continue
+        theirs = parts_of(snapshot, other)
+        if not theirs.words and not theirs.other and not implies(mine, theirs):
+            raise EditError(f"{term.term}: 정의가 {wider}의 한 종류가 아닙니다")
+
+
+def _resting_on(snapshot: KnowledgeSnapshot, name: str) -> list[TermKnowledge]:
+    """The defined concepts made of `name`, or said a kind of it, however far: what a change
+    of its definition changes too."""
+    found: list[TermKnowledge] = []
+    reached = {name}
+    changed = True
+    while changed:
+        changed = False
+        for t in snapshot.terms:
+            if t.structure is None or t in found or t.term in reached:
+                continue
+            if reached & {*t.structure.uses, *t.structure.broader}:
+                found.append(t)
+                reached.add(t.term)
+                changed = True
+    return found
+
+
 def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
     """A term defined in words as it is kept: its refers made from its structure, the one
     place they are (concept_definitions.refers_of), every table and column it names one
@@ -810,6 +862,12 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
     from core.knowledge.concept_definitions import refers_of
 
     structure = term.structure
+    from core.knowledge.model import structure_problems
+
+    if problems := structure_problems(structure):
+        raise EditError(f"{term.term}: 정의를 읽을 수 없습니다 ({'; '.join(problems)})")
+    if term.default_filter or term.default_scope:
+        _held_by_refers(term.term, structure)
     for table, column in [
         *((c.table, c.column) for c in structure.conditions),
         *((c.table, c.column) for r in structure.related_rows for c in r.conditions),
@@ -845,29 +903,10 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
             raise EditError(f"{term.term}: 정의에 쓴 관계 {related.relation}이(가) 없습니다")
         if related.target not in targets[related.target_kind]:
             raise EditError(f"{term.term}: 정의에 쓴 {related.target}이(가) 없습니다")
-    # A definition no thing can be is refused, its parts named (the engine judges).
-    from core.knowledge.concept_inference import contradiction, parts_of, why_said
-
     with_it = snapshot.model_copy(
         update={"terms": [*(t for t in snapshot.terms if t.term != term.term), term]}
     )
-    if why := contradiction(parts_of(with_it, term)):
-        raise EditError(f"{term.term}: 정의가 서로 맞지 않습니다 ({why_said(why)})")
-    # Said a kind of another (an inference confirmed, or a person's word): refused where the
-    # engine decides it is not, both read whole (no words no column says, no condition read
-    # only as itself, on the other's side): a kind confirmed before the definition changed.
-    from core.knowledge.concept_inference import implies
-
-    # Its own parts, not those it is said a kind of (parts_of follows `broader` too).
-    own = term.model_copy(update={"structure": structure.model_copy(update={"broader": []})})
-    mine = parts_of(with_it, own)
-    for wider in structure.broader:
-        other = defined.get(wider)
-        if other is None or other.structure is None:
-            continue
-        theirs = parts_of(with_it, other)
-        if not theirs.words and not theirs.other and not implies(mine, theirs):
-            raise EditError(f"{term.term}: 정의가 {wider}의 한 종류가 아닙니다")
+    _holds(with_it, term)
     return term.model_copy(update={"refers": refers_of(structure)})
 
 
@@ -1097,14 +1136,23 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             )
         case TermAdd():
             others = [t for t in snapshot.terms if t.term.casefold() != change.term.term.casefold()]
-            return _one_default(
-                snapshot.model_copy(update={"terms": [*others, _defined(snapshot, change.term)]})
+            added = snapshot.model_copy(
+                update={"terms": [*others, _defined(snapshot, change.term)]}
             )
+            # Defined again: those resting on it read it as it is now, and hold (review E05:
+            # one made of it turned to no thing, one said a kind of it that is no more).
+            for resting in _resting_on(added, change.term.term):
+                _holds(added, resting)
+            return _one_default(added)
         case TermUpdate():
             terms = [t for t in snapshot.terms if t.term == change.term]
             if not terms:
                 raise EditError(f"없는 용어 {change.term}")
             fields = change.model_dump(exclude={"kind", "term"}, exclude_none=True)
+            if terms[0].structure is not None and (
+                fields.get("default_filter") or fields.get("default_scope")
+            ):
+                _held_by_refers(terms[0].term, terms[0].structure)
             if terms[0].structure is not None and {"meaning", "refers"} & set(fields):
                 # Its sentence and refers are its structure's (_defined): changed apart from
                 # it, two paths would read two definitions. It is defined again (TermAdd).
@@ -1185,7 +1233,7 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     *t.structure.broader,
                     *(r.target for r in t.structure.relations if r.target_kind == "term"),
                 )
-            ]
+            ] + [i.name for i in snapshot.individuals if i.kind_of == change.term]
             if users:
                 raise EditError(f"{change.term}: 정의 {', '.join(users)}이(가) 이 개념을 씁니다")
             return snapshot.model_copy(
@@ -1223,6 +1271,18 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             ]
             if referring:
                 raise EditError(f"개념을 참조하는 관계를 먼저 삭제하세요: {', '.join(referring)}")
+            # A definition related to it, or a named thing said one of it (review E09).
+            users = [
+                t.term
+                for t in snapshot.terms
+                if t.structure is not None
+                and any(
+                    r.target_kind == "concept" and r.target == change.concept
+                    for r in t.structure.relations
+                )
+            ] + [i.name for i in snapshot.individuals if i.kind_of == change.concept]
+            if users:
+                raise EditError(f"{change.concept}: 정의 {', '.join(users)}이(가) 이 개념을 씁니다")
             return _with_concepts(
                 snapshot, [c for c in snapshot.concepts if c.name != change.concept]
             )
@@ -1246,8 +1306,42 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 )
                 for r in snapshot.relation_types
             ]
+
+            # Definitions related to it, and named things said one of it, now of the one kept.
+            def moved(term: TermKnowledge) -> TermKnowledge:
+                structure = term.structure
+                if structure is None or not any(
+                    r.target_kind == "concept" and r.target == gone.name
+                    for r in structure.relations
+                ):
+                    return term
+                return term.model_copy(
+                    update={
+                        "structure": structure.model_copy(
+                            update={
+                                "relations": [
+                                    r.model_copy(update={"target": into.name})
+                                    if r.target_kind == "concept" and r.target == gone.name
+                                    else r
+                                    for r in structure.relations
+                                ]
+                            }
+                        )
+                    }
+                )
+
+            individuals = [
+                i.model_copy(update={"kind_of": into.name}) if i.kind_of == gone.name else i
+                for i in snapshot.individuals
+            ]
             return _with_concepts(
-                snapshot.model_copy(update={"relation_types": relations}),
+                snapshot.model_copy(
+                    update={
+                        "relation_types": relations,
+                        "terms": [moved(t) for t in snapshot.terms],
+                        "individuals": individuals,
+                    }
+                ),
                 [c for c in kept if c.name != gone.name],
             )
         case ConceptBind() | ConceptUnbind():

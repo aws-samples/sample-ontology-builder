@@ -268,6 +268,16 @@ def validate_references(
                 f"정의 {term.term}이(가) 쓰는 개념이 없습니다: {', '.join(sorted(missing))}",
                 [f"term:{name}" for name in sorted(missing)],
             )
+    # A named thing said one of a concept (or a concept defined): one the knowledge holds.
+    for individual in snapshot.individuals:
+        kind = individual.kind_of
+        if kind and kind not in held["concept"] and kind not in names:
+            raise KnowledgeIntegrityError(
+                "knowledge.missing_term",
+                f"individual:{individual.name}",
+                f"개체 {individual.name}이(가) 속한 개념이 없습니다: {kind}",
+                [f"term:{kind}"],
+            )
     # Historical versions remain readable via annotate_missing_denominators. Every
     # newly published snapshot must close its executable references, including a
     # defect inherited unchanged from its previous version.
