@@ -194,6 +194,7 @@ export function TermEdit({ term }: { term: TermKnowledge }) {
   const [open, setOpen] = useState(false);
   const [meaning, setMeaning] = useState(term.meaning);
   const [synonyms, setSynonyms] = useState(term.synonyms.join(', '));
+  const defined = Boolean(term.structure);
   const forms = useLanguageForms(
     { label: term.term, description: term.meaning, synonyms: term.synonyms, i18n: term.i18n },
     'term',
@@ -220,13 +221,19 @@ export function TermEdit({ term }: { term: TermKnowledge }) {
           onClick: () => draft.add({ kind: 'term.remove', term: term.term }),
         }}
         onSave={() => {
-          draft.add(termUpdate(term, { meaning, synonyms }));
+          // A defined concept's sentence is changed by defining it again, never here.
+          const change = termUpdate(term, defined ? { synonyms } : { meaning, synonyms });
+          if (change) draft.add(change);
           forms.changes().forEach((change) => draft.add(change));
         }}
       >
-        <Field label={t('editor.meaning')}>
-          <textarea rows={3} value={meaning} onChange={(e) => setMeaning(e.target.value)} />
-        </Field>
+        {defined ? (
+          <p className="field-hint">{t('editor.definedMeaning')}</p>
+        ) : (
+          <Field label={t('editor.meaning')}>
+            <textarea rows={3} value={meaning} onChange={(e) => setMeaning(e.target.value)} />
+          </Field>
+        )}
         <Field label={t('editor.otherWords')}>
           <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
         </Field>

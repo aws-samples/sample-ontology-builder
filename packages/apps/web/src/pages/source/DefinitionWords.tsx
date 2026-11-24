@@ -8,6 +8,7 @@ import type {
   ItemRef,
   TermKnowledge,
 } from '../../lib/knowledge';
+import { nameKey } from './drafted-definitions';
 
 /** What a person said a word of a definition is: an item the knowledge holds, or a new one. */
 export type WordChoice = { to: ItemRef | 'new' };
@@ -19,10 +20,45 @@ export type UseValues = Record<string, number | null>;
 export type Bound = '<=' | '>=' | '=';
 export type UseBounds = Record<string, Bound>;
 
-const fold = (word: string) => word.trim().toLowerCase();
+const fold = nameKey;
 
 /** A bound's words key (define.bound). */
 export const BOUND_KEY = { '<=': 'atMost', '>=': 'atLeast', '=': 'exactly' } as const;
+
+/** The unit codes a relation's value is in (definition_structure.Unit). */
+const UNITS = [
+  'm',
+  'km',
+  'cm',
+  's',
+  'min',
+  'h',
+  'day',
+  'week',
+  'month',
+  'count',
+  'percent',
+  'currency',
+  'other',
+] as const;
+type Unit = (typeof UNITS)[number];
+const isUnit = (unit: string | null | undefined): unit is Unit =>
+  (UNITS as readonly string[]).includes(unit ?? '');
+
+/** A unit and a value in it as the reader says them: the unit's word in the screen's
+ * language, the number written as that language writes numbers. A unit that is no code
+ * (one kept before the codes) is shown as it was written. */
+export function useUnits() {
+  const { t, i18n } = useTranslation('knowledge');
+  const number = new Intl.NumberFormat(i18n.language);
+  return {
+    word: (unit?: string | null) => (isUnit(unit) ? t(`define.unit.${unit}`) : (unit ?? '')),
+    value: (value: number, unit?: string | null) =>
+      isUnit(unit)
+        ? t(`define.withUnit.${unit}`, { value: number.format(value), count: value })
+        : `${number.format(value)}${unit ?? ''}`,
+  };
+}
 
 /** One use of a relation in one definition: `owner` the definition ("" the one being
  * defined), as the sentence said it (before any word is linked). */
@@ -147,6 +183,14 @@ export function termsWithChoices(
   );
 }
 
+/** A value as typed: none when emptied or no number, never below zero (a distance, a time,
+ * a count is no negative; `min` alone lets one be typed). */
+export function valueTyped(typed: string): number | null {
+  if (typed.trim() === '') return null;
+  const value = Number(typed);
+  return Number.isFinite(value) ? Math.max(0, value) : null;
+}
+
 /** A use of a relation, as the window lists it beneath its word. */
 export type RelationUse = {
   key: string;
@@ -181,6 +225,7 @@ export function DefinitionWords({
   onBound: (bounds: UseBounds) => void;
 }) {
   const { t } = useTranslation('knowledge');
+  const units = useUnits();
   if (!words.length) return null;
   const set = (w: DraftWord, to: WordChoice['to']) =>
     onChoose({ ...choices, [fold(w.word)]: { to } });
@@ -247,18 +292,17 @@ export function DefinitionWords({
                           type="number"
                           inputMode="decimal"
                           min={0}
-                          aria-label={t('define.words.valueLabel', { word: where, unit })}
+                          aria-label={t('define.words.valueLabel', {
+                            word: where,
+                            unit: units.word(unit),
+                          })}
                           value={value ?? ''}
                           placeholder={w.default != null ? String(w.default) : ''}
                           onChange={(event) =>
-                            onValue({
-                              ...values,
-                              [u.key]:
-                                event.target.value === '' ? null : Number(event.target.value),
-                            })
+                            onValue({ ...values, [u.key]: valueTyped(event.target.value) })
                           }
                         />
-                        <span>{unit}</span>
+                        <span>{units.word(unit)}</span>
                         <select
                           aria-label={t('define.words.boundLabel', { word: where })}
                           value={bounds[u.key] ?? u.relation.op ?? '<='}

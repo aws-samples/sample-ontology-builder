@@ -7,6 +7,7 @@ import {
   type KnowledgeSnapshot,
   type TermKnowledge,
 } from '../../lib/knowledge';
+import { sameName } from './drafted-definitions';
 
 // What a draft of knowledge changes is: the changes gathered, in order, and the knowledge
 // version it was begun on. How it is kept and shared is DraftContext; this is what each
@@ -71,16 +72,20 @@ export function withChange(draft: SavedDraft, change: Change, fingerprint?: stri
   );
 }
 
-/** The change at `index` replaced by `change`, in its place (its order kept); none there,
- * the draft as it was. */
-export function withChangeAt(draft: SavedDraft, index: number, change: Change): SavedDraft {
+/** The change at `index` replaced by `change`, in its place (its order kept), or by several
+ * in turn (one replacing it after those it needs first); none there, the draft as it was. */
+export function withChangeAt(
+  draft: SavedDraft,
+  index: number,
+  change: Change | Change[],
+): SavedDraft {
   const was = draft.changes[index];
   if (!was) return draft;
   const fingerprints = { ...draft.fingerprints };
   const key = decisionKey(was);
   if (key) delete fingerprints[key];
   return fingerprinted(
-    { ...draft, changes: draft.changes.map((c, i) => (i === index ? change : c)) },
+    { ...draft, changes: draft.changes.flatMap((c, i) => (i === index ? [change].flat() : [c])) },
     fingerprints,
   );
 }
@@ -93,7 +98,7 @@ export function draftedTerm(
 ): { index: number; term: TermKnowledge } | undefined {
   for (let index = changes.length - 1; index >= 0; index--) {
     const change = changes[index];
-    if (change.kind === 'term.add' && change.term.term.toLowerCase() === name.toLowerCase())
+    if (change.kind === 'term.add' && sameName(change.term.term, name))
       return { index, term: change.term };
   }
   return undefined;
