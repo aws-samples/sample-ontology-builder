@@ -256,10 +256,45 @@ async def describe(
         ],
         "relation_types": [
             {
-                key: relation.get(key, "")
-                for key in ("name", "label", "description", "domain", "range")
+                **{
+                    key: relation.get(key, "")
+                    for key in ("name", "label", "description", "domain", "range")
+                },
+                # The value a use of it holds (a distance), when it has one.
+                **({"parameter": relation["parameter"]} if relation.get("parameter") else {}),
             }
             for relation in knowledge.get("relation_types", [])
+        ],
+        # The named things definitions speak of, and the concepts defined in words with their
+        # structure: what each is (its table, conditions, rows, relations to things with each
+        # use's value, the concepts it is made of and confirmed a kind of, words no column says).
+        "individuals": [
+            {
+                key: i.get(key, [] if key == "synonyms" else "")
+                for key in ("name", "description", "kind_of", "synonyms")
+            }
+            for i in knowledge.get("individuals", [])
+        ],
+        "definitions": [
+            {
+                "term": t.get("term", ""),
+                "meaning": t.get("meaning", ""),
+                "structure": {
+                    key: t["structure"][key]
+                    for key in (
+                        "table",
+                        "conditions",
+                        "related_rows",
+                        "relations",
+                        "uses",
+                        "broader",
+                        "unmapped",
+                    )
+                    if t["structure"].get(key)
+                },
+            }
+            for t in knowledge.get("terms", [])
+            if t.get("structure")
         ],
         "tables": [
             {key: table.get(key, "") for key in ("id", "label", "role", "grain")}

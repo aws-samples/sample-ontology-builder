@@ -1906,6 +1906,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/definitions/inferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Definition Inferences
+         * @description What the concepts defined say of one another (concept_inference), of those the asker
+         *     may read: a kind of which, the same, or no thing at all. Offered; nothing is written.
+         */
+        get: operations["definition_inferences_projects__project_id__knowledge_definitions_inferences_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/knowledge/definitions/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Definitions Export
+         * @description The concepts defined as ontology (core.knowledge.definitions_owl), Turtle, of what the
+         *     asker may read: the OWL 2 DL classes and named things, or the SHACL rows they require.
+         */
+        get: operations["definitions_export_projects__project_id__knowledge_definitions_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/decisions": {
         parameters: {
             query?: never;
@@ -6438,6 +6480,8 @@ export interface components {
             uses?: string[];
             /** Relations */
             relations?: components["schemas"]["DefinitionRelation"][];
+            /** Broader */
+            broader?: string[];
         };
         /** DefinitionUndecide */
         DefinitionUndecide: {
@@ -7305,6 +7349,11 @@ export interface components {
              * @default []
              */
             vocabulary: components["schemas"]["DraftWord"][];
+            /**
+             * Inferred
+             * @default []
+             */
+            inferred: components["schemas"]["InferenceSaid"][];
         };
         /** DraftAsked */
         DraftAsked: {
@@ -8842,6 +8891,29 @@ export interface components {
             kind: "individual.remove";
             /** Name */
             name: string;
+        };
+        /**
+         * InferenceSaid
+         * @description One inference (concept_inference.Inference) as the API and the screen read it.
+         */
+        InferenceSaid: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "kind_of" | "same" | "contradiction";
+            /** Term */
+            term: string;
+            /**
+             * Other
+             * @default
+             */
+            other: string;
+            /**
+             * Why
+             * @default []
+             */
+            why: string[];
         };
         /**
          * InnerQuery
@@ -18832,6 +18904,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Draft"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    definition_inferences_projects__project_id__knowledge_definitions_inferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceSaid"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    definitions_export_projects__project_id__knowledge_definitions_export_get: {
+        parameters: {
+            query?: {
+                form?: "owl" | "shacl";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Validation Error */

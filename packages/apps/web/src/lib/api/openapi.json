@@ -6313,6 +6313,110 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/definitions/inferences": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Definition Inferences",
+    "description": "What the concepts defined say of one another (concept_inference), of those the asker\nmay read: a kind of which, the same, or no thing at all. Offered; nothing is written.",
+    "operationId": "definition_inferences_projects__project_id__knowledge_definitions_inferences_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/InferenceSaid"
+         },
+         "title": "Response Definition Inferences Projects  Project Id  Knowledge Definitions Inferences Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/knowledge/definitions/export": {
+   "get": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Definitions Export",
+    "description": "The concepts defined as ontology (core.knowledge.definitions_owl), Turtle, of what the\nasker may read: the OWL 2 DL classes and named things, or the SHACL rows they require.",
+    "operationId": "definitions_export_projects__project_id__knowledge_definitions_export_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "form",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "owl",
+        "shacl"
+       ],
+       "type": "string",
+       "default": "owl",
+       "title": "Form"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/decisions": {
    "get": {
     "tags": [
@@ -19639,6 +19743,13 @@
       },
       "type": "array",
       "title": "Relations"
+     },
+     "broader": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Broader"
      }
     },
     "additionalProperties": false,
@@ -21321,6 +21432,14 @@
       },
       "type": "array",
       "title": "Vocabulary",
+      "default": []
+     },
+     "inferred": {
+      "items": {
+       "$ref": "#/components/schemas/InferenceSaid"
+      },
+      "type": "array",
+      "title": "Inferred",
       "default": []
      }
     },
@@ -24919,6 +25038,43 @@
      "name"
     ],
     "title": "IndividualRemove"
+   },
+   "InferenceSaid": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "kind_of",
+       "same",
+       "contradiction"
+      ],
+      "title": "Kind"
+     },
+     "term": {
+      "type": "string",
+      "title": "Term"
+     },
+     "other": {
+      "type": "string",
+      "title": "Other",
+      "default": ""
+     },
+     "why": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Why",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "term"
+    ],
+    "title": "InferenceSaid",
+    "description": "One inference (concept_inference.Inference) as the API and the screen read it."
    },
    "InnerQuery": {
     "properties": {

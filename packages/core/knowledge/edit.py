@@ -819,11 +819,11 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
     if structure.table is not None:
         _table(snapshot, structure.table)
     defined = {t.term: t for t in snapshot.terms}
-    for used in structure.uses:
+    for used in [*structure.uses, *structure.broader]:
         if used == term.term or used not in defined:
             raise EditError(f"{term.term}: 정의에 쓴 개념 {used}이(가) 없습니다")
     # No definition made, however far, of itself.
-    seen, waiting = set(), list(structure.uses)
+    seen, waiting = set(), [*structure.uses, *structure.broader]
     while waiting:
         used = waiting.pop()
         if used == term.term:
@@ -832,7 +832,7 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
             continue
         seen.add(used)
         found = defined[used].structure
-        waiting.extend(found.uses if found else [])
+        waiting.extend([*found.uses, *found.broader] if found else [])
     # Each relation one the knowledge holds, to a thing it holds (or the term itself).
     relations = {r.name for r in snapshot.relation_types}
     targets = {
@@ -845,6 +845,14 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
             raise EditError(f"{term.term}: 정의에 쓴 관계 {related.relation}이(가) 없습니다")
         if related.target not in targets[related.target_kind]:
             raise EditError(f"{term.term}: 정의에 쓴 {related.target}이(가) 없습니다")
+    # A definition no thing can be is refused, its parts named (the engine judges).
+    from core.knowledge.concept_inference import contradiction, parts_of, why_said
+
+    with_it = snapshot.model_copy(
+        update={"terms": [*(t for t in snapshot.terms if t.term != term.term), term]}
+    )
+    if why := contradiction(parts_of(with_it, term)):
+        raise EditError(f"{term.term}: 정의가 서로 맞지 않습니다 ({why_said(why)})")
     return term.model_copy(update={"refers": refers_of(structure)})
 
 

@@ -181,6 +181,13 @@ export function DefinitionTree({
         <Sparkles size={14} aria-hidden="true" />
         <strong>{name || t('define.unnamed')}</strong>
       </motion.div>
+      {!!structure.broader?.length && (
+        <motion.p className="def-broader" variants={node}>
+          {structure.broader.map((b) => (
+            <span key={b}>{t('define.kindOf', { parent: b })}</span>
+          ))}
+        </motion.p>
+      )}
       {branches.length > 0 && <Branches branches={branches} />}
     </motion.div>
   );

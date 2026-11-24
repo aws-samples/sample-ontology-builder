@@ -106,3 +106,60 @@ def test_a_reader_kept_to_part_of_the_data_drafts_against_that_part_alone(app, c
         headers=as_user("mallory"),
     )
     assert outsider.status_code in {403, 404}
+
+
+def test_the_concepts_defined_say_of_one_another_what_the_engine_reads(app, client, as_user):
+    from datetime import UTC, datetime
+
+    from core.knowledge.model import DefinitionCondition, DefinitionStructure, TermKnowledge
+
+    def defined(name, values):
+        return TermKnowledge(
+            term=name, meaning=name, source="person", added_by="alice",
+            added_at=datetime.now(UTC),
+            structure=DefinitionStructure(
+                table="crm.customers",
+                conditions=[
+                    DefinitionCondition(table="crm.customers", column="id", op="in", value=values)
+                ],
+            ),
+        )  # fmt: skip
+
+    pid = project(client, as_user)
+    publish_snapshot(
+        app, pid, terms=[defined("VIP", ["C001"]), defined("주요 고객", ["C001", "C002"])]
+    )
+    got = client.get(f"/projects/{pid}/knowledge/definitions/inferences", headers=as_user("alice"))
+    assert got.status_code == 200, got.text
+    assert got.json() == [{"kind": "kind_of", "term": "VIP", "other": "주요 고객", "why": []}]
+    outsider = client.get(
+        f"/projects/{pid}/knowledge/definitions/inferences", headers=as_user("mallory")
+    )
+    assert outsider.status_code in {403, 404}
+
+
+def test_the_concepts_defined_are_served_as_owl_and_shacl_of_what_the_asker_reads(
+    app, client, as_user
+):
+    from datetime import UTC, datetime
+
+    from core.knowledge.model import DefinitionCondition, DefinitionStructure, TermKnowledge
+
+    pid = project(client, as_user)
+    vip = TermKnowledge(
+        term="VIP", meaning="VIP", source="person", added_by="alice", added_at=datetime.now(UTC),
+        structure=DefinitionStructure(
+            table="crm.customers",
+            conditions=[
+                DefinitionCondition(table="crm.customers", column="id", op="=", value="C001")
+            ],
+        ),
+    )  # fmt: skip
+    publish_snapshot(app, pid, terms=[vip])
+    root = f"/projects/{pid}/knowledge/definitions/export"
+    owl = client.get(root, headers=as_user("alice"))
+    assert owl.status_code == 200 and owl.headers["content-type"].startswith("text/turtle")
+    assert "owl:equivalentClass" in owl.text and "C001" in owl.text
+    shacl = client.get(f"{root}?form=shacl", headers=as_user("alice"))
+    assert shacl.status_code == 200
+    assert client.get(root, headers=as_user("mallory")).status_code in {403, 404}

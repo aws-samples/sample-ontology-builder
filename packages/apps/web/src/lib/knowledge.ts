@@ -1,5 +1,5 @@
 import i18n, { locale } from '../i18n';
-import { request, requestPaged } from './api';
+import { request, requestPaged, requestText } from './api';
 import { internalColumn } from './identifier-reference';
 import { pickText } from './display-text';
 import type { components } from './api/schema.gen';
@@ -243,6 +243,8 @@ export type DefinitionStructure = {
   uses?: string[];
   /** The relations it is defined by, to concepts, defined concepts or named things. */
   relations?: DefinitionRelation[];
+  /** The defined concepts a person confirmed it is a kind of (an inference taken). */
+  broader?: string[];
 };
 
 /** A sentence drafted as a concept's definition, for a person to confirm. */
@@ -258,6 +260,17 @@ export type DefinitionDraft = {
   undefined?: string[];
   /** Every word it is defined by, as the knowledge holds it (exact, found, or new). */
   vocabulary?: DraftWord[];
+  /** What the engine reads of it against the concepts kept: offered, never written. */
+  inferred?: InferenceSaid[];
+};
+
+/** What the engine reads of defined concepts (core.knowledge.concept_inference): `term` is a
+ * kind of `other`, the two are the same, or `term` is no thing at all (`why`). */
+export type InferenceSaid = {
+  kind: 'kind_of' | 'same' | 'contradiction';
+  term: string;
+  other: string;
+  why: string[];
 };
 
 /** An item of the knowledge a word is (core.knowledge.concept_definitions.ItemRef). */
@@ -900,6 +913,10 @@ export const knowledgeApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  exportDefinitions: (projectId: string, form: 'owl' | 'shacl') =>
+    requestText(`${project(projectId)}/knowledge/definitions/export?form=${form}`),
+  definitionInferences: (projectId: string) =>
+    request<InferenceSaid[]>(`${project(projectId)}/knowledge/definitions/inferences`),
   republish: (projectId: string, version: number) =>
     request<PublicationJob>(`${project(projectId)}/knowledge/versions/${version}/republish`, {
       method: 'POST',

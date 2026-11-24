@@ -437,6 +437,28 @@ export default {
     incomplete: '翻訳は完了しましたが、{{count}}件が未完了です。再試行できます。',
   },
   define: {
+    export: {
+      lead: 'オントロジーとしてダウンロード',
+      owl: 'OWL',
+      shacl: 'SHACL ルール',
+    },
+    inferred: {
+      why: {
+        range: '{{first}}: 範囲が重なりません',
+        value_out: '{{first}}: 値 {{second}} が範囲外です',
+        values: '{{first}}: 同時に成り立たない値',
+        rows: '{{first}}: 行が必要かつ禁止されています',
+        tables: '異なるテーブルの行',
+      },
+      title: '推論',
+      kind_of: '{{term}}は{{other}}の一種です',
+      same: '{{term}}と{{other}}は同じ定義です',
+      contradiction: '{{term}}の定義が互いに合いません: {{why}}',
+      mark: '推論',
+      take: '反映',
+      takeLabel: '{{term}}を{{other}}の一種として反映',
+      taken: '反映済み',
+    },
     relates: '{{target}} {{relation}}{{value}}',
     words: {
       title: '個体と関係',

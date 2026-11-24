@@ -1519,4 +1519,6 @@ export default {
     '{{value0}}: the definition {{value1}} uses this named thing',
   '{{value0}}: 정의 {{value1}}이(가) 이 관계를 씁니다':
     '{{value0}}: the definition {{value1}} uses this relation',
+  '{{value0}}: 정의가 서로 맞지 않습니다 ({{value1}})':
+    '{{value0}}: the definition contradicts itself ({{value1}})',
 } satisfies Record<keyof typeof ko, string>;

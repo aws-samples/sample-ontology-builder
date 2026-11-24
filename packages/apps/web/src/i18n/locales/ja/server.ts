@@ -1454,4 +1454,6 @@ export default {
     '{{value0}}: 定義 {{value1}} がこの個体を使っています',
   '{{value0}}: 정의 {{value1}}이(가) 이 관계를 씁니다':
     '{{value0}}: 定義 {{value1}} がこの関係を使っています',
+  '{{value0}}: 정의가 서로 맞지 않습니다 ({{value1}})':
+    '{{value0}}: 定義が互いに合いません ({{value1}})',
 } satisfies Record<keyof typeof ko, string>;

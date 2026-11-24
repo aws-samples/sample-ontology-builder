@@ -3,15 +3,18 @@ concept_definitions): the sentence read onto the catalog the asker may read, one
 call. Nothing is kept here: the confirmed draft is a term.add of the change sets."""
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from application.knowledge.knowledge_search import KnowledgeSearch, hidden
 from application.projects.access import Role, require
-from core.knowledge.concept_definitions import Draft, Search, draft
+from core.knowledge.concept_definitions import Draft, InferenceSaid, Search, draft, said
+from core.knowledge.concept_inference import inferred
 from core.knowledge.definition_structure import StructuredDefinition, structured
+from core.knowledge.definitions_owl import definitions_graph, shapes_graph
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.firewall import visible
 from knoria_api.auth import CurrentPrincipal
@@ -66,3 +69,43 @@ def draft_definition(
         return draft(snapshot, body.text, structure, body.name, search=search)
     except ValueError as error:
         raise HTTPException(502, "정의를 정리하지 못했습니다. 다시 시도해 주세요.") from error
+
+
+@router.get("/inferences")
+def definition_inferences(
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+) -> list[InferenceSaid]:
+    """What the concepts defined say of one another (concept_inference), of those the asker
+    may read: a kind of which, the same, or no thing at all. Offered; nothing is written."""
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    snapshot = visible(
+        _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
+    )
+    return said(inferred(snapshot))
+
+
+@router.get("/export", response_class=PlainTextResponse)
+def definitions_export(
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+    form: Literal["owl", "shacl"] = "owl",
+) -> PlainTextResponse:
+    """The concepts defined as ontology (core.knowledge.definitions_owl), Turtle, of what the
+    asker may read: the OWL 2 DL classes and named things, or the SHACL rows they require."""
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    snapshot = visible(
+        _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
+    )
+    graph = definitions_graph(snapshot) if form == "owl" else shapes_graph(snapshot)
+    return PlainTextResponse(
+        graph.serialize(format="turtle"),
+        media_type="text/turtle",
+        headers={"Content-Disposition": f'attachment; filename="definitions-{form}.ttl"'},
+    )

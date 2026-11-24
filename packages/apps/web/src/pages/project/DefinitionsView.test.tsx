@@ -78,3 +78,31 @@ test('a definition in the draft is drawn among them, marked as not reviewed yet'
   expect(screen.getByText('검토 전')).toBeInTheDocument();
   expect(screen.queryByText(/아직 정의한 개념이 없어요/)).toBeNull();
 });
+
+test('what the engine reads of those kept is offered and a kind confirmed goes into the draft', async () => {
+  const { knowledgeApi } = await import('../../lib/knowledge');
+  const { vi } = await import('vitest');
+  const long = {
+    ...premium,
+    term: '장편 영화',
+    meaning: '장편 영화는 상영 시간 120분 이상',
+    structure: { ...premium.structure, conditions: [] },
+  };
+  const defined = { ...snapshot, terms: [premium, long] } as unknown as KnowledgeSnapshot;
+  vi.spyOn(knowledgeApi, 'definitionInferences').mockResolvedValue([
+    { kind: 'kind_of', term: '프리미엄 영화', other: '장편 영화', why: [] },
+  ]);
+  const user = userEvent.setup();
+  render(shell(<DefinitionsView projectId="p1" snapshot={defined} canEdit />));
+  const said = await screen.findByRole('region', { name: '추론' });
+  expect(said).toHaveTextContent('프리미엄 영화은(는) 장편 영화의 한 종류예요');
+  await user.click(
+    screen.getByRole('button', { name: '프리미엄 영화을(를) 장편 영화의 한 종류로 반영' }),
+  );
+  const [change] = JSON.parse(localStorage.getItem('knoria:draft:p1')!).changes;
+  expect(change).toMatchObject({
+    kind: 'term.add',
+    term: { term: '프리미엄 영화', structure: { broader: ['장편 영화'] } },
+  });
+  expect(await screen.findByText('반영됨')).toBeInTheDocument();
+});

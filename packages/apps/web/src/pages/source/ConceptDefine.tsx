@@ -15,6 +15,7 @@ import {
   type TermKnowledge,
 } from '../../lib/knowledge';
 import { useDraft } from './DraftContext';
+import { DefinitionInferences, inferenceKey } from './DefinitionInferences';
 import { DefinitionTree } from './DefinitionTree';
 import {
   DefinitionWords,
@@ -114,6 +115,8 @@ export function ConceptDefineButton({
   const [said, setSaid] = useState<WordChoices>({});
   // The value each use of a relation holds, by the use.
   const [values, setValues] = useState<UseValues>({});
+  // The kinds the engine inferred that the person confirmed (DefinitionInferences).
+  const [confirmedKeys, setConfirmed] = useState<Set<string>>(new Set());
   const read = useMutation({
     mutationFn: () =>
       knowledgeApi.draftDefinition(draft!.projectId!, {
@@ -132,6 +135,7 @@ export function ConceptDefineButton({
     setDefining(null);
     setSaid({});
     setValues({});
+    setConfirmed(new Set());
     read.reset();
   };
   const drafted = read.data;
@@ -195,13 +199,37 @@ export function ConceptDefineButton({
     ...new Set([...(drafted?.undefined ?? []), ...made.flatMap((m) => m.undefined)]),
   ].filter((w) => w.toLowerCase() !== name.trim().toLowerCase());
   const replaces = taken.some((w) => w.toLowerCase() === name.trim().toLowerCase());
+  // What the engine reads of it: this one is the draft's term (its name, or "?").
+  const inferences = drafted?.inferred ?? [];
+  const self = (word: string) => word === '?' || word === drafted?.name;
+  const contradicts = inferences.some((i) => i.kind === 'contradiction' && self(i.term));
+  const confirmed = inferences.filter(
+    (i) => i.kind === 'kind_of' && confirmedKeys.has(inferenceKey(i)),
+  );
+  const broader = confirmed.filter((i) => self(i.term)).map((i) => i.other);
+  // A kept concept the engine reads as a kind of this one, confirmed: it says so after this.
+  const narrower = confirmed
+    .filter((i) => self(i.other))
+    .flatMap((i) => snapshot.terms?.filter((x) => x.term === i.term) ?? []);
   const save = () => {
-    if (!found || !name.trim()) return;
+    if (!found || !name.trim() || contradicts) return;
     // The named things and relations kept as new first, then the ones it is made of, each
     // after those it is made of in turn, so each is there when it is applied.
     for (const change of making) draft.add(change);
     for (const term of madeFirst(linked)) draft.add({ kind: 'term.add', term });
-    draft.add(definitionAdd(found, { name, synonyms }, new Date()));
+    const kept = broader.length ? { ...found, structure: { ...found.structure, broader } } : found;
+    draft.add(definitionAdd(kept, { name, synonyms }, new Date()));
+    for (const term of narrower)
+      draft.add({
+        kind: 'term.add',
+        term: {
+          ...term,
+          structure: {
+            ...term.structure!,
+            broader: [...new Set([...(term.structure!.broader ?? []), name.trim()])],
+          },
+        },
+      });
     close();
   };
   return (
@@ -295,6 +323,12 @@ export function ConceptDefineButton({
                 snapshot={snapshot}
                 terms={linked}
                 relationTypes={relationTypes}
+              />
+              <DefinitionInferences
+                inferences={inferences}
+                taken={confirmedKeys}
+                name={name.trim()}
+                onTake={(i) => setConfirmed((was) => new Set([...was, inferenceKey(i)]))}
               />
               <DefinitionWords
                 words={words}
@@ -390,7 +424,7 @@ export function ConceptDefineButton({
                   <ArrowLeft size={14} aria-hidden="true" />
                   {t('define.rewrite')}
                 </Button>
-                <Button type="submit" disabled={!name.trim()}>
+                <Button type="submit" disabled={!name.trim() || contradicts}>
                   {t('editor.addToDraft')}
                 </Button>
               </div>

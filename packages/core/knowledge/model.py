@@ -794,6 +794,9 @@ class DefinitionStructure(Persisted):
     relations: list[DefinitionRelation] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
+    # The defined concepts a person confirmed it is a kind of (an inference taken:
+    # concept_inference), kept apart from what it is made of (`uses`). Additive.
+    broader: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class TermKnowledge(Persisted):

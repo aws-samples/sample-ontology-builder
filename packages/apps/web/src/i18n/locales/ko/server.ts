@@ -1430,4 +1430,6 @@ export default {
     '{{value0}}: 정의 {{value1}}이(가) 이 개체를 씁니다',
   '{{value0}}: 정의 {{value1}}이(가) 이 관계를 씁니다':
     '{{value0}}: 정의 {{value1}}이(가) 이 관계를 씁니다',
+  '{{value0}}: 정의가 서로 맞지 않습니다 ({{value1}})':
+    '{{value0}}: 정의가 서로 맞지 않습니다 ({{value1}})',
 } as const;

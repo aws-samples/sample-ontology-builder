@@ -12,10 +12,12 @@ part no column says (`unmapped`) is kept in the person's words, said as not appl
 """
 
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from core.knowledge.concept_inference import Inference, inferred
 from core.knowledge.definition_structure import (
     MOST_TABLES,
     DefinedWord,
@@ -30,6 +32,7 @@ from core.knowledge.model import (
     DefinitionRelation,
     DefinitionStructure,
     KnowledgeSnapshot,
+    TermKnowledge,
     TermRef,
 )
 
@@ -211,6 +214,19 @@ def resolved(snapshot: KnowledgeSnapshot, word: DefinedWord, search: Search | No
     )
 
 
+class InferenceSaid(BaseModel):
+    """One inference (concept_inference.Inference) as the API and the screen read it."""
+
+    kind: Literal["kind_of", "same", "contradiction"]
+    term: str
+    other: str = ""
+    why: list[str] = []
+
+
+def said(found: list[Inference]) -> list[InferenceSaid]:
+    return [InferenceSaid(kind=i.kind, term=i.term, other=i.other, why=list(i.why)) for i in found]
+
+
 class Draft(BaseModel):
     """A concept's definition as the model read it, for a person to confirm."""
 
@@ -226,6 +242,9 @@ class Draft(BaseModel):
     undefined: list[str] = []
     # Every word it is defined by, as the knowledge holds it (exact, found, or new).
     vocabulary: list[DraftWord] = []
+    # What the engine reads of it against the concepts kept (concept_inference): a kind of
+    # which, the same as which, or no thing at all. Offered, never written.
+    inferred: list[InferenceSaid] = []
 
 
 Structure = Callable[[KnowledgeSnapshot, Sequence[str], str, str], StructuredDefinition | None]
@@ -359,6 +378,19 @@ def draft(
         mapped=found.mapped and not kept.unmapped,
         undefined=list(dict.fromkeys(undefined)),
         vocabulary=vocabulary,
+        inferred=said(inferred(snapshot, among=[_as_term(named, meaning, kept)])),
+    )
+
+
+def _as_term(name: str, meaning: str, structure: DefinitionStructure) -> TermKnowledge:
+    """The draft as the term it would be kept as, read against those kept."""
+    return TermKnowledge(
+        term=name or "?",
+        meaning=meaning,
+        structure=structure,
+        source="",
+        added_by="",
+        added_at=datetime.now(UTC),
     )
 
 
