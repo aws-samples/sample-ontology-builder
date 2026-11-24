@@ -598,6 +598,9 @@ html[data-refract] .sidebar-knowledge .glass[data-refract] {
 .sidebar-knowledge .deck-sources > span[data-source-kind='documents'] {
   --source-rgb: 142 167 217;
 }
+.sidebar-knowledge .deck-sources > span[data-source-kind='definitions'] {
+  --source-rgb: 110 225 232;
+}
 .sidebar-knowledge .deck-sources > span[data-source-kind] {
   color: color-mix(in srgb, rgb(var(--source-rgb)) 75%, var(--ink));
   border: 1px solid rgb(var(--source-rgb) / 26%);

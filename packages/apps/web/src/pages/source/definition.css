@@ -293,19 +293,23 @@
   font-size: 12px;
 }
 
-/* The concepts defined, as a source (project/DefinitionsView): the way to define one first,
-   then each drawn as its definition. */
+/* The concepts defined, as a source (project/DefinitionsView): a head that stays (the way to
+   define one, the ontology to take away), then the list beside the one picked, each scrolling
+   on its own, and the draft's bar last, always in reach. */
 .definitions-view {
   display: grid;
-  gap: 16px;
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  min-height: 0;
 }
 
-.definitions-start {
+.definitions-head {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 14px;
-  padding: 16px 18px;
+  padding: 14px 18px;
   border: 1px solid rgb(var(--teal-rgb) / 28%);
   border-radius: var(--radius-md);
   background: linear-gradient(
@@ -315,7 +319,13 @@
   );
 }
 
-.definitions-start p {
+.definitions-head-text {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.definitions-head p {
   margin: 0;
   color: var(--ink);
   font-size: 13.5px;
@@ -329,10 +339,11 @@
   height: 36px;
   border-radius: 50%;
   background: rgb(var(--teal-rgb) / 18%);
-  color: var(--primary);
+  color: rgb(var(--teal-rgb));
 }
 
 .definitions-empty {
+  overflow-y: auto;
   padding: 4px 2px;
   color: var(--muted);
   font-size: 13px;
@@ -357,21 +368,132 @@
   color: var(--ink);
 }
 
-.definitions-list {
+.definitions-body {
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  gap: 14px;
+  min-height: 0;
+}
+
+.definitions-index {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: rgb(var(--surface-rgb) / 35%);
+}
+
+.definitions-index-title {
+  padding: 12px 14px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.definitions-index-title em {
+  margin-left: 4px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.definitions-index ul {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  flex: 1;
+  min-height: 0;
   margin: 0;
-  padding: 0;
+  padding: 0 8px 8px;
+  overflow-y: auto;
   list-style: none;
 }
 
-.definitions-item {
+.definitions-index-item {
   display: grid;
-  gap: 10px;
-  padding: 14px 16px;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+.definitions-index-item:hover {
+  background: rgb(var(--shine-rgb) / 6%);
+}
+
+.definitions-index-item[aria-current] {
+  border-color: rgb(var(--teal-rgb) / 40%);
+  background: rgb(var(--teal-rgb) / 12%);
+}
+
+.definitions-index-item[data-pending] {
+  border-style: dashed;
+  border-color: var(--warning-border);
+}
+
+.definitions-index-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.definitions-index-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.definitions-index-name .definitions-pending {
+  padding: 1px 7px;
+  font-size: 10.5px;
+}
+
+.definitions-index-inferred {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.definitions-index-meaning {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.definitions-detail {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-height: 0;
+  padding: 16px 18px;
+  overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: rgb(var(--surface-rgb) / 45%);
+}
+
+.definitions-detail[data-pending] {
+  border-color: var(--warning-border);
+  border-style: dashed;
 }
 
 .definitions-item-head {
@@ -379,7 +501,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  font-size: 15px;
+}
+
+.definitions-item-head h3 {
+  margin: 0;
+  font-size: 17px;
 }
 
 .definitions-meaning {
@@ -388,22 +514,45 @@
   font-size: 13px;
 }
 
-@media (max-width: 560px) {
-  .definitions-start {
+.definitions-back {
+  display: none;
+  align-items: center;
+  justify-self: start;
+  gap: 4px;
+  padding: 4px 8px 4px 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+/* A narrow window: the list, then the one picked in its place, with a way back. */
+@media (max-width: 760px) {
+  .definitions-head {
     grid-template-columns: 1fr;
     justify-items: start;
   }
   .definitions-start-mark {
     display: none;
   }
+  .definitions-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .definitions-view[data-reading] .definitions-index,
+  .definitions-view:not([data-reading]) .definitions-detail {
+    display: none;
+  }
+  .definitions-back {
+    display: inline-flex;
+  }
 }
 
 /* The draft of a definition, in the sources' window: a card of its own at the bottom, as the
    window's glass is (not the knowledge pane's band), what it holds first, its actions last. */
 .definitions-view .review-draft {
-  position: sticky;
-  bottom: 0;
-  margin-top: 4px;
+  margin-top: 0;
   padding: 0;
   border-top: 0;
   background: none;
@@ -420,11 +569,6 @@
 
 .definitions-view .draft-bar strong {
   margin-right: auto;
-}
-
-.definitions-item[data-pending] {
-  border-color: var(--warning-border);
-  border-style: dashed;
 }
 
 .definitions-pending {
@@ -743,9 +887,27 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 12px;
+}
+
+.definitions-export-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgb(var(--surface-rgb) / 50%);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.definitions-export-button:hover {
+  border-color: rgb(var(--teal-rgb) / 45%);
 }
 
 .define-word-value select {

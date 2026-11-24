@@ -186,7 +186,8 @@ export function SourcesModal({
   // Documents open narrow; a document opens beside the list, the two side by side.
   const [reading, setReading] = useState(false);
   const documents = !sourceId && chosen?.kind === 'documents';
-  const wide = Boolean(sourceId) || knowledge;
+  // Definitions open wide too: their list beside the one picked, each scrolling on its own.
+  const wide = Boolean(sourceId) || knowledge || (!sourceId && chosen?.kind === 'definitions');
   return (
     <Dialog
       open={open}
