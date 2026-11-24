@@ -138,7 +138,9 @@ def test_a_defined_concept_is_a_class_equivalent_to_its_table_and_parts():
 def test_a_relation_to_a_named_thing_holds_its_value_and_words_no_column_says_are_kept():
     g = definitions_graph(SNAPSHOT)
     near = term_class(SNAPSHOT, "스벅 상권")
-    [restriction] = list(g.objects(near, OWL.equivalentClass))
+    # Words no column says: its parts a necessary condition of it, never its definition (F14).
+    assert not list(g.objects(near, OWL.equivalentClass))
+    [restriction] = list(g.objects(near, RDFS.subClassOf))
     assert (restriction, OWL.onProperty, relation_type_property("p", "근처")) in g
     assert (restriction, OWL.hasValue, individual_iri(SNAPSHOT, "봄날카페")) in g
     assert (restriction, URI("threshold"), Literal(300.0)) in g
@@ -177,3 +179,40 @@ def URI(local: str):
     from core.knowledge.rdf import KN, _ns
 
     return KN[local] if local in {"threshold", "unsaid", "unit"} else _ns(SNAPSHOT)[local]
+
+
+def test_a_definition_said_in_part_is_no_equivalence_and_rows_are_checked_by_every_operator():
+    popular = defined("인기 영화", table="db.film", unmapped=["관객 평점이 높음"])
+    big = defined(
+        "큰 고객 없는",
+        table="db.customer",
+        related_rows=[
+            DefinitionRelated(
+                table="db.rental",
+                absent=True,
+                conditions=[
+                    DefinitionCondition(
+                        table="db.rental", column="customer_id", op=">", value="100"
+                    )
+                ],
+            )
+        ],
+    )
+    known = SNAPSHOT.model_copy(update={"terms": [popular, big]})
+    g = definitions_graph(known)
+    # Review F14: "인기 영화 ≡ film" would say every film is one.
+    node = term_class(known, "인기 영화")
+    assert not list(g.objects(node, OWL.equivalentClass))
+    assert (node, RDFS.subClassOf, table_class(known, "db.film")) in g
+    # Review F15: the "> 100" kept in the check; a rental of customer 1 is no violation.
+    shapes = shapes_graph(known)
+    [shape] = list(shapes.subjects(SH.targetClass, term_class(known, "큰 고객 없는")))
+    [constraint] = list(shapes.objects(shape, SH.sparql))
+    select = str(next(shapes.objects(constraint, SH.select)))
+    data = Graph()
+    for i, value in enumerate([1, 200]):
+        row, who = URI(f"rental/{i}"), URI(f"customer/c{i}")
+        data.add((row, join_property(known, "rental_customer"), who))
+        data.add((row, column_property(known, "db.rental", "customer_id"), Literal(value)))
+    violating = {str(r[0]) for r in data.query(select.replace("$this", "?this"))}
+    assert violating == {str(URI("customer/c1"))}

@@ -27,8 +27,10 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.defined_concepts import with_definitions
 from core.query.plan import PlanBug, PlanRefusal, compile_plan
 from core.query.plan.periods import today
+from core.query.refusals import KO
 from core.query.settle import SenseReading, by_sense
 from core.query.spec import QuerySpec
 
@@ -112,11 +114,33 @@ def _depends_on(snapshot: KnowledgeSnapshot) -> Iterable[tuple[tuple[str, str], 
         if metric.divide_by:
             yield key, metric.label, f"metric:{metric.divide_by}"
     for term in snapshot.terms:
+        key = ("term", term.term)
         for ref in term.refers:
             if ref.table:
-                yield ("term", term.term), term.term, f"table:{ref.table}"
+                yield key, term.term, f"table:{ref.table}"
                 if ref.column:
-                    yield ("term", term.term), term.term, f"column:{ref.table}.{ref.column}"
+                    yield key, term.term, f"column:{ref.table}.{ref.column}"
+        # A concept a person defined rests on all its definition reads: its table, the
+        # columns of its conditions and rows, the concepts it is made of (a change to one
+        # reaches every concept made of it), the relations it is put in.
+        structure = term.structure
+        if structure is None:
+            continue
+        if structure.table:
+            yield key, term.term, f"table:{structure.table}"
+        for c in [
+            *structure.conditions,
+            *(c for r in structure.related_rows for c in r.conditions),
+        ]:
+            yield key, term.term, f"column:{c.table}.{c.column}"
+        for related in structure.related_rows:
+            yield key, term.term, f"table:{related.table}"
+            if related.time_column:
+                yield key, term.term, f"column:{related.table}.{related.time_column}"
+        for used in [*structure.uses, *structure.broader]:
+            yield key, term.term, f"term:{used}"
+        for relation in structure.relations:
+            yield key, term.term, f"relation_type:{relation.relation}"
     for concept in snapshot.concepts:
         for binding in concept.bindings:
             yield ("concept", concept.name), concept.label, f"table:{binding.table}"
@@ -127,7 +151,8 @@ def _depends_on(snapshot: KnowledgeSnapshot) -> Iterable[tuple[tuple[str, str], 
             yield ("relation", relation.id), relation.id, f"concept:{concept}"
     for relation in snapshot.relation_types:
         for concept in (relation.domain, relation.range):
-            yield ("relation_type", relation.name), relation.label, f"concept:{concept}"
+            if concept:  # "": any concept, none to rest on
+                yield ("relation_type", relation.name), relation.label, f"concept:{concept}"
     for join in snapshot.joins:
         for table in (join.child_table, join.parent_table):
             yield ("join", join.id), f"{join.child_table} → {join.parent_table}", f"table:{table}"
@@ -227,8 +252,15 @@ def _compiled(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str, day: date
 ) -> tuple[str, str, str]:
     """The SQL, its base table, and why it cannot be written, as the answer path compiles
-    a spec: each metric read by the question's sense of time (settle.by_sense), then the
-    plan. Its refusal, or a plan's mistake (logged), is said as "[code] words"."""
+    a spec: the concepts people defined held to their definitions as this snapshot says
+    them (defined_concepts), each metric read by the question's sense of time
+    (settle.by_sense), then the plan. Its refusal, or a plan's mistake (logged), is said as
+    "[code] words"."""
+    defined = with_definitions(snapshot, spec, question, day)
+    if defined.refused is not None:
+        said = defined.refused
+        return "", "", f"[{said.code}] {KO[said.code].format(**said.params)}"
+    spec = defined.spec
     reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
     if reading.refused:
         return "", "", f"[{reading.code}] {reading.refused}"

@@ -42,6 +42,7 @@ from core.query.via_repair import ViaRepair
 
 if TYPE_CHECKING:
     from core.query.answer import Answer, Refusal
+    from core.query.defined_concepts import Refused
 
 type Outcome = tuple[Answer, Fallthrough | None]
 
@@ -150,6 +151,9 @@ def read_period(
 class MeaningReading:
     reading: SenseReading
     notes: tuple[Note, ...]
+    # A defined concept the data cannot decide, or whose complement the spec cannot say
+    # (query/defined_concepts.Refused): the question is refused, no later path asked.
+    refused: Refused | None = None
 
 
 def read_meaning(
@@ -161,11 +165,15 @@ def read_meaning(
     from core.query.defined_concepts import with_definitions
 
     # The concepts people defined, counted as defined: its days resolved, before the reading.
-    spec, defined = with_definitions(snapshot, period.spec, question, today)
-    spec, aged = age_reference(snapshot, spec, question, today)
+    defined = with_definitions(snapshot, period.spec, question, today)
+    if defined.refused is not None:
+        return MeaningReading(
+            SenseReading(defined.spec), (*period.notes, *defined.notes), defined.refused
+        )
+    spec, aged = age_reference(snapshot, defined.spec, question, today)
     spec = settle(snapshot, spec)
     reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
-    return MeaningReading(reading, (*period.notes, *defined, *aged))
+    return MeaningReading(reading, (*period.notes, *defined.notes, *aged))
 
 
 @dataclass(frozen=True)

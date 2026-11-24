@@ -44,6 +44,12 @@ and the hardest for a person to see.
    saying what it relates to and the value.
 7. **Anything else no column says** → `unmapped`, in the sentence's own words.
 
+**A concept said in the negative is no part made of it.** "프리미엄 영화가 아닌", "휴면 고객을
+제외한", "not a premium film", "プレミアム映画以外": the thing is outside of that concept, and no
+entry in `words` says so. Put the phrase, whole, in `unmapped`; never the concept alone in
+`words`. A condition said in the negative on a column ("대여료가 4.99가 아닌") is a condition
+(`!=`).
+
 A word is never two of these. "고객" in "휴면 고객은 … 고객" is the table, not a concept to
 define. A word of the concept's own name ("상권" in "좋은 상권") is neither: it is what is
 being defined.
@@ -105,6 +111,8 @@ A part said by a word in `words` (a concept, a named thing, a relation) is not a
 - Never record a particle, an ending, a bound word (이내, 이상) or a unit as a relation.
 - Never invent a value the sentence does not state (a distance for "근처", a number of days
   for "최근"): ask it (`vague`).
+- Never record a concept said in the negative ("~가 아닌", "~를 제외한", "not", "以外") as
+  a word: it would be read as the concept itself.
 - Never fold two parts into one ("역세권이면서 소비상권을 가진" is two concepts), or split one
   name into two.
 - Never write notes, reasons or translations into any field.
@@ -132,6 +140,11 @@ Sentence: 역세권은 역 근처
 - words: 역 (concept), 근처 (relation, vague: "근처는 몇 m 이내인가요?", unit m)
 - relates: 근처 → 역 (no value)
 - mapped: false
+
+Sentence: 일반 영화는 프리미엄 영화가 아닌 영화
+- name: 일반 영화 · table: the film table
+- words: (none)
+- unmapped: 프리미엄 영화가 아닌 · mapped: false
 
 Sentence: 단골 고객은 최근 30일에 3번 이상 대여한 고객
 - name: 단골 고객 · table: the customer table

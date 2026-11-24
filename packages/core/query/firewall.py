@@ -5,7 +5,7 @@ if it is one query reading tables the knowledge holds, all of one source, none t
 person is kept from, and no column the person is kept from. A refusal names why.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 import sqlglot
@@ -19,7 +19,12 @@ from sqlglot.tokens import TokenType
 
 from core.analysis.athena import QueryFailed
 from core.knowledge.identifiers import binding_key
-from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import (
+    DefinitionStructure,
+    KnowledgeSnapshot,
+    TableKnowledge,
+    TermKnowledge,
+)
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 
@@ -529,6 +534,43 @@ def _check_bound(
     return levels
 
 
+def _defined_seen(terms: list[TermKnowledge], ok: Callable[..., bool]) -> list[TermKnowledge]:
+    """The concepts people defined a person may see: only those whose definition reads
+    nothing kept from them, the concepts they are made of followed (a definition of a hidden
+    one is hidden too). Never one shown in part: a definition with a part left out would be
+    counted, and read, as another (core.query.defined_concepts)."""
+
+    def reads_seen(structure: DefinitionStructure) -> bool:
+        conditions = [
+            *structure.conditions,
+            *(c for r in structure.related_rows for c in r.conditions),
+        ]
+        return (
+            (structure.table is None or ok(structure.table))
+            and all(ok(c.table, c.column) for c in conditions)
+            and all(
+                ok(r.table, *([r.time_column] if r.time_column else []))
+                for r in structure.related_rows
+            )
+        )
+
+    every = {t.term for t in terms}
+    kept = [t for t in terms if t.structure is None or reads_seen(t.structure)]
+    while True:
+        names = {t.term for t in kept}
+        # Made of one kept from them: hidden too. One no definition says is the definition's
+        # own (refused when asked, defined_concepts), not a hidden one's.
+        held = [
+            t
+            for t in kept
+            if t.structure is None
+            or all(u in names or u not in every for u in [*t.structure.uses, *t.structure.broader])
+        ]
+        if len(held) == len(kept):
+            return held
+        kept = held
+
+
 def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     """The knowledge as one person may see it: without the tables and columns their
     scope keeps them from, and everything built on them (joins, metrics and what was
@@ -673,6 +715,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         if term.refers and not refers:
             continue
         terms.append(term.model_copy(update={"refers": refers}))
+    terms = _defined_seen(terms, ok)
 
     def both(axis) -> bool:
         return ok(axis.table, axis.column) and ok(axis.other_table, axis.other_column)
@@ -690,8 +733,11 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             "code_domains": domains,
             "concepts": concepts,
             "concept_relations": relations,
+            # An end not said ("") is any concept (edit.py RelationTypeAdd).
             "relation_types": [
-                r for r in snapshot.relation_types if r.domain in names and r.range in names
+                r
+                for r in snapshot.relation_types
+                if r.domain in {*names, ""} and r.range in {*names, ""}
             ],
             "metrics": metrics,
             # A pair one of whose metrics this person may not see is no pair to them.

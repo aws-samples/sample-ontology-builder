@@ -63,6 +63,7 @@ ANSWER_FIELDS = frozenset(
         "chat",
         "unsupported",
         "used_terms",
+        "excluded_terms",
         "assumed_terms",
         "clarify",
         "defaulted",
@@ -70,6 +71,10 @@ ANSWER_FIELDS = frozenset(
         "asked_as",
     }
 )
+
+# A figure's own concepts a person defined (Measure.used_terms, Measure.excluded_terms):
+# words the code applied before the plan (query/defined_concepts.py), as the question's.
+MEASURE_ANSWER_FIELDS = frozenset({"used_terms", "excluded_terms"})
 
 # The whole question a part of a drill-across is of, and the tables its figures count.
 Reading = tuple[QuerySpec, frozenset[str]]

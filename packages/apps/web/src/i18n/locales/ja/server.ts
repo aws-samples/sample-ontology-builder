@@ -1454,6 +1454,12 @@ export default {
     '{{value0}}: 定義 {{value1}} がこの個体を使っています',
   '{{value0}}: 정의 {{value1}}이(가) 이 관계를 씁니다':
     '{{value0}}: 定義 {{value1}} がこの関係を使っています',
+  '{{value0}}: 정의 {{value1}}이(가) 이 개념을 씁니다':
+    '{{value0}}: 定義 {{value1}} がこの概念を使っています',
+  '{{value0}}: 정의한 개념은 다시 정의해서 바꿉니다':
+    '{{value0}}: 定義した概念は定義し直して変更します',
+  '정의 {{value0}}이(가) 쓰는 개념이 없습니다: {{value1}}':
+    '定義 {{value0}} が使う概念がありません: {{value1}}',
   '{{value0}}: 정의가 서로 맞지 않습니다 ({{value1}})':
     '{{value0}}: 定義が互いに合いません ({{value1}})',
 } satisfies Record<keyof typeof ko, string>;

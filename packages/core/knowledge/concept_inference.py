@@ -115,6 +115,15 @@ def _add(parts: Parts, condition: DefinitionCondition) -> None:
     parts.intervals[key] = parts.intervals[key].meet(bound) if key in parts.intervals else bound
 
 
+def conditions_parts(conditions: list[DefinitionCondition], table: str | None = None) -> Parts:
+    """Conditions alone read as parts (module doc): what a query's own conditions say, to be
+    read against a definition's (query/defined_concepts)."""
+    parts = Parts(table=table)
+    for c in conditions:
+        _add(parts, c)
+    return parts
+
+
 def parts_of(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> Parts:
     """`term`'s parts, with those of every defined concept it is made of (followed once)."""
     by_name = {t.term: t for t in snapshot.terms}

@@ -113,8 +113,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # asks one, a population picked first, the top percents of subjects, the question's
     # calendar reference day instead of the data clock, an ask-back option saying the
     # words it leaves unread, words saying who asks setting no condition and written in
-    # asked_as, a defined calendar read from the data, explicit record-list sources and
-    # explicit denominator populations).
+    # asked_as, a defined calendar read from the data, explicit record-list sources,
+    # explicit denominator populations and the concepts a person defined, named in
+    # used_terms or excluded_terms, never written as conditions; checked live on a
+    # synthetic catalog, 7 of 7).
     # The reference-level join-ID rule is covered by test_intent_join_catalog's synthetic
     # prompt/schema checks; it has no live-model prompt-ab run.
     # Every rule written (system_all); knowledge showing no dynamics and no code set is
@@ -124,7 +126,7 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     assert "Write the period the question asks" in intent.system()
     assert (
         hashlib.sha256(intent.system_all().encode()).hexdigest()
-        == "c9e93a2f2c53d5434461f175c647f2cfe9022d8ef51581c743e8fdb3c2be4bb3"
+        == "96c4951ccd430629984fda89c37b564de328ac9114f11d093bce31cd71938c0a"
     )
 
 

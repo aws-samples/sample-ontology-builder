@@ -73,6 +73,7 @@ from core.query.plan.periods import (
 from core.query.plan.resolve_tables import (
     _NUMERIC,
     ANSWER_FIELDS,
+    MEASURE_ANSWER_FIELDS,
     Reading,
     _bound_join,
     _condition,
@@ -121,6 +122,11 @@ def set_fields(spec: QuerySpec) -> frozenset[SpecPath]:
     def walk(model: BaseModel, prefix: str) -> None:
         for name, info in type(model).model_fields.items():
             if not prefix and name in ANSWER_FIELDS:
+                continue
+            if isinstance(model, Measure) and name in MEASURE_ANSWER_FIELDS:
+                continue
+            if isinstance(model, Condition | RowsIn) and name == "defined":
+                # Which definition the code placed it for: words, the condition is the plan's.
                 continue
             value = getattr(model, name)
             if value == info.get_default(call_default_factory=True):

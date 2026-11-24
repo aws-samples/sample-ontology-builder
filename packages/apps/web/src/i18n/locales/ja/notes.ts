@@ -119,6 +119,7 @@ export default {
       '{{table}}には同じキーの行が2つあるキーが{{keys}}個あり、そのキーを指す行は2回数えられた可能性があります。',
   },
   defined: {
+    excluded: '「{{term}}」は定義（{{parts}}）に当たるものを除いて数えました。',
     data_ends:
       '{{other}}のデータは{{newest}}までのため、「{{term}}」の定義の期間のうちそれ以降の日は行がないものとして数えました。',
     conditions: '「{{term}}」は定義どおり、{{conditions}} のものだけを数えました。',

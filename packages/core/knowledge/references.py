@@ -233,13 +233,28 @@ def validate_references(
     """
     concepts = {c.name for c in snapshot.concepts}
     for relation in snapshot.relation_types:
-        missing = {relation.domain, relation.range} - concepts
+        # An end not said ("") is any concept (edit.py RelationTypeAdd): no reference.
+        missing = {relation.domain, relation.range} - concepts - {""}
         if missing:
             raise KnowledgeIntegrityError(
                 "knowledge.missing_concept",
                 f"relation_type:{relation.name}",
                 f"관계 {relation.name}이 참조하는 개념이 없습니다: {', '.join(sorted(missing))}",
                 [f"concept:{name}" for name in sorted(missing)],
+            )
+    # A concept a definition is made of, or said a kind of, is one the knowledge holds: one
+    # gone would leave the definition meaning something else (edit.py refuses its removal).
+    names = {t.term for t in snapshot.terms}
+    for term in snapshot.terms:
+        if term.structure is None:
+            continue
+        missing = {*term.structure.uses, *term.structure.broader} - names
+        if missing:
+            raise KnowledgeIntegrityError(
+                "knowledge.missing_term",
+                f"term:{term.term}",
+                f"정의 {term.term}이(가) 쓰는 개념이 없습니다: {', '.join(sorted(missing))}",
+                [f"term:{name}" for name in sorted(missing)],
             )
     # Historical versions remain readable via annotate_missing_denominators. Every
     # newly published snapshot must close its executable references, including a

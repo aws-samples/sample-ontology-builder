@@ -51,6 +51,12 @@ export default {
   'data.join_unmet_scope':
     '질문의 기본 범위(기본 필터)에 드는 {{start_label}}의 행은 {{goal_label}}의 행과 이어지지 않습니다: 그 사이의 조인({{joins}})은 이 범위의 행을 하나도 잇지 못한다고 측정됐습니다. 데이터가 이 범위에서 이 둘을 잇지 않아, 다른 식으로 계산해도 답이 나오지 않습니다.',
   'date.form_unknown': '{{column}}의 날짜 형식을 몰라 {{use}}(으)로 읽을 수 없습니다.',
+  'defined.no_complement':
+    "'{{term}}'을(를) 빼고 세려면 그 정의의 반대가 필요한데, 이 정의의 반대는 아직 셀 수 없습니다.",
+  'defined.paths':
+    '정의한 개념({{terms}})이 쓰인 질문은 정의대로 세는 경로로만 답하는데, 그 경로로 답하지 못했습니다: {{reason}}',
+  'defined.undecidable':
+    "'{{term}}' 정의 중 데이터로 판정할 수 없는 부분({{parts}})이 있어, 정의대로 셀 수 없습니다.",
   'derive.fields':
     '{{measure}}: 파생 값에는 {{fields}}을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요.',
   'derive.no_time':

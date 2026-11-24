@@ -1,37 +1,47 @@
 """The concepts people defined in words (TermKnowledge.structure, knowledge/concept_definitions),
 applied by the code to a question that uses one, never left to the model's reading of the sentence.
 
-A question uses a defined concept when its spec says so (QuerySpec.used_terms) or its words name it
-(the term or a synonym, in any language the knowledge holds it in; a longer one named holds a
-shorter one inside it, "성인 프리미엄 영화" not also "프리미엄 영화"). A concept made of others
-(`uses`) is each of them too, followed to the end (edit.py refuses a cycle).
+The model is shown such a concept by its name and the table of the things it names, never by
+the conditions defining it (query/intent.py): it says which the question counts within
+(`used_terms`) or outside of (`excluded_terms`), for the whole question or for one figure
+(`Measure.used_terms`, `Measure.excluded_terms`), and the code adds the definition. A concept
+the question names in its words (the term or a synonym, in any language the knowledge holds it
+in; a longer one named holds a shorter one inside it, "성인 프리미엄 영화" not also "프리미엄
+영화") and the spec lists nowhere is the question's whole, within it, or outside of it when a
+condition the model wrote leaves none of its things (the model's own spelling of "제외").
 
-Each such concept's definition is placed where the spec counts its rows: a measure, or the inner
-query under `over`, whose conditions already hold one of its columns or whose rows_in read one of
-its tables (the model placed the concept there: one figure of several), else the question's whole
-spec (its inner query's when it has one). There, the conditions on its columns, and the rows_in of
-its tables required present or absent as it requires them, are the definition's: the model's own
-are taken out, the definition's added. So a figure is counted as the person defined it, whatever
-the model guessed from the sentence ("120분 이상" read as "> 120"):
+A concept is the conjunction of its parts, its own and those of every concept it is made of
+(`uses`), followed to the end (edit.py refuses a cycle):
 
-- a condition ("대여 요금 = 4.99", "상영 시간 >= 120"): the spec's condition, any operator;
-- rows required ("최근 90일 안에 주문이 있는", "90일 동안 대여가 없는"): a rows_in of that
-  table, present or absent, of the definition's table's subjects, its rows those of its
-  conditions and, of `within_days`, those on its time column in the days up to the question's
-  end (the last day of its period, else the day asked), whatever the question's period
-  (`within: ever`, the days its own).
+- within it: each condition, and each rows of a table required present or absent (of the
+  definition's table's subjects, its rows those of its conditions and, of `within_days`, those
+  on its time column in the days up to the question's end: the last day of its period, else
+  the day asked), is added to where it counts, beside the question's own (a question's
+  condition narrows it: "장편 영화 중 150분 이상"). A condition of the question's that the
+  definition implies says nothing more and is taken out; none is replaced.
+- outside of it: its complement, its one condition the other way (a row of no value among
+  them: "≠" lowers so) or its one rows requirement the other way. A complement the spec
+  cannot say (several parts at once, a bound, which would leave the rows of no value out) is
+  refused.
 
-A breakdown by one of its columns asks for the concept and its others side by side: nothing is
-placed. A definition whose rows' days cannot be told (no time column, a date written in no form
-known) leaves that requirement unplaced, and the answer says so, as it says the parts no column
-says (`unmapped`): counted without them, never silently. Paths writing their own SQL (Ontop, the
-model's) read the definition's sentence, as before.
+A definition with a part the data cannot decide (words no column says, a relation, a concept
+it is made of that no definition says, rows whose days no column tells) is not counted at all:
+the question is refused with those parts (`defined.undecidable`), never answered by the rest.
+And the question goes to no later path (answer._held): Ontop's and the model's SQL read no
+definition.
+
+A concept named only by the question's words, broken down by one of its columns, is the
+question's comparison of it with the rest ("프리미엄 영화와 나머지를 요금별로"): not placed. One
+the spec lists is counted within, broken down or not ("프리미엄 영화의 요금별 수").
 """
 
+from dataclasses import dataclass, field
 from datetime import date, timedelta
+from typing import Any
 
 from pydantic import BaseModel
 
+from core.knowledge.concept_inference import Parts, conditions_parts, contradiction
 from core.knowledge.days import newest_day
 from core.knowledge.labels import labelled, note_names
 from core.knowledge.model import (
@@ -64,41 +74,181 @@ def _words(term: TermKnowledge) -> list[str]:
     ]
 
 
-def used(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> list[TermKnowledge]:
-    """The defined concepts the question uses (module doc), each concept it is made of after it."""
-    known = defined(snapshot)
-    if not known:
-        return []
-    found: list[TermKnowledge] = [
-        known[w.casefold()] for w in spec.used_terms if w.casefold() in known
-    ]
+def _said_in(known: dict[str, TermKnowledge], question: str) -> list[TermKnowledge]:
+    """The defined concepts the question's words name, longest first, each named span
+    taken: a shorter one inside it is that one's."""
     said = question.casefold()
-    # Longest first, each named span taken: a shorter one inside it is that one's.
     words = sorted(((w, t) for t in known.values() for w in _words(t)), key=lambda p: -len(p[0]))
+    found: list[TermKnowledge] = []
     for word, term in words:
         at = said.find(word.casefold())
         if at >= 0:
             said = said[:at] + "\0" * len(word) + said[at + len(word) :]
-            found.append(term)
-    every: list[TermKnowledge] = []
+            if term not in found:
+                found.append(term)
+    return found
 
-    def add(term: TermKnowledge) -> None:
-        if any(t.term == term.term for t in every):
+
+@dataclass
+class Whole:
+    """A defined concept as the conjunction of its parts (module doc): its own and those of
+    every concept it is made of, and what of them the data cannot decide."""
+
+    term: TermKnowledge
+    table: str | None
+    conditions: list[DefinitionCondition] = field(default_factory=list)
+    related: list[DefinitionRelated] = field(default_factory=list)
+    undecidable: list[str] = field(default_factory=list)
+
+
+def whole_of(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> Whole:
+    """`term` with every concept it is made of followed (module doc)."""
+    known = defined(snapshot)
+    units = {r.name: r.parameter.unit for r in snapshot.relation_types if r.parameter}
+    signs = {"<=": "≤", ">=": "≥", "=": "="}
+    whole = Whole(term=term, table=term.structure.table if term.structure else None)
+    tables: set[str] = set()
+    seen: set[str] = set()
+
+    def read(one: TermKnowledge) -> None:
+        if one.term in seen:
             return
-        every.append(term)
-        for name in term.structure.uses if term.structure else []:
-            if (other := known.get(name.casefold())) is not None:
-                add(other)
+        seen.add(one.term)
+        structure = one.structure
+        assert structure is not None
+        if structure.table:
+            tables.add(structure.table)
+        whole.conditions += [c for c in structure.conditions if c not in whole.conditions]
+        whole.related += [r for r in structure.related_rows if r not in whole.related]
+        whole.undecidable += [w for w in structure.unmapped if w not in whole.undecidable]
+        whole.undecidable += [
+            f"{r.target} {r.relation}"
+            + (
+                f" {signs.get(r.op or '', '')}{r.value:g}{units.get(r.relation, '')}"
+                if r.value is not None
+                else ""
+            )
+            for r in structure.relations
+        ]
+        for name in structure.uses:
+            other = known.get(name.casefold())
+            if other is None:
+                # A concept it is made of that no definition says (removed, or never defined):
+                # what it adds is not known.
+                whole.undecidable.append(name)
+            else:
+                read(other)
 
-    for term in found:
-        add(term)
-    return every
+    read(term)
+    if whole.table is None and len(tables) == 1:
+        whole.table = next(iter(tables))
+    if len(tables) > 1:
+        whole.undecidable.append(", ".join(sorted(tables)))
+    return whole
+
+
+def _definition_condition(c: Condition) -> DefinitionCondition:
+    return DefinitionCondition(table=c.table, column=c.column, op=c.op, value=c.value)
+
+
+def _parts(whole: Whole) -> Parts:
+    return conditions_parts(whole.conditions, whole.table)
+
+
+def _disjoint(whole: Whole, c: Condition) -> bool:
+    """No thing the definition names meets the question's condition: the question counts
+    outside of it (module doc). One the code placed is no condition of the question's."""
+    if c.via or c.code_set or c.defined is not None:
+        return False
+    parts = _parts(whole)
+    key = (c.table, c.column)
+    op = c.op.lower()
+    values = {str(v) for v in (c.value if isinstance(c.value, list) else [c.value])}
+    if op in ("!=", "not in"):
+        return key in parts.values and parts.values[key] <= values
+    if op == "is null":
+        return key in parts.values or key in parts.intervals
+    met = conditions_parts([*whole.conditions, _definition_condition(c)], whole.table)
+    return any(w.split("|")[1:2] == [c.column] for w in contradiction(met))
+
+
+@dataclass(frozen=True)
+class Use:
+    """A defined concept the question uses: outside of it or within, and where (None: the
+    question's whole spec; else the index of the one figure)."""
+
+    term: TermKnowledge
+    out: bool
+    listed: bool
+    measure: int | None = None
+
+
+def _own_filters(spec: QuerySpec) -> list[Condition]:
+    return [*spec.filters, *(spec.over.filters if spec.over else [])]
+
+
+def uses(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> list[Use]:
+    """The defined concepts the question uses (module doc), each once where it is used."""
+    known = defined(snapshot)
+    if not known:
+        return []
+    found: list[Use] = []
+
+    def listed(names: list[str], out: bool, measure: int | None) -> None:
+        own = spec.measures[measure].filters if measure is not None else _own_filters(spec)
+        for name in names:
+            term = known.get(name.casefold())
+            if term is not None and not any(
+                u.term.term == term.term and u.measure == measure for u in found
+            ):
+                # Within it and a condition leaving none of its things: no question asks for
+                # nothing; the model said "outside of it" in a condition of its own.
+                out = out or any(_disjoint(whole_of(snapshot, term), c) for c in own)
+                found.append(Use(term, out=out, listed=True, measure=measure))
+
+    listed(spec.excluded_terms, True, None)
+    listed(spec.used_terms, False, None)
+    for i, m in enumerate(spec.measures):
+        listed(m.excluded_terms, True, i)
+        listed(m.used_terms, False, i)
+    for term in _said_in(known, question):
+        if any(u.term.term == term.term for u in found):
+            continue
+        # Named, made part of one listed (its own parts are that one's): not again.
+        if any(term.term in _made_of(snapshot, u.term) for u in found):
+            continue
+        whole = whole_of(snapshot, term)
+        out = any(_disjoint(whole, c) for c in _own_filters(spec))
+        found.append(Use(term, out=out, listed=False))
+    return found
+
+
+def _made_of(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> set[str]:
+    known = defined(snapshot)
+    seen: set[str] = set()
+    stack = list(term.structure.uses if term.structure else [])
+    while stack:
+        name = stack.pop()
+        other = known.get(name.casefold())
+        if other is None or other.term in seen:
+            continue
+        seen.add(other.term)
+        stack += other.structure.uses if other.structure else []
+    return seen
+
+
+def named(snapshot: KnowledgeSnapshot, spec: QuerySpec | None, question: str) -> list[str]:
+    """The defined concepts a question uses, by their term: those its spec lists, those its
+    words name (answer._held reads it, the spec or none)."""
+    spec = spec or QuerySpec(answerable=False)
+    return [u.term.term for u in uses(snapshot, spec, question)]
 
 
 class _Placed(BaseModel):
     conditions: list[Condition]
     rows_in: list[RowsIn]
     notes: list[Note]
+    undated: list[str]
 
 
 def _time_value(snapshot: KnowledgeSnapshot, table_id: str, column: str, day: date) -> str | None:
@@ -127,8 +277,8 @@ def _time_column(snapshot: KnowledgeSnapshot, related: DefinitionRelated) -> str
     return clock_column(snapshot.metrics, table) if table else None
 
 
-def _condition(c: DefinitionCondition) -> Condition:
-    return Condition(table=c.table, column=c.column, op=c.op, value=c.value)  # type: ignore[arg-type]
+def _condition(c: DefinitionCondition, term: str) -> Condition:
+    return Condition(table=c.table, column=c.column, op=c.op, value=c.value, defined=term)  # type: ignore[arg-type]
 
 
 def _said(snapshot: KnowledgeSnapshot, c: DefinitionCondition) -> str:
@@ -139,25 +289,28 @@ def _said(snapshot: KnowledgeSnapshot, c: DefinitionCondition) -> str:
     return f"{column} {_SIGNS.get(c.op, c.op)} {', '.join(values)}"
 
 
-def _placed(snapshot: KnowledgeSnapshot, term: TermKnowledge, end: date) -> _Placed:
-    """What the definition holds a spec to: its conditions, its rows required, and the notes
-    saying them (and what it could not place)."""
-    structure = term.structure
-    assert structure is not None
+def _placed(snapshot: KnowledgeSnapshot, whole: Whole, end: date, out: bool) -> _Placed:
+    """What the definition holds a spec to within it: its conditions, its rows required, the
+    notes saying them (none when counted outside of it: the complement says itself), and the
+    rows whose days no column tells."""
+    term = whole.term.term
     names = note_names(snapshot)
-    conditions = [_condition(c) for c in structure.conditions]
+    conditions = [_condition(c, term) for c in whole.conditions]
     notes: list[Note] = []
-    if structure.conditions:
+    if whole.conditions and not out:
         notes.append(
             note(
                 "defined.conditions",
-                term=term.term,
-                conditions=", ".join(_said(snapshot, c) for c in structure.conditions),
+                term=term,
+                conditions=", ".join(_said(snapshot, c) for c in whole.conditions),
             )
         )
     rows: list[RowsIn] = []
-    for related in structure.related_rows:
-        filters = [_condition(c) for c in related.conditions]
+    undated: list[str] = []
+    for related in whole.related:
+        filters = [
+            _condition(c, term).model_copy(update={"defined": None}) for c in related.conditions
+        ]
         other = names.get(related.table, related.table)
         code = "defined.no_rows" if related.absent else "defined.rows"
         if related.within_days:
@@ -170,71 +323,71 @@ def _placed(snapshot: KnowledgeSnapshot, term: TermKnowledge, end: date) -> _Pla
                 else None
             )
             if column is None or low is None or high is None:
-                notes.append(
-                    note("defined.undated", term=term.term, other=other, days=related.within_days)
-                )
+                undated.append(f"{other} {related.within_days}일")
                 continue
             filters += [
                 Condition(table=related.table, column=column, op=">=", value=low),
                 Condition(table=related.table, column=column, op="<", value=high),
             ]
-            notes.append(note(code, term=term.term, other=other, start=str(start), end=str(end)))
+            if not out:
+                notes.append(note(code, term=term, other=other, start=str(start), end=str(end)))
             held = next((t for t in snapshot.tables if t.id == related.table), None)
             newest = newest_day(held) if held is not None else None
             if newest is not None and newest < end:
                 # Days past the data are no rows: said, never moved to the data's own days.
-                notes.append(
-                    note("defined.data_ends", term=term.term, other=other, newest=str(newest))
-                )
-        else:
-            notes.append(note(f"{code}_ever", term=term.term, other=other))
+                notes.append(note("defined.data_ends", term=term, other=other, newest=str(newest)))
+        elif not out:
+            notes.append(note(f"{code}_ever", term=term, other=other))
         rows.append(
             RowsIn(
                 table=related.table,
                 filters=filters,
                 present=not related.absent,
-                subject=structure.table,
+                subject=whole.table,
                 within="ever",
+                defined=term,
             )
         )
-    if unsaid := _unsaid(snapshot, term):
-        notes.append(note("defined.unplaced", term=term.term, parts=unsaid))
-    return _Placed(conditions=conditions, rows_in=rows, notes=notes)
+    return _Placed(conditions=conditions, rows_in=rows, notes=notes, undated=undated)
 
 
-def _unsaid(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> str:
-    """What of the definition no column says, in words: its words left unsaid, and each
-    relation it is put in (no relation is realized over the data yet), with its value."""
-    structure = term.structure
-    assert structure is not None
-    units = {r.name: r.parameter.unit for r in snapshot.relation_types if r.parameter}
-    signs = {"<=": "≤", ">=": "≥", "=": "="}
-    related = [
-        f"{r.target} {r.relation}"
-        + (
-            f" {signs.get(r.op or '', '')}{r.value:g}{units.get(r.relation, '')}"
-            if r.value is not None
-            else ""
-        )
-        for r in structure.relations
-    ]
-    return ", ".join([*structure.unmapped, *related])
+# A condition's complement among its table's rows, a row of no value among them: these lower
+# so (plan/lower_values: "≠" is "no value, or another"); a bound's would leave them out.
+_OPPOSITE = {
+    "=": "!=",
+    "!=": "=",
+    "in": "not in",
+    "not in": "in",
+    "like": "not like",
+    "not like": "like",
+    "is null": "is not null",
+    "is not null": "is null",
+}
 
 
-def _holders(spec: QuerySpec) -> list[QuerySpec | InnerQuery | Measure]:
-    inner: list[QuerySpec | InnerQuery | Measure] = [spec.over] if spec.over else []
-    return [*(spec.over.measures if spec.over else []), *spec.measures, *inner, spec]
+def _complement(whole: Whole, placed: _Placed) -> tuple[list[Condition], list[RowsIn]] | None:
+    """Those outside of the concept (module doc): its one condition the other way, or its one
+    rows requirement the other way; None when the spec cannot say it (several parts, a bound)."""
+    if len(placed.conditions) == 1 and not placed.rows_in:
+        [c] = placed.conditions
+        if c.op not in _OPPOSITE:
+            return None
+        return [c.model_copy(update={"op": _OPPOSITE[c.op]})], []
+    if not placed.conditions and len(placed.rows_in) == 1:
+        [rows] = placed.rows_in
+        return [], [rows.model_copy(update={"present": not rows.present}, deep=True)]
+    return None
 
 
-def _holds(
-    holder: QuerySpec | InnerQuery | Measure, columns: set[tuple[str, str]], tables: set[str]
-) -> bool:
-    return any((c.table, c.column) in columns for c in holder.filters) or any(
-        r.table in tables for r in holder.rows_in
-    )
+def _holder(spec: QuerySpec, use: Use) -> QuerySpec | InnerQuery | Measure:
+    if use.measure is not None:
+        return spec.measures[use.measure]
+    return spec.over if spec.over else spec
 
 
-def _broken_down(spec: QuerySpec, columns: set[tuple[str, str]], tables: set[str]) -> bool:
+def _broken_down(spec: QuerySpec, whole: Whole) -> bool:
+    columns = {(c.table, c.column) for c in whole.conditions}
+    tables = {r.table for r in whole.related}
     dimensions = [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]
     return any(
         (d.table, d.column) in columns or (d.rows_in is not None and d.rows_in.table in tables)
@@ -247,41 +400,134 @@ def _end(spec: QuerySpec, today: date) -> date:
     return period.end if period is not None else today
 
 
+@dataclass(frozen=True)
+class Refused:
+    """A question a definition it uses refuses: a code of query/refusals.py and its values."""
+
+    code: str
+    params: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Defined:
+    spec: QuerySpec
+    notes: list[Note]
+    refused: Refused | None = None
+
+
+def _unplaced(spec: QuerySpec) -> QuerySpec:
+    """`spec` without what the code placed for a definition before (Condition.defined): a
+    spec kept is held to the definitions as they are now, not as they were."""
+    spec = spec.model_copy(deep=True)
+    for holder in _every_holder(spec):
+        holder.filters = [c for c in holder.filters if c.defined is None]
+        holder.rows_in = [r for r in holder.rows_in if r.defined is None]
+    return spec
+
+
+def _every_holder(spec: QuerySpec) -> list[QuerySpec | InnerQuery | Measure]:
+    inner: list[QuerySpec | InnerQuery | Measure] = [spec.over] if spec.over else []
+    return [spec, *inner, *spec.measures, *(spec.over.measures if spec.over else [])]
+
+
+def _recorded(spec: QuerySpec, use: Use) -> None:
+    """The use said in the spec's own lists: read again (a kept spec, the impact of a change),
+    it is the same use, whatever the conditions placed for it."""
+    holder: QuerySpec | Measure = spec.measures[use.measure] if use.measure is not None else spec
+    name = use.term.term
+    if use.out:
+        holder.used_terms = [t for t in holder.used_terms if t.casefold() != name.casefold()]
+        if name not in holder.excluded_terms:
+            holder.excluded_terms = [*holder.excluded_terms, name]
+    elif name not in holder.used_terms:
+        holder.used_terms = [*holder.used_terms, name]
+
+
+def _same(a: Condition, b: Condition) -> bool:
+    return a.model_copy(update={"defined": None}) == b.model_copy(update={"defined": None})
+
+
 def with_definitions(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str, today: date
-) -> tuple[QuerySpec, list[Note]]:
-    """`spec` held to the definitions of the defined concepts it uses (module doc), and the
-    notes saying each. A spec using none, or not answerable, is as it was."""
+) -> Defined:
+    """`spec` held to the definitions of the defined concepts it uses (module doc), the notes
+    saying each, or the refusal of one the data cannot decide. Whatever it placed before is
+    placed again from `snapshot`. A spec using none, or not answerable, is as it was."""
     if not spec.answerable or spec.funnel is not None:
-        return spec, []
-    terms = used(snapshot, spec, question)
-    if not terms:
-        return spec, []
-    spec = spec.model_copy(deep=True)
+        return Defined(spec, [])
+    held = _unplaced(spec)
+    known = defined(snapshot)
+    # A definition placed before that the knowledge no longer holds: what it said is not
+    # known, and taken out alone it would count more than the question asked, unsaid.
+    gone = [
+        name
+        for name in dict.fromkeys(
+            x.defined
+            for h in _every_holder(spec)
+            for x in [*h.filters, *h.rows_in]
+            if x.defined is not None
+        )
+        if name.casefold() not in known
+    ]
+    if gone:
+        return Defined(
+            held, [], Refused("defined.undecidable", {"term": gone[0], "parts": ", ".join(gone)})
+        )
+    found = uses(snapshot, held, question)
+    if not found:
+        return Defined(held if held != spec else spec, [])
+    spec = held
     said: list[Note] = []
     end = _end(spec, today)
-    for term in terms:
-        structure = term.structure
-        assert structure is not None
-        columns = {(c.table, c.column) for c in structure.conditions}
-        required = {(r.table, not r.absent) for r in structure.related_rows}
-        tables = {t for t, _ in required}
-        if not columns and not tables:
-            if unsaid := _unsaid(snapshot, term):
-                said.append(note("defined.unplaced", term=term.term, parts=unsaid))
+    for use in found:
+        whole = whole_of(snapshot, use.term)
+        placed = _placed(snapshot, whole, end, use.out)
+        undecidable = [*whole.undecidable, *placed.undated]
+        if undecidable:
+            return Defined(
+                spec,
+                said,
+                Refused(
+                    "defined.undecidable", {"term": use.term.term, "parts": ", ".join(undecidable)}
+                ),
+            )
+        if not use.listed and not use.out and _broken_down(spec, whole):
             continue
-        if _broken_down(spec, columns, tables):
-            continue
-        placed = _placed(snapshot, term, end)
-        holders = [h for h in _holders(spec) if _holds(h, columns, tables)]
-        if not holders:
-            holders = [spec.over if spec.over else spec]
-        for holder in holders:
-            holder.filters = [c for c in holder.filters if (c.table, c.column) not in columns] + [
-                c.model_copy() for c in placed.conditions
+        _recorded(spec, use)
+        holder = _holder(spec, use)
+        if use.out:
+            complement = _complement(whole, placed)
+            if complement is None:
+                return Defined(
+                    spec, said, Refused("defined.no_complement", {"term": use.term.term})
+                )
+            conditions, rows = complement
+            # The question's own spelling of "outside of it" (rate ≠ 4.99) is the complement's.
+            holder.filters = [c for c in holder.filters if not _disjoint(whole, c)]
+            parts = [_said(snapshot, c) for c in whole.conditions] + [
+                note_names(snapshot).get(r.table, r.table) for r in whole.related
             ]
-            holder.rows_in = [r for r in holder.rows_in if (r.table, r.present) not in required] + [
-                r.model_copy(deep=True) for r in placed.rows_in
-            ]
+            said.append(note("defined.excluded", term=use.term.term, parts=", ".join(parts)))
+        else:
+            conditions, rows = placed.conditions, placed.rows_in
+        # Beside the question's own, never in place of one; a part placed already (a concept
+        # two others are made of) once.
+        holder.filters = [
+            *holder.filters,
+            *(c for c in conditions if not any(c.defined and _same(c, o) for o in holder.filters)),
+        ]
+        holder.rows_in = [
+            *holder.rows_in,
+            *(
+                r
+                for r in rows
+                if not any(
+                    o.defined
+                    and o.model_copy(update={"defined": None})
+                    == r.model_copy(update={"defined": None})
+                    for o in holder.rows_in
+                )
+            ),
+        ]
         said.extend(n for n in placed.notes if n not in said)
-    return spec, said
+    return Defined(spec, said)

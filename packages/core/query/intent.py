@@ -40,15 +40,22 @@ def system_all() -> str:
 
 def system() -> str:
     """The prompt of knowledge that shows neither (as before them)."""
-    return without("query/intent/system-all", "query/intent/lifecycle", "query/intent/code-sets")
+    return without(
+        "query/intent/system-all",
+        "query/intent/lifecycle",
+        "query/intent/code-sets",
+        "query/intent/defined-terms",
+    )
 
 
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
-    column shows `dynamics`, the code sets' only where its catalog lists some."""
+    column shows `dynamics`, the code sets' only where its catalog lists some, the defined
+    concepts' only where a person defined one (defined_concepts)."""
     left_out = [
         *([] if shows_dynamics(snapshot) else ["query/intent/lifecycle"]),
         *([] if code_set_list(snapshot) else ["query/intent/code-sets"]),
+        *([] if any(t.structure for t in snapshot.terms) else ["query/intent/defined-terms"]),
     ]
     sent = without("query/intent/system-all", *left_out)
     if snapshot.identifier_format == "scoped-v1":
@@ -175,7 +182,16 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
     ]
     codes = {d.id: d.values for d in snapshot.code_domains if d.values}
     terms = [
+        # A concept a person defined is applied by the code as defined (defined_concepts):
+        # named here with the table of its things, never its conditions, which the model
+        # would otherwise write again in its own reading of them.
         {
+            "term": t.term,
+            **({"synonyms": t.synonyms} if t.synonyms else {}),
+            "defined": t.structure.table or "",
+        }
+        if t.structure is not None
+        else {
             "term": t.term,
             "meaning": t.meaning,
             **({"synonyms": t.synonyms} if t.synonyms else {}),

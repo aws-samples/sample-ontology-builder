@@ -209,15 +209,26 @@ def test_a_definition_naming_another_refers_to_it_never_copying_it():
             mapped=False,
             table="db.film",
             conditions=[DefinedCondition(table="db.film", column="rating", op="=", value="R")],
-            unmapped=["프리미엄 영화 중"],
+            words=[DefinedWord(word="프리미엄 영화", kind="concept")],
         )
 
     found = draft(known, "성인 프리미엄 영화는 프리미엄 영화 중 R 등급인 영화", structure)
     assert found.name == "성인 프리미엄 영화"
-    # Its own condition, and the other definition by name: a part only naming it said so.
+    # Its own condition, and the other definition by the word the model read as it.
     assert found.structure.uses == ["프리미엄 영화"]
     assert found.structure.unmapped == []
     assert [c.column for c in found.structure.conditions] == ["rating"]
+    # Review F03: a concept said in the negative is no part made of it, whatever the
+    # sentence names; the words are kept, whole, as the model left them.
+    negated = draft(
+        known,
+        "일반 영화는 프리미엄 영화가 아닌 영화",
+        lambda *a: NamedDefinition(
+            name="일반 영화", mapped=False, table="db.film", unmapped=["프리미엄 영화가 아닌"]
+        ),
+    )
+    assert negated.structure.uses == []
+    assert negated.structure.unmapped == ["프리미엄 영화가 아닌"]
 
 
 def test_a_definition_refers_only_to_concepts_defined_and_never_back_to_itself():
@@ -244,10 +255,14 @@ def test_a_definition_is_named_by_its_words_in_the_sentence_s_language_too():
         known,
         "Adult premium films are premium films rated R",
         lambda *a: NamedDefinition(
-            name="Adult premium films", mapped=False, table="db.film", unmapped=["premium films"]
+            name="Adult premium films",
+            mapped=False,
+            table="db.film",
+            words=[DefinedWord(word="premium film", kind="concept")],
         ),
     )
     assert found.name == "Adult premium films"
+    # The word read as a concept, linked by its name in the sentence's language.
     assert found.structure.uses == ["프리미엄 영화"] and found.structure.unmapped == []
 
 
@@ -282,7 +297,7 @@ def test_the_concepts_it_is_defined_by_that_nothing_says_are_named_to_define_in_
         return NamedDefinition(
             name="좋은 상권",
             mapped=False,
-            unmapped=["좋은 상권", "상권", "역세권이면서", "소비상권을 가진다"],
+            unmapped=["좋은 상권", "상권"],
             # Bare names, the model's; one already defined, and its own name, are not asked.
             words=[
                 DefinedWord(word=w, kind="concept")
@@ -292,8 +307,8 @@ def test_the_concepts_it_is_defined_by_that_nothing_says_are_named_to_define_in_
 
     found = draft(known, "좋은 상권은 역세권이면서 소비상권을 가진다", structure)
     assert found.undefined == ["역세권", "소비상권"]
-    # Its own name is no part left unsaid of it.
-    assert found.structure.unmapped == ["역세권이면서", "소비상권을 가진다"]
+    # Its own name is no part left unsaid of it; those to define are, until defined.
+    assert found.structure.unmapped == ["역세권", "소비상권"]
 
 
 def test_a_concept_defined_from_within_another_applies_before_it_in_one_change():
@@ -349,7 +364,8 @@ def test_each_word_is_the_item_the_knowledge_holds_exactly_else_offered_by_searc
         return NamedDefinition(
             name="좋은 상권",
             mapped=False,
-            unmapped=["스벅 근처", "별마트 옆"],
+            # The words themselves written twice: said once, by the words.
+            unmapped=["스벅", "근처"],
             words=[
                 DefinedWord(word="스벅", kind="individual"),
                 DefinedWord(
@@ -482,3 +498,22 @@ def test_a_unit_the_model_spells_is_one_of_the_codes_else_other():
     assert DefinedRelates(relation="거리", to="역", value=2, unit="킬로").unit == "other"
     assert DefinedRelates(relation="거리", to="역", value=2, unit="km").unit == "km"
     assert Vague(asks="근처는?", unit="미터").unit == "other"
+
+
+def test_a_concept_it_is_made_of_that_nothing_defines_yet_stays_a_part_unsaid():
+    found = draft(
+        SNAPSHOT,
+        "좋은 상권은 역세권이면서 소비상권",
+        lambda *a: NamedDefinition(
+            name="좋은 상권",
+            mapped=False,
+            words=[
+                DefinedWord(word="역세권", kind="concept"),
+                DefinedWord(word="소비상권", kind="concept"),
+            ],
+        ),
+    )
+    # To define next, and never left out of the definition kept meanwhile: saved as it is,
+    # it is not counted wider than it says (defined_concepts refuses it until defined).
+    assert found.undefined == ["역세권", "소비상권"]
+    assert found.structure.unmapped == ["역세권", "소비상권"] and not found.mapped

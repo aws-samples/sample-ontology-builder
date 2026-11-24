@@ -1,7 +1,7 @@
-"""A concept a person defined in words, counted as defined (core.query.defined_concepts): placed
-where the spec counts its rows, the model's own conditions on its columns replaced, its rows
-required present or absent in its days, the concepts it is made of followed, and what it could
-not place said; compiled and run as any spec."""
+"""A concept a person defined in words, counted as defined (core.query.defined_concepts): added
+beside the question's own conditions, never replacing one, within it or outside of it, its rows
+required present or absent in its days, the concepts it is made of followed to the end; one the
+data cannot decide refused, never counted by the rest; compiled and run as any spec."""
 
 import sys
 from datetime import UTC, date, datetime
@@ -13,9 +13,9 @@ from core.knowledge.model import (
     DefinitionStructure,
     TermKnowledge,
 )
-from core.query.defined_concepts import used, with_definitions
+from core.query.defined_concepts import Refused, named, with_definitions
 from core.query.plan import compile_plan
-from core.query.spec import Condition, Dimension, Measure, Period, QuerySpec, RowsIn
+from core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
@@ -103,151 +103,252 @@ ROWS = {
 FILMS_COUNTED = Measure(table="x.films", aggregation="count", label="영화 수")
 
 
-def counted(spec: QuerySpec, question: str):
-    held, notes = with_definitions(KNOWN, spec, question, T)
-    compiled = compile_plan(KNOWN, held, today_is=T, question=question)
-    rows = [tuple(_plain(v) for v in r) for r in _ran(loaded(KNOWN, ROWS), compiled.sql)]
-    return rows, held, [n.code for n in notes]
+def counted(spec: QuerySpec, question: str, known=KNOWN, rows=ROWS):
+    held = with_definitions(known, spec, question, T)
+    assert held.refused is None, held.refused
+    compiled = compile_plan(known, held.spec, today_is=T, question=question)
+    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(known, rows), compiled.sql)]
+    return got, held.spec, [n.code for n in held.notes]
 
 
-def test_a_condition_is_the_definition_s_whatever_the_model_read():
-    # The model read "120분 이상" as more than 120: the definition says at least.
-    guessed = QuerySpec(
-        answerable=True,
-        measures=[FILMS_COUNTED],
-        filters=[Condition(table="x.films", column="length", op=">", value="120")],
-        used_terms=["장편 영화"],
-    )
-    rows, held, notes = counted(guessed, "장편 영화는 몇 편?")
+def asked(**fields) -> QuerySpec:
+    return QuerySpec(answerable=True, measures=[FILMS_COUNTED], **fields)
+
+
+def length_at_least(value: str, defined: str | None = None) -> Condition:
+    return Condition(table="x.films", column="length", op=">=", value=value, defined=defined)
+
+
+def test_a_concept_named_is_counted_as_defined_whether_the_spec_lists_it_or_the_words_say_it():
+    rows, held, notes = counted(asked(used_terms=["장편 영화"]), "장편 영화는 몇 편?")
     assert rows == [(3,)]
-    assert held.filters == [Condition(table="x.films", column="length", op=">=", value="120")]
+    assert held.filters == [length_at_least("120", "장편 영화")]
     assert notes == ["defined.conditions"]
-    # The model naming none of it: the question's words do.
-    rows, _, _ = counted(QuerySpec(answerable=True, measures=[FILMS_COUNTED]), "장편 영화 수")
+    rows, _, _ = counted(asked(), "장편 영화 수")
+    assert rows == [(3,)]
+    rows, _, _ = counted(asked(), "How many premium films?")
     assert rows == [(3,)]
 
 
-def test_a_concept_made_of_another_is_held_to_both_and_named_in_any_of_its_words():
+def test_the_question_s_own_condition_narrows_the_concept_and_is_never_replaced():
+    # "장편 영화 중 150분 이상": 120 or more and 150 or more, f4 alone (review F02).
     rows, held, _ = counted(
-        QuerySpec(answerable=True, measures=[FILMS_COUNTED]), "성인 프리미엄 영화는 몇 편이야"
+        asked(used_terms=["장편 영화"], filters=[length_at_least("150")]),
+        "장편 영화 중 150분 이상인 영화 수",
     )
-    # R and 4.99: f1, f4. The shorter name inside the longer is not a concept of its own here,
-    # but is one of what it is made of.
-    assert rows == [(2,)]
-    assert [t.term for t in used(KNOWN, held, "성인 프리미엄 영화")] == [
-        "성인 프리미엄 영화",
-        "프리미엄 영화",
+    assert rows == [(1,)]
+    assert held.filters == [length_at_least("150"), length_at_least("120", "장편 영화")]
+    # One the definition implies is kept too: the question's, whatever the definition becomes.
+    _, held, _ = counted(asked(used_terms=["장편 영화"], filters=[length_at_least("100")]), "장편")
+    assert held.filters == [length_at_least("100"), length_at_least("120", "장편 영화")]
+
+
+def test_a_concept_made_of_another_is_both_and_the_narrower_part_is_kept():
+    longer = term(
+        "매우 긴 장편 영화",
+        DefinitionStructure(
+            table="x.films", conditions=[cond("length", ">=", "150")], uses=["장편 영화"]
+        ),
+    )
+    known = KNOWN.model_copy(update={"terms": [*KNOWN.terms, longer]})
+    # The parent's 120 does not take the child's 150 away (review F02): f4.
+    rows, held, _ = counted(asked(), "매우 긴 장편 영화는 몇 편", known)
+    assert rows == [(1,)]
+    assert held.filters == [
+        length_at_least("150", "매우 긴 장편 영화"),
+        length_at_least("120", "매우 긴 장편 영화"),
     ]
-    rows, _, _ = counted(
-        QuerySpec(answerable=True, measures=[FILMS_COUNTED]), "How many premium films?"
+    # R and 4.99: f1, f4; the shorter name inside the longer is one of what it is made of.
+    rows, _, _ = counted(asked(), "성인 프리미엄 영화는 몇 편이야")
+    assert rows == [(2,)]
+    assert named(KNOWN, None, "성인 프리미엄 영화") == ["성인 프리미엄 영화"]
+
+
+def test_outside_of_a_concept_is_its_complement_a_row_of_no_value_among_them():
+    with_unknown = {**ROWS, "x.films": [*ROWS["x.films"], ("f5", 100, None, "G")]}
+    # Listed: f2 (0.99) and f5 (no rate) are no premium film.
+    rows, held, notes = counted(
+        asked(excluded_terms=["프리미엄 영화"]), "프리미엄 영화를 제외한 영화 수", rows=with_unknown
     )
-    assert rows == [(3,)]
+    unpremium = Condition(
+        table="x.films", column="rate", op="!=", value="4.99", defined="프리미엄 영화"
+    )
+    assert rows == [(2,)]
+    assert held.filters == [unpremium]
+    assert notes == ["defined.excluded"]
+    # Named only, the model's own "≠ 4.99" (review F03): read as outside of it, its
+    # condition the complement's, never turned into the concept itself.
+    rows, held, _ = counted(
+        asked(filters=[Condition(table="x.films", column="rate", op="!=", value="4.99")]),
+        "프리미엄 영화를 제외한 영화 수",
+        rows=with_unknown,
+    )
+    assert rows == [(2,)]
+    assert held.filters == [unpremium]
+    # Recorded as the spec's own: read again, the same.
+    assert held.excluded_terms == ["프리미엄 영화"]
+    # Outside of rows required: the other way round.
+    rows, _, _ = counted(asked(excluded_terms=["휴면 영화"]), "휴면 영화가 아닌 영화 수")
+    assert rows == [(2,)]
+    # Outside of two parts at once, or of a bound (its rows of no value would be lost): refused.
+    for concept in ("성인 프리미엄 영화", "장편 영화"):
+        held = with_definitions(KNOWN, asked(excluded_terms=[concept]), f"{concept} 아닌", T)
+        assert held.refused == Refused("defined.no_complement", {"term": concept})
+
+
+def test_one_figure_s_concept_stays_on_it_and_a_listed_one_is_counted_within_its_breakdown():
+    two = QuerySpec(
+        answerable=True,
+        measures=[
+            FILMS_COUNTED.model_copy(update={"label": "장편", "used_terms": ["장편 영화"]}),
+            FILMS_COUNTED,
+        ],
+    )
+    rows, held, _ = counted(two, "장편 영화 수와 전체 영화 수")
+    assert rows == [(3, 4)]
+    assert held.filters == [] and held.measures[1].filters == []
+    # Within it, by its own column (review F10): one group of 4.99.
+    by_rate = asked(
+        used_terms=["프리미엄 영화"],
+        dimensions=[Dimension(table="x.films", column="rate", label="대여 요금")],
+    )
+    rows, _, _ = counted(by_rate, "프리미엄 영화의 대여 요금별 영화 수")
+    assert rows == [(4.99, 3)]
+    # Named only and broken down by its column: the question compares it with the rest.
+    compared = by_rate.model_copy(update={"used_terms": []})
+    held = with_definitions(KNOWN, compared, "프리미엄 영화와 나머지를 요금별로 비교", T)
+    assert (held.spec, held.notes, held.refused) == (compared, [], None)
 
 
 def test_rows_required_absent_are_read_in_the_definition_s_days_up_to_the_question_s_end():
-    spec = QuerySpec(
-        answerable=True,
-        measures=[FILMS_COUNTED],
-        # The model's guess of the same requirement, replaced.
-        rows_in=[RowsIn(table="x.rentals", present=False)],
-        used_terms=["휴면 영화"],
-    )
-    rows, held, notes = counted(spec, "휴면 영화 수")
+    rows, held, notes = counted(asked(used_terms=["휴면 영화"]), "휴면 영화 수")
     # No rental 07-02..07-31: f2 (May), f4 (06-30 23:00). f3's at 07-02 00:00 is in.
     assert rows == [(2,)]
     [kept] = held.rows_in
     assert (kept.present, kept.within, kept.subject) == (False, "ever", "x.films")
     assert [(c.op, c.value) for c in kept.filters] == [(">=", "2026-07-02"), ("<", "2026-08-01")]
     assert notes == ["defined.no_rows"]
-    # Of a question's period, its days end where the period does.
-    june = spec.model_copy(
-        update={"period": Period(start=date(2026, 6, 1), end=date(2026, 6, 30), quote="2026년 6월")}
+    june = asked(
+        used_terms=["휴면 영화"],
+        period=Period(start=date(2026, 6, 1), end=date(2026, 6, 30), quote="2026년 6월"),
     )
-    held, _ = with_definitions(KNOWN, june, "2026년 6월 휴면 영화", T)
+    held = with_definitions(KNOWN, june, "2026년 6월 휴면 영화", T).spec
     assert [c.value for c in held.rows_in[0].filters] == ["2026-06-01", "2026-07-01"]
 
 
-def test_a_breakdown_by_its_column_places_nothing_and_one_figure_s_concept_stays_on_it():
-    by_rate = QuerySpec(
-        answerable=True,
-        measures=[FILMS_COUNTED],
-        dimensions=[Dimension(table="x.films", column="rate", label="대여 요금")],
-    )
-    assert with_definitions(KNOWN, by_rate, "프리미엄 영화와 나머지 비교", T) == (by_rate, [])
-    # One figure of two the model held to it: replaced there, the other left whole.
-    two = QuerySpec(
-        answerable=True,
-        measures=[
-            FILMS_COUNTED.model_copy(
-                update={
-                    "label": "장편",
-                    "filters": [Condition(table="x.films", column="length", op=">", value="119")],
-                }
-            ),
-            FILMS_COUNTED,
-        ],
-    )
-    held, _ = with_definitions(KNOWN, two, "장편 영화 수와 전체 영화 수", T)
-    assert held.filters == [] and held.measures[1].filters == []
-    assert held.measures[0].filters == [
-        Condition(table="x.films", column="length", op=">=", value="120")
-    ]
+def test_a_definition_the_data_cannot_decide_is_refused_never_counted_by_the_rest():
+    from core.knowledge.model import DefinitionRelation
 
+    def refused(structure: DefinitionStructure, *others: TermKnowledge):
+        known = KNOWN.model_copy(update={"terms": [term("그 영화", structure), *others]})
+        return with_definitions(known, asked(), "그 영화 수", T).refused
 
-def test_what_it_cannot_place_is_said_and_a_spec_of_none_is_as_it_was():
-    near = term(
-        "역세권 영화",
+    words = refused(
+        DefinitionStructure(
+            table="x.films", conditions=[cond("rate", "=", "4.99")], unmapped=["역에서 500m 안"]
+        )
+    )
+    assert (words.code, words.params["parts"]) == ("defined.undecidable", "역에서 500m 안")
+    near = refused(
         DefinitionStructure(
             table="x.films",
-            conditions=[cond("rate", "=", "4.99")],
-            related_rows=[DefinitionRelated(table="x.films", within_days=7)],
-            unmapped=["역에서 500m 안"],
-        ),
-    )
-    known = KNOWN.model_copy(update={"terms": [near]})
-    held, notes = with_definitions(
-        known, QuerySpec(answerable=True, measures=[FILMS_COUNTED]), "역세권 영화", T
-    )
-    # No time column on films: the days are not placed, and said; the words no column says, said.
-    assert [n.code for n in notes] == ["defined.conditions", "defined.undated", "defined.unplaced"]
-    assert held.rows_in == [] and len(held.filters) == 1
-    plain = QuerySpec(answerable=True, measures=[FILMS_COUNTED])
-    assert with_definitions(KNOWN, plain, "영화 수", T) == (plain, [])
-    # Placed again, the same spec: a stored spec read once more is not changed.
-    once, _ = with_definitions(KNOWN, plain, "휴면 영화 수", T)
-    assert with_definitions(KNOWN, once, "휴면 영화 수", T)[0] == once
-
-
-def test_a_relation_of_a_definition_is_said_as_not_in_the_data_with_its_value():
-    from core.knowledge.model import DefinitionRelation, RelationParameter, RelationType
-
-    near = term(
-        "역 근처 영화",
-        DefinitionStructure(
-            table="x.films",
-            conditions=[cond("rate", "=", "4.99")],
             relations=[
                 DefinitionRelation(
                     relation="근처", target_kind="individual", target="강남역", value=300, op="<="
                 )
             ],
-        ),
+        )
     )
-    known = KNOWN.model_copy(
+    assert near.params["parts"] == "강남역 근처 ≤300"
+    # Rows of a table no column dates; a concept it is made of no definition says (review F09).
+    undated = refused(
+        DefinitionStructure(
+            table="x.films", related_rows=[DefinitionRelated(table="x.films", within_days=7)]
+        )
+    )
+    assert undated.params["parts"] == "films 7일"
+    gone = refused(DefinitionStructure(table="x.films", uses=["사라진 개념"]))
+    assert gone.params["parts"] == "사라진 개념"
+
+
+def test_a_spec_of_none_is_as_it_was_and_one_held_already_is_not_changed():
+    plain = asked()
+    assert with_definitions(KNOWN, plain, "영화 수", T) == with_definitions(KNOWN, plain, "", T)
+    assert with_definitions(KNOWN, plain, "영화 수", T).spec == plain
+    for question, spec in [
+        ("휴면 영화 수", asked()),
+        ("장편 영화 중 150분 이상", asked(filters=[length_at_least("150")])),
+        ("프리미엄 영화를 제외한 영화 수", asked(excluded_terms=["프리미엄 영화"])),
+    ]:
+        once = with_definitions(KNOWN, spec, question, T).spec
+        assert with_definitions(KNOWN, once, question, T).spec == once
+
+
+def test_a_spec_kept_is_held_to_the_definition_as_it_is_now():
+    once = with_definitions(KNOWN, asked(), "프리미엄 영화 수", T).spec
+    assert once.used_terms == ["프리미엄 영화"]
+    cheaper = term(
+        "프리미엄 영화",
+        DefinitionStructure(table="x.films", conditions=[cond("rate", "=", "0.99")]),
+    )
+    changed = KNOWN.model_copy(
+        update={"terms": [cheaper if t.term == "프리미엄 영화" else t for t in KNOWN.terms]}
+    )
+    rows, held, _ = counted(once, "프리미엄 영화 수", changed)
+    # The 4.99 placed before is taken out, 0.99 placed: f2 alone.
+    assert rows == [(1,)]
+    assert [c.value for c in held.filters] == ["0.99"]
+    # A definition placed before and gone since: refused, never counted wider unsaid.
+    gone = KNOWN.model_copy(
         update={
-            "terms": [near],
-            "relation_types": [
-                RelationType(
-                    name="근처", label="근처", domain="", range="",
-                    parameter=RelationParameter(name="거리", unit="m"),
-                )
-            ],
+            "terms": [
+                t for t in KNOWN.terms if t.term not in ("프리미엄 영화", "성인 프리미엄 영화")
+            ]
         }
-    )  # fmt: skip
-    held, notes = with_definitions(
-        known, QuerySpec(answerable=True, measures=[FILMS_COUNTED]), "역 근처 영화 수", T
     )
-    # The condition the data says is counted; the relation is said, never dropped silently.
-    assert len(held.filters) == 1
-    [unsaid] = [n for n in notes if n.code == "defined.unplaced"]
-    assert unsaid.params["parts"] == "강남역 근처 ≤300m"
+    refused = with_definitions(gone, once, "프리미엄 영화 수", T).refused
+    assert refused == Refused(
+        "defined.undecidable", {"term": "프리미엄 영화", "parts": "프리미엄 영화"}
+    )
+
+
+def test_a_change_to_a_definition_reaches_the_questions_and_the_concepts_made_of_it():
+    from core.knowledge.impact import Asked, reached, reread
+
+    cheaper = term(
+        "프리미엄 영화",
+        DefinitionStructure(table="x.films", conditions=[cond("rate", "=", "0.99")]),
+    )
+    after = KNOWN.model_copy(
+        update={"terms": [cheaper if t.term == "프리미엄 영화" else t for t in KNOWN.terms]}
+    )
+    kept = with_definitions(KNOWN, asked(), "프리미엄 영화 수", T).spec
+    [read] = reread(KNOWN, after, [Asked("q1", "프리미엄 영화 수", kept, confirmed=True)])
+    # Review F05: the same spec, read on each, is held to each one's definition.
+    assert read.how == "changes"
+    assert "4.99" in read.before_sql and "0.99" in read.after_sql
+    found = {(r.kind, r.id, r.how) for r in reached(KNOWN, after)}
+    assert ("term", "프리미엄 영화", "changed") in found
+    assert ("term", "성인 프리미엄 영화", "depends") in found
+
+
+def test_a_definition_reading_what_a_person_may_not_see_is_not_shown_to_them():
+    from core.knowledge.definitions_owl import definitions_graph
+    from core.query.firewall import DataScope, visible
+
+    def shown(scope: DataScope) -> list[str]:
+        return [t.term for t in visible(KNOWN, scope).terms]
+
+    # Review F01: no table seen, no definition (its tables, columns and values) seen.
+    assert shown(DataScope(tables=frozenset())) == []
+    # A column of its conditions kept from them: it, and every concept made of it, hidden.
+    no_rate = DataScope(denied_columns=frozenset({"x.films.rate"}))
+    assert shown(no_rate) == ["장편 영화", "휴면 영화"]
+    # Rows of a table kept from them.
+    assert shown(DataScope(tables=frozenset({"x.films"}))) == [
+        "장편 영화",
+        "프리미엄 영화",
+        "성인 프리미엄 영화",
+    ]
+    exported = definitions_graph(visible(KNOWN, no_rate)).serialize(format="turtle")
+    assert "4.99" not in exported and "rate" not in exported

@@ -128,6 +128,7 @@ export default {
       '{{table}}에는 같은 키의 행이 둘인 키가 {{keys}}개 있어, 그 키를 가리키는 행은 두 번 셌을 수 있습니다.',
   },
   defined: {
+    excluded: "'{{term}}'은(는) 정의({{parts}})에 드는 것을 빼고 셌습니다.",
     data_ends:
       "{{other}}의 자료는 {{newest}}까지라, '{{term}}' 정의의 기간 중 그 뒤의 날에는 행이 없는 것으로 셌습니다.",
     conditions: "'{{term}}'은(는) 정의대로 {{conditions}}인 것만 셌습니다.",
