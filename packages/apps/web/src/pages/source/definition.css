@@ -304,6 +304,14 @@
   min-height: 0;
 }
 
+/* The knowledge still being read: the mark drawing itself, in the middle of the window. */
+.definitions-loading {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 240px;
+}
+
 .definitions-head {
   display: grid;
   grid-template-columns: auto 1fr auto;
