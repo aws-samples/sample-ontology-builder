@@ -11,6 +11,7 @@ import {
   knowledgeApi,
   type DefinitionDraft,
   type DraftWord,
+  type ItemRef,
   type KnowledgeSnapshot,
   type TermKnowledge,
 } from '../../lib/knowledge';
@@ -143,14 +144,41 @@ export function ConceptDefineButton({
     read.reset();
   };
   const drafted = read.data;
+  // What the draft holds already, not applied yet (defined here before, or in another window):
+  // a word naming one is that one, linked, never defined or made again.
+  const pendingTerms = draft.changes.flatMap((c) =>
+    c.kind === 'term.add' && !made.some((m) => m.term.term === c.term.term) ? [c.term] : [],
+  );
+  const pendingKinds = draft.changes.flatMap((c) =>
+    c.kind === 'relation_type.add' ? [c.relation] : [],
+  );
+  const pendingItems: ItemRef[] = draft.changes.flatMap((c): ItemRef[] =>
+    c.kind === 'individual.add'
+      ? [{ kind: 'individual', id: c.individual.name, label: c.individual.name }]
+      : c.kind === 'relation_type.add'
+        ? [{ kind: 'relation', id: c.relation.name, label: c.relation.label }]
+        : [],
+  );
+  const pendingAsMade: Made[] = pendingTerms.map((term) => ({
+    term,
+    undefined: [],
+    vocabulary: [],
+  }));
+  const known = [...made, ...pendingAsMade];
   const named = (word: string) =>
-    made.some((m) => m.term.term.toLowerCase() === word.toLowerCase());
+    known.some((m) =>
+      [m.term.term, ...m.term.synonyms].some((n) => n.toLowerCase() === word.toLowerCase()),
+    );
+  const pendingNamed = (word: string) =>
+    pendingTerms.some((x) =>
+      [x.term, ...x.synonyms].some((n) => n.toLowerCase() === word.toLowerCase()),
+    );
   // Its named things and relations, and those of each defined here, as the person said.
   const words = namedWords([...(drafted?.vocabulary ?? []), ...made.flatMap((m) => m.vocabulary)]);
-  const choices = firstChoices(words, said);
+  const choices = firstChoices(words, said, pendingItems);
   // Each defined here refers to those defined here its own sentence named (two levels down).
   const linked = termsWithChoices(
-    made.map((m) => withMade(m.term, m.undefined, made)),
+    made.map((m) => withMade(m.term, m.undefined, known)),
     words,
     choices,
     values,
@@ -171,7 +199,7 @@ export function ConceptDefineButton({
       withMade(
         { term: drafted.name, structure: drafted.structure } as TermKnowledge,
         drafted.undefined ?? [],
-        made,
+        known,
       ).structure!,
       words,
       choices,
@@ -189,7 +217,7 @@ export function ConceptDefineButton({
         ...shaped.structure.unmapped,
         ...(shaped.undefined ?? []).filter(
           (w) =>
-            !made.some((m) => m.term.term.toLowerCase() === w.toLowerCase()) &&
+            !named(w) &&
             !shaped.structure.unmapped.some((u) => u.toLowerCase().includes(w.toLowerCase())),
         ),
       ],
@@ -328,8 +356,8 @@ export function ConceptDefineButton({
                 structure={found.structure}
                 parent={found.parent}
                 snapshot={snapshot}
-                terms={linked}
-                relationTypes={relationTypes}
+                terms={[...linked, ...pendingTerms]}
+                relationTypes={[...relationTypes, ...pendingKinds]}
               />
               <DefinitionInferences
                 inferences={inferences}
@@ -351,7 +379,18 @@ export function ConceptDefineButton({
                 <div className="define-next">
                   <span>{t('define.next')}</span>
                   {wanted.map((w) =>
-                    named(w) ? (
+                    pendingNamed(w) ? (
+                      // In the draft already (defined before): linked, defined again there.
+                      <span
+                        key={w}
+                        className="define-within"
+                        data-made=""
+                        title={t('define.inDraft')}
+                      >
+                        <Check size={13} aria-hidden="true" />
+                        {w}
+                      </span>
+                    ) : named(w) ? (
                       <span key={w} className="define-within" data-made="">
                         <button
                           type="button"

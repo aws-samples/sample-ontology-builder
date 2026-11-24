@@ -437,6 +437,7 @@ export default {
     incomplete: '翻訳は完了しましたが、{{count}}件が未完了です。再試行できます。',
   },
   define: {
+    inDraft: '下書きの定義を使います',
     bound: {
       atMost: '以内',
       atLeast: '以上',

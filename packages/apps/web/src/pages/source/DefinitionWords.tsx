@@ -42,9 +42,22 @@ export function namedWords(vocabulary: DraftWord[]): DraftWord[] {
 
 /** Each word as the knowledge holds it: the item said exactly, else new (an offer found by
  * a search is the person's to take). */
-export function firstChoices(words: DraftWord[], kept: WordChoices = {}): WordChoices {
+export function firstChoices(
+  words: DraftWord[],
+  kept: WordChoices = {},
+  /** Named things and relations in the draft already, not applied yet: one a word names is
+   * that one (linked), never made again. */
+  pending: ItemRef[] = [],
+): WordChoices {
   const out: WordChoices = {};
-  for (const w of words) out[fold(w.word)] = kept[fold(w.word)] ?? { to: w.match ?? 'new' };
+  for (const w of words) {
+    const inDraft = pending.find(
+      (p) =>
+        p.kind === (w.kind === 'relation' ? 'relation' : 'individual') &&
+        fold(p.id) === fold(w.word),
+    );
+    out[fold(w.word)] = kept[fold(w.word)] ?? { to: w.match ?? inDraft ?? 'new' };
+  }
   return out;
 }
 

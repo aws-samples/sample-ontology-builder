@@ -83,6 +83,10 @@ function Definitions({
   };
   // Those in the draft, not applied yet: drawn first, each in place of the one it redefines.
   const drafted = (draft?.changes ?? []).flatMap((c) => (c.kind === 'term.add' ? [c.term] : []));
+  // Relations in the draft, not applied yet: their units for the pictures.
+  const draftedKinds = (draft?.changes ?? []).flatMap((c) =>
+    c.kind === 'relation_type.add' ? [c.relation] : [],
+  );
   const waiting = new Set(drafted.map((x) => x.term));
   const terms = [
     ...[...drafted].reverse().map((term) => ({ term, pending: true })),
@@ -150,6 +154,7 @@ function Definitions({
                     parent={definitionParent(snapshot, term.structure.table)}
                     snapshot={snapshot}
                     terms={drafted}
+                    relationTypes={draftedKinds}
                   />
                 ) : (
                   <p className="definitions-meaning">{said.description}</p>

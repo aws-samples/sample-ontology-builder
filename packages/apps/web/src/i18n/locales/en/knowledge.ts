@@ -442,6 +442,7 @@ export default {
     incomplete: 'Translation finished with {{count}} still missing. You can retry.',
   },
   define: {
+    inDraft: 'Uses the definition in your draft',
     bound: {
       atMost: 'at most',
       atLeast: 'at least',
