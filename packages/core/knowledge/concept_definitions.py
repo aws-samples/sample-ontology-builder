@@ -182,6 +182,12 @@ def _fold(word: str) -> str:
     return " ".join(word.casefold().split())
 
 
+def _of_name(words: str, name: str) -> bool:
+    """`words` its name, or words of it ("상권" of "좋은 상권"; "역" is no word of "역세권")."""
+    said, own = _fold(words).split(), _fold(name).split()
+    return bool(said) and any(own[i : i + len(said)] == said for i in range(len(own)))
+
+
 def resolved(snapshot: KnowledgeSnapshot, word: DefinedWord, search: Search | None) -> DraftWord:
     """`word` as the knowledge holds it (DraftWord): exact first, then the search's."""
     kinds = _KINDS[word.kind]
@@ -339,14 +345,21 @@ def draft(
     kept = _referring(snapshot, named, meaning, structure_of(found))
     # Its own name, or a word of it ("상권" of "좋은 상권"), is what it defines: never a part
     # left unsaid of it.
-    own = [u for u in kept.unmapped if u.strip().casefold() not in named.casefold()]
+    own = [u for u in kept.unmapped if not _of_name(u, named)]
     if own != kept.unmapped:
         kept = kept.model_copy(update={"unmapped": own})
+    # A relation relating nothing the sentence says is no relation of it (a particle read
+    # as one, "으로부터"): left out.
+    relating = {
+        _fold(r.relation) for r in (found.relates if isinstance(found, NamedDefinition) else [])
+    }
     words = [
         w
         for w in (found.words if isinstance(found, NamedDefinition) else [])
+        if (w.kind != "relation" or _fold(w.word) in relating)
         # A word of its own name ("상권" of "좋은 상권") is what it defines, no part of it.
-        if w.word.strip() and _fold(w.word) not in _fold(named)
+        and w.word.strip()
+        and not _of_name(w.word, named)
     ]
     vocabulary = list({_fold(w.word): resolved(snapshot, w, search) for w in words}.values())
     # A relation's unit, when the sentence states its value with one ("500m") and the
