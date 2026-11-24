@@ -5,6 +5,7 @@ import {
   proposalsOf,
   type Change,
   type KnowledgeSnapshot,
+  type TermKnowledge,
 } from '../../lib/knowledge';
 
 // What a draft of knowledge changes is: the changes gathered, in order, and the knowledge
@@ -68,6 +69,34 @@ export function withChange(draft: SavedDraft, change: Change, fingerprint?: stri
     },
     fingerprints,
   );
+}
+
+/** The change at `index` replaced by `change`, in its place (its order kept); none there,
+ * the draft as it was. */
+export function withChangeAt(draft: SavedDraft, index: number, change: Change): SavedDraft {
+  const was = draft.changes[index];
+  if (!was) return draft;
+  const fingerprints = { ...draft.fingerprints };
+  const key = decisionKey(was);
+  if (key) delete fingerprints[key];
+  return fingerprinted(
+    { ...draft, changes: draft.changes.map((c, i) => (i === index ? change : c)) },
+    fingerprints,
+  );
+}
+
+/** The latest version of the term `name` the draft holds (a `term.add` of it, defined or
+ * defined again there), and where it is; none, undefined. */
+export function draftedTerm(
+  changes: Change[],
+  name: string,
+): { index: number; term: TermKnowledge } | undefined {
+  for (let index = changes.length - 1; index >= 0; index--) {
+    const change = changes[index];
+    if (change.kind === 'term.add' && change.term.term.toLowerCase() === name.toLowerCase())
+      return { index, term: change.term };
+  }
+  return undefined;
 }
 
 export function withoutDecision(draft: SavedDraft, key: string): SavedDraft {

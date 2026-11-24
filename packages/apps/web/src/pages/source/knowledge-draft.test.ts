@@ -2,11 +2,13 @@ import type { Change } from '../../lib/knowledge';
 import {
   baseShown,
   beginOn,
+  draftedTerm,
   emptyDraft,
   isQueued,
   movedOn,
   parseSavedDraft,
   withChange,
+  withChangeAt,
   withoutChange,
 } from './knowledge-draft';
 
@@ -97,4 +99,31 @@ test('a changed proposal cannot be accepted using an earlier content fingerprint
     metrics: [{ ...metric, proposed: { ...metric.proposed, aggregation: 'count_distinct' } }],
   } as unknown as import('../../lib/knowledge').KnowledgeSnapshot;
   expect(staleDecisions(draft, revised)).toEqual(['metric:m']);
+});
+
+test('a change replaced keeps its place; the latest version of a term in the draft is found', () => {
+  const term = (meaning: string) =>
+    ({
+      kind: 'term.add',
+      term: {
+        term: '역세권',
+        meaning,
+        synonyms: [],
+        refers: [],
+        source: '',
+        added_by: '',
+        added_at: '',
+      },
+    }) as Change;
+  const draft = { base: 3, changes: [term('first'), one, term('second'), two] };
+  expect(draftedTerm(draft.changes, '역세권')).toMatchObject({
+    index: 2,
+    term: { meaning: 'second' },
+  });
+  expect(draftedTerm(draft.changes, '없는 것')).toBeUndefined();
+  expect(withChangeAt(draft, 2, term('third'))).toEqual({
+    base: 3,
+    changes: [term('first'), one, term('third'), two],
+  });
+  expect(withChangeAt(draft, 9, term('third'))).toBe(draft);
 });

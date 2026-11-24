@@ -1,12 +1,14 @@
 import { ArrowLeft, Download, Network, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { KnowledgeLoader } from '../../components/KnowledgeLoader';
+import { LoadError } from '../../components/LoadError';
 import { spring } from '../../components/motion';
 import {
   definitionParent,
+  initialKnowledge,
   knowledgeApi,
   shown,
   type InferenceSaid,
@@ -19,6 +21,7 @@ import { DefinitionInferences } from '../source/DefinitionInferences';
 import { DefinitionTree } from '../source/DefinitionTree';
 import { DraftBar } from '../source/DraftBar';
 import { DraftProvider, useDraft } from '../source/DraftContext';
+import { kindOfChange } from '../source/knowledge-edits';
 import '../source/definition.css';
 
 /**
@@ -30,14 +33,26 @@ import '../source/definition.css';
 export function DefinitionsView({
   projectId,
   snapshot,
+  error,
+  onRetry,
   canEdit,
 }: {
   projectId: string;
-  snapshot: KnowledgeSnapshot | undefined;
+  /** The active knowledge; null when none is applied yet (a new project), undefined while
+   * it is read. */
+  snapshot: KnowledgeSnapshot | null | undefined;
+  /** Why reading it failed (never its absence: that is a null snapshot). */
+  error?: unknown;
+  onRetry?: () => void;
   canEdit: boolean;
 }) {
   const { t } = useTranslation('common');
-  if (!snapshot)
+  // Nothing applied yet is an empty knowledge to define the first concept on (the draft is
+  // begun on it, version 0, as the server's is); a failed read is said as one, never empty.
+  const empty = useMemo(() => initialKnowledge(projectId), [projectId]);
+  const basis = snapshot === null ? empty : snapshot;
+  if (!basis && error) return <LoadError error={error} onRetry={onRetry} />;
+  if (!basis)
     return (
       <div className="definitions-loading">
         <KnowledgeLoader label={t('loading')} />
@@ -45,7 +60,7 @@ export function DefinitionsView({
     );
   return (
     <DraftProvider projectId={projectId} canApply={canEdit}>
-      <Definitions projectId={projectId} snapshot={snapshot} canEdit={canEdit} />
+      <Definitions projectId={projectId} snapshot={basis} canEdit={canEdit} />
     </DraftProvider>
   );
 }
@@ -76,19 +91,12 @@ function Definitions({
         : [],
     ),
   );
+  // Onto its latest version: one defined again in the draft is kept, said a kind of it too.
   const take = (i: InferenceSaid) => {
-    const term = known.find((x) => x.term === i.term);
-    if (!term?.structure || !draft) return;
-    draft.add({
-      kind: 'term.add',
-      term: {
-        ...term,
-        structure: {
-          ...term.structure,
-          broader: [...new Set([...(term.structure.broader ?? []), i.other])],
-        },
-      },
-    });
+    const taken = draft && kindOfChange(draft.changes, known, i.term, i.other);
+    if (!taken) return;
+    if (taken.index === null) draft.add(taken.change);
+    else draft.replace(taken.index, taken.change);
   };
   // Those in the draft, not applied yet: drawn first, each in place of the one it redefines.
   const drafted = (draft?.changes ?? []).flatMap((c) => (c.kind === 'term.add' ? [c.term] : []));

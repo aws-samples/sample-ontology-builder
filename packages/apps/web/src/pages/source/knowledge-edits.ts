@@ -7,6 +7,7 @@ import type {
   TableKnowledge,
   TermKnowledge,
 } from '../../lib/knowledge';
+import { draftedTerm } from './knowledge-draft';
 
 // What each edit form means as changes to the draft: only what was changed is sent, and
 // a form that changes two kinds of thing (a column's words and its exclusion, a concept's
@@ -173,15 +174,20 @@ export function metricAdd(table: TableKnowledge, metric: MetricDraft, now: numbe
 
 /** A word a person adds from the form: who added it and when are the server's (minted). */
 /** A concept defined in words, as confirmed: a term holding its structure, its refers the
- * draft's (the knowledge makes them again from the structure, concept_definitions). */
+ * draft's (the knowledge makes them again from the structure, concept_definitions). One
+ * defined again (`before`, the term it replaces) keeps what the sentence does not say of
+ * it: its forms in other languages (settled again when published, forms.settled), the
+ * meaning it is linked to, its default scope or filter. */
 export function definitionAdd(
   draft: DefinitionDraft,
   edited: { name: string; synonyms: string },
   now: Date,
+  before?: TermKnowledge,
 ): Change {
   return {
     kind: 'term.add',
     term: {
+      ...before,
       term: edited.name.trim(),
       meaning: draft.meaning,
       synonyms: words(edited.synonyms),
@@ -190,6 +196,36 @@ export function definitionAdd(
       source: '',
       added_by: '',
       added_at: now.toISOString(),
+    },
+  };
+}
+
+/**
+ * The term `name` said a kind of `other` as well (an inference confirmed), on its latest
+ * version: the one defined again in the draft, not applied yet (`index`: replaced in its
+ * place, never followed by a second of it that would undo it), else the one kept (`index`
+ * null: added). Null when it is no defined concept.
+ */
+export function kindOfChange(
+  changes: Change[],
+  kept: TermKnowledge[],
+  name: string,
+  other: string,
+): { index: number | null; change: Change } | null {
+  const pending = draftedTerm(changes, name);
+  const term = pending?.term ?? kept.find((x) => x.term === name);
+  if (!term?.structure) return null;
+  return {
+    index: pending?.index ?? null,
+    change: {
+      kind: 'term.add',
+      term: {
+        ...term,
+        structure: {
+          ...term.structure,
+          broader: [...new Set([...(term.structure.broader ?? []), other])],
+        },
+      },
     },
   };
 }
