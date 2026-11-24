@@ -15,7 +15,7 @@ from core.knowledge.concept_definitions import Draft, InferenceSaid, Search, dra
 from core.knowledge.concept_inference import inferred
 from core.knowledge.definition_structure import StructuredDefinition, structured
 from core.knowledge.definitions_owl import definitions_graph, shapes_graph
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, structure_problems
 from core.query.firewall import visible
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge import Knowledge
@@ -95,6 +95,10 @@ def definition_inferences(
     may read with the draft's in place of those they define again: a kind of which, the
     same, or no thing at all. Offered; nothing is written."""
     require(projects, project_id, principal.sub, Role.VIEWER)
+    for term in body.drafted:
+        if term.structure is not None and (problems := structure_problems(term.structure)):
+            parts = "; ".join(problems)
+            raise HTTPException(422, f"{term.term}: 정의를 읽을 수 없습니다 ({parts})")
     snapshot = visible(
         _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
     )

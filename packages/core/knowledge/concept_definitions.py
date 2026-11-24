@@ -85,6 +85,24 @@ def refers_of(structure: DefinitionStructure) -> list[TermRef]:
     return [TermRef(table=t, column=c, values=v) for (t, c), v in values.items()]
 
 
+def said_by_refers(structure: DefinitionStructure) -> bool:
+    """The definition is exactly its refers (refers_of): conditions of its own table only, one
+    of `=` or `in` per column, nothing else (no rows, no concept it is made of, no relation, no
+    words unsaid). Only such a one is read whole where a term is read by its refers (a default
+    filter, query/default_filter.py); any other would be read in part."""
+    columns = [c.column for c in structure.conditions]
+    return (
+        structure.table is not None
+        and bool(structure.conditions)
+        and all(applied(c) and c.table == structure.table for c in structure.conditions)
+        and len(set(columns)) == len(columns)
+        and not structure.related_rows
+        and not structure.uses
+        and not structure.relations
+        and not structure.unmapped
+    )
+
+
 class Parent(BaseModel):
     """What a definition is a kind of: the concept identified on its table, else the table."""
 
@@ -184,6 +202,13 @@ def _of_name(words: str, name: str) -> bool:
     """`words` its name, or words of it ("상권" of "좋은 상권"; "역" is no word of "역세권")."""
     said, own = _fold(words).split(), _fold(name).split()
     return bool(said) and any(own[i : i + len(said)] == said for i in range(len(own)))
+
+
+def _names_it(words: str, name: str) -> bool:
+    """`words` the name itself, or its last word (what the name says it is: "상권" of "좋은
+    상권"), never another word of it."""
+    said, own = _fold(words).split(), _fold(name).split()
+    return bool(said) and bool(own) and (said == own or said == own[-1:])
 
 
 def resolved(snapshot: KnowledgeSnapshot, word: DefinedWord, search: Search | None) -> DraftWord:
@@ -308,9 +333,10 @@ def draft(
     # those defined by `resolved`), never a name found inside the sentence: "프리미엄 영화가
     # 아닌" names one and is no part made of it.
     kept = structure_of(found)
-    # Its own name, or a word of it ("상권" of "좋은 상권"), is what it defines: never a part
-    # left unsaid of it.
-    own = [u for u in kept.unmapped if not _of_name(u, named)]
+    # Its own name, or the word naming what it is ("상권" of "좋은 상권"), is what it defines:
+    # never a part left unsaid of it. Another word of the name is ("popular" of "popular
+    # film" is the whole definition, review E12): kept.
+    own = [u for u in kept.unmapped if not _names_it(u, named)]
     if own != kept.unmapped:
         kept = kept.model_copy(update={"unmapped": own})
     # A relation relating nothing the sentence says is no relation of it (a particle read
@@ -364,6 +390,11 @@ def draft(
     ]
     if missing:
         kept = kept.model_copy(update={"unmapped": [*kept.unmapped, *missing]})
+    # The reading says the sentence is not all said (mapped false) and names no part left
+    # unsaid nor any word: what is not said is not known, so the sentence is (review E12:
+    # kept so, it would count every row of its table).
+    if not found.mapped and not kept.unmapped and not vocabulary and not kept.relations:
+        kept = kept.model_copy(update={"unmapped": [meaning]})
     return Draft(
         name=named,
         meaning=meaning,

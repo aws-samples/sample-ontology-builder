@@ -370,6 +370,8 @@ def test_what_the_spec_says_is_the_question_s_intent_and_its_conditions_are_all_
         )
         assert rows == [(0,)] and "defined.empty" in notes
         assert wanted in held.filters
+        # The definition's value stays in what is compiled (the answer's reviewer reads it).
+        assert any("4.99" in str(c.value) and c.defined for c in held.filters)
     # One figure of two empty by the definition: that one 0, the other counted.
     two = QuerySpec(
         answerable=True,
@@ -460,3 +462,134 @@ def test_a_definition_reading_a_hidden_one_is_hidden_with_the_refers_it_is_kept_
         t.term for t in visible(kept, DataScope(denied_columns=frozenset({"x.films.rate"}))).terms
     ]
     assert seen == ["장편 영화", "휴면 영화"]
+
+
+def test_a_concept_the_data_cannot_decide_asked_back_as_unknown_is_said_undecidable():
+    from core.knowledge.model import DefinitionRelation
+    from core.query.spec import Clarification
+
+    near = term(
+        "역 근처 영화관",
+        DefinitionStructure(
+            relations=[
+                DefinitionRelation(
+                    relation="근처", target_kind="individual", target="강남역", value=300, op="<="
+                )
+            ]
+        ),
+    )
+    known = KNOWN.model_copy(update={"terms": [*KNOWN.terms, near]})
+    # Live 11-25: the model asked what it means; the person said it, the data cannot decide it.
+    asked = QuerySpec(
+        answerable=False,
+        clarify=Clarification(kind="term", term="역 근처 영화관", question="무엇인가요?"),
+    )
+    held = with_definitions(known, asked, "역 근처 영화관은 몇 개야?", T)
+    assert held.refused == Refused(
+        "defined.undecidable", {"term": "역 근처 영화관", "parts": "강남역 근처 ≤300"}
+    )
+    # A word asked back that no definition is: asked as it was.
+    other = asked.model_copy(
+        update={"clarify": Clarification(kind="term", term="인기작", question="?")}
+    )
+    assert with_definitions(known, other, "인기작", T).refused is None
+
+
+def test_a_concept_is_listed_or_said_by_any_name_it_goes_by_never_inside_another_word():
+    import unicodedata
+
+    # Review E01: listed by its synonym, within or outside of it, on one figure.
+    rows, _, _ = counted(asked(excluded_terms=["premium film"]), "films other than premium ones")
+    assert rows == [(1,)]
+    two = QuerySpec(
+        answerable=True,
+        measures=[
+            FILMS_COUNTED.model_copy(update={"used_terms": ["premium film"]}),
+            FILMS_COUNTED.model_copy(update={"label": "전체"}),
+        ],
+    )
+    assert counted(two, "number of premium ones and of all films")[0] == [(3, 4)]
+    # Review E02: said without its space, or in another Unicode form, it is named.
+    assert named(KNOWN, None, "프리미엄영화 수") == ["프리미엄 영화"]
+    nfd = unicodedata.normalize("NFD", "프리미엄 영화 수")
+    assert named(KNOWN, None, nfd) == ["프리미엄 영화"]
+    # A particle or a plural after it, still it.
+    assert named(KNOWN, None, "프리미엄 영화를 세줘") == ["프리미엄 영화"]
+    assert named(KNOWN, None, "How many premium films?") == ["프리미엄 영화"]
+    # Begun inside another word, or inside another term's name: not it.
+    assert named(KNOWN, None, "비프리미엄 영화 수") == []
+    assert named(KNOWN, None, "How many non-premium films?") == []
+    plain = TermKnowledge(
+        term="일반 프리미엄 영화 목록", meaning="목록", source="person", added_by="a", added_at=AT
+    )
+    with_plain = KNOWN.model_copy(update={"terms": [*KNOWN.terms, plain]})
+    assert named(with_plain, None, "일반 프리미엄 영화 목록 보여줘") == []
+
+
+def test_a_funnel_using_a_defined_concept_is_refused_never_counted_without_it():
+    from core.query.spec import Funnel, Step
+
+    funnel = QuerySpec(
+        answerable=True,
+        used_terms=["프리미엄 영화"],
+        funnel=Funnel(
+            table="x.rentals",
+            subject="film_id",
+            time="rented_at",
+            steps=[Step(label="첫 대여"), Step(label="다시 대여")],
+        ),
+    )
+    # Review E03.
+    held = with_definitions(KNOWN, funnel, "프리미엄 영화의 첫 대여 → 재대여 퍼널", T)
+    assert held.refused == Refused("defined.funnel", {"term": "프리미엄 영화"})
+
+
+def test_a_named_thing_of_a_hidden_concept_is_said_of_none_and_a_relation_to_one_hidden():
+    from core.knowledge.model import Concept, ConceptBinding, DefinitionRelation, Individual
+    from core.query.firewall import DataScope, visible
+
+    store = Concept(
+        name="store",
+        label="매장",
+        bindings=[ConceptBinding(table="x.rentals", columns=["rental_id"])],
+    )
+    near = term(
+        "매장 근처 영화",
+        DefinitionStructure(
+            table="x.films",
+            relations=[DefinitionRelation(relation="근처", target_kind="concept", target="store")],
+        ),
+    )
+    known = KNOWN.model_copy(
+        update={
+            "concepts": [store],
+            "terms": [*KNOWN.terms, near],
+            "individuals": [
+                Individual(name="스타벅스", kind_of="프리미엄 영화"),
+                Individual(name="강남점", kind_of="store"),
+            ],
+        }
+    )
+    # Review E10: rate and rentals kept from them; 프리미엄 영화 and store hidden.
+    seen = visible(
+        known,
+        DataScope(tables=frozenset({"x.films"}), denied_columns=frozenset({"x.films.rate"})),
+    )
+    assert [(i.name, i.kind_of) for i in seen.individuals] == [("스타벅스", None), ("강남점", None)]
+    assert "매장 근처 영화" not in [t.term for t in seen.terms]
+
+
+def test_a_figure_of_its_own_value_beside_a_concept_of_the_whole_question_is_counted_empty():
+    rate = Condition(table="x.films", column="rate", op="=", value="0.99")
+    spec = QuerySpec(
+        answerable=True,
+        used_terms=["프리미엄 영화"],
+        measures=[
+            FILMS_COUNTED.model_copy(update={"label": "0.99", "filters": [rate]}),
+            FILMS_COUNTED.model_copy(update={"label": "프리미엄"}),
+        ],
+    )
+    # Review E11: refused as two values at once before; now (0, 3).
+    rows, held, _ = counted(spec, "프리미엄 영화 중 대여료 0.99인 수와 프리미엄 영화 수")
+    assert rows == [(0, 3)]
+    assert held.filters == []

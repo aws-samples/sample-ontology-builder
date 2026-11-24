@@ -166,3 +166,28 @@ def test_the_concepts_defined_are_served_as_owl_and_shacl_of_what_the_asker_read
     shacl = client.get(f"{root}?form=shacl", headers=as_user("alice"))
     assert shacl.status_code == 200
     assert client.get(root, headers=as_user("mallory")).status_code in {403, 404}
+
+
+def test_a_drafted_definition_the_query_cannot_read_is_refused_not_a_server_error(
+    app, client, as_user
+):
+    from datetime import UTC, datetime
+
+    from core.knowledge.model import DefinitionCondition, DefinitionStructure, TermKnowledge
+
+    pid = project(client, as_user)
+    publish_snapshot(app, pid, terms=[])
+    odd = TermKnowledge(
+        term="이상", meaning="이상", source="person", added_by="alice", added_at=datetime.now(UTC),
+        structure=DefinitionStructure(
+            table="crm.customers",
+            conditions=[DefinitionCondition(table="crm.customers", column="id", op=">=", value=[])],
+        ),
+    )  # fmt: skip
+    # Review E06: an IndexError (500) before.
+    got = client.post(
+        f"/projects/{pid}/knowledge/definitions/inferences",
+        json={"drafted": [odd.model_dump(mode="json")]},
+        headers=as_user("alice"),
+    )
+    assert got.status_code == 422, got.text

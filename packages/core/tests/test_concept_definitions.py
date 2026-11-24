@@ -517,3 +517,31 @@ def test_a_concept_it_is_made_of_that_nothing_defines_yet_stays_a_part_unsaid():
     # it is not counted wider than it says (defined_concepts refuses it until defined).
     assert found.undefined == ["역세권", "소비상권"]
     assert found.structure.unmapped == ["역세권", "소비상권"] and not found.mapped
+
+
+def test_a_word_of_its_name_that_is_its_definition_is_kept_unsaid_and_so_is_one_not_explained():
+    # Review E12: "popular" is the whole definition of "popular film": left out, every film.
+    found = draft(
+        SNAPSHOT,
+        "A popular film is a film that is popular",
+        lambda *a: NamedDefinition(
+            name="popular film", mapped=False, table="db.film", unmapped=["popular"]
+        ),
+    )
+    assert found.structure.unmapped == ["popular"]
+    # Its name, or what it is, is still none ("film" of "popular film").
+    named = draft(
+        SNAPSHOT,
+        "A popular film is a film",
+        lambda *a: NamedDefinition(
+            name="popular film", mapped=False, table="db.film", unmapped=["film", "popular film"]
+        ),
+    )
+    assert named.structure.unmapped == ["A popular film is a film"]
+    # Not all said, and nothing named as unsaid: the sentence is.
+    silent = draft(
+        SNAPSHOT,
+        "인기 영화는 사람들이 좋아하는 영화",
+        lambda *a: NamedDefinition(name="인기 영화", mapped=False, table="db.film"),
+    )
+    assert silent.structure.unmapped == ["인기 영화는 사람들이 좋아하는 영화"]

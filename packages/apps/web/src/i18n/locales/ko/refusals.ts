@@ -51,6 +51,7 @@ export default {
   'data.join_unmet_scope':
     '질문의 기본 범위(기본 필터)에 드는 {{start_label}}의 행은 {{goal_label}}의 행과 이어지지 않습니다: 그 사이의 조인({{joins}})은 이 범위의 행을 하나도 잇지 못한다고 측정됐습니다. 데이터가 이 범위에서 이 둘을 잇지 않아, 다른 식으로 계산해도 답이 나오지 않습니다.',
   'date.form_unknown': '{{column}}의 날짜 형식을 몰라 {{use}}(으)로 읽을 수 없습니다.',
+  'defined.funnel': "'{{term}}'의 정의를 단계별 도달(퍼널) 계산에는 아직 적용하지 못합니다.",
   'defined.no_complement':
     "'{{term}}'을(를) 빼고 세려면 그 정의의 반대가 필요한데, 이 정의의 반대는 아직 셀 수 없습니다.",
   'defined.paths':

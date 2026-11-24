@@ -102,6 +102,8 @@ def _condition(
     g: Graph, snapshot: KnowledgeSnapshot, condition: DefinitionCondition
 ) -> BNode | None:
     prop = column_property(snapshot, condition.table, condition.column)
+    # Every entity it uses declared in this graph (review E13): standalone OWL 2 DL.
+    g.add((prop, RDF.type, OWL.DatatypeProperty))
     datatype = _datatype(snapshot, condition)
     op = condition.op.lower()
     values = condition.value if isinstance(condition.value, list) else [condition.value]
@@ -197,6 +199,7 @@ def _defined(g: Graph, snapshot: KnowledgeSnapshot, term: TermKnowledge, units: 
     whole = not structure.unmapped and not structure.related_rows
     if structure.table:
         parts.append(table_class(snapshot, structure.table))
+        g.add((table_class(snapshot, structure.table), RDF.type, OWL.Class))
     for condition in structure.conditions:
         restriction = _condition(g, snapshot, condition)
         if restriction is None:
@@ -206,8 +209,10 @@ def _defined(g: Graph, snapshot: KnowledgeSnapshot, term: TermKnowledge, units: 
             parts.append(restriction)
     for used in structure.uses:
         parts.append(term_class(snapshot, used))
+        g.add((term_class(snapshot, used), RDF.type, OWL.Class))
     for related in structure.relations:
         prop = relation_type_property(snapshot.project_id, related.relation)
+        g.add((prop, RDF.type, OWL.ObjectProperty))
         restriction = (
             _restriction(g, prop, OWL.hasValue, individual_iri(snapshot, related.target))
             if related.target_kind == "individual"
@@ -237,6 +242,13 @@ def _defined(g: Graph, snapshot: KnowledgeSnapshot, term: TermKnowledge, units: 
         g.add((node, KN.rows, Literal(_rows(related))))
     for broader in structure.broader:
         g.add((node, RDFS.subClassOf, term_class(snapshot, broader)))
+        g.add((term_class(snapshot, broader), RDF.type, OWL.Class))
+    # Each class a relation is to, declared (an individual is, where it is a NamedIndividual).
+    for related in structure.relations:
+        if related.target_kind == "concept":
+            g.add((concept_class(snapshot, related.target), RDF.type, OWL.Class))
+        elif related.target_kind == "term":
+            g.add((term_class(snapshot, related.target), RDF.type, OWL.Class))
     said = OWL.equivalentClass if whole else RDFS.subClassOf
     if len(parts) == 1:
         g.add((node, said, parts[0]))
@@ -285,6 +297,35 @@ def _sparql(
     return None
 
 
+def _day_of(snapshot: KnowledgeSnapshot, related: DefinitionRelated) -> tuple[URIRef, str] | None:
+    """The time column of the rows a definition counts within days, as the query reads it (its
+    own, else the table's clock column), and its value as the day it falls on (the start of
+    that day, UTC: a date, a time and a text date compare alike with NOW()); None when no
+    column, or a form no day is read of."""
+    from core.knowledge.days import clock_column
+    from core.knowledge.sql import date_form
+
+    table = next((t for t in snapshot.tables if t.id == related.table), None)
+    if table is None:
+        return None
+    name = related.time_column or clock_column(snapshot.metrics, table)
+    column = next((c for c in table.columns if c.name == name), None) if name else None
+    if column is None:
+        return None
+    kind = column.type.lower()
+    form = date_form(table, column)
+    if kind.startswith(("date", "timestamp")) or form in ("iso_date", "iso_time"):
+        day = "SUBSTR(STR(?t), 1, 10)"
+    elif form in ("compact_date", "compact_time"):
+        day = (
+            'CONCAT(SUBSTR(STR(?t), 1, 4), "-", SUBSTR(STR(?t), 5, 2), "-", SUBSTR(STR(?t), 7, 2))'
+        )
+    else:
+        return None
+    read = f'<{XSD.dateTime}>(CONCAT({day}, "T00:00:00Z"))'
+    return column_property(snapshot, related.table, column.name), read
+
+
 def shapes_graph(snapshot: KnowledgeSnapshot) -> Graph:
     """The SHACL graph of the rows the defined concepts require or bar (module doc)."""
     g = Graph()
@@ -312,11 +353,19 @@ def shapes_graph(snapshot: KnowledgeSnapshot) -> Graph:
                 g.add((shape, KN.rows, Literal(_rows(related))))
                 continue
             found = [f"?r <{join_property(snapshot, join.id)}> $this ."]
-            if related.within_days and related.time_column:
-                time = column_property(snapshot, related.table, related.time_column)
+            if related.within_days:
+                day = _day_of(snapshot, related)
+                if day is None:
+                    # Days no column here tells (no time column, a form not read): said, not
+                    # checked, never checked as rows of any day (review E07).
+                    g.add((shape, KN.rows, Literal(_rows(related))))
+                    g.add((shape, KN.unchecked, Literal(_rows(related))))
+                    continue
+                prop, read = day
                 found += [
-                    f"?r <{time}> ?t .",
-                    f'FILTER (?t >= NOW() - "P{related.within_days}D"^^<{XSD.dayTimeDuration}>)',
+                    f"?r <{prop}> ?t .",
+                    f"FILTER ({read} >= NOW() - "
+                    f'"P{related.within_days}D"^^<{XSD.dayTimeDuration}>)',
                 ]
             checks = [_sparql(snapshot, c, f"?v{i}") for i, c in enumerate(related.conditions)]
             if any(check is None for check in checks):

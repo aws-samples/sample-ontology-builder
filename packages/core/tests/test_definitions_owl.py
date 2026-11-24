@@ -178,7 +178,9 @@ def test_rows_barred_are_a_shacl_constraint_that_finds_the_customer_who_rented_l
 def URI(local: str):
     from core.knowledge.rdf import KN, _ns
 
-    return KN[local] if local in {"threshold", "unsaid", "unit"} else _ns(SNAPSHOT)[local]
+    return (
+        KN[local] if local in {"threshold", "unsaid", "unit", "unchecked"} else _ns(SNAPSHOT)[local]
+    )
 
 
 def test_a_definition_said_in_part_is_no_equivalence_and_rows_are_checked_by_every_operator():
@@ -282,3 +284,53 @@ def test_a_relation_s_value_is_no_equivalence_and_rows_compare_by_the_column_s_t
     assert violating("큰 코드 없는", ["001", "100", "2"]) == {str(URI("customer/c2"))}
     # Review R09: a value with quotes is written as one, the query read.
     assert violating("인사 없는", ['Say "Hi"', "Hi"]) == {str(URI("customer/c0"))}
+
+
+def test_rows_within_days_are_checked_on_the_query_s_time_column_by_day_whatever_its_type():
+    from datetime import date
+
+    def barred(column, time_column):
+        rental = RENTAL.model_copy(update={"columns": [RENTAL.columns[0], column]})
+        idle = defined(
+            "휴면",
+            table="db.customer",
+            related_rows=[
+                DefinitionRelated(
+                    table="db.rental", within_days=90, time_column=time_column, absent=True
+                )
+            ],
+        )
+        return SNAPSHOT.model_copy(update={"tables": [FILM, CUSTOMER, rental], "terms": [idle]})
+
+    def violating(known, values):
+        shapes = shapes_graph(known)
+        [shape] = list(shapes.subjects(SH.targetClass, term_class(known, "휴면")))
+        [constraint] = list(shapes.objects(shape, SH.sparql))
+        select = str(next(shapes.objects(constraint, SH.select)))
+        data = Graph()
+        for i, value in enumerate(values):
+            row, who = URI(f"rental/{i}"), URI(f"customer/c{i}")
+            data.add((row, join_property(known, "rental_customer"), who))
+            data.add((row, column_property(known, "db.rental", "at"), Literal(value)))
+        return {str(r[0]) for r in data.query(select.replace("$this", "?this"))}
+
+    today = date.today()
+    recent, old = today - timedelta(days=10), today - timedelta(days=200)
+    # Review E07: no time column said, the query's clock column (a time-role one) is read; a
+    # date-typed one compares by day with NOW(): the one who rented lately violates.
+    clock = ColumnKnowledge(name="at", type="date", role="time")
+    assert violating(barred(clock, None), [recent, old]) == {str(URI("customer/c0"))}
+    # No column to read days on: said, not checked as rows of any day.
+    plain = ColumnKnowledge(name="at", type="string")
+    shapes = shapes_graph(barred(plain, None))
+    assert not list(shapes.objects(None, SH.sparql))
+    assert list(shapes.objects(None, URI("unchecked")))
+
+
+def test_every_entity_the_ontology_uses_is_declared_in_it():
+    # Review E13: a reasoner reads no untyped entity.
+    g = definitions_graph(SNAPSHOT)
+    assert (column_property(SNAPSHOT, "db.film", "length"), RDF.type, OWL.DatatypeProperty) in g
+    assert (table_class(SNAPSHOT, "db.film"), RDF.type, OWL.Class) in g
+    assert (relation_type_property("p", "근처"), RDF.type, OWL.ObjectProperty) in g
+    assert (term_class(SNAPSHOT, "장편 영화"), RDF.type, OWL.Class) in g

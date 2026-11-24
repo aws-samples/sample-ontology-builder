@@ -124,7 +124,12 @@ def _add(parts: Parts, condition: DefinitionCondition) -> None:
     key = (condition.table, condition.column)
     op = condition.op.lower()
     values = condition.value if isinstance(condition.value, list) else [condition.value]
-    numbers = [_number(v) for v in values]
+    if not values:  # read nothing of (model.condition_problem): implied only by itself
+        parts.other.add((condition.table, condition.column, op, "[]"))
+        return
+    # A bound is a range of numbers only on a column of numbers: text compares as text
+    # ("15" is at least "100"), kept as itself (review E08).
+    numbers = [_number(v) if key in parts.numeric else None for v in values]
     if op in ("=", "in"):
         same = canonical if key in parts.numeric else str
         held = frozenset(same(str(v)) for v in values)

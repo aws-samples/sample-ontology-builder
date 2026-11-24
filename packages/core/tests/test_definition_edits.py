@@ -117,3 +117,169 @@ def test_a_kind_the_definitions_say_it_is_not_is_refused_and_one_they_cannot_tel
         update={"structure": wide.structure.model_copy(update={"broader": ["인기 영화"]})}
     )
     assert apply_changes(known, [TermAdd(term=said)]).terms[-1].structure.broader == ["인기 영화"]
+
+
+@pytest.mark.parametrize(
+    ("op", "value"),
+    [("~", "1"), (">=", []), ("=", ["4.99", "0.99"]), ("between", ["1"]), ("in", [])],
+)
+def test_a_condition_the_query_cannot_read_is_refused_when_kept(op, value):
+    from test_defined_concepts import term
+
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import DefinitionCondition, DefinitionStructure
+
+    # Review E06: kept, it crashed inference (IndexError) or the query (ValidationError).
+    odd = term(
+        "이상한 영화",
+        DefinitionStructure(
+            table="x.films",
+            conditions=[DefinitionCondition(table="x.films", column="length", op=op, value=value)],
+        ),
+    )
+    with pytest.raises(EditError, match="정의를 읽을 수 없습니다"):
+        apply_changes(KNOWN, [TermAdd(term=odd)])
+
+
+@pytest.mark.parametrize("days", [0, -5, 10**9])
+def test_days_of_rows_out_of_range_are_refused(days):
+    from test_defined_concepts import term
+
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import DefinitionRelated, DefinitionStructure
+
+    odd = term(
+        "기간 이상",
+        DefinitionStructure(
+            table="x.films",
+            related_rows=[
+                DefinitionRelated(table="x.rentals", within_days=days, time_column="rented_at")
+            ],
+        ),
+    )
+    with pytest.raises(EditError, match="정의를 읽을 수 없습니다"):
+        apply_changes(KNOWN, [TermAdd(term=odd)])
+
+
+def test_a_text_column_s_bounds_compare_as_text_never_as_numbers():
+    from test_defined_concepts import term
+
+    from core.knowledge.concept_inference import inferred
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import DefinitionCondition, DefinitionStructure
+
+    def on_rating(name, *bounds):
+        return term(
+            name,
+            DefinitionStructure(
+                table="x.films",
+                conditions=[
+                    DefinitionCondition(table="x.films", column="rating", op=o, value=v)
+                    for o, v in bounds
+                ],
+            ),
+        )
+
+    # Review E08: "15" is at least "100" and at most "20" as text: no contradiction.
+    kept = apply_changes(KNOWN, [TermAdd(term=on_rating("코드 범위", (">=", "100"), ("<=", "20")))])
+    assert kept.terms[-1].term == "코드 범위"
+    # Nor a kind of each other read by number order ("2" is at least "10" as text, not "5"... ).
+    a, b = on_rating("A", (">=", "10")), on_rating("B", (">=", "5"))
+    found = inferred(KNOWN.model_copy(update={"terms": [a, b]}))
+    assert not any(i.kind == "kind_of" for i in found)
+
+
+def test_a_definition_defined_again_is_refused_where_those_resting_on_it_no_longer_hold():
+    from test_defined_concepts import cond, term
+
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import DefinitionStructure
+
+    def at_least(name, value, **more):
+        return term(
+            name,
+            DefinitionStructure(table="x.films", conditions=[cond("length", ">=", value)], **more),
+        )
+
+    known = apply_changes(
+        KNOWN,
+        [
+            TermAdd(term=at_least("좋은 영화", "100")),
+            TermAdd(term=at_least("최고 영화", "140", broader=["좋은 영화"])),
+        ],
+    )
+    # Review E05: 최고 (140 or more) said a kind of 좋은, which would now be 200 or more.
+    with pytest.raises(EditError, match="최고 영화: 정의가 좋은 영화의 한 종류가 아닙니다"):
+        apply_changes(known, [TermAdd(term=at_least("좋은 영화", "200"))])
+    # One made of it, left no thing: 150 or more within less than 100.
+    made = apply_changes(
+        KNOWN,
+        [
+            TermAdd(term=at_least("좋은 영화", "100")),
+            TermAdd(term=at_least("긴 좋은 영화", "150", uses=["좋은 영화"])),
+        ],
+    )
+    below = term(
+        "좋은 영화",
+        DefinitionStructure(table="x.films", conditions=[cond("length", "<", "100")]),
+    )
+    with pytest.raises(EditError, match="긴 좋은 영화: 정의가 서로 맞지 않습니다"):
+        apply_changes(made, [TermAdd(term=below)])
+    # Defined again so they still hold: kept.
+    assert apply_changes(made, [TermAdd(term=at_least("좋은 영화", "90"))])
+
+
+def test_only_a_definition_its_refers_say_whole_is_a_default_filter():
+    from test_defined_concepts import cond, term
+
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import DefinitionStructure
+
+    both = term(
+        "프리미엄 장편",
+        DefinitionStructure(
+            table="x.films", conditions=[cond("rate", "=", "4.99"), cond("length", ">=", "120")]
+        ),
+    )
+    # Kept as an edit keeps them, with the refers made of their structures.
+    known = apply_changes(KNOWN, [TermAdd(term=PREMIUM), TermAdd(term=both)])
+    # Review E04: read by its refers, the 120 would be lost (3 films, not 2).
+    for name in ("프리미엄 장편", "성인 프리미엄 영화"):
+        with pytest.raises(EditError, match="기본 조건으로 쓸 수 없습니다"):
+            apply_changes(known, [TermUpdate(term=name, default_filter=True)])
+    kept = apply_changes(known, [TermUpdate(term="프리미엄 영화", default_filter=True)])
+    assert next(t for t in kept.terms if t.term == "프리미엄 영화").default_filter
+
+
+def test_a_concept_a_definition_is_related_to_is_kept_while_it_is_and_merged_with_it():
+    from test_defined_concepts import term
+
+    from core.knowledge.edit import ConceptMerge, ConceptRemove, TermAdd
+    from core.knowledge.model import Concept, DefinitionRelation, DefinitionStructure, RelationType
+
+    known = KNOWN.model_copy(
+        update={
+            "concepts": [Concept(name="store", label="매장"), Concept(name="shop", label="상점")],
+            "relation_types": [RelationType(name="근처", label="근처", domain="", range="")],
+        }
+    )
+    near = term(
+        "매장 근처 영화",
+        DefinitionStructure(
+            table="x.films",
+            relations=[
+                DefinitionRelation(
+                    relation="근처", target_kind="concept", target="store", value=300, op="<="
+                )
+            ],
+        ),
+    )
+    known = apply_changes(known, [TermAdd(term=near)])
+    # Review E09: removed, accepted by the edit and refused at publication; now refused here.
+    with pytest.raises(EditError, match="매장 근처 영화"):
+        apply_changes(known, [ConceptRemove(concept="store")])
+    # Merged: the relation is to the one kept, and it publishes.
+    merged = apply_changes(known, [ConceptMerge(concept="store", into="shop")])
+    [relation] = next(t for t in merged.terms if t.term == "매장 근처 영화").structure.relations
+    assert relation.target == "shop"
+    assert validate_references(merged) is not None

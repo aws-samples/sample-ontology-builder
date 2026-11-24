@@ -1519,6 +1519,12 @@ export default {
     '{{value0}}: the definition {{value1}} uses this named thing',
   '{{value0}}: 정의 {{value1}}이(가) 이 관계를 씁니다':
     '{{value0}}: the definition {{value1}} uses this relation',
+  '{{value0}}: 정의를 읽을 수 없습니다 ({{value1}})':
+    '{{value0}}: the definition cannot be read ({{value1}})',
+  '{{value0}}: 이 정의는 기본 조건으로 쓸 수 없습니다':
+    '{{value0}}: this definition cannot be used as a default filter',
+  '개체 {{value0}}이(가) 속한 개념이 없습니다: {{value1}}':
+    'The concept the named thing {{value0}} belongs to does not exist: {{value1}}',
   '{{value0}}: 정의 {{value1}}이(가) 이 개념을 씁니다':
     '{{value0}}: the definition {{value1}} uses this concept',
   '{{value0}}: 정의가 {{value1}}의 한 종류가 아닙니다':
