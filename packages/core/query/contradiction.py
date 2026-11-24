@@ -16,6 +16,7 @@ from collections.abc import Iterator
 import sqlglot
 from sqlglot import exp
 
+from core.knowledge.concept_inference import canonical, numeric_columns
 from core.knowledge.days import day_of
 from core.query.spec import Condition
 from core.sqltree import DIALECT
@@ -92,19 +93,24 @@ def contradiction(sql: str) -> str | None:
 SPEC_CODE = "spec.contradiction"
 
 
-def _asked_equal(conditions) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
-    """(table, column, role) -> values required by equality in that logical reading."""
+def _asked_equal(
+    conditions, numeric: frozenset[tuple[str, str]] = frozenset()
+) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
+    """(table, column, role) -> values required by equality in that logical reading: a day
+    by its day, a number of a column of numbers by its value ("4.990" is "4.99")."""
     found: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
     for c in conditions:
         listed = isinstance(c.value, list)
         if c.op in ("=", "in") and (not listed or len(c.value) == 1):
             if c.op == "in" and not listed:
                 continue
-            value = c.value[0] if listed else c.value
-            said = day_of(str(value))
-            found.setdefault((c.table, c.column, tuple(c.via)), set()).add(
-                said.isoformat() if said else str(value)
-            )
+            value = str(c.value[0] if listed else c.value)
+            said = day_of(value)
+            if said is not None:
+                value = said.isoformat()
+            elif (c.table, c.column) in numeric:
+                value = canonical(value)
+            found.setdefault((c.table, c.column, tuple(c.via)), set()).add(value)
     return found
 
 
@@ -114,7 +120,8 @@ def in_spec(snapshot, spec) -> str | None:
     one of a figure's. No row meets it;
     refused before the compiler writes SQL (the plan's I17 then holds of what it
     writes itself)."""
-    asked = _asked_equal(spec.filters)
+    numeric = numeric_columns(snapshot)
+    asked = _asked_equal(spec.filters, numeric)
     for (table, column, _via), values in asked.items():
         if len(values) > 1:
             return f"{table}.{column}"
@@ -127,7 +134,7 @@ def in_spec(snapshot, spec) -> str | None:
                 Condition(table=metric.table, column=f.column, op=f.op, value=f.value)
                 for f in metric.filters
             ]
-        for key, values in _asked_equal(own).items():
+        for key, values in _asked_equal(own, numeric).items():
             if len(values) > 1 or (key in asked and not values <= asked[key]):
                 return f"{key[0]}.{key[1]}"
     # Inner rows obey their own conditions before the outer query counts them.

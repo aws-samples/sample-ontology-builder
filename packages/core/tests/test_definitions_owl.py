@@ -216,3 +216,69 @@ def test_a_definition_said_in_part_is_no_equivalence_and_rows_are_checked_by_eve
         data.add((row, column_property(known, "db.rental", "customer_id"), Literal(value)))
     violating = {str(r[0]) for r in data.query(select.replace("$this", "?this"))}
     assert violating == {str(URI("customer/c1"))}
+
+
+def test_a_relation_s_value_is_no_equivalence_and_rows_compare_by_the_column_s_type():
+    from core.knowledge.model import ColumnKnowledge as Column
+
+    near = [
+        defined(
+            name,
+            relations=[
+                DefinitionRelation(
+                    relation="근처", target_kind="individual", target="봄날카페", value=v, op="<="
+                )
+            ],
+        )
+        for name, v in (("스벅 300", 300), ("스벅 500", 500))
+    ]
+    coded = RENTAL.model_copy(
+        update={"columns": [*RENTAL.columns, Column(name="code", type="string")]}
+    )
+
+    def rows_where(name: str, op: str, value: str):
+        return defined(
+            name,
+            table="db.customer",
+            related_rows=[
+                DefinitionRelated(
+                    table="db.rental",
+                    absent=True,
+                    conditions=[
+                        DefinitionCondition(table="db.rental", column="code", op=op, value=value)
+                    ],
+                )
+            ],
+        )
+
+    known = SNAPSHOT.model_copy(
+        update={
+            "tables": [FILM, CUSTOMER, coded],
+            "terms": [
+                *near,
+                rows_where("큰 코드 없는", ">", "100"),
+                rows_where("인사 없는", "=", 'Say "Hi"'),
+            ],
+        }
+    )
+    g = definitions_graph(known)
+    # Review R07: ≤300m and ≤500m differ only in an annotation: neither is an equivalence.
+    for name in ("스벅 300", "스벅 500"):
+        assert not list(g.objects(term_class(known, name), OWL.equivalentClass))
+    shapes = shapes_graph(known)
+
+    def violating(name: str, values: list[str]) -> set[str]:
+        [shape] = list(shapes.subjects(SH.targetClass, term_class(known, name)))
+        [constraint] = list(shapes.objects(shape, SH.sparql))
+        select = str(next(shapes.objects(constraint, SH.select)))
+        data = Graph()
+        for i, value in enumerate(values):
+            row, who = URI(f"rental/{i}"), URI(f"customer/c{i}")
+            data.add((row, join_property(known, "rental_customer"), who))
+            data.add((row, column_property(known, "db.rental", "code"), Literal(value)))
+        return {str(r[0]) for r in data.query(select.replace("$this", "?this"))}
+
+    # Review R08: a text column compares as text: "001" is no more than "100"; "2" is.
+    assert violating("큰 코드 없는", ["001", "100", "2"]) == {str(URI("customer/c2"))}
+    # Review R09: a value with quotes is written as one, the query read.
+    assert violating("인사 없는", ['Say "Hi"', "Hi"]) == {str(URI("customer/c0"))}

@@ -853,6 +853,21 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
     )
     if why := contradiction(parts_of(with_it, term)):
         raise EditError(f"{term.term}: 정의가 서로 맞지 않습니다 ({why_said(why)})")
+    # Said a kind of another (an inference confirmed, or a person's word): refused where the
+    # engine decides it is not, both read whole (no words no column says, no condition read
+    # only as itself, on the other's side): a kind confirmed before the definition changed.
+    from core.knowledge.concept_inference import implies
+
+    # Its own parts, not those it is said a kind of (parts_of follows `broader` too).
+    own = term.model_copy(update={"structure": structure.model_copy(update={"broader": []})})
+    mine = parts_of(with_it, own)
+    for wider in structure.broader:
+        other = defined.get(wider)
+        if other is None or other.structure is None:
+            continue
+        theirs = parts_of(with_it, other)
+        if not theirs.words and not theirs.other and not implies(mine, theirs):
+            raise EditError(f"{term.term}: 정의가 {wider}의 한 종류가 아닙니다")
     return term.model_copy(update={"refers": refers_of(structure)})
 
 
@@ -1157,14 +1172,19 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
         case TermRemove():
             if not any(t.term == change.term for t in snapshot.terms):
                 raise EditError(f"없는 용어 {change.term}")
-            # A concept another definition is made of, or said a kind of: removed, that one
-            # would mean something else. Each is defined again first, or removed first.
+            # A concept another definition is made of, said a kind of, or related to: removed,
+            # that one would mean something else. Each is defined again first, or removed first.
             users = [
                 t.term
                 for t in snapshot.terms
                 if t.structure is not None
                 and t.term != change.term
-                and change.term in (*t.structure.uses, *t.structure.broader)
+                and change.term
+                in (
+                    *t.structure.uses,
+                    *t.structure.broader,
+                    *(r.target for r in t.structure.relations if r.target_kind == "term"),
+                )
             ]
             if users:
                 raise EditError(f"{change.term}: 정의 {', '.join(users)}이(가) 이 개념을 씁니다")

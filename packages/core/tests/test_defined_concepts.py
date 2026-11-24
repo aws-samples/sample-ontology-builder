@@ -176,17 +176,18 @@ def test_outside_of_a_concept_is_its_complement_a_row_of_no_value_among_them():
     assert rows == [(2,)]
     assert held.filters == [unpremium]
     assert notes == ["defined.excluded"]
-    # Named only, the model's own "≠ 4.99" (review F03): read as outside of it, its
-    # condition the complement's, never turned into the concept itself.
-    rows, held, _ = counted(
+    # Recorded as the spec's own: read again, the same.
+    held = with_definitions(KNOWN, asked(excluded_terms=["프리미엄 영화"]), "제외", T).spec
+    assert held.excluded_terms == ["프리미엄 영화"]
+    # Named only, beside a condition none of it meets ("≠ 4.99"): within it or outside of it
+    # is not told by the words; refused, never guessed (review F03, R01).
+    unread = with_definitions(
+        KNOWN,
         asked(filters=[Condition(table="x.films", column="rate", op="!=", value="4.99")]),
         "프리미엄 영화를 제외한 영화 수",
-        rows=with_unknown,
+        T,
     )
-    assert rows == [(2,)]
-    assert held.filters == [unpremium]
-    # Recorded as the spec's own: read again, the same.
-    assert held.excluded_terms == ["프리미엄 영화"]
+    assert unread.refused == Refused("defined.unread", {"term": "프리미엄 영화"})
     # Outside of rows required: the other way round.
     rows, _, _ = counted(asked(excluded_terms=["휴면 영화"]), "휴면 영화가 아닌 영화 수")
     assert rows == [(2,)]
@@ -352,3 +353,110 @@ def test_a_definition_reading_what_a_person_may_not_see_is_not_shown_to_them():
     ]
     exported = definitions_graph(visible(KNOWN, no_rate)).serialize(format="turtle")
     assert "4.99" not in exported and "rate" not in exported
+
+
+def test_what_the_spec_says_is_the_question_s_intent_and_its_conditions_are_all_kept():
+    # Review R01, on the four films and one of 2.99.
+    more = {**ROWS, "x.films": [*ROWS["x.films"], ("f5", 100, 2.99, "G")]}
+
+    def rate(op: str, value: str) -> Condition:
+        return Condition(table="x.films", column="rate", op=op, value=value)
+
+    # Within it and under 3, or at 0.99: none, by the definition: counted, an empty set, and
+    # said; never the rest, never refused as undecidable (an answer of 0 is an answer).
+    for wanted in (rate("<", "3"), rate("=", "0.99")):
+        rows, held, notes = counted(
+            asked(used_terms=["프리미엄 영화"], filters=[wanted]), "프리미엄 영화 중", rows=more
+        )
+        assert rows == [(0,)] and "defined.empty" in notes
+        assert wanted in held.filters
+    # One figure of two empty by the definition: that one 0, the other counted.
+    two = QuerySpec(
+        answerable=True,
+        measures=[
+            FILMS_COUNTED.model_copy(
+                update={"used_terms": ["프리미엄 영화"], "filters": [rate("=", "0.99")]}
+            ),
+            FILMS_COUNTED.model_copy(update={"label": "전체"}),
+        ],
+    )
+    rows, _, _ = counted(two, "대여료 0.99인 프리미엄 영화 수와 전체 영화 수", rows=more)
+    assert rows == [(0, 5)]
+    # Outside of it and at 0.99: f2 alone, the 2.99 one not.
+    rows, held, _ = counted(
+        asked(excluded_terms=["프리미엄 영화"], filters=[rate("=", "0.99")]),
+        "프리미엄 영화를 빼고 대여료 0.99",
+        rows=more,
+    )
+    assert rows == [(1,)]
+    assert rate("=", "0.99") in held.filters
+    # 4.990 is 4.99 on a column of numbers: within it, three.
+    rows, _, _ = counted(
+        asked(used_terms=["프리미엄 영화"], filters=[rate("=", "4.990")]),
+        "프리미엄 영화 중 대여료 4.990",
+        rows=more,
+    )
+    assert rows == [(3,)]
+
+
+def test_a_concept_of_one_figure_of_the_inner_query_is_placed_on_it():
+    from core.query.spec import InnerQuery
+
+    def spec(names):
+        return QuerySpec(
+            answerable=True,
+            over=InnerQuery(
+                measures=[
+                    FILMS_COUNTED.model_copy(update={"label": "프리미엄", "used_terms": names}),
+                    FILMS_COUNTED.model_copy(update={"label": "전체"}),
+                ],
+                dimensions=[Dimension(table="x.films", column="rating", label="등급")],
+            ),
+            measures=[
+                Measure(table="over", column="m0", aggregation="sum", label="프리미엄 합"),
+                Measure(table="over", column="m1", aggregation="sum", label="전체 합"),
+            ],
+        )
+
+    # Review R02: named in the question, or said only on the inner figure, (3, 4).
+    for question in (
+        "등급별 프리미엄 영화 수와 전체 영화 수를 더하면",
+        "등급별로 고급 쪽과 전체를 더하면",
+    ):
+        rows, held, _ = counted(spec(["프리미엄 영화"]), question)
+        assert rows == [(3, 4)], question
+        assert held.over.measures[1].filters == []
+    # And such a question goes to no later path (answer._held reads the same uses).
+    assert named(KNOWN, spec(["프리미엄 영화"]), "등급별로 고급 쪽과 전체를 더하면") == [
+        "프리미엄 영화"
+    ]
+
+
+def test_a_definition_reading_a_hidden_one_is_hidden_with_the_refers_it_is_kept_with():
+    from core.knowledge.concept_definitions import refers_of
+    from core.knowledge.model import DefinitionRelation
+    from core.query.firewall import DataScope, visible
+
+    near = term(
+        "프리미엄 근처 영화",
+        DefinitionStructure(
+            table="x.films",
+            relations=[
+                DefinitionRelation(relation="근처", target_kind="term", target="프리미엄 영화")
+            ],
+        ),
+    )
+    kept = KNOWN.model_copy(
+        update={
+            "terms": [
+                t.model_copy(update={"refers": refers_of(t.structure)})
+                for t in [*KNOWN.terms, near]
+            ]
+        }
+    )
+    # Review R04: 프리미엄 영화 hidden by its refers first; those reading it, hidden too,
+    # through what it is made of and through a relation to it.
+    seen = [
+        t.term for t in visible(kept, DataScope(denied_columns=frozenset({"x.films.rate"}))).terms
+    ]
+    assert seen == ["장편 영화", "휴면 영화"]

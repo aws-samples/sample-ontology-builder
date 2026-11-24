@@ -57,6 +57,8 @@ export default {
     '정의한 개념({{terms}})이 쓰인 질문은 정의대로 세는 경로로만 답하는데, 그 경로로 답하지 못했습니다: {{reason}}',
   'defined.undecidable':
     "'{{term}}' 정의 중 데이터로 판정할 수 없는 부분({{parts}})이 있어, 정의대로 셀 수 없습니다.",
+  'defined.unread':
+    "질문이 '{{term}}' 안에서 세는지, '{{term}}'을(를) 빼고 세는지 읽지 못했습니다. 둘 중 어느 쪽인지 질문에 적어 주세요.",
   'derive.fields':
     '{{measure}}: 파생 값에는 {{fields}}을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요.',
   'derive.no_time':

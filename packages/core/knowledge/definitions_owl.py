@@ -221,6 +221,9 @@ def _defined(g: Graph, snapshot: KnowledgeSnapshot, term: TermKnowledge, units: 
             )
         )
         if related.value is not None:
+            # A value OWL says only as an annotation: two definitions differing in it alone
+            # would be one class; the restriction is then a necessary condition of it.
+            whole = False
             g.add((restriction, KN.threshold, Literal(related.value)))
             if related.op is not None:
                 g.add((restriction, KN.comparison, Literal(related.op)))
@@ -244,24 +247,18 @@ def _defined(g: Graph, snapshot: KnowledgeSnapshot, term: TermKnowledge, units: 
         g.add((node, said, expression))
 
 
-def _value(value: str) -> str:
-    """A value as SPARQL compares it: a number as one, else its text."""
-    try:
-        float(value)
-    except ValueError:
-        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    return value
-
-
 def _sparql(
     snapshot: KnowledgeSnapshot, condition: DefinitionCondition, var: str
 ) -> list[str] | None:
     """The lines finding a row (`?r`) meeting `condition` as the plan reads it (a row of no
-    value meets "≠" and "not in", plan/lower_values), or None when no line here says it."""
+    value meets "≠" and "not in", plan/lower_values), its values literals of the column's own
+    type, written by rdflib (quotes and backslashes kept); None when no line here says it."""
     prop = f"<{column_property(snapshot, condition.table, condition.column)}>"
+    datatype = _datatype(snapshot, condition)
     op = condition.op.lower()
     values = condition.value if isinstance(condition.value, list) else [condition.value]
-    text = ", ".join(f'"{v}"' for v in values)
+    # Equality on the value as written (the mapping's text of it), as the plan's "=" reads it.
+    text = ", ".join(Literal(str(v)).n3() for v in values)
     if op in ("=", "in"):
         return [f"?r {prop} {var} .", f"FILTER (STR({var}) IN ({text}))"]
     if op in ("!=", "not in"):
@@ -269,13 +266,17 @@ def _sparql(
             f"OPTIONAL {{ ?r {prop} {var} }}",
             f"FILTER (!BOUND({var}) || STR({var}) NOT IN ({text}))",
         ]
+    # An order compares values of the column's type: text by text ("001" < "100"), a number
+    # by number.
+    held = f"STR({var})" if datatype == XSD.string else var
+
+    def typed(value: str) -> str:
+        return _literal(str(value), datatype).n3()
+
     if op in (">", ">=", "<", "<=") and values:
-        number = _value(values[0])
-        held = var if not number.startswith('"') else f"STR({var})"
-        return [f"?r {prop} {var} .", f"FILTER ({held} {op} {number})"]
+        return [f"?r {prop} {var} .", f"FILTER ({held} {op} {typed(values[0])})"]
     if op == "between" and len(values) == 2:
-        low, high = (_value(v) for v in values)
-        held = var if not low.startswith('"') else f"STR({var})"
+        low, high = (typed(v) for v in values)
         return [f"?r {prop} {var} .", f"FILTER ({held} >= {low} && {held} <= {high})"]
     if op == "is null":
         return [f"FILTER NOT EXISTS {{ ?r {prop} ?any{var[1:]} }}"]

@@ -60,3 +60,60 @@ def test_a_definition_s_sentence_and_refers_change_only_by_defining_it_again():
     # Its other words are its own to change.
     kept = apply_changes(KNOWN, [TermUpdate(term=PREMIUM.term, synonyms=["고급 영화"])])
     assert next(t for t in kept.terms if t.term == PREMIUM.term).synonyms == ["고급 영화"]
+
+
+def test_a_concept_a_relation_is_to_is_not_removed_while_it_is():
+    from test_defined_concepts import term
+
+    from core.knowledge.model import DefinitionRelation, DefinitionStructure
+
+    near = term(
+        "프리미엄 근처 영화",
+        DefinitionStructure(
+            table="x.films",
+            relations=[
+                DefinitionRelation(relation="근처", target_kind="term", target=PREMIUM.term)
+            ],
+        ),
+    )
+    known = KNOWN.model_copy(
+        update={"terms": [t for t in KNOWN.terms if t.term != ADULT_PREMIUM.term] + [near]}
+    )
+    # Review R06: refused at the edit, and a snapshot so broken is not published.
+    with pytest.raises(EditError, match="프리미엄 근처 영화"):
+        apply_changes(known, [TermRemove(term=PREMIUM.term)])
+    broken = known.model_copy(update={"terms": [t for t in known.terms if t.term != PREMIUM.term]})
+    with pytest.raises(KnowledgeIntegrityError, match="프리미엄 영화"):
+        validate_references(broken)
+
+
+def test_a_kind_the_definitions_say_it_is_not_is_refused_and_one_they_cannot_tell_is_kept():
+    from test_defined_concepts import LONG, cond, term
+
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import DefinitionStructure
+
+    # Review R03: 0 or more is no kind of 120 or more (a kind confirmed before it changed).
+    wide = term(
+        "아무 영화",
+        DefinitionStructure(
+            table="x.films", conditions=[cond("length", ">=", "0")], broader=[LONG.term]
+        ),
+    )
+    with pytest.raises(EditError, match="한 종류가 아닙니다"):
+        apply_changes(KNOWN, [TermAdd(term=wide)])
+    narrow = wide.model_copy(
+        update={
+            "structure": wide.structure.model_copy(
+                update={"conditions": [cond("length", ">=", "150")]}
+            )
+        }
+    )
+    assert apply_changes(KNOWN, [TermAdd(term=narrow)]).terms[-1].structure.broader == [LONG.term]
+    # A wider one of words no column says: the person's word, not the engine's to refuse.
+    liked = term("인기 영화", DefinitionStructure(table="x.films", unmapped=["평점이 높은"]))
+    known = apply_changes(KNOWN, [TermAdd(term=liked)])
+    said = wide.model_copy(
+        update={"structure": wide.structure.model_copy(update={"broader": ["인기 영화"]})}
+    )
+    assert apply_changes(known, [TermAdd(term=said)]).terms[-1].structure.broader == ["인기 영화"]

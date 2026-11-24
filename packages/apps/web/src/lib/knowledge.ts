@@ -917,8 +917,13 @@ export const knowledgeApi = {
     }),
   exportDefinitions: (projectId: string, form: 'owl' | 'shacl') =>
     requestText(`${project(projectId)}/knowledge/definitions/export?form=${form}`),
-  definitionInferences: (projectId: string) =>
-    request<InferenceSaid[]>(`${project(projectId)}/knowledge/definitions/inferences`),
+  /** What the engine reads of the definitions with the draft's in place of those they
+   * define again (and a new one beside them; "?" one not named yet). */
+  definitionInferences: (projectId: string, drafted: TermKnowledge[] = []) =>
+    request<InferenceSaid[]>(`${project(projectId)}/knowledge/definitions/inferences`, {
+      method: 'POST',
+      body: JSON.stringify({ drafted }),
+    }),
   republish: (projectId: string, version: number) =>
     request<PublicationJob>(`${project(projectId)}/knowledge/versions/${version}/republish`, {
       method: 'POST',

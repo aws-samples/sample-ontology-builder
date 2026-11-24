@@ -15,7 +15,7 @@ from core.knowledge.concept_definitions import Draft, InferenceSaid, Search, dra
 from core.knowledge.concept_inference import inferred
 from core.knowledge.definition_structure import StructuredDefinition, structured
 from core.knowledge.definitions_owl import definitions_graph, shapes_graph
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.firewall import visible
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge import Knowledge
@@ -75,20 +75,39 @@ def draft_definition(
         raise HTTPException(502, "정의를 정리하지 못했습니다. 다시 시도해 주세요.") from error
 
 
-@router.get("/inferences")
+class InferencesAsked(BaseModel):
+    # The concepts defined in the draft, not applied yet (each in place of the one of its name
+    # kept, a new one beside them; "?" one not named yet): read as they are now, never as
+    # they were when first read.
+    drafted: list[TermKnowledge] = Field(default=[], max_length=200)
+
+
+@router.post("/inferences")
 def definition_inferences(
     project_id: str,
+    body: InferencesAsked,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     knowledge: Knowledge,
     artifacts: Artifacts,
 ) -> list[InferenceSaid]:
     """What the concepts defined say of one another (concept_inference), of those the asker
-    may read: a kind of which, the same, or no thing at all. Offered; nothing is written."""
+    may read with the draft's in place of those they define again: a kind of which, the
+    same, or no thing at all. Offered; nothing is written."""
     require(projects, project_id, principal.sub, Role.VIEWER)
     snapshot = visible(
         _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
     )
+    if body.drafted:
+        again = {t.term.casefold() for t in body.drafted}
+        snapshot = snapshot.model_copy(
+            update={
+                "terms": [
+                    *(t for t in snapshot.terms if t.term.casefold() not in again),
+                    *body.drafted,
+                ]
+            }
+        )
     return said(inferred(snapshot))
 
 

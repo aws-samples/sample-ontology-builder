@@ -129,12 +129,15 @@ def test_the_concepts_defined_say_of_one_another_what_the_engine_reads(app, clie
     publish_snapshot(
         app, pid, terms=[defined("VIP", ["C001"]), defined("주요 고객", ["C001", "C002"])]
     )
-    got = client.get(f"/projects/{pid}/knowledge/definitions/inferences", headers=as_user("alice"))
+    url = f"/projects/{pid}/knowledge/definitions/inferences"
+    got = client.post(url, json={}, headers=as_user("alice"))
     assert got.status_code == 200, got.text
     assert got.json() == [{"kind": "kind_of", "term": "VIP", "other": "주요 고객", "why": []}]
-    outsider = client.get(
-        f"/projects/{pid}/knowledge/definitions/inferences", headers=as_user("mallory")
-    )
+    # Review R03: VIP defined again in the draft, wider: read as it is now, the other way.
+    again = defined("VIP", ["C001", "C002", "C003"]).model_dump(mode="json")
+    got = client.post(url, json={"drafted": [again]}, headers=as_user("alice"))
+    assert got.json() == [{"kind": "kind_of", "term": "주요 고객", "other": "VIP", "why": []}]
+    outsider = client.post(url, json={}, headers=as_user("mallory"))
     assert outsider.status_code in {403, 404}
 
 

@@ -534,7 +534,19 @@ def _check_bound(
     return levels
 
 
-def _defined_seen(terms: list[TermKnowledge], ok: Callable[..., bool]) -> list[TermKnowledge]:
+def _terms_read(structure: DefinitionStructure) -> list[str]:
+    """The concepts defined a definition reads: those it is made of, is a kind of, and is
+    related to (a relation's target)."""
+    return [
+        *structure.uses,
+        *structure.broader,
+        *(r.target for r in structure.relations if r.target_kind == "term"),
+    ]
+
+
+def _defined_seen(
+    terms: list[TermKnowledge], ok: Callable[..., bool], every: set[str]
+) -> list[TermKnowledge]:
     """The concepts people defined a person may see: only those whose definition reads
     nothing kept from them, the concepts they are made of followed (a definition of a hidden
     one is hidden too). Never one shown in part: a definition with a part left out would be
@@ -554,7 +566,8 @@ def _defined_seen(terms: list[TermKnowledge], ok: Callable[..., bool]) -> list[T
             )
         )
 
-    every = {t.term for t in terms}
+    # `every`: the knowledge's terms before any was kept from them (one hidden by its refers
+    # too), so one made of a hidden one is told from one made of a concept never defined.
     kept = [t for t in terms if t.structure is None or reads_seen(t.structure)]
     while True:
         names = {t.term for t in kept}
@@ -564,7 +577,7 @@ def _defined_seen(terms: list[TermKnowledge], ok: Callable[..., bool]) -> list[T
             t
             for t in kept
             if t.structure is None
-            or all(u in names or u not in every for u in [*t.structure.uses, *t.structure.broader])
+            or all(u in names or u not in every for u in _terms_read(t.structure))
         ]
         if len(held) == len(kept):
             return held
@@ -715,7 +728,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         if term.refers and not refers:
             continue
         terms.append(term.model_copy(update={"refers": refers}))
-    terms = _defined_seen(terms, ok)
+    terms = _defined_seen(terms, ok, {t.term for t in snapshot.terms})
 
     def both(axis) -> bool:
         return ok(axis.table, axis.column) and ok(axis.other_table, axis.other_column)

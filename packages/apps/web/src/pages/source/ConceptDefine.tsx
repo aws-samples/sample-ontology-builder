@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Check, Plus, Sparkles, Wand2, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useRef, useState } from 'react';
@@ -64,8 +64,9 @@ function withMade(term: TermKnowledge, wanted: string[], made: Made[]): TermKnow
           ...mine.filter((n) => !related.has(n.toLowerCase())),
         ]),
       ],
+      // A part holding its name ("소비상권이 아닌") is no part it says: only the name itself.
       unmapped: structure.unmapped.filter(
-        (u) => !mine.some((n) => u.toLowerCase().includes(n.toLowerCase())),
+        (u) => !mine.some((n) => u.trim().toLowerCase() === n.toLowerCase()),
       ),
     },
   };
@@ -126,8 +127,10 @@ export function ConceptDefineButton({
       snapshot.terms?.find((x) => x.term.toLowerCase() === again.name.toLowerCase()))
     : undefined;
   const beforeWords = before?.synonyms.join(', ') ?? '';
+  // Its sentence as it is now: the draft's when defined again there (review R05).
+  const beforeMeaning = before?.meaning ?? again?.meaning ?? '';
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState(again?.meaning ?? '');
+  const [text, setText] = useState(beforeMeaning);
   const [name, setName] = useState(again?.name ?? '');
   const [synonyms, setSynonyms] = useState(beforeWords);
   // The concepts it is made of, defined here (into the draft before it).
@@ -150,10 +153,9 @@ export function ConceptDefineButton({
       }),
     onSuccess: (found: DefinitionDraft) => setName(again?.name ?? found.name),
   });
-  if (!draft?.projectId) return null;
   const close = () => {
     setOpen(false);
-    setText(again?.meaning ?? '');
+    setText(beforeMeaning);
     setName(again?.name ?? '');
     setSynonyms(beforeWords);
     setMade([]);
@@ -167,13 +169,12 @@ export function ConceptDefineButton({
   const drafted = read.data;
   // What the draft holds already, not applied yet (defined here before, or in another window):
   // a word naming one is that one, linked, never defined or made again.
-  const pendingTerms = draft.changes.flatMap((c) =>
+  const changes = draft?.changes ?? [];
+  const pendingTerms = changes.flatMap((c) =>
     c.kind === 'term.add' && !made.some((m) => m.term.term === c.term.term) ? [c.term] : [],
   );
-  const pendingKinds = draft.changes.flatMap((c) =>
-    c.kind === 'relation_type.add' ? [c.relation] : [],
-  );
-  const pendingItems: ItemRef[] = draft.changes.flatMap((c): ItemRef[] =>
+  const pendingKinds = changes.flatMap((c) => (c.kind === 'relation_type.add' ? [c.relation] : []));
+  const pendingItems: ItemRef[] = changes.flatMap((c): ItemRef[] =>
     c.kind === 'individual.add'
       ? [{ kind: 'individual', id: c.individual.name, label: c.individual.name }]
       : c.kind === 'relation_type.add'
@@ -229,21 +230,9 @@ export function ConceptDefineButton({
       bounds,
     ),
   };
-  // A concept it is made of not defined yet is a part unsaid, drawn and kept as such.
-  const found: DefinitionDraft | undefined = shaped && {
-    ...shaped,
-    structure: {
-      ...shaped.structure,
-      unmapped: [
-        ...shaped.structure.unmapped,
-        ...(shaped.undefined ?? []).filter(
-          (w) =>
-            !named(w) &&
-            !shaped.structure.unmapped.some((u) => u.toLowerCase().includes(w.toLowerCase())),
-        ),
-      ],
-    },
-  };
+  // A concept it is made of not defined yet is a part unsaid (the server keeps it so), drawn
+  // and kept as such until it is defined here.
+  const found: DefinitionDraft | undefined = shaped;
   // The relations to make with it, for the picture's units until they are made.
   const making = newItems(words, choices, [
     ...(found ? [found.structure] : []),
@@ -255,9 +244,28 @@ export function ConceptDefineButton({
     ...new Set([...(drafted?.undefined ?? []), ...made.flatMap((m) => m.undefined)]),
   ].filter((w) => w.toLowerCase() !== name.trim().toLowerCase());
   const replaces = taken.some((w) => w.toLowerCase() === name.trim().toLowerCase());
-  // What the engine reads of it: this one is the draft's term (its name, or "?").
-  const inferences = drafted?.inferred ?? [];
-  const self = (word: string) => word === '?' || word === drafted?.name;
+  // What the engine reads of it as it is now (its words chosen, its values said), beside the
+  // draft's others: read again whenever it changes, never what it was first read as (R03).
+  const asName = name.trim() || '?';
+  const asChange = found && definitionAdd(found, { name: asName, synonyms: '' }, new Date(0));
+  const asTerm = asChange?.kind === 'term.add' ? asChange.term : undefined;
+  const others = pendingTerms.filter((x) => x.term.toLowerCase() !== asName.toLowerCase());
+  const reading = useQuery({
+    queryKey: [
+      'definition-draft-inferences',
+      draft?.projectId,
+      // Read against the knowledge as it is: another definition applied meanwhile is read too.
+      snapshot.version,
+      asName,
+      JSON.stringify(asTerm?.structure ?? null),
+      JSON.stringify([...linked, ...others].map((x) => [x.term, x.structure])),
+    ],
+    queryFn: () =>
+      knowledgeApi.definitionInferences(draft!.projectId!, [...linked, ...others, asTerm!]),
+    enabled: Boolean(open && draft?.projectId && asTerm?.structure),
+  });
+  const inferences = (reading.data ?? []).filter((i) => i.term === asName || i.other === asName);
+  const self = (word: string) => word === asName;
   const contradicts = inferences.some((i) => i.kind === 'contradiction' && self(i.term));
   const confirmed = inferences.filter(
     (i) => i.kind === 'kind_of' && confirmedKeys.has(inferenceKey(i)),
@@ -266,7 +274,7 @@ export function ConceptDefineButton({
   // A kept concept the engine reads as a kind of this one, confirmed: it says so after this.
   const narrower = confirmed.filter((i) => self(i.other)).map((i) => i.term);
   const save = () => {
-    if (!found || !name.trim() || contradicts) return;
+    if (!draft || !found || !name.trim() || contradicts) return;
     // The named things and relations kept as new first, then the ones it is made of, each
     // after those it is made of in turn, so each is there when it is applied.
     for (const change of making) draft.add(change);
@@ -286,9 +294,11 @@ export function ConceptDefineButton({
   };
   // Opened: a concept defined again starts from its other words as they are now.
   const begin = () => {
+    setText(beforeMeaning);
     setSynonyms(beforeWords);
     setOpen(true);
   };
+  if (!draft?.projectId) return null;
   return (
     <>
       {prominent ? (

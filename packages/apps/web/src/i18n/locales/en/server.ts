@@ -1521,6 +1521,8 @@ export default {
     '{{value0}}: the definition {{value1}} uses this relation',
   '{{value0}}: 정의 {{value1}}이(가) 이 개념을 씁니다':
     '{{value0}}: the definition {{value1}} uses this concept',
+  '{{value0}}: 정의가 {{value1}}의 한 종류가 아닙니다':
+    '{{value0}}: the definition is not a kind of {{value1}}',
   '{{value0}}: 정의한 개념은 다시 정의해서 바꿉니다':
     '{{value0}}: a defined concept is changed by defining it again',
   '정의 {{value0}}이(가) 쓰는 개념이 없습니다: {{value1}}':
