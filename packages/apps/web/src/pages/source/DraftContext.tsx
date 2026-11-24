@@ -26,8 +26,9 @@ export type Draft = {
   /** Records the version the draft is begun on (once, with its first change). */
   begin: (version: number) => void;
   add: (change: Change, fingerprint?: string) => void;
-  /** The change at `index` replaced by `change`, in its place (a later version of it). */
-  replace: (index: number, change: Change) => void;
+  /** The change at `index` replaced by `change`, in its place (a later version of it), or by
+   * several in turn (those it needs first, then it). */
+  replace: (index: number, change: Change | Change[]) => void;
   fingerprints?: Record<string, string>;
   removeDecision: (key: string) => void;
   remove: (index: number) => void;

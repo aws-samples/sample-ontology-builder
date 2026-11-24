@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { waitUntil } from '../../test-wait';
 import { DefinitionsView } from './DefinitionsView';
 
 const snapshot = {
@@ -56,7 +57,7 @@ test('with none defined, the way to define one comes first, with sentences to wr
   render(shell(<DefinitionsView projectId="p1" snapshot={snapshot} canEdit />));
   expect(screen.getByText('프리미엄 영화는 대여료가 4.99인 영화')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '개념 정의' }));
-  expect(screen.getByRole('dialog', { name: '개념 정의' })).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '개념 정의하기' })).toBeInTheDocument();
   expect(screen.getByLabelText('정의 문장')).toBeInTheDocument();
 });
 
@@ -257,4 +258,82 @@ test('what the engine reads is read with the draft in place: a kind of the old d
   ).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'VIP을(를) 우수 고객의 한 종류로 반영' })).toBeNull();
   expect(asked.mock.calls.at(-1)![1]!.map((t) => t.term)).toEqual(['VIP']);
+});
+
+test('U10: a name defined twice in the draft, or again in another case, is listed once, its latest', async () => {
+  const { knowledgeApi } = await import('../../lib/knowledge');
+  const asked = vi.spyOn(knowledgeApi, 'definitionInferences').mockResolvedValue([]);
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const as = (term: string, meaning: string) => ({ ...premium, term, meaning });
+  localStorage.setItem(
+    'knoria:draft:p1',
+    JSON.stringify({
+      base: 3,
+      changes: [
+        { kind: 'term.add', term: as('VIP', 'first') },
+        { kind: 'term.add', term: as('vip', 'second') },
+      ],
+    }),
+  );
+  const defined = { ...snapshot, terms: [as('Vip', 'kept')] } as unknown as KnowledgeSnapshot;
+  render(shell(<DefinitionsView projectId="p1" snapshot={defined} canEdit />));
+  const list = screen.getByRole('navigation', { name: '정의한 개념' });
+  const items = within(list).getAllByRole('button', { name: /vip/i });
+  expect(items).toHaveLength(1);
+  expect(items[0]).toHaveTextContent('second');
+  expect(errors.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
+  await waitUntil(() => expect(asked).toHaveBeenCalled());
+  expect(asked.mock.calls.at(-1)![1]!.map((t) => t.meaning)).toEqual(['second']);
+});
+
+test('U09: on a narrow window the focus goes to the one picked, and back to it in the list', async () => {
+  const user = userEvent.setup();
+  const narrow = vi.fn(() => ({ matches: true }) as MediaQueryList);
+  vi.stubGlobal('matchMedia', narrow);
+  try {
+    const other = { ...premium, term: '고급 영화', meaning: '고급' };
+    const defined = { ...snapshot, terms: [premium, other] } as unknown as KnowledgeSnapshot;
+    render(shell(<DefinitionsView projectId="p1" snapshot={defined} canEdit />));
+    const list = screen.getByRole('navigation', { name: '정의한 개념' });
+    await user.click(within(list).getByRole('button', { name: /프리미엄 영화/ }));
+    expect(screen.getByRole('heading', { name: '프리미엄 영화' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: '정의한 개념' }));
+    expect(within(list).getByRole('button', { name: /프리미엄 영화/ })).toHaveFocus();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('U14: an export is one at a time, says a failure, and lets its file go only later', async () => {
+  const { knowledgeApi } = await import('../../lib/knowledge');
+  const user = userEvent.setup();
+  let answer: (text: string) => void = () => {};
+  const exported = vi
+    .spyOn(knowledgeApi, 'exportDefinitions')
+    .mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    .mockRejectedValueOnce(new Error('down'));
+  const made = vi.fn(() => 'blob:x');
+  const revoked = vi.fn();
+  const was = { made: URL.createObjectURL, revoked: URL.revokeObjectURL };
+  URL.createObjectURL = made;
+  URL.revokeObjectURL = revoked;
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    const defined = { ...snapshot, terms: [premium] } as unknown as KnowledgeSnapshot;
+    render(shell(<DefinitionsView projectId="p1" snapshot={defined} canEdit />));
+    const owl = screen.getByRole('button', { name: /^OWL/ });
+    await user.click(owl);
+    await user.click(owl);
+    await user.click(screen.getByRole('button', { name: /SHACL/ }));
+    expect(exported).toHaveBeenCalledTimes(1);
+    expect(owl).toHaveAttribute('aria-busy', 'true');
+    await act(async () => answer('@prefix : <x> .'));
+    expect(clicked).toHaveBeenCalledTimes(1);
+    expect(revoked).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /SHACL/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('내려받지 못했어요');
+  } finally {
+    URL.createObjectURL = was.made;
+    URL.revokeObjectURL = was.revoked;
+  }
 });

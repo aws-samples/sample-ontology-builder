@@ -5,6 +5,7 @@ import {
   newItems,
   relationUseKey,
   termsWithChoices,
+  valueTyped,
   withChoices,
 } from './DefinitionWords';
 
@@ -52,4 +53,11 @@ test('one relation used in two definitions holds its own value in each', () => {
     kind: 'relation_type.add',
     relation: { name: '근처', parameter: { unit: 'm', default: 300 } },
   });
+});
+
+test('U13: a value typed is never below zero; emptied or no number, none', () => {
+  expect(valueTyped('300')).toBe(300);
+  expect(valueTyped('-5')).toBe(0);
+  expect(valueTyped('')).toBeNull();
+  expect(valueTyped('abc')).toBeNull();
 });

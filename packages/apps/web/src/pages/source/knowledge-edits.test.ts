@@ -157,6 +157,28 @@ test('a term edit carries its meaning and its other words', () => {
   });
 });
 
+test('U04: a term edit sends only what changed; of a defined concept never its meaning', () => {
+  const plain = { term: 'gmv', meaning: 'gross', synonyms: ['sales'] } as unknown as TermKnowledge;
+  expect(termUpdate(plain, { meaning: 'gross', synonyms: 'sales, volume' })).toEqual({
+    kind: 'term.update',
+    term: 'gmv',
+    synonyms: ['sales', 'volume'],
+  });
+  expect(termUpdate(plain, { meaning: 'gross', synonyms: 'sales' })).toBeNull();
+  const defined = {
+    ...plain,
+    term: 'VIP',
+    structure: { table: null, conditions: [], related_rows: [], unmapped: [] },
+  } as TermKnowledge;
+  // The server refuses a meaning for a defined concept (edit.TermUpdate): it is defined again.
+  expect(termUpdate(defined, { meaning: 'other', synonyms: '우수' })).toEqual({
+    kind: 'term.update',
+    term: 'VIP',
+    synonyms: ['우수'],
+  });
+  expect(termUpdate(defined, { synonyms: 'sales' })).toBeNull();
+});
+
 test('a definition made again keeps what its sentence does not say of the term it replaces', () => {
   const structure = { table: null, conditions: [], related_rows: [], unmapped: [] };
   const found = {

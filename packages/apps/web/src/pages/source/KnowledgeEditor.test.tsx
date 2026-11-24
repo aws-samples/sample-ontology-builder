@@ -2,10 +2,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
-import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
+import type { KnowledgeSnapshot, TableKnowledge, TermKnowledge } from '../../lib/knowledge';
 import { DraftBar } from './DraftBar';
 import { DraftProvider } from './DraftContext';
-import { ConceptBindButton, ConceptEdit, TableEdit } from './KnowledgeEditor';
+import { ConceptBindButton, ConceptEdit, TableEdit, TermEdit } from './KnowledgeEditor';
 import { PendingChanges } from './PendingChanges';
 import { sideKnowledge } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
@@ -305,4 +305,36 @@ test('an apply refused because the knowledge moved on says so, and the knowledge
   await userEvent.click(apply);
   expect(await screen.findByText(/지식이 v7에서 v8로 바뀌었습니다/)).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['project', 'p1', 'knowledge'] });
+});
+
+test("U04: a defined concept's edit changes its other words only, never its sentence", async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => sideKnowledge(url) ?? Response.json(null)),
+  );
+  const term = {
+    term: 'VIP',
+    meaning: 'VIP는 많이 산 고객',
+    synonyms: [],
+    refers: [],
+    source: '',
+    added_by: '',
+    added_at: '',
+    structure: { table: null, conditions: [], related_rows: [], unmapped: [] },
+  } as TermKnowledge;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <TermEdit term={term} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'VIP 편집' }));
+  expect(screen.queryByRole('textbox', { name: '뜻' })).toBeNull();
+  expect(screen.getByText(/정의한 개념의 문장은 '다시 정의'로 바꿉니다/)).toBeInTheDocument();
+  await userEvent.type(screen.getByRole('textbox', { name: /같은 뜻의 다른 말/ }), '우수 고객');
+  await userEvent.click(screen.getByRole('button', { name: '변경에 담기' }));
+  expect(JSON.parse(localStorage.getItem('knoria:draft:p1')!).changes).toEqual([
+    { kind: 'term.update', term: 'VIP', synonyms: ['우수 고객'] },
+  ]);
 });

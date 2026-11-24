@@ -153,6 +153,51 @@
   border: 1px dashed var(--muted);
 }
 
+.define-legend [data-state='uses']::before {
+  background: var(--primary);
+}
+
+.define-legend [data-state='relation']::before {
+  border: 1px dashed rgb(var(--blue-rgb));
+}
+
+/* Closing asked before what was read is dropped: in the window, above what it would lose. */
+.define-leave {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 20px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning-soft) 80%, transparent);
+  color: var(--warning-ink);
+  font-size: 13px;
+}
+
+.define-leave p {
+  flex: 1;
+  margin: 0;
+}
+
+/* What is read again of a definition stays drawn, faded, until it is read (no offer taken). */
+.define-inferred-wrap {
+  display: contents;
+}
+
+.define-inferred-wrap[data-checking] .define-inferred {
+  opacity: 0.55;
+  transition: opacity var(--dur-quick) var(--ease-out);
+}
+
+.define-check {
+  align-self: center;
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 /* The tree */
 .definition-tree {
   --tree-line: rgb(var(--shine-rgb) / 18%);
@@ -196,6 +241,7 @@
 
 .def-kind-of {
   position: relative;
+  justify-self: stretch;
   height: 30px;
   margin-left: 22px;
   padding-left: 14px;
@@ -203,11 +249,16 @@
   transform-origin: top;
 }
 
+/* A long parent's name is cut within the picture, never past its card (said whole by title). */
 .def-kind-of span {
   position: absolute;
   top: 7px;
+  right: 0;
+  left: 14px;
+  overflow: hidden;
   color: var(--muted);
   font-size: 11px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -299,6 +350,9 @@
 .definitions-view {
   display: grid;
   flex: 1;
+  /* As wide as the window, never its widest line (a line cut on one line, not the window
+     widened to hold it). */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 14px;
   min-height: 0;
@@ -512,8 +566,15 @@
 }
 
 .definitions-item-head h3 {
+  min-width: 0;
   margin: 0;
   font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+/* Focused when picked on a narrow window (the list gone): the name, not a ring around it. */
+.definitions-item-head h3:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .definitions-meaning {
@@ -555,6 +616,21 @@
   .definitions-back {
     display: inline-flex;
   }
+  /* The head and the draft's bar compact, so the one picked keeps the height. */
+  .definitions-view {
+    gap: 10px;
+  }
+  .definitions-head {
+    gap: 8px;
+    padding: 10px 14px;
+  }
+  .definitions-head p {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 12.5px;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
 }
 
 /* The draft of a definition, in the sources' window: a card of its own at the bottom, as the
@@ -575,7 +651,35 @@
   font-size: 13px;
 }
 
+/* The draft's bar on a narrow window: one line, what it holds and its actions. */
+@media (max-width: 760px) {
+  .definitions-view .draft-bar {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 8px 10px 8px 14px;
+  }
+  .definitions-view .draft-bar strong {
+    white-space: nowrap;
+  }
+  .definitions-view .draft-bar .button {
+    flex-shrink: 0;
+    padding: 6px 10px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  /* A line said between (the draft begun on another version): one line, cut. */
+  .definitions-view .draft-bar span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* A mark beside a name: its own width, on one line, however long the name. */
 .definitions-pending {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 3px 9px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--warning-soft) 80%, transparent);
@@ -746,13 +850,24 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .define-word-name svg {
+  flex-shrink: 0;
   color: var(--primary);
 }
 
+/* A long name wraps; its kind beside it stays one word on one line. */
+.define-word-name strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .define-word-name em {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 1px 7px;
   border-radius: 999px;
   background: rgb(var(--shine-rgb) / 8%);
