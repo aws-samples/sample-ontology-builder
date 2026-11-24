@@ -245,6 +245,13 @@ class DefinedRelates(BaseModel):
         default=None, description="the value the sentence states for it (500 of 500m 이내)"
     )
     unit: str | None = None
+    bound: Literal["at_most", "at_least", "exactly"] | None = Field(
+        default=None,
+        description=(
+            "how the value bounds it: at_most (이내, 까지, 안, within, up to), at_least (이상, "
+            "넘는, 떨어진, more than), exactly; null when the sentence says no value"
+        ),
+    )
 
 
 class NamedDefinition(StructuredDefinition):

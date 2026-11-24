@@ -19681,6 +19681,22 @@
        }
       ],
       "title": "Value"
+     },
+     "op": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "<=",
+         ">=",
+         "="
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Op"
      }
     },
     "additionalProperties": false,

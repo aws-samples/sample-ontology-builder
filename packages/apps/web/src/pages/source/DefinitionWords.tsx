@@ -12,10 +12,17 @@ import type {
 /** What a person said a word of a definition is: an item the knowledge holds, or a new one. */
 export type WordChoice = { to: ItemRef | 'new' };
 export type WordChoices = Record<string, WordChoice>;
-/** The value each use of a relation holds, by the use (relationUseKey): its own, never another's. */
+/** The value each use of a relation holds, by the use (relationUseKey): its own, never
+ * another's. */
 export type UseValues = Record<string, number | null>;
+/** How each use's value bounds it, by the use: at most, at least, exactly. */
+export type Bound = '<=' | '>=' | '=';
+export type UseBounds = Record<string, Bound>;
 
 const fold = (word: string) => word.trim().toLowerCase();
+
+/** A bound's words key (define.bound). */
+export const BOUND_KEY = { '<=': 'atMost', '>=': 'atLeast', '=': 'exactly' } as const;
 
 /** One use of a relation in one definition: `owner` the definition ("" the one being
  * defined), as the sentence said it (before any word is linked). */
@@ -50,6 +57,7 @@ export function withChoices(
   choices: WordChoices,
   values: UseValues = {},
   owner = '',
+  bounds: UseBounds = {},
 ): DefinitionStructure {
   if (!structure.relations?.length) return structure;
   const chosen = (word: string) => {
@@ -60,12 +68,16 @@ export function withChoices(
   return {
     ...structure,
     relations: structure.relations.map((r) => {
-      const given = values[relationUseKey(owner, r)];
+      const key = relationUseKey(owner, r);
+      const given = values[key];
+      const value = given !== undefined ? given : r.value;
       return {
         ...r,
         relation: chosen(r.relation),
         target: r.target_kind === 'individual' ? chosen(r.target) : r.target,
-        value: given !== undefined ? given : r.value,
+        value,
+        // A value given with no bound said is at most it (within: 근처, 거리), as asked.
+        op: value == null ? null : (bounds[key] ?? r.op ?? '<='),
       };
     }),
   };
@@ -110,10 +122,14 @@ export function termsWithChoices(
   words: DraftWord[],
   choices: WordChoices,
   values: UseValues = {},
+  bounds: UseBounds = {},
 ): TermKnowledge[] {
   return terms.map((term) =>
     term.structure
-      ? { ...term, structure: withChoices(term.structure, words, choices, values, term.term) }
+      ? {
+          ...term,
+          structure: withChoices(term.structure, words, choices, values, term.term, bounds),
+        }
       : term,
   );
 }
@@ -136,16 +152,20 @@ export function DefinitionWords({
   choices,
   uses,
   values,
+  bounds,
   onChoose,
   onValue,
+  onBound,
 }: {
   words: DraftWord[];
   choices: WordChoices;
   /** Every use of the words' relations, in the definitions being defined. */
   uses: RelationUse[];
   values: UseValues;
+  bounds: UseBounds;
   onChoose: (choices: WordChoices) => void;
   onValue: (values: UseValues) => void;
+  onBound: (bounds: UseBounds) => void;
 }) {
   const { t } = useTranslation('knowledge');
   if (!words.length) return null;
@@ -226,6 +246,19 @@ export function DefinitionWords({
                           }
                         />
                         <span>{unit}</span>
+                        <select
+                          aria-label={t('define.words.boundLabel', { word: where })}
+                          value={bounds[u.key] ?? u.relation.op ?? '<='}
+                          onChange={(event) =>
+                            onBound({ ...bounds, [u.key]: event.target.value as Bound })
+                          }
+                        >
+                          {(['<=', '>=', '='] as const).map((op) => (
+                            <option key={op} value={op}>
+                              {t(`define.bound.${BOUND_KEY[op]}`)}
+                            </option>
+                          ))}
+                        </select>
                       </label>
                     );
                   })}

@@ -228,7 +228,7 @@ def test_a_relation_of_a_definition_is_said_as_not_in_the_data_with_its_value():
             conditions=[cond("rate", "=", "4.99")],
             relations=[
                 DefinitionRelation(
-                    relation="근처", target_kind="individual", target="강남역", value=300
+                    relation="근처", target_kind="individual", target="강남역", value=300, op="<="
                 )
             ],
         ),
@@ -250,4 +250,4 @@ def test_a_relation_of_a_definition_is_said_as_not_in_the_data_with_its_value():
     # The condition the data says is counted; the relation is said, never dropped silently.
     assert len(held.filters) == 1
     [unsaid] = [n for n in notes if n.code == "defined.unplaced"]
-    assert unsaid.params["parts"] == "강남역 근처 300m"
+    assert unsaid.params["parts"] == "강남역 근처 ≤300m"

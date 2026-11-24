@@ -106,6 +106,32 @@ def test_rows_required_imply_a_wider_window_and_rows_barred_a_narrower_one():
     assert Inference("kind_of", "휴면", "깊은 휴면") not in found
 
 
+def test_a_relation_within_a_distance_is_a_kind_of_one_within_a_wider_and_bounds_may_clash():
+    def far(value, op):
+        return [
+            DefinitionRelation(
+                relation="거리", target_kind="individual", target="역", value=value, op=op
+            )
+        ]
+
+    found = set(
+        inferred(
+            snapshot(
+                term("역 300m", relations=far(300, "<=")),
+                term("역 500m", relations=far(500, "<=")),
+                term("역에서 먼", relations=far(1000, ">=")),
+            )
+        )
+    )
+    assert Inference("kind_of", "역 300m", "역 500m") in found
+    assert Inference("kind_of", "역 500m", "역 300m") not in found
+    assert not any("역에서 먼" in (i.term, i.other) and i.kind == "kind_of" for i in found)
+    # Within 100m and at least 200m of one thing: no thing is.
+    clash = term("모순", relations=[*far(100, "<="), *far(200, ">=")])
+    [said] = inferred(snapshot(clash))
+    assert said.kind == "contradiction" and said.why == ("relation|역 거리",)
+
+
 def test_a_relation_implies_the_same_relation_with_no_value_said():
     def near(value):
         return [

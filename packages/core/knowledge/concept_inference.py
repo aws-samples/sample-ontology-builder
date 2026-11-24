@@ -191,11 +191,33 @@ def implies(a: Parts, b: Parts) -> bool:
             r.relation == relation.relation
             and r.target_kind == relation.target_kind
             and r.target == relation.target
-            and (relation.value is None or r.value == relation.value)
+            and _bound_implies(r, relation)
             for r in a.relations
         ):
             return False
     return True
+
+
+def _bound(r: DefinitionRelation) -> Interval | None:
+    """A relation's value as an interval (at most: up to it; at least: from it; exactly: it);
+    None when no value is said, or a value with no bound said (read as itself only)."""
+    if r.value is None or r.op is None:
+        return None
+    if r.op == "<=":
+        return Interval(high=r.value)
+    if r.op == ">=":
+        return Interval(low=r.value)
+    return Interval(r.value, True, r.value, True)
+
+
+def _bound_implies(a: DefinitionRelation, b: DefinitionRelation) -> bool:
+    """`a`'s value implies `b`'s: within 300m is within 500m; no value said of `b`, any."""
+    if b.value is None:
+        return True
+    held, wanted = _bound(a), _bound(b)
+    if held is None or wanted is None:
+        return a.value == b.value and a.op == b.op
+    return held.within(wanted)
 
 
 # A contradiction's reason, by its code: said in Korean here (a refusal's words) and by the
@@ -206,6 +228,7 @@ WHY = {
     "values": "{0}: 같을 수 없는 값",
     "rows": "{0}: 행이 있어야 하면서 없어야 함",
     "tables": "서로 다른 테이블의 행",
+    "relation": "{0}: 범위가 겹치지 않음",
 }
 
 
@@ -238,6 +261,17 @@ def contradiction(parts: Parts) -> list[str]:
                 found.append(f"rows|{needed.table}")
     if len({t for t in parts.tables if t is not None}) > 1:
         found.append("tables|")
+    # One relation to one thing bounded so no value is left (within 100m and at least 200m).
+    meets: dict[tuple[str, str, str], Interval] = {}
+    for r in parts.relations:
+        bound = _bound(r)
+        if bound is None:
+            continue
+        key = (r.relation, r.target_kind, r.target)
+        meets[key] = meets[key].meet(bound) if key in meets else bound
+    found += [
+        f"relation|{target} {relation}" for (relation, _, target), i in meets.items() if i.empty
+    ]
     return found
 
 

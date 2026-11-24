@@ -26,6 +26,7 @@ import {
   withChoices,
   relationUseKey,
   type RelationUse,
+  type UseBounds,
   type UseValues,
   type WordChoices,
 } from './DefinitionWords';
@@ -115,6 +116,8 @@ export function ConceptDefineButton({
   const [said, setSaid] = useState<WordChoices>({});
   // The value each use of a relation holds, by the use.
   const [values, setValues] = useState<UseValues>({});
+  // How each use's value bounds it, by the use.
+  const [bounds, setBounds] = useState<UseBounds>({});
   // The kinds the engine inferred that the person confirmed (DefinitionInferences).
   const [confirmedKeys, setConfirmed] = useState<Set<string>>(new Set());
   const read = useMutation({
@@ -135,6 +138,7 @@ export function ConceptDefineButton({
     setDefining(null);
     setSaid({});
     setValues({});
+    setBounds({});
     setConfirmed(new Set());
     read.reset();
   };
@@ -150,6 +154,7 @@ export function ConceptDefineButton({
     words,
     choices,
     values,
+    bounds,
   );
   // Every use of a relation, each with its own value: this one's and each defined here.
   const uses: RelationUse[] = [
@@ -171,6 +176,8 @@ export function ConceptDefineButton({
       words,
       choices,
       values,
+      '',
+      bounds,
     ),
   };
   // A concept it is made of not defined yet is a part unsaid, drawn and kept as such.
@@ -335,8 +342,10 @@ export function ConceptDefineButton({
                 choices={choices}
                 uses={uses}
                 values={values}
+                bounds={bounds}
                 onChoose={setSaid}
                 onValue={setValues}
+                onBound={setBounds}
               />
               {wanted.length > 0 && (
                 <div className="define-next">

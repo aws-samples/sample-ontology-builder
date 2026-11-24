@@ -407,6 +407,32 @@ def _as_term(name: str, meaning: str, structure: DefinitionStructure) -> TermKno
     )
 
 
+# A relation's bound as the model says it, as a definition keeps it.
+_BOUNDS = {"at_most": "<=", "at_least": ">=", "exactly": "="}
+
+# Units a value may be said in, by what they measure, in a base unit of it: a value said in
+# one is kept in its relation's own ("2km" of a distance in m: 2000).
+_UNITS: dict[str, tuple[str, float]] = {
+    **{u: ("length", 1.0) for u in ("m", "미터", "metre", "meter", "meters", "メートル")},
+    **{u: ("length", 1000.0) for u in ("km", "킬로미터", "킬로", "kilometre", "kilometer", "キロ")},
+    **{u: ("length", 0.01) for u in ("cm", "센티미터", "センチ")},
+    **{u: ("time", 1.0) for u in ("s", "초", "sec", "second", "seconds", "秒")},
+    **{u: ("time", 60.0) for u in ("min", "분", "minute", "minutes", "分")},
+    **{u: ("time", 3600.0) for u in ("h", "시간", "hour", "hours", "時間")},
+    **{u: ("days", 1.0) for u in ("일", "day", "days", "日")},
+    **{u: ("days", 7.0) for u in ("주", "week", "weeks", "週")},
+}
+
+
+def in_unit(value: float, said: str | None, unit: str | None) -> float:
+    """`value` said in `said`, in `unit` (as itself when either is unknown or they measure
+    different things)."""
+    a, b = _UNITS.get((said or "").strip().lower()), _UNITS.get((unit or "").strip().lower())
+    if a is None or b is None or a[0] != b[0] or said == unit:
+        return value
+    return round(value * a[1] / b[1], 9)
+
+
 def _with_words(
     structure: DefinitionStructure, vocabulary: list[DraftWord], found: StructuredDefinition
 ) -> DefinitionStructure:
@@ -435,7 +461,11 @@ def _with_words(
                 relation=relation.match.id if relation.match else relation.word,
                 target_kind=kind,  # type: ignore[arg-type]
                 target=name,
-                value=r.value if r.value is not None else relation.default,
+                # In the relation's own unit (the knowledge's, else the first said).
+                value=in_unit(r.value, r.unit, relation.unit)
+                if r.value is not None
+                else relation.default,
+                op=_BOUNDS.get(r.bound or "") if r.value is not None else None,
             )
         )
         said += [relation.word, target.word]
