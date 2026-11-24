@@ -580,6 +580,7 @@ SAID_NOTES = frozenset(
         # A concept people defined, named by its word as a default filter's term is
         # (query/defined_concepts.py): counted as defined, or what of it was not.
         "defined.conditions",
+        "defined.empty",
         "defined.excluded",
         "defined.rows",
         "defined.no_rows",

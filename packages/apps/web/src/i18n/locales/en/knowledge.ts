@@ -496,7 +496,7 @@ export default {
     unmake: 'Remove {{name}}',
     sentenceWithin: 'Sentence defining {{name}}',
     unknownHint:
-      'A dashed part is a condition no column of this data can say. Its meaning is kept as knowledge, but questions are not counted by it.',
+      'A dashed part is a condition no column of this data can say. Its meaning is kept as knowledge, but a question about this concept is answered as not decidable from the data.',
     titleWithin: 'Define {{name}}',
     placeholderWithin: 'Say in one sentence what {{name}} is',
     next: 'Define next',

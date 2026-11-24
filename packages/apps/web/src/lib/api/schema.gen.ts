@@ -1913,14 +1913,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /**
          * Definition Inferences
          * @description What the concepts defined say of one another (concept_inference), of those the asker
-         *     may read: a kind of which, the same, or no thing at all. Offered; nothing is written.
+         *     may read with the draft's in place of those they define again: a kind of which, the
+         *     same, or no thing at all. Offered; nothing is written.
          */
-        get: operations["definition_inferences_projects__project_id__knowledge_definitions_inferences_get"];
-        put?: never;
-        post?: never;
+        post: operations["definition_inferences_projects__project_id__knowledge_definitions_inferences_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7351,11 +7352,6 @@ export interface components {
              * @default []
              */
             vocabulary: components["schemas"]["DraftWord"][];
-            /**
-             * Inferred
-             * @default []
-             */
-            inferred: components["schemas"]["InferenceSaid"][];
         };
         /** DraftAsked */
         DraftAsked: {
@@ -8916,6 +8912,14 @@ export interface components {
              * @default []
              */
             why: string[];
+        };
+        /** InferencesAsked */
+        InferencesAsked: {
+            /**
+             * Drafted
+             * @default []
+             */
+            drafted: components["schemas"]["TermKnowledge"][];
         };
         /**
          * InnerQuery
@@ -18938,7 +18942,7 @@ export interface operations {
             };
         };
     };
-    definition_inferences_projects__project_id__knowledge_definitions_inferences_get: {
+    definition_inferences_projects__project_id__knowledge_definitions_inferences_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -18947,7 +18951,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InferencesAsked"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

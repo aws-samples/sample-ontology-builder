@@ -22,6 +22,7 @@ says may not exist. Inferences are shown and offered; confirmed ones are kept ap
 """
 
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from core.knowledge.model import (
@@ -85,6 +86,31 @@ class Parts:
     relations: list[DefinitionRelation] = field(default_factory=list)
     words: set[str] = field(default_factory=set)
     tables: set[str | None] = field(default_factory=set)
+    # The columns of numbers: their values said by value (canonical).
+    numeric: frozenset[tuple[str, str]] = frozenset()
+
+
+def canonical(value: str) -> str:
+    """A number as one, by its value ("4.990" is "4.99", "120.0" is "120"); anything else as
+    written. Only for a column of numbers: a code "01" is no "1"."""
+    try:
+        number = Decimal(value.strip())
+    except InvalidOperation:
+        return value
+    if not number.is_finite():
+        return value
+    return format(number.normalize(), "f")
+
+
+def numeric_columns(snapshot: KnowledgeSnapshot) -> frozenset[tuple[str, str]]:
+    """The columns holding numbers (their values compared by value, canonical)."""
+    kinds = ("tinyint", "smallint", "int", "bigint", "float", "real", "double", "decimal")
+    return frozenset(
+        (t.id, c.name)
+        for t in snapshot.tables
+        for c in t.columns
+        if c.type.lower().startswith(kinds)
+    )
 
 
 def _number(value: str) -> float | None:
@@ -100,7 +126,8 @@ def _add(parts: Parts, condition: DefinitionCondition) -> None:
     values = condition.value if isinstance(condition.value, list) else [condition.value]
     numbers = [_number(v) for v in values]
     if op in ("=", "in"):
-        held = frozenset(str(v) for v in values)
+        same = canonical if key in parts.numeric else str
+        held = frozenset(same(str(v)) for v in values)
         parts.values[key] = parts.values[key] & held if key in parts.values else held
         return
     if op in _LOWER and numbers[0] is not None:
@@ -115,10 +142,14 @@ def _add(parts: Parts, condition: DefinitionCondition) -> None:
     parts.intervals[key] = parts.intervals[key].meet(bound) if key in parts.intervals else bound
 
 
-def conditions_parts(conditions: list[DefinitionCondition], table: str | None = None) -> Parts:
+def conditions_parts(
+    conditions: list[DefinitionCondition],
+    table: str | None = None,
+    numeric: frozenset[tuple[str, str]] = frozenset(),
+) -> Parts:
     """Conditions alone read as parts (module doc): what a query's own conditions say, to be
     read against a definition's (query/defined_concepts)."""
-    parts = Parts(table=table)
+    parts = Parts(table=table, numeric=numeric)
     for c in conditions:
         _add(parts, c)
     return parts
@@ -127,7 +158,9 @@ def conditions_parts(conditions: list[DefinitionCondition], table: str | None = 
 def parts_of(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> Parts:
     """`term`'s parts, with those of every defined concept it is made of (followed once)."""
     by_name = {t.term: t for t in snapshot.terms}
-    parts = Parts(table=term.structure.table if term.structure else None)
+    parts = Parts(
+        table=term.structure.table if term.structure else None, numeric=numeric_columns(snapshot)
+    )
     seen: set[str] = set()
 
     def read(structure: DefinitionStructure, name: str) -> None:

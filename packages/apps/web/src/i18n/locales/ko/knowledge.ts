@@ -487,7 +487,7 @@ export default {
     unmake: '{{name}} 빼기',
     sentenceWithin: '{{name}} 정의 문장',
     unknownHint:
-      '점선은 이 데이터에 나타낼 칸이 없는 조건이에요. 뜻은 지식으로 저장되지만, 질문을 셀 때는 쓰이지 않아요.',
+      '점선은 이 데이터에 나타낼 칸이 없는 조건이에요. 뜻은 지식으로 저장되지만, 이 개념을 묻는 질문에는 데이터로 판정할 수 없다고 답해요.',
     titleWithin: '{{name}} 정의',
     placeholderWithin: '{{name}}이(가) 무엇인지 한 문장으로 적어 주세요',
     next: '이어서 정의',

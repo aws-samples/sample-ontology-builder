@@ -219,3 +219,42 @@ test('a kind confirmed of a concept defined again in the draft keeps the new def
     },
   });
 });
+
+test('what the engine reads is read with the draft in place: a kind of the old definition is not offered', async () => {
+  const { knowledgeApi } = await import('../../lib/knowledge');
+  const { vi } = await import('vitest');
+  const at = (name: string, value: string) => ({
+    ...premium,
+    term: name,
+    meaning: name,
+    structure: {
+      ...premium.structure,
+      conditions: [{ table: 'db.film', column: 'rental_rate', op: '>=', value }],
+    },
+  });
+  localStorage.setItem(
+    'knoria:draft:p1',
+    JSON.stringify({ base: 3, changes: [{ kind: 'term.add', term: at('VIP', '0') }] }),
+  );
+  const asked = vi
+    .spyOn(knowledgeApi, 'definitionInferences')
+    .mockImplementation(async (_, drafted = []) =>
+      drafted.some((t) => t.term === 'VIP' && t.structure?.conditions[0]?.value === '0')
+        ? [{ kind: 'kind_of', term: '우수 고객', other: 'VIP', why: [] }]
+        : [{ kind: 'kind_of', term: 'VIP', other: '우수 고객', why: [] }],
+    );
+  const defined = { ...snapshot, terms: [at('VIP', '10'), at('우수 고객', '5')] };
+  render(
+    shell(
+      <DefinitionsView projectId="p1" snapshot={defined as unknown as KnowledgeSnapshot} canEdit />,
+    ),
+  );
+  // Review R03: VIP is 0 or more in the draft: the other way round, never the old offer.
+  const list = screen.getByRole('navigation', { name: '정의한 개념' });
+  await userEvent.setup().click(within(list).getByRole('button', { name: /우수 고객/ }));
+  expect(
+    await screen.findByRole('button', { name: '우수 고객을(를) VIP의 한 종류로 반영' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'VIP을(를) 우수 고객의 한 종류로 반영' })).toBeNull();
+  expect(asked.mock.calls.at(-1)![1]!.map((t) => t.term)).toEqual(['VIP']);
+});

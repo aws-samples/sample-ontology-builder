@@ -6314,13 +6314,13 @@
    }
   },
   "/projects/{project_id}/knowledge/definitions/inferences": {
-   "get": {
+   "post": {
     "tags": [
      "knowledge"
     ],
     "summary": "Definition Inferences",
-    "description": "What the concepts defined say of one another (concept_inference), of those the asker\nmay read: a kind of which, the same, or no thing at all. Offered; nothing is written.",
-    "operationId": "definition_inferences_projects__project_id__knowledge_definitions_inferences_get",
+    "description": "What the concepts defined say of one another (concept_inference), of those the asker\nmay read with the draft's in place of those they define again: a kind of which, the\nsame, or no thing at all. Offered; nothing is written.",
+    "operationId": "definition_inferences_projects__project_id__knowledge_definitions_inferences_post",
     "parameters": [
      {
       "name": "project_id",
@@ -6332,6 +6332,16 @@
       }
      }
     ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InferencesAsked"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -6342,7 +6352,7 @@
          "items": {
           "$ref": "#/components/schemas/InferenceSaid"
          },
-         "title": "Response Definition Inferences Projects  Project Id  Knowledge Definitions Inferences Get"
+         "title": "Response Definition Inferences Projects  Project Id  Knowledge Definitions Inferences Post"
         }
        }
       }
@@ -21449,14 +21459,6 @@
       "type": "array",
       "title": "Vocabulary",
       "default": []
-     },
-     "inferred": {
-      "items": {
-       "$ref": "#/components/schemas/InferenceSaid"
-      },
-      "type": "array",
-      "title": "Inferred",
-      "default": []
      }
     },
     "type": "object",
@@ -25091,6 +25093,21 @@
     ],
     "title": "InferenceSaid",
     "description": "One inference (concept_inference.Inference) as the API and the screen read it."
+   },
+   "InferencesAsked": {
+    "properties": {
+     "drafted": {
+      "items": {
+       "$ref": "#/components/schemas/TermKnowledge"
+      },
+      "type": "array",
+      "maxItems": 200,
+      "title": "Drafted",
+      "default": []
+     }
+    },
+    "type": "object",
+    "title": "InferencesAsked"
    },
    "InnerQuery": {
     "properties": {

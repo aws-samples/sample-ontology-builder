@@ -65,6 +65,8 @@ export default {
     '定義した概念（{{terms}}）を使う質問は定義どおりに数える経路でのみ答えますが、その経路では答えられませんでした: {{reason}}',
   'defined.undecidable':
     '「{{term}}」の定義のうちデータで判定できない部分（{{parts}}）があるため、定義どおりに数えられません。',
+  'defined.unread':
+    '質問が「{{term}}」の中で数えるのか、「{{term}}」を除いて数えるのか読み取れませんでした。どちらかを質問に書いてください。',
   'derive.fields':
     '{{measure}}：派生値では{{fields}}を使用しません。派生元の測定値（of）に指定してください。',
   'derive.no_time':

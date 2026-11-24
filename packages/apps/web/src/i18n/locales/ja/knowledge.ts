@@ -491,7 +491,7 @@ export default {
     unmake: '{{name}}を外す',
     sentenceWithin: '{{name}}の定義文',
     unknownHint:
-      '点線は、このデータに表す列がない条件です。意味は知識として保存されますが、質問の集計には使われません。',
+      '点線は、このデータに表す列がない条件です。意味は知識として保存されますが、この概念を問う質問にはデータで判定できないと答えます。',
     titleWithin: '{{name}}の定義',
     placeholderWithin: '{{name}}とは何かを一文で書いてください',
     next: '続けて定義',

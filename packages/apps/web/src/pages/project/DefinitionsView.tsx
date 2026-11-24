@@ -77,12 +77,6 @@ function Definitions({
   const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const known = snapshot.terms ?? [];
-  // What the engine reads of those kept: a kind of which (offered), the same, no thing.
-  const inferences = useQuery({
-    queryKey: ['definition-inferences', projectId, snapshot.version],
-    queryFn: () => knowledgeApi.definitionInferences(projectId),
-    enabled: known.some((x) => x.structure),
-  });
   // A kind confirmed: the term again, said a kind of the other (its broader), into the draft.
   const takenKinds = new Set(
     (draft?.changes ?? []).flatMap((c) =>
@@ -100,6 +94,23 @@ function Definitions({
   };
   // Those in the draft, not applied yet: drawn first, each in place of the one it redefines.
   const drafted = (draft?.changes ?? []).flatMap((c) => (c.kind === 'term.add' ? [c.term] : []));
+  // What the engine reads of them, the draft's in place of those defined again: a kind of
+  // which (offered), the same, no thing; read again when the draft changes, never offered of a
+  // definition as it was (review R03). A kind taken into the draft is read without it, so it
+  // is said taken rather than gone.
+  const reread = drafted.map((x) =>
+    x.structure ? { ...x, structure: { ...x.structure, broader: [] } } : x,
+  );
+  const inferences = useQuery({
+    queryKey: [
+      'definition-inferences',
+      projectId,
+      snapshot.version,
+      JSON.stringify(reread.map((x) => [x.term, x.structure])),
+    ],
+    queryFn: () => knowledgeApi.definitionInferences(projectId, reread),
+    enabled: [...known, ...drafted].some((x) => x.structure),
+  });
   // Relations in the draft, not applied yet: their units for the pictures.
   const draftedKinds = (draft?.changes ?? []).flatMap((c) =>
     c.kind === 'relation_type.add' ? [c.relation] : [],

@@ -121,6 +121,8 @@ export default {
       '{{table}} has {{keys}} keys held by two rows each: a row naming one of them may be counted twice.',
   },
   defined: {
+    empty:
+      "Nothing defined as '{{term}}' ({{parts}}) has {{condition}}: counted as defined, an empty result.",
     excluded: "'{{term}}' was counted out: everything defined as it ({{parts}}) was left out.",
     data_ends:
       "The data of {{other}} goes up to {{newest}}: the days of the definition of '{{term}}' after it were counted as having no rows.",

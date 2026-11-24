@@ -414,6 +414,10 @@ SPEC = {
     "defined.undecidable": (
         "'{term}' 정의 중 데이터로 판정할 수 없는 부분({parts})이 있어, 정의대로 셀 수 없습니다."
     ),
+    "defined.unread": (
+        "질문이 '{term}' 안에서 세는지, '{term}'을(를) 빼고 세는지 읽지 못했습니다. 둘 중 "
+        "어느 쪽인지 질문에 적어 주세요."
+    ),
     "ratio.counted_apart": (
         "{measure}: 분자는 {numerator}(으)로, 분모는 {denominator}(으)로 세어 서로 다른 것을 "
         "셉니다. 분자와 분모를 같은 컬럼(또는 같은 행을 세는 키)으로 세세요."

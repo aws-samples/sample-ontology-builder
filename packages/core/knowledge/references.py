@@ -242,13 +242,25 @@ def validate_references(
                 f"관계 {relation.name}이 참조하는 개념이 없습니다: {', '.join(sorted(missing))}",
                 [f"concept:{name}" for name in sorted(missing)],
             )
-    # A concept a definition is made of, or said a kind of, is one the knowledge holds: one
-    # gone would leave the definition meaning something else (edit.py refuses its removal).
+    # A concept a definition is made of, said a kind of, or related to (and a thing it is
+    # related to) is one the knowledge holds: one gone would leave the definition meaning
+    # something else (edit.py refuses its removal).
     names = {t.term for t in snapshot.terms}
+    held = {
+        "term": names,
+        "concept": {c.name for c in snapshot.concepts},
+        "individual": {i.name for i in snapshot.individuals},
+    }
     for term in snapshot.terms:
         if term.structure is None:
             continue
+        # Its relations' targets too: a thing it is related to, gone, leaves it saying another.
         missing = {*term.structure.uses, *term.structure.broader} - names
+        missing |= {
+            r.target
+            for r in term.structure.relations
+            if r.target not in held[r.target_kind] and r.target != term.term
+        }
         if missing:
             raise KnowledgeIntegrityError(
                 "knowledge.missing_term",

@@ -207,7 +207,8 @@ test('a concept it is defined by that nothing says is defined beneath its pictur
       table: null,
       conditions: [],
       related_rows: [],
-      unmapped: ['역세권이면서', '소비상권을 가진다'],
+      // A concept it is made of that nothing defines yet is a part unsaid until defined.
+      unmapped: ['역세권', '소비상권'],
     },
     refers: [],
     parent: null,
@@ -273,7 +274,7 @@ test('a concept it is defined by that nothing says is defined beneath its pictur
   expect(changes[0].term.synonyms).toEqual(['역 근처', 'near station']);
   expect(changes[1].term.structure).toMatchObject({
     uses: ['역세권'],
-    unmapped: ['소비상권을 가진다'],
+    unmapped: ['소비상권'],
   });
 });
 
@@ -427,19 +428,26 @@ test('its named things and relations are linked, offered or made new, a value as
 
 test('a draft the engine reads as a kind of a kept one is offered; one no thing can be is not added', async () => {
   const user = userEvent.setup();
-  const reading = (inferred: DefinitionDraft['inferred']): DefinitionDraft => ({
+  const reading = (value: string): DefinitionDraft => ({
     ...drafted,
     name: '대작',
-    inferred,
+    structure: {
+      ...drafted.structure,
+      unmapped: [],
+      conditions: [{ table: 'db.film', column: 'length', op: '>=', value }],
+    },
   });
   const asked = vi
     .spyOn(knowledgeApi, 'draftDefinition')
-    .mockResolvedValueOnce(
-      reading([{ kind: 'kind_of', term: '대작', other: '장편 영화', why: [] }]),
-    )
-    .mockResolvedValueOnce(
-      reading([{ kind: 'contradiction', term: '대작', other: '', why: ['range|length'] }]),
-    );
+    .mockResolvedValueOnce(reading('150'))
+    .mockResolvedValueOnce(reading('999'));
+  // What the engine reads of the definition as sent (as it is now in the window).
+  vi.spyOn(knowledgeApi, 'definitionInferences').mockImplementation(async (_, terms = []) => {
+    const mine = terms.at(-1)!;
+    return mine.structure?.conditions[0]?.value === '150'
+      ? [{ kind: 'kind_of', term: mine.term, other: '장편 영화', why: [] }]
+      : [{ kind: 'contradiction', term: mine.term, other: '', why: ['range|length'] }];
+  });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <DraftProvider projectId="p1" canApply>
@@ -465,6 +473,101 @@ test('a draft the engine reads as a kind of a kept one is offered; one no thing 
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '변경에 담기' })).toBeDisabled();
   expect(asked).toHaveBeenCalledTimes(2);
+});
+
+test('a value said again is read again: a kind inferred of the old one is offered no more', async () => {
+  const user = userEvent.setup();
+  const near: DefinitionDraft = {
+    name: '역세권',
+    meaning: '역세권은 역 근처 500m',
+    structure: {
+      table: 'db.film',
+      conditions: [],
+      related_rows: [],
+      unmapped: [],
+      relations: [
+        { relation: '근처', target_kind: 'individual', target: '역', value: 500, op: '<=' },
+      ],
+    },
+    refers: [],
+    parent: null,
+    mapped: false,
+    vocabulary: [
+      {
+        word: '근처',
+        kind: 'relation',
+        match: { kind: 'relation', id: '근처', label: '근처' },
+        unit: 'm',
+      },
+      { word: '역', kind: 'individual', match: { kind: 'individual', id: '역', label: '역' } },
+    ],
+  };
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(near);
+  const inferences = vi
+    .spyOn(knowledgeApi, 'definitionInferences')
+    .mockImplementation(async (_, terms = []) =>
+      terms.at(-1)!.structure?.relations?.[0]?.value === 500
+        ? [{ kind: 'kind_of', term: '역세권', other: '넓은 역세권', why: [] }]
+        : [],
+    );
+  const known = {
+    ...snapshot,
+    individuals: [{ name: '역', synonyms: [] }],
+    relation_types: [{ name: '근처', label: '근처', parameter: { name: '거리', unit: 'm' } }],
+  } as unknown as KnowledgeSnapshot;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton snapshot={known} taken={[]} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(screen.getByLabelText('정의 문장'), near.meaning);
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  const offer = { name: '역세권을(를) 넓은 역세권의 한 종류로 반영' };
+  expect(await screen.findByRole('button', offer)).toBeInTheDocument();
+  // Review R03: 500 said as 2000; what was read of 500 is no more offered.
+  const value = screen.getByRole('spinbutton');
+  await user.clear(value);
+  await user.type(value, '2000');
+  await expect.poll(() => screen.queryByRole('button', offer)).toBeNull();
+  expect(inferences.mock.calls.at(-1)![1]!.at(-1)!.structure?.relations?.[0]?.value).toBe(2000);
+});
+
+test("defined again where the draft defined it, it starts from the draft's sentence and words", async () => {
+  const user = userEvent.setup();
+  const old = {
+    term: '역세권',
+    meaning: 'old sentence',
+    synonyms: ['역 근처'],
+    refers: [],
+    source: 'person',
+    added_by: 'a',
+    added_at: '2026-11-24T00:00:00Z',
+    structure: { table: null, conditions: [], related_rows: [], unmapped: [] },
+  };
+  localStorage.setItem(
+    draftKey('p1'),
+    JSON.stringify({
+      base: 3,
+      changes: [{ kind: 'term.add', term: { ...old, meaning: 'new draft sentence' } }],
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton
+          snapshot={{ ...snapshot, terms: [old] } as unknown as KnowledgeSnapshot}
+          taken={['역세권']}
+          again={{ name: '역세권', meaning: old.meaning }}
+        />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  // Review R05.
+  await user.click(screen.getByRole('button', { name: '역세권 다시 정의' }));
+  expect(screen.getByLabelText('정의 문장')).toHaveValue('new draft sentence');
 });
 
 test('a concept already in the draft is linked, drawn with what it is, and not added again', async () => {
