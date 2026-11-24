@@ -814,7 +814,9 @@
 .decision-auto-next input {
   accent-color: var(--brand);
 }
-.review-draft {
+/* The draft kept at the bottom of the review workspace as its list scrolls: a band of its
+   own there only (elsewhere, the knowledge graph's window, it is the bar's card alone). */
+.proposal-workspace .review-draft {
   position: sticky;
   bottom: 0;
   z-index: 3;
