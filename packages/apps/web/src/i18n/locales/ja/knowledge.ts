@@ -434,6 +434,19 @@ export default {
     incomplete: '翻訳は完了しましたが、{{count}}件が未完了です。再試行できます。',
   },
   define: {
+    synonymsWithin: '{{name}}の別の言い方',
+    unmake: '{{name}}を外す',
+    sentenceWithin: '{{name}}の定義文',
+    unknownHint:
+      '点線は、このデータに表す列がない条件です。意味は知識として保存されますが、質問の集計には使われません。',
+    titleWithin: '{{name}}の定義',
+    placeholderWithin: '{{name}}とは何かを一文で書いてください',
+    next: '続けて定義',
+    pending: 'レビュー前',
+    empty: 'まだ定義した概念はありません。このように一文で書いてみてください。',
+    example1: 'プレミアム映画とはレンタル料金が4.99の映画',
+    example2: '休眠顧客とは直近90日間レンタルのない顧客',
+    example3: '成人プレミアム映画とはプレミアム映画のうちR指定の映画',
     again: '定義し直す',
     againLabel: '{{name}}を定義し直す',
     button: '概念を定義',
@@ -458,7 +471,7 @@ export default {
     state: {
       uses: '定義した概念をそのまま使う',
       applied: '質問に適用',
-      unknown: 'データで決められません',
+      unknown: 'データにない条件',
     },
     op: {
       in: '{{column}}: {{values}}のいずれか',

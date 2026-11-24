@@ -8,6 +8,8 @@ import { runProgress, type AnalysisRun } from '../../lib/analyses';
 import { connectionOf, sourceSummary, type Connection, type SourceView } from '../../lib/sources';
 import { useLatestAnalysis } from '../source/AnalysisProgress';
 import { DocumentsView } from '../documents/DocumentsView';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { DefinitionsView } from './DefinitionsView';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { KnowledgeView } from '../source/KnowledgeView';
 import { SourceDetail } from '../source/SourceDetail';
@@ -139,6 +141,7 @@ export function SourcesModal({
   origin,
   items,
   sources,
+  snapshot,
   canEdit,
   canManage = false,
   onSelect,
@@ -162,6 +165,8 @@ export function SourcesModal({
   origin: CSSProperties;
   items: SourceSummary[];
   sources: SourceView[] | undefined;
+  /** The active knowledge: the concepts its people defined. */
+  snapshot?: KnowledgeSnapshot;
   canEdit: boolean;
   /** The project's owners: they change a source's settings. */
   canManage?: boolean;
@@ -251,6 +256,8 @@ export function SourcesModal({
                 onConnect={onConnect}
                 onOpen={onOpenSource}
               />
+            ) : chosen.kind === 'definitions' ? (
+              <DefinitionsView projectId={projectId} snapshot={snapshot} canEdit={canEdit} />
             ) : chosen.kind === 'documents' ? (
               <DocumentsView
                 projectId={projectId}

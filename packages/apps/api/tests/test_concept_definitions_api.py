@@ -37,6 +37,7 @@ def test_a_sentence_is_drafted_onto_the_catalog_and_confirmed_as_a_term(app, cli
     publish_snapshot(app, pid)
     model = Recorder(
         {
+            "name": "VIP 고객",
             "mapped": True,
             "table": "crm.customers",
             "aggregation": "count",
@@ -58,6 +59,10 @@ def test_a_sentence_is_drafted_onto_the_catalog_and_confirmed_as_a_term(app, cli
     # The catalog it was read against is in what the model was told; one call.
     [asked] = model.asked
     assert "crm.customers" in json.dumps(asked["system"], ensure_ascii=False)
+    # The name is the model's structured output, asked in the same call: no name was sent.
+    [tool] = asked["toolConfig"]["tools"]
+    assert "name" in tool["toolSpec"]["inputSchema"]["json"]["properties"]
+    assert json.loads(asked["messages"][0]["content"][0]["text"])["word"] == ""
     # Confirmed: a term of the change sets, its refers made from its structure.
     term = {
         "term": drafted["name"],
@@ -82,22 +87,22 @@ def test_a_reader_kept_to_part_of_the_data_drafts_against_that_part_alone(app, c
     publish_snapshot(app, pid)
     app.state.projects.add_member(pid, "vera", Role.VIEWER)
     app.state.projects.set_scope(pid, "vera", DataScope(tables=frozenset()))
-    app.state.question_runner.model_client = lambda: Recorder({}) and pytest_fail()
+    model = Recorder({"name": "VIP 고객", "mapped": False, "unmapped": ["Customer 중 C001"]})
+    app.state.question_runner.model_client = lambda: model
     got = client.post(
         f"/projects/{pid}/knowledge/definitions/draft",
         json={"text": "VIP 고객은 Customer 중 C001인 고객"},
         headers=as_user("vera"),
     )
-    # No table of theirs: nothing offered to the model, the sentence kept as words.
+    # No table of theirs: the sentence read for its name alone, no table offered to the model.
     assert got.status_code == 200, got.text
-    assert got.json()["structure"]["unmapped"] == ["VIP 고객은 Customer 중 C001인 고객"]
+    [asked] = model.asked
+    assert "crm.customers" not in json.dumps(asked["system"], ensure_ascii=False)
+    assert got.json()["name"] == "VIP 고객"
+    assert got.json()["structure"]["unmapped"] == ["Customer 중 C001"]
     outsider = client.post(
         f"/projects/{pid}/knowledge/definitions/draft",
         json={"text": "VIP 고객은 C001"},
         headers=as_user("mallory"),
     )
     assert outsider.status_code in {403, 404}
-
-
-def pytest_fail():
-    raise AssertionError("the model was asked")

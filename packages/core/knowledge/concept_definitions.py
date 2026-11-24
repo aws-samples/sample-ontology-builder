@@ -1,6 +1,7 @@
-"""A concept a person defines in words ("프리미엄 영화는 대여료가 4.99인 영화"): its name
-split from the sentence, the sentence read onto the catalog (definition_structure.
-structured, one model call), and what of it a question applies.
+"""A concept a person defines in words ("프리미엄 영화는 대여료가 4.99인 영화"): the sentence
+read onto the catalog with the concept's name (definition_structure.structured, one model
+call, its structured output: the name is read from the sentence's meaning, never cut from
+its letters), and what of it a question applies.
 
 The model drafts; a person confirms (the screen shows the draft as a picture, every part
 named by its label) and it is kept as a term of the knowledge (TermKnowledge.structure),
@@ -10,12 +11,16 @@ condition and rows required (core.query.defined_concepts); those naming a column
 part no column says (`unmapped`) is kept in the person's words, said as not applied.
 """
 
-import re
 from collections.abc import Callable, Sequence
 
 from pydantic import BaseModel
 
-from core.knowledge.definition_structure import MOST_TABLES, StructuredDefinition, tables_for
+from core.knowledge.definition_structure import (
+    MOST_TABLES,
+    NamedDefinition,
+    StructuredDefinition,
+    tables_for,
+)
 from core.knowledge.model import (
     DefinitionCondition,
     DefinitionRelated,
@@ -26,30 +31,6 @@ from core.knowledge.model import (
 
 # The operators kept as a term's refers too (a column's values).
 APPLIED_OPS = frozenset({"=", "in"})
-
-# "X는 …", "X란 …", "X: …", "X is …", "X means …", "Xとは…", "Xは…": the name, then what
-# it is. Of a sentence of no such shape the name is the person's to write.
-_SPLITS = (
-    re.compile(r"^\s*(?P<name>[^,.:=]{1,40}?)\s*(?:이란|란|이라는 것은|라는 것은)\s*(?P<rest>.+)$"),
-    re.compile(r"^\s*(?P<name>[^,.:=]{1,40}?)(?:은|는)\s+(?P<rest>.+)$"),
-    re.compile(r"^\s*(?P<name>[^:=]{1,40}?)\s*[:=]\s*(?P<rest>.+)$"),
-    re.compile(
-        r"^\s*(?:(?:a|an|the)\s+)?(?P<name>[^,.]{1,40}?)"
-        r"\s+(?:is|are|means|refers to)\s+(?P<rest>.+)$",
-        re.I,
-    ),
-    re.compile(r"^\s*(?P<name>[^、。]{1,40}?)(?:とは|は)(?P<rest>.+)$"),
-)
-
-
-def split_sentence(text: str) -> tuple[str, str]:
-    """(its name, its meaning) of a sentence defining a concept; the name "" when the
-    sentence names none plainly (the person writes it). The meaning is the sentence."""
-    said = " ".join(text.split())
-    for pattern in _SPLITS:
-        if found := pattern.match(said):
-            return found["name"].strip(" '\"「」"), said
-    return "", said
 
 
 def structure_of(found: StructuredDefinition) -> DefinitionStructure:
@@ -129,6 +110,9 @@ class Draft(BaseModel):
     parent: Parent | None
     # Read onto the catalog whole: no part left in words.
     mapped: bool
+    # The concepts it is defined by that neither a column nor a defined concept says, by their
+    # bare names (the model's, NamedDefinition.undefined): each to be defined in turn.
+    undefined: list[str] = []
 
 
 Structure = Callable[[KnowledgeSnapshot, Sequence[str], str, str], StructuredDefinition | None]
@@ -141,13 +125,26 @@ def _tables(snapshot: KnowledgeSnapshot, meaning: str) -> list[str]:
     found = tables_for(snapshot, meaning)
     folded = meaning.casefold()
     for concept in snapshot.concepts:
-        words = [concept.label, concept.name, *concept.synonyms]
+        # Its words in every language the knowledge holds them in (a Japanese sentence names
+        # 映画, not 영화).
+        words = [
+            concept.label,
+            concept.name,
+            *concept.synonyms,
+            *(w for form in concept.i18n.values() for w in (form.label, *form.synonyms)),
+        ]
         if any(w and w.casefold() in folded for w in words):
             for binding in concept.bindings:
                 if binding.identity and binding.table not in found:
                     found.append(binding.table)
     if not found and len(snapshot.tables) <= MOST_TABLES:
         found = [t.id for t in snapshot.tables]
+    if not found:
+        # Words naming none of a large catalog: the tables its concepts are, the things the
+        # project knows (a sentence of a concept is most often of one of them).
+        found = list(
+            dict.fromkeys(b.table for c in snapshot.concepts for b in c.bindings if b.identity)
+        )
     return found[:MOST_TABLES]
 
 
@@ -187,16 +184,32 @@ def _referring(
 def draft(snapshot: KnowledgeSnapshot, text: str, structure: Structure, name: str = "") -> Draft:
     """The sentence read as a concept's definition (module doc): `structure` reads it onto
     the tables its words rank first (definition_structure.tables_for)."""
-    split, meaning = split_sentence(text)
-    named = name.strip() or split
+    meaning = " ".join(text.split())
+    given = name.strip()
     tables = _tables(snapshot, meaning)
-    found = structure(snapshot, tables, named, meaning) if tables else None
+    # Asked always, a catalog of no table too: its name and the concepts it is made of are
+    # the sentence's to read whatever the data says of it.
+    found = structure(snapshot, tables, given, meaning)
+    # The name the person gave, else the one the model read from the sentence (structured
+    # output, NamedDefinition), else none: the person writes it.
+    named = given or (found.name.strip() if isinstance(found, NamedDefinition) else "")
     if found is None:
         kept = DefinitionStructure(unmapped=[meaning])
         return Draft(
             name=named, meaning=meaning, structure=kept, refers=[], parent=None, mapped=False
         )
     kept = _referring(snapshot, named, meaning, structure_of(found))
+    # Its own name, or a word of it ("상권" of "좋은 상권"), is what it defines: never a part
+    # left unsaid of it.
+    own = [u for u in kept.unmapped if u.strip().casefold() not in named.casefold()]
+    if own != kept.unmapped:
+        kept = kept.model_copy(update={"unmapped": own})
+    known = {t.term.casefold() for t in snapshot.terms} | {u.casefold() for u in kept.uses}
+    undefined = [
+        w.strip()
+        for w in (found.undefined if isinstance(found, NamedDefinition) else [])
+        if w.strip() and w.strip().casefold() not in known | {named.casefold()}
+    ]
     return Draft(
         name=named,
         meaning=meaning,
@@ -204,4 +217,5 @@ def draft(snapshot: KnowledgeSnapshot, text: str, structure: Structure, name: st
         refers=refers_of(kept),
         parent=parent_of(snapshot, kept.table),
         mapped=found.mapped and not kept.unmapped,
+        undefined=list(dict.fromkeys(undefined)),
     )

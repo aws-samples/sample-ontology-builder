@@ -14,7 +14,7 @@ type Modal = {
   origin: CSSProperties;
 };
 
-const MODAL_VIEWS = ['databases', 'documents', 'apis', 'knowledge'] as const;
+const MODAL_VIEWS = ['databases', 'documents', 'definitions', 'apis', 'knowledge'] as const;
 const blankModal = () => ({ origin: {} });
 
 /** The modal grows out of whatever was clicked. */

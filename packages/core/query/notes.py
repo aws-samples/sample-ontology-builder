@@ -157,9 +157,7 @@ KO = {
         "{other}의 자료는 {newest}까지라, "
         "'{term}' 정의의 기간 중 그 뒤의 날에는 행이 없는 것으로 셌습니다."
     ),
-    "defined.unplaced": (
-        "'{term}' 정의 중 데이터로 정하지 못한 부분({parts})은 반영하지 않았습니다."
-    ),
+    "defined.unplaced": ("'{term}' 정의 중 데이터에 없는 조건({parts})은 반영하지 않았습니다."),
     "rows_in.own_period": "{other}의 행은 질문 기간과 따로 {start}~{end}의 것만 봤습니다.",
     "rows_in.period_partial": (
         "{other}의 데이터가 {newest}까지라, {start}~{end} 중 그 뒤의 날은 읽지 못했습니다."

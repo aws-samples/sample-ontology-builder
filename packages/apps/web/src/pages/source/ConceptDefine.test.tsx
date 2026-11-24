@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { knowledgeApi, type DefinitionDraft, type KnowledgeSnapshot } from '../../lib/knowledge';
@@ -196,4 +196,142 @@ test('a concept defined before is defined again from its own sentence, under its
     name: '프리미엄 영화',
   });
   expect(await screen.findByLabelText('이름')).toHaveValue('프리미엄 영화');
+});
+
+test('a concept it is defined by that nothing says is defined beneath its picture, then drawn into it', async () => {
+  const user = userEvent.setup();
+  const outer: DefinitionDraft = {
+    name: '좋은 상권',
+    meaning: '좋은 상권은 역세권이면서 소비상권을 가진다',
+    structure: {
+      table: null,
+      conditions: [],
+      related_rows: [],
+      unmapped: ['역세권이면서', '소비상권을 가진다'],
+    },
+    refers: [],
+    parent: null,
+    mapped: false,
+    undefined: ['역세권', '소비상권'],
+  };
+  const inner: DefinitionDraft = {
+    name: '역세권',
+    meaning: '역세권은 역에서 500m 안',
+    structure: { table: null, conditions: [], related_rows: [], unmapped: ['역에서 500m 안'] },
+    refers: [],
+    parent: null,
+    mapped: false,
+  };
+  const asked = vi
+    .spyOn(knowledgeApi, 'draftDefinition')
+    .mockResolvedValueOnce(outer)
+    .mockResolvedValueOnce(inner);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton snapshot={snapshot} taken={[]} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(screen.getByLabelText('정의 문장'), outer.meaning);
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  // Each concept nothing says, to define next: beneath the picture, in the same window.
+  await user.click(await screen.findByRole('button', { name: '역세권' }));
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  const beneath = screen.getByRole('region', { name: '역세권 정의' });
+  await user.type(within(beneath).getByLabelText('역세권 정의 문장'), inner.meaning);
+  await user.click(within(beneath).getByRole('button', { name: '정리하기' }));
+  expect(asked).toHaveBeenLastCalledWith('p1', { text: inner.meaning, name: '역세권' });
+  // Drawn into it at once: it refers to the one defined, with what that one is; that one is
+  // marked defined (and may be taken out), the other is left to define.
+  const tree = await screen.findByLabelText('좋은 상권의 정의');
+  await expect.poll(() => tree.textContent).toContain('역에서 500m 안');
+  expect(tree.querySelector('li[data-state="uses"]')).toHaveTextContent('역세권');
+  await expect.poll(() => screen.queryByRole('region', { name: '역세권 정의' })).toBeNull();
+  expect(screen.getByRole('button', { name: '역세권 빼기' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '소비상권' })).toBeInTheDocument();
+  // Nothing is in the draft until the whole is added.
+  expect(localStorage.getItem(draftKey('p1'))).toBeNull();
+  // Defined again from what it was: the same sentence, other words given to it; nothing
+  // read again when the sentence did not change.
+  await user.click(screen.getByRole('button', { name: '역세권 다시 정의' }));
+  const again = await screen.findByRole('region', { name: '역세권 정의' });
+  expect(within(again).getByLabelText('역세권 정의 문장')).toHaveValue(inner.meaning);
+  await user.type(within(again).getByLabelText('역세권의 다른 말'), '역 근처, near station');
+  const calls = asked.mock.calls.length;
+  await user.click(within(again).getByRole('button', { name: '정리하기' }));
+  await expect.poll(() => screen.queryByRole('region', { name: '역세권 정의' })).toBeNull();
+  expect(asked.mock.calls.length).toBe(calls);
+  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
+  // The one it is made of first, so it is there when this one is applied.
+  expect(changes.map((c: { term: { term: string } }) => c.term.term)).toEqual([
+    '역세권',
+    '좋은 상권',
+  ]);
+  expect(changes[0].term.synonyms).toEqual(['역 근처', 'near station']);
+  expect(changes[1].term.structure).toMatchObject({
+    uses: ['역세권'],
+    unmapped: ['소비상권을 가진다'],
+  });
+});
+
+test('a chain of concepts defined beneath the picture unfolds in it to the last', async () => {
+  const user = userEvent.setup();
+  const blank = { table: null, conditions: [], related_rows: [], unmapped: [] };
+  const reading = (name: string, meaning: string, unmapped: string[], next: string[]) =>
+    ({
+      name,
+      meaning,
+      structure: { ...blank, unmapped },
+      refers: [],
+      parent: null,
+      mapped: false,
+      undefined: next,
+    }) satisfies DefinitionDraft;
+  vi.spyOn(knowledgeApi, 'draftDefinition')
+    .mockResolvedValueOnce(reading('좋은 상권', '좋은 상권은 역세권이다', ['역세권'], ['역세권']))
+    .mockResolvedValueOnce(reading('역세권', '역세권은 소비상권이다', ['소비상권'], ['소비상권']))
+    .mockResolvedValueOnce(
+      reading('소비상권', '소비상권은 별마트가 있는 곳', ['별마트'], ['별마트']),
+    );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton snapshot={snapshot} taken={[]} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(screen.getByLabelText('정의 문장'), '좋은 상권은 역세권이다');
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  for (const [name, sentence] of [
+    ['역세권', '역세권은 소비상권이다'],
+    ['소비상권', '소비상권은 별마트가 있는 곳'],
+  ]) {
+    await user.click(await screen.findByRole('button', { name }));
+    const beneath = screen.getByRole('region', { name: `${name} 정의` });
+    await user.type(within(beneath).getByLabelText(`${name} 정의 문장`), sentence);
+    await user.click(within(beneath).getByRole('button', { name: '정리하기' }));
+    await screen.findByRole('button', { name: `${name} 빼기` });
+  }
+  // 좋은 상권 → 역세권 → 소비상권 → 별마트 (no column says it), each beneath the one before.
+  const tree = screen.getByLabelText('좋은 상권의 정의');
+  const station = tree.querySelector('li[data-state="uses"]')!;
+  expect(station).toHaveTextContent('역세권');
+  const market = station.querySelector('li[data-state="uses"]')!;
+  expect(market).toHaveTextContent('소비상권');
+  expect(market.querySelector('li[data-state="unknown"]')).toHaveTextContent('별마트');
+  expect(screen.getByRole('button', { name: '별마트' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
+  // Deepest first: each is in the knowledge when the one made of it is applied.
+  expect(changes.map((c: { term: { term: string } }) => c.term.term)).toEqual([
+    '소비상권',
+    '역세권',
+    '좋은 상권',
+  ]);
+  expect(changes[1].term.structure.uses).toEqual(['소비상권']);
+  expect(changes[2].term.structure.uses).toEqual(['역세권']);
 });

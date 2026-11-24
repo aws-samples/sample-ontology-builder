@@ -281,13 +281,274 @@
   color: var(--primary);
 }
 
-.def-inner {
-  display: grid;
-  gap: 4px;
-  margin: 2px 0 0;
-  padding: 0 0 0 12px;
-  border-left: 1.5px dashed rgb(var(--teal-rgb) / 35%);
-  list-style: none;
+.def-branches.def-nested {
+  align-self: stretch;
+  margin: 2px 0 2px 6px;
+  padding-top: 6px;
+}
+
+.def-branches > li[data-state='meaning'] {
+  border-style: dotted;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* The concepts defined, as a source (project/DefinitionsView): the way to define one first,
+   then each drawn as its definition. */
+.definitions-view {
+  display: grid;
+  gap: 16px;
+}
+
+.definitions-start {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid rgb(var(--teal-rgb) / 28%);
+  border-radius: var(--radius-md);
+  background: linear-gradient(
+    120deg,
+    rgb(var(--teal-rgb) / 12%),
+    rgb(var(--surface-rgb) / 40%) 70%
+  );
+}
+
+.definitions-start p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.definitions-start-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgb(var(--teal-rgb) / 18%);
+  color: var(--primary);
+}
+
+.definitions-empty {
+  padding: 4px 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.definitions-empty p {
+  margin: 0 0 8px;
+}
+
+.definitions-empty ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.definitions-empty li {
+  padding: 8px 12px;
+  border: 1px dashed rgb(var(--shine-rgb) / 16%);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+}
+
+.definitions-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.definitions-item {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: rgb(var(--surface-rgb) / 45%);
+}
+
+.definitions-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 15px;
+}
+
+.definitions-meaning {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+@media (max-width: 560px) {
+  .definitions-start {
+    grid-template-columns: 1fr;
+    justify-items: start;
+  }
+  .definitions-start-mark {
+    display: none;
+  }
+}
+
+/* The draft of a definition, in the sources' window: a card of its own at the bottom, as the
+   window's glass is (not the knowledge pane's band), what it holds first, its actions last. */
+.definitions-view .review-draft {
+  position: sticky;
+  bottom: 0;
+  margin-top: 4px;
+  padding: 0;
+  border-top: 0;
+  background: none;
+}
+
+.definitions-view .draft-bar {
+  padding: 12px 14px 12px 18px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning-soft) 92%, rgb(var(--surface-rgb)));
+  box-shadow: 0 10px 30px rgb(0 0 0 / 28%);
+  backdrop-filter: blur(12px);
+  font-size: 13px;
+}
+
+.definitions-view .draft-bar strong {
+  margin-right: auto;
+}
+
+.definitions-item[data-pending] {
+  border-color: var(--warning-border);
+  border-style: dashed;
+}
+
+.definitions-pending {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning-soft) 80%, transparent);
+  color: var(--warning-ink);
+  font-size: 11.5px;
+  font-style: normal;
+}
+
+/* The concepts a definition is made of that nothing says yet, each defined in turn. */
+.define-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.define-within {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border: 1px dashed rgb(var(--teal-rgb) / 55%);
+  border-radius: 999px;
+  background: rgb(var(--teal-rgb) / 8%);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background var(--dur-quick) var(--ease-out),
+    border-color var(--dur-quick) var(--ease-out);
+}
+
+.define-within:hover {
+  border-style: solid;
+  background: rgb(var(--teal-rgb) / 16%);
+}
+
+.define-within svg {
+  color: var(--primary);
+}
+
+.define-hint {
+  margin: -6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.define-within[aria-pressed='true'] {
+  border-style: solid;
+  background: rgb(var(--teal-rgb) / 18%);
+}
+
+.define-within[data-made] {
+  border-style: solid;
+  border-color: var(--success-border);
+  background: color-mix(in srgb, var(--success-soft, rgb(var(--teal-rgb) / 10%)) 70%, transparent);
+  cursor: auto;
+}
+
+.define-within[data-made] svg:first-child {
+  color: var(--success-ink);
+}
+
+.define-within-remove {
+  display: inline-grid;
+  place-items: center;
+  margin-left: 2px;
+  padding: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.define-within-remove:hover {
+  color: var(--ink);
+  background: rgb(var(--shine-rgb) / 10%);
+}
+
+/* A concept it is made of, defined beneath the picture. */
+/* Never clipped: in the window's grid an item that hides its overflow may be shrunk below its
+   content (its heading or its fields cut off). */
+.define-inline {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid rgb(var(--teal-rgb) / 35%);
+  border-radius: var(--radius-md);
+  background: rgb(var(--teal-rgb) / 7%);
+}
+
+.define-inline > strong {
+  font-size: 13.5px;
+}
+
+.define-inline .define-sentence {
+  min-height: 64px;
+}
+
+.define-within-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.define-within-edit:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.define-within[data-made]:has(.define-within-edit[aria-pressed='true']) {
+  background: rgb(var(--teal-rgb) / 18%);
 }

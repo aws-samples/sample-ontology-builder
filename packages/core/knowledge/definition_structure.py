@@ -209,13 +209,42 @@ def catalog_text(snapshot: KnowledgeSnapshot, tables: Sequence[str]) -> str:
     return json.dumps({"tables": shown, "joins": joins}, ensure_ascii=False)
 
 
-def tool_spec() -> dict[str, Any]:
-    schema = StructuredDefinition.model_json_schema()
+class NamedDefinition(StructuredDefinition):
+    """A definition a person wrote of a concept, read with the concept's name: the name is
+    the model's to read from the sentence (structured output, the same call), never cut
+    from it by its letters."""
+
+    name: str = Field(
+        default="",
+        description=(
+            "the name of the concept the sentence defines, in the sentence's own words and "
+            "language, whole (좋은 상권, premium film, プレミアム映画); empty when it names none"
+        ),
+    )
+    undefined: list[str] = Field(
+        default=[],
+        description=(
+            "the other concepts the sentence defines it by that no column of the catalog says, "
+            "each as its bare name in the sentence's language, no particle or verb "
+            "(역세권, 소비상권; not 역세권이면서): a person may define each in turn"
+        ),
+    )
+
+
+def tool_spec(named: bool = False) -> dict[str, Any]:
+    """The record of a document's definition; `named`, of a person's sentence defining a
+    concept, with its name (concept_definitions): a document's record is as it was."""
+    schema = (NamedDefinition if named else StructuredDefinition).model_json_schema()
     schema.pop("title", None)
     return {
         "toolSpec": {
             "name": "record_definition",
-            "description": "Record the document's definition as a structure of the catalog.",
+            "description": (
+                "Record the sentence's definition of a concept, and the concept's name, as a "
+                "structure of the catalog."
+                if named
+                else "Record the document's definition as a structure of the catalog."
+            ),
             "inputSchema": {"json": schema},
         }
     }
@@ -228,6 +257,8 @@ def structured(
     tables: Sequence[str],
     word: str,
     meaning: str,
+    *,
+    named: bool = False,
 ) -> StructuredDefinition | None:
     """The document's definition read onto the catalog of `tables` (one model call), held
     to it (within); None when the model records none."""
@@ -250,7 +281,7 @@ def structured(
             }
         ],
         toolConfig={
-            "tools": [tool_spec()],
+            "tools": [tool_spec(named)],
             "toolChoice": {"tool": {"name": "record_definition"}},
         },
         inferenceConfig={"maxTokens": SHORT_ANSWER_TOKENS},
@@ -259,9 +290,8 @@ def structured(
     call = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     if call is None:
         return None
-    return within(
-        snapshot, tables, StructuredDefinition.model_validate(call["input"], context=MODEL)
-    )
+    read = NamedDefinition if named else StructuredDefinition
+    return within(snapshot, tables, read.model_validate(call["input"], context=MODEL))
 
 
 def within(

@@ -21234,6 +21234,14 @@
      "mapped": {
       "type": "boolean",
       "title": "Mapped"
+     },
+     "undefined": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Undefined",
+      "default": []
      }
     },
     "type": "object",

@@ -1,0 +1,80 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { afterEach, expect, test } from 'vitest';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { DefinitionsView } from './DefinitionsView';
+
+const snapshot = {
+  version: 3,
+  tables: [
+    {
+      id: 'db.film',
+      name: 'film',
+      label: '영화',
+      columns: [{ name: 'rental_rate', label: '대여 요금' }],
+    },
+  ],
+  concepts: [
+    {
+      name: 'film',
+      label: '영화',
+      synonyms: [],
+      bindings: [{ table: 'db.film', columns: ['film_id'], identity: true }],
+    },
+  ],
+  metrics: [],
+  terms: [],
+} as unknown as KnowledgeSnapshot;
+
+const premium = {
+  term: '프리미엄 영화',
+  meaning: '프리미엄 영화는 대여료가 4.99인 영화',
+  synonyms: [],
+  refers: [],
+  structure: {
+    table: 'db.film',
+    conditions: [{ table: 'db.film', column: 'rental_rate', op: '=', value: '4.99' }],
+    related_rows: [],
+    unmapped: [],
+  },
+};
+
+const shell = (node: ReactNode) => (
+  <QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>
+);
+
+afterEach(() => localStorage.clear());
+
+test('with none defined, the way to define one comes first, with sentences to write like', async () => {
+  const user = userEvent.setup();
+  render(shell(<DefinitionsView projectId="p1" snapshot={snapshot} canEdit />));
+  expect(screen.getByText('프리미엄 영화는 대여료가 4.99인 영화')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  expect(screen.getByRole('dialog', { name: '개념 정의' })).toBeInTheDocument();
+  expect(screen.getByLabelText('정의 문장')).toBeInTheDocument();
+});
+
+test('each concept defined is drawn as its definition, to be defined again; a viewer only reads', () => {
+  const defined = { ...snapshot, terms: [premium] } as unknown as KnowledgeSnapshot;
+  const { unmount } = render(shell(<DefinitionsView projectId="p1" snapshot={defined} canEdit />));
+  const tree = screen.getByLabelText('프리미엄 영화의 정의');
+  expect(tree).toHaveTextContent('대여 요금 = 4.99');
+  expect(screen.getByRole('button', { name: '프리미엄 영화 다시 정의' })).toBeInTheDocument();
+  unmount();
+  render(shell(<DefinitionsView projectId="p1" snapshot={defined} canEdit={false} />));
+  expect(screen.getByLabelText('프리미엄 영화의 정의')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /개념 정의|다시 정의/ })).toBeNull();
+});
+
+test('a definition in the draft is drawn among them, marked as not reviewed yet', () => {
+  localStorage.setItem(
+    'knoria:draft:p1',
+    JSON.stringify({ base: 3, changes: [{ kind: 'term.add', term: premium }] }),
+  );
+  render(shell(<DefinitionsView projectId="p1" snapshot={snapshot} canEdit />));
+  expect(screen.getByLabelText('프리미엄 영화의 정의')).toHaveTextContent('대여 요금 = 4.99');
+  expect(screen.getByText('검토 전')).toBeInTheDocument();
+  expect(screen.queryByText(/아직 정의한 개념이 없어요/)).toBeNull();
+});

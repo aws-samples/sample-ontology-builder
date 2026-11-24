@@ -7,6 +7,7 @@ import {
   Database,
   FileText,
   GitBranch,
+  Sparkles,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
@@ -24,7 +25,7 @@ import './deck.css';
 import type { SourceGraphPage } from '../../lib/source-knowledge';
 
 /** The kinds of source: where the knowledge comes from. */
-export type SourceKind = 'databases' | 'documents' | 'apis';
+export type SourceKind = 'databases' | 'documents' | 'definitions' | 'apis';
 
 export type SourceSummary = {
   kind: SourceKind;
@@ -39,6 +40,7 @@ export function summaries(
   databaseCount: number | undefined,
   documents: number | undefined,
   t: TFunction<'project'>,
+  definitions?: number,
 ): SourceSummary[] {
   return [
     {
@@ -54,6 +56,13 @@ export function summaries(
       title: t('sources.documents'),
       caption: t('sources.documentsCaption'),
       value: documents,
+    },
+    {
+      kind: 'definitions',
+      icon: Sparkles,
+      title: t('sources.definitions'),
+      caption: t('sources.definitionsCaption'),
+      value: definitions,
     },
   ];
 }

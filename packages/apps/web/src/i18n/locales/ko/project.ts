@@ -554,6 +554,8 @@ export default {
     databasesCaption: '연결된 데이터',
     documents: '문서',
     documentsCaption: '원문과 분석 결과',
+    definitions: '개념 정의',
+    definitionsCaption: '문장으로 정의한 업무 개념',
     apisCaption: '등록된 호출 계약',
   },
   panel: {

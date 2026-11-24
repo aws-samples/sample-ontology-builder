@@ -430,6 +430,19 @@ export default {
     incomplete: '번역이 끝났지만 {{count}}개가 남았습니다. 다시 시도할 수 있습니다.',
   },
   define: {
+    synonymsWithin: '{{name}}의 다른 말',
+    unmake: '{{name}} 빼기',
+    sentenceWithin: '{{name}} 정의 문장',
+    unknownHint:
+      '점선은 이 데이터에 나타낼 칸이 없는 조건이에요. 뜻은 지식으로 저장되지만, 질문을 셀 때는 쓰이지 않아요.',
+    titleWithin: '{{name}} 정의',
+    placeholderWithin: '{{name}}이(가) 무엇인지 한 문장으로 적어 주세요',
+    next: '이어서 정의',
+    pending: '검토 전',
+    empty: '아직 정의한 개념이 없어요. 이렇게 한 문장으로 적어 보세요.',
+    example1: '프리미엄 영화는 대여료가 4.99인 영화',
+    example2: '휴면 고객은 최근 90일 동안 대여가 없는 고객',
+    example3: '성인 프리미엄 영화는 프리미엄 영화 중 R 등급인 영화',
     again: '다시 정의',
     againLabel: '{{name}} 다시 정의',
     button: '개념 정의',
@@ -454,7 +467,7 @@ export default {
     state: {
       uses: '정의한 개념을 그대로 씀',
       applied: '질문에 적용',
-      unknown: '데이터로 정하지 못함',
+      unknown: '데이터에 없는 조건',
     },
     op: {
       in: '{{column}}: {{values}} 중 하나',
