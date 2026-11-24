@@ -241,6 +241,8 @@ export type DefinitionStructure = {
   unmapped: string[];
   /** The other defined concepts it is made of, by their words (referred to, never copied). */
   uses?: string[];
+  /** The relations it is defined by, to concepts, defined concepts or named things. */
+  relations?: DefinitionRelation[];
 };
 
 /** A sentence drafted as a concept's definition, for a person to confirm. */
@@ -254,6 +256,27 @@ export type DefinitionDraft = {
   /** The concepts it is defined by that nothing says yet, by their bare names: each to be
    * defined in turn (core.knowledge.concept_definitions.Draft.undefined). */
   undefined?: string[];
+  /** Every word it is defined by, as the knowledge holds it (exact, found, or new). */
+  vocabulary?: DraftWord[];
+};
+
+/** An item of the knowledge a word is (core.knowledge.concept_definitions.ItemRef). */
+export type ItemRef = {
+  kind: 'concept' | 'term' | 'individual' | 'relation';
+  id: string;
+  label: string;
+};
+
+/** A word of a definition as the knowledge holds it: linked (said exactly), offered (found by
+ * a search), or new; a relation's value left unstated is asked, its default offered. */
+export type DraftWord = {
+  word: string;
+  kind: 'concept' | 'individual' | 'relation';
+  match?: ItemRef | null;
+  candidates?: ItemRef[];
+  vague?: { asks: string; unit: string } | null;
+  unit?: string | null;
+  default?: number | null;
 };
 
 /** What a definition on `table` is a kind of: the concept identified on that table, else the
@@ -325,9 +348,34 @@ export type RelationType = {
   name: string;
   label: string;
   description: string;
+  /** The concepts it relates; "" when any (one a definition named, its ends not said). */
   domain: string;
   range: string;
   source: string;
+  /** The value it holds when used ("근처": a distance), its default offered. */
+  parameter?: RelationParameter | null;
+};
+
+export type RelationParameter = { name: string; unit: string; default?: number | null };
+
+/** A named thing definitions speak of ("봄날카페"): one item every definition points to. */
+export type Individual = {
+  name: string;
+  description?: string;
+  kind_of?: string | null;
+  synonyms: string[];
+  i18n?: Record<string, TextForm>;
+  source?: string;
+  added_by?: string;
+  added_at?: string | null;
+};
+
+/** A relation a definition puts its things in, with the value this use holds. */
+export type DefinitionRelation = {
+  relation: string;
+  target_kind: 'concept' | 'term' | 'individual';
+  target: string;
+  value?: number | null;
 };
 
 /**
@@ -356,6 +404,7 @@ export type KnowledgeSnapshot = {
   metrics: MetricKnowledge[];
   concepts?: ConceptKnowledge[];
   relation_types?: RelationType[];
+  individuals?: Individual[];
   concept_relations?: ConceptRelation[];
   terms?: TermKnowledge[];
   definition_pairs?: DefinitionPair[];
@@ -543,6 +592,8 @@ export type Change =
     }
   | { kind: 'relation_type.add'; relation: RelationType }
   | { kind: 'relation_type.remove'; name: string }
+  | { kind: 'individual.add'; individual: Individual }
+  | { kind: 'individual.remove'; name: string }
   | { kind: 'concept.remove'; concept: string }
   | { kind: 'concept.merge'; concept: string; into: string }
   | { kind: 'concept.bind'; concept: string; table: string; columns: string[] }
@@ -698,6 +749,10 @@ function changeKey(change: Change): string {
       return `relation_type:${change.relation.name}`;
     case 'relation_type.remove':
       return `relation_type:${change.name}`;
+    case 'individual.add':
+      return `individual:${change.individual.name}`;
+    case 'individual.remove':
+      return `individual:${change.name}`;
     case 'metric.add':
       return `metric:${change.table}.${change.name}`;
     case 'column.update':
@@ -1099,11 +1154,17 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
           })
         : t('knowledge:change.conceptAdd', { label: change.label });
     case 'relation_type.add':
+      if (!change.relation.domain || !change.relation.range)
+        return t('knowledge:change.relationTypeAddAny', { label: change.relation.label });
       return t('knowledge:change.relationTypeAdd', {
         domain: concept(change.relation.domain),
         label: change.relation.label,
         range: concept(change.relation.range),
       });
+    case 'individual.add':
+      return t('knowledge:change.individualAdd', { name: change.individual.name });
+    case 'individual.remove':
+      return t('knowledge:change.individualRemove', { name: change.name });
     case 'relation_type.remove':
       return t('knowledge:change.relationTypeRemove', {
         label: snapshot.relation_types?.find((r) => r.name === change.name)?.label ?? change.name,

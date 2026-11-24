@@ -72,6 +72,9 @@ export default {
     conceptAdd: 'Concept added: {{label}}',
     conceptAddDescribed: 'Concept added: {{label}} — {{description}}',
     relationTypeAdd: 'Relation type added: {{domain}} —{{label}}→ {{range}}',
+    relationTypeAddAny: 'Add relation: {{label}}',
+    individualAdd: 'Add named thing: {{name}}',
+    individualRemove: 'Remove named thing: {{name}}',
     relationTypeRemove: 'Relation type removed: {{label}}',
     conceptRemove: 'Concept removed: {{concept}}',
     conceptMerge: 'Concepts merged: {{concept}} → {{into}}',
@@ -439,6 +442,24 @@ export default {
     incomplete: 'Translation finished with {{count}} still missing. You can retry.',
   },
   define: {
+    relates: '{{relation}} {{target}}{{value}}',
+    words: {
+      title: 'Named things and relations',
+      kind: {
+        individual: 'named thing',
+        relation: 'relation',
+      },
+      linked: "Linked to '{{label}}'",
+      new: {
+        individual: 'Kept as a new named thing',
+        relation: 'Kept as a new relation',
+      },
+      same: "Same as '{{label}}'",
+      unlink: 'Make it new',
+      value: 'Value of {{word}}',
+      use: '{{relation}} {{target}}',
+      valueLabel: '{{word}} value ({{unit}})',
+    },
     synonymsWithin: 'Other words for {{name}}',
     unmake: 'Remove {{name}}',
     sentenceWithin: 'Sentence defining {{name}}',
@@ -474,6 +495,7 @@ export default {
       table: 'Table',
     },
     state: {
+      relation: 'Relation · not in the data yet',
       uses: 'Uses a defined concept',
       applied: 'Applied to questions',
       unknown: 'Not in the data',

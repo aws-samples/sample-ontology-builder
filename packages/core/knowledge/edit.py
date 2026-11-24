@@ -26,6 +26,7 @@ from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
     FamilyPartition,
+    Individual,
     JoinKnowledge,
     KnowledgeSnapshot,
     Language,
@@ -232,6 +233,18 @@ class RelationTypeRemove(BaseModel):
     name: str
 
 
+class IndividualAdd(BaseModel):
+    """A named thing a definition speaks of, kept as an item of its own (Individual)."""
+
+    kind: Literal["individual.add"] = "individual.add"
+    individual: Individual
+
+
+class IndividualRemove(BaseModel):
+    kind: Literal["individual.remove"] = "individual.remove"
+    name: str
+
+
 class ConceptRemove(BaseModel):
     kind: Literal["concept.remove"] = "concept.remove"
     concept: str
@@ -405,6 +418,8 @@ Change = Annotated[
     | ConceptUnbind
     | RelationTypeAdd
     | RelationTypeRemove
+    | IndividualAdd
+    | IndividualRemove
     | CodeSetAttach
     | CodeSetDetach
     | RowIdentityAdd
@@ -443,6 +458,8 @@ ModelChange = Annotated[
     | ConceptUnbind
     | RelationTypeAdd
     | RelationTypeRemove
+    | IndividualAdd
+    | IndividualRemove
     | CodeSetAttach
     | CodeSetDetach
     | RowIdentityAdd
@@ -816,6 +833,18 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
         seen.add(used)
         found = defined[used].structure
         waiting.extend(found.uses if found else [])
+    # Each relation one the knowledge holds, to a thing it holds (or the term itself).
+    relations = {r.name for r in snapshot.relation_types}
+    targets = {
+        "concept": {c.name for c in snapshot.concepts},
+        "term": set(defined) | {term.term},
+        "individual": {i.name for i in snapshot.individuals},
+    }
+    for related in structure.relations:
+        if related.relation not in relations:
+            raise EditError(f"{term.term}: 정의에 쓴 관계 {related.relation}이(가) 없습니다")
+        if related.target not in targets[related.target_kind]:
+            raise EditError(f"{term.term}: 정의에 쓴 {related.target}이(가) 없습니다")
     return term.model_copy(update={"refers": refers_of(structure)})
 
 
@@ -1211,10 +1240,31 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 ):
                     return snapshot
                 raise EditError(f"이미 있는 관계 {relation.name}")
+            # An end not said ("" ) is any: a relation a definition named before its ends are.
             for end in (relation.domain, relation.range):
-                _concept(snapshot, end)
+                if end:
+                    _concept(snapshot, end)
             return snapshot.model_copy(
                 update={"relation_types": [*snapshot.relation_types, relation]}
+            )
+        case IndividualAdd():
+            return _individual_added(snapshot, change.individual)
+        case IndividualRemove():
+            if not any(i.name == change.name for i in snapshot.individuals):
+                raise EditError(f"없는 개체 {change.name}")
+            users = [
+                t.term
+                for t in snapshot.terms
+                if t.structure
+                and any(
+                    r.target_kind == "individual" and r.target == change.name
+                    for r in t.structure.relations
+                )
+            ]
+            if users:
+                raise EditError(f"{change.name}: 정의 {', '.join(users)}이(가) 이 개체를 씁니다")
+            return snapshot.model_copy(
+                update={"individuals": [i for i in snapshot.individuals if i.name != change.name]}
             )
         case MeaningLink() | MeaningUnlink():
             return _meanings(snapshot, change)
@@ -1223,12 +1273,34 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
         case RelationTypeRemove():
             if not any(r.name == change.name for r in snapshot.relation_types):
                 raise EditError(f"없는 관계 {change.name}")
+            users = [
+                t.term
+                for t in snapshot.terms
+                if t.structure and any(r.relation == change.name for r in t.structure.relations)
+            ]
+            if users:
+                raise EditError(f"{change.name}: 정의 {', '.join(users)}이(가) 이 관계를 씁니다")
             return snapshot.model_copy(
                 update={
                     "relation_types": [r for r in snapshot.relation_types if r.name != change.name]
                 }
             )
     raise EditError(f"알 수 없는 변경 {change}")
+
+
+def _individual_added(snapshot: KnowledgeSnapshot, individual: Individual) -> KnowledgeSnapshot:
+    """A named thing added, or one of the same name said again (its words, what it is one
+    of): one item, every definition naming it points to it."""
+    if not individual.name.strip():
+        raise EditError("개체의 이름이 비어 있습니다")
+    if (
+        individual.kind_of
+        and not any(c.name == individual.kind_of for c in snapshot.concepts)
+        and not any(t.term == individual.kind_of for t in snapshot.terms)
+    ):
+        raise EditError(f"{individual.name}: 없는 개념 {individual.kind_of}")
+    kept = [i for i in snapshot.individuals if i.name != individual.name]
+    return snapshot.model_copy(update={"individuals": [*kept, individual]})
 
 
 def _family_partitioned(

@@ -335,3 +335,89 @@ test('a chain of concepts defined beneath the picture unfolds in it to the last'
   expect(changes[1].term.structure.uses).toEqual(['소비상권']);
   expect(changes[2].term.structure.uses).toEqual(['역세권']);
 });
+
+test('its named things and relations are linked, offered or made new, a value asked in place', async () => {
+  const user = userEvent.setup();
+  const known = {
+    ...snapshot,
+    individuals: [{ name: '봄날카페', synonyms: ['스벅'] }],
+    relation_types: [],
+  } as unknown as KnowledgeSnapshot;
+  const reading: DefinitionDraft = {
+    name: '좋은 상권',
+    meaning: '좋은 상권은 스벅 근처이고 별마트 옆',
+    structure: {
+      table: null,
+      conditions: [],
+      related_rows: [],
+      unmapped: [],
+      relations: [
+        { relation: '근처', target_kind: 'individual', target: '봄날카페', value: null },
+        { relation: '옆', target_kind: 'individual', target: '별마트', value: 50 },
+      ],
+    },
+    refers: [],
+    parent: null,
+    mapped: false,
+    vocabulary: [
+      {
+        word: '스벅',
+        kind: 'individual',
+        match: { kind: 'individual', id: '봄날카페', label: '봄날카페' },
+      },
+      {
+        word: '근처',
+        kind: 'relation',
+        vague: { asks: '근처는 몇 m 이내인가요?', unit: 'm' },
+        unit: 'm',
+      },
+      { word: '별마트', kind: 'individual', candidates: [] },
+      {
+        word: '옆',
+        kind: 'relation',
+        unit: 'm',
+        candidates: [{ kind: 'relation', id: '근처', label: '근처' }],
+      },
+    ],
+  };
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(reading);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton snapshot={known} taken={[]} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(screen.getByLabelText('정의 문장'), reading.meaning);
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  const words = await screen.findByRole('region', { name: '개체와 관계' });
+  // Said exactly: linked; not held: new; a hit: offered, not taken.
+  expect(words).toHaveTextContent("있는 지식 '봄날카페'에 연결");
+  expect(words).toHaveTextContent('새 개체로 저장');
+  // The value the sentence left unstated, asked in place; the one it stated, kept.
+  // Each use with its own value: the unstated one asked, the stated one kept.
+  await user.type(within(words).getByLabelText('봄날카페 근처 값(m)'), '300');
+  expect(within(words).getByLabelText('별마트 옆 값(m)')).toHaveValue(50);
+  const tree = screen.getByLabelText('좋은 상권의 정의');
+  expect(tree).toHaveTextContent('봄날카페 근처 300m');
+  await user.click(within(words).getByRole('button', { name: "'근처'와(과) 같아요" }));
+  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
+  // The new ones first: 근처 (its first value its default), 별마트; then the definition, 옆
+  // read as the 근처 the search found.
+  expect(changes.map((c: { kind: string }) => c.kind)).toEqual([
+    'relation_type.add',
+    'individual.add',
+    'term.add',
+  ]);
+  expect(changes[0].relation).toMatchObject({
+    name: '근처',
+    parameter: { unit: 'm', default: 300 },
+  });
+  expect(changes[1].individual.name).toBe('별마트');
+  expect(changes[2].term.structure.relations).toEqual([
+    { relation: '근처', target_kind: 'individual', target: '봄날카페', value: 300 },
+    { relation: '근처', target_kind: 'individual', target: '별마트', value: 50 },
+  ]);
+});

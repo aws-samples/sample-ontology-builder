@@ -552,3 +552,114 @@
 .define-within[data-made]:has(.define-within-edit[aria-pressed='true']) {
   background: rgb(var(--teal-rgb) / 18%);
 }
+
+/* A relation a definition is put in ("봄날카페 근처 300m"): drawn as an edge to a thing. */
+.def-branches > li[data-state='relation'] {
+  border-color: rgb(var(--blue-rgb) / 55%);
+  border-style: dashed;
+}
+
+.def-branches > li[data-state='relation'] .def-state {
+  color: rgb(var(--blue-rgb));
+}
+
+/* The named things and relations of a definition, each as the knowledge holds it. */
+.define-words {
+  display: grid;
+  gap: 8px;
+}
+
+.define-words-title {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.define-words ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.define-word {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgb(var(--surface-rgb) / 45%);
+  font-size: 13px;
+}
+
+.define-word-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.define-word-name svg {
+  color: var(--primary);
+}
+
+.define-word-name em {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(var(--shine-rgb) / 8%);
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+}
+
+.define-word-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.define-word-offer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid rgb(var(--teal-rgb) / 45%);
+  border-radius: 999px;
+  background: rgb(var(--teal-rgb) / 10%);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.define-word-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.define-word-value input {
+  width: 84px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgb(var(--surface-rgb) / 70%);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+/* Each use of a relation on a line of its own, beneath the word. */
+.define-word-uses {
+  display: grid;
+  flex-basis: 100%;
+  gap: 6px;
+  padding-left: 19px;
+}
+
+.define-word-uses .define-word-value {
+  margin-left: 0;
+}

@@ -10,13 +10,14 @@ import {
   type DefinitionDraft,
   type DefinitionStructure,
   type KnowledgeSnapshot,
+  type RelationType,
   type TermKnowledge,
 } from '../../lib/knowledge';
 
 type Branch = {
   key: string;
   text: string;
-  state: 'applied' | 'unknown' | 'uses' | 'meaning';
+  state: 'applied' | 'unknown' | 'uses' | 'meaning' | 'relation';
   /** Of a defined concept it is made of: that one's own branches, beneath it, however deep. */
   children?: Branch[];
 };
@@ -47,6 +48,7 @@ export function DefinitionTree({
   parent,
   snapshot,
   terms = [],
+  relationTypes = [],
 }: {
   name: string;
   structure: DefinitionStructure;
@@ -54,6 +56,8 @@ export function DefinitionTree({
   snapshot: KnowledgeSnapshot;
   /** Concepts defined beside it, not in the knowledge yet (in the same draft). */
   terms?: TermKnowledge[];
+  /** Relations defined beside it, not in the knowledge yet. */
+  relationTypes?: RelationType[];
 }) {
   const { t } = useTranslation('knowledge');
   const table = (id?: string | null) => snapshot.tables.find((x) => x.id === id);
@@ -116,6 +120,31 @@ export function DefinitionTree({
           : term
             ? [{ key: `${key}.m`, text: term.meaning, state: 'meaning' as const }]
             : [],
+      };
+    }),
+    ...(of.relations ?? []).map((r, i) => {
+      const kind = [...relationTypes, ...(snapshot.relation_types ?? [])].find(
+        (x) => x.name === r.relation,
+      );
+      const target =
+        r.target_kind === 'concept'
+          ? shownLabel(snapshot.concepts?.find((c) => c.name === r.target) ?? {}, r.target)
+          : r.target_kind === 'term'
+            ? shownLabel(
+                { label: r.target, i18n: known.find((x) => x.term === r.target)?.i18n },
+                r.target,
+              )
+            : shownLabel(snapshot.individuals?.find((x) => x.name === r.target) ?? {}, r.target);
+      const value =
+        r.value != null ? ` ${r.value.toLocaleString()}${kind?.parameter?.unit ?? ''}` : '';
+      return {
+        key: `${at}l${i}`,
+        text: t('define.relates', {
+          target,
+          relation: kind ? shownLabel(kind, r.relation) : r.relation,
+          value,
+        }),
+        state: 'relation' as const,
       };
     }),
     ...of.unmapped.map((u, i) => ({ key: `${at}u${i}`, text: u, state: 'unknown' as const })),

@@ -197,9 +197,23 @@ def _placed(snapshot: KnowledgeSnapshot, term: TermKnowledge, end: date) -> _Pla
                 within="ever",
             )
         )
-    if structure.unmapped:
-        notes.append(note("defined.unplaced", term=term.term, parts=", ".join(structure.unmapped)))
+    if unsaid := _unsaid(snapshot, term):
+        notes.append(note("defined.unplaced", term=term.term, parts=unsaid))
     return _Placed(conditions=conditions, rows_in=rows, notes=notes)
+
+
+def _unsaid(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> str:
+    """What of the definition no column says, in words: its words left unsaid, and each
+    relation it is put in (no relation is realized over the data yet), with its value."""
+    structure = term.structure
+    assert structure is not None
+    units = {r.name: r.parameter.unit for r in snapshot.relation_types if r.parameter}
+    related = [
+        f"{r.target} {r.relation}"
+        + (f" {r.value:g}{units.get(r.relation, '')}" if r.value is not None else "")
+        for r in structure.relations
+    ]
+    return ", ".join([*structure.unmapped, *related])
 
 
 def _holders(spec: QuerySpec) -> list[QuerySpec | InnerQuery | Measure]:
@@ -248,10 +262,8 @@ def with_definitions(
         required = {(r.table, not r.absent) for r in structure.related_rows}
         tables = {t for t, _ in required}
         if not columns and not tables:
-            if structure.unmapped:
-                said.append(
-                    note("defined.unplaced", term=term.term, parts=", ".join(structure.unmapped))
-                )
+            if unsaid := _unsaid(snapshot, term):
+                said.append(note("defined.unplaced", term=term.term, parts=unsaid))
             continue
         if _broken_down(spec, columns, tables):
             continue

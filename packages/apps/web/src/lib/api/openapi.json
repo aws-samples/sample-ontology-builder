@@ -15226,6 +15226,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/IndividualAdd"
+        },
+        {
+         "$ref": "#/components/schemas/IndividualRemove"
+        },
+        {
          "$ref": "#/components/schemas/CodeSetAttach"
         },
         {
@@ -15274,6 +15280,8 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "individual.add": "#/components/schemas/IndividualAdd",
+         "individual.remove": "#/components/schemas/IndividualRemove",
          "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
@@ -15445,6 +15453,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/IndividualAdd"
+        },
+        {
+         "$ref": "#/components/schemas/IndividualRemove"
+        },
+        {
          "$ref": "#/components/schemas/CodeSetAttach"
         },
         {
@@ -15493,6 +15507,8 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "individual.add": "#/components/schemas/IndividualAdd",
+         "individual.remove": "#/components/schemas/IndividualRemove",
          "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
@@ -15856,6 +15872,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/IndividualAdd"
+        },
+        {
+         "$ref": "#/components/schemas/IndividualRemove"
+        },
+        {
          "$ref": "#/components/schemas/CodeSetAttach"
         },
         {
@@ -15904,6 +15926,8 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "individual.add": "#/components/schemas/IndividualAdd",
+         "individual.remove": "#/components/schemas/IndividualRemove",
          "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
@@ -19524,6 +19548,47 @@
     "title": "DefinitionRelated",
     "description": "A requirement that rows of another table exist for it (\"주문이 있는 고객\"): that\ntable, its conditions, and the days they fall in, counted on its time column."
    },
+   "DefinitionRelation": {
+    "properties": {
+     "relation": {
+      "type": "string",
+      "title": "Relation"
+     },
+     "target_kind": {
+      "type": "string",
+      "enum": [
+       "concept",
+       "term",
+       "individual"
+      ],
+      "title": "Target Kind"
+     },
+     "target": {
+      "type": "string",
+      "title": "Target"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "relation",
+     "target_kind",
+     "target"
+    ],
+    "title": "DefinitionRelation",
+    "description": "A relation a definition puts its things in, to a concept, a defined concept or an\nindividual (\"봄날카페 근처, 300m\"): the relation type, what it relates to, and the\nvalue this use holds (in the relation's unit), kept with the use so a default changed\nlater never changes what was defined."
+   },
    "DefinitionStructure": {
     "properties": {
      "table": {
@@ -19567,6 +19632,13 @@
       },
       "type": "array",
       "title": "Uses"
+     },
+     "relations": {
+      "items": {
+       "$ref": "#/components/schemas/DefinitionRelation"
+      },
+      "type": "array",
+      "title": "Relations"
      }
     },
     "additionalProperties": false,
@@ -21242,6 +21314,14 @@
       "type": "array",
       "title": "Undefined",
       "default": []
+     },
+     "vocabulary": {
+      "items": {
+       "$ref": "#/components/schemas/DraftWord"
+      },
+      "type": "array",
+      "title": "Vocabulary",
+      "default": []
      }
     },
     "type": "object",
@@ -21639,6 +21719,80 @@
      "ready"
     ],
     "title": "DraftView"
+   },
+   "DraftWord": {
+    "properties": {
+     "word": {
+      "type": "string",
+      "title": "Word"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "concept",
+       "individual",
+       "relation"
+      ],
+      "title": "Kind"
+     },
+     "match": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ItemRef"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "candidates": {
+      "items": {
+       "$ref": "#/components/schemas/ItemRef"
+      },
+      "type": "array",
+      "title": "Candidates",
+      "default": []
+     },
+     "vague": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Vague"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "unit": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Unit"
+     },
+     "default": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Default"
+     }
+    },
+    "type": "object",
+    "required": [
+     "word",
+     "kind"
+    ],
+    "title": "DraftWord",
+    "description": "A word the sentence defines it by, as the knowledge holds it: the item it is (its\nname said exactly: linked), else the items a search finds it may be (offered, never\ntaken), else none (new). A relation's value left unstated is asked (`vague`), its\ndefault offered."
    },
    "During": {
     "properties": {
@@ -23487,6 +23641,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/IndividualAdd"
+        },
+        {
+         "$ref": "#/components/schemas/IndividualRemove"
+        },
+        {
          "$ref": "#/components/schemas/CodeSetAttach"
         },
         {
@@ -23535,6 +23695,8 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "individual.add": "#/components/schemas/IndividualAdd",
+         "individual.remove": "#/components/schemas/IndividualRemove",
          "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
@@ -24134,6 +24296,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/IndividualAdd"
+        },
+        {
+         "$ref": "#/components/schemas/IndividualRemove"
+        },
+        {
          "$ref": "#/components/schemas/CodeSetAttach"
         },
         {
@@ -24182,6 +24350,8 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "individual.add": "#/components/schemas/IndividualAdd",
+         "individual.remove": "#/components/schemas/IndividualRemove",
          "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
@@ -24529,6 +24699,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/IndividualAdd"
+        },
+        {
+         "$ref": "#/components/schemas/IndividualRemove"
+        },
+        {
          "$ref": "#/components/schemas/CodeSetAttach"
         },
         {
@@ -24577,6 +24753,8 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "individual.add": "#/components/schemas/IndividualAdd",
+         "individual.remove": "#/components/schemas/IndividualRemove",
          "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
@@ -24634,6 +24812,113 @@
      "title"
     ],
     "title": "IndependentCandidate"
+   },
+   "Individual": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description",
+      "default": ""
+     },
+     "kind_of": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kind Of"
+     },
+     "synonyms": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Synonyms",
+      "default": []
+     },
+     "i18n": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TextForm"
+      },
+      "type": "object",
+      "title": "I18N",
+      "default": {}
+     },
+     "source": {
+      "type": "string",
+      "title": "Source",
+      "default": ""
+     },
+     "added_by": {
+      "type": "string",
+      "title": "Added By",
+      "default": ""
+     },
+     "added_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Added At"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "Individual",
+    "description": "A named thing definitions speak of (\"봄날카페\", \"강남역\"): one item every definition\nnaming it points to, with its own other words and languages, later bound to a value\nof the data. `kind_of`: the concept or defined concept it is one of (a brand), when\nsaid (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md, decisions)."
+   },
+   "IndividualAdd": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "individual.add",
+      "title": "Kind",
+      "default": "individual.add"
+     },
+     "individual": {
+      "$ref": "#/components/schemas/Individual"
+     }
+    },
+    "type": "object",
+    "required": [
+     "individual"
+    ],
+    "title": "IndividualAdd",
+    "description": "A named thing a definition speaks of, kept as an item of its own (Individual)."
+   },
+   "IndividualRemove": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "individual.remove",
+      "title": "Kind",
+      "default": "individual.remove"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "IndividualRemove"
    },
    "InnerQuery": {
     "properties": {
@@ -24717,6 +25002,36 @@
      "reason"
     ],
     "title": "IntendedResult"
+   },
+   "ItemRef": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "concept",
+       "term",
+       "individual",
+       "relation"
+      ],
+      "title": "Kind"
+     },
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "id",
+     "label"
+    ],
+    "title": "ItemRef",
+    "description": "An item of the knowledge a word is: a concept, a defined concept, a named thing or a\nrelation, by its id, and its words to show."
    },
    "JoinAdd": {
     "properties": {
@@ -25520,6 +25835,13 @@
       "type": "array",
       "title": "Relation Types",
       "default": []
+     },
+     "individuals": {
+      "items": {
+       "$ref": "#/components/schemas/Individual"
+      },
+      "type": "array",
+      "title": "Individuals"
      },
      "metrics": {
       "items": {
@@ -29445,6 +29767,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/IndividualAdd"
+        },
+        {
+         "$ref": "#/components/schemas/IndividualRemove"
+        },
+        {
          "$ref": "#/components/schemas/CodeSetAttach"
         },
         {
@@ -29493,6 +29821,8 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "individual.add": "#/components/schemas/IndividualAdd",
+         "individual.remove": "#/components/schemas/IndividualRemove",
          "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
@@ -31764,6 +32094,37 @@
     ],
     "title": "RejectionList"
    },
+   "RelationParameter": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "unit": {
+      "type": "string",
+      "title": "Unit"
+     },
+     "default": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Default"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "name",
+     "unit"
+    ],
+    "title": "RelationParameter",
+    "description": "The value a relation holds when it is used (\"근처\": a distance in metres): its name,\nits unit, and the value a person set as its default, offered (never applied unasked)\nwherever the relation is used (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4)."
+   },
    "RelationProposal": {
     "properties": {
      "name": {
@@ -31844,6 +32205,16 @@
       "type": "object",
       "title": "I18N",
       "default": {}
+     },
+     "parameter": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RelationParameter"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "additionalProperties": false,
@@ -31855,7 +32226,7 @@
      "range"
     ],
     "title": "RelationType",
-    "description": "A kind of relation documents state between instances (담당한다, 출시했다).\n\nDatabase relations follow from columns (ConceptRelation); these are the ones\nwritten in words, approved once and then recognized in every document."
+    "description": "A kind of relation documents state between instances (담당한다, 출시했다), or one a\nconcept's definition is made of (근처: within a distance of).\n\nDatabase relations follow from columns (ConceptRelation); these are the ones\nwritten in words, approved once and then recognized in every document."
    },
    "RelationTypeAdd": {
     "properties": {
@@ -34208,6 +34579,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/IndividualAdd"
+        },
+        {
+         "$ref": "#/components/schemas/IndividualRemove"
+        },
+        {
          "$ref": "#/components/schemas/CodeSetAttach"
         },
         {
@@ -34256,6 +34633,8 @@
          "exclusion.set": "#/components/schemas/ExclusionSet",
          "family.partitioned": "#/components/schemas/FamilyPartitioned",
          "form.set": "#/components/schemas/FormSet",
+         "individual.add": "#/components/schemas/IndividualAdd",
+         "individual.remove": "#/components/schemas/IndividualRemove",
          "join.add": "#/components/schemas/JoinAdd",
          "join.remove": "#/components/schemas/JoinRemove",
          "meaning.link": "#/components/schemas/MeaningLink",
@@ -36606,6 +36985,27 @@
      "uploads"
     ],
     "title": "UploadTickets"
+   },
+   "Vague": {
+    "properties": {
+     "asks": {
+      "type": "string",
+      "title": "Asks",
+      "description": "the question asking for it, in the sentence's language (근처는 몇 m 이내인가요?)"
+     },
+     "unit": {
+      "type": "string",
+      "title": "Unit",
+      "description": "its unit (m, km, 일, 회)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "asks",
+     "unit"
+    ],
+    "title": "Vague",
+    "description": "A value a relation needs that the sentence left unstated (\"근처\" with no distance)."
    },
    "ValidationError": {
     "properties": {

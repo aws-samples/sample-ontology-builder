@@ -1,0 +1,240 @@
+import { Check, Link2, Sparkles } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import type {
+  Change,
+  DefinitionRelation,
+  DefinitionStructure,
+  DraftWord,
+  ItemRef,
+  TermKnowledge,
+} from '../../lib/knowledge';
+
+/** What a person said a word of a definition is: an item the knowledge holds, or a new one. */
+export type WordChoice = { to: ItemRef | 'new' };
+export type WordChoices = Record<string, WordChoice>;
+/** The value each use of a relation holds, by the use (relationUseKey): its own, never another's. */
+export type UseValues = Record<string, number | null>;
+
+const fold = (word: string) => word.trim().toLowerCase();
+
+/** One use of a relation in one definition: `owner` the definition ("" the one being
+ * defined), as the sentence said it (before any word is linked). */
+export const relationUseKey = (owner: string, relation: DefinitionRelation) =>
+  `${fold(owner)}|${fold(relation.relation)}|${fold(relation.target)}`;
+
+/** The named things and relations a definition is defined by (its concepts are defined in
+ * turn beneath the picture: ConceptDefine), each word once. */
+export function namedWords(vocabulary: DraftWord[]): DraftWord[] {
+  const seen = new Set<string>();
+  return vocabulary.filter((w) => {
+    if (w.kind === 'concept' || seen.has(fold(w.word))) return false;
+    seen.add(fold(w.word));
+    return true;
+  });
+}
+
+/** Each word as the knowledge holds it: the item said exactly, else new (an offer found by
+ * a search is the person's to take). */
+export function firstChoices(words: DraftWord[], kept: WordChoices = {}): WordChoices {
+  const out: WordChoices = {};
+  for (const w of words) out[fold(w.word)] = kept[fold(w.word)] ?? { to: w.match ?? 'new' };
+  return out;
+}
+
+/** The structure of `owner` with each word as the person said it is: a relation and what it
+ * relates to by the item chosen (or the word, a new one), each use with its own value (the
+ * one given, else the one the sentence stated or the relation's default). */
+export function withChoices(
+  structure: DefinitionStructure,
+  words: DraftWord[],
+  choices: WordChoices,
+  values: UseValues = {},
+  owner = '',
+): DefinitionStructure {
+  if (!structure.relations?.length) return structure;
+  const chosen = (word: string) => {
+    const w = words.find((x) => fold(x.word) === fold(word) || x.match?.id === word);
+    const choice = w && choices[fold(w.word)];
+    return choice && choice.to !== 'new' ? choice.to.id : (w?.word ?? word);
+  };
+  return {
+    ...structure,
+    relations: structure.relations.map((r) => {
+      const given = values[relationUseKey(owner, r)];
+      return {
+        ...r,
+        relation: chosen(r.relation),
+        target: r.target_kind === 'individual' ? chosen(r.target) : r.target,
+        value: given !== undefined ? given : r.value,
+      };
+    }),
+  };
+}
+
+/** The items to make before the definitions naming them: each named thing and relation the
+ * person kept as new, once; a new relation's default is its first use's value. */
+export function newItems(
+  words: DraftWord[],
+  choices: WordChoices,
+  structures: DefinitionStructure[],
+): Change[] {
+  return words.flatMap((w): Change[] => {
+    const choice = choices[fold(w.word)];
+    if (!choice || choice.to !== 'new') return [];
+    if (w.kind === 'individual')
+      return [{ kind: 'individual.add', individual: { name: w.word, synonyms: [] } }];
+    const unit = w.unit ?? w.vague?.unit;
+    const first = structures
+      .flatMap((s) => s.relations ?? [])
+      .find((r) => fold(r.relation) === fold(w.word) && r.value != null);
+    return [
+      {
+        kind: 'relation_type.add',
+        relation: {
+          name: w.word,
+          label: w.word,
+          description: '',
+          domain: '',
+          range: '',
+          source: '',
+          ...(unit ? { parameter: { name: 'value', unit, default: first?.value ?? null } } : {}),
+        },
+      },
+    ];
+  });
+}
+
+/** Terms with the words chosen and each use's value, each in its structure. */
+export function termsWithChoices(
+  terms: TermKnowledge[],
+  words: DraftWord[],
+  choices: WordChoices,
+  values: UseValues = {},
+): TermKnowledge[] {
+  return terms.map((term) =>
+    term.structure
+      ? { ...term, structure: withChoices(term.structure, words, choices, values, term.term) }
+      : term,
+  );
+}
+
+/** A use of a relation, as the window lists it beneath its word. */
+export type RelationUse = {
+  key: string;
+  owner: string;
+  relation: DefinitionRelation;
+};
+
+/**
+ * The named things and relations of a definition, beneath its picture: each linked to the
+ * item the knowledge holds (said exactly), offered one a search found ("같은가요?"), or kept as
+ * new; each use of a relation with its own value, asked in place when the sentence left it
+ * unstated, the relation's default prefilled.
+ */
+export function DefinitionWords({
+  words,
+  choices,
+  uses,
+  values,
+  onChoose,
+  onValue,
+}: {
+  words: DraftWord[];
+  choices: WordChoices;
+  /** Every use of the words' relations, in the definitions being defined. */
+  uses: RelationUse[];
+  values: UseValues;
+  onChoose: (choices: WordChoices) => void;
+  onValue: (values: UseValues) => void;
+}) {
+  const { t } = useTranslation('knowledge');
+  if (!words.length) return null;
+  const set = (w: DraftWord, to: WordChoice['to']) =>
+    onChoose({ ...choices, [fold(w.word)]: { to } });
+  return (
+    <section className="define-words" aria-label={t('define.words.title')}>
+      <span className="define-words-title">{t('define.words.title')}</span>
+      <ul>
+        {words.map((w) => {
+          const choice = choices[fold(w.word)] ?? { to: 'new' };
+          const linked = choice.to !== 'new' ? choice.to : null;
+          const unit = w.unit ?? w.vague?.unit;
+          // Named things and relations only (namedWords).
+          const kind = w.kind === 'relation' ? 'relation' : 'individual';
+          const mine =
+            w.kind === 'relation'
+              ? uses.filter((u) => fold(u.relation.relation) === fold(w.word))
+              : [];
+          return (
+            <li key={w.word} className="define-word" data-kind={w.kind}>
+              <span className="define-word-name">
+                {linked ? (
+                  <Link2 size={13} aria-hidden="true" />
+                ) : (
+                  <Sparkles size={13} aria-hidden="true" />
+                )}
+                <strong>{w.word}</strong>
+                <em>{t(`define.words.kind.${kind}`)}</em>
+              </span>
+              <span className="define-word-state">
+                {linked
+                  ? t('define.words.linked', { label: linked.label })
+                  : t(`define.words.new.${kind}`)}
+              </span>
+              {!linked &&
+                (w.candidates ?? []).map((c) => (
+                  <button
+                    key={`${c.kind}:${c.id}`}
+                    type="button"
+                    className="define-word-offer"
+                    onClick={() => set(w, c)}
+                  >
+                    <Check size={12} aria-hidden="true" />
+                    {t('define.words.same', { label: c.label })}
+                  </button>
+                ))}
+              {linked && !w.match && (
+                <button type="button" className="define-word-offer" onClick={() => set(w, 'new')}>
+                  {t('define.words.unlink')}
+                </button>
+              )}
+              {unit && mine.length > 0 && (
+                <div className="define-word-uses">
+                  {mine.map((u) => {
+                    const given = values[u.key];
+                    const value = given !== undefined ? given : (u.relation.value ?? null);
+                    const where = t('define.words.use', {
+                      target: u.relation.target,
+                      relation: w.word,
+                    });
+                    return (
+                      <label key={u.key} className="define-word-value">
+                        <span>{value == null && w.vague ? w.vague.asks : where}</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          aria-label={t('define.words.valueLabel', { word: where, unit })}
+                          value={value ?? ''}
+                          placeholder={w.default != null ? String(w.default) : ''}
+                          onChange={(event) =>
+                            onValue({
+                              ...values,
+                              [u.key]:
+                                event.target.value === '' ? null : Number(event.target.value),
+                            })
+                          }
+                        />
+                        <span>{unit}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

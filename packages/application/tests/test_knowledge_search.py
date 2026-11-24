@@ -328,3 +328,30 @@ def test_a_question_wakes_the_collection_with_one_small_search_and_never_fails_f
         put=index.put, delete=index.delete, search=down, visible=index.visible
     )
     search.warm("p")  # logged, not raised
+
+
+def test_a_word_of_a_definition_is_looked_up_among_its_kinds_by_words_and_meaning():
+    from core.knowledge.model import Individual, RelationType
+
+    known = snapshot(
+        individuals=[
+            Individual(name="봄날카페", synonyms=["CafeNorth"], description="커피 브랜드")
+        ],
+        relation_types=[
+            RelationType(
+                name="근처", label="근처", description="두 장소가 가까이 있음", domain="", range=""
+            )
+        ],
+    )
+    found = {(r.kind, r.item_id) for r in records(known)}
+    assert {("individual", "봄날카페"), ("relation", "근처")} <= found
+    calls: list[str] = []
+    search, _ = service(calls)
+    search.index(known)
+    # Its other word finds it, of its kind only; a question's seeds never hold one (QUOTA).
+    assert search.lookup(known, "CafeNorth", ["individual"]) == [("individual", "봄날카페")]
+    # Of the kinds asked only (the stand-in's vectors are all near: no floor is read here).
+    assert all(kind == "relation" for kind, _ in search.lookup(known, "CafeNorth", ["relation"]))
+    assert search.lookup(known, "가까이", ["relation"]) == [("relation", "근처")]
+    seeds = search.find(known, "CafeNorth 근처 매장")
+    assert not any(" individual " in r or " relation " in r for r in seeds.reasons)

@@ -216,3 +216,38 @@ def test_what_it_cannot_place_is_said_and_a_spec_of_none_is_as_it_was():
     # Placed again, the same spec: a stored spec read once more is not changed.
     once, _ = with_definitions(KNOWN, plain, "휴면 영화 수", T)
     assert with_definitions(KNOWN, once, "휴면 영화 수", T)[0] == once
+
+
+def test_a_relation_of_a_definition_is_said_as_not_in_the_data_with_its_value():
+    from core.knowledge.model import DefinitionRelation, RelationParameter, RelationType
+
+    near = term(
+        "역 근처 영화",
+        DefinitionStructure(
+            table="x.films",
+            conditions=[cond("rate", "=", "4.99")],
+            relations=[
+                DefinitionRelation(
+                    relation="근처", target_kind="individual", target="강남역", value=300
+                )
+            ],
+        ),
+    )
+    known = KNOWN.model_copy(
+        update={
+            "terms": [near],
+            "relation_types": [
+                RelationType(
+                    name="근처", label="근처", domain="", range="",
+                    parameter=RelationParameter(name="거리", unit="m"),
+                )
+            ],
+        }
+    )  # fmt: skip
+    held, notes = with_definitions(
+        known, QuerySpec(answerable=True, measures=[FILMS_COUNTED]), "역 근처 영화 수", T
+    )
+    # The condition the data says is counted; the relation is said, never dropped silently.
+    assert len(held.filters) == 1
+    [unsaid] = [n for n in notes if n.code == "defined.unplaced"]
+    assert unsaid.params["parts"] == "강남역 근처 300m"

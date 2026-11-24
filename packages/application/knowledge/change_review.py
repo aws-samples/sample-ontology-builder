@@ -78,6 +78,15 @@ def _write(change: Change, snapshot: KnowledgeSnapshot) -> tuple[str, dict[str, 
         }
     elif kind == "relation_type.remove":
         target = f"relation_type:{data.pop('name')}"
+    elif kind == "individual.add":
+        individual = data["individual"]
+        return f"individual:{individual['name'].casefold()}", {
+            k: v
+            for k, v in individual.items()
+            if k not in {"name", "source", "added_by", "added_at"}
+        }
+    elif kind == "individual.remove":
+        target = f"individual:{data.pop('name').casefold()}"
     elif kind == "form.set":
         # One item's words in one language: two sets writing it differently conflict.
         target = f"form:{data.pop('target')}:{data.pop('id')}:{data.pop('lang')}"

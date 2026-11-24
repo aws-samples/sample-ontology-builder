@@ -68,6 +68,9 @@ export default {
     conceptAdd: '개념 추가: {{label}}',
     conceptAddDescribed: '개념 추가: {{label}} — {{description}}',
     relationTypeAdd: '관계 종류 추가: {{domain}} —{{label}}→ {{range}}',
+    relationTypeAddAny: '관계 종류 추가: {{label}}',
+    individualAdd: '개체 추가: {{name}}',
+    individualRemove: '개체 삭제: {{name}}',
     relationTypeRemove: '관계 종류 삭제: {{label}}',
     conceptRemove: '개념 삭제: {{concept}}',
     conceptMerge: '개념 합치기: {{concept}} → {{into}}',
@@ -430,6 +433,24 @@ export default {
     incomplete: '번역이 끝났지만 {{count}}개가 남았습니다. 다시 시도할 수 있습니다.',
   },
   define: {
+    relates: '{{target}} {{relation}}{{value}}',
+    words: {
+      title: '개체와 관계',
+      kind: {
+        individual: '개체',
+        relation: '관계',
+      },
+      linked: "있는 지식 '{{label}}'에 연결",
+      new: {
+        individual: '새 개체로 저장',
+        relation: '새 관계로 저장',
+      },
+      same: "'{{label}}'와(과) 같아요",
+      unlink: '새로 만들기',
+      value: '{{word}}의 값',
+      use: '{{target}} {{relation}}',
+      valueLabel: '{{word}} 값({{unit}})',
+    },
     synonymsWithin: '{{name}}의 다른 말',
     unmake: '{{name}} 빼기',
     sentenceWithin: '{{name}} 정의 문장',
@@ -465,6 +486,7 @@ export default {
       table: '테이블',
     },
     state: {
+      relation: '관계 · 데이터에 아직 없음',
       uses: '정의한 개념을 그대로 씀',
       applied: '질문에 적용',
       unknown: '데이터에 없는 조건',

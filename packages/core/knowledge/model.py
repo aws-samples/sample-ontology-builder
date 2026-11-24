@@ -592,8 +592,19 @@ class MetricAnalysisObservation(Persisted):
     confirmations: list[str] = []
 
 
+class RelationParameter(Persisted):
+    """The value a relation holds when it is used ("근처": a distance in metres): its name,
+    its unit, and the value a person set as its default, offered (never applied unasked)
+    wherever the relation is used (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4)."""
+
+    name: str
+    unit: str
+    default: float | None = None
+
+
 class RelationType(Persisted):
-    """A kind of relation documents state between instances (담당한다, 출시했다).
+    """A kind of relation documents state between instances (담당한다, 출시했다), or one a
+    concept's definition is made of (근처: within a distance of).
 
     Database relations follow from columns (ConceptRelation); these are the ones
     written in words, approved once and then recognized in every document.
@@ -602,11 +613,30 @@ class RelationType(Persisted):
     name: str
     label: str
     description: str = ""
+    # The concepts it relates; "" when any (a relation a definition named, its ends not
+    # yet said).
     domain: str  # concept
     range: str  # concept
     source: str = ""
     # Its words in the knowledge's other languages (TextForm), by language.
     i18n: dict[str, TextForm] = {}
+    parameter: RelationParameter | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+class Individual(Persisted):
+    """A named thing definitions speak of ("봄날카페", "강남역"): one item every definition
+    naming it points to, with its own other words and languages, later bound to a value
+    of the data. `kind_of`: the concept or defined concept it is one of (a brand), when
+    said (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md, decisions)."""
+
+    name: str
+    description: str = ""
+    kind_of: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    synonyms: list[str] = []
+    i18n: dict[str, TextForm] = {}
+    source: str = ""
+    added_by: str = ""
+    added_at: datetime | None = None
 
 
 class MetricKnowledge(Persisted):
@@ -734,6 +764,18 @@ class DefinitionRelated(Persisted):
     absent: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
+class DefinitionRelation(Persisted):
+    """A relation a definition puts its things in, to a concept, a defined concept or an
+    individual ("봄날카페 근처, 300m"): the relation type, what it relates to, and the
+    value this use holds (in the relation's unit), kept with the use so a default changed
+    later never changes what was defined."""
+
+    relation: str
+    target_kind: Literal["concept", "term", "individual"]
+    target: str
+    value: float | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
 class DefinitionStructure(Persisted):
     """A concept's definition read onto the catalog (core.knowledge.concept_definitions):
     the rows of `table` it names, under its conditions and requirements; `unmapped`, the
@@ -748,6 +790,10 @@ class DefinitionStructure(Persisted):
     # 영화는 프리미엄 영화 중 장편 영화"): referred to, never copied, so a change of one
     # is a change of this. Additive.
     uses: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # The relations it is defined by (to concepts, defined concepts, individuals). Additive.
+    relations: list[DefinitionRelation] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
 
 class TermKnowledge(Persisted):
@@ -893,6 +939,8 @@ class KnowledgeSnapshot(Persisted):
     concepts: list[Concept]
     concept_relations: list[ConceptRelation] = []
     relation_types: list[RelationType] = []
+    # The named things definitions speak of (Individual). Additive.
+    individuals: list[Individual] = Field(default_factory=list, exclude_if=lambda v: not v)
     metrics: list[MetricKnowledge]
     # Valid metrics counting one entity on two tables, measured per day (definitions.py).
     definition_pairs: list[DefinitionPair] = []

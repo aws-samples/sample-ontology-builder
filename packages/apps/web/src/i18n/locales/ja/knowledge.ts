@@ -72,6 +72,9 @@ export default {
     conceptAdd: '概念を追加: {{label}}',
     conceptAddDescribed: '概念を追加: {{label}} — {{description}}',
     relationTypeAdd: '関係の種類を追加: {{domain}} —{{label}}→ {{range}}',
+    relationTypeAddAny: '関係の種類を追加: {{label}}',
+    individualAdd: '個体を追加: {{name}}',
+    individualRemove: '個体を削除: {{name}}',
     relationTypeRemove: '関係の種類を削除: {{label}}',
     conceptRemove: '概念を削除: {{concept}}',
     conceptMerge: '概念を統合: {{concept}} → {{into}}',
@@ -434,6 +437,24 @@ export default {
     incomplete: '翻訳は完了しましたが、{{count}}件が未完了です。再試行できます。',
   },
   define: {
+    relates: '{{target}} {{relation}}{{value}}',
+    words: {
+      title: '個体と関係',
+      kind: {
+        individual: '個体',
+        relation: '関係',
+      },
+      linked: '既存の「{{label}}」にリンク',
+      new: {
+        individual: '新しい個体として保存',
+        relation: '新しい関係として保存',
+      },
+      same: '「{{label}}」と同じ',
+      unlink: '新しく作る',
+      value: '{{word}}の値',
+      use: '{{target}} {{relation}}',
+      valueLabel: '{{word}}の値（{{unit}}）',
+    },
     synonymsWithin: '{{name}}の別の言い方',
     unmake: '{{name}}を外す',
     sentenceWithin: '{{name}}の定義文',
@@ -469,6 +490,7 @@ export default {
       table: 'テーブル',
     },
     state: {
+      relation: '関係 · データにまだない',
       uses: '定義した概念をそのまま使う',
       applied: '質問に適用',
       unknown: 'データにない条件',
