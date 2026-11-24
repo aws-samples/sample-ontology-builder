@@ -1,7 +1,7 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Check, Plus, Sparkles, Wand2, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -9,9 +9,10 @@ import { fade, spring } from '../../components/motion';
 import { jobError } from '../../lib/jobs';
 import {
   knowledgeApi,
+  type Change,
   type DefinitionDraft,
+  type DefinitionStructure,
   type DraftWord,
-  type ItemRef,
   type KnowledgeSnapshot,
   type TermKnowledge,
 } from '../../lib/knowledge';
@@ -31,6 +32,13 @@ import {
   type UseValues,
   type WordChoices,
 } from './DefinitionWords';
+import {
+  draftedDefinitions,
+  forInference,
+  nameKey,
+  sameName,
+  termNamed,
+} from './drafted-definitions';
 import { draftedTerm } from './knowledge-draft';
 import { definitionAdd, kindOfChange, words as wordsOf } from './knowledge-edits';
 
@@ -38,22 +46,38 @@ import { definitionAdd, kindOfChange, words as wordsOf } from './knowledge-edits
  * sentence named that nothing says yet (to define next, as the first one's). */
 type Made = { term: TermKnowledge; undefined: string[]; vocabulary: DraftWord[] };
 
+/** The one being defined, as the engine is sent it beside the others: never by the name
+ * typed, so what is read of it (and a kind of it confirmed) stays its own while it is named
+ * or renamed. DefinitionInferences says it by the name. */
+const SELF = '?';
+
 /** The defined concepts a structure's relations relate it to (each a relation's target). */
 const relatedTerms = (structure: TermKnowledge['structure']) =>
   (structure?.relations ?? []).flatMap((r) => (r.target_kind === 'term' ? [r.target] : []));
 
-/** `term` referring to those of `made` its sentence named (`wanted`): each it is made of in
- * its `uses`, its words no longer left unsaid. One a relation of it relates it to is that
- * relation's target alone, never a plain use besides it ("소비상권 근처" is near one, not
- * one itself), as when the word names one defined before (concept_definitions._with_words). */
+/** Each word once, whatever its case (the first said). */
+function distinct(words: string[]): string[] {
+  const seen = new Set<string>();
+  return words.filter((w) => !seen.has(nameKey(w)) && Boolean(seen.add(nameKey(w))));
+}
+
+/** `term` referring to those of `made` its sentence named (`wanted`), by a name or another
+ * word of one: each it is made of in its `uses` (by its name), its words no longer left
+ * unsaid. One a relation of it relates it to is that relation's target alone, never a plain
+ * use besides it ("소비상권 근처" is near one, not one itself), as when the word names one
+ * defined before (concept_definitions._with_words). */
 function withMade(term: TermKnowledge, wanted: string[], made: Made[]): TermKnowledge {
   const structure = term.structure;
   if (!structure) return term;
-  const mine = made
-    .map((m) => m.term.term)
-    .filter((n) => wanted.some((w) => w.toLowerCase() === n.toLowerCase()));
+  const terms = made.map((m) => m.term);
+  const mine = wanted.flatMap((word) => {
+    const named = termNamed(terms, word);
+    return named ? [{ word, name: named.term }] : [];
+  });
   if (!mine.length) return term;
-  const related = new Set(relatedTerms(structure).map((x) => x.toLowerCase()));
+  const related = new Set(
+    relatedTerms(structure).map((x) => nameKey(termNamed(terms, x)?.term ?? x)),
+  );
   return {
     ...term,
     structure: {
@@ -61,26 +85,40 @@ function withMade(term: TermKnowledge, wanted: string[], made: Made[]): TermKnow
       uses: [
         ...new Set([
           ...(structure.uses ?? []),
-          ...mine.filter((n) => !related.has(n.toLowerCase())),
+          ...mine.filter((x) => !related.has(nameKey(x.name))).map((x) => x.name),
         ]),
       ],
       // A part holding its name ("소비상권이 아닌") is no part it says: only the name itself.
       unmapped: structure.unmapped.filter(
-        (u) => !mine.some((n) => u.trim().toLowerCase() === n.toLowerCase()),
+        (u) => !mine.some((x) => sameName(u, x.word) || sameName(u, x.name)),
       ),
     },
   };
 }
 
+/** Those of `terms` a structure reaches: each it is made of or related to, and theirs in
+ * turn. One no longer reached (its word written out of the sentence, or the one it was made
+ * under taken out) is none of the definition's. */
+function reached(structure: DefinitionStructure, terms: TermKnowledge[]): TermKnowledge[] {
+  const out: TermKnowledge[] = [];
+  const waiting = [...(structure.uses ?? []), ...relatedTerms(structure)];
+  while (waiting.length) {
+    const term = termNamed(terms, waiting.shift()!);
+    if (!term || out.includes(term)) continue;
+    out.push(term);
+    waiting.push(...(term.structure?.uses ?? []), ...relatedTerms(term.structure));
+  }
+  return out;
+}
+
 /** `terms` with each after those of them it is made of (`uses`) or related to (a relation's
  * target), deepest first: each is there when the next is applied. */
 function madeFirst(terms: TermKnowledge[]): TermKnowledge[] {
-  const by = new Map(terms.map((x) => [x.term, x]));
   const out: TermKnowledge[] = [];
   const visit = (term: TermKnowledge, path: string[]) => {
     if (out.includes(term) || path.includes(term.term)) return;
     for (const used of [...(term.structure?.uses ?? []), ...relatedTerms(term.structure)]) {
-      const inner = by.get(used);
+      const inner = termNamed(terms, used);
       if (inner) visit(inner, [...path, term.term]);
     }
     out.push(term);
@@ -94,6 +132,18 @@ const asTerm = (found: DefinitionDraft, name: string, synonyms = ''): TermKnowle
   if (change.kind !== 'term.add') throw new Error('a definition is a term');
   return change.term;
 };
+
+/** `value` once it has stayed so for `ms`: what is read on every change (each keystroke in
+ * a value) is read once it settles. The first, and none, are at once. */
+function useSettled<T>(value: T | null, ms: number): T | null {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    if (Object.is(value, settled)) return;
+    const id = setTimeout(() => setSettled(value), value === null || settled === null ? 0 : ms);
+    return () => clearTimeout(id);
+  }, [value, settled, ms]);
+  return settled;
+}
 
 /**
  * A concept defined in one sentence: written as a person says it, drafted by the model
@@ -124,7 +174,7 @@ export function ConceptDefineButton({
   // kept), its other words to start from and what the sentence does not say of it to keep.
   const before = again
     ? (draftedTerm(draft?.changes ?? [], again.name)?.term ??
-      snapshot.terms?.find((x) => x.term.toLowerCase() === again.name.toLowerCase()))
+      snapshot.terms?.find((x) => sameName(x.term, again.name)))
     : undefined;
   const beforeWords = before?.synonyms.join(', ') ?? '';
   // Its sentence as it is now: the draft's when defined again there (review R05).
@@ -135,7 +185,7 @@ export function ConceptDefineButton({
   const [synonyms, setSynonyms] = useState(beforeWords);
   // The concepts it is made of, defined here (into the draft before it).
   const [made, setMade] = useState<Made[]>([]);
-  // The one being defined beneath the picture.
+  // The word being defined beneath the picture.
   const [defining, setDefining] = useState<string | null>(null);
   // What the person said its named things and relations are (DefinitionWords).
   const [said, setSaid] = useState<WordChoices>({});
@@ -145,62 +195,101 @@ export function ConceptDefineButton({
   const [bounds, setBounds] = useState<UseBounds>({});
   // The kinds the engine inferred that the person confirmed (DefinitionInferences).
   const [confirmedKeys, setConfirmed] = useState<Set<string>>(new Set());
+  // Closing asked while there is work to lose: asked first, never dropped at a key.
+  const [leaving, setLeaving] = useState(false);
+  // The word whose chip takes the focus once it is drawn (after defining it beneath).
+  const focusChip = useRef<string | null>(null);
+  const chips = useRef<HTMLDivElement>(null);
   const read = useMutation({
     mutationFn: () =>
       knowledgeApi.draftDefinition(draft!.projectId!, {
         text: text.trim(),
         ...(again ? { name: again.name } : {}),
       }),
-    onSuccess: (found: DefinitionDraft) => setName(again?.name ?? found.name),
   });
-  const close = () => {
-    setOpen(false);
-    setText(beforeMeaning);
-    setName(again?.name ?? '');
-    setSynonyms(beforeWords);
-    setMade([]);
+  // Its callback the call's own: a read the window was closed on (reset) says nothing.
+  const readSentence = () =>
+    read.mutate(undefined, { onSuccess: (found) => setName(again?.name ?? found.name) });
+  // What was said of a sentence's reading (its words, values, bounds, kinds confirmed): of
+  // that reading alone, never carried onto the next one's (U07).
+  const forgetReading = () => {
     setDefining(null);
     setSaid({});
     setValues({});
     setBounds({});
     setConfirmed(new Set());
+  };
+  const close = () => {
+    setOpen(false);
+    setLeaving(false);
+    setText(beforeMeaning);
+    setName(again?.name ?? '');
+    setSynonyms(beforeWords);
+    setMade([]);
+    forgetReading();
     read.reset();
   };
+  const rewrite = () => {
+    forgetReading();
+    read.reset();
+  };
+  // A read made or waited for, or a concept defined beneath it, is work a close would lose.
+  const unsaved = Boolean(read.data) || read.isPending || made.length > 0;
+  const askClose = () => {
+    if (leaving) setLeaving(false);
+    else if (unsaved) setLeaving(true);
+    else close();
+  };
+  useEffect(() => {
+    const word = focusChip.current;
+    if (!word) return;
+    const chip = [...(chips.current?.querySelectorAll<HTMLElement>('[data-word]') ?? [])].find(
+      (x) => x.dataset.word === word,
+    );
+    if (!chip) return;
+    focusChip.current = null;
+    (chip.querySelector<HTMLElement>('button') ?? chip).focus();
+  });
   const drafted = read.data;
   // What the draft holds already, not applied yet (defined here before, or in another window):
   // a word naming one is that one, linked, never defined or made again.
   const changes = draft?.changes ?? [];
-  const pendingTerms = changes.flatMap((c) =>
-    c.kind === 'term.add' && !made.some((m) => m.term.term === c.term.term) ? [c.term] : [],
+  const inDraft = draftedDefinitions(changes);
+  const pendingTerms = inDraft.terms.filter(
+    (x) => !made.some((m) => sameName(m.term.term, x.term)),
   );
-  const pendingKinds = changes.flatMap((c) => (c.kind === 'relation_type.add' ? [c.relation] : []));
-  const pendingItems: ItemRef[] = changes.flatMap((c): ItemRef[] =>
-    c.kind === 'individual.add'
-      ? [{ kind: 'individual', id: c.individual.name, label: c.individual.name }]
-      : c.kind === 'relation_type.add'
-        ? [{ kind: 'relation', id: c.relation.name, label: c.relation.label }]
-        : [],
-  );
-  const pendingAsMade: Made[] = pendingTerms.map((term) => ({
-    term,
-    undefined: [],
-    vocabulary: [],
-  }));
-  const known = [...made, ...pendingAsMade];
-  const named = (word: string) =>
-    known.some((m) =>
-      [m.term.term, ...m.term.synonyms].some((n) => n.toLowerCase() === word.toLowerCase()),
+  const known: Made[] = [
+    ...made,
+    ...pendingTerms.map((term) => ({ term, undefined: [], vocabulary: [] })),
+  ];
+  const madeFor = (word: string) => {
+    const term = termNamed(
+      made.map((m) => m.term),
+      word,
     );
-  const pendingNamed = (word: string) =>
-    pendingTerms.some((x) =>
-      [x.term, ...x.synonyms].some((n) => n.toLowerCase() === word.toLowerCase()),
-    );
-  // Its named things and relations, and those of each defined here, as the person said.
-  const words = namedWords([...(drafted?.vocabulary ?? []), ...made.flatMap((m) => m.vocabulary)]);
-  const choices = firstChoices(words, said, pendingItems);
+    return made.find((m) => m.term === term);
+  };
+  const pendingNamed = (word: string) => Boolean(termNamed(pendingTerms, word));
   // Each defined here refers to those defined here its own sentence named (two levels down).
+  const madeLinked = made.map((m) => withMade(m.term, m.undefined, known));
+  // What it is, with the concepts defined here referred to (`uses`), their words no longer
+  // left unsaid.
+  const shaped =
+    drafted &&
+    withMade(
+      { term: drafted.name, structure: drafted.structure } as TermKnowledge,
+      drafted.undefined ?? [],
+      known,
+    ).structure!;
+  // Only those it still reaches are its: one its sentence no longer names (written again),
+  // or made under one taken out, is neither drawn nor put into the draft (U01).
+  const reaches = shaped ? reached(shaped, madeLinked) : [];
+  const own = made.filter((_, i) => reaches.includes(madeLinked[i]));
+  // Its named things and relations, and those of each defined here, as the person said.
+  const words = namedWords([...(drafted?.vocabulary ?? []), ...own.flatMap((m) => m.vocabulary)]);
+  const choices = firstChoices(words, said, inDraft.items);
   const linked = termsWithChoices(
-    made.map((m) => withMade(m.term, m.undefined, known)),
+    madeLinked.filter((x) => reaches.includes(x)),
     words,
     choices,
     values,
@@ -209,30 +298,17 @@ export function ConceptDefineButton({
   // Every use of a relation, each with its own value: this one's and each defined here.
   const uses: RelationUse[] = [
     ...(drafted?.structure.relations ?? []).map((relation) => ({ owner: '', relation })),
-    ...made.flatMap((m) =>
+    ...own.flatMap((m) =>
       (m.term.structure?.relations ?? []).map((relation) => ({ owner: m.term.term, relation })),
     ),
   ].map((u) => ({ ...u, key: relationUseKey(u.owner, u.relation) }));
-  // What it is, with the concepts defined here referred to (`uses`), their words no longer
-  // left unsaid.
-  const shaped: DefinitionDraft | undefined = drafted && {
-    ...drafted,
-    structure: withChoices(
-      withMade(
-        { term: drafted.name, structure: drafted.structure } as TermKnowledge,
-        drafted.undefined ?? [],
-        known,
-      ).structure!,
-      words,
-      choices,
-      values,
-      '',
-      bounds,
-    ),
-  };
   // A concept it is made of not defined yet is a part unsaid (the server keeps it so), drawn
   // and kept as such until it is defined here.
-  const found: DefinitionDraft | undefined = shaped;
+  const found: DefinitionDraft | undefined = drafted &&
+    shaped && {
+      ...drafted,
+      structure: withChoices(shaped, words, choices, values, '', bounds),
+    };
   // The relations to make with it, for the picture's units until they are made.
   const making = newItems(words, choices, [
     ...(found ? [found.structure] : []),
@@ -240,56 +316,72 @@ export function ConceptDefineButton({
   ]);
   const relationTypes = making.flatMap((c) => (c.kind === 'relation_type.add' ? [c.relation] : []));
   // Every concept named that nothing says yet, this one's and those defined here.
-  const wanted = [
-    ...new Set([...(drafted?.undefined ?? []), ...made.flatMap((m) => m.undefined)]),
-  ].filter((w) => w.toLowerCase() !== name.trim().toLowerCase());
-  const replaces = taken.some((w) => w.toLowerCase() === name.trim().toLowerCase());
+  const wanted = distinct([
+    ...(drafted?.undefined ?? []),
+    ...own.flatMap((m) => m.undefined),
+  ]).filter((w) => !sameName(w, name));
+  // A name kept already is replaced; one only the draft holds is defined again in its place.
+  const replaces = taken.some((w) => sameName(w, name))
+    ? 'kept'
+    : name.trim() && draftedTerm(changes, name.trim())
+      ? 'drafted'
+      : null;
   // What the engine reads of it as it is now (its words chosen, its values said), beside the
-  // draft's others: read again whenever it changes, never what it was first read as (R03).
-  const asName = name.trim() || '?';
-  const asChange = found && definitionAdd(found, { name: asName, synonyms: '' }, new Date(0));
-  const asTerm = asChange?.kind === 'term.add' ? asChange.term : undefined;
-  const others = pendingTerms.filter((x) => x.term.toLowerCase() !== asName.toLowerCase());
+  // draft's others: read again once a change settles, never what it was first read as (R03).
+  const others = pendingTerms.filter((x) => !sameName(x.term, name));
+  const selfChange = found && definitionAdd(found, { name: SELF, synonyms: '' }, new Date(0));
+  const self = selfChange?.kind === 'term.add' ? selfChange.term : undefined;
+  const asked = self?.structure ? JSON.stringify(forInference([...linked, ...others, self])) : null;
+  const settled = useSettled(open ? asked : null, 300);
   const reading = useQuery({
     queryKey: [
       'definition-draft-inferences',
       draft?.projectId,
       // Read against the knowledge as it is: another definition applied meanwhile is read too.
       snapshot.version,
-      asName,
-      JSON.stringify(asTerm?.structure ?? null),
-      JSON.stringify([...linked, ...others].map((x) => [x.term, x.structure])),
+      settled,
     ],
     queryFn: () =>
-      knowledgeApi.definitionInferences(draft!.projectId!, [...linked, ...others, asTerm!]),
-    enabled: Boolean(open && draft?.projectId && asTerm?.structure),
+      knowledgeApi.definitionInferences(draft!.projectId!, JSON.parse(settled!) as TermKnowledge[]),
+    enabled: Boolean(open && draft?.projectId && settled),
+    // What was read stays drawn while it is read again (no block gone and back), not taken.
+    placeholderData: keepPreviousData,
   });
-  const inferences = (reading.data ?? []).filter((i) => i.term === asName || i.other === asName);
-  const self = (word: string) => word === asName;
-  const contradicts = inferences.some((i) => i.kind === 'contradiction' && self(i.term));
+  // Not read as it is yet: what is drawn is of the one before, nothing to confirm or save on.
+  const checking = asked !== null && (settled !== asked || reading.isFetching);
+  const inferences = (reading.data ?? []).filter((i) => i.term === SELF || i.other === SELF);
+  const contradicts = inferences.some((i) => i.kind === 'contradiction' && i.term === SELF);
   const confirmed = inferences.filter(
     (i) => i.kind === 'kind_of' && confirmedKeys.has(inferenceKey(i)),
   );
-  const broader = confirmed.filter((i) => self(i.term)).map((i) => i.other);
+  const broader = confirmed.filter((i) => i.term === SELF).map((i) => i.other);
   // A kept concept the engine reads as a kind of this one, confirmed: it says so after this.
-  const narrower = confirmed.filter((i) => self(i.other)).map((i) => i.term);
+  const narrower = confirmed.filter((i) => i.other === SELF).map((i) => i.term);
+  const blocked = !name.trim() || contradicts || checking || reading.isError;
   const save = () => {
-    if (!draft || !found || !name.trim() || contradicts) return;
-    // The named things and relations kept as new first, then the ones it is made of, each
-    // after those it is made of in turn, so each is there when it is applied.
-    for (const change of making) draft.add(change);
-    for (const term of madeFirst(linked)) draft.add({ kind: 'term.add', term });
+    if (!draft || !found || blocked) return;
+    const named = name.trim();
     const kept = broader.length ? { ...found, structure: { ...found.structure, broader } } : found;
     // Under its own name it is the one defined again (another name is a new one).
-    const same = before && before.term.toLowerCase() === name.trim().toLowerCase();
-    draft.add(definitionAdd(kept, { name, synonyms }, new Date(), same ? before : undefined));
+    const same = before && sameName(before.term, named);
+    const main = definitionAdd(kept, { name, synonyms }, new Date(), same ? before : undefined);
+    // The named things and relations kept as new first, then the ones it is made of, each
+    // after those it is made of in turn, so each is there when it is applied.
+    const first: Change[] = [
+      ...making,
+      ...madeFirst(linked).map((term): Change => ({ kind: 'term.add', term })),
+    ];
     // Each on its latest version (one defined again in the draft is kept, in its place).
-    for (const term of narrower) {
-      const taken = kindOfChange(draft.changes, snapshot.terms ?? [], term, name.trim());
-      if (!taken) continue;
-      if (taken.index === null) draft.add(taken.change);
-      else draft.replace(taken.index, taken.change);
-    }
+    const kinds = narrower.flatMap((term) => {
+      const kind = kindOfChange(draft.changes, snapshot.terms ?? [], term, named);
+      return kind ? [kind] : [];
+    });
+    for (const kind of kinds) if (kind.index !== null) draft.replace(kind.index, kind.change);
+    // A name the draft holds is defined again in its place, never held twice (U10).
+    const replaced = draftedTerm(draft.changes, named);
+    if (replaced) draft.replace(replaced.index, [...first, main]);
+    else for (const change of [...first, main]) draft.add(change);
+    for (const kind of kinds) if (kind.index === null) draft.add(kind.change);
     close();
   };
   // Opened: a concept defined again starts from its other words as they are now.
@@ -317,7 +409,27 @@ export function ConceptDefineButton({
           {again ? t('define.again') : t('define.button')}
         </button>
       )}
-      <Dialog open={open} title={t('define.title')} onClose={close} className="define-dialog">
+      <Dialog open={open} title={t('define.title')} onClose={askClose} className="define-dialog">
+        {/* One region, there from the start, says the reading and its end (a region drawn
+            with its words already in it is not reliably read out). */}
+        <p className="visually-hidden" role="status">
+          {read.isPending
+            ? t('define.reading')
+            : drafted
+              ? t('define.readDone', { name: again?.name ?? (drafted.name || t('define.unnamed')) })
+              : ''}
+        </p>
+        {leaving && (
+          <div className="define-leave" role="group" aria-label={t('define.leave.ask')}>
+            <p>{t('define.leave.ask')}</p>
+            <Button variant="secondary" type="button" autoFocus onClick={() => setLeaving(false)}>
+              {t('define.leave.keep')}
+            </Button>
+            <Button variant="danger" type="button" onClick={close}>
+              {t('define.leave.discard')}
+            </Button>
+          </div>
+        )}
         <AnimatePresence mode="wait" initial={false}>
           {!found ? (
             <motion.form
@@ -328,7 +440,7 @@ export function ConceptDefineButton({
               exit={{ opacity: 0, y: -8, transition: fade(0.16) }}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (text.trim().length > 1 && !read.isPending) read.mutate();
+                if (text.trim().length > 1 && !read.isPending) readSentence();
               }}
             >
               <p className="define-lead">{t('define.lead')}</p>
@@ -340,7 +452,9 @@ export function ConceptDefineButton({
                 maxLength={1000}
                 aria-label={t('define.sentence')}
                 placeholder={t('define.placeholder')}
-                disabled={read.isPending}
+                // Read only while it is read, never disabled: the focus stays where it is.
+                readOnly={read.isPending}
+                aria-busy={read.isPending || undefined}
                 onChange={(event) => setText(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -351,10 +465,14 @@ export function ConceptDefineButton({
               />
               <Reading pending={read.isPending} error={read.error} />
               <div className="edit-actions">
-                <Button variant="secondary" type="button" onClick={close}>
+                <Button variant="secondary" type="button" onClick={askClose}>
                   {t('editor.cancel')}
                 </Button>
-                <Button type="submit" disabled={text.trim().length < 2 || read.isPending}>
+                <Button
+                  type="submit"
+                  disabled={text.trim().length < 2}
+                  aria-disabled={read.isPending || undefined}
+                >
                   <Wand2 size={14} aria-hidden="true" />
                   {t('define.read')}
                 </Button>
@@ -376,27 +494,38 @@ export function ConceptDefineButton({
                 <span>{t('define.name')}</span>
                 <input
                   value={name}
-                  autoFocus={!found.name}
+                  // What was read is reviewed from its name: the focus goes there.
+                  autoFocus
                   maxLength={120}
                   placeholder={t('define.namePlaceholder')}
                   onChange={(event) => setName(event.target.value)}
                 />
               </label>
-              {replaces && <p className="field-hint">{t('editor.termReplaces')}</p>}
+              {replaces && (
+                <p className="field-hint">
+                  {t(replaces === 'kept' ? 'editor.termReplaces' : 'define.replacesDraft')}
+                </p>
+              )}
               <DefinitionTree
                 name={name.trim()}
                 structure={found.structure}
                 parent={found.parent}
                 snapshot={snapshot}
                 terms={[...linked, ...pendingTerms]}
-                relationTypes={[...relationTypes, ...pendingKinds]}
+                relationTypes={[...relationTypes, ...inDraft.kinds]}
               />
-              <DefinitionInferences
-                inferences={inferences}
-                taken={confirmedKeys}
-                name={name.trim()}
-                onTake={(i) => setConfirmed((was) => new Set([...was, inferenceKey(i)]))}
-              />
+              <div className="define-inferred-wrap" data-checking={checking || undefined}>
+                <DefinitionInferences
+                  inferences={inferences}
+                  taken={confirmedKeys}
+                  name={name.trim()}
+                  onTake={
+                    checking
+                      ? undefined
+                      : (i) => setConfirmed((was) => new Set([...was, inferenceKey(i)]))
+                  }
+                />
+              </div>
               <DefinitionWords
                 words={words}
                 choices={choices}
@@ -408,7 +537,7 @@ export function ConceptDefineButton({
                 onBound={setBounds}
               />
               {wanted.length > 0 && (
-                <div className="define-next">
+                <div className="define-next" ref={chips}>
                   <span>{t('define.next')}</span>
                   {wanted.map((w) =>
                     pendingNamed(w) ? (
@@ -422,8 +551,8 @@ export function ConceptDefineButton({
                         <Check size={13} aria-hidden="true" />
                         {w}
                       </span>
-                    ) : named(w) ? (
-                      <span key={w} className="define-within" data-made="">
+                    ) : madeFor(w) ? (
+                      <span key={w} className="define-within" data-made="" data-word={w}>
                         <button
                           type="button"
                           className="define-within-edit"
@@ -438,11 +567,12 @@ export function ConceptDefineButton({
                           type="button"
                           className="define-within-remove"
                           aria-label={t('define.unmake', { name: w })}
-                          onClick={() =>
-                            setMade((was) =>
-                              was.filter((m) => m.term.term.toLowerCase() !== w.toLowerCase()),
-                            )
-                          }
+                          onClick={() => {
+                            const gone = madeFor(w);
+                            setMade((was) => was.filter((m) => m !== gone));
+                            if (defining === w) setDefining(null);
+                            focusChip.current = w;
+                          }}
                         >
                           <X size={12} aria-hidden="true" />
                         </button>
@@ -452,6 +582,7 @@ export function ConceptDefineButton({
                         key={w}
                         type="button"
                         className="define-within"
+                        data-word={w}
                         aria-pressed={defining === w}
                         onClick={() => setDefining((now) => (now === w ? null : w))}
                       >
@@ -467,25 +598,30 @@ export function ConceptDefineButton({
                   <DefineWithin
                     key={defining}
                     projectId={draft.projectId}
-                    name={defining}
-                    before={made.find((m) => m.term.term.toLowerCase() === defining.toLowerCase())}
-                    onCancel={() => setDefining(null)}
+                    name={madeFor(defining)?.term.term ?? defining}
+                    before={madeFor(defining)}
+                    onCancel={() => {
+                      focusChip.current = defining;
+                      setDefining(null);
+                    }}
                     onDone={(m) => {
                       // Defined again: in place of what it was.
                       setMade((was) => [
-                        ...was.filter(
-                          (x) => x.term.term.toLowerCase() !== m.term.term.toLowerCase(),
-                        ),
+                        ...was.filter((x) => !sameName(x.term.term, m.term.term)),
                         m,
                       ]);
+                      focusChip.current = defining;
                       setDefining(null);
                     }}
                   />
                 )}
               </AnimatePresence>
               <p className="define-legend">
-                <span data-state="applied">{t('define.state.applied')}</span>
-                <span data-state="unknown">{t('define.state.unknown')}</span>
+                {(['applied', 'uses', 'relation', 'unknown'] as const).map((state) => (
+                  <span key={state} data-state={state}>
+                    {t(`define.state.${state}`)}
+                  </span>
+                ))}
               </p>
               {found.structure.unmapped.length > 0 && (
                 <p className="define-hint">{t('define.unknownHint')}</p>
@@ -499,12 +635,27 @@ export function ConceptDefineButton({
                   onChange={(event) => setSynonyms(event.target.value)}
                 />
               </label>
+              {reading.isError && !checking && (
+                <p className="field-error" role="alert">
+                  {t('define.inferred.failed')}{' '}
+                  <button
+                    type="button"
+                    className="define-word-offer"
+                    onClick={() => void reading.refetch()}
+                  >
+                    {t('define.inferred.retry')}
+                  </button>
+                </p>
+              )}
               <div className="edit-actions">
-                <Button variant="secondary" type="button" onClick={() => read.reset()}>
+                <span className="define-check" role="status">
+                  {checking ? t('define.inferred.checking') : ''}
+                </span>
+                <Button variant="secondary" type="button" onClick={rewrite}>
                   <ArrowLeft size={14} aria-hidden="true" />
                   {t('define.rewrite')}
                 </Button>
-                <Button type="submit" disabled={!name.trim() || contradicts}>
+                <Button type="submit" disabled={blocked}>
                   {t('editor.addToDraft')}
                 </Button>
               </div>
@@ -516,14 +667,15 @@ export function ConceptDefineButton({
   );
 }
 
-/** The model reading a sentence: its dots while it reads, its failure in words. */
+/** The model reading a sentence: its dots while it reads, its failure in words (said aloud
+ * by the region of the window it is read in). */
 function Reading({ pending, error }: { pending: boolean; error: unknown }) {
   const { t } = useTranslation('knowledge');
   return (
     <>
       {pending && (
-        <div className="define-reading" role="status">
-          <span className="define-dots" aria-hidden="true">
+        <div className="define-reading" aria-hidden="true">
+          <span className="define-dots">
             <i />
             <i />
             <i />
@@ -560,35 +712,69 @@ function DefineWithin({
   const [text, setText] = useState(before?.term.meaning ?? '');
   const [synonyms, setSynonyms] = useState(before?.term.synonyms.join(', ') ?? '');
   const sentence = useRef<HTMLTextAreaElement>(null);
+  // Done, cancelled or gone (the window closed): a reading that comes back after is no
+  // one's (U02), and its leaving takes no focus.
+  const live = useRef(true);
+  const entered = useRef(false);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const read = useMutation({
     mutationFn: () => knowledgeApi.draftDefinition(projectId, { text: text.trim(), name }),
-    onSuccess: (found: DefinitionDraft) =>
-      onDone({
-        term: asTerm(found, name, synonyms),
-        undefined: found.undefined ?? [],
-        vocabulary: found.vocabulary ?? [],
-      }),
   });
+  const done = (made: Made) => {
+    live.current = false;
+    onDone(made);
+  };
   const go = () => {
-    if (!read.isPending && text.trim() === before?.term.meaning && before) {
+    if (read.isPending) return;
+    if (text.trim() === before?.term.meaning && before) {
       // The same sentence: only its other words changed, nothing to read again.
-      onDone({ ...before, term: { ...before.term, synonyms: wordsOf(synonyms) } });
+      done({ ...before, term: { ...before.term, synonyms: wordsOf(synonyms) } });
       return;
     }
-    if (text.trim().length > 1 && !read.isPending) read.mutate();
+    if (text.trim().length < 2) return;
+    // The callback the call's own, never the mutation's: dropped when this is taken away.
+    read.mutate(undefined, {
+      onSuccess: (found) => {
+        if (!live.current) return;
+        done({
+          term: asTerm(found, name, synonyms),
+          undefined: found.undefined ?? [],
+          vocabulary: found.vocabulary ?? [],
+        });
+      },
+    });
+  };
+  const cancel = () => {
+    live.current = false;
+    onCancel();
   };
   return (
     <motion.section
       className="define-inline"
       aria-label={t('define.titleWithin', { name })}
+      aria-busy={read.isPending || undefined}
       // Faded and lifted in, never grown from no height: a field focused while it grew was
       // scrolled to inside it, its heading cut off above.
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0, transition: spring.gentle }}
       exit={{ opacity: 0, y: -6, transition: fade(0.14) }}
-      onAnimationComplete={() => sentence.current?.focus({ preventScroll: true })}
+      // Its sentence focused once it is in, never again as it leaves (its leaving's end would
+      // take the focus from the word it went back to, then drop it to the page).
+      onAnimationComplete={() => {
+        if (entered.current || !live.current) return;
+        entered.current = true;
+        sentence.current?.focus({ preventScroll: true });
+      }}
     >
       <strong>{t('define.titleWithin', { name })}</strong>
+      <span className="visually-hidden" role="status">
+        {read.isPending ? t('define.reading') : ''}
+      </span>
       <textarea
         className="define-sentence"
         value={text}
@@ -597,7 +783,7 @@ function DefineWithin({
         maxLength={1000}
         aria-label={t('define.sentenceWithin', { name })}
         placeholder={t('define.placeholderWithin', { name })}
-        disabled={read.isPending}
+        readOnly={read.isPending}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -612,16 +798,21 @@ function DefineWithin({
           value={synonyms}
           aria-label={t('define.synonymsWithin', { name })}
           placeholder={t('define.synonymsPlaceholder')}
-          disabled={read.isPending}
+          readOnly={read.isPending}
           onChange={(event) => setSynonyms(event.target.value)}
         />
       </label>
       <Reading pending={read.isPending} error={read.error} />
       <div className="edit-actions">
-        <Button variant="secondary" type="button" onClick={onCancel}>
+        <Button variant="secondary" type="button" onClick={cancel}>
           {t('editor.cancel')}
         </Button>
-        <Button type="button" onClick={go} disabled={text.trim().length < 2 || read.isPending}>
+        <Button
+          type="button"
+          onClick={go}
+          disabled={text.trim().length < 2}
+          aria-disabled={read.isPending || undefined}
+        >
           <Wand2 size={14} aria-hidden="true" />
           {t('define.read')}
         </Button>

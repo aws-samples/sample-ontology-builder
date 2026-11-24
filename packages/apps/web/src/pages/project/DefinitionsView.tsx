@@ -1,6 +1,6 @@
 import { ArrowLeft, Download, Network, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { KnowledgeLoader } from '../../components/KnowledgeLoader';
@@ -21,6 +21,7 @@ import { DefinitionInferences } from '../source/DefinitionInferences';
 import { DefinitionTree } from '../source/DefinitionTree';
 import { DraftBar } from '../source/DraftBar';
 import { DraftProvider, useDraft } from '../source/DraftContext';
+import { draftedDefinitions, forInference, nameKey } from '../source/drafted-definitions';
 import { kindOfChange } from '../source/knowledge-edits';
 import '../source/definition.css';
 
@@ -65,6 +66,10 @@ export function DefinitionsView({
   );
 }
 
+/** A window narrow enough that the list and the one picked take turns (definition.css). */
+const narrow = () =>
+  typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 760px)').matches;
+
 function Definitions({
   projectId,
   snapshot,
@@ -92,15 +97,14 @@ function Definitions({
     if (taken.index === null) draft.add(taken.change);
     else draft.replace(taken.index, taken.change);
   };
-  // Those in the draft, not applied yet: drawn first, each in place of the one it redefines.
-  const drafted = (draft?.changes ?? []).flatMap((c) => (c.kind === 'term.add' ? [c.term] : []));
+  // Those in the draft, not applied yet: drawn first, each in place of the one it redefines,
+  // a name defined twice there once (its latest).
+  const inDraft = draftedDefinitions(draft?.changes ?? []);
+  const drafted = inDraft.terms;
   // What the engine reads of them, the draft's in place of those defined again: a kind of
   // which (offered), the same, no thing; read again when the draft changes, never offered of a
-  // definition as it was (review R03). A kind taken into the draft is read without it, so it
-  // is said taken rather than gone.
-  const reread = drafted.map((x) =>
-    x.structure ? { ...x, structure: { ...x.structure, broader: [] } } : x,
-  );
+  // definition as it was (review R03).
+  const reread = forInference(drafted);
   const inferences = useQuery({
     queryKey: [
       'definition-inferences',
@@ -112,15 +116,13 @@ function Definitions({
     enabled: [...known, ...drafted].some((x) => x.structure),
   });
   // Relations in the draft, not applied yet: their units for the pictures.
-  const draftedKinds = (draft?.changes ?? []).flatMap((c) =>
-    c.kind === 'relation_type.add' ? [c.relation] : [],
-  );
-  const waiting = new Set(drafted.map((x) => x.term));
+  const draftedKinds = inDraft.kinds;
+  const waiting = new Set(drafted.map((x) => nameKey(x.term)));
   const terms = [
     ...[...drafted].reverse().map((term) => ({ term, pending: true })),
     ...[...known]
       .reverse()
-      .filter((x) => !waiting.has(x.term))
+      .filter((x) => !waiting.has(nameKey(x.term)))
       .map((term) => ({ term, pending: false })),
   ];
   const taken = known.map((x) => x.term);
@@ -128,6 +130,31 @@ function Definitions({
   // or the first. On a narrow window the list and the one picked take turns.
   const [picked, setPicked] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  // On a narrow window the list and the one picked take each other's place: the focus goes
+  // with them (to the one picked's name, and back to its place in the list), never to the
+  // page, as a hidden list's button would leave it.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const pickedItem = useRef<HTMLButtonElement>(null);
+  const focusTo = useRef<'detail' | 'index' | null>(null);
+  useEffect(() => {
+    const to = focusTo.current;
+    if (!to) return;
+    focusTo.current = null;
+    (to === 'detail' ? heading.current : pickedItem.current)?.focus();
+  });
+  const exporting = useMutation({
+    mutationFn: (form: 'owl' | 'shacl') => knowledgeApi.exportDefinitions(projectId, form),
+    onSuccess: (text, form) => {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([text], { type: 'text/turtle' }));
+      link.download = `definitions-${form}.ttl`;
+      link.click();
+      // Let go of a while later: taken back at once, the download can be cancelled before it
+      // starts (Safari, Firefox).
+      const href = link.href;
+      setTimeout(() => URL.revokeObjectURL(href), 10_000);
+    },
+  });
   const names = drafted.map((x) => x.term);
   const [seen, setSeen] = useState(names);
   if (names.join('\n') !== seen.join('\n')) {
@@ -158,25 +185,33 @@ function Definitions({
           {known.some((x) => x.structure) && (
             <div className="definitions-export">
               <span>{t('define.export.lead')}</span>
-              {(['owl', 'shacl'] as const).map((form) => (
-                <button
-                  key={form}
-                  type="button"
-                  className="definitions-export-button"
-                  onClick={async () => {
-                    const text = await knowledgeApi.exportDefinitions(projectId, form);
-                    const link = document.createElement('a');
-                    link.href = URL.createObjectURL(new Blob([text], { type: 'text/turtle' }));
-                    link.download = `definitions-${form}.ttl`;
-                    link.click();
-                    URL.revokeObjectURL(link.href);
-                  }}
-                >
-                  <Download size={12} aria-hidden="true" />
-                  {t(`define.export.${form}`)}
-                </button>
-              ))}
+              {(['owl', 'shacl'] as const).map((form) => {
+                const busy = exporting.isPending && exporting.variables === form;
+                return (
+                  <button
+                    key={form}
+                    type="button"
+                    className="definitions-export-button"
+                    // One at a time: a second click is no second download (said so, never
+                    // disabled: the focus stays on the one clicked).
+                    aria-disabled={exporting.isPending || undefined}
+                    aria-busy={busy || undefined}
+                    onClick={() => {
+                      if (!exporting.isPending) exporting.mutate(form);
+                    }}
+                  >
+                    <Download size={12} aria-hidden="true" />
+                    {t(`define.export.${form}`)}
+                    {busy && <span className="visually-hidden">{t('define.export.busy')}</span>}
+                  </button>
+                );
+              })}
             </div>
+          )}
+          {exporting.isError && (
+            <p className="field-error" role="alert">
+              {t('define.export.failed')}
+            </p>
           )}
         </div>
         {canEdit && <ConceptDefineButton snapshot={snapshot} taken={taken} prominent />}
@@ -205,11 +240,13 @@ function Definitions({
                     <button
                       type="button"
                       className="definitions-index-item"
-                      aria-current={term.term === current.term.term || undefined}
+                      ref={term === current.term ? pickedItem : undefined}
+                      aria-current={term === current.term || undefined}
                       data-pending={pending || undefined}
                       onClick={() => {
                         setPicked(term.term);
                         setReading(true);
+                        if (narrow()) focusTo.current = 'detail';
                       }}
                     >
                       <span className="definitions-index-name">
@@ -243,7 +280,11 @@ function Definitions({
             inferences={about(current.term.term)}
             taken={takenKinds}
             onTake={canEdit ? take : undefined}
-            onBack={() => setReading(false)}
+            heading={heading}
+            onBack={() => {
+              setReading(false);
+              focusTo.current = 'index';
+            }}
           />
         </div>
       )}
@@ -264,8 +305,10 @@ function Detail({
   inferences,
   taken,
   onTake,
+  heading,
   onBack,
 }: {
+  heading: RefObject<HTMLHeadingElement | null>;
   term: TermKnowledge;
   pending: boolean;
   said: ReturnType<typeof shown>;
@@ -293,7 +336,9 @@ function Detail({
         {t('define.section')}
       </button>
       <div className="definitions-item-head">
-        <h3>{name}</h3>
+        <h3 ref={heading} tabIndex={-1}>
+          {name}
+        </h3>
         {pending ? (
           <em className="definitions-pending">{t('define.pending')}</em>
         ) : (

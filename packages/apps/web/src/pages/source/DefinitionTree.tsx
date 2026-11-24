@@ -3,7 +3,8 @@ import './definition.css';
 import { motion, type Variants } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { spring } from '../../components/motion';
-import { BOUND_KEY } from './DefinitionWords';
+import { BOUND_KEY, useUnits } from './DefinitionWords';
+import { termNamed } from './drafted-definitions';
 import {
   shownLabel,
   tableTitle,
@@ -61,6 +62,7 @@ export function DefinitionTree({
   relationTypes?: RelationType[];
 }) {
   const { t } = useTranslation('knowledge');
+  const units = useUnits();
   const table = (id?: string | null) => snapshot.tables.find((x) => x.id === id);
   const said = (c: DefinitionCondition) => {
     // Its label alone, in the reader's language: a picture a person reads at a glance.
@@ -78,34 +80,38 @@ export function DefinitionTree({
     return `${of} ${sign[op] ?? op} ${values.join(', ')}`;
   };
   const known = [...terms, ...(snapshot.terms ?? [])];
+  // A table the knowledge does not hold (none on a new project, one dropped since): its id.
+  const tableSaid = (id: string) => {
+    const found = table(id);
+    return found ? tableTitle(found) : id;
+  };
   // Its branches: conditions, rows required, the concepts it is made of (each unfolded into
   // its own, never into one met above it), and the words no column says.
   const branchesOf = (of: DefinitionStructure, at: string, seen: string[]): Branch[] => [
     ...of.conditions.map((c, i) => ({
       key: `${at}c${i}`,
-      text: c.table === of.table ? said(c) : `${tableTitle(table(c.table)!)} · ${said(c)}`,
+      text: c.table === of.table ? said(c) : `${tableSaid(c.table)} · ${said(c)}`,
       state: 'applied' as const,
     })),
     ...of.related_rows.map((r, i) => {
-      const other = table(r.table);
       const where = r.conditions.map(said).join(', ');
       return {
         key: `${at}r${i}`,
         text: r.within_days
           ? t(r.absent ? 'define.related.noneWithin' : 'define.related.within', {
-              table: other ? tableTitle(other) : r.table,
+              table: tableSaid(r.table),
               days: r.within_days,
               where: where ? ` (${where})` : '',
             })
           : t(r.absent ? 'define.related.none' : 'define.related.any', {
-              table: other ? tableTitle(other) : r.table,
+              table: tableSaid(r.table),
               where: where ? ` (${where})` : '',
             }),
         state: 'applied' as const,
       };
     }),
     ...(of.uses ?? []).map((used, i) => {
-      const term = known.find((x) => x.term === used);
+      const term = termNamed(known, used);
       const key = `${at}d${i}`;
       const own =
         term?.structure && !seen.includes(used)
@@ -131,15 +137,12 @@ export function DefinitionTree({
         r.target_kind === 'concept'
           ? shownLabel(snapshot.concepts?.find((c) => c.name === r.target) ?? {}, r.target)
           : r.target_kind === 'term'
-            ? shownLabel(
-                { label: r.target, i18n: known.find((x) => x.term === r.target)?.i18n },
-                r.target,
-              )
+            ? shownLabel({ label: r.target, i18n: termNamed(known, r.target)?.i18n }, r.target)
             : shownLabel(snapshot.individuals?.find((x) => x.name === r.target) ?? {}, r.target);
       const value =
         r.value != null
           ? ` ${t(`define.bound.${BOUND_KEY[r.op ?? '=']}Value`, {
-              value: `${r.value.toLocaleString()}${kind?.parameter?.unit ?? ''}`,
+              value: units.value(r.value, kind?.parameter?.unit),
             })}`
           : '';
       return {
@@ -168,6 +171,8 @@ export function DefinitionTree({
       initial="hidden"
       animate="shown"
       variants={tree}
+      // A named group, so its name is read out (a bare div's aria-label is not).
+      role="group"
       aria-label={t('define.treeLabel', { name })}
     >
       {parent && (
@@ -178,7 +183,9 @@ export function DefinitionTree({
             <small>{t(`define.parent.${parent.kind}`)}</small>
           </motion.div>
           <motion.div className="def-kind-of" variants={link}>
-            <span>{t('define.kindOf', { parent: parentLabel })}</span>
+            <span title={t('define.kindOf', { parent: parentLabel })}>
+              {t('define.kindOf', { parent: parentLabel })}
+            </span>
           </motion.div>
         </>
       )}

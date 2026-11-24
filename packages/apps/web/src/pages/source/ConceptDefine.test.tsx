@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { knowledgeApi, type DefinitionDraft, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { ConceptDefineButton } from './ConceptDefine';
 import { DraftProvider } from './DraftContext';
@@ -49,10 +49,23 @@ const drafted: DefinitionDraft = {
   mapped: false,
 };
 
+// The engine finds nothing of a definition unless a test says what it reads (a definition is
+// saved only once it is read: U06).
+beforeEach(() => {
+  vi.spyOn(knowledgeApi, 'definitionInferences').mockResolvedValue([]);
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
 });
+
+/** Added to the draft once what the engine reads of it as it is now has come back. */
+async function addToDraft(user: ReturnType<typeof userEvent.setup>) {
+  const save = screen.getByRole('button', { name: '변경에 담기' });
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+}
 
 test('a sentence is drawn as a kind of its concept with its conditions, and added to the draft', async () => {
   const user = userEvent.setup();
@@ -85,7 +98,7 @@ test('a sentence is drawn as a kind of its concept with its conditions, and adde
   expect(name).toHaveValue('프리미엄 영화');
   await user.clear(name);
   await user.type(name, '고급 영화');
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await addToDraft(user);
   const [change] = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
   expect(change).toMatchObject({
     kind: 'term.add',
@@ -264,7 +277,7 @@ test('a concept it is defined by that nothing says is defined beneath its pictur
   await user.click(within(again).getByRole('button', { name: '정리하기' }));
   await expect.poll(() => screen.queryByRole('region', { name: '역세권 정의' })).toBeNull();
   expect(asked.mock.calls.length).toBe(calls);
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await addToDraft(user);
   const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
   // The one it is made of first, so it is there when this one is applied.
   expect(changes.map((c: { term: { term: string } }) => c.term.term)).toEqual([
@@ -325,7 +338,7 @@ test('a chain of concepts defined beneath the picture unfolds in it to the last'
   expect(market).toHaveTextContent('소비상권');
   expect(market.querySelector('li[data-state="unknown"]')).toHaveTextContent('이마트');
   expect(screen.getByRole('button', { name: '이마트' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await addToDraft(user);
   const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
   // Deepest first: each is in the knowledge when the one made of it is applied.
   expect(changes.map((c: { term: { term: string } }) => c.term.term)).toEqual([
@@ -405,7 +418,7 @@ test('its named things and relations are linked, offered or made new, a value as
   // Its bound changed in place: at least it.
   await user.selectOptions(within(words).getByLabelText('이마트 옆 비교'), '>=');
   await user.click(within(words).getByRole('button', { name: "'근처'와(과) 같아요" }));
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await addToDraft(user);
   const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
   // The new ones first: 근처 (its first value its default), 이마트; then the definition, 옆
   // read as the 근처 the search found.
@@ -461,7 +474,7 @@ test('a draft the engine reads as a kind of a kept one is offered; one no thing 
   await user.click(
     await screen.findByRole('button', { name: '대작을(를) 장편 영화의 한 종류로 반영' }),
   );
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await addToDraft(user);
   const [change] = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
   expect(change.term.structure.broader).toEqual(['장편 영화']);
   // No thing can be it: said, and not added.
@@ -507,7 +520,7 @@ test('a value said again is read again: a kind inferred of the old one is offere
     .spyOn(knowledgeApi, 'definitionInferences')
     .mockImplementation(async (_, terms = []) =>
       terms.at(-1)!.structure?.relations?.[0]?.value === 500
-        ? [{ kind: 'kind_of', term: '역세권', other: '넓은 역세권', why: [] }]
+        ? [{ kind: 'kind_of', term: terms.at(-1)!.term, other: '넓은 역세권', why: [] }]
         : [],
     );
   const known = {
@@ -531,8 +544,12 @@ test('a value said again is read again: a kind inferred of the old one is offere
   const value = screen.getByRole('spinbutton');
   await user.clear(value);
   await user.type(value, '2000');
-  await expect.poll(() => screen.queryByRole('button', offer)).toBeNull();
-  expect(inferences.mock.calls.at(-1)![1]!.at(-1)!.structure?.relations?.[0]?.value).toBe(2000);
+  expect(screen.queryByRole('button', offer)).toBeNull();
+  await waitFor(() =>
+    expect(inferences.mock.calls.at(-1)![1]!.at(-1)!.structure?.relations?.[0]?.value).toBe(2000),
+  );
+  await waitFor(() => expect(screen.getByRole('button', { name: '변경에 담기' })).toBeEnabled());
+  expect(screen.queryByRole('button', offer)).toBeNull();
 });
 
 test("defined again where the draft defined it, it starts from the draft's sentence and words", async () => {
@@ -637,7 +654,7 @@ test('a concept already in the draft is linked, drawn with what it is, and not a
   expect(tree.querySelector('li[data-state="unknown"]')).toBeNull();
   expect(screen.queryByRole('button', { name: '역세권' })).toBeNull();
   expect(screen.getByTitle('변경에 담긴 정의를 씁니다')).toHaveTextContent('역세권');
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await addToDraft(user);
   const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
   // Only the new one: the one it is made of is in the draft already.
   expect(
@@ -709,7 +726,7 @@ test('a relation to a concept defined beneath the picture relates to it, never i
   await user.type(within(beneath).getByLabelText('소비상권 정의 문장'), inner.meaning);
   await user.click(within(beneath).getByRole('button', { name: '정리하기' }));
   await screen.findByRole('button', { name: '소비상권 빼기' });
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await addToDraft(user);
   const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
   expect(changes.map((c: { term: { term: string } }) => c.term.term)).toEqual([
     '소비상권',
@@ -755,7 +772,7 @@ test('a concept defined beneath the picture goes into the draft after the one it
     await user.click(within(beneath).getByRole('button', { name: '정리하기' }));
     await screen.findByRole('button', { name: `${name} 빼기` });
   }
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await addToDraft(user);
   const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
   // Each is in the knowledge when the one related to it is applied (the server checks a
   // relation's target is there), though none is a use of another.
@@ -814,7 +831,7 @@ test('a concept defined again keeps its other words and other languages unless t
   expect(await screen.findByLabelText('같은 뜻의 다른 말 (쉼표로 구분)')).toHaveValue(
     'station area, 역 근처',
   );
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await addToDraft(user);
   const [kept] = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
   expect(kept.term).toMatchObject({
     term: '프리미엄 영화',
@@ -832,7 +849,377 @@ test('a concept defined again keeps its other words and other languages unless t
   const words = await screen.findByLabelText('같은 뜻의 다른 말 (쉼표로 구분)');
   await user.clear(words);
   await user.type(words, '고급 영화');
-  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await addToDraft(user);
   const [edited] = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
   expect(edited.term.synonyms).toEqual(['고급 영화']);
+});
+
+// The window over one definition's whole life: what it keeps, what it lets go, what it asks
+// (UI review 2026-11-25, U01-U10).
+
+const near: KnowledgeSnapshot = {
+  ...snapshot,
+  individuals: [{ name: '역', synonyms: [] }],
+  relation_types: [{ name: '근처', label: '근처', parameter: { name: 'v', unit: 'm' } }],
+} as unknown as KnowledgeSnapshot;
+const bare = { table: null, conditions: [], related_rows: [], unmapped: [] };
+const outer = (unsaid: string[], name = '좋은 상권'): DefinitionDraft => ({
+  name,
+  meaning: `${name}은 ...`,
+  structure: { ...bare, unmapped: [...unsaid] },
+  refers: [],
+  parent: null,
+  mapped: false,
+  undefined: unsaid,
+});
+const inner: DefinitionDraft = {
+  name: '역세권',
+  meaning: '역세권은 역에서 500m 안',
+  structure: { ...bare, unmapped: ['역에서 500m 안'] },
+  refers: [],
+  parent: null,
+  mapped: false,
+};
+type Saved = {
+  kind: string;
+  term?: { term: string; meaning: string; structure: DefinitionDraft['structure'] };
+};
+const saved = (): Saved[] =>
+  JSON.parse(localStorage.getItem(draftKey('p1')) ?? '{"changes":[]}').changes;
+const savedNames = () => saved().map((c) => c.term?.term ?? c.kind);
+
+function defineOn(on: KnowledgeSnapshot = near, client = new QueryClient()) {
+  return render(
+    <QueryClientProvider client={client}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton snapshot={on} taken={[]} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+}
+
+async function readSentence(user: ReturnType<typeof userEvent.setup>, sentence: string) {
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(screen.getByLabelText('정의 문장'), sentence);
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+}
+
+async function defineBeneath(
+  user: ReturnType<typeof userEvent.setup>,
+  word: string,
+  sentence: string,
+) {
+  await user.click(await screen.findByRole('button', { name: word }));
+  const beneath = screen.getByRole('region', { name: `${word} 정의` });
+  await user.type(within(beneath).getByLabelText(`${word} 정의 문장`), sentence);
+  await user.click(within(beneath).getByRole('button', { name: '정리하기' }));
+  return beneath;
+}
+
+test('U01: a concept defined beneath, then written out of the sentence, is not saved', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(knowledgeApi, 'draftDefinition')
+    .mockResolvedValueOnce(outer(['역세권']))
+    .mockResolvedValueOnce(inner)
+    .mockResolvedValueOnce(outer([]));
+  defineOn();
+  await readSentence(user, '좋은 상권은 역세권');
+  await defineBeneath(user, '역세권', inner.meaning);
+  await screen.findByRole('button', { name: '역세권 빼기' });
+  await user.click(screen.getByRole('button', { name: '다시 쓰기' }));
+  await user.clear(await screen.findByLabelText('정의 문장'));
+  await user.type(screen.getByLabelText('정의 문장'), '좋은 상권은 유동인구가 많은 곳');
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  await screen.findByLabelText('좋은 상권의 정의');
+  await addToDraft(user);
+  expect(savedNames()).toEqual(['좋은 상권']);
+});
+
+test('U01: taking out a concept defined beneath takes the ones made under it too', async () => {
+  const user = userEvent.setup();
+  const mid: DefinitionDraft = { ...inner, undefined: ['역 주변'] };
+  const leaf: DefinitionDraft = { ...inner, name: '역 주변', meaning: '역 주변은 ...' };
+  vi.spyOn(knowledgeApi, 'draftDefinition')
+    .mockResolvedValueOnce(outer(['역세권']))
+    .mockResolvedValueOnce(mid)
+    .mockResolvedValueOnce(leaf);
+  defineOn();
+  await readSentence(user, '좋은 상권은 역세권');
+  await defineBeneath(user, '역세권', 'mid sentence');
+  await defineBeneath(user, '역 주변', 'leaf sentence');
+  await screen.findByRole('button', { name: '역 주변 빼기' });
+  await user.click(screen.getByRole('button', { name: '역세권 빼기' }));
+  expect(screen.queryByRole('button', { name: '역 주변' })).toBeNull();
+  // The focus stays on the word, now to be defined again.
+  expect(screen.getByRole('button', { name: '역세권' })).toHaveFocus();
+  await addToDraft(user);
+  expect(savedNames()).toEqual(['좋은 상권']);
+  expect(saved()[0].term!.structure.unmapped).toEqual(['역세권']);
+});
+
+test('U02: a reading cancelled beneath the picture makes nothing when it comes back', async () => {
+  const user = userEvent.setup();
+  let answer: (d: DefinitionDraft) => void = () => {};
+  vi.spyOn(knowledgeApi, 'draftDefinition')
+    .mockResolvedValueOnce(outer(['역세권']))
+    .mockImplementationOnce(() => new Promise((r) => (answer = r)));
+  defineOn();
+  await readSentence(user, '좋은 상권은 역세권');
+  const beneath = await defineBeneath(user, '역세권', inner.meaning);
+  await user.click(within(beneath).getByRole('button', { name: '취소' }));
+  await act(async () => answer(inner));
+  expect(screen.queryByRole('button', { name: '역세권 빼기' })).toBeNull();
+  await addToDraft(user);
+  expect(savedNames()).toEqual(['좋은 상권']);
+});
+
+test('U02, U08: a window closed while a concept beneath is read leaves nothing to the next', async () => {
+  const user = userEvent.setup();
+  let answer: (d: DefinitionDraft) => void = () => {};
+  vi.spyOn(knowledgeApi, 'draftDefinition')
+    .mockResolvedValueOnce(outer(['역세권']))
+    .mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    .mockResolvedValueOnce(outer([], '다른 개념'));
+  defineOn();
+  await readSentence(user, '좋은 상권은 역세권');
+  await defineBeneath(user, '역세권', inner.meaning);
+  await user.click(screen.getByRole('button', { name: '닫기' }));
+  await user.click(screen.getByRole('button', { name: '버리고 닫기' }));
+  await act(async () => answer(inner));
+  await readSentence(user, '다른 개념은 무엇');
+  await screen.findByLabelText('다른 개념의 정의');
+  await addToDraft(user);
+  expect(savedNames()).toEqual(['다른 개념']);
+});
+
+test('U08: closing with a reading to lose asks first; with none it closes at once', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(drafted);
+  defineOn(snapshot);
+  // Nothing read yet: closed at once.
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.click(screen.getByRole('button', { name: '닫기' }));
+  expect(screen.queryByLabelText('정의 문장')).toBeNull();
+  await readSentence(user, drafted.meaning);
+  await screen.findByLabelText('프리미엄 영화의 정의');
+  // Escape (the dialog's cancel) and the X both ask; keeping goes on where it was.
+  const dialog = screen.getByRole('dialog', { name: '개념 정의하기' });
+  fireEvent(dialog, new Event('cancel', { cancelable: true }));
+  const asked = screen.getByRole('group', { name: '정리한 정의를 버리고 닫을까요?' });
+  expect(within(asked).getByRole('button', { name: '계속 정의하기' })).toHaveFocus();
+  await user.click(within(asked).getByRole('button', { name: '계속 정의하기' }));
+  expect(screen.getByLabelText('프리미엄 영화의 정의')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '닫기' }));
+  await user.click(screen.getByRole('button', { name: '버리고 닫기' }));
+  expect(screen.queryByLabelText('프리미엄 영화의 정의')).toBeNull();
+  expect(savedNames()).toEqual([]);
+});
+
+test("U05: a word naming a draft's concept by its other word is used, not left unsaid", async () => {
+  const user = userEvent.setup();
+  const pending = {
+    term: '우수 고객',
+    meaning: 'm',
+    synonyms: ['VIP'],
+    refers: [],
+    source: '',
+    added_by: '',
+    added_at: '2026-11-24T00:00:00Z',
+    structure: { ...bare, table: 'db.film' },
+  };
+  localStorage.setItem(
+    draftKey('p1'),
+    JSON.stringify({ base: 3, changes: [{ kind: 'term.add', term: pending }] }),
+  );
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(outer(['vip'], '골드'));
+  defineOn();
+  await readSentence(user, '골드는 vip 중 ...');
+  expect(await screen.findByTitle('변경에 담긴 정의를 씁니다')).toHaveTextContent('vip');
+  const tree = screen.getByLabelText('골드의 정의');
+  expect(tree.querySelector('li[data-state="uses"]')).toHaveTextContent('우수 고객');
+  expect(tree.querySelector('li[data-state="unknown"]')).toBeNull();
+  await addToDraft(user);
+  const mine = saved().at(-1)!.term!.structure;
+  expect(mine.uses).toEqual(['우수 고객']);
+  expect(mine.unmapped).toEqual([]);
+});
+
+const rated: DefinitionDraft = {
+  ...outer([], '대작'),
+  structure: {
+    ...bare,
+    table: 'db.film',
+    conditions: [{ table: 'db.film', column: 'rating', op: '=', value: 'R' }],
+  },
+};
+
+test('U06: a rename reads nothing again; what was read and confirmed stays its own', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(rated);
+  const inferences = vi
+    .spyOn(knowledgeApi, 'definitionInferences')
+    .mockImplementation(async (_p, terms = []) => [
+      { kind: 'kind_of', term: terms.at(-1)!.term, other: '장편 영화', why: [] },
+    ]);
+  defineOn();
+  await readSentence(user, '대작은 ...');
+  await user.click(
+    await screen.findByRole('button', { name: '대작을(를) 장편 영화의 한 종류로 반영' }),
+  );
+  await user.type(screen.getByLabelText('이름'), ' 영화');
+  // Sent under its own mark, never the name typed: no read per keystroke.
+  expect(inferences).toHaveBeenCalledTimes(1);
+  expect(inferences.mock.calls[0][1]!.at(-1)!.term).toBe('?');
+  expect(screen.getByText('반영됨')).toBeInTheDocument();
+  expect(screen.getByText(/대작 영화은\(는\) 장편 영화의 한 종류예요/)).toBeInTheDocument();
+  await addToDraft(user);
+  expect(saved().at(-1)!.term).toMatchObject({ term: '대작 영화' });
+  expect(saved().at(-1)!.term!.structure.broader).toEqual(['장편 영화']);
+});
+
+test('U06: a contradiction stays while the name is typed; saving waits for it', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(rated);
+  let calls = 0;
+  vi.spyOn(knowledgeApi, 'definitionInferences').mockImplementation(async (_p, terms = []) => {
+    // Any read after the first is slow: what is drawn meanwhile is what the window shows.
+    if (++calls > 1) await new Promise((r) => setTimeout(r, 400));
+    return [{ kind: 'contradiction', term: terms.at(-1)!.term, other: '', why: ['range|rating'] }];
+  });
+  defineOn();
+  await readSentence(user, '대작은 ...');
+  await screen.findByText(/정의가 서로 맞지 않아요/);
+  await user.type(screen.getByLabelText('이름'), '2');
+  expect(screen.getByText(/대작2의 정의가 서로 맞지 않아요/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '변경에 담기' })).toBeDisabled();
+  expect(calls).toBe(1);
+});
+
+const nearBy = (value: number): DefinitionDraft => ({
+  name: '역세권',
+  meaning: `역 근처 ${value}m`,
+  structure: {
+    ...bare,
+    relations: [{ relation: '근처', target_kind: 'individual', target: '역', value, op: '<=' }],
+  },
+  refers: [],
+  parent: null,
+  mapped: false,
+  vocabulary: [
+    {
+      word: '근처',
+      kind: 'relation',
+      match: { kind: 'relation', id: '근처', label: '근처' },
+      unit: 'm',
+    },
+    { word: '역', kind: 'individual', match: { kind: 'individual', id: '역', label: '역' } },
+  ],
+});
+
+test('U06: a value typed is read once it settles; saving waits while read, and when it failed', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(nearBy(500));
+  let fail = false;
+  const inferences = vi.spyOn(knowledgeApi, 'definitionInferences').mockImplementation(async () => {
+    if (fail) throw new Error('down');
+    return [];
+  });
+  defineOn(near, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  await readSentence(user, '역세권은 역 근처 500m');
+  await waitFor(() => expect(screen.getByRole('button', { name: '변경에 담기' })).toBeEnabled());
+  fail = true;
+  const value = screen.getByRole('spinbutton');
+  await user.clear(value);
+  await user.type(value, '2000');
+  // Not read yet as it is: no saving on what was read of 500.
+  expect(screen.getByRole('button', { name: '변경에 담기' })).toBeDisabled();
+  expect(await screen.findByRole('alert')).toHaveTextContent('정의가 서로 맞는지 보지 못했어요');
+  expect(screen.getByRole('button', { name: '변경에 담기' })).toBeDisabled();
+  // Read once it settled, not once per keystroke (one before, at most a couple since).
+  expect(inferences.mock.calls.length).toBeLessThan(4);
+  expect(inferences.mock.calls.at(-1)![1]!.at(-1)!.structure?.relations?.[0]?.value).toBe(2000);
+  fail = false;
+  await user.click(screen.getByRole('button', { name: '다시 보기' }));
+  await addToDraft(user);
+  expect(saved().at(-1)!.term!.structure.relations![0].value).toBe(2000);
+});
+
+test('U07: a sentence written again forgets the values typed for the one before', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(knowledgeApi, 'draftDefinition')
+    .mockResolvedValueOnce(nearBy(500))
+    .mockResolvedValueOnce(nearBy(1000));
+  defineOn();
+  await readSentence(user, '역세권은 역 근처 500m');
+  const value = await screen.findByRole('spinbutton');
+  await user.clear(value);
+  await user.type(value, '300');
+  await user.selectOptions(screen.getByRole('combobox'), '>=');
+  await user.click(screen.getByRole('button', { name: '다시 쓰기' }));
+  await user.clear(await screen.findByLabelText('정의 문장'));
+  await user.type(screen.getByLabelText('정의 문장'), '역세권은 역 근처 1km');
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  expect(await screen.findByRole('spinbutton')).toHaveValue(1000);
+  await addToDraft(user);
+  expect(saved().at(-1)!.term!.structure.relations![0]).toMatchObject({ value: 1000, op: '<=' });
+});
+
+test('U09: the focus stays on the sentence while it is read, then goes to the name; both said', async () => {
+  const user = userEvent.setup();
+  let answer: (d: DefinitionDraft) => void = () => {};
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockImplementation(
+    () => new Promise((r) => (answer = r)),
+  );
+  defineOn(snapshot);
+  await readSentence(user, drafted.meaning);
+  const sentence = screen.getByLabelText('정의 문장');
+  // Read only, never disabled: the focus does not fall to the page.
+  expect(sentence).toHaveAttribute('readonly');
+  expect(sentence).not.toBeDisabled();
+  const status = screen.getByText('데이터에 맞춰 정리하고 있어요', { selector: '[role="status"]' });
+  await act(async () => answer(drafted));
+  expect(await screen.findByLabelText('이름')).toHaveFocus();
+  // The same region, there from the start, says it is done.
+  expect(status).toHaveTextContent('프리미엄 영화의 정의를 정리했어요');
+});
+
+test('U10: a name the draft holds is defined again in its place, said so, never twice', async () => {
+  const user = userEvent.setup();
+  const term = (name: string, meaning: string, uses: string[] = []) => ({
+    term: name,
+    meaning,
+    synonyms: [],
+    refers: [],
+    source: '',
+    added_by: '',
+    added_at: '2026-11-24T00:00:00Z',
+    structure: { ...bare, table: 'db.film', uses },
+  });
+  localStorage.setItem(
+    draftKey('p1'),
+    JSON.stringify({
+      base: 3,
+      changes: [
+        { kind: 'term.add', term: term('VIP', 'first') },
+        { kind: 'term.add', term: term('골드', 'gold', ['VIP']) },
+      ],
+    }),
+  );
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue({
+    ...outer([], 'vip'),
+    meaning: 'second',
+  });
+  defineOn();
+  await readSentence(user, 'vip는 ...');
+  expect(
+    await screen.findByText(
+      '변경에 같은 이름의 정의가 담겨 있어요. 담으면 그 정의를 이 내용으로 바꿉니다.',
+    ),
+  ).toBeInTheDocument();
+  await addToDraft(user);
+  // In its place: still before the one made of it.
+  expect(saved().map((c) => [c.term!.term, c.term!.meaning])).toEqual([
+    ['vip', 'second'],
+    ['골드', 'gold'],
+  ]);
 });
