@@ -466,3 +466,79 @@ test('a draft the engine reads as a kind of a kept one is offered; one no thing 
   expect(screen.getByRole('button', { name: '변경에 담기' })).toBeDisabled();
   expect(asked).toHaveBeenCalledTimes(2);
 });
+
+test('a concept already in the draft is linked, drawn with what it is, and not added again', async () => {
+  const user = userEvent.setup();
+  const station = {
+    term: '역세권',
+    meaning: '역세권은 역으로부터 500m 이내',
+    synonyms: [],
+    refers: [],
+    source: '',
+    added_by: '',
+    added_at: '2026-11-24T00:00:00Z',
+    structure: {
+      table: null,
+      conditions: [],
+      related_rows: [],
+      unmapped: [],
+      relations: [
+        { relation: '거리', target_kind: 'individual', target: '역', value: 500, op: '<=' },
+      ],
+    },
+  };
+  localStorage.setItem(
+    draftKey('p1'),
+    JSON.stringify({
+      base: 3,
+      changes: [
+        {
+          kind: 'relation_type.add',
+          relation: {
+            name: '거리',
+            label: '거리',
+            description: '',
+            domain: '',
+            range: '',
+            source: '',
+            parameter: { name: 'value', unit: 'm', default: 500 },
+          },
+        },
+        { kind: 'term.add', term: station },
+      ],
+    }),
+  );
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue({
+    name: '좋은상권',
+    meaning: '좋은상권은 역세권이다',
+    structure: { table: null, conditions: [], related_rows: [], unmapped: ['역세권'] },
+    refers: [],
+    parent: null,
+    mapped: false,
+    undefined: ['역세권'],
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton snapshot={snapshot} taken={[]} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(screen.getByLabelText('정의 문장'), '좋은상권은 역세권이다');
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  const tree = await screen.findByLabelText('좋은상권의 정의');
+  // Linked: drawn with what it is (its relation, in its unit), never asked to be defined again.
+  expect(tree.querySelector('li[data-state="uses"]')).toHaveTextContent('역세권');
+  expect(tree).toHaveTextContent('역 거리 500m 이내');
+  expect(tree.querySelector('li[data-state="unknown"]')).toBeNull();
+  expect(screen.queryByRole('button', { name: '역세권' })).toBeNull();
+  expect(screen.getByTitle('변경에 담긴 정의를 씁니다')).toHaveTextContent('역세권');
+  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
+  // Only the new one: the one it is made of is in the draft already.
+  expect(
+    changes.map((c: { kind: string; term?: { term: string } }) => c.term?.term ?? c.kind),
+  ).toEqual(['relation_type.add', '역세권', '좋은상권']);
+  expect(changes[2].term.structure.uses).toEqual(['역세권']);
+});

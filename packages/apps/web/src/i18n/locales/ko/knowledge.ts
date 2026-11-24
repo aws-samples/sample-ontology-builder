@@ -433,6 +433,7 @@ export default {
     incomplete: '번역이 끝났지만 {{count}}개가 남았습니다. 다시 시도할 수 있습니다.',
   },
   define: {
+    inDraft: '변경에 담긴 정의를 씁니다',
     bound: {
       atMost: '이내',
       atLeast: '이상',
