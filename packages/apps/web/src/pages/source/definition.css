@@ -575,10 +575,6 @@
   font-size: 13px;
 }
 
-.definitions-view .draft-bar strong {
-  margin-right: auto;
-}
-
 .definitions-pending {
   padding: 3px 9px;
   border-radius: 999px;

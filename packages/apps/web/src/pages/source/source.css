@@ -2334,6 +2334,11 @@
   font-size: 12.5px;
 }
 
+/* What it holds first, its actions at the end, whether or not a line is said between. */
+.draft-bar strong {
+  margin-right: auto;
+}
+
 .draft-bar span {
   flex: 1;
   color: var(--muted);
