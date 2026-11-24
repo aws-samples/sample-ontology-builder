@@ -7273,6 +7273,11 @@ export interface components {
             parent: components["schemas"]["Parent"] | null;
             /** Mapped */
             mapped: boolean;
+            /**
+             * Undefined
+             * @default []
+             */
+            undefined: string[];
         };
         /** DraftAsked */
         DraftAsked: {

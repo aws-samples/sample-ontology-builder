@@ -251,6 +251,9 @@ export type DefinitionDraft = {
   refers: TermKnowledge['refers'];
   parent: { kind: 'concept' | 'table'; id: string; label: string } | null;
   mapped: boolean;
+  /** The concepts it is defined by that nothing says yet, by their bare names: each to be
+   * defined in turn (core.knowledge.concept_definitions.Draft.undefined). */
+  undefined?: string[];
 };
 
 /** What a definition on `table` is a kind of: the concept identified on that table, else the

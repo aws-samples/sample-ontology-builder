@@ -439,6 +439,19 @@ export default {
     incomplete: 'Translation finished with {{count}} still missing. You can retry.',
   },
   define: {
+    synonymsWithin: 'Other words for {{name}}',
+    unmake: 'Remove {{name}}',
+    sentenceWithin: 'Sentence defining {{name}}',
+    unknownHint:
+      'A dashed part is a condition no column of this data can say. Its meaning is kept as knowledge, but questions are not counted by it.',
+    titleWithin: 'Define {{name}}',
+    placeholderWithin: 'Say in one sentence what {{name}} is',
+    next: 'Define next',
+    pending: 'Not reviewed yet',
+    empty: 'No concepts defined yet. Write one in a sentence, like these.',
+    example1: 'A premium film is a film whose rental rate is 4.99',
+    example2: 'Dormant customers are customers with no rentals in the last 90 days',
+    example3: 'Adult premium films are premium films rated R',
     again: 'Redefine',
     againLabel: 'Redefine {{name}}',
     button: 'Define a concept',
@@ -463,7 +476,7 @@ export default {
     state: {
       uses: 'Uses a defined concept',
       applied: 'Applied to questions',
-      unknown: 'No data says this yet',
+      unknown: 'Not in the data',
     },
     op: {
       in: '{{column}}: one of {{values}}',

@@ -558,6 +558,8 @@ export default {
     databasesCaption: '接続済みのデータ',
     documents: '文書',
     documentsCaption: '原文と分析結果',
+    definitions: '概念の定義',
+    definitionsCaption: '一文で定義した業務の概念',
     apisCaption: '登録された呼び出し契約',
   },
   panel: {

@@ -10,14 +10,15 @@ import {
   type DefinitionDraft,
   type DefinitionStructure,
   type KnowledgeSnapshot,
+  type TermKnowledge,
 } from '../../lib/knowledge';
 
 type Branch = {
   key: string;
   text: string;
-  state: 'applied' | 'unknown' | 'uses';
-  /** Of a defined concept it is made of: that one's own conditions, beneath it. */
-  inner?: string[];
+  state: 'applied' | 'unknown' | 'uses' | 'meaning';
+  /** Of a defined concept it is made of: that one's own branches, beneath it, however deep. */
+  children?: Branch[];
 };
 
 const tree: Variants = { shown: { transition: { staggerChildren: 0.09, delayChildren: 0.04 } } };
@@ -45,11 +46,14 @@ export function DefinitionTree({
   structure,
   parent,
   snapshot,
+  terms = [],
 }: {
   name: string;
   structure: DefinitionStructure;
   parent?: DefinitionDraft['parent'];
   snapshot: KnowledgeSnapshot;
+  /** Concepts defined beside it, not in the knowledge yet (in the same draft). */
+  terms?: TermKnowledge[];
 }) {
   const { t } = useTranslation('knowledge');
   const table = (id?: string | null) => snapshot.tables.find((x) => x.id === id);
@@ -68,41 +72,55 @@ export function DefinitionTree({
     const sign: Record<string, string> = { '!=': '≠', '>=': '≥', '<=': '≤' };
     return `${of} ${sign[op] ?? op} ${values.join(', ')}`;
   };
-  const branches: Branch[] = [
-    ...structure.conditions.map((c, i) => ({
-      key: `c${i}`,
-      text: c.table === structure.table ? said(c) : `${tableTitle(table(c.table)!)} · ${said(c)}`,
+  const known = [...terms, ...(snapshot.terms ?? [])];
+  // Its branches: conditions, rows required, the concepts it is made of (each unfolded into
+  // its own, never into one met above it), and the words no column says.
+  const branchesOf = (of: DefinitionStructure, at: string, seen: string[]): Branch[] => [
+    ...of.conditions.map((c, i) => ({
+      key: `${at}c${i}`,
+      text: c.table === of.table ? said(c) : `${tableTitle(table(c.table)!)} · ${said(c)}`,
       state: 'applied' as const,
     })),
-    ...structure.related_rows.map((r, i) => {
-      const of = table(r.table);
+    ...of.related_rows.map((r, i) => {
+      const other = table(r.table);
       const where = r.conditions.map(said).join(', ');
       return {
-        key: `r${i}`,
+        key: `${at}r${i}`,
         text: r.within_days
           ? t(r.absent ? 'define.related.noneWithin' : 'define.related.within', {
-              table: of ? tableTitle(of) : r.table,
+              table: other ? tableTitle(other) : r.table,
               days: r.within_days,
               where: where ? ` (${where})` : '',
             })
           : t(r.absent ? 'define.related.none' : 'define.related.any', {
-              table: of ? tableTitle(of) : r.table,
+              table: other ? tableTitle(other) : r.table,
               where: where ? ` (${where})` : '',
             }),
         state: 'applied' as const,
       };
     }),
-    ...(structure.uses ?? []).map((used, i) => {
-      const term = snapshot.terms?.find((x) => x.term === used);
+    ...(of.uses ?? []).map((used, i) => {
+      const term = known.find((x) => x.term === used);
+      const key = `${at}d${i}`;
+      const own =
+        term?.structure && !seen.includes(used)
+          ? branchesOf(term.structure, `${key}.`, [...seen, used])
+          : [];
       return {
-        key: `d${i}`,
+        key,
         text: term ? shownLabel({ label: term.term, i18n: term.i18n }, used) : used,
         state: 'uses' as const,
-        inner: term?.structure?.conditions.map(said) ?? (term ? [term.meaning] : []),
+        // What it is: its own branches, else its meaning in words.
+        children: own.length
+          ? own
+          : term
+            ? [{ key: `${key}.m`, text: term.meaning, state: 'meaning' as const }]
+            : [],
       };
     }),
-    ...structure.unmapped.map((u, i) => ({ key: `u${i}`, text: u, state: 'unknown' as const })),
+    ...of.unmapped.map((u, i) => ({ key: `${at}u${i}`, text: u, state: 'unknown' as const })),
   ];
+  const branches = branchesOf(structure, '', [name]);
   const parentLabel = !parent
     ? ''
     : parent.kind === 'concept'
@@ -134,23 +152,23 @@ export function DefinitionTree({
         <Sparkles size={14} aria-hidden="true" />
         <strong>{name || t('define.unnamed')}</strong>
       </motion.div>
-      {branches.length > 0 && (
-        <motion.ul className="def-branches" variants={tree}>
-          {branches.map((b) => (
-            <motion.li key={b.key} data-state={b.state} variants={branch}>
-              <span className="def-condition">{b.text}</span>
-              <em className="def-state">{t(`define.state.${b.state}`)}</em>
-              {!!b.inner?.length && (
-                <ul className="def-inner">
-                  {b.inner.map((said) => (
-                    <li key={said}>{said}</li>
-                  ))}
-                </ul>
-              )}
-            </motion.li>
-          ))}
-        </motion.ul>
-      )}
+      {branches.length > 0 && <Branches branches={branches} />}
     </motion.div>
+  );
+}
+
+/** Branches beneath a node, each a concept it is made of unfolded beneath it in turn. */
+function Branches({ branches, nested = false }: { branches: Branch[]; nested?: boolean }) {
+  const { t } = useTranslation('knowledge');
+  return (
+    <motion.ul className={`def-branches${nested ? ' def-nested' : ''}`} variants={tree}>
+      {branches.map((b) => (
+        <motion.li key={b.key} data-state={b.state} variants={branch}>
+          <span className="def-condition">{b.text}</span>
+          {b.state !== 'meaning' && <em className="def-state">{t(`define.state.${b.state}`)}</em>}
+          {!!b.children?.length && <Branches branches={b.children} nested />}
+        </motion.li>
+      ))}
+    </motion.ul>
   );
 }

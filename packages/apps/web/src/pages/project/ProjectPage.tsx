@@ -151,6 +151,7 @@ export function ProjectPage() {
       ? documentLibrary(documentData, collectionRows, webData?.sources ?? []).length
       : undefined,
     t,
+    knowledge.data ? (knowledge.data.snapshot.terms ?? []).length : undefined,
   );
   return (
     <AnswerWordingProject.Provider value={answerTranslationEnabled() ? projectId : null}>
@@ -225,6 +226,7 @@ export function ProjectPage() {
             origin={modal?.origin ?? {}}
             items={items}
             sources={sources.data?.sources}
+            snapshot={knowledge.data?.snapshot}
             canEdit={role !== 'viewer'}
             canManage={role === 'owner'}
             onSelect={(selected) => setModal((current) => current && { ...current, selected })}

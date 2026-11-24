@@ -576,6 +576,8 @@ export default {
     databasesCaption: 'Connected data',
     documents: 'Documents',
     documentsCaption: 'Originals and what was read from them',
+    definitions: 'Concept definitions',
+    definitionsCaption: 'Business concepts defined in a sentence',
     apisCaption: 'Registered call contracts',
   },
   panel: {

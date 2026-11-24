@@ -129,7 +129,7 @@ export default {
     no_rows_ever: '「{{term}}」は定義どおり、{{other}}の行がない対象だけを数えました。',
     undated:
       '「{{term}}」の定義のうち「{{other}} {{days}}日」の条件は、日付を読む列がわからないため反映していません。',
-    unplaced: '「{{term}}」の定義のうちデータで決められない部分（{{parts}}）は反映していません。',
+    unplaced: '「{{term}}」の定義のうちデータにない条件（{{parts}}）は反映していません。',
   },
   rows_in: {
     range_partial:

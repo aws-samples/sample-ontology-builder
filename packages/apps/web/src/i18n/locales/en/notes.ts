@@ -132,7 +132,7 @@ export default {
     undated:
       "The '{{other}}, {{days}} days' part of the definition of '{{term}}' was not applied: no column tells the days of its rows.",
     unplaced:
-      "The parts of the definition of '{{term}}' that no data tells ({{parts}}) were not applied.",
+      "The conditions of the definition of '{{term}}' that are not in the data ({{parts}}) were not applied.",
   },
   rows_in: {
     range_partial:

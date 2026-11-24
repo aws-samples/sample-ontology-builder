@@ -1,33 +1,91 @@
 import { useMutation } from '@tanstack/react-query';
-import { ArrowLeft, Sparkles, Wand2 } from 'lucide-react';
+import { ArrowLeft, Check, Plus, Sparkles, Wand2, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { fade, spring } from '../../components/motion';
 import { jobError } from '../../lib/jobs';
-import { knowledgeApi, type DefinitionDraft, type KnowledgeSnapshot } from '../../lib/knowledge';
+import {
+  knowledgeApi,
+  type DefinitionDraft,
+  type KnowledgeSnapshot,
+  type TermKnowledge,
+} from '../../lib/knowledge';
 import { useDraft } from './DraftContext';
 import { DefinitionTree } from './DefinitionTree';
-import { definitionAdd } from './knowledge-edits';
+import { definitionAdd, words } from './knowledge-edits';
+
+/** A concept defined within another's window: the term it will be, and the concepts its own
+ * sentence named that nothing says yet (to define next, as the first one's). */
+type Made = { term: TermKnowledge; undefined: string[] };
+
+/** `term` referring to those of `made` its sentence named (`wanted`): each in its `uses`, its
+ * words no longer left unsaid. */
+function withMade(term: TermKnowledge, wanted: string[], made: Made[]): TermKnowledge {
+  const structure = term.structure;
+  if (!structure) return term;
+  const mine = made
+    .map((m) => m.term.term)
+    .filter((n) => wanted.some((w) => w.toLowerCase() === n.toLowerCase()));
+  if (!mine.length) return term;
+  return {
+    ...term,
+    structure: {
+      ...structure,
+      uses: [...new Set([...(structure.uses ?? []), ...mine])],
+      unmapped: structure.unmapped.filter(
+        (u) => !mine.some((n) => u.toLowerCase().includes(n.toLowerCase())),
+      ),
+    },
+  };
+}
+
+/** `terms` with each after those of them it is made of (`uses`), deepest first. */
+function madeFirst(terms: TermKnowledge[]): TermKnowledge[] {
+  const by = new Map(terms.map((x) => [x.term, x]));
+  const out: TermKnowledge[] = [];
+  const visit = (term: TermKnowledge, path: string[]) => {
+    if (out.includes(term) || path.includes(term.term)) return;
+    for (const used of term.structure?.uses ?? []) {
+      const inner = by.get(used);
+      if (inner) visit(inner, [...path, term.term]);
+    }
+    out.push(term);
+  };
+  for (const term of terms) visit(term, []);
+  return out;
+}
+
+const asTerm = (found: DefinitionDraft, name: string, synonyms = ''): TermKnowledge => {
+  const change = definitionAdd(found, { name, synonyms }, new Date());
+  if (change.kind !== 'term.add') throw new Error('a definition is a term');
+  return change.term;
+};
 
 /**
  * A concept defined in one sentence: written as a person says it, drafted by the model
  * onto the catalog (one call), shown back as a picture of what it is a kind of and its
  * conditions, and, the name checked, added to the draft as every edit is (reviewed with
- * its impact before it applies). Nothing is kept until then.
+ * its impact before it applies). Nothing is kept until then. A concept it is made of that
+ * nothing says yet is defined in the same window, beneath the picture, and drawn into it at
+ * once (never a window on a window: the picture stays in sight); those go into the draft
+ * before it, so each is there when it is applied.
  */
 export function ConceptDefineButton({
   snapshot,
   taken,
   again,
+  prominent = false,
 }: {
   snapshot: KnowledgeSnapshot;
   /** The words the knowledge holds already (a definition of one replaces it). */
   taken: string[];
   /** A concept defined before, defined again: its sentence and name to start from. */
   again?: { name: string; meaning: string };
+  /** The way in where defining is what the place is for (the sources' definitions). */
+  prominent?: boolean;
 }) {
   const { t } = useTranslation('knowledge');
   const draft = useDraft();
@@ -35,6 +93,10 @@ export function ConceptDefineButton({
   const [text, setText] = useState(again?.meaning ?? '');
   const [name, setName] = useState(again?.name ?? '');
   const [synonyms, setSynonyms] = useState('');
+  // The concepts it is made of, defined here (into the draft before it).
+  const [made, setMade] = useState<Made[]>([]);
+  // The one being defined beneath the picture.
+  const [defining, setDefining] = useState<string | null>(null);
   const read = useMutation({
     mutationFn: () =>
       knowledgeApi.draftDefinition(draft!.projectId!, {
@@ -49,21 +111,56 @@ export function ConceptDefineButton({
     setText(again?.meaning ?? '');
     setName(again?.name ?? '');
     setSynonyms('');
+    setMade([]);
+    setDefining(null);
     read.reset();
   };
-  const found = read.data;
+  const drafted = read.data;
+  const named = (word: string) =>
+    made.some((m) => m.term.term.toLowerCase() === word.toLowerCase());
+  // Each defined here refers to those defined here its own sentence named (two levels down).
+  const linked = made.map((m) => withMade(m.term, m.undefined, made));
+  // What it is, with the concepts defined here referred to (`uses`), their words no longer
+  // left unsaid.
+  const found: DefinitionDraft | undefined = drafted && {
+    ...drafted,
+    structure: withMade(
+      { term: drafted.name, structure: drafted.structure } as TermKnowledge,
+      drafted.undefined ?? [],
+      made,
+    ).structure!,
+  };
+  // Every concept named that nothing says yet, this one's and those defined here.
+  const wanted = [
+    ...new Set([...(drafted?.undefined ?? []), ...made.flatMap((m) => m.undefined)]),
+  ].filter((w) => w.toLowerCase() !== name.trim().toLowerCase());
   const replaces = taken.some((w) => w.toLowerCase() === name.trim().toLowerCase());
+  const save = () => {
+    if (!found || !name.trim()) return;
+    // The ones it is made of first, each after those it is made of in turn, so each is there
+    // when it is applied.
+    for (const term of madeFirst(linked)) draft.add({ kind: 'term.add', term });
+    draft.add(definitionAdd(found, { name, synonyms }, new Date()));
+    close();
+  };
   return (
     <>
-      <button
-        type="button"
-        className="edit-button define-button"
-        aria-label={again ? t('define.againLabel', { name: again.name }) : undefined}
-        onClick={() => setOpen(true)}
-      >
-        <Sparkles size={13} aria-hidden="true" />
-        {again ? t('define.again') : t('define.button')}
-      </button>
+      {prominent ? (
+        <Button onClick={() => setOpen(true)}>
+          <Sparkles size={15} aria-hidden="true" />
+          {t('define.button')}
+        </Button>
+      ) : (
+        <button
+          type="button"
+          className="edit-button define-button"
+          aria-label={again ? t('define.againLabel', { name: again.name }) : undefined}
+          onClick={() => setOpen(true)}
+        >
+          <Sparkles size={13} aria-hidden="true" />
+          {again ? t('define.again') : t('define.button')}
+        </button>
+      )}
       <Dialog open={open} title={t('define.title')} onClose={close} className="define-dialog">
         <AnimatePresence mode="wait" initial={false}>
           {!found ? (
@@ -96,21 +193,7 @@ export function ConceptDefineButton({
                   }
                 }}
               />
-              {read.isPending && (
-                <div className="define-reading" role="status">
-                  <span className="define-dots" aria-hidden="true">
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                  {t('define.reading')}
-                </div>
-              )}
-              {read.isError && (
-                <p className="field-error" role="alert">
-                  {jobError(read.error instanceof Error ? read.error.message : String(read.error))}
-                </p>
-              )}
+              <Reading pending={read.isPending} error={read.error} />
               <div className="edit-actions">
                 <Button variant="secondary" type="button" onClick={close}>
                   {t('editor.cancel')}
@@ -130,9 +213,7 @@ export function ConceptDefineButton({
               exit={{ opacity: 0, transition: fade(0.12) }}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!name.trim()) return;
-                draft.add(definitionAdd(found, { name, synonyms }, new Date()));
-                close();
+                save();
               }}
             >
               <label className="define-name">
@@ -151,11 +232,80 @@ export function ConceptDefineButton({
                 structure={found.structure}
                 parent={found.parent}
                 snapshot={snapshot}
+                terms={linked}
               />
+              {wanted.length > 0 && (
+                <div className="define-next">
+                  <span>{t('define.next')}</span>
+                  {wanted.map((w) =>
+                    named(w) ? (
+                      <span key={w} className="define-within" data-made="">
+                        <button
+                          type="button"
+                          className="define-within-edit"
+                          aria-label={t('define.againLabel', { name: w })}
+                          aria-pressed={defining === w}
+                          onClick={() => setDefining((now) => (now === w ? null : w))}
+                        >
+                          <Check size={13} aria-hidden="true" />
+                          {w}
+                        </button>
+                        <button
+                          type="button"
+                          className="define-within-remove"
+                          aria-label={t('define.unmake', { name: w })}
+                          onClick={() =>
+                            setMade((was) =>
+                              was.filter((m) => m.term.term.toLowerCase() !== w.toLowerCase()),
+                            )
+                          }
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        key={w}
+                        type="button"
+                        className="define-within"
+                        aria-pressed={defining === w}
+                        onClick={() => setDefining((now) => (now === w ? null : w))}
+                      >
+                        <Plus size={13} aria-hidden="true" />
+                        {w}
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
+              <AnimatePresence initial={false}>
+                {defining && wanted.includes(defining) && (
+                  <DefineWithin
+                    key={defining}
+                    projectId={draft.projectId}
+                    name={defining}
+                    before={made.find((m) => m.term.term.toLowerCase() === defining.toLowerCase())}
+                    onCancel={() => setDefining(null)}
+                    onDone={(m) => {
+                      // Defined again: in place of what it was.
+                      setMade((was) => [
+                        ...was.filter(
+                          (x) => x.term.term.toLowerCase() !== m.term.term.toLowerCase(),
+                        ),
+                        m,
+                      ]);
+                      setDefining(null);
+                    }}
+                  />
+                )}
+              </AnimatePresence>
               <p className="define-legend">
                 <span data-state="applied">{t('define.state.applied')}</span>
                 <span data-state="unknown">{t('define.state.unknown')}</span>
               </p>
+              {found.structure.unmapped.length > 0 && (
+                <p className="define-hint">{t('define.unknownHint')}</p>
+              )}
               <p className="define-meaning">“{found.meaning}”</p>
               <label className="define-synonyms">
                 <span>{t('editor.otherWords')}</span>
@@ -179,5 +329,115 @@ export function ConceptDefineButton({
         </AnimatePresence>
       </Dialog>
     </>
+  );
+}
+
+/** The model reading a sentence: its dots while it reads, its failure in words. */
+function Reading({ pending, error }: { pending: boolean; error: unknown }) {
+  const { t } = useTranslation('knowledge');
+  return (
+    <>
+      {pending && (
+        <div className="define-reading" role="status">
+          <span className="define-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          {t('define.reading')}
+        </div>
+      )}
+      {Boolean(error) && (
+        <p className="field-error" role="alert">
+          {jobError(error instanceof Error ? error.message : String(error))}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** A concept the definition is made of, defined beneath its picture in one sentence: read
+ * with its name, then drawn into the picture (no window of its own). */
+function DefineWithin({
+  projectId,
+  name,
+  before,
+  onCancel,
+  onDone,
+}: {
+  projectId: string;
+  name: string;
+  /** What it was defined as here before: defined again from it. */
+  before?: Made;
+  onCancel: () => void;
+  onDone: (made: Made) => void;
+}) {
+  const { t } = useTranslation('knowledge');
+  const [text, setText] = useState(before?.term.meaning ?? '');
+  const [synonyms, setSynonyms] = useState(before?.term.synonyms.join(', ') ?? '');
+  const sentence = useRef<HTMLTextAreaElement>(null);
+  const read = useMutation({
+    mutationFn: () => knowledgeApi.draftDefinition(projectId, { text: text.trim(), name }),
+    onSuccess: (found: DefinitionDraft) =>
+      onDone({ term: asTerm(found, name, synonyms), undefined: found.undefined ?? [] }),
+  });
+  const go = () => {
+    if (!read.isPending && text.trim() === before?.term.meaning && before) {
+      // The same sentence: only its other words changed, nothing to read again.
+      onDone({ ...before, term: { ...before.term, synonyms: words(synonyms) } });
+      return;
+    }
+    if (text.trim().length > 1 && !read.isPending) read.mutate();
+  };
+  return (
+    <motion.section
+      className="define-inline"
+      aria-label={t('define.titleWithin', { name })}
+      // Faded and lifted in, never grown from no height: a field focused while it grew was
+      // scrolled to inside it, its heading cut off above.
+      initial={{ opacity: 0, y: -6 }}
+      animate={{ opacity: 1, y: 0, transition: spring.gentle }}
+      exit={{ opacity: 0, y: -6, transition: fade(0.14) }}
+      onAnimationComplete={() => sentence.current?.focus({ preventScroll: true })}
+    >
+      <strong>{t('define.titleWithin', { name })}</strong>
+      <textarea
+        className="define-sentence"
+        value={text}
+        ref={sentence}
+        rows={2}
+        maxLength={1000}
+        aria-label={t('define.sentenceWithin', { name })}
+        placeholder={t('define.placeholderWithin', { name })}
+        disabled={read.isPending}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            go();
+          }
+        }}
+      />
+      <label className="define-synonyms">
+        <span>{t('editor.otherWords')}</span>
+        <input
+          value={synonyms}
+          aria-label={t('define.synonymsWithin', { name })}
+          placeholder={t('define.synonymsPlaceholder')}
+          disabled={read.isPending}
+          onChange={(event) => setSynonyms(event.target.value)}
+        />
+      </label>
+      <Reading pending={read.isPending} error={read.error} />
+      <div className="edit-actions">
+        <Button variant="secondary" type="button" onClick={onCancel}>
+          {t('editor.cancel')}
+        </Button>
+        <Button type="button" onClick={go} disabled={text.trim().length < 2 || read.isPending}>
+          <Wand2 size={14} aria-hidden="true" />
+          {t('define.read')}
+        </Button>
+      </div>
+    </motion.section>
   );
 }
