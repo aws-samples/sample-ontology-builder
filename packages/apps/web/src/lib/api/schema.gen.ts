@@ -8920,6 +8920,11 @@ export interface components {
              * @default []
              */
             drafted: components["schemas"]["TermKnowledge"][];
+            /**
+             * Replacing
+             * @default []
+             */
+            replacing: string[];
         };
         /**
          * InnerQuery

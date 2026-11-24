@@ -25104,6 +25104,15 @@
       "maxItems": 200,
       "title": "Drafted",
       "default": []
+     },
+     "replacing": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 200,
+      "title": "Replacing",
+      "default": []
      }
     },
     "type": "object",

@@ -4,12 +4,12 @@ applied by the code to a question that uses one, never left to the model's readi
 The model is shown such a concept by its name and the table of the things it names, never by
 the conditions defining it (query/intent.py): it says which the question counts within
 (`used_terms`) or outside of (`excluded_terms`), for the whole question or for one figure
-(`Measure.used_terms`, `Measure.excluded_terms`), and the code adds the definition. A concept
-the question names in its words (the term or a synonym, in any language the knowledge holds it
-in; a longer one named holds a shorter one inside it, "성인 프리미엄 영화" not also "프리미엄
-영화") and the spec lists nowhere is the question's whole, within it; beside a condition of the
-question's no thing of it meets, neither is told, and it is refused (`defined.unread`), never
-guessed. What the spec lists is the question's intent, its conditions kept beside it.
+(`Measure.used_terms`, `Measure.excluded_terms`, of the question's or its inner query's), by
+any name the concept goes by, and the code adds the definition. What the spec lists is the
+question's intent, its conditions kept beside it; nothing else is: a concept the question's
+words merely hold is no use of it (one word may hold another's letters, "비프리미엄", and a
+language written without spaces has no word to tell it by). Those words keep the question off
+the paths that read no definition (`named`, answer._held), never apply one.
 
 A concept is the conjunction of its parts, its own and those of every concept it is made of
 (`uses`), followed to the end (edit.py refuses a cycle):
@@ -18,8 +18,8 @@ A concept is the conjunction of its parts, its own and those of every concept it
   definition's table's subjects, its rows those of its conditions and, of `within_days`, those
   on its time column in the days up to the question's end: the last day of its period, else
   the day asked), is added to where it counts, beside the question's own (a question's
-  condition narrows it: "장편 영화 중 150분 이상"). A condition of the question's that the
-  definition implies says nothing more and is taken out; none is replaced.
+  condition narrows it: "장편 영화 중 150분 이상"); none is replaced. A condition none of its
+  things meets leaves it empty, counted so and said (`defined.empty`).
 - outside of it: its complement, its one condition the other way (a row of no value among
   them: "≠" lowers so) or its one rows requirement the other way. A complement the spec
   cannot say (several parts at once, a bound, which would leave the rows of no value out) is
@@ -31,12 +31,10 @@ the question is refused with those parts (`defined.undecidable`), never answered
 And the question goes to no later path (answer._held): Ontop's and the model's SQL read no
 definition.
 
-A concept named only by the question's words, broken down by one of its columns, is the
-question's comparison of it with the rest ("프리미엄 영화와 나머지를 요금별로"): not placed. One
-the spec lists is counted within, broken down or not ("프리미엄 영화의 요금별 수").
+One the spec lists is counted within, broken down by its own column or not ("프리미엄 영화의
+요금별 수").
 """
 
-import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -60,6 +58,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     TermKnowledge,
     condition_problem,
+    normalized,
 )
 from core.knowledge.sql import date_form
 from core.query.notes import Note, note
@@ -91,42 +90,47 @@ def _fold(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
 
-def _spelled(word: str) -> re.Pattern[str]:
-    """Where a known name is said: its letters in order, a space between any two or none
-    ("프리미엄영화"), never begun inside another word ("비프리미엄", "non-premium" are not it); a
-    particle or an ending may follow it ("프리미엄 영화를", "premium films")."""
-    letters = [re.escape(c) for c in _fold(word) if not c.isspace()]
-    # A hyphen joins a word to it ("non-premium"): begun inside that word too.
-    return re.compile(r"(?<!\w)(?<!\w-)" + r"\s*".join(letters))
+def _squeezed(text: str) -> str:
+    """Text folded (_fold) with no space: "프리미엄영화" and "프리미엄 영화" are one."""
+    return "".join(_fold(text).split())
 
 
 def by_word(snapshot: KnowledgeSnapshot) -> dict[str, TermKnowledge]:
     """The defined concepts by every name they go by (the term, its synonyms, its names in
-    other languages), folded: a name the spec lists ("premium film") is the concept too."""
+    other languages), squeezed: a name the spec lists ("premium film") is the concept too."""
     found: dict[str, TermKnowledge] = {}
     for term in defined(snapshot).values():
         for word in _words(term):
-            found.setdefault(_fold(word), term)
+            found.setdefault(_squeezed(word), term)
     return found
 
 
-def _said_in(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowledge]:
-    """The defined concepts the question's words name. Every term's names are read, longest
-    first, each span taken: a shorter one inside a longer one is that one's, a defined concept
-    inside a term's name ("프리미엄 영화" in "비프리미엄 영화") no use of it."""
-    said = _fold(question)
-    words = sorted(
-        ((w, t) for t in snapshot.terms for w in _words(t)), key=lambda p: -len(_fold(p[0]))
-    )
-    found: list[TermKnowledge] = []
-    for word, term in words:
-        match = _spelled(word).search(said)
-        if match is None:
-            continue
-        said = said[: match.start()] + "\0" * (match.end() - match.start()) + said[match.end() :]
-        if term.structure is not None and term not in found:
-            found.append(term)
-    return found
+# The most letters a listed name may carry past a concept's name (a plural, a particle the
+# model wrote with it: "premium films", "프리미엄 영화들"); more is another name.
+_ENDING = 3
+
+
+def _listed(known: dict[str, TermKnowledge], name: str) -> TermKnowledge | None:
+    """The defined concept a name the spec lists is (review N04): one of its names, spaces and
+    case aside, or one with an ending of at most _ENDING letters past it, the longest."""
+    said = _squeezed(name)
+    if said in known:
+        return known[said]
+    fits = [
+        w for w in known if len(w) >= 2 and said.startswith(w) and len(said) - len(w) <= _ENDING
+    ]
+    return known[max(fits, key=len)] if fits else None
+
+
+def _said_in(snapshot: KnowledgeSnapshot, text: str) -> list[TermKnowledge]:
+    """The defined concepts whose letters `text` holds, spaces aside, anywhere: read only to
+    keep a question that may use one off the paths that read no definition (answer._held), or
+    to tell a word asked back is one, never to apply a definition the spec does not list.
+    Wide on purpose: in a language written without spaces a name follows any word
+    ("今月のプレミアム映画"), and one taken too often holds a question back, never miscounts
+    it (review N01, N02, N03)."""
+    said = _squeezed(text)
+    return [t for t in defined(snapshot).values() if any(_squeezed(w) in said for w in _words(t))]
 
 
 @dataclass
@@ -164,8 +168,15 @@ def whole_of(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> Whole:
         assert structure is not None
         if structure.table:
             tables.add(structure.table)
-        whole.conditions += [c for c in structure.conditions if c not in whole.conditions]
-        whole.related += [r for r in structure.related_rows if r not in whole.related]
+        # Each condition as one reading of it (model.normalized: "IN", "= [a, b]").
+        whole.conditions += [
+            n for c in structure.conditions if (n := normalized(c)) not in whole.conditions
+        ]
+        related = [
+            r.model_copy(update={"conditions": [normalized(c) for c in r.conditions]})
+            for r in structure.related_rows
+        ]
+        whole.related += [r for r in related if r not in whole.related]
         whole.undecidable += [w for w in structure.unmapped if w not in whole.undecidable]
         whole.undecidable += [
             f"{r.target} {r.relation}"
@@ -240,15 +251,11 @@ Place = tuple[Literal["outer", "inner"], int] | None
 
 @dataclass(frozen=True)
 class Use:
-    """A defined concept the question uses: outside of it or within, where (Place), and
-    whether the spec says it (`listed`) or only the question's words name it; `unread`: named
-    only, beside a condition no thing of it meets, neither within nor outside of it told."""
+    """A defined concept the spec lists: outside of it or within, and where (Place)."""
 
     term: TermKnowledge
     out: bool
-    listed: bool
     at: Place = None
-    unread: bool = False
 
 
 def _own_filters(spec: QuerySpec) -> list[Condition]:
@@ -275,10 +282,11 @@ def _figures(spec: QuerySpec) -> list[tuple[Place, Measure]]:
     ]
 
 
-def uses(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> list[Use]:
-    """The defined concepts the question uses (module doc), each once where it is used. What
-    the spec says (`used_terms`, `excluded_terms`) is the question's intent, never read
-    otherwise from its conditions: "프리미엄 영화 중 대여료 3 미만" is none, not the rest."""
+def uses(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Use]:
+    """The defined concepts the spec lists (module doc), each once where it is used: what it
+    says (`used_terms`, `excluded_terms`) is the question's intent, never read otherwise from
+    its conditions ("프리미엄 영화 중 대여료 3 미만" is none, not the rest) nor from the
+    question's words (one a word merely holds, "비프리미엄", is no use of it)."""
     known = by_word(snapshot)
     if not known:
         return []
@@ -286,47 +294,32 @@ def uses(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> list[Us
 
     def listed(names: list[str], out: bool, at: Place) -> None:
         for name in names:
-            # By any name it goes by (review E01: "premium film" listed is the concept).
-            term = known.get(_fold(name))
+            term = _listed(known, name)
             if term is not None and not any(u.term.term == term.term and u.at == at for u in found):
-                found.append(Use(term, out=out, listed=True, at=at))
+                found.append(Use(term, out=out, at=at))
 
     listed(spec.excluded_terms, True, None)
     listed(spec.used_terms, False, None)
     for at, m in _figures(spec):
         listed(m.excluded_terms, True, at)
         listed(m.used_terms, False, at)
-    for term in _said_in(snapshot, question):
-        if any(u.term.term == term.term for u in found):
-            continue
-        # Named, made part of one listed (its own parts are that one's): not again.
-        if any(term.term in _made_of(snapshot, u.term) for u in found):
-            continue
-        whole = whole_of(snapshot, term)
-        unread = any(_disjoint(whole, c) for c in _own_filters(spec))
-        found.append(Use(term, out=False, listed=False, unread=unread))
     return found
 
 
-def _made_of(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> set[str]:
-    known = defined(snapshot)
-    seen: set[str] = set()
-    stack = list(term.structure.uses if term.structure else [])
-    while stack:
-        name = stack.pop()
-        other = known.get(name.casefold())
-        if other is None or other.term in seen:
-            continue
-        seen.add(other.term)
-        stack += other.structure.uses if other.structure else []
-    return seen
+def _unread(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str | None:
+    """A name the spec lists as counted outside of that is no defined concept's: what to leave
+    out is not known (review N04), never dropped to count it all."""
+    known = by_word(snapshot)
+    lists = [spec.excluded_terms, *(m.excluded_terms for _, m in _figures(spec))]
+    return next((n for names in lists for n in names if _listed(known, n) is None), None)
 
 
 def named(snapshot: KnowledgeSnapshot, spec: QuerySpec | None, question: str) -> list[str]:
-    """The defined concepts a question uses, by their term: those its spec lists, those its
-    words name (answer._held reads it, the spec or none)."""
-    spec = spec or QuerySpec(answerable=False)
-    return [u.term.term for u in uses(snapshot, spec, question)]
+    """The defined concepts a question may use, by their term: those its spec lists, and
+    those whose letters its words hold (_said_in, wide): answer._held keeps such a question
+    off the paths that read no definition, the spec or none."""
+    listed = [u.term.term for u in uses(snapshot, spec)] if spec is not None else []
+    return list(dict.fromkeys([*listed, *(t.term for t in _said_in(snapshot, question))]))
 
 
 class _Placed(BaseModel):
@@ -474,16 +467,6 @@ def _holder(spec: QuerySpec, at: Place) -> QuerySpec | InnerQuery | Measure:
     return spec.measures[i]
 
 
-def _broken_down(spec: QuerySpec, whole: Whole) -> bool:
-    columns = {(c.table, c.column) for c in whole.conditions}
-    tables = {r.table for r in whole.related}
-    dimensions = [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]
-    return any(
-        (d.table, d.column) in columns or (d.rows_in is not None and d.rows_in.table in tables)
-        for d in dimensions
-    )
-
-
 def _end(spec: QuerySpec, today: date) -> date:
     period = spec.over.period if spec.over and spec.over.period else spec.period
     return period.end if period is not None else today
@@ -559,26 +542,6 @@ def _place(
     ]
 
 
-def _split_for(holder: QuerySpec | InnerQuery, conditions: list[Condition]) -> list[Measure]:
-    """The figures of `holder` to place a definition on one by one: all of them (those derived
-    from others read theirs) when one holds a column the definition holds equal to another
-    value, else none (the whole holds it)."""
-    measures = [m for m in holder.measures if m.derive is None]
-    clash = any(
-        _equal_to(c) is not None
-        and any(
-            (o.table, o.column) == (c.table, c.column)
-            and _equal_to(o) is not None
-            and _equal_to(o) != _equal_to(c)
-            for o in m.filters
-            if o.defined is None
-        )
-        for c in conditions
-        for m in measures
-    )
-    return measures if clash else []
-
-
 def _equal_to(c: Condition) -> str | None:
     """The one value an equality requires (`=`, or `in` of one value); None for any other."""
     if c.op == "=" and not isinstance(c.value, list):
@@ -623,6 +586,10 @@ def _same(a: Condition, b: Condition, numeric: frozenset[tuple[str, str]]) -> bo
     return said(a) == said(b)
 
 
+def _undecidable(term: str, parts: list[str]) -> Refused:
+    return Refused("defined.undecidable", {"term": term, "parts": ", ".join(parts)})
+
+
 def _asked_of_undecidable(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date
 ) -> Refused | None:
@@ -653,8 +620,8 @@ def with_definitions(
     if spec.funnel is not None:
         # A funnel's steps carry no definition yet: counted without it would be every subject
         # (review E03); refused, the concept named.
-        if found := uses(snapshot, spec, question):
-            return Defined(spec, [], Refused("defined.funnel", {"term": found[0].term.term}))
+        if found := named(snapshot, spec, question):
+            return Defined(spec, [], Refused("defined.funnel", {"term": found[0]}))
         return Defined(spec, [])
     held = _unplaced(spec)
     known = defined(snapshot)
@@ -674,7 +641,9 @@ def with_definitions(
         return Defined(
             held, [], Refused("defined.undecidable", {"term": gone[0], "parts": ", ".join(gone)})
         )
-    found = uses(snapshot, held, question)
+    if (unread := _unread(snapshot, held)) is not None:
+        return Defined(held, [], Refused("defined.unread", {"term": unread}))
+    found = uses(snapshot, held)
     if not found:
         return Defined(held if held != spec else spec, [])
     spec = held
@@ -682,25 +651,23 @@ def with_definitions(
     end = _end(spec, today)
     for use in found:
         whole = whole_of(snapshot, use.term)
+        # What the data cannot decide, before its parts are made (review N05: a condition
+        # kept before the edit read it is never made into one the query refuses to hold).
+        if whole.undecidable:
+            return Defined(spec, said, _undecidable(use.term.term, whole.undecidable))
         placed = _placed(snapshot, whole, end, use.out)
-        undecidable = [*whole.undecidable, *placed.undated]
-        if undecidable:
+        if placed.undated:
             return Defined(
-                spec,
-                said,
-                Refused(
-                    "defined.undecidable", {"term": use.term.term, "parts": ", ".join(undecidable)}
-                ),
+                spec, said, _undecidable(use.term.term, [*whole.undecidable, *placed.undated])
             )
-        if not use.listed and _broken_down(spec, whole):
-            continue
-        if use.unread:
-            return Defined(spec, said, Refused("defined.unread", {"term": use.term.term}))
         _recorded(spec, use)
         holder = _holder(spec, use.at)
-        if not use.out and (
-            met := next((c for c in _question_filters(spec, holder) if _disjoint(whole, c)), None)
-        ):
+        # The question's conditions it is counted with, and on the whole question its
+        # figures' own (review E11, N09: a figure's own value of its column).
+        question = _question_filters(spec, holder)
+        if not isinstance(holder, Measure):
+            question += [c for m in holder.measures for c in m.filters if c.defined is None]
+        if not use.out and (met := next((c for c in question if _disjoint(whole, c)), None)):
             # Within it, a condition none of its things meets: an empty set, by the definition,
             # counted (a count 0, an average none) and said; never refused as undecidable.
             said.append(
@@ -723,20 +690,8 @@ def with_definitions(
             ]
             said.append(note("defined.excluded", term=use.term.term, parts=", ".join(parts)))
         else:
-            conditions = [
-                _given(c, _question_filters(spec, holder), whole.numeric) for c in placed.conditions
-            ]
+            conditions = [_given(c, question, whole.numeric) for c in placed.conditions]
             rows = placed.rows_in
-        # On the whole question, a figure of its own value of a column the definition holds
-        # to another (review E11): the definition on each figure, that one's said for it.
-        figures = [] if use.out or isinstance(holder, Measure) else _split_for(holder, conditions)
-        for target in figures or [holder]:
-            own = [c for c in [*target.filters, *holder.filters] if c.defined is None]
-            _place(
-                target,
-                [_given(c, own, whole.numeric) for c in conditions] if figures else conditions,
-                rows,
-                whole.numeric,
-            )
+        _place(holder, conditions, rows, whole.numeric)
         said.extend(n for n in placed.notes if n not in said)
     return Defined(spec, said)

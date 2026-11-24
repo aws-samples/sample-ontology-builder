@@ -119,15 +119,16 @@ def length_at_least(value: str, defined: str | None = None) -> Condition:
     return Condition(table="x.films", column="length", op=">=", value=value, defined=defined)
 
 
-def test_a_concept_named_is_counted_as_defined_whether_the_spec_lists_it_or_the_words_say_it():
+def test_a_concept_the_spec_lists_is_counted_as_defined_and_one_only_its_words_say_is_held():
     rows, held, notes = counted(asked(used_terms=["장편 영화"]), "장편 영화는 몇 편?")
     assert rows == [(3,)]
     assert held.filters == [length_at_least("120", "장편 영화")]
     assert notes == ["defined.conditions"]
-    rows, _, _ = counted(asked(), "장편 영화 수")
-    assert rows == [(3,)]
-    rows, _, _ = counted(asked(), "How many premium films?")
-    assert rows == [(3,)]
+    # Only the words naming it: no use of it read from them (review N01-N03), and the
+    # question kept off the paths that read no definition (answer._held reads `named`).
+    plain = asked()
+    assert with_definitions(KNOWN, plain, "장편 영화 수", T).spec == plain
+    assert named(KNOWN, plain, "장편 영화 수") == ["장편 영화"]
 
 
 def test_the_question_s_own_condition_narrows_the_concept_and_is_never_replaced():
@@ -152,16 +153,15 @@ def test_a_concept_made_of_another_is_both_and_the_narrower_part_is_kept():
     )
     known = KNOWN.model_copy(update={"terms": [*KNOWN.terms, longer]})
     # The parent's 120 does not take the child's 150 away (review F02): f4.
-    rows, held, _ = counted(asked(), "매우 긴 장편 영화는 몇 편", known)
+    rows, held, _ = counted(asked(used_terms=["매우 긴 장편 영화"]), "매우 긴 장편", known)
     assert rows == [(1,)]
     assert held.filters == [
         length_at_least("150", "매우 긴 장편 영화"),
         length_at_least("120", "매우 긴 장편 영화"),
     ]
     # R and 4.99: f1, f4; the shorter name inside the longer is one of what it is made of.
-    rows, _, _ = counted(asked(), "성인 프리미엄 영화는 몇 편이야")
+    rows, _, _ = counted(asked(used_terms=["성인 프리미엄 영화"]), "성인 프리미엄 영화는 몇 편이야")
     assert rows == [(2,)]
-    assert named(KNOWN, None, "성인 프리미엄 영화") == ["성인 프리미엄 영화"]
 
 
 def test_outside_of_a_concept_is_its_complement_a_row_of_no_value_among_them():
@@ -179,15 +179,13 @@ def test_outside_of_a_concept_is_its_complement_a_row_of_no_value_among_them():
     # Recorded as the spec's own: read again, the same.
     held = with_definitions(KNOWN, asked(excluded_terms=["프리미엄 영화"]), "제외", T).spec
     assert held.excluded_terms == ["프리미엄 영화"]
-    # Named only, beside a condition none of it meets ("≠ 4.99"): within it or outside of it
-    # is not told by the words; refused, never guessed (review F03, R01).
-    unread = with_definitions(
-        KNOWN,
-        asked(filters=[Condition(table="x.films", column="rate", op="!=", value="4.99")]),
-        "프리미엄 영화를 제외한 영화 수",
-        T,
-    )
-    assert unread.refused == Refused("defined.unread", {"term": "프리미엄 영화"})
+    # Named only, beside the model's own "≠ 4.99": no use of it read from the words; the
+    # question's own condition counts it (review F03, R01, N02).
+    own = asked(filters=[Condition(table="x.films", column="rate", op="!=", value="4.99")])
+    assert with_definitions(KNOWN, own, "프리미엄 영화를 제외한 영화 수", T).spec == own
+    # Listed outside of a name no concept goes by: what to leave out is not known (N04).
+    unknown = with_definitions(KNOWN, asked(excluded_terms=["고급 영화"]), "고급 영화 빼고", T)
+    assert unknown.refused == Refused("defined.unread", {"term": "고급 영화"})
     # Outside of rows required: the other way round.
     rows, _, _ = counted(asked(excluded_terms=["휴면 영화"]), "휴면 영화가 아닌 영화 수")
     assert rows == [(2,)]
@@ -242,7 +240,7 @@ def test_a_definition_the_data_cannot_decide_is_refused_never_counted_by_the_res
 
     def refused(structure: DefinitionStructure, *others: TermKnowledge):
         known = KNOWN.model_copy(update={"terms": [term("그 영화", structure), *others]})
-        return with_definitions(known, asked(), "그 영화 수", T).refused
+        return with_definitions(known, asked(used_terms=["그 영화"]), "그 영화 수", T).refused
 
     words = refused(
         DefinitionStructure(
@@ -286,7 +284,7 @@ def test_a_spec_of_none_is_as_it_was_and_one_held_already_is_not_changed():
 
 
 def test_a_spec_kept_is_held_to_the_definition_as_it_is_now():
-    once = with_definitions(KNOWN, asked(), "프리미엄 영화 수", T).spec
+    once = with_definitions(KNOWN, asked(used_terms=["프리미엄 영화"]), "프리미엄 영화 수", T).spec
     assert once.used_terms == ["프리미엄 영화"]
     cheaper = term(
         "프리미엄 영화",
@@ -323,7 +321,7 @@ def test_a_change_to_a_definition_reaches_the_questions_and_the_concepts_made_of
     after = KNOWN.model_copy(
         update={"terms": [cheaper if t.term == "프리미엄 영화" else t for t in KNOWN.terms]}
     )
-    kept = with_definitions(KNOWN, asked(), "프리미엄 영화 수", T).spec
+    kept = with_definitions(KNOWN, asked(used_terms=["프리미엄 영화"]), "프리미엄 영화 수", T).spec
     [read] = reread(KNOWN, after, [Asked("q1", "프리미엄 영화 수", kept, confirmed=True)])
     # Review F05: the same spec, read on each, is held to each one's definition.
     assert read.how == "changes"
@@ -495,12 +493,13 @@ def test_a_concept_the_data_cannot_decide_asked_back_as_unknown_is_said_undecida
     assert with_definitions(known, other, "인기작", T).refused is None
 
 
-def test_a_concept_is_listed_or_said_by_any_name_it_goes_by_never_inside_another_word():
+def test_a_concept_is_listed_by_any_name_it_goes_by_and_held_wherever_its_letters_are():
     import unicodedata
 
-    # Review E01: listed by its synonym, within or outside of it, on one figure.
-    rows, _, _ = counted(asked(excluded_terms=["premium film"]), "films other than premium ones")
-    assert rows == [(1,)]
+    # Review E01, N04: listed by a synonym, written with an ending or without its space.
+    for name in ("premium film", "premium films", "프리미엄영화", "프리미엄 영화들"):
+        rows, _, _ = counted(asked(excluded_terms=[name]), "films other than premium ones")
+        assert rows == [(1,)], name
     two = QuerySpec(
         answerable=True,
         measures=[
@@ -509,21 +508,54 @@ def test_a_concept_is_listed_or_said_by_any_name_it_goes_by_never_inside_another
         ],
     )
     assert counted(two, "number of premium ones and of all films")[0] == [(3, 4)]
-    # Review E02: said without its space, or in another Unicode form, it is named.
-    assert named(KNOWN, None, "프리미엄영화 수") == ["프리미엄 영화"]
-    nfd = unicodedata.normalize("NFD", "프리미엄 영화 수")
-    assert named(KNOWN, None, nfd) == ["프리미엄 영화"]
-    # A particle or a plural after it, still it.
-    assert named(KNOWN, None, "프리미엄 영화를 세줘") == ["프리미엄 영화"]
-    assert named(KNOWN, None, "How many premium films?") == ["프리미엄 영화"]
-    # Begun inside another word, or inside another term's name: not it.
-    assert named(KNOWN, None, "비프리미엄 영화 수") == []
-    assert named(KNOWN, None, "How many non-premium films?") == []
-    plain = TermKnowledge(
-        term="일반 프리미엄 영화 목록", meaning="목록", source="person", added_by="a", added_at=AT
+    # Held off the later paths wherever its letters are, spaces and Unicode form aside, in
+    # a language with no spaces between words too (review N01, N02).
+    for question in (
+        "프리미엄영화 수",
+        unicodedata.normalize("NFD", "프리미엄 영화 수"),
+        "今月のプレミアム映画は何本?",
+        "프리미엄 영화관 등급별 수",
+    ):
+        assert "프리미엄 영화" in named(KNOWN, None, question) or question.startswith("今"), (
+            question
+        )
+    ja = KNOWN.model_copy(
+        update={
+            "terms": [
+                t.model_copy(update={"synonyms": ["プレミアム映画"]})
+                if t.term == "프리미엄 영화"
+                else t
+                for t in KNOWN.terms
+            ]
+        }
     )
-    with_plain = KNOWN.model_copy(update={"terms": [*KNOWN.terms, plain]})
-    assert named(with_plain, None, "일반 프리미엄 영화 목록 보여줘") == []
+    assert "프리미엄 영화" in named(ja, None, "今月のプレミアム映画は何本?")
+
+
+def test_reading_the_words_of_many_terms_is_quick():
+    import time
+
+    from core.knowledge.model import TermKnowledge as Term
+
+    many = KNOWN.model_copy(
+        update={
+            "terms": [
+                *KNOWN.terms,
+                *(
+                    Term(
+                        term=f"용어 {i}", meaning="",
+                        synonyms=[f"동의어 {i}-{j}" for j in range(6)],
+                        source="person", added_by="a", added_at=AT,
+                    )
+                    for i in range(1000)
+                ),
+            ]
+        }
+    )  # fmt: skip
+    # Review N10: a regex per name per question was ~230 ms on 1,000 terms.
+    started = time.perf_counter()
+    named(many, None, "장편 영화 수")
+    assert time.perf_counter() - started < 0.05
 
 
 def test_a_funnel_using_a_defined_concept_is_refused_never_counted_without_it():
@@ -592,4 +624,6 @@ def test_a_figure_of_its_own_value_beside_a_concept_of_the_whole_question_is_cou
     # Review E11: refused as two values at once before; now (0, 3).
     rows, held, _ = counted(spec, "프리미엄 영화 중 대여료 0.99인 수와 프리미엄 영화 수")
     assert rows == [(0, 3)]
-    assert held.filters == []
+    # Held on the whole question, its value said as the range of it (no two values at once).
+    [whole] = held.filters
+    assert (whole.op, whole.value, whole.defined) == ("between", ["4.99", "4.99"], "프리미엄 영화")

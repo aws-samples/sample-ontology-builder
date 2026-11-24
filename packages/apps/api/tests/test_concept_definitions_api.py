@@ -168,7 +168,7 @@ def test_the_concepts_defined_are_served_as_owl_and_shacl_of_what_the_asker_read
     assert client.get(root, headers=as_user("mallory")).status_code in {403, 404}
 
 
-def test_a_drafted_definition_the_query_cannot_read_is_refused_not_a_server_error(
+def test_a_drafted_definition_the_query_cannot_read_is_read_as_nothing_not_a_server_error(
     app, client, as_user
 ):
     from datetime import UTC, datetime
@@ -184,10 +184,11 @@ def test_a_drafted_definition_the_query_cannot_read_is_refused_not_a_server_erro
             conditions=[DefinitionCondition(table="crm.customers", column="id", op=">=", value=[])],
         ),
     )  # fmt: skip
-    # Review E06: an IndexError (500) before.
+    # Review E06, N06: an IndexError (500) before; one such is read as nothing, the rest are.
     got = client.post(
         f"/projects/{pid}/knowledge/definitions/inferences",
         json={"drafted": [odd.model_dump(mode="json")]},
         headers=as_user("alice"),
     )
-    assert got.status_code == 422, got.text
+    assert got.status_code == 200, got.text
+    assert got.json() == []

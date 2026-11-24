@@ -204,6 +204,41 @@ def _of_name(words: str, name: str) -> bool:
     return bool(said) and any(own[i : i + len(said)] == said for i in range(len(own)))
 
 
+def _readable(structure: DefinitionStructure) -> DefinitionStructure:
+    """The model's reading as one the edit keeps (review N06): each condition one reading of
+    it (model.normalized: "= [R, PG]" is "in"), one the query still cannot read (a bound of no
+    value, "between" of one) left unsaid in its own words, never drawn as said and refused
+    later; days of rows out of range likewise."""
+    from core.knowledge.model import MOST_DAYS, condition_problem, normalized
+
+    unsaid = list(structure.unmapped)
+
+    def said(c: DefinitionCondition) -> str:
+        values = c.value if isinstance(c.value, list) else [c.value]
+        return " ".join(x for x in (c.column, c.op, ", ".join(values)) if x)
+
+    def kept(conditions: list[DefinitionCondition]) -> list[DefinitionCondition]:
+        out = []
+        for c in map(normalized, conditions):
+            if condition_problem(c):
+                unsaid.append(said(c))
+            else:
+                out.append(c)
+        return out
+
+    rows = []
+    for r in structure.related_rows:
+        r = r.model_copy(update={"conditions": kept(r.conditions)})
+        if r.within_days is not None and not 1 <= r.within_days <= MOST_DAYS:
+            unsaid.append(f"{r.table} {r.within_days}일")
+            continue
+        rows.append(r)
+    conditions = kept(structure.conditions)
+    return structure.model_copy(
+        update={"conditions": conditions, "related_rows": rows, "unmapped": unsaid}
+    )
+
+
 def _names_it(words: str, name: str) -> bool:
     """`words` the name itself, or its last word (what the name says it is: "상권" of "좋은
     상권"), never another word of it."""
@@ -332,7 +367,7 @@ def draft(
     # The concepts it is made of are the words the model read as concepts (`words`, linked to
     # those defined by `resolved`), never a name found inside the sentence: "프리미엄 영화가
     # 아닌" names one and is no part made of it.
-    kept = structure_of(found)
+    kept = _readable(structure_of(found))
     # Its own name, or the word naming what it is ("상권" of "좋은 상권"), is what it defines:
     # never a part left unsaid of it. Another word of the name is ("popular" of "popular
     # film" is the whole definition, review E12): kept.

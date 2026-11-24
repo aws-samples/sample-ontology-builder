@@ -919,10 +919,15 @@ export const knowledgeApi = {
     requestText(`${project(projectId)}/knowledge/definitions/export?form=${form}`),
   /** What the engine reads of the definitions with the draft's in place of those they
    * define again (and a new one beside them; "?" one not named yet). */
-  definitionInferences: (projectId: string, drafted: TermKnowledge[] = []) =>
+  definitionInferences: (
+    projectId: string,
+    drafted: TermKnowledge[] = [],
+    /** The kept ones a drafted one defines again under another name for now ("?"). */
+    replacing: string[] = [],
+  ) =>
     request<InferenceSaid[]>(`${project(projectId)}/knowledge/definitions/inferences`, {
       method: 'POST',
-      body: JSON.stringify({ drafted }),
+      body: JSON.stringify({ drafted, replacing }),
     }),
   republish: (projectId: string, version: number) =>
     request<PublicationJob>(`${project(projectId)}/knowledge/versions/${version}/republish`, {

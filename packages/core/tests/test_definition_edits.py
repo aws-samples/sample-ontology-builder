@@ -121,7 +121,7 @@ def test_a_kind_the_definitions_say_it_is_not_is_refused_and_one_they_cannot_tel
 
 @pytest.mark.parametrize(
     ("op", "value"),
-    [("~", "1"), (">=", []), ("=", ["4.99", "0.99"]), ("between", ["1"]), ("in", [])],
+    [("~", "1"), (">=", []), ("between", ["1"]), ("in", [])],
 )
 def test_a_condition_the_query_cannot_read_is_refused_when_kept(op, value):
     from test_defined_concepts import term
@@ -283,3 +283,42 @@ def test_a_concept_a_definition_is_related_to_is_kept_while_it_is_and_merged_wit
     [relation] = next(t for t in merged.terms if t.term == "매장 근처 영화").structure.relations
     assert relation.target == "shop"
     assert validate_references(merged) is not None
+
+
+def test_a_condition_said_in_another_form_is_kept_as_one_reading_of_it():
+    from test_defined_concepts import term
+
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import DefinitionCondition, DefinitionStructure
+
+    # Review N05: "IN" and "= [a, b]" are "in"; a list of one, one value.
+    said = term(
+        "두 요금",
+        DefinitionStructure(
+            table="x.films",
+            conditions=[
+                DefinitionCondition(table="x.films", column="rate", op="=", value=["4.99", "0.99"]),
+                DefinitionCondition(table="x.films", column="rating", op="IN", value=["R"]),
+                DefinitionCondition(table="x.films", column="length", op=">=", value=["100"]),
+            ],
+        ),
+    )
+    [kept] = [t for t in apply_changes(KNOWN, [TermAdd(term=said)]).terms if t.term == "두 요금"]
+    assert [(c.op, c.value) for c in kept.structure.conditions] == [
+        ("in", ["4.99", "0.99"]),
+        ("in", ["R"]),
+        (">=", "100"),
+    ]
+
+
+def test_a_defined_concept_others_rest_on_is_not_made_a_word_of_no_definition():
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import TermKnowledge
+
+    # Review N11: 성인 프리미엄 영화 is made of 프리미엄 영화.
+    plain = TermKnowledge(
+        term=PREMIUM.term, meaning="비싼 영화", source="person", added_by="a",
+        added_at=PREMIUM.added_at,
+    )  # fmt: skip
+    with pytest.raises(EditError, match="성인 프리미엄 영화"):
+        apply_changes(KNOWN, [TermAdd(term=plain)])

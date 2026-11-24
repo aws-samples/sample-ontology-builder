@@ -7,7 +7,7 @@ import {
   type KnowledgeSnapshot,
   type TermKnowledge,
 } from '../../lib/knowledge';
-import { sameName } from './drafted-definitions';
+import { nameKey, sameName } from './drafted-definitions';
 
 // What a draft of knowledge changes is: the changes gathered, in order, and the knowledge
 // version it was begun on. How it is kept and shared is DraftContext; this is what each
@@ -24,8 +24,61 @@ export const draftKey = (projectId: string) => `knoria:draft:${projectId}`;
 
 export const emptyDraft = (): SavedDraft => ({ base: null, changes: [] });
 
+/** What a change needs applied before it: a defined concept, the concepts it is made of, is
+ * said a kind of or related to, the relations and named things it speaks of (by name). */
+function needs(change: Change): string[] {
+  if (change.kind !== 'term.add' || !change.term.structure) return [];
+  const s = change.term.structure;
+  return [
+    ...(s.uses ?? []).map((n) => `term:${nameKey(n)}`),
+    ...(s.broader ?? []).map((n) => `term:${nameKey(n)}`),
+    ...(s.relations ?? []).flatMap((r) => [
+      `relation:${nameKey(r.relation)}`,
+      ...(r.target_kind === 'term' ? [`term:${nameKey(r.target)}`] : []),
+      ...(r.target_kind === 'individual' ? [`individual:${nameKey(r.target)}`] : []),
+    ]),
+  ];
+}
+
+function gives(change: Change): string | null {
+  if (change.kind === 'term.add') return `term:${nameKey(change.term.term)}`;
+  if (change.kind === 'relation_type.add') return `relation:${nameKey(change.relation.name)}`;
+  if (change.kind === 'individual.add') return `individual:${nameKey(change.individual.name)}`;
+  return null;
+}
+
+/**
+ * The changes with each after the ones it needs (`needs`), their order otherwise kept: one
+ * defined again in its place that now is made of a concept drafted after it comes after that
+ * one, so each is there when the next is applied (review N08). A cycle (refused when
+ * applied) is left as it is.
+ */
+export function inDependencyOrder(changes: Change[]): Change[] {
+  const by = new Map<string, number>();
+  changes.forEach((c, i) => {
+    const key = gives(c);
+    if (key) by.set(key, i);
+  });
+  const out: Change[] = [];
+  const placed = new Set<number>();
+  const visiting = new Set<number>();
+  const visit = (i: number) => {
+    if (placed.has(i) || visiting.has(i)) return;
+    visiting.add(i);
+    for (const key of needs(changes[i])) {
+      const j = by.get(key);
+      if (j !== undefined && j !== i) visit(j);
+    }
+    visiting.delete(i);
+    placed.add(i);
+    out.push(changes[i]);
+  };
+  changes.forEach((_, i) => visit(i));
+  return out;
+}
+
 function fingerprinted(draft: SavedDraft, fingerprints: Record<string, string>): SavedDraft {
-  const plain: SavedDraft = { base: draft.base, changes: draft.changes };
+  const plain: SavedDraft = { base: draft.base, changes: inDependencyOrder(draft.changes) };
   return Object.keys(fingerprints).length ? { ...plain, fingerprints } : plain;
 }
 

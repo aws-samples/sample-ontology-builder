@@ -836,19 +836,19 @@ def _holds(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> None:
 
 
 def _resting_on(snapshot: KnowledgeSnapshot, name: str) -> list[TermKnowledge]:
-    """The defined concepts made of `name`, or said a kind of it, however far: what a change
-    of its definition changes too."""
+    """The defined concepts made of `name`, or said a kind of it, however far, read as the
+    query reads names (case aside): what a change of its definition changes too."""
     found: list[TermKnowledge] = []
-    reached = {name}
+    reached = {name.casefold()}
     changed = True
     while changed:
         changed = False
         for t in snapshot.terms:
-            if t.structure is None or t in found or t.term in reached:
+            if t.structure is None or t in found or t.term.casefold() in reached:
                 continue
-            if reached & {*t.structure.uses, *t.structure.broader}:
+            if reached & {u.casefold() for u in [*t.structure.uses, *t.structure.broader]}:
                 found.append(t)
-                reached.add(t.term)
+                reached.add(t.term.casefold())
                 changed = True
     return found
 
@@ -860,9 +860,19 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
     if term.structure is None:
         return term
     from core.knowledge.concept_definitions import refers_of
+    from core.knowledge.model import normalized, structure_problems
 
-    structure = term.structure
-    from core.knowledge.model import structure_problems
+    # Each condition kept as one reading of it (normalized: "IN", "= [a, b]").
+    structure = term.structure.model_copy(
+        update={
+            "conditions": [normalized(c) for c in term.structure.conditions],
+            "related_rows": [
+                r.model_copy(update={"conditions": [normalized(c) for c in r.conditions]})
+                for r in term.structure.related_rows
+            ],
+        }
+    )
+    term = term.model_copy(update={"structure": structure})
 
     if problems := structure_problems(structure):
         raise EditError(f"{term.term}: 정의를 읽을 수 없습니다 ({'; '.join(problems)})")
@@ -1136,6 +1146,13 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             )
         case TermAdd():
             others = [t for t in snapshot.terms if t.term.casefold() != change.term.term.casefold()]
+            # A defined concept others rest on, replaced by a word of no definition: they
+            # would mean what no definition says (review N11). Defined again, or they first.
+            if change.term.structure is None and (
+                resting := _resting_on(snapshot, change.term.term)
+            ):
+                users = ", ".join(t.term for t in resting)
+                raise EditError(f"{change.term.term}: 정의 {users}이(가) 이 개념을 씁니다")
             added = snapshot.model_copy(
                 update={"terms": [*others, _defined(snapshot, change.term)]}
             )

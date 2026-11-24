@@ -82,8 +82,14 @@ def default_filters(snapshot: KnowledgeSnapshot) -> list[tuple[TermKnowledge, Te
     and values (one the knowledge no longer holds is skipped: edit.py refuses it when set)."""
     tables = {t.id: t for t in snapshot.tables}
     found = []
+    from core.knowledge.concept_definitions import said_by_refers
+
     for term in snapshot.terms:
         if not term.default_filter:
+            continue
+        # A defined concept its refers say only in part (marked before edit.py refused it,
+        # review N11): read whole it is not, so it is no default filter.
+        if term.structure is not None and not said_by_refers(term.structure):
             continue
         for ref in term.refers:
             table = tables.get(ref.table or "")

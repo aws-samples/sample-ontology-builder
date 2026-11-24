@@ -101,6 +101,11 @@ def _restriction(g: Graph, prop: URIRef, how: URIRef, what) -> BNode:
 def _condition(
     g: Graph, snapshot: KnowledgeSnapshot, condition: DefinitionCondition
 ) -> BNode | None:
+    from core.knowledge.model import condition_problem, normalized
+
+    if condition_problem(condition):
+        return None  # read by no query: said as words (kn:condition), never a wrong axiom
+    condition = normalized(condition)
     prop = column_property(snapshot, condition.table, condition.column)
     # Every entity it uses declared in this graph (review E13): standalone OWL 2 DL.
     g.add((prop, RDF.type, OWL.DatatypeProperty))
