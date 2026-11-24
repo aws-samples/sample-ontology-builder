@@ -442,6 +442,14 @@ export default {
     incomplete: 'Translation finished with {{count}} still missing. You can retry.',
   },
   define: {
+    bound: {
+      atMost: 'at most',
+      atLeast: 'at least',
+      exactly: 'exactly',
+      atMostValue: 'within {{value}}',
+      atLeastValue: 'at least {{value}}',
+      exactlyValue: '{{value}}',
+    },
     export: {
       lead: 'Download as ontology',
       owl: 'OWL',
@@ -480,6 +488,7 @@ export default {
       unlink: 'Make it new',
       value: 'Value of {{word}}',
       use: '{{relation}} {{target}}',
+      boundLabel: '{{word}} comparison',
       valueLabel: '{{word}} value ({{unit}})',
     },
     synonymsWithin: 'Other words for {{name}}',

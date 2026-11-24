@@ -6450,6 +6450,8 @@ export interface components {
             target: string;
             /** Value */
             value?: number | null;
+            /** Op */
+            op?: ("<=" | ">=" | "=") | null;
         };
         /**
          * DefinitionStructure

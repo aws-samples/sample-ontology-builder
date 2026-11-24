@@ -217,6 +217,8 @@ def _defined(g: Graph, snapshot: KnowledgeSnapshot, term: TermKnowledge, units: 
         )
         if related.value is not None:
             g.add((restriction, KN.threshold, Literal(related.value)))
+            if related.op is not None:
+                g.add((restriction, KN.comparison, Literal(related.op)))
             parameter = units.get(related.relation)
             if parameter is not None:
                 g.add((restriction, KN.unit, Literal(parameter.unit)))

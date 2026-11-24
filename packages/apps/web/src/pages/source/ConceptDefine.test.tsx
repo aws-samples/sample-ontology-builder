@@ -400,7 +400,9 @@ test('its named things and relations are linked, offered or made new, a value as
   await user.type(within(words).getByLabelText('봄날카페 근처 값(m)'), '300');
   expect(within(words).getByLabelText('별마트 옆 값(m)')).toHaveValue(50);
   const tree = screen.getByLabelText('좋은 상권의 정의');
-  expect(tree).toHaveTextContent('봄날카페 근처 300m');
+  expect(tree).toHaveTextContent('봄날카페 근처 300m 이내');
+  // Its bound changed in place: at least it.
+  await user.selectOptions(within(words).getByLabelText('별마트 옆 비교'), '>=');
   await user.click(within(words).getByRole('button', { name: "'근처'와(과) 같아요" }));
   await user.click(screen.getByRole('button', { name: '변경에 담기' }));
   const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
@@ -417,8 +419,9 @@ test('its named things and relations are linked, offered or made new, a value as
   });
   expect(changes[1].individual.name).toBe('별마트');
   expect(changes[2].term.structure.relations).toEqual([
-    { relation: '근처', target_kind: 'individual', target: '봄날카페', value: 300 },
-    { relation: '근처', target_kind: 'individual', target: '별마트', value: 50 },
+    // A value with no bound said: at most it (within).
+    { relation: '근처', target_kind: 'individual', target: '봄날카페', value: 300, op: '<=' },
+    { relation: '근처', target_kind: 'individual', target: '별마트', value: 50, op: '>=' },
   ]);
 });
 

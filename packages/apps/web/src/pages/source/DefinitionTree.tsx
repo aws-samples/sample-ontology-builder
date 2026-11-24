@@ -3,6 +3,7 @@ import './definition.css';
 import { motion, type Variants } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { spring } from '../../components/motion';
+import { BOUND_KEY } from './DefinitionWords';
 import {
   shownLabel,
   tableTitle,
@@ -136,7 +137,11 @@ export function DefinitionTree({
               )
             : shownLabel(snapshot.individuals?.find((x) => x.name === r.target) ?? {}, r.target);
       const value =
-        r.value != null ? ` ${r.value.toLocaleString()}${kind?.parameter?.unit ?? ''}` : '';
+        r.value != null
+          ? ` ${t(`define.bound.${BOUND_KEY[r.op ?? '=']}Value`, {
+              value: `${r.value.toLocaleString()}${kind?.parameter?.unit ?? ''}`,
+            })}`
+          : '';
       return {
         key: `${at}l${i}`,
         text: t('define.relates', {

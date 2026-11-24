@@ -774,6 +774,9 @@ class DefinitionRelation(Persisted):
     target_kind: Literal["concept", "term", "individual"]
     target: str
     value: float | None = Field(default=None, exclude_if=lambda v: v is None)
+    # How the value bounds the relation: at most it ("500m 이내", <=), at least it ("1km 이상",
+    # >=), or exactly it (=). None: not said (the value alone).
+    op: Literal["<=", ">=", "="] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class DefinitionStructure(Persisted):

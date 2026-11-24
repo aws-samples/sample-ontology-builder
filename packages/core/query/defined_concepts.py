@@ -208,9 +208,14 @@ def _unsaid(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> str:
     structure = term.structure
     assert structure is not None
     units = {r.name: r.parameter.unit for r in snapshot.relation_types if r.parameter}
+    signs = {"<=": "≤", ">=": "≥", "=": "="}
     related = [
         f"{r.target} {r.relation}"
-        + (f" {r.value:g}{units.get(r.relation, '')}" if r.value is not None else "")
+        + (
+            f" {signs.get(r.op or '', '')}{r.value:g}{units.get(r.relation, '')}"
+            if r.value is not None
+            else ""
+        )
         for r in structure.relations
     ]
     return ", ".join([*structure.unmapped, *related])

@@ -439,3 +439,38 @@ def test_a_relation_relating_nothing_is_no_relation_of_it():
 
     found = draft(SNAPSHOT, "역세권은 역으로부터 500m 내", reading)
     assert [w.word for w in found.vocabulary] == ["역"]
+
+
+def test_a_value_said_in_another_unit_is_kept_in_the_relation_s_own():
+    from core.knowledge.concept_definitions import in_unit
+    from core.knowledge.model import RelationParameter, RelationType
+
+    known = SNAPSHOT.model_copy(
+        update={
+            "relation_types": [
+                RelationType(
+                    name="거리", label="거리", domain="", range="",
+                    parameter=RelationParameter(name="value", unit="m", default=500),
+                )
+            ]
+        }
+    )  # fmt: skip
+
+    def reading(*a):
+        return NamedDefinition(
+            name="외곽 매장",
+            mapped=False,
+            words=[
+                DefinedWord(word="거리", kind="relation"),
+                DefinedWord(word="역", kind="individual"),
+            ],
+            relates=[
+                DefinedRelates(relation="거리", to="역", value=2, unit="km", bound="at_least")
+            ],
+        )
+
+    [far] = draft(known, "외곽 매장은 역에서 2km 이상 떨어진 매장", reading).structure.relations
+    assert (far.value, far.op) == (2000, ">=")
+    assert in_unit(90, "분", "시간") == 1.5 and in_unit(3, "주", "일") == 21
+    # Of different things, or unknown: as said.
+    assert in_unit(5, "km", "일") == 5 and in_unit(5, "개", "m") == 5

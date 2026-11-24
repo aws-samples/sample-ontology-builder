@@ -433,6 +433,14 @@ export default {
     incomplete: '번역이 끝났지만 {{count}}개가 남았습니다. 다시 시도할 수 있습니다.',
   },
   define: {
+    bound: {
+      atMost: '이내',
+      atLeast: '이상',
+      exactly: '정확히',
+      atMostValue: '{{value}} 이내',
+      atLeastValue: '{{value}} 이상',
+      exactlyValue: '{{value}}',
+    },
     export: {
       lead: '온톨로지로 내려받기',
       owl: 'OWL',
@@ -471,6 +479,7 @@ export default {
       unlink: '새로 만들기',
       value: '{{word}}의 값',
       use: '{{target}} {{relation}}',
+      boundLabel: '{{word}} 비교',
       valueLabel: '{{word}} 값({{unit}})',
     },
     synonymsWithin: '{{name}}의 다른 말',

@@ -437,6 +437,14 @@ export default {
     incomplete: '翻訳は完了しましたが、{{count}}件が未完了です。再試行できます。',
   },
   define: {
+    bound: {
+      atMost: '以内',
+      atLeast: '以上',
+      exactly: 'ちょうど',
+      atMostValue: '{{value}}以内',
+      atLeastValue: '{{value}}以上',
+      exactlyValue: '{{value}}',
+    },
     export: {
       lead: 'オントロジーとしてダウンロード',
       owl: 'OWL',
@@ -475,6 +483,7 @@ export default {
       unlink: '新しく作る',
       value: '{{word}}の値',
       use: '{{target}} {{relation}}',
+      boundLabel: '{{word}}の比較',
       valueLabel: '{{word}}の値（{{unit}}）',
     },
     synonymsWithin: '{{name}}の別の言い方',

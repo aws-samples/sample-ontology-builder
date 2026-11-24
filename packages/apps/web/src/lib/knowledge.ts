@@ -389,6 +389,8 @@ export type DefinitionRelation = {
   target_kind: 'concept' | 'term' | 'individual';
   target: string;
   value?: number | null;
+  /** How the value bounds it: at most it (이내), at least it (이상), exactly it. */
+  op?: '<=' | '>=' | '=' | null;
 };
 
 /**
