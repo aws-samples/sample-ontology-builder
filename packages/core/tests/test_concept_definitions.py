@@ -9,9 +9,12 @@ import pytest
 from core.knowledge.concept_definitions import draft, refers_of
 from core.knowledge.definition_structure import (
     DefinedCondition,
+    DefinedRelates,
+    DefinedWord,
     NamedDefinition,
     RelatedRows,
     StructuredDefinition,
+    Vague,
 )
 from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.model import (
@@ -123,7 +126,10 @@ def test_what_no_column_says_is_kept_in_the_person_s_words():
     def named(snapshot, tables, word, meaning):
         asked.append(tables)
         return NamedDefinition(
-            name="역세권", mapped=False, unmapped=["500m에 소비상권"], undefined=["소비상권"]
+            name="역세권",
+            mapped=False,
+            unmapped=["500m에 소비상권"],
+            words=[DefinedWord(word="소비상권", kind="concept")],
         )
 
     nowhere = draft(empty, "역세권은 500m에 소비상권이 있는 곳", named)
@@ -278,7 +284,10 @@ def test_the_concepts_it_is_defined_by_that_nothing_says_are_named_to_define_in_
             mapped=False,
             unmapped=["좋은 상권", "상권", "역세권이면서", "소비상권을 가진다"],
             # Bare names, the model's; one already defined, and its own name, are not asked.
-            undefined=["역세권", "소비상권", "프리미엄 영화", "좋은 상권", "역세권"],
+            words=[
+                DefinedWord(word=w, kind="concept")
+                for w in ("역세권", "소비상권", "프리미엄 영화", "좋은 상권", "역세권")
+            ],
         )
 
     found = draft(known, "좋은 상권은 역세권이면서 소비상권을 가진다", structure)
@@ -318,3 +327,98 @@ def test_a_sentence_naming_nothing_of_a_large_catalog_is_read_against_its_concep
     asked = []
     draft(known, "좋은 상권은 역세권이고 그리고 소비상권을 가져", lambda *a: asked.append(a[1]))
     assert asked == [["db.film"]]
+
+
+def test_each_word_is_the_item_the_knowledge_holds_exactly_else_offered_by_search_else_new():
+    from core.knowledge.model import Individual, RelationParameter, RelationType
+
+    known = SNAPSHOT.model_copy(
+        update={
+            "individuals": [Individual(name="스타벅스", synonyms=["Starbucks", "스벅"])],
+            "relation_types": [
+                RelationType(
+                    name="근처", label="근처", domain="", range="",
+                    parameter=RelationParameter(name="거리", unit="m", default=500),
+                ),
+                RelationType(name="소유", label="소유", domain="film", range="film"),
+            ],
+        }
+    )  # fmt: skip
+
+    def reading(*a):
+        return NamedDefinition(
+            name="좋은 상권",
+            mapped=False,
+            unmapped=["스벅 근처", "이마트 옆"],
+            words=[
+                DefinedWord(word="스벅", kind="individual"),
+                DefinedWord(
+                    word="근처", kind="relation", vague=Vague(asks="근처는 몇 m?", unit="m")
+                ),
+                DefinedWord(word="이마트", kind="individual"),
+                DefinedWord(word="옆", kind="relation"),
+            ],
+            relates=[
+                DefinedRelates(relation="근처", to="스벅"),
+                DefinedRelates(relation="옆", to="이마트", value=50, unit="m"),
+            ],
+        )
+
+    searched = []
+
+    def search(text, kinds):
+        searched.append((text, tuple(kinds)))
+        # A relation the search finds by meaning: offered, never taken.
+        return [("relation", "근처")] if text == "옆" else []
+
+    found = draft(known, "좋은 상권은 스벅 근처이고 이마트 옆 50m", reading, search=search)
+    words = {w.word: w for w in found.vocabulary}
+    # Its other word, said exactly: linked, no search.
+    assert words["스벅"].match.id == "스타벅스" and ("스벅", ("individual",)) not in searched
+    # A relation held, its default offered as the value left unstated.
+    assert words["근처"].match.id == "근처" and words["근처"].default == 500
+    assert words["근처"].vague.asks == "근처는 몇 m?" and words["근처"].unit == "m"
+    # Not held: searched among its kinds, a hit offered, nothing linked.
+    assert words["이마트"].match is None and words["이마트"].candidates == []
+    assert words["옆"].match is None and [c.id for c in words["옆"].candidates] == ["근처"]
+    # Its unit, as the sentence states its value with one.
+    assert words["옆"].unit == "m"
+    # The relations, to the items (or the new words), with the value said or the default.
+    assert [(r.relation, r.target_kind, r.target, r.value) for r in found.structure.relations] == [
+        ("근처", "individual", "스타벅스", 500),
+        ("옆", "individual", "이마트", 50),
+    ]
+    # Said by them, no longer left unsaid.
+    assert found.structure.unmapped == [] and found.undefined == []
+
+
+def test_a_definition_s_relations_are_to_items_the_knowledge_holds():
+    from core.knowledge.edit import IndividualAdd, IndividualRemove, RelationTypeAdd
+    from core.knowledge.model import DefinitionRelation, Individual, RelationType
+
+    near = RelationType(name="근처", label="근처", domain="", range="")
+    good = TermKnowledge(
+        term="좋은 상권", meaning="스타벅스 근처",
+        structure=DefinitionStructure(
+            relations=[
+                DefinitionRelation(
+                    relation="근처", target_kind="individual", target="스타벅스", value=300
+                )
+            ]
+        ),
+        source="person", added_by="a", added_at=AT,
+    )  # fmt: skip
+    kept = apply_changes(
+        SNAPSHOT,
+        [
+            RelationTypeAdd(relation=near),
+            IndividualAdd(individual=Individual(name="스타벅스")),
+            TermAdd(term=good),
+        ],
+    )
+    assert [t.structure.relations[0].value for t in kept.terms] == [300]
+    # Neither may go while a definition names it; nor be named before it is there.
+    with pytest.raises(EditError, match="좋은 상권"):
+        apply_changes(kept, [IndividualRemove(name="스타벅스")])
+    with pytest.raises(EditError, match="근처"):
+        apply_changes(SNAPSHOT, [TermAdd(term=good)])

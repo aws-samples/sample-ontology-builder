@@ -1508,4 +1508,15 @@ export default {
     '{{value0}}: the concept {{value1}} used in the definition does not exist',
   '{{value0}}: 정의가 자기 자신을 거쳐 이어집니다':
     '{{value0}}: the definition leads back to itself',
+  '개체의 이름이 비어 있습니다': 'The named thing has no name.',
+  '{{value0}}: 없는 개념 {{value1}}': '{{value0}}: no concept {{value1}}',
+  '{{value0}}: 정의에 쓴 관계 {{value1}}이(가) 없습니다':
+    '{{value0}}: the relation {{value1}} used in the definition does not exist',
+  '{{value0}}: 정의에 쓴 {{value1}}이(가) 없습니다':
+    '{{value0}}: {{value1}} used in the definition does not exist',
+  '없는 개체 {{value0}}': 'No named thing {{value0}}',
+  '{{value0}}: 정의 {{value1}}이(가) 이 개체를 씁니다':
+    '{{value0}}: the definition {{value1}} uses this named thing',
+  '{{value0}}: 정의 {{value1}}이(가) 이 관계를 씁니다':
+    '{{value0}}: the definition {{value1}} uses this relation',
 } satisfies Record<keyof typeof ko, string>;

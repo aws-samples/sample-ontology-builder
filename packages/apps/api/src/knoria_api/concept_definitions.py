@@ -8,8 +8,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from application.knowledge.knowledge_search import KnowledgeSearch, hidden
 from application.projects.access import Role, require
-from core.knowledge.concept_definitions import Draft, draft
+from core.knowledge.concept_definitions import Draft, Search, draft
 from core.knowledge.definition_structure import StructuredDefinition, structured
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.firewall import visible
@@ -42,10 +43,18 @@ def draft_definition(
     asker may read (a table outside their scope is never offered to the model), what a
     question applies of it, and what it is a kind of."""
     require(projects, project_id, principal.sub, Role.VIEWER)
-    snapshot = visible(
-        _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
-    )
+    whole = _active(knowledge, artifacts, project_id)
+    snapshot = visible(whole, projects.scope_of(project_id, principal.sub))
     runner = request.app.state.question_runner
+    # Each word looked for in the knowledge (exact, then words and meaning) before it is
+    # made new: within what the asker may read, every hit checked against their view.
+    index: KnowledgeSearch | None = getattr(runner, "knowledge_search", None)
+    search: Search | None = None
+    if index is not None:
+        tables, columns = hidden(whole, snapshot)
+
+        def search(text: str, kinds: Sequence[str]) -> list[tuple[str, str]]:
+            return index.lookup(snapshot, text, kinds, hidden_tables=tables, hidden_columns=columns)
 
     def structure(
         catalog: KnowledgeSnapshot, tables: Sequence[str], word: str, meaning: str
@@ -54,6 +63,6 @@ def draft_definition(
         return structured(client, runner.model_id, catalog, tables, word, meaning, named=True)
 
     try:
-        return draft(snapshot, body.text, structure, body.name)
+        return draft(snapshot, body.text, structure, body.name, search=search)
     except ValueError as error:
         raise HTTPException(502, "정의를 정리하지 못했습니다. 다시 시도해 주세요.") from error

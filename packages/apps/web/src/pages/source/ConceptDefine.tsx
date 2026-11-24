@@ -10,16 +10,29 @@ import { jobError } from '../../lib/jobs';
 import {
   knowledgeApi,
   type DefinitionDraft,
+  type DraftWord,
   type KnowledgeSnapshot,
   type TermKnowledge,
 } from '../../lib/knowledge';
 import { useDraft } from './DraftContext';
 import { DefinitionTree } from './DefinitionTree';
-import { definitionAdd, words } from './knowledge-edits';
+import {
+  DefinitionWords,
+  firstChoices,
+  namedWords,
+  newItems,
+  termsWithChoices,
+  withChoices,
+  relationUseKey,
+  type RelationUse,
+  type UseValues,
+  type WordChoices,
+} from './DefinitionWords';
+import { definitionAdd, words as wordsOf } from './knowledge-edits';
 
 /** A concept defined within another's window: the term it will be, and the concepts its own
  * sentence named that nothing says yet (to define next, as the first one's). */
-type Made = { term: TermKnowledge; undefined: string[] };
+type Made = { term: TermKnowledge; undefined: string[]; vocabulary: DraftWord[] };
 
 /** `term` referring to those of `made` its sentence named (`wanted`): each in its `uses`, its
  * words no longer left unsaid. */
@@ -97,6 +110,10 @@ export function ConceptDefineButton({
   const [made, setMade] = useState<Made[]>([]);
   // The one being defined beneath the picture.
   const [defining, setDefining] = useState<string | null>(null);
+  // What the person said its named things and relations are (DefinitionWords).
+  const [said, setSaid] = useState<WordChoices>({});
+  // The value each use of a relation holds, by the use.
+  const [values, setValues] = useState<UseValues>({});
   const read = useMutation({
     mutationFn: () =>
       knowledgeApi.draftDefinition(draft!.projectId!, {
@@ -113,23 +130,66 @@ export function ConceptDefineButton({
     setSynonyms('');
     setMade([]);
     setDefining(null);
+    setSaid({});
+    setValues({});
     read.reset();
   };
   const drafted = read.data;
   const named = (word: string) =>
     made.some((m) => m.term.term.toLowerCase() === word.toLowerCase());
+  // Its named things and relations, and those of each defined here, as the person said.
+  const words = namedWords([...(drafted?.vocabulary ?? []), ...made.flatMap((m) => m.vocabulary)]);
+  const choices = firstChoices(words, said);
   // Each defined here refers to those defined here its own sentence named (two levels down).
-  const linked = made.map((m) => withMade(m.term, m.undefined, made));
+  const linked = termsWithChoices(
+    made.map((m) => withMade(m.term, m.undefined, made)),
+    words,
+    choices,
+    values,
+  );
+  // Every use of a relation, each with its own value: this one's and each defined here.
+  const uses: RelationUse[] = [
+    ...(drafted?.structure.relations ?? []).map((relation) => ({ owner: '', relation })),
+    ...made.flatMap((m) =>
+      (m.term.structure?.relations ?? []).map((relation) => ({ owner: m.term.term, relation })),
+    ),
+  ].map((u) => ({ ...u, key: relationUseKey(u.owner, u.relation) }));
   // What it is, with the concepts defined here referred to (`uses`), their words no longer
   // left unsaid.
-  const found: DefinitionDraft | undefined = drafted && {
+  const shaped: DefinitionDraft | undefined = drafted && {
     ...drafted,
-    structure: withMade(
-      { term: drafted.name, structure: drafted.structure } as TermKnowledge,
-      drafted.undefined ?? [],
-      made,
-    ).structure!,
+    structure: withChoices(
+      withMade(
+        { term: drafted.name, structure: drafted.structure } as TermKnowledge,
+        drafted.undefined ?? [],
+        made,
+      ).structure!,
+      words,
+      choices,
+      values,
+    ),
   };
+  // A concept it is made of not defined yet is a part unsaid, drawn and kept as such.
+  const found: DefinitionDraft | undefined = shaped && {
+    ...shaped,
+    structure: {
+      ...shaped.structure,
+      unmapped: [
+        ...shaped.structure.unmapped,
+        ...(shaped.undefined ?? []).filter(
+          (w) =>
+            !made.some((m) => m.term.term.toLowerCase() === w.toLowerCase()) &&
+            !shaped.structure.unmapped.some((u) => u.toLowerCase().includes(w.toLowerCase())),
+        ),
+      ],
+    },
+  };
+  // The relations to make with it, for the picture's units until they are made.
+  const making = newItems(words, choices, [
+    ...(found ? [found.structure] : []),
+    ...linked.flatMap((x) => x.structure ?? []),
+  ]);
+  const relationTypes = making.flatMap((c) => (c.kind === 'relation_type.add' ? [c.relation] : []));
   // Every concept named that nothing says yet, this one's and those defined here.
   const wanted = [
     ...new Set([...(drafted?.undefined ?? []), ...made.flatMap((m) => m.undefined)]),
@@ -137,8 +197,9 @@ export function ConceptDefineButton({
   const replaces = taken.some((w) => w.toLowerCase() === name.trim().toLowerCase());
   const save = () => {
     if (!found || !name.trim()) return;
-    // The ones it is made of first, each after those it is made of in turn, so each is there
-    // when it is applied.
+    // The named things and relations kept as new first, then the ones it is made of, each
+    // after those it is made of in turn, so each is there when it is applied.
+    for (const change of making) draft.add(change);
     for (const term of madeFirst(linked)) draft.add({ kind: 'term.add', term });
     draft.add(definitionAdd(found, { name, synonyms }, new Date()));
     close();
@@ -233,6 +294,15 @@ export function ConceptDefineButton({
                 parent={found.parent}
                 snapshot={snapshot}
                 terms={linked}
+                relationTypes={relationTypes}
+              />
+              <DefinitionWords
+                words={words}
+                choices={choices}
+                uses={uses}
+                values={values}
+                onChoose={setSaid}
+                onValue={setValues}
               />
               {wanted.length > 0 && (
                 <div className="define-next">
@@ -379,12 +449,16 @@ function DefineWithin({
   const read = useMutation({
     mutationFn: () => knowledgeApi.draftDefinition(projectId, { text: text.trim(), name }),
     onSuccess: (found: DefinitionDraft) =>
-      onDone({ term: asTerm(found, name, synonyms), undefined: found.undefined ?? [] }),
+      onDone({
+        term: asTerm(found, name, synonyms),
+        undefined: found.undefined ?? [],
+        vocabulary: found.vocabulary ?? [],
+      }),
   });
   const go = () => {
     if (!read.isPending && text.trim() === before?.term.meaning && before) {
       // The same sentence: only its other words changed, nothing to read again.
-      onDone({ ...before, term: { ...before.term, synonyms: words(synonyms) } });
+      onDone({ ...before, term: { ...before.term, synonyms: wordsOf(synonyms) } });
       return;
     }
     if (text.trim().length > 1 && !read.isPending) read.mutate();

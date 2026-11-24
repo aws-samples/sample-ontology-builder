@@ -12,18 +12,22 @@ part no column says (`unmapped`) is kept in the person's words, said as not appl
 """
 
 from collections.abc import Callable, Sequence
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
 from core.knowledge.definition_structure import (
     MOST_TABLES,
+    DefinedWord,
     NamedDefinition,
     StructuredDefinition,
+    Vague,
     tables_for,
 )
 from core.knowledge.model import (
     DefinitionCondition,
     DefinitionRelated,
+    DefinitionRelation,
     DefinitionStructure,
     KnowledgeSnapshot,
     TermRef,
@@ -100,6 +104,113 @@ def parent_of(snapshot: KnowledgeSnapshot, table: str | None) -> Parent | None:
     return Parent(kind="table", id=found.id, label=found.label or found.name)
 
 
+class ItemRef(BaseModel):
+    """An item of the knowledge a word is: a concept, a defined concept, a named thing or a
+    relation, by its id, and its words to show."""
+
+    kind: Literal["concept", "term", "individual", "relation"]
+    id: str
+    label: str
+
+
+class DraftWord(BaseModel):
+    """A word the sentence defines it by, as the knowledge holds it: the item it is (its
+    name said exactly: linked), else the items a search finds it may be (offered, never
+    taken), else none (new). A relation's value left unstated is asked (`vague`), its
+    default offered."""
+
+    word: str
+    kind: Literal["concept", "individual", "relation"]
+    match: ItemRef | None = None
+    candidates: list[ItemRef] = []
+    vague: Vague | None = None
+    unit: str | None = None
+    default: float | None = None
+
+
+# The search of the knowledge (exact names, then words and meaning): the items `text`
+# finds among `kinds`, best first, as (kind, id). None where there is no index.
+Search = Callable[[str, Sequence[str]], list[tuple[str, str]]]
+# The kinds of item a word of each kind may be.
+_KINDS: dict[str, tuple[str, ...]] = {
+    "concept": ("concept", "term"),
+    "individual": ("individual",),
+    "relation": ("relation",),
+}
+CANDIDATES = 3
+
+
+def _words_of(snapshot: KnowledgeSnapshot) -> list[tuple[ItemRef, list[str]]]:
+    """Every item a word may be, with every word it goes by (every language)."""
+
+    def forms(i18n: dict[str, Any]) -> list[str]:
+        return [w for f in i18n.values() for w in (f.label, *f.synonyms) if w]
+
+    return [
+        *(
+            (
+                ItemRef(kind="concept", id=c.name, label=c.label or c.name),
+                [c.label, c.name, *c.synonyms, *forms(c.i18n)],
+            )
+            for c in snapshot.concepts
+        ),
+        *(
+            (ItemRef(kind="term", id=t.term, label=t.term), [t.term, *t.synonyms, *forms(t.i18n)])
+            for t in snapshot.terms
+        ),
+        *(
+            (
+                ItemRef(kind="individual", id=i.name, label=i.name),
+                [i.name, *i.synonyms, *forms(i.i18n)],
+            )
+            for i in snapshot.individuals
+        ),
+        *(
+            (
+                ItemRef(kind="relation", id=r.name, label=r.label or r.name),
+                [r.name, r.label, *forms(r.i18n)],
+            )
+            for r in snapshot.relation_types
+        ),
+    ]
+
+
+def _fold(word: str) -> str:
+    return " ".join(word.casefold().split())
+
+
+def resolved(snapshot: KnowledgeSnapshot, word: DefinedWord, search: Search | None) -> DraftWord:
+    """`word` as the knowledge holds it (DraftWord): exact first, then the search's."""
+    kinds = _KINDS[word.kind]
+    items = [(ref, names) for ref, names in _words_of(snapshot) if ref.kind in kinds]
+    said = _fold(word.word)
+    match = next((ref for ref, names in items if said in {_fold(n) for n in names if n}), None)
+    candidates: list[ItemRef] = []
+    if match is None and search is not None:
+        held = {(ref.kind, ref.id): ref for ref, _ in items}
+        for kind, item in search(word.word, kinds):
+            ref = held.get((kind, item))
+            if ref is not None and ref not in candidates:
+                candidates.append(ref)
+            if len(candidates) == CANDIDATES:
+                break
+    relation = (
+        next((r for r in snapshot.relation_types if r.name == match.id), None)
+        if match is not None and match.kind == "relation"
+        else None
+    )
+    parameter = relation.parameter if relation is not None else None
+    return DraftWord(
+        word=word.word.strip(),
+        kind=word.kind,
+        match=match,
+        candidates=candidates,
+        vague=word.vague,
+        unit=(parameter.unit if parameter else None) or (word.vague.unit if word.vague else None),
+        default=parameter.default if parameter else None,
+    )
+
+
 class Draft(BaseModel):
     """A concept's definition as the model read it, for a person to confirm."""
 
@@ -111,8 +222,10 @@ class Draft(BaseModel):
     # Read onto the catalog whole: no part left in words.
     mapped: bool
     # The concepts it is defined by that neither a column nor a defined concept says, by their
-    # bare names (the model's, NamedDefinition.undefined): each to be defined in turn.
+    # bare names (the model's, NamedDefinition.words): each to be defined in turn.
     undefined: list[str] = []
+    # Every word it is defined by, as the knowledge holds it (exact, found, or new).
+    vocabulary: list[DraftWord] = []
 
 
 Structure = Callable[[KnowledgeSnapshot, Sequence[str], str, str], StructuredDefinition | None]
@@ -181,7 +294,13 @@ def _referring(
     return structure.model_copy(update={"uses": uses, "unmapped": unmapped})
 
 
-def draft(snapshot: KnowledgeSnapshot, text: str, structure: Structure, name: str = "") -> Draft:
+def draft(
+    snapshot: KnowledgeSnapshot,
+    text: str,
+    structure: Structure,
+    name: str = "",
+    search: Search | None = None,
+) -> Draft:
     """The sentence read as a concept's definition (module doc): `structure` reads it onto
     the tables its words rank first (definition_structure.tables_for)."""
     meaning = " ".join(text.split())
@@ -204,11 +323,32 @@ def draft(snapshot: KnowledgeSnapshot, text: str, structure: Structure, name: st
     own = [u for u in kept.unmapped if u.strip().casefold() not in named.casefold()]
     if own != kept.unmapped:
         kept = kept.model_copy(update={"unmapped": own})
+    words = [
+        w
+        for w in (found.words if isinstance(found, NamedDefinition) else [])
+        # A word of its own name ("상권" of "좋은 상권") is what it defines, no part of it.
+        if w.word.strip() and _fold(w.word) not in _fold(named)
+    ]
+    vocabulary = list({_fold(w.word): resolved(snapshot, w, search) for w in words}.values())
+    # A relation's unit, when the sentence states its value with one ("500m") and the
+    # knowledge holds none for it.
+    stated = {
+        _fold(r.relation): r.unit
+        for r in (found.relates if isinstance(found, NamedDefinition) else [])
+        if r.unit
+    }
+    vocabulary = [
+        w.model_copy(update={"unit": stated[_fold(w.word)]})
+        if w.kind == "relation" and not w.unit and _fold(w.word) in stated
+        else w
+        for w in vocabulary
+    ]
+    kept = _with_words(kept, vocabulary, found)
     known = {t.term.casefold() for t in snapshot.terms} | {u.casefold() for u in kept.uses}
     undefined = [
-        w.strip()
-        for w in (found.undefined if isinstance(found, NamedDefinition) else [])
-        if w.strip() and w.strip().casefold() not in known | {named.casefold()}
+        w.word
+        for w in vocabulary
+        if w.kind == "concept" and w.match is None and w.word.casefold() not in known
     ]
     return Draft(
         name=named,
@@ -218,4 +358,44 @@ def draft(snapshot: KnowledgeSnapshot, text: str, structure: Structure, name: st
         parent=parent_of(snapshot, kept.table),
         mapped=found.mapped and not kept.unmapped,
         undefined=list(dict.fromkeys(undefined)),
+        vocabulary=vocabulary,
     )
+
+
+def _with_words(
+    structure: DefinitionStructure, vocabulary: list[DraftWord], found: StructuredDefinition
+) -> DefinitionStructure:
+    """The structure with what its words are: a defined concept a word is, used; each
+    relation it is put in, to the item its target word is (or the word, a new one, defined
+    with it), with the value stated, else the relation's default; the words now said by
+    them no longer left unsaid."""
+    by_word = {_fold(w.word): w for w in vocabulary}
+    uses = list(structure.uses)
+    for w in vocabulary:
+        if w.match is not None and w.match.kind == "term" and w.match.id not in uses:
+            uses.append(w.match.id)
+    relations = list(structure.relations)
+    said: list[str] = [w.word for w in vocabulary if w.match is not None and w.match.kind == "term"]
+    for r in found.relates if isinstance(found, NamedDefinition) else []:
+        relation, target = by_word.get(_fold(r.relation)), by_word.get(_fold(r.to))
+        if relation is None or relation.kind != "relation" or target is None:
+            continue
+        kind, name = (
+            ("term" if target.match.kind == "term" else target.match.kind, target.match.id)
+            if target.match is not None and target.match.kind != "relation"
+            else ("individual" if target.kind == "individual" else "term", target.word)
+        )
+        relations.append(
+            DefinitionRelation(
+                relation=relation.match.id if relation.match else relation.word,
+                target_kind=kind,  # type: ignore[arg-type]
+                target=name,
+                value=r.value if r.value is not None else relation.default,
+            )
+        )
+        said += [relation.word, target.word]
+    # A related concept is referred to by its relation, not besides it as a plain use.
+    targets = {(x.target_kind, x.target) for x in relations}
+    uses = [u for u in uses if ("term", u) not in targets]
+    unmapped = [u for u in structure.unmapped if not any(_fold(w) in _fold(u) for w in said if w)]
+    return structure.model_copy(update={"uses": uses, "relations": relations, "unmapped": unmapped})

@@ -209,6 +209,42 @@ def catalog_text(snapshot: KnowledgeSnapshot, tables: Sequence[str]) -> str:
     return json.dumps({"tables": shown, "joins": joins}, ensure_ascii=False)
 
 
+class Vague(BaseModel):
+    """A value a relation needs that the sentence left unstated ("근처" with no distance)."""
+
+    asks: str = Field(
+        description=(
+            "the question asking for it, in the sentence's language (근처는 몇 m 이내인가요?)"
+        )
+    )
+    unit: str = Field(description="its unit (m, km, 일, 회)")
+
+
+class DefinedWord(BaseModel):
+    word: str = Field(description="its bare name in the sentence's language")
+    kind: Literal["concept", "individual", "relation"] = Field(
+        description=(
+            "concept: a kind of things (역세권, 소비상권); individual: one named thing (스타벅스 "
+            "the brand, 강남역); relation: what puts two things together (근처, 포함)"
+        )
+    )
+    vague: Vague | None = Field(
+        default=None,
+        description="a relation only: the value it needs that the sentence left unstated",
+    )
+
+
+class DefinedRelates(BaseModel):
+    relation: str = Field(description="the relation's word, one of words")
+    to: str = Field(
+        description="what it relates to: a concept or named thing of words, by its word"
+    )
+    value: float | None = Field(
+        default=None, description="the value the sentence states for it (500 of 500m 이내)"
+    )
+    unit: str | None = None
+
+
 class NamedDefinition(StructuredDefinition):
     """A definition a person wrote of a concept, read with the concept's name: the name is
     the model's to read from the sentence (structured output, the same call), never cut
@@ -221,12 +257,20 @@ class NamedDefinition(StructuredDefinition):
             "language, whole (좋은 상권, premium film, プレミアム映画); empty when it names none"
         ),
     )
-    undefined: list[str] = Field(
+    words: list[DefinedWord] = Field(
         default=[],
         description=(
-            "the other concepts the sentence defines it by that no column of the catalog says, "
-            "each as its bare name in the sentence's language, no particle or verb "
-            "(역세권, 소비상권; not 역세권이면서): a person may define each in turn"
+            "the other concepts, named things and relations the sentence defines it by that no "
+            "column of the catalog says, each as its bare name in the sentence's language, no "
+            "particle or verb (역세권, 스타벅스, 근처; not 역세권이면서)"
+        ),
+    )
+    relates: list[DefinedRelates] = Field(
+        default=[],
+        description=(
+            "each relation the sentence puts what it defines in: the relation's word, what it "
+            "relates to, and the value the sentence states for it (스타벅스 근처 500m: 근처, "
+            "스타벅스, 500, m)"
         ),
     )
 

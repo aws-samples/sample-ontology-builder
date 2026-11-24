@@ -69,6 +69,10 @@ QUOTA = {"metric": 8, "term": 6, "concept": 4, "table": 6, "column": 10}
 # 231-table project, BM25 links 94 to 158 tables before these; tables added by the 3
 # strongest of any kind: 37 questions, by the 1 strongest definition: 6.
 ANCHORS = 1
+# A definition's word is offered an item found by meaning alone only this near (cosine,
+# both indexes: 1 - distance). A first floor, to be measured on the deployed index (Nova);
+# an offer is never taken without the person.
+LOOKUP_NEAR = 0.6
 READY_WAIT_S = 120.0
 READY_POLL_S = 2.0
 READY_SAMPLE = 50
@@ -203,6 +207,30 @@ def records(snapshot: KnowledgeSnapshot) -> list[Record]:
                 _unique(i.rsplit(".", 1)[0] for i in c.identifiers if "." in i),
                 _unique(c.identifiers),
                 c.meaning_id,
+            )
+        )
+    # The named things and the relations definitions speak of: found for a word of a
+    # definition (concept_definitions.resolved), never seeds of a question (QUOTA).
+    for i in snapshot.individuals:
+        found.append(
+            Record(
+                "individual",
+                i.name,
+                _unique([i.name, *i.synonyms, *_forms(i.i18n)]),
+                " ".join(x for x in (i.description, *_descriptions(i.i18n)) if x),
+                (),
+                (),
+            )
+        )
+    for r in snapshot.relation_types:
+        found.append(
+            Record(
+                "relation",
+                r.name,
+                _unique([r.name, r.label, *_forms(r.i18n)]),
+                " ".join(x for x in (r.description, *_descriptions(r.i18n)) if x),
+                (),
+                (),
             )
         )
     for table in snapshot.tables:
@@ -384,6 +412,58 @@ class KnowledgeSearch:
             )
         except Exception as error:
             log.info("knowledge_search.warm_failed error=%s", type(error).__name__)
+
+    def lookup(
+        self,
+        view: KnowledgeSnapshot,
+        text: str,
+        kinds: Iterable[str],
+        *,
+        hidden_tables: Iterable[str] = (),
+        hidden_columns: Iterable[str] = (),
+        size: int = 10,
+    ) -> list[tuple[str, str]]:
+        """The items of `kinds` the words and meaning of `text` find, best first, as (kind,
+        id): a word of a definition looked for in the knowledge before it is made new
+        (concept_definitions.Search). Within what the person may read, as `find`; nothing
+        when the search fails (the word is offered as new)."""
+        wanted = tuple(sorted(set(kinds)))
+        parts: list[Filter] = [Eq("project_id", view.project_id), In("kind", wanted)]
+        tables, columns = sorted(set(hidden_tables)), sorted(set(hidden_columns))
+        if tables and len(tables) + len(columns) < MAX_FILTER_VALUES:
+            parts.append(Not(In("required_tables", tuple(tables))))
+        if columns and len(tables) + len(columns) < MAX_FILTER_VALUES:
+            parts.append(Not(In("required_columns", tuple(columns))))
+        try:
+            vector: list[float] | None = self.embed(text, "TEXT_RETRIEVAL")
+        except Exception as error:  # words alone, then
+            log.warning("knowledge_search.embed_failed error=%s", type(error).__name__)
+            vector = None
+        try:
+            found = self.index_records.search(
+                KNOWLEDGE,
+                SearchQuery(
+                    filter=All(tuple(parts)),
+                    text=text,
+                    text_fields=("labels", "text"),
+                    vector=vector,
+                    size=size,
+                ),
+            )
+        except Exception as error:
+            log.warning("knowledge_search.lookup_failed error=%s", type(error).__name__)
+            return []
+        # The nearest by meaning is always some item: only one near enough is offered.
+        near = [h for h in found.meaning if h.score >= LOOKUP_NEAR]
+        items = {h.key: h.fields for h in (*found.words, *near)}
+        fused = fuse({"words": [h.key for h in found.words], "meaning": [h.key for h in near]})
+        out: list[tuple[str, str]] = []
+        for hit in fused:
+            kind = str(items[hit.key].get("kind", ""))
+            item = str(items[hit.key].get("item_id", ""))
+            if kind in wanted and item and (kind, item) not in out:
+                out.append((kind, item))
+        return out
 
     def find(
         self,
