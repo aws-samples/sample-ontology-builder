@@ -165,6 +165,8 @@ export default {
   },
   editor: {
     termReplaces: '同じ単語がすでにあります。追加すると、その意味をこの内容に置き換えます。',
+    definedMeaning:
+      '定義した概念の文は「定義し直す」で変えます。ここでは別の言葉だけを変えられます。',
     edit: '編集',
     editLabel: '{{name}} を編集',
     cancel: 'キャンセル',
@@ -438,6 +440,44 @@ export default {
   },
   define: {
     inDraft: '下書きの定義を使います',
+    replacesDraft:
+      '下書きに同じ名前の定義があります。追加すると、その定義をこの内容に置き換えます。',
+    readDone: '{{name}}の定義を整理しました',
+    leave: {
+      ask: '整理した定義を破棄して閉じますか？',
+      keep: '定義を続ける',
+      discard: '破棄して閉じる',
+    },
+    unit: {
+      m: 'm',
+      km: 'km',
+      cm: 'cm',
+      s: '秒',
+      min: '分',
+      h: '時間',
+      day: '日',
+      week: '週',
+      month: 'か月',
+      count: '個',
+      percent: '%',
+      currency: '金額',
+      other: '不明な単位',
+    },
+    withUnit: {
+      m: '{{value}}m',
+      km: '{{value}}km',
+      cm: '{{value}}cm',
+      s: '{{value}}秒',
+      min: '{{value}}分',
+      h: '{{value}}時間',
+      day: '{{value}}日',
+      week: '{{value}}週',
+      month: '{{value}}か月',
+      count: '{{value}}個',
+      percent: '{{value}}%',
+      currency: '{{value}}（金額）',
+      other: '{{value}}（不明な単位）',
+    },
     bound: {
       atMost: '以内',
       atLeast: '以上',
@@ -448,6 +488,8 @@ export default {
     },
     export: {
       lead: 'オントロジーとしてダウンロード',
+      busy: 'ダウンロード中',
+      failed: 'ダウンロードできませんでした。しばらくしてからもう一度お試しください。',
       owl: 'OWL',
       shacl: 'SHACL ルール',
     },
@@ -467,6 +509,9 @@ export default {
       take: '反映',
       takeLabel: '{{term}}を{{other}}の一種として反映',
       taken: '反映済み',
+      checking: '定義どうしが矛盾しないか確認しています',
+      failed: '定義どうしが矛盾しないか確認できませんでした。確認し直すまで追加できません。',
+      retry: '確認し直す',
     },
     relates: '{{target}} {{relation}}{{value}}',
     words: {

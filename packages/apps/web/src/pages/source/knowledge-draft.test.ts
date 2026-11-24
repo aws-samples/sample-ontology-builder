@@ -126,4 +126,10 @@ test('a change replaced keeps its place; the latest version of a term in the dra
     changes: [term('first'), one, term('third'), two],
   });
   expect(withChangeAt(draft, 9, term('third'))).toBe(draft);
+  // U10: found whatever its case; replaced by several, those it needs first, in its place.
+  expect(draftedTerm(draft.changes, ' 역세권 ')).toMatchObject({ index: 2 });
+  expect(withChangeAt(draft, 2, [one, term('third')])).toEqual({
+    base: 3,
+    changes: [term('first'), one, one, term('third'), two],
+  });
 });

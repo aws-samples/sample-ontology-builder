@@ -7,6 +7,7 @@ import type {
   TableKnowledge,
   TermKnowledge,
 } from '../../lib/knowledge';
+import { sameName } from './drafted-definitions';
 import { draftedTerm } from './knowledge-draft';
 
 // What each edit form means as changes to the draft: only what was changed is sent, and
@@ -172,7 +173,6 @@ export function metricAdd(table: TableKnowledge, metric: MetricDraft, now: numbe
   };
 }
 
-/** A word a person adds from the form: who added it and when are the server's (minted). */
 /** A concept defined in words, as confirmed: a term holding its structure, its refers the
  * draft's (the knowledge makes them again from the structure, concept_definitions). One
  * defined again (`before`, the term it replaces) keeps what the sentence does not say of
@@ -213,7 +213,7 @@ export function kindOfChange(
   other: string,
 ): { index: number | null; change: Change } | null {
   const pending = draftedTerm(changes, name);
-  const term = pending?.term ?? kept.find((x) => x.term === name);
+  const term = pending?.term ?? kept.find((x) => sameName(x.term, name));
   if (!term?.structure) return null;
   return {
     index: pending?.index ?? null,
@@ -230,15 +230,28 @@ export function kindOfChange(
   };
 }
 
+/**
+ * A term's meaning and other words as edited, only what was changed (nothing changed, no
+ * change). A defined concept's sentence is its structure's: it is defined again, never
+ * edited apart (the server refuses a meaning for one, edit.TermUpdate), so of one only the
+ * other words are sent.
+ */
 export function termUpdate(
   term: TermKnowledge,
-  edited: { meaning: string; synonyms: string },
-): Change {
+  edited: { meaning?: string; synonyms: string },
+): Change | null {
+  const synonyms = words(edited.synonyms);
+  const meaning =
+    !term.structure && edited.meaning !== undefined && edited.meaning !== term.meaning
+      ? edited.meaning
+      : undefined;
+  const renamed = !same(synonyms, term.synonyms);
+  if (meaning === undefined && !renamed) return null;
   return {
     kind: 'term.update',
     term: term.term,
-    meaning: edited.meaning,
-    synonyms: words(edited.synonyms),
+    ...(meaning !== undefined && { meaning }),
+    ...(renamed && { synonyms }),
   };
 }
 
