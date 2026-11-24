@@ -149,6 +149,8 @@ KO = {
     "defined.no_rows": "'{term}'은(는) 정의대로 {start}~{end}에 {other} 행이 없는 대상만 셌습니다.",
     "defined.rows_ever": "'{term}'은(는) 정의대로 {other} 행이 있는 대상만 셌습니다.",
     "defined.no_rows_ever": "'{term}'은(는) 정의대로 {other} 행이 없는 대상만 셌습니다.",
+    "defined.excluded": "'{term}'은(는) 정의({parts})에 드는 것을 빼고 셌습니다.",
+    # Said by answers kept before a definition the data cannot decide was refused instead.
     "defined.undated": (
         "'{term}' 정의의 '{other} {days}일' "
         "조건은 날짜를 읽을 컬럼을 알 수 없어 반영하지 않았습니다."

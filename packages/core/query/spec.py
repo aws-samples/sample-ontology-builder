@@ -47,6 +47,11 @@ class Condition(BaseModel):
         description="dynamics가 sticky인 값에만, =·in일 때 반드시: entries(그날 새로 그 값이 "
         "된 대상, 전날은 아님) 또는 holders(그날 그 값인 대상). 그 밖의 값에는 비움",
     )
+    # The concept a person defined whose definition the code placed this condition for
+    # (query/defined_concepts.py): taken out and placed again from the knowledge read, so a
+    # spec kept is held to the definition as it is now. Never the model's: its schema leaves
+    # it out.
+    defined: SkipJsonSchema[str | None] = None
 
 
 class ColumnRef(BaseModel):
@@ -280,6 +285,9 @@ class RowsIn(BaseModel):
     start_days: SkipJsonSchema[int | None] = None
     end_days: SkipJsonSchema[int | None] = None
 
+    # The concept a person defined whose rows the code required here (Condition.defined).
+    defined: SkipJsonSchema[str | None] = None
+
 
 class Step(BaseModel):
     label: str = Field(description="단계 이름 (예: 가입, 첫 로그인, 첫 결제)")
@@ -366,6 +374,14 @@ class Measure(BaseModel):
         default=[],
         description="이 측정값에만 걸리는 조건: 조건을 만족하는 행만 세거나 더할 때 "
         "(예: 비율의 분자). 질문 전체에 걸 조건은 QuerySpec.filters",
+    )
+    used_terms: list[str] = Field(
+        default=[],
+        description="이 측정값만 defined 용어로 셀 때 그 용어들 (예: 장편 영화 수와 전체 영화 수의 "
+        "앞의 것). 그 조건은 쓰지 않는다. 질문 전체가 그 용어면 QuerySpec.used_terms",
+    )
+    excluded_terms: list[str] = Field(
+        default=[], description="이 측정값만 defined 용어를 빼고 셀 때 그 용어들"
     )
     table: str | None = Field(default=None, description="지표가 없을 때만: database.table")
     column: str | None = Field(default=None, description="지표가 없을 때만. count(*)면 null")
@@ -669,6 +685,13 @@ class QuerySpec(BaseModel):
     )
     used_terms: list[str] = Field(
         default=[], description="해석에 쓴 terms의 term들(카탈로그의 terms 중)"
+    )
+    # A concept a person defined (a term marked `defined`), applied by the code as its
+    # definition says (query/defined_concepts.py): which the question counts outside of.
+    excluded_terms: list[str] = Field(
+        default=[],
+        description="질문이 빼고 세는 defined 용어들 ('~를 제외한', '~가 아닌', 'other than'): "
+        "그 조건은 쓰지 않는다. 코드가 정의의 반대로 건다",
     )
     assumed_terms: list[AssumedTerm] = Field(
         default=[],

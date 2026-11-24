@@ -400,8 +400,20 @@ PLAN = {
 # The snapshot block (query/plan's sense of a snapshot's day): its codes to come.
 SNAPSHOT: dict[str, str] = {}
 
-# The answer's checks of a spec before the plan compiles it (query/ratio_keys.py).
+# The answer's checks of a spec before the plan compiles it (query/ratio_keys.py), and of
+# the concepts people defined it uses (query/defined_concepts.py, answer._held).
 SPEC = {
+    "defined.no_complement": (
+        "'{term}'을(를) 빼고 세려면 그 정의의 반대가 필요한데, 이 정의의 반대는 아직 셀 수 "
+        "없습니다."
+    ),
+    "defined.paths": (
+        "정의한 개념({terms})이 쓰인 질문은 정의대로 세는 경로로만 답하는데, 그 경로로 답하지 "
+        "못했습니다: {reason}"
+    ),
+    "defined.undecidable": (
+        "'{term}' 정의 중 데이터로 판정할 수 없는 부분({parts})이 있어, 정의대로 셀 수 없습니다."
+    ),
     "ratio.counted_apart": (
         "{measure}: 분자는 {numerator}(으)로, 분모는 {denominator}(으)로 세어 서로 다른 것을 "
         "셉니다. 분자와 분모를 같은 컬럼(또는 같은 행을 세는 키)으로 세세요."

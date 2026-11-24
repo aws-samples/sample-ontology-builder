@@ -59,6 +59,12 @@ export default {
   'data.join_unmet_scope':
     '質問の既定範囲（既定フィルター）に含まれる{{start_label}}の行は、{{goal_label}}の行につながりません。間の結合（{{joins}}）では、この範囲の行が一件も接続されないことが測定されています。この範囲ではデータ上の接続がないため、計算方法を変えても回答は得られません。',
   'date.form_unknown': '{{column}}の日付形式が不明なため、{{use}}として読み取れません。',
+  'defined.no_complement':
+    '「{{term}}」を除いて数えるには定義の反対が必要ですが、この定義の反対はまだ数えられません。',
+  'defined.paths':
+    '定義した概念（{{terms}}）を使う質問は定義どおりに数える経路でのみ答えますが、その経路では答えられませんでした: {{reason}}',
+  'defined.undecidable':
+    '「{{term}}」の定義のうちデータで判定できない部分（{{parts}}）があるため、定義どおりに数えられません。',
   'derive.fields':
     '{{measure}}：派生値では{{fields}}を使用しません。派生元の測定値（of）に指定してください。',
   'derive.no_time':

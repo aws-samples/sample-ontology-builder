@@ -1090,6 +1090,10 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             if not terms:
                 raise EditError(f"없는 용어 {change.term}")
             fields = change.model_dump(exclude={"kind", "term"}, exclude_none=True)
+            if terms[0].structure is not None and {"meaning", "refers"} & set(fields):
+                # Its sentence and refers are its structure's (_defined): changed apart from
+                # it, two paths would read two definitions. It is defined again (TermAdd).
+                raise EditError(f"{change.term}: 정의한 개념은 다시 정의해서 바꿉니다")
             edited = terms[0].model_validate(terms[0].model_dump() | fields, context=STORED)
             return _one_default(
                 snapshot.model_copy(
@@ -1153,6 +1157,17 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
         case TermRemove():
             if not any(t.term == change.term for t in snapshot.terms):
                 raise EditError(f"없는 용어 {change.term}")
+            # A concept another definition is made of, or said a kind of: removed, that one
+            # would mean something else. Each is defined again first, or removed first.
+            users = [
+                t.term
+                for t in snapshot.terms
+                if t.structure is not None
+                and t.term != change.term
+                and change.term in (*t.structure.uses, *t.structure.broader)
+            ]
+            if users:
+                raise EditError(f"{change.term}: 정의 {', '.join(users)}이(가) 이 개념을 씁니다")
             return snapshot.model_copy(
                 update={"terms": [t for t in snapshot.terms if t.term != change.term]}
             )

@@ -191,12 +191,17 @@ def _defined(g: Graph, snapshot: KnowledgeSnapshot, term: TermKnowledge, units: 
     g.add((node, RDFS.label, Literal(term.term, lang=base)))
     g.add((node, SKOS.definition, Literal(term.meaning, lang=base)))
     parts: list = []
+    # Every part said as a class expression: the class is its parts' intersection. One part
+    # said only as an annotation (words no column says, rows, a condition OWL does not say)
+    # leaves the expression a necessary condition of it, never its definition.
+    whole = not structure.unmapped and not structure.related_rows
     if structure.table:
         parts.append(table_class(snapshot, structure.table))
     for condition in structure.conditions:
         restriction = _condition(g, snapshot, condition)
         if restriction is None:
             g.add((node, KN.condition, Literal(_said(condition))))
+            whole = False
         else:
             parts.append(restriction)
     for used in structure.uses:
@@ -229,13 +234,54 @@ def _defined(g: Graph, snapshot: KnowledgeSnapshot, term: TermKnowledge, units: 
         g.add((node, KN.rows, Literal(_rows(related))))
     for broader in structure.broader:
         g.add((node, RDFS.subClassOf, term_class(snapshot, broader)))
+    said = OWL.equivalentClass if whole else RDFS.subClassOf
     if len(parts) == 1:
-        g.add((node, OWL.equivalentClass, parts[0]))
+        g.add((node, said, parts[0]))
     elif parts:
         expression = BNode()
         g.add((expression, RDF.type, OWL.Class))
         g.add((expression, OWL.intersectionOf, _list(g, parts)))
-        g.add((node, OWL.equivalentClass, expression))
+        g.add((node, said, expression))
+
+
+def _value(value: str) -> str:
+    """A value as SPARQL compares it: a number as one, else its text."""
+    try:
+        float(value)
+    except ValueError:
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return value
+
+
+def _sparql(
+    snapshot: KnowledgeSnapshot, condition: DefinitionCondition, var: str
+) -> list[str] | None:
+    """The lines finding a row (`?r`) meeting `condition` as the plan reads it (a row of no
+    value meets "≠" and "not in", plan/lower_values), or None when no line here says it."""
+    prop = f"<{column_property(snapshot, condition.table, condition.column)}>"
+    op = condition.op.lower()
+    values = condition.value if isinstance(condition.value, list) else [condition.value]
+    text = ", ".join(f'"{v}"' for v in values)
+    if op in ("=", "in"):
+        return [f"?r {prop} {var} .", f"FILTER (STR({var}) IN ({text}))"]
+    if op in ("!=", "not in"):
+        return [
+            f"OPTIONAL {{ ?r {prop} {var} }}",
+            f"FILTER (!BOUND({var}) || STR({var}) NOT IN ({text}))",
+        ]
+    if op in (">", ">=", "<", "<=") and values:
+        number = _value(values[0])
+        held = var if not number.startswith('"') else f"STR({var})"
+        return [f"?r {prop} {var} .", f"FILTER ({held} {op} {number})"]
+    if op == "between" and len(values) == 2:
+        low, high = (_value(v) for v in values)
+        held = var if not low.startswith('"') else f"STR({var})"
+        return [f"?r {prop} {var} .", f"FILTER ({held} >= {low} && {held} <= {high})"]
+    if op == "is null":
+        return [f"FILTER NOT EXISTS {{ ?r {prop} ?any{var[1:]} }}"]
+    if op == "is not null":
+        return [f"?r {prop} {var} ."]
+    return None
 
 
 def shapes_graph(snapshot: KnowledgeSnapshot) -> Graph:
@@ -271,13 +317,14 @@ def shapes_graph(snapshot: KnowledgeSnapshot) -> Graph:
                     f"?r <{time}> ?t .",
                     f'FILTER (?t >= NOW() - "P{related.within_days}D"^^<{XSD.dayTimeDuration}>)',
                 ]
-            for condition in related.conditions:
-                restriction = column_property(snapshot, condition.table, condition.column)
-                values = condition.value if isinstance(condition.value, list) else [condition.value]
-                if condition.op in ("=", "in"):
-                    said = ", ".join(f'"{v}"' for v in values)
-                    var = f"?v{len(found)}"
-                    found += [f"?r <{restriction}> {var} .", f"FILTER (STR({var}) IN ({said}))"]
+            checks = [_sparql(snapshot, c, f"?v{i}") for i, c in enumerate(related.conditions)]
+            if any(check is None for check in checks):
+                # A condition no SPARQL here says (like): said, not checked, never checked as
+                # another (a constraint without it would find other rows).
+                g.add((shape, KN.rows, Literal(_rows(related))))
+                g.add((shape, KN.unchecked, Literal(_rows(related))))
+                continue
+            found += [line for check in checks if check for line in check]
             body = "\n  ".join(found)
             # A violation is a row barred that exists, or rows required that do not.
             select = (

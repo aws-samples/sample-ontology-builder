@@ -63,6 +63,12 @@ export default {
   'data.join_unmet_scope':
     "Rows of {{start_label}} within the question's default scope (default filters) do not connect to rows of {{goal_label}}. The joins between them ({{joins}}) were measured to connect no rows in this scope. The data does not connect these two within this scope, so changing the calculation will not produce an answer.",
   'date.form_unknown': 'The date format of {{column}} is unknown, so it cannot be read as {{use}}.',
+  'defined.no_complement':
+    "Counting everything except '{{term}}' needs the opposite of its definition, which cannot be counted yet.",
+  'defined.paths':
+    'Questions that use defined concepts ({{terms}}) are answered only by the path that counts them as defined, and that path could not answer: {{reason}}',
+  'defined.undecidable':
+    "Part of the definition of '{{term}}' ({{parts}}) cannot be decided from the data, so it cannot be counted as defined.",
   'derive.fields':
     '{{measure}}: derived values do not use {{fields}}. Put them on the source measure (of).',
   'derive.no_time':

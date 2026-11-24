@@ -27165,6 +27165,24 @@
       "description": "이 측정값에만 걸리는 조건: 조건을 만족하는 행만 세거나 더할 때 (예: 비율의 분자). 질문 전체에 걸 조건은 QuerySpec.filters",
       "default": []
      },
+     "used_terms": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Used Terms",
+      "description": "이 측정값만 defined 용어로 셀 때 그 용어들 (예: 장편 영화 수와 전체 영화 수의 앞의 것). 그 조건은 쓰지 않는다. 질문 전체가 그 용어면 QuerySpec.used_terms",
+      "default": []
+     },
+     "excluded_terms": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Excluded Terms",
+      "description": "이 측정값만 defined 용어를 빼고 셀 때 그 용어들",
+      "default": []
+     },
      "table": {
       "anyOf": [
        {
@@ -30434,6 +30452,15 @@
       "type": "array",
       "title": "Used Terms",
       "description": "해석에 쓴 terms의 term들(카탈로그의 terms 중)",
+      "default": []
+     },
+     "excluded_terms": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Excluded Terms",
+      "description": "질문이 빼고 세는 defined 용어들 ('~를 제외한', '~가 아닌', 'other than'): 그 조건은 쓰지 않는다. 코드가 정의의 반대로 건다",
       "default": []
      },
      "assumed_terms": {

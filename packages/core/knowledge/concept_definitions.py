@@ -286,39 +286,6 @@ def _tables(snapshot: KnowledgeSnapshot, meaning: str) -> list[str]:
     return found[:MOST_TABLES]
 
 
-def _referring(
-    snapshot: KnowledgeSnapshot, name: str, meaning: str, structure: DefinitionStructure
-) -> DefinitionStructure:
-    """The structure with the other defined concepts its sentence names (`uses`), by
-    their words or synonyms, longest first; a part left unread that only names one of
-    them is said by the reference, not kept as words."""
-    own = name.casefold()
-    # What it is said to be: the sentence past its own name (which may hold another's).
-    folded = meaning.casefold()
-    if own and own in folded:
-        folded = folded.split(own, 1)[1]
-    uses: list[str] = []
-    said: list[str] = []
-    for term in sorted(snapshot.terms, key=lambda t: -len(t.term)):
-        if term.term.casefold() == own:
-            continue
-        # Its words in every language the knowledge holds (an English sentence names it so).
-        words = [
-            term.term,
-            *term.synonyms,
-            *(w for form in term.i18n.values() for w in (form.label, *form.synonyms)),
-        ]
-        named = any(w and w.casefold() in folded for w in words)
-        # One inside a longer one named already ("영화" in "프리미엄 영화") is that one.
-        if named and not any(term.term.casefold() in used.casefold() for used in uses):
-            uses.append(term.term)
-            said.extend(w.casefold() for w in words if w)
-    if not uses:
-        return structure
-    unmapped = [u for u in structure.unmapped if not any(w in u.casefold() for w in said)]
-    return structure.model_copy(update={"uses": uses, "unmapped": unmapped})
-
-
 def draft(
     snapshot: KnowledgeSnapshot,
     text: str,
@@ -342,7 +309,10 @@ def draft(
         return Draft(
             name=named, meaning=meaning, structure=kept, refers=[], parent=None, mapped=False
         )
-    kept = _referring(snapshot, named, meaning, structure_of(found))
+    # The concepts it is made of are the words the model read as concepts (`words`, linked to
+    # those defined by `resolved`), never a name found inside the sentence: "프리미엄 영화가
+    # 아닌" names one and is no part made of it.
+    kept = structure_of(found)
     # Its own name, or a word of it ("상권" of "좋은 상권"), is what it defines: never a part
     # left unsaid of it.
     own = [u for u in kept.unmapped if not _of_name(u, named)]
@@ -356,12 +326,22 @@ def draft(
     words = [
         w
         for w in (found.words if isinstance(found, NamedDefinition) else [])
-        if (w.kind != "relation" or _fold(w.word) in relating)
-        # A word of its own name ("상권" of "좋은 상권") is what it defines, no part of it.
-        and w.word.strip()
-        and not _of_name(w.word, named)
+        if (w.kind != "relation" or _fold(w.word) in relating) and w.word.strip()
     ]
-    vocabulary = list({_fold(w.word): resolved(snapshot, w, search) for w in words}.values())
+
+    def another(w: DraftWord) -> bool:
+        return w.match is not None and w.match.kind == "term" and _fold(w.match.id) != _fold(named)
+
+    # A word of its own name ("상권" of "좋은 상권") is what it defines, no part of it; one
+    # that is another concept defined, exactly, is ("프리미엄 영화" of "성인 프리미엄 영화").
+    vocabulary = [
+        w
+        for w in {
+            _fold(w.word): resolved(snapshot, w, None if _of_name(w.word, named) else search)
+            for w in words
+        }.values()
+        if not _of_name(w.word, named) or another(w)
+    ]
     # A relation's unit, when the sentence states its value with one ("500m") and the
     # knowledge holds none for it.
     stated = {
@@ -382,6 +362,13 @@ def draft(
         for w in vocabulary
         if w.kind == "concept" and w.match is None and w.word.casefold() not in known
     ]
+    # A concept it is made of that nothing defines yet is a part the data does not say until
+    # it is defined (and linked in its place): kept so, never left out of the definition.
+    missing = [
+        w for w in dict.fromkeys(undefined) if _fold(w) not in {_fold(u) for u in kept.unmapped}
+    ]
+    if missing:
+        kept = kept.model_copy(update={"unmapped": [*kept.unmapped, *missing]})
     return Draft(
         name=named,
         meaning=meaning,
@@ -439,15 +426,13 @@ def _with_words(
 ) -> DefinitionStructure:
     """The structure with what its words are: a defined concept a word is, used; each
     relation it is put in, to the item its target word is (or the word, a new one, defined
-    with it), with the value stated, else the relation's default; the words now said by
-    them no longer left unsaid."""
+    with it), with the value stated, else the relation's default."""
     by_word = {_fold(w.word): w for w in vocabulary}
     uses = list(structure.uses)
     for w in vocabulary:
         if w.match is not None and w.match.kind == "term" and w.match.id not in uses:
             uses.append(w.match.id)
     relations = list(structure.relations)
-    said: list[str] = [w.word for w in vocabulary if w.match is not None and w.match.kind == "term"]
     for r in found.relates if isinstance(found, NamedDefinition) else []:
         relation, target = by_word.get(_fold(r.relation)), by_word.get(_fold(r.to))
         if relation is None or relation.kind != "relation" or target is None:
@@ -469,9 +454,11 @@ def _with_words(
                 op=_BOUNDS.get(r.bound or "") if r.value is not None else None,
             )
         )
-        said += [relation.word, target.word]
     # A related concept is referred to by its relation, not besides it as a plain use.
     targets = {(x.target_kind, x.target) for x in relations}
     uses = [u for u in uses if ("term", u) not in targets]
-    unmapped = [u for u in structure.unmapped if not any(_fold(w) in _fold(u) for w in said if w)]
+    # What it left unsaid stays, whole: a part holding a word said elsewhere ("프리미엄 영화가
+    # 아닌") is no part that word says. Only the word itself, written twice, is said once.
+    words = {_fold(w.word) for w in vocabulary}
+    unmapped = [u for u in structure.unmapped if _fold(u) not in words]
     return structure.model_copy(update={"uses": uses, "relations": relations, "unmapped": unmapped})

@@ -243,7 +243,7 @@ never force a question into fields that do not mean it.
   question's words to them: a name to the value written for it.
 - `terms` are this project's own words, defined by its users: use them before anything
   else, as their `refers` say, and list the ones you used in `used_terms`.
-- When you tie a word to the catalog by your own reading, not through `terms` or an
+{{> query/intent/defined-terms}}- When you tie a word to the catalog by your own reading, not through `terms` or an
   exact label or synonym, answer and list it in `assumed_terms`: the user confirms it
   once, and it becomes a term.
 - Words saying who is asking or as whom ("([역할] 계정으로)", "[역할] 계정 기준", "as an

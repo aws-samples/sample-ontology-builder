@@ -242,7 +242,7 @@ def test_fallback_uses_only_the_pathanswer_metadata(monkeypatch, schema):
             Fallthrough(engine="queryspec", kind="run_failed", reason="could not run"),
         ),
     )
-    monkeypatch.setattr(module, "_held", lambda first, fell: (first, fell))
+    monkeypatch.setattr(module, "_held", lambda first, fell, *_: (first, fell))
     native = PathAnswer(
         status="answered",
         sql='SELECT COUNT(*) AS "n" FROM "dw"."sales"',

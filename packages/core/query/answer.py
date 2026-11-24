@@ -1211,6 +1211,19 @@ def _spec_path(
             continue
         result._periods = stated_periods(list(period.notes))
         meaning = read_meaning(state.snapshot, period, today, question)
+        if meaning.refused is not None:
+            # A defined concept the data cannot decide, or counted outside of in a way the
+            # spec cannot say: refused, its parts said; no later path reads the definition.
+            result.spec = meaning.reading.spec
+            said = meaning.refused
+            return result.model_copy(
+                update={
+                    "status": "not_answerable",
+                    "message": KO[said.code].format(**said.params),
+                    "refusal": _refusal(said.code, said.params),
+                    "notes": list(meaning.notes),
+                }
+            ), None
         period_said = list(meaning.notes)
         reading = meaning.reading
         # A sense refused is said after the family and service gates: a question back
@@ -2745,10 +2758,13 @@ _DOUBTED = (
 # question, and no other path's SQL, changes; a failure of how a path expressed the
 # question (a shape, a compile, an empty answer, a doubt) goes on to the next path.
 DATA = "data"
+# A question using a concept a person defined that the QuerySpec did not answer (_held).
+DEFINITION_HELD = "definition_held"
 _FINAL = {
     "not_answerable",
     "records.source_required",
     "plan_refused",
+    DEFINITION_HELD,
     "cost.cap",
     "cost.estimate",
     "source.unreachable",
@@ -2802,16 +2818,39 @@ def _unreachable(result: Answer, error: SourceUnreachable) -> tuple[Answer, Fall
     return failed, _fell("source.unreachable", said.text, sql=result.sql)
 
 
-def _held(first: Answer, fell: Fallthrough | None) -> tuple[Answer, Fallthrough | None]:
+def _held(
+    first: Answer, fell: Fallthrough | None, snapshot: KnowledgeSnapshot, question: str
+) -> tuple[Answer, Fallthrough | None]:
     """A plan-only construct (plan_only.py) goes to no later path, whatever stopped the
     plan's answer: refused, failed to run, empty, or doubted. A later path would read it
-    the way ruled wrong. An answer it gave stands, said why; none is not answerable."""
-    if fell is None or not goes_on(fell) or first.spec is None or not plan_only(first.spec):
+    the way ruled wrong. An answer it gave stands, said why; none is not answerable.
+
+    So does a question using a concept a person defined (query/defined_concepts.py): only
+    the QuerySpec counts it as defined; Ontop's SQL and the model's read no definition and
+    would count something else, unsaid. Its refusal says which concepts and why."""
+    if fell is None or not goes_on(fell):
         return first, fell
-    held = fell.model_copy(update={"kind": "plan_refused"})
+    if first.spec is not None and plan_only(first.spec):
+        held = fell.model_copy(update={"kind": "plan_refused"})
+        if first.status == "answered":
+            return first, held
+        return first.model_copy(update={"status": "not_answerable"}), held
+    from core.query.defined_concepts import named
+
+    terms = named(snapshot, first.spec, question)
+    if not terms:
+        return first, fell
+    held = fell.model_copy(update={"kind": DEFINITION_HELD})
     if first.status == "answered":
         return first, held
-    return first.model_copy(update={"status": "not_answerable"}), held
+    params = {"terms": ", ".join(terms), "reason": fell.reason}
+    return first.model_copy(
+        update={
+            "status": "not_answerable",
+            "message": KO["defined.paths"].format(**params),
+            "refusal": _refusal("defined.paths", params),
+        }
+    ), held
 
 
 def goes_on(fell: Fallthrough) -> bool:
@@ -3613,7 +3652,7 @@ def _cascade(
             chosen=chosen,
             fresh=fresh,
         )
-    first, fell = _held(first, fell)
+    first, fell = _held(first, fell, snapshot, question)
     if fell is None or not goes_on(fell) or not later:
         return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
     population = None

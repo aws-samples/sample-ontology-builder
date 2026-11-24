@@ -9887,6 +9887,18 @@ export interface components {
              */
             filters: components["schemas"]["Condition"][];
             /**
+             * Used Terms
+             * @description 이 측정값만 defined 용어로 셀 때 그 용어들 (예: 장편 영화 수와 전체 영화 수의 앞의 것). 그 조건은 쓰지 않는다. 질문 전체가 그 용어면 QuerySpec.used_terms
+             * @default []
+             */
+            used_terms: string[];
+            /**
+             * Excluded Terms
+             * @description 이 측정값만 defined 용어를 빼고 셀 때 그 용어들
+             * @default []
+             */
+            excluded_terms: string[];
+            /**
              * Table
              * @description 지표가 없을 때만: database.table
              */
@@ -11297,6 +11309,12 @@ export interface components {
              * @default []
              */
             used_terms: string[];
+            /**
+             * Excluded Terms
+             * @description 질문이 빼고 세는 defined 용어들 ('~를 제외한', '~가 아닌', 'other than'): 그 조건은 쓰지 않는다. 코드가 정의의 반대로 건다
+             * @default []
+             */
+            excluded_terms: string[];
             /**
              * Assumed Terms
              * @description terms에 없는 말을 스스로 판단해 카탈로그에 이었을 때 그 판단들(사용자가 확인하면 지식이 된다)

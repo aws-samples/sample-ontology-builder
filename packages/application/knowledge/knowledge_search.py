@@ -74,7 +74,7 @@ ANCHORS = 1
 # different 0.39-0.72, the high different ones things of one kind, 롯데마트 for 이마트): 0.6
 # missed 옆, 손님, 안에 있음; at 0.55 a few alike things are offered too, each the person's to
 # take or not (an offer is never taken without them). A first floor, small N: measured again
-# as the index grows (docs/local/concept-definitions/near).
+# as the index grows.
 LOOKUP_NEAR = 0.55
 READY_WAIT_S = 120.0
 READY_POLL_S = 2.0

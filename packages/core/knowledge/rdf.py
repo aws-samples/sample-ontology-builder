@@ -227,8 +227,11 @@ def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
         g.add((prop, RDF.type, OWL.ObjectProperty))
         g.add((prop, RDFS.label, Literal(kind.label, lang=base)))
         _forms(g, prop, kind.i18n, (RDFS.label,), SKOS.definition)
-        g.add((prop, RDFS.domain, concept_class(snapshot, kind.domain)))
-        g.add((prop, RDFS.range, concept_class(snapshot, kind.range)))
+        # An end not said ("") is any concept: no domain or range axiom, not one of no name.
+        if kind.domain:
+            g.add((prop, RDFS.domain, concept_class(snapshot, kind.domain)))
+        if kind.range:
+            g.add((prop, RDFS.range, concept_class(snapshot, kind.range)))
         if kind.description:
             g.add((prop, SKOS.definition, Literal(kind.description, lang=base)))
         if kind.source:
