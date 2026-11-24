@@ -142,6 +142,8 @@ export function SourcesModal({
   items,
   sources,
   snapshot,
+  snapshotError,
+  onRetrySnapshot,
   canEdit,
   canManage = false,
   onSelect,
@@ -165,8 +167,12 @@ export function SourcesModal({
   origin: CSSProperties;
   items: SourceSummary[];
   sources: SourceView[] | undefined;
-  /** The active knowledge: the concepts its people defined. */
-  snapshot?: KnowledgeSnapshot;
+  /** The active knowledge: the concepts its people defined. Null when none is applied yet,
+   * undefined while it is read. */
+  snapshot?: KnowledgeSnapshot | null;
+  /** Why reading the active knowledge failed, and a way to read it again. */
+  snapshotError?: unknown;
+  onRetrySnapshot?: () => void;
   canEdit: boolean;
   /** The project's owners: they change a source's settings. */
   canManage?: boolean;
@@ -258,7 +264,13 @@ export function SourcesModal({
                 onOpen={onOpenSource}
               />
             ) : chosen.kind === 'definitions' ? (
-              <DefinitionsView projectId={projectId} snapshot={snapshot} canEdit={canEdit} />
+              <DefinitionsView
+                projectId={projectId}
+                snapshot={snapshot}
+                error={snapshotError}
+                onRetry={onRetrySnapshot}
+                canEdit={canEdit}
+              />
             ) : chosen.kind === 'documents' ? (
               <DocumentsView
                 projectId={projectId}

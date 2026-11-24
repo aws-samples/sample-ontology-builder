@@ -6,8 +6,10 @@ import {
   conceptAdd,
   conceptBind,
   conceptChanges,
+  definitionAdd,
   exclusionChoices,
   filterValue,
+  kindOfChange,
   metricAdd,
   metricOfForm,
   metricUpdate,
@@ -153,6 +155,81 @@ test('a term edit carries its meaning and its other words', () => {
     meaning: 'gross value',
     synonyms: ['sales', 'volume'],
   });
+});
+
+test('a definition made again keeps what its sentence does not say of the term it replaces', () => {
+  const structure = { table: null, conditions: [], related_rows: [], unmapped: [] };
+  const found = {
+    name: '역세권',
+    meaning: '역 500m 안',
+    structure,
+    refers: [],
+    parent: null,
+    mapped: true,
+  };
+  const before = {
+    term: '역세권',
+    meaning: '역 근처',
+    synonyms: ['station area'],
+    refers: [{ table: 't', column: 'c' }],
+    i18n: { en: { label: 'Station area' } },
+    meaning_id: 'm1',
+    default_scope: true,
+    source: 'conversation:1',
+    added_by: 'a',
+    added_at: '2026-01-01T00:00:00Z',
+  } as unknown as TermKnowledge;
+  const now = new Date('2026-11-24T00:00:00Z');
+  const change = definitionAdd(found, { name: '역세권', synonyms: 'station area' }, now, before);
+  expect(change).toEqual({
+    kind: 'term.add',
+    term: {
+      term: '역세권',
+      meaning: '역 500m 안',
+      synonyms: ['station area'],
+      refers: [],
+      structure,
+      i18n: { en: { label: 'Station area' } },
+      meaning_id: 'm1',
+      default_scope: true,
+      source: '',
+      added_by: '',
+      added_at: now.toISOString(),
+    },
+  });
+  // A new one has none of another's.
+  const fresh = definitionAdd(found, { name: '역세권', synonyms: '' }, now);
+  expect(fresh.kind === 'term.add' && fresh.term).not.toHaveProperty('i18n');
+});
+
+test('a kind confirmed goes onto the latest version of the term, the one in the draft in its place', () => {
+  const structure = { table: null, conditions: [], related_rows: [], unmapped: [] };
+  const kept = {
+    term: '역세권',
+    meaning: 'old',
+    synonyms: [],
+    refers: [],
+    structure: { ...structure, broader: ['상권'] },
+  } as unknown as TermKnowledge;
+  const again = { ...kept, meaning: 'new', structure };
+  const other = { kind: 'term.remove', term: 'x' } as const;
+  expect(kindOfChange([other], [kept], '역세권', '좋은 지역')).toEqual({
+    index: null,
+    change: {
+      kind: 'term.add',
+      term: { ...kept, structure: { ...structure, broader: ['상권', '좋은 지역'] } },
+    },
+  });
+  expect(
+    kindOfChange([{ kind: 'term.add', term: again }, other], [kept], '역세권', '좋은 지역'),
+  ).toEqual({
+    index: 0,
+    change: {
+      kind: 'term.add',
+      term: { ...again, structure: { ...structure, broader: ['좋은 지역'] } },
+    },
+  });
+  expect(kindOfChange([], [{ ...kept, structure: null }], '역세권', '좋은 지역')).toBeNull();
 });
 
 test('a concept edit is its names when changed, then its merge when chosen', () => {

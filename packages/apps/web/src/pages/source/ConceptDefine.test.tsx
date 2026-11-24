@@ -542,3 +542,194 @@ test('a concept already in the draft is linked, drawn with what it is, and not a
   ).toEqual(['relation_type.add', '역세권', '좋은상권']);
   expect(changes[2].term.structure.uses).toEqual(['역세권']);
 });
+
+/** A sentence read with a relation to a concept nothing says yet (`to`): near it. */
+const nearReading = (name: string, meaning: string, to: string): DefinitionDraft => ({
+  name,
+  meaning,
+  structure: {
+    table: null,
+    conditions: [],
+    related_rows: [],
+    unmapped: [],
+    relations: [{ relation: '근처', target_kind: 'term', target: to, value: 500, op: '<=' }],
+  },
+  refers: [],
+  parent: null,
+  mapped: false,
+  undefined: [to],
+  vocabulary: [
+    {
+      word: '근처',
+      kind: 'relation',
+      match: { kind: 'relation', id: '근처', label: '근처' },
+      unit: 'm',
+    },
+    { word: to, kind: 'concept' },
+  ],
+});
+
+const withNear = {
+  ...snapshot,
+  relation_types: [{ name: '근처', label: '근처', parameter: { name: '거리', unit: 'm' } }],
+} as unknown as KnowledgeSnapshot;
+
+test('a relation to a concept defined beneath the picture relates to it, never is it as well', async () => {
+  const user = userEvent.setup();
+  const outer = nearReading('역세권', '소비상권 근처인 지역', '소비상권');
+  const inner: DefinitionDraft = {
+    ...drafted,
+    name: '소비상권',
+    meaning: 'R 등급인 영화',
+    structure: {
+      table: 'db.film',
+      conditions: [{ table: 'db.film', column: 'rating', op: '=', value: 'R' }],
+      related_rows: [],
+      unmapped: [],
+    },
+  };
+  vi.spyOn(knowledgeApi, 'draftDefinition')
+    .mockResolvedValueOnce(outer)
+    .mockResolvedValueOnce(inner);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton snapshot={withNear} taken={[]} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(screen.getByLabelText('정의 문장'), outer.meaning);
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  await user.click(await screen.findByRole('button', { name: '소비상권' }));
+  const beneath = screen.getByRole('region', { name: '소비상권 정의' });
+  await user.type(within(beneath).getByLabelText('소비상권 정의 문장'), inner.meaning);
+  await user.click(within(beneath).getByRole('button', { name: '정리하기' }));
+  await screen.findByRole('button', { name: '소비상권 빼기' });
+  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
+  expect(changes.map((c: { term: { term: string } }) => c.term.term)).toEqual([
+    '소비상권',
+    '역세권',
+  ]);
+  // Near one, as when it names one defined before (the server's draft): its relation's
+  // target alone, not a plain use besides it (which would say it is one itself).
+  expect(changes[1].term.structure.uses ?? []).toEqual([]);
+  expect(changes[1].term.structure.relations).toEqual([
+    { relation: '근처', target_kind: 'term', target: '소비상권', value: 500, op: '<=' },
+  ]);
+});
+
+test('a concept defined beneath the picture goes into the draft after the one it relates to', async () => {
+  const user = userEvent.setup();
+  const plain = (name: string, meaning: string): DefinitionDraft => ({
+    ...drafted,
+    name,
+    meaning,
+    structure: { table: null, conditions: [], related_rows: [], unmapped: [meaning] },
+  });
+  vi.spyOn(knowledgeApi, 'draftDefinition')
+    .mockResolvedValueOnce(nearReading('좋은 상권', '역세권 근처', '역세권'))
+    .mockResolvedValueOnce(nearReading('역세권', '역 근처', '역'))
+    .mockResolvedValueOnce(plain('역', '지하철역'));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton snapshot={withNear} taken={[]} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(screen.getByLabelText('정의 문장'), '역세권 근처');
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  for (const [name, sentence] of [
+    ['역세권', '역 근처'],
+    ['역', '지하철역'],
+  ]) {
+    await user.click(await screen.findByRole('button', { name }));
+    const beneath = screen.getByRole('region', { name: `${name} 정의` });
+    await user.type(within(beneath).getByLabelText(`${name} 정의 문장`), sentence);
+    await user.click(within(beneath).getByRole('button', { name: '정리하기' }));
+    await screen.findByRole('button', { name: `${name} 빼기` });
+  }
+  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  const changes = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
+  // Each is in the knowledge when the one related to it is applied (the server checks a
+  // relation's target is there), though none is a use of another.
+  expect(changes.map((c: { term: { term: string } }) => c.term.term)).toEqual([
+    '역',
+    '역세권',
+    '좋은 상권',
+  ]);
+  expect(changes[1].term.structure.uses ?? []).toEqual([]);
+  expect(changes[2].term.structure.uses ?? []).toEqual([]);
+});
+
+test('a concept defined again keeps its other words and other languages unless they are changed', async () => {
+  const user = userEvent.setup();
+  const form = {
+    label: 'Station area',
+    description: 'Films rated R',
+    synonyms: ['station zone'],
+    origin: 'edited',
+    basis: 'b1',
+    needs_review: false,
+  };
+  const prior = {
+    ...snapshot,
+    terms: [
+      {
+        term: '프리미엄 영화',
+        meaning: '대여료가 4.99인 영화',
+        synonyms: ['station area', '역 근처'],
+        refers: [],
+        structure: drafted.structure,
+        i18n: { en: form },
+        meaning_id: 'm1',
+        source: 'person',
+        added_by: 'a',
+        added_at: '2026-11-24T00:00:00Z',
+      },
+    ],
+  } as unknown as KnowledgeSnapshot;
+  vi.spyOn(knowledgeApi, 'draftDefinition').mockResolvedValue(drafted);
+  const defineAgain = () =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DraftProvider projectId="p1" canApply>
+          <ConceptDefineButton
+            snapshot={prior}
+            taken={['프리미엄 영화']}
+            again={{ name: '프리미엄 영화', meaning: '대여료가 4.99인 영화' }}
+          />
+        </DraftProvider>
+      </QueryClientProvider>,
+    );
+  const { unmount } = defineAgain();
+  await user.click(screen.getByRole('button', { name: '프리미엄 영화 다시 정의' }));
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  expect(await screen.findByLabelText('같은 뜻의 다른 말 (쉼표로 구분)')).toHaveValue(
+    'station area, 역 근처',
+  );
+  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  const [kept] = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
+  expect(kept.term).toMatchObject({
+    term: '프리미엄 영화',
+    meaning: drafted.meaning,
+    synonyms: ['station area', '역 근처'],
+    i18n: { en: form },
+    meaning_id: 'm1',
+  });
+  unmount();
+  localStorage.clear();
+  // Its other words changed: as the person wrote them.
+  defineAgain();
+  await user.click(screen.getByRole('button', { name: '프리미엄 영화 다시 정의' }));
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  const words = await screen.findByLabelText('같은 뜻의 다른 말 (쉼표로 구분)');
+  await user.clear(words);
+  await user.type(words, '고급 영화');
+  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  const [edited] = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
+  expect(edited.term.synonyms).toEqual(['고급 영화']);
+});

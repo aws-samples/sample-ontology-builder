@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
+import { ApiError } from '../../lib/api';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { DefinitionsView } from './DefinitionsView';
 
@@ -45,7 +46,10 @@ const shell = (node: ReactNode) => (
   <QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>
 );
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
 
 test('with none defined, the way to define one comes first, with sentences to write like', async () => {
   const user = userEvent.setup();
@@ -132,4 +136,86 @@ test('what the engine reads of those kept is offered and a kind confirmed goes i
     term: { term: '프리미엄 영화', structure: { broader: ['장편 영화'] } },
   });
   expect(await screen.findByText('반영됨')).toBeInTheDocument();
+});
+
+test('a new project with no knowledge applied yet offers defining the first concept', async () => {
+  const user = userEvent.setup();
+  render(shell(<DefinitionsView projectId="p1" snapshot={null} canEdit />));
+  expect(screen.getByText('프리미엄 영화는 대여료가 4.99인 영화')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  expect(screen.getByLabelText('정의 문장')).toBeInTheDocument();
+});
+
+test('the knowledge still read is loading; a read that failed is said, with a way to read again', async () => {
+  const user = userEvent.setup();
+  const { unmount } = render(
+    shell(<DefinitionsView projectId="p1" snapshot={undefined} canEdit />),
+  );
+  expect(screen.queryByRole('button', { name: '개념 정의' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  unmount();
+  const retry = vi.fn();
+  render(
+    shell(
+      <DefinitionsView
+        projectId="p1"
+        snapshot={undefined}
+        error={new ApiError(500, '서버 오류')}
+        onRetry={retry}
+        canEdit
+      />,
+    ),
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent('불러오지 못했습니다');
+  expect(screen.queryByRole('button', { name: '개념 정의' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: '다시 시도' }));
+  expect(retry).toHaveBeenCalled();
+});
+
+test('a kind confirmed of a concept defined again in the draft keeps the new definition, in its place', async () => {
+  const { knowledgeApi } = await import('../../lib/knowledge');
+  const kept = {
+    ...premium,
+    term: '역세권',
+    meaning: 'old definition',
+    structure: {
+      ...premium.structure,
+      conditions: [{ table: 'db.film', column: 'rental_rate', op: '=', value: '0.99' }],
+    },
+  };
+  const broad = { ...premium, term: '좋은 지역', meaning: '좋은 지역' };
+  const again = {
+    ...kept,
+    meaning: 'new definition',
+    structure: {
+      ...kept.structure,
+      conditions: [{ table: 'db.film', column: 'rental_rate', op: '=', value: '4.99' }],
+    },
+  };
+  const other = { kind: 'term.remove', term: '다른 것' };
+  localStorage.setItem(
+    'knoria:draft:p1',
+    JSON.stringify({ base: 3, changes: [{ kind: 'term.add', term: again }, other] }),
+  );
+  vi.spyOn(knowledgeApi, 'definitionInferences').mockResolvedValue([
+    { kind: 'kind_of', term: '역세권', other: '좋은 지역', why: [] },
+  ]);
+  const user = userEvent.setup();
+  const defined = { ...snapshot, terms: [kept, broad] } as unknown as KnowledgeSnapshot;
+  render(shell(<DefinitionsView projectId="p1" snapshot={defined} canEdit />));
+  await user.click(
+    await screen.findByRole('button', { name: '역세권을(를) 좋은 지역의 한 종류로 반영' }),
+  );
+  const { changes } = JSON.parse(localStorage.getItem('knoria:draft:p1')!);
+  // One version of it, where it was: the one defined again, now a kind of the other too.
+  expect(changes).toHaveLength(2);
+  expect(changes[1]).toEqual(other);
+  expect(changes[0]).toMatchObject({
+    kind: 'term.add',
+    term: {
+      term: '역세권',
+      meaning: 'new definition',
+      structure: { conditions: [{ value: '4.99' }], broader: ['좋은 지역'] },
+    },
+  });
 });

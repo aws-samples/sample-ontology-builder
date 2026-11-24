@@ -6,6 +6,7 @@ import {
   emptyDraft,
   parseSavedDraft,
   withChange,
+  withChangeAt,
   withoutChange,
   withoutDecision,
   type SavedDraft,
@@ -25,6 +26,8 @@ export type Draft = {
   /** Records the version the draft is begun on (once, with its first change). */
   begin: (version: number) => void;
   add: (change: Change, fingerprint?: string) => void;
+  /** The change at `index` replaced by `change`, in its place (a later version of it). */
+  replace: (index: number, change: Change) => void;
   fingerprints?: Record<string, string>;
   removeDecision: (key: string) => void;
   remove: (index: number) => void;
@@ -79,6 +82,7 @@ export function DraftProvider({
         fingerprints: draft.fingerprints,
         begin: (version) => setDraft((d) => beginOn(d, version)),
         add: (change, fingerprint) => setDraft((d) => withChange(d, change, fingerprint)),
+        replace: (index, change) => setDraft((d) => withChangeAt(d, index, change)),
         removeDecision: (key) => setDraft((d) => withoutDecision(d, key)),
         remove: (index) => setDraft((d) => withoutChange(d, index)),
         clear: () => setDraft(emptyDraft()),

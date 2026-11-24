@@ -31,14 +31,21 @@ import {
   type UseValues,
   type WordChoices,
 } from './DefinitionWords';
-import { definitionAdd, words as wordsOf } from './knowledge-edits';
+import { draftedTerm } from './knowledge-draft';
+import { definitionAdd, kindOfChange, words as wordsOf } from './knowledge-edits';
 
 /** A concept defined within another's window: the term it will be, and the concepts its own
  * sentence named that nothing says yet (to define next, as the first one's). */
 type Made = { term: TermKnowledge; undefined: string[]; vocabulary: DraftWord[] };
 
-/** `term` referring to those of `made` its sentence named (`wanted`): each in its `uses`, its
- * words no longer left unsaid. */
+/** The defined concepts a structure's relations relate it to (each a relation's target). */
+const relatedTerms = (structure: TermKnowledge['structure']) =>
+  (structure?.relations ?? []).flatMap((r) => (r.target_kind === 'term' ? [r.target] : []));
+
+/** `term` referring to those of `made` its sentence named (`wanted`): each it is made of in
+ * its `uses`, its words no longer left unsaid. One a relation of it relates it to is that
+ * relation's target alone, never a plain use besides it ("소비상권 근처" is near one, not
+ * one itself), as when the word names one defined before (concept_definitions._with_words). */
 function withMade(term: TermKnowledge, wanted: string[], made: Made[]): TermKnowledge {
   const structure = term.structure;
   if (!structure) return term;
@@ -46,11 +53,17 @@ function withMade(term: TermKnowledge, wanted: string[], made: Made[]): TermKnow
     .map((m) => m.term.term)
     .filter((n) => wanted.some((w) => w.toLowerCase() === n.toLowerCase()));
   if (!mine.length) return term;
+  const related = new Set(relatedTerms(structure).map((x) => x.toLowerCase()));
   return {
     ...term,
     structure: {
       ...structure,
-      uses: [...new Set([...(structure.uses ?? []), ...mine])],
+      uses: [
+        ...new Set([
+          ...(structure.uses ?? []),
+          ...mine.filter((n) => !related.has(n.toLowerCase())),
+        ]),
+      ],
       unmapped: structure.unmapped.filter(
         (u) => !mine.some((n) => u.toLowerCase().includes(n.toLowerCase())),
       ),
@@ -58,13 +71,14 @@ function withMade(term: TermKnowledge, wanted: string[], made: Made[]): TermKnow
   };
 }
 
-/** `terms` with each after those of them it is made of (`uses`), deepest first. */
+/** `terms` with each after those of them it is made of (`uses`) or related to (a relation's
+ * target), deepest first: each is there when the next is applied. */
 function madeFirst(terms: TermKnowledge[]): TermKnowledge[] {
   const by = new Map(terms.map((x) => [x.term, x]));
   const out: TermKnowledge[] = [];
   const visit = (term: TermKnowledge, path: string[]) => {
     if (out.includes(term) || path.includes(term.term)) return;
-    for (const used of term.structure?.uses ?? []) {
+    for (const used of [...(term.structure?.uses ?? []), ...relatedTerms(term.structure)]) {
       const inner = by.get(used);
       if (inner) visit(inner, [...path, term.term]);
     }
@@ -105,10 +119,17 @@ export function ConceptDefineButton({
 }) {
   const { t } = useTranslation('knowledge');
   const draft = useDraft();
+  // Defined again: the term as it is now (its latest version in the draft, else the one
+  // kept), its other words to start from and what the sentence does not say of it to keep.
+  const before = again
+    ? (draftedTerm(draft?.changes ?? [], again.name)?.term ??
+      snapshot.terms?.find((x) => x.term.toLowerCase() === again.name.toLowerCase()))
+    : undefined;
+  const beforeWords = before?.synonyms.join(', ') ?? '';
   const [open, setOpen] = useState(false);
   const [text, setText] = useState(again?.meaning ?? '');
   const [name, setName] = useState(again?.name ?? '');
-  const [synonyms, setSynonyms] = useState('');
+  const [synonyms, setSynonyms] = useState(beforeWords);
   // The concepts it is made of, defined here (into the draft before it).
   const [made, setMade] = useState<Made[]>([]);
   // The one being defined beneath the picture.
@@ -134,7 +155,7 @@ export function ConceptDefineButton({
     setOpen(false);
     setText(again?.meaning ?? '');
     setName(again?.name ?? '');
-    setSynonyms('');
+    setSynonyms(beforeWords);
     setMade([]);
     setDefining(null);
     setSaid({});
@@ -243,9 +264,7 @@ export function ConceptDefineButton({
   );
   const broader = confirmed.filter((i) => self(i.term)).map((i) => i.other);
   // A kept concept the engine reads as a kind of this one, confirmed: it says so after this.
-  const narrower = confirmed
-    .filter((i) => self(i.other))
-    .flatMap((i) => snapshot.terms?.filter((x) => x.term === i.term) ?? []);
+  const narrower = confirmed.filter((i) => self(i.other)).map((i) => i.term);
   const save = () => {
     if (!found || !name.trim() || contradicts) return;
     // The named things and relations kept as new first, then the ones it is made of, each
@@ -253,24 +272,27 @@ export function ConceptDefineButton({
     for (const change of making) draft.add(change);
     for (const term of madeFirst(linked)) draft.add({ kind: 'term.add', term });
     const kept = broader.length ? { ...found, structure: { ...found.structure, broader } } : found;
-    draft.add(definitionAdd(kept, { name, synonyms }, new Date()));
-    for (const term of narrower)
-      draft.add({
-        kind: 'term.add',
-        term: {
-          ...term,
-          structure: {
-            ...term.structure!,
-            broader: [...new Set([...(term.structure!.broader ?? []), name.trim()])],
-          },
-        },
-      });
+    // Under its own name it is the one defined again (another name is a new one).
+    const same = before && before.term.toLowerCase() === name.trim().toLowerCase();
+    draft.add(definitionAdd(kept, { name, synonyms }, new Date(), same ? before : undefined));
+    // Each on its latest version (one defined again in the draft is kept, in its place).
+    for (const term of narrower) {
+      const taken = kindOfChange(draft.changes, snapshot.terms ?? [], term, name.trim());
+      if (!taken) continue;
+      if (taken.index === null) draft.add(taken.change);
+      else draft.replace(taken.index, taken.change);
+    }
     close();
+  };
+  // Opened: a concept defined again starts from its other words as they are now.
+  const begin = () => {
+    setSynonyms(beforeWords);
+    setOpen(true);
   };
   return (
     <>
       {prominent ? (
-        <Button onClick={() => setOpen(true)}>
+        <Button onClick={begin}>
           <Sparkles size={15} aria-hidden="true" />
           {t('define.button')}
         </Button>
@@ -279,7 +301,7 @@ export function ConceptDefineButton({
           type="button"
           className="edit-button define-button"
           aria-label={again ? t('define.againLabel', { name: again.name }) : undefined}
-          onClick={() => setOpen(true)}
+          onClick={begin}
         >
           <Sparkles size={13} aria-hidden="true" />
           {again ? t('define.again') : t('define.button')}

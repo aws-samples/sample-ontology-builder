@@ -124,6 +124,7 @@ export function ProjectPage() {
   const webData = retainedData(webSources);
   const sourcePage = retainedData(sourceKnowledge);
   const reviewSettings = retainedData(registrySettings);
+  const activeKnowledge = retainedData(knowledge);
   const collectionRows = collectionData?.collections ?? [];
   const documentsReady =
     Boolean(documentData?.some((doc) => doc.analysis_version != null)) ||
@@ -151,7 +152,12 @@ export function ProjectPage() {
       ? documentLibrary(documentData, collectionRows, webData?.sources ?? []).length
       : undefined,
     t,
-    knowledge.data ? (knowledge.data.snapshot.terms ?? []).length : undefined,
+    // None applied yet is none defined, not one still being read.
+    knowledge.data === null
+      ? 0
+      : knowledge.data
+        ? (knowledge.data.snapshot.terms ?? []).length
+        : undefined,
   );
   return (
     <AnswerWordingProject.Provider value={answerTranslationEnabled() ? projectId : null}>
@@ -226,7 +232,10 @@ export function ProjectPage() {
             origin={modal?.origin ?? {}}
             items={items}
             sources={sources.data?.sources}
-            snapshot={knowledge.data?.snapshot}
+            // None applied yet (null) is told apart from still reading it and from failing to.
+            snapshot={activeKnowledge === null ? null : activeKnowledge?.snapshot}
+            snapshotError={knowledge.isError ? knowledge.error : undefined}
+            onRetrySnapshot={() => void knowledge.refetch()}
             canEdit={role !== 'viewer'}
             canManage={role === 'owner'}
             onSelect={(selected) => setModal((current) => current && { ...current, selected })}
