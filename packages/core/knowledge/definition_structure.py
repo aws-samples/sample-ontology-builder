@@ -224,8 +224,10 @@ class DefinedWord(BaseModel):
     word: str = Field(description="its bare name in the sentence's language")
     kind: Literal["concept", "individual", "relation"] = Field(
         description=(
-            "concept: a kind of things (역세권, 소비상권); individual: one named thing (스타벅스 "
-            "the brand, 강남역); relation: what puts two things together (근처, 포함)"
+            "concept: a kind of things (역세권, 소비상권); individual: one named thing "
+            "(스타벅스 the brand, 강남역); relation: what puts two things together, named by a "
+            "noun or a verb (근처, 거리, 포함, 담당), never a particle or an ending (으로부터, "
+            "에서, 의, from)"
         )
     )
     vague: Vague | None = Field(
@@ -270,7 +272,16 @@ class NamedDefinition(StructuredDefinition):
         description=(
             "each relation the sentence puts what it defines in: the relation's word, what it "
             "relates to, and the value the sentence states for it (스타벅스 근처 500m: 근처, "
-            "스타벅스, 500, m)"
+            "스타벅스, 500, m; 역으로부터 500m 이내: 거리, 역, 500, m). Every relation of words is "
+            "in one"
+        ),
+    )
+    # Its own words only here: a reading of a person's sentence keeps no note of the model's.
+    unmapped: list[str] = Field(
+        default=[],
+        description=(
+            "the parts with no column to say them, each in the sentence's own words only, no "
+            "explanation or note added"
         ),
     )
 

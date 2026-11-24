@@ -422,3 +422,20 @@ def test_a_definition_s_relations_are_to_items_the_knowledge_holds():
         apply_changes(kept, [IndividualRemove(name="스타벅스")])
     with pytest.raises(EditError, match="근처"):
         apply_changes(SNAPSHOT, [TermAdd(term=good)])
+
+
+def test_a_relation_relating_nothing_is_no_relation_of_it():
+    def reading(*a):
+        return NamedDefinition(
+            name="역세권",
+            mapped=False,
+            unmapped=["역으로부터 500m 내"],
+            # A particle the model read as a relation, relating nothing.
+            words=[
+                DefinedWord(word="으로부터", kind="relation"),
+                DefinedWord(word="역", kind="individual"),
+            ],
+        )
+
+    found = draft(SNAPSHOT, "역세권은 역으로부터 500m 내", reading)
+    assert [w.word for w in found.vocabulary] == ["역"]
