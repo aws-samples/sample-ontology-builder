@@ -355,3 +355,18 @@ def test_a_word_of_a_definition_is_looked_up_among_its_kinds_by_words_and_meanin
     assert search.lookup(known, "가까이", ["relation"]) == [("relation", "근처")]
     seeds = search.find(known, "Starbucks 근처 매장")
     assert not any(" individual " in r or " relation " in r for r in seeds.reasons)
+
+
+def test_a_definition_s_lookup_asks_an_index_behind_up_once_a_version():
+    search, _ = service([])
+    search.index(snapshot(version=1))
+    requested: list[str] = []
+    runner = runner_with(search, requested)
+    runner.index_current("p", 1)
+    assert requested == []  # current: nothing asked
+    runner.index_current("p", 2)
+    runner.index_current("p", 2)
+    assert requested == ["p"]
+    # A question on the same version asks it no more.
+    runner._searched("p", snapshot(version=2), "revisit")
+    assert requested == ["p"]
