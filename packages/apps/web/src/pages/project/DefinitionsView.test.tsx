@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, expect, test } from 'vitest';
@@ -75,8 +75,35 @@ test('a definition in the draft is drawn among them, marked as not reviewed yet'
   );
   render(shell(<DefinitionsView projectId="p1" snapshot={snapshot} canEdit />));
   expect(screen.getByLabelText('프리미엄 영화의 정의')).toHaveTextContent('대여 요금 = 4.99');
-  expect(screen.getByText('검토 전')).toBeInTheDocument();
+  const list = screen.getByRole('navigation', { name: '정의한 개념' });
+  expect(within(list).getByRole('button', { name: /프리미엄 영화/ })).toHaveTextContent('검토 전');
   expect(screen.queryByText(/아직 정의한 개념이 없어요/)).toBeNull();
+});
+
+test('the list stays beside the one picked: one drawn at a time, with what is inferred of it', async () => {
+  const { knowledgeApi } = await import('../../lib/knowledge');
+  const { vi } = await import('vitest');
+  const dormant = {
+    ...premium,
+    term: '고급 영화',
+    meaning: '고급 영화는 대여료가 4.99인 영화',
+  };
+  const defined = { ...snapshot, terms: [premium, dormant] } as unknown as KnowledgeSnapshot;
+  vi.spyOn(knowledgeApi, 'definitionInferences').mockResolvedValue([
+    { kind: 'same', term: '고급 영화', other: '프리미엄 영화', why: [] },
+  ]);
+  const user = userEvent.setup();
+  render(shell(<DefinitionsView projectId="p1" snapshot={defined} canEdit />));
+  // The newest first, drawn; the other only listed.
+  expect(screen.getByLabelText('고급 영화의 정의')).toBeInTheDocument();
+  expect(screen.queryByLabelText('프리미엄 영화의 정의')).toBeNull();
+  const list = screen.getByRole('navigation', { name: '정의한 개념' });
+  await user.click(within(list).getByRole('button', { name: /프리미엄 영화/ }));
+  expect(screen.getByLabelText('프리미엄 영화의 정의')).toBeInTheDocument();
+  expect(screen.queryByLabelText('고급 영화의 정의')).toBeNull();
+  expect(await screen.findByRole('region', { name: '추론' })).toHaveTextContent(
+    '고급 영화와(과) 프리미엄 영화는 같은 정의예요',
+  );
 });
 
 test('what the engine reads of those kept is offered and a kind confirmed goes into the draft', async () => {

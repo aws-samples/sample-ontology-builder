@@ -1,4 +1,5 @@
-import { Download, Sparkles } from 'lucide-react';
+import { ArrowLeft, Download, Network, Sparkles } from 'lucide-react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
@@ -9,6 +10,8 @@ import {
   shown,
   type InferenceSaid,
   type KnowledgeSnapshot,
+  type RelationType,
+  type TermKnowledge,
 } from '../../lib/knowledge';
 import { ConceptDefineButton } from '../source/ConceptDefine';
 import { DefinitionInferences } from '../source/DefinitionInferences';
@@ -96,18 +99,64 @@ function Definitions({
       .map((term) => ({ term, pending: false })),
   ];
   const taken = known.map((x) => x.term);
+  // One drawn at a time, beside the list: the one picked, or the newest put into the draft,
+  // or the first. On a narrow window the list and the one picked take turns.
+  const [picked, setPicked] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const names = drafted.map((x) => x.term);
+  const [seen, setSeen] = useState(names);
+  if (names.join('\n') !== seen.join('\n')) {
+    const added = names.find((x) => !seen.includes(x));
+    setSeen(names);
+    if (added) setPicked(added);
+  }
+  const current = terms.find((x) => x.term.term === picked) ?? terms[0];
+  const said = (term: (typeof terms)[number]['term']) =>
+    shown({
+      label: term.term,
+      description: term.meaning,
+      synonyms: term.synonyms,
+      i18n: term.i18n,
+    });
+  const all = inferences.data ?? [];
+  const about = (name: string) => all.filter((i) => i.term === name || i.other === name);
   return (
-    <div className="definitions-view">
-      {canEdit && (
-        <div className="definitions-start">
+    <div className="definitions-view" data-reading={reading || undefined}>
+      <header className="definitions-head">
+        {canEdit && (
           <span className="definitions-start-mark" aria-hidden="true">
             <Sparkles size={18} />
           </span>
-          <p>{t('define.lead')}</p>
-          <ConceptDefineButton snapshot={snapshot} taken={taken} prominent />
+        )}
+        <div className="definitions-head-text">
+          {canEdit && <p>{t('define.lead')}</p>}
+          {known.some((x) => x.structure) && (
+            <div className="definitions-export">
+              <span>{t('define.export.lead')}</span>
+              {(['owl', 'shacl'] as const).map((form) => (
+                <button
+                  key={form}
+                  type="button"
+                  className="definitions-export-button"
+                  onClick={async () => {
+                    const text = await knowledgeApi.exportDefinitions(projectId, form);
+                    const link = document.createElement('a');
+                    link.href = URL.createObjectURL(new Blob([text], { type: 'text/turtle' }));
+                    link.download = `definitions-${form}.ttl`;
+                    link.click();
+                    URL.revokeObjectURL(link.href);
+                  }}
+                >
+                  <Download size={12} aria-hidden="true" />
+                  {t(`define.export.${form}`)}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-      )}
-      {terms.length === 0 ? (
+        {canEdit && <ConceptDefineButton snapshot={snapshot} taken={taken} prominent />}
+      </header>
+      {terms.length === 0 || !current ? (
         <div className="definitions-empty">
           <p>{t('define.empty')}</p>
           <ul>
@@ -117,89 +166,142 @@ function Definitions({
           </ul>
         </div>
       ) : (
-        <ul className="definitions-list">
-          {terms.map(({ term, pending }, i) => {
-            const said = shown({
-              label: term.term,
-              description: term.meaning,
-              synonyms: term.synonyms,
-              i18n: term.i18n,
-            });
-            return (
-              <motion.li
-                key={`${pending ? 'draft' : 'kept'}:${term.term}`}
-                className="definitions-item"
-                data-pending={pending || undefined}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0, transition: { ...spring.gentle, delay: i * 0.04 } }}
-              >
-                <div className="definitions-item-head">
-                  <strong>{said.label || term.term}</strong>
-                  {pending ? (
-                    <em className="definitions-pending">{t('define.pending')}</em>
-                  ) : (
-                    canEdit && (
-                      <ConceptDefineButton
-                        snapshot={snapshot}
-                        taken={[term.term]}
-                        again={{ name: term.term, meaning: term.meaning }}
-                      />
-                    )
-                  )}
-                </div>
-                {term.structure ? (
-                  <DefinitionTree
-                    name={said.label || term.term}
-                    structure={term.structure}
-                    parent={definitionParent(snapshot, term.structure.table)}
-                    snapshot={snapshot}
-                    terms={drafted}
-                    relationTypes={draftedKinds}
-                  />
-                ) : (
-                  <p className="definitions-meaning">{said.description}</p>
-                )}
-                {said.synonyms.length > 0 && (
-                  <p className="chips">
-                    {said.synonyms.map((s) => (
-                      <span key={s}>{s}</span>
-                    ))}
-                  </p>
-                )}
-              </motion.li>
-            );
-          })}
-        </ul>
-      )}
-      {known.some((x) => x.structure) && (
-        <div className="definitions-export">
-          <span>{t('define.export.lead')}</span>
-          {(['owl', 'shacl'] as const).map((form) => (
-            <button
-              key={form}
-              type="button"
-              className="edit-button"
-              onClick={async () => {
-                const text = await knowledgeApi.exportDefinitions(projectId, form);
-                const link = document.createElement('a');
-                link.href = URL.createObjectURL(new Blob([text], { type: 'text/turtle' }));
-                link.download = `definitions-${form}.ttl`;
-                link.click();
-                URL.revokeObjectURL(link.href);
-              }}
-            >
-              <Download size={13} aria-hidden="true" />
-              {t(`define.export.${form}`)}
-            </button>
-          ))}
+        <div className="definitions-body">
+          <nav className="definitions-index" aria-label={t('define.section')}>
+            <span className="definitions-index-title">
+              {t('define.section')} <em>{terms.length}</em>
+            </span>
+            <ul>
+              {terms.map(({ term, pending }) => {
+                const words = said(term);
+                const inferred = about(term.term).length;
+                return (
+                  <li key={`${pending ? 'draft' : 'kept'}:${term.term}`}>
+                    <button
+                      type="button"
+                      className="definitions-index-item"
+                      aria-current={term.term === current.term.term || undefined}
+                      data-pending={pending || undefined}
+                      onClick={() => {
+                        setPicked(term.term);
+                        setReading(true);
+                      }}
+                    >
+                      <span className="definitions-index-name">
+                        <strong>{words.label || term.term}</strong>
+                        {pending && <em className="definitions-pending">{t('define.pending')}</em>}
+                        {inferred > 0 && (
+                          <span
+                            className="definitions-index-inferred"
+                            title={t('define.inferred.title')}
+                          >
+                            <Network size={11} aria-hidden="true" />
+                            {inferred}
+                          </span>
+                        )}
+                      </span>
+                      <span className="definitions-index-meaning">{words.description}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+          <Detail
+            key={`${current.pending ? 'draft' : 'kept'}:${current.term.term}`}
+            {...current}
+            said={said(current.term)}
+            snapshot={snapshot}
+            canEdit={canEdit}
+            drafted={drafted}
+            draftedKinds={draftedKinds}
+            inferences={about(current.term.term)}
+            taken={takenKinds}
+            onTake={canEdit ? take : undefined}
+            onBack={() => setReading(false)}
+          />
         </div>
       )}
-      <DefinitionInferences
-        inferences={inferences.data ?? []}
-        taken={takenKinds}
-        onTake={canEdit ? take : undefined}
-      />
       <DraftBar projectId={projectId} snapshot={snapshot} />
     </div>
+  );
+}
+
+/** The one picked, drawn whole: its name, its picture, its other words, what is inferred of it. */
+function Detail({
+  term,
+  pending,
+  said,
+  snapshot,
+  canEdit,
+  drafted,
+  draftedKinds,
+  inferences,
+  taken,
+  onTake,
+  onBack,
+}: {
+  term: TermKnowledge;
+  pending: boolean;
+  said: ReturnType<typeof shown>;
+  snapshot: KnowledgeSnapshot;
+  canEdit: boolean;
+  drafted: TermKnowledge[];
+  draftedKinds: RelationType[];
+  inferences: InferenceSaid[];
+  taken: Set<string>;
+  onTake?: (inference: InferenceSaid) => void;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation('knowledge');
+  const name = said.label || term.term;
+  return (
+    <motion.article
+      className="definitions-detail"
+      data-pending={pending || undefined}
+      aria-label={name}
+      initial={{ opacity: 0, x: 8 }}
+      animate={{ opacity: 1, x: 0, transition: spring.gentle }}
+    >
+      <button type="button" className="definitions-back" onClick={onBack}>
+        <ArrowLeft size={14} aria-hidden="true" />
+        {t('define.section')}
+      </button>
+      <div className="definitions-item-head">
+        <h3>{name}</h3>
+        {pending ? (
+          <em className="definitions-pending">{t('define.pending')}</em>
+        ) : (
+          canEdit && (
+            <ConceptDefineButton
+              snapshot={snapshot}
+              taken={[term.term]}
+              again={{ name: term.term, meaning: term.meaning }}
+            />
+          )
+        )}
+      </div>
+      {term.structure && <p className="definitions-meaning">{said.description}</p>}
+      {term.structure ? (
+        <DefinitionTree
+          name={name}
+          structure={term.structure}
+          parent={definitionParent(snapshot, term.structure.table)}
+          snapshot={snapshot}
+          terms={drafted}
+          relationTypes={draftedKinds}
+        />
+      ) : (
+        <p className="definitions-meaning">{said.description}</p>
+      )}
+      {said.synonyms.length > 0 && (
+        <p className="chips">
+          {said.synonyms.map((s) => (
+            <span key={s}>{s}</span>
+          ))}
+        </p>
+      )}
+      <DefinitionInferences inferences={inferences} taken={taken} onTake={onTake} />
+    </motion.article>
   );
 }
