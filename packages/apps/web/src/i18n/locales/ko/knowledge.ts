@@ -433,6 +433,28 @@ export default {
     incomplete: '번역이 끝났지만 {{count}}개가 남았습니다. 다시 시도할 수 있습니다.',
   },
   define: {
+    export: {
+      lead: '온톨로지로 내려받기',
+      owl: 'OWL',
+      shacl: 'SHACL 규칙',
+    },
+    inferred: {
+      why: {
+        range: '{{first}}: 범위가 겹치지 않음',
+        value_out: '{{first}}: 값 {{second}}이(가) 범위 밖',
+        values: '{{first}}: 같을 수 없는 값',
+        rows: '{{first}}: 행이 있어야 하면서 없어야 함',
+        tables: '서로 다른 테이블의 행',
+      },
+      title: '추론',
+      kind_of: '{{term}}은(는) {{other}}의 한 종류예요',
+      same: '{{term}}와(과) {{other}}는 같은 정의예요',
+      contradiction: '{{term}}의 정의가 서로 맞지 않아요: {{why}}',
+      mark: '추론',
+      take: '반영',
+      takeLabel: '{{term}}을(를) {{other}}의 한 종류로 반영',
+      taken: '반영됨',
+    },
     relates: '{{target}} {{relation}}{{value}}',
     words: {
       title: '개체와 관계',

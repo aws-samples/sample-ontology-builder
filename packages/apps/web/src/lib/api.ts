@@ -132,6 +132,24 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/** A response that is text, not JSON (a Turtle file), read as `request` reads JSON. */
+export async function requestText(path: string): Promise<string> {
+  const token = accessToken();
+  const response = await fetch(`/api${path}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
+  if (response.status === 401) signInAgain();
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(
+      response.status,
+      errorMessage(body?.detail) || response.statusText,
+      body?.detail,
+    );
+  }
+  return response.text();
+}
+
 /**
  * A page of a value too large for one response (knoria_api.knowledge KnowledgePage, as
  * mcp_contract.data.page makes it): the whole value as `data`, or `chunk` (base64) of its

@@ -1,0 +1,291 @@
+"""The concepts people defined, published as ontology (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §8): an
+OWL 2 DL graph of their class expressions and the named things they speak of, and a SHACL graph
+of what OWL's open world cannot say (rows that must, or must not, exist).
+
+Apart from `rdf.ontology_graph` on purpose: Ontop reads that one, an OWL 2 QL ontology, and an
+intersection or a datatype restriction is no QL axiom; these graphs are read by people and
+other tools (a reasoner, a validator), served on request for what the asker may read.
+
+The same IRIs as the ontology's: a defined concept is its `term/…` node (there a SKOS concept,
+here an `owl:Class` too: OWL 2 punning), a table its class, a column its property, a relation
+its relation type's property, a named thing `individual/…`.
+
+- `C ≡ table ∩ parts` (`owl:equivalentClass` to an `owl:intersectionOf`): its table's class;
+  each condition a restriction on the column's property (`=`: `owl:hasValue`; `in`:
+  `owl:someValuesFrom` a data range of the values; a bound: a datatype restriction with an
+  `xsd` facet); each concept it is made of, its class; each relation a restriction on the
+  relation's property to the named thing (`owl:hasValue`) or the concept's class
+  (`owl:someValuesFrom`), the value its use holds annotated on it (`kn:threshold`, `kn:unit`).
+- What it is a kind of by a person's word (`broader`): `rdfs:subClassOf`.
+- A condition OWL does not say (`like`, a comparison of columns), words no column says, and rows
+  required or barred: annotated (`kn:condition`, `kn:unsaid`), rows as SHACL below.
+- A named thing: `owl:NamedIndividual`, of the class it is one of, with its words.
+- SHACL: a node shape per defined concept with rows required or barred, targeting its class, a
+  SPARQL constraint over the join from the other table's rows to its own (`$this`), within the
+  days said of their time column (from the day the shape is validated, `NOW()`).
+"""
+
+from rdflib import BNode, Graph, Literal, Namespace, URIRef
+from rdflib.collection import Collection
+from rdflib.namespace import OWL, RDF, RDFS, SKOS, XSD
+
+from core.knowledge.model import (
+    DefinitionCondition,
+    DefinitionRelated,
+    KnowledgeSnapshot,
+    TermKnowledge,
+)
+from core.knowledge.rdf import (
+    KN,
+    _local,
+    _ns,
+    column_property,
+    concept_class,
+    join_property,
+    relation_type_property,
+    table_class,
+)
+
+SH = Namespace("http://www.w3.org/ns/shacl#")
+_FACETS = {
+    ">": XSD.minExclusive,
+    ">=": XSD.minInclusive,
+    "<": XSD.maxExclusive,
+    "<=": XSD.maxInclusive,
+}
+
+
+def term_class(snapshot: KnowledgeSnapshot, term: str) -> URIRef:
+    return _ns(snapshot)[f"term/{_local(term, snapshot)}"]
+
+
+def individual_iri(snapshot: KnowledgeSnapshot, name: str) -> URIRef:
+    return _ns(snapshot)[f"individual/{_local(name, snapshot)}"]
+
+
+def _datatype(snapshot: KnowledgeSnapshot, condition: DefinitionCondition) -> URIRef:
+    table = next((t for t in snapshot.tables if t.id == condition.table), None)
+    column = next((c for c in table.columns if c.name == condition.column), None) if table else None
+    kind = (column.type if column else "").lower()
+    if kind.startswith(("int", "bigint", "smallint", "tinyint")):
+        return XSD.integer
+    if kind.startswith(("double", "float", "real", "decimal")):
+        return XSD.decimal
+    if kind.startswith("date"):
+        return XSD.date
+    if kind.startswith("timestamp"):
+        return XSD.dateTime
+    if kind.startswith("bool"):
+        return XSD.boolean
+    return XSD.string
+
+
+def _literal(value: str, datatype: URIRef) -> Literal:
+    return Literal(value) if datatype == XSD.string else Literal(value, datatype=datatype)
+
+
+def _list(g: Graph, items: list) -> BNode:
+    head = BNode()
+    Collection(g, head, items)
+    return head
+
+
+def _restriction(g: Graph, prop: URIRef, how: URIRef, what) -> BNode:
+    node = BNode()
+    g.add((node, RDF.type, OWL.Restriction))
+    g.add((node, OWL.onProperty, prop))
+    g.add((node, how, what))
+    return node
+
+
+def _condition(
+    g: Graph, snapshot: KnowledgeSnapshot, condition: DefinitionCondition
+) -> BNode | None:
+    prop = column_property(snapshot, condition.table, condition.column)
+    datatype = _datatype(snapshot, condition)
+    op = condition.op.lower()
+    values = condition.value if isinstance(condition.value, list) else [condition.value]
+    if op == "=":
+        return _restriction(g, prop, OWL.hasValue, _literal(values[0], datatype))
+    if op == "in":
+        rng = BNode()
+        g.add((rng, RDF.type, RDFS.Datatype))
+        g.add((rng, OWL.oneOf, _list(g, [_literal(v, datatype) for v in values])))
+        return _restriction(g, prop, OWL.someValuesFrom, rng)
+    facets: list[tuple[URIRef, str]] = []
+    if op in _FACETS:
+        facets = [(_FACETS[op], values[0])]
+    elif op == "between" and len(values) == 2:
+        facets = [(XSD.minInclusive, values[0]), (XSD.maxInclusive, values[1])]
+    if not facets:
+        return None
+    rng = BNode()
+    g.add((rng, RDF.type, RDFS.Datatype))
+    g.add((rng, OWL.onDatatype, datatype))
+    restrictions = []
+    for facet, value in facets:
+        f = BNode()
+        g.add((f, facet, _literal(value, datatype)))
+        restrictions.append(f)
+    g.add((rng, OWL.withRestrictions, _list(g, restrictions)))
+    return _restriction(g, prop, OWL.someValuesFrom, rng)
+
+
+def _said(condition: DefinitionCondition) -> str:
+    values = condition.value if isinstance(condition.value, list) else [condition.value]
+    return f"{condition.table}.{condition.column} {condition.op} {', '.join(values)}"
+
+
+def _rows(related: DefinitionRelated) -> str:
+    where = "; ".join(_said(c) for c in related.conditions)
+    within = f" within {related.within_days} days" if related.within_days else ""
+    return f"{'no ' if related.absent else ''}rows of {related.table}{within}" + (
+        f" ({where})" if where else ""
+    )
+
+
+def definitions_graph(snapshot: KnowledgeSnapshot) -> Graph:
+    """The OWL 2 DL graph of the defined concepts and the named things (module doc)."""
+    g = Graph()
+    for prefix, ns in (("owl", OWL), ("skos", SKOS), ("kn", KN), ("p", _ns(snapshot))):
+        g.bind(prefix, ns)
+    base = snapshot.base_language
+    units = {r.name: r.parameter for r in snapshot.relation_types if r.parameter}
+    for individual in snapshot.individuals:
+        node = individual_iri(snapshot, individual.name)
+        g.add((node, RDF.type, OWL.NamedIndividual))
+        g.add((node, SKOS.prefLabel, Literal(individual.name, lang=base)))
+        g.add((node, RDFS.label, Literal(individual.name, lang=base)))
+        for synonym in individual.synonyms:
+            g.add((node, SKOS.altLabel, Literal(synonym, lang=base)))
+        if individual.description:
+            g.add((node, SKOS.definition, Literal(individual.description, lang=base)))
+        if individual.kind_of:
+            kind = (
+                concept_class(snapshot, individual.kind_of)
+                if any(c.name == individual.kind_of for c in snapshot.concepts)
+                else term_class(snapshot, individual.kind_of)
+            )
+            g.add((node, RDF.type, kind))
+    for relation in snapshot.relation_types:
+        if relation.parameter is None:
+            continue
+        prop = relation_type_property(snapshot.project_id, relation.name)
+        g.add((prop, RDF.type, OWL.ObjectProperty))
+        g.add((prop, RDFS.label, Literal(relation.label, lang=base)))
+        g.add((prop, KN.parameterUnit, Literal(relation.parameter.unit)))
+        if relation.parameter.default is not None:
+            g.add((prop, KN.parameterDefault, Literal(relation.parameter.default)))
+    for term in snapshot.terms:
+        if term.structure is not None:
+            _defined(g, snapshot, term, units)
+    return g
+
+
+def _defined(g: Graph, snapshot: KnowledgeSnapshot, term: TermKnowledge, units: dict) -> None:
+    structure = term.structure
+    assert structure is not None
+    base = snapshot.base_language
+    node = term_class(snapshot, term.term)
+    g.add((node, RDF.type, OWL.Class))
+    g.add((node, RDFS.label, Literal(term.term, lang=base)))
+    g.add((node, SKOS.definition, Literal(term.meaning, lang=base)))
+    parts: list = []
+    if structure.table:
+        parts.append(table_class(snapshot, structure.table))
+    for condition in structure.conditions:
+        restriction = _condition(g, snapshot, condition)
+        if restriction is None:
+            g.add((node, KN.condition, Literal(_said(condition))))
+        else:
+            parts.append(restriction)
+    for used in structure.uses:
+        parts.append(term_class(snapshot, used))
+    for related in structure.relations:
+        prop = relation_type_property(snapshot.project_id, related.relation)
+        restriction = (
+            _restriction(g, prop, OWL.hasValue, individual_iri(snapshot, related.target))
+            if related.target_kind == "individual"
+            else _restriction(
+                g,
+                prop,
+                OWL.someValuesFrom,
+                concept_class(snapshot, related.target)
+                if related.target_kind == "concept"
+                else term_class(snapshot, related.target),
+            )
+        )
+        if related.value is not None:
+            g.add((restriction, KN.threshold, Literal(related.value)))
+            parameter = units.get(related.relation)
+            if parameter is not None:
+                g.add((restriction, KN.unit, Literal(parameter.unit)))
+        parts.append(restriction)
+    for words in structure.unmapped:
+        g.add((node, KN.unsaid, Literal(words, lang=base)))
+    for related in structure.related_rows:
+        g.add((node, KN.rows, Literal(_rows(related))))
+    for broader in structure.broader:
+        g.add((node, RDFS.subClassOf, term_class(snapshot, broader)))
+    if len(parts) == 1:
+        g.add((node, OWL.equivalentClass, parts[0]))
+    elif parts:
+        expression = BNode()
+        g.add((expression, RDF.type, OWL.Class))
+        g.add((expression, OWL.intersectionOf, _list(g, parts)))
+        g.add((node, OWL.equivalentClass, expression))
+
+
+def shapes_graph(snapshot: KnowledgeSnapshot) -> Graph:
+    """The SHACL graph of the rows the defined concepts require or bar (module doc)."""
+    g = Graph()
+    for prefix, ns in (("sh", SH), ("kn", KN), ("p", _ns(snapshot))):
+        g.bind(prefix, ns)
+    for term in snapshot.terms:
+        structure = term.structure
+        if structure is None or not structure.related_rows or not structure.table:
+            continue
+        shape = _ns(snapshot)[f"shape/{_local(term.term, snapshot)}"]
+        g.add((shape, RDF.type, SH.NodeShape))
+        g.add((shape, SH.targetClass, term_class(snapshot, term.term)))
+        g.add((shape, RDFS.label, Literal(term.term, lang=snapshot.base_language)))
+        for related in structure.related_rows:
+            join = next(
+                (
+                    j
+                    for j in snapshot.joins
+                    if j.child_table == related.table and j.parent_table == structure.table
+                ),
+                None,
+            )
+            if join is None:
+                # No join from those rows to its own: said, not checked.
+                g.add((shape, KN.rows, Literal(_rows(related))))
+                continue
+            found = [f"?r <{join_property(snapshot, join.id)}> $this ."]
+            if related.within_days and related.time_column:
+                time = column_property(snapshot, related.table, related.time_column)
+                found += [
+                    f"?r <{time}> ?t .",
+                    f'FILTER (?t >= NOW() - "P{related.within_days}D"^^<{XSD.dayTimeDuration}>)',
+                ]
+            for condition in related.conditions:
+                restriction = column_property(snapshot, condition.table, condition.column)
+                values = condition.value if isinstance(condition.value, list) else [condition.value]
+                if condition.op in ("=", "in"):
+                    said = ", ".join(f'"{v}"' for v in values)
+                    var = f"?v{len(found)}"
+                    found += [f"?r <{restriction}> {var} .", f"FILTER (STR({var}) IN ({said}))"]
+            body = "\n  ".join(found)
+            # A violation is a row barred that exists, or rows required that do not.
+            select = (
+                f"SELECT $this WHERE {{\n  {body}\n}}"
+                if related.absent
+                else f"SELECT $this WHERE {{\n  FILTER NOT EXISTS {{\n  {body}\n  }}\n}}"
+            )
+            constraint = BNode()
+            g.add((shape, SH.sparql, constraint))
+            g.add((constraint, RDF.type, SH.SPARQLConstraint))
+            g.add((constraint, SH.message, Literal(_rows(related))))
+            g.add((constraint, SH.select, Literal(select)))
+    return g

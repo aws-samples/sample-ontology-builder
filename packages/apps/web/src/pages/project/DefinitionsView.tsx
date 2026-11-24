@@ -1,9 +1,17 @@
-import { Sparkles } from 'lucide-react';
+import { Download, Sparkles } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { spring } from '../../components/motion';
-import { definitionParent, shown, type KnowledgeSnapshot } from '../../lib/knowledge';
+import {
+  definitionParent,
+  knowledgeApi,
+  shown,
+  type InferenceSaid,
+  type KnowledgeSnapshot,
+} from '../../lib/knowledge';
 import { ConceptDefineButton } from '../source/ConceptDefine';
+import { DefinitionInferences } from '../source/DefinitionInferences';
 import { DefinitionTree } from '../source/DefinitionTree';
 import { DraftBar } from '../source/DraftBar';
 import { DraftProvider, useDraft } from '../source/DraftContext';
@@ -45,6 +53,34 @@ function Definitions({
   const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const known = snapshot.terms ?? [];
+  // What the engine reads of those kept: a kind of which (offered), the same, no thing.
+  const inferences = useQuery({
+    queryKey: ['definition-inferences', projectId, snapshot.version],
+    queryFn: () => knowledgeApi.definitionInferences(projectId),
+    enabled: known.some((x) => x.structure),
+  });
+  // A kind confirmed: the term again, said a kind of the other (its broader), into the draft.
+  const takenKinds = new Set(
+    (draft?.changes ?? []).flatMap((c) =>
+      c.kind === 'term.add'
+        ? (c.term.structure?.broader ?? []).map((b) => `kind_of|${c.term.term}|${b}`)
+        : [],
+    ),
+  );
+  const take = (i: InferenceSaid) => {
+    const term = known.find((x) => x.term === i.term);
+    if (!term?.structure || !draft) return;
+    draft.add({
+      kind: 'term.add',
+      term: {
+        ...term,
+        structure: {
+          ...term.structure,
+          broader: [...new Set([...(term.structure.broader ?? []), i.other])],
+        },
+      },
+    });
+  };
   // Those in the draft, not applied yet: drawn first, each in place of the one it redefines.
   const drafted = (draft?.changes ?? []).flatMap((c) => (c.kind === 'term.add' ? [c.term] : []));
   const waiting = new Set(drafted.map((x) => x.term));
@@ -130,6 +166,34 @@ function Definitions({
           })}
         </ul>
       )}
+      {known.some((x) => x.structure) && (
+        <div className="definitions-export">
+          <span>{t('define.export.lead')}</span>
+          {(['owl', 'shacl'] as const).map((form) => (
+            <button
+              key={form}
+              type="button"
+              className="edit-button"
+              onClick={async () => {
+                const text = await knowledgeApi.exportDefinitions(projectId, form);
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(new Blob([text], { type: 'text/turtle' }));
+                link.download = `definitions-${form}.ttl`;
+                link.click();
+                URL.revokeObjectURL(link.href);
+              }}
+            >
+              <Download size={13} aria-hidden="true" />
+              {t(`define.export.${form}`)}
+            </button>
+          ))}
+        </div>
+      )}
+      <DefinitionInferences
+        inferences={inferences.data ?? []}
+        taken={takenKinds}
+        onTake={canEdit ? take : undefined}
+      />
       <DraftBar projectId={projectId} snapshot={snapshot} />
     </div>
   );

@@ -70,9 +70,12 @@ QUOTA = {"metric": 8, "term": 6, "concept": 4, "table": 6, "column": 10}
 # strongest of any kind: 37 questions, by the 1 strongest definition: 6.
 ANCHORS = 1
 # A definition's word is offered an item found by meaning alone only this near (cosine,
-# both indexes: 1 - distance). A first floor, to be measured on the deployed index (Nova);
-# an offer is never taken without the person.
-LOOKUP_NEAR = 0.6
+# both indexes: 1 - distance). Measured on Nova (2026-11-24, 23 pairs: same 0.48-0.76,
+# different 0.39-0.72, the high different ones things of one kind, 롯데마트 for 이마트): 0.6
+# missed 옆, 손님, 안에 있음; at 0.55 a few alike things are offered too, each the person's to
+# take or not (an offer is never taken without them). A first floor, small N: measured again
+# as the index grows (docs/local/concept-definitions/near).
+LOOKUP_NEAR = 0.55
 READY_WAIT_S = 120.0
 READY_POLL_S = 2.0
 READY_SAMPLE = 50

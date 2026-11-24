@@ -421,3 +421,45 @@ test('its named things and relations are linked, offered or made new, a value as
     { relation: '근처', target_kind: 'individual', target: '이마트', value: 50 },
   ]);
 });
+
+test('a draft the engine reads as a kind of a kept one is offered; one no thing can be is not added', async () => {
+  const user = userEvent.setup();
+  const reading = (inferred: DefinitionDraft['inferred']): DefinitionDraft => ({
+    ...drafted,
+    name: '대작',
+    inferred,
+  });
+  const asked = vi
+    .spyOn(knowledgeApi, 'draftDefinition')
+    .mockResolvedValueOnce(
+      reading([{ kind: 'kind_of', term: '대작', other: '장편 영화', why: [] }]),
+    )
+    .mockResolvedValueOnce(
+      reading([{ kind: 'contradiction', term: '대작', other: '', why: ['range|length'] }]),
+    );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptDefineButton snapshot={snapshot} taken={[]} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(screen.getByLabelText('정의 문장'), '대작은 150분 이상');
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  await user.click(
+    await screen.findByRole('button', { name: '대작을(를) 장편 영화의 한 종류로 반영' }),
+  );
+  await user.click(screen.getByRole('button', { name: '변경에 담기' }));
+  const [change] = JSON.parse(localStorage.getItem(draftKey('p1'))!).changes;
+  expect(change.term.structure.broader).toEqual(['장편 영화']);
+  // No thing can be it: said, and not added.
+  await user.click(screen.getByRole('button', { name: '개념 정의' }));
+  await user.type(screen.getByLabelText('정의 문장'), '대작은 150분 이상이고 100분 미만');
+  await user.click(screen.getByRole('button', { name: '정리하기' }));
+  expect(
+    await screen.findByText(/정의가 서로 맞지 않아요: length: 범위가 겹치지 않음/),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '변경에 담기' })).toBeDisabled();
+  expect(asked).toHaveBeenCalledTimes(2);
+});

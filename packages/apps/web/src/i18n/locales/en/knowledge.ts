@@ -442,6 +442,28 @@ export default {
     incomplete: 'Translation finished with {{count}} still missing. You can retry.',
   },
   define: {
+    export: {
+      lead: 'Download as ontology',
+      owl: 'OWL',
+      shacl: 'SHACL rules',
+    },
+    inferred: {
+      why: {
+        range: '{{first}}: the ranges do not overlap',
+        value_out: '{{first}}: the value {{second}} is outside the range',
+        values: '{{first}}: values that cannot both hold',
+        rows: '{{first}}: rows required and barred at once',
+        tables: 'rows of different tables',
+      },
+      title: 'Inferred',
+      kind_of: '{{term}} is a kind of {{other}}',
+      same: '{{term}} and {{other}} are defined the same',
+      contradiction: 'The definition of {{term}} contradicts itself: {{why}}',
+      mark: 'inferred',
+      take: 'Confirm',
+      takeLabel: 'Confirm {{term}} as a kind of {{other}}',
+      taken: 'Confirmed',
+    },
     relates: '{{relation}} {{target}}{{value}}',
     words: {
       title: 'Named things and relations',
