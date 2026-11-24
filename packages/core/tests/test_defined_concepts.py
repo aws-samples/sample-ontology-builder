@@ -183,9 +183,12 @@ def test_outside_of_a_concept_is_its_complement_a_row_of_no_value_among_them():
     # question's own condition counts it (review F03, R01, N02).
     own = asked(filters=[Condition(table="x.films", column="rate", op="!=", value="4.99")])
     assert with_definitions(KNOWN, own, "프리미엄 영화를 제외한 영화 수", T).spec == own
-    # Listed outside of a name no concept goes by: what to leave out is not known (N04).
-    unknown = with_definitions(KNOWN, asked(excluded_terms=["고급 영화"]), "고급 영화 빼고", T)
-    assert unknown.refused == Refused("defined.unread", {"term": "고급 영화"})
+    # Listed outside of a name no concept goes by that holds one's letters: which to leave
+    # out is not known (N04); a plain term's own name, the model's conditions (M03).
+    unknown = with_definitions(KNOWN, asked(excluded_terms=["프리미엄"]), "프리미엄 빼고", T)
+    assert unknown.refused == Refused("defined.unknown", {"term": "프리미엄"})
+    test_accounts = asked(excluded_terms=["테스트 계정"])
+    assert with_definitions(KNOWN, test_accounts, "테스트 계정 빼고", T).refused is None
     # Outside of rows required: the other way round.
     rows, _, _ = counted(asked(excluded_terms=["휴면 영화"]), "휴면 영화가 아닌 영화 수")
     assert rows == [(2,)]
@@ -216,7 +219,9 @@ def test_one_figure_s_concept_stays_on_it_and_a_listed_one_is_counted_within_its
     # Named only and broken down by its column: the question compares it with the rest.
     compared = by_rate.model_copy(update={"used_terms": []})
     held = with_definitions(KNOWN, compared, "프리미엄 영화와 나머지를 요금별로 비교", T)
-    assert (held.spec, held.notes, held.refused) == (compared, [], None)
+    # Named, not listed: counted as the spec says, and said (review M02).
+    assert (held.spec, held.refused) == (compared, None)
+    assert [n.code for n in held.notes] == ["defined.unlisted"]
 
 
 def test_rows_required_absent_are_read_in_the_definition_s_days_up_to_the_question_s_end():
@@ -627,3 +632,50 @@ def test_a_figure_of_its_own_value_beside_a_concept_of_the_whole_question_is_cou
     # Held on the whole question, its value said as the range of it (no two values at once).
     [whole] = held.filters
     assert (whole.op, whole.value, whole.defined) == ("between", ["4.99", "4.99"], "프리미엄 영화")
+
+
+def test_a_listed_name_another_term_goes_by_is_that_term_and_an_unlisted_one_is_said():
+    from core.knowledge.model import TermKnowledge as Term
+
+    vip = term("VIP", DefinitionStructure(table="x.films", conditions=[cond("rating", "=", "R")]))
+    grade = Term(term="VIP 등급", meaning="등급", source="person", added_by="a", added_at=AT)
+    known = KNOWN.model_copy(update={"terms": [*KNOWN.terms, vip, grade]})
+    by_rating = asked(
+        used_terms=["VIP 등급"],
+        dimensions=[Dimension(table="x.films", column="rating", label="등급")],
+    )
+    # Review M01: "VIP 등급" is the plain term, never VIP plus three letters.
+    held = with_definitions(known, by_rating, "VIP 등급별 영화 수", T)
+    assert held.spec.filters == [] and held.refused is None
+    # An ending that is a particle or a plural, the concept; a digit after it, another name.
+    assert with_definitions(known, asked(used_terms=["VIP들"]), "VIP들", T).spec.filters
+    top = term(
+        "Top 10", DefinitionStructure(table="x.films", conditions=[cond("length", ">=", "1")])
+    )
+    tops = KNOWN.model_copy(update={"terms": [*KNOWN.terms, top]})
+    assert with_definitions(tops, asked(used_terms=["Top 100"]), "Top 100", T).spec.filters == []
+    # Review M02: named and listed nowhere, said; M05: "PU" is no part of "purchased".
+    pu = term("PU", DefinitionStructure(table="x.films", conditions=[cond("rating", "=", "R")]))
+    with_pu = KNOWN.model_copy(update={"terms": [*KNOWN.terms, pu]})
+    said = with_definitions(with_pu, asked(), "PU 수", T)
+    assert [n.code for n in said.notes] == ["defined.unlisted"]
+    assert named(with_pu, None, "films purchased lately") == []
+    assert named(with_pu, None, "How many PUs?") == ["PU"]
+
+
+def test_two_definitions_of_one_column_at_two_values_leave_the_figure_empty():
+    # Review M07: the whole question 프리미엄 (4.99), one figure 저가 (0.99).
+    cheap = term(
+        "저가 영화", DefinitionStructure(table="x.films", conditions=[cond("rate", "=", "0.99")])
+    )
+    known = KNOWN.model_copy(update={"terms": [*KNOWN.terms, cheap]})
+    spec = QuerySpec(
+        answerable=True,
+        used_terms=["프리미엄 영화"],
+        measures=[
+            FILMS_COUNTED.model_copy(update={"label": "저가", "used_terms": ["저가 영화"]}),
+            FILMS_COUNTED.model_copy(update={"label": "프리미엄"}),
+        ],
+    )
+    rows, _, notes = counted(spec, "프리미엄 중 저가 영화 수와 프리미엄 수", known)
+    assert rows == [(0, 3)] and "defined.empty" in notes

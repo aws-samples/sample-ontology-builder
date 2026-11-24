@@ -75,6 +75,10 @@ def draft_definition(
         raise HTTPException(502, "정의를 정리하지 못했습니다. 다시 시도해 주세요.") from error
 
 
+# The name a definition being written is read under while it has none of its own.
+SELF = "?"
+
+
 class InferencesAsked(BaseModel):
     # The concepts defined in the draft, not applied yet (each in place of the one of its name
     # kept, a new one beside them; "?" one not named yet): read as they are now, never as
@@ -105,19 +109,31 @@ def definition_inferences(
     snapshot = visible(
         _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
     )
-    if drafted or body.replacing:
-        # Defined again under another name for now ("?" while it is written): the one it
-        # replaces is read no more beside it (review N07).
-        again = {t.term.casefold() for t in drafted} | {n.casefold() for n in body.replacing}
+    # Defined again under another name for now ("?" while it is written): read in the place
+    # of the one it replaces, under that one's name, so the concepts made of it are made of
+    # it still (review M04), and said back as "?".
+    again = body.replacing[0] if body.replacing else None
+    if again is not None:
+        drafted = [t.model_copy(update={"term": again}) if t.term == SELF else t for t in drafted]
+    if drafted:
+        replaced = {t.term.casefold() for t in drafted}
         snapshot = snapshot.model_copy(
             update={
                 "terms": [
-                    *(t for t in snapshot.terms if t.term.casefold() not in again),
+                    *(t for t in snapshot.terms if t.term.casefold() not in replaced),
                     *drafted,
                 ]
             }
         )
-    return said(inferred(snapshot))
+    found = said(inferred(snapshot))
+    if again is not None:
+        back = again.casefold()
+
+        def own(word: str) -> str:
+            return SELF if word.casefold() == back else word
+
+        found = [i.model_copy(update={"term": own(i.term), "other": own(i.other)}) for i in found]
+    return found
 
 
 @router.get("/export", response_class=PlainTextResponse)

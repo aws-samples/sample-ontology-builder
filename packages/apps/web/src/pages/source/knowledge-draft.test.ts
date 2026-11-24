@@ -161,3 +161,28 @@ test('each change comes after what it needs, the order otherwise kept (review N0
   const kept = [term('고가 영화'), term('좋은 영화', ['고가 영화'])];
   expect(inDependencyOrder(kept)).toEqual(kept);
 });
+
+test('a definition related to a concept drafted after it comes after that concept (review M08)', async () => {
+  const { inDependencyOrder } = await import('./knowledge-draft');
+  const near = {
+    kind: 'term.add',
+    term: {
+      term: '매장 근처',
+      meaning: '',
+      synonyms: [],
+      refers: [],
+      source: 'person',
+      added_by: '',
+      added_at: '2026-11-25T00:00:00Z',
+      structure: {
+        table: null,
+        conditions: [],
+        related_rows: [],
+        unmapped: [],
+        relations: [{ relation: '근처', target_kind: 'concept', target: 'store' }],
+      },
+    },
+  } as Change;
+  const store = { kind: 'concept.add', name: 'store', label: '매장', synonyms: [] } as Change;
+  expect(inDependencyOrder([near, store])).toEqual([store, near]);
+});

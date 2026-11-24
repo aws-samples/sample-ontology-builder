@@ -138,6 +138,7 @@ export default {
     no_rows: "'{{term}}'은(는) 정의대로 {{start}}~{{end}}에 {{other}} 행이 없는 대상만 셌습니다.",
     rows_ever: "'{{term}}'은(는) 정의대로 {{other}} 행이 있는 대상만 셌습니다.",
     no_rows_ever: "'{{term}}'은(는) 정의대로 {{other}} 행이 없는 대상만 셌습니다.",
+    unlisted: "질문의 '{{term}}'은(는) 정의대로 세지 않았습니다: 정의한 개념으로 읽지 않았습니다.",
     undated:
       "'{{term}}' 정의의 '{{other}} {{days}}일' 조건은 날짜를 읽을 컬럼을 알 수 없어 반영하지 않았습니다.",
     unplaced: "'{{term}}' 정의 중 데이터에 없는 조건({{parts}})은 반영하지 않았습니다.",

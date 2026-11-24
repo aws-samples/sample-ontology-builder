@@ -835,6 +835,29 @@ def _holds(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> None:
             raise EditError(f"{term.term}: 정의가 {wider}의 한 종류가 아닙니다")
 
 
+def _users_of(snapshot: KnowledgeSnapshot, name: str) -> list[str]:
+    """What rests on the defined concept `name`, case aside: the definitions made of it, said
+    a kind of it or related to it, and the named things said one of it (review M09: one rule
+    for removing it and for replacing it by a word of no definition)."""
+    key = name.casefold()
+    users = [
+        t.term
+        for t in snapshot.terms
+        if t.structure is not None
+        and t.term.casefold() != key
+        and key
+        in {
+            n.casefold()
+            for n in (
+                *t.structure.uses,
+                *t.structure.broader,
+                *(r.target for r in t.structure.relations if r.target_kind == "term"),
+            )
+        }
+    ]
+    return users + [i.name for i in snapshot.individuals if (i.kind_of or "").casefold() == key]
+
+
 def _resting_on(snapshot: KnowledgeSnapshot, name: str) -> list[TermKnowledge]:
     """The defined concepts made of `name`, or said a kind of it, however far, read as the
     query reads names (case aside): what a change of its definition changes too."""
@@ -1148,11 +1171,9 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             others = [t for t in snapshot.terms if t.term.casefold() != change.term.term.casefold()]
             # A defined concept others rest on, replaced by a word of no definition: they
             # would mean what no definition says (review N11). Defined again, or they first.
-            if change.term.structure is None and (
-                resting := _resting_on(snapshot, change.term.term)
-            ):
-                users = ", ".join(t.term for t in resting)
-                raise EditError(f"{change.term.term}: 정의 {users}이(가) 이 개념을 씁니다")
+            if change.term.structure is None and (users := _users_of(snapshot, change.term.term)):
+                said = ", ".join(users)
+                raise EditError(f"{change.term.term}: 정의 {said}이(가) 이 개념을 씁니다")
             added = snapshot.model_copy(
                 update={"terms": [*others, _defined(snapshot, change.term)]}
             )
@@ -1239,18 +1260,7 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 raise EditError(f"없는 용어 {change.term}")
             # A concept another definition is made of, said a kind of, or related to: removed,
             # that one would mean something else. Each is defined again first, or removed first.
-            users = [
-                t.term
-                for t in snapshot.terms
-                if t.structure is not None
-                and t.term != change.term
-                and change.term
-                in (
-                    *t.structure.uses,
-                    *t.structure.broader,
-                    *(r.target for r in t.structure.relations if r.target_kind == "term"),
-                )
-            ] + [i.name for i in snapshot.individuals if i.kind_of == change.term]
+            users = _users_of(snapshot, change.term)
             if users:
                 raise EditError(f"{change.term}: 정의 {', '.join(users)}이(가) 이 개념을 씁니다")
             return snapshot.model_copy(

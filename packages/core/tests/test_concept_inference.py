@@ -169,3 +169,17 @@ def test_a_draft_is_read_against_the_concepts_kept_and_a_confirmed_kind_is_said_
     assert inferred(snapshot(LONG), among=[confirmed]) == []
     kept = apply_changes(snapshot(LONG), [TermAdd(term=confirmed)])
     assert kept.terms[-1].structure.broader == ["장편 영화"]
+
+
+def test_a_kept_form_is_read_as_one_reading_and_no_cycle_is_offered():
+    # Review M06: "!= [PG, G]" is "not in"; the two say the same.
+    a = term("A", conditions=[c("rating", "!=", ["PG", "G"])])
+    b = term("B", conditions=[c("rating", "not in", ["PG", "G"])])
+    assert Inference("same", "A", "B") in set(inferred(snapshot(a, b)))
+    # Review M04: a kind of one made of it would be a cycle: never offered.
+    base = term("기본", conditions=[c("rating", "=", "R")])
+    made = term("파생", conditions=[], uses=["기본"])
+    assert not any(
+        i.kind == "kind_of" and (i.term, i.other) == ("기본", "파생")
+        for i in inferred(snapshot(base, made))
+    )
