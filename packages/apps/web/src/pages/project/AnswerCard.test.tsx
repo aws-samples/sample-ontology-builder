@@ -6,7 +6,7 @@ import { answerTrend } from '../../lib/answer-trend';
 import { trendGeometry } from '../../lib/trend';
 import type { Answer, Measure, Question } from '../../lib/questions';
 import i18n from '../../i18n';
-import { AnswerCard, inCard } from './AnswerCard';
+import { AnswerCard, inCard, scriptOf } from './AnswerCard';
 import { AnswerExplorer } from './AnswerExplorer';
 
 const answer: Answer = {
@@ -760,6 +760,80 @@ test('what the documents say about an answer is quoted with the document it is f
   expect(said).toHaveTextContent('운영 정책.pdf · 2번째 조각');
 });
 
+test('one passage of a document is one card, its words tagged by what they are, its quote once', () => {
+  const quote = '대여 건수: 대여(rental) 기록의 수입니다. 기간은 대여일(rental_date)로 나눕니다.';
+  const passage = {
+    document_id: 'd1',
+    document: 'DVD 대여점 운영 지표 정의서.docx',
+    quote,
+    segment: 3,
+    about: '대여 건수',
+  };
+  render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          engine: 'queryspec',
+          fallthrough: [],
+          evidence: [
+            {
+              ...passage,
+              kind: 'definition',
+              text: '대여 건수는 대여(rental) 기록의 수이며, 기간은 대여일(rental_date) 기준으로 나눈다.',
+            },
+            {
+              ...passage,
+              kind: 'metric',
+              text: '대여 건수는 대여(rental) 기록의 수이며, 기간은 대여일(rental_date)로 나눈다.',
+            },
+          ],
+        },
+      })}
+    />,
+  );
+  const said = screen.getByRole('region', { name: '문서에서' });
+  const cards = said.querySelectorAll('li.answer-document');
+  expect(cards).toHaveLength(1);
+  expect(
+    [...cards[0].querySelectorAll('.answer-documents-kind')].map((k) => k.textContent),
+  ).toEqual(['정의', '지표']);
+  expect(said.querySelectorAll('blockquote')).toHaveLength(1);
+  // The analysis' two near-same explanations are one, folded under the quote (its script).
+  expect(said.querySelectorAll('details.answer-document-explanation')).toHaveLength(1);
+  expect(said).toHaveTextContent('DVD 대여점 운영 지표 정의서.docx · 4번째 조각');
+});
+
+test("an explanation in the quote's script is folded under it, one in another is shown", () => {
+  expect(scriptOf('대여 건수: 대여(rental) 기록의 수입니다.')).toBe('hangul');
+  expect(scriptOf('An **active vendor** has orders.')).toBe('latin');
+  render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          engine: 'queryspec',
+          fallthrough: [],
+          evidence: [
+            {
+              document_id: 'd',
+              document: 'policy.html',
+              kind: 'definition',
+              text: '최근 6개월 이내 주문이 있는 활성 공급업체.',
+              quote: 'An **active vendor** has orders.',
+              segment: 5,
+              about: 'active vendor',
+            },
+          ],
+        },
+      })}
+    />,
+  );
+  const said = screen.getByRole('region', { name: '문서에서' });
+  expect(within(said).getByText('최근 6개월 이내 주문이 있는 활성 공급업체.')).toBeVisible();
+  expect(said.querySelector('details')).toBeNull();
+});
+
 test("a document's evidence reads its text prepared with the analysis in the reader's language", async () => {
   const evidence = {
     document_id: 'd1',
@@ -1333,40 +1407,6 @@ test('an explanation with no source quote remains visible instead of leaving emp
   } finally {
     await act(() => i18n.changeLanguage('ko'));
   }
-});
-
-test('one passage said of a word as a definition and as a metric is shown once, its kinds side by side', () => {
-  const said = {
-    document_id: 'd',
-    document: 'DVD 지표 정의서.docx',
-    text: '대여 건수는 대여 기록의 수이며, 기간은 대여일 기준으로 나눈다.',
-    quote: '대여 건수: 대여 기록의 수입니다. 기간은 대여일로 나눕니다.',
-    segment: 0,
-    about: '대여 건수',
-  };
-  render(
-    <AnswerCard
-      question={question({
-        answer: {
-          ...answer,
-          evidence: [
-            { ...said, kind: 'definition' },
-            { ...said, kind: 'metric' },
-          ],
-        },
-      })}
-    />,
-  );
-  const region = screen.getByRole('region', { name: '문서에서' });
-  // One entry: the document's own words once, both kinds on it, where it is from once.
-  expect(within(region).getAllByRole('listitem')).toHaveLength(1);
-  expect(within(region).getByText('정의')).toBeInTheDocument();
-  expect(within(region).getByText('지표')).toBeInTheDocument();
-  expect(region.querySelectorAll('blockquote')).toHaveLength(1);
-  expect(within(region).getAllByText('DVD 지표 정의서.docx · 1번째 조각')).toHaveLength(1);
-  // The analysis' explanation, the same words again, folded away once.
-  expect(region.querySelectorAll('details')).toHaveLength(1);
-  expect(region.querySelector('details')).not.toHaveAttribute('open');
 });
 
 test("an earlier attempt a later path's SQL contradicts is shown by its neutral word", async () => {
