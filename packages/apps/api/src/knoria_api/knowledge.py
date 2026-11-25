@@ -369,6 +369,15 @@ def restore_version(
     restored = load_snapshot(artifacts, earlier).model_copy(
         update={"version": next_version(knowledge, project_id), "created_at": datetime.now(UTC)}
     )
+    # A version naming a source since deleted would bring its tables back with nothing
+    # behind them (its data, its connection gone).
+    kept = {source.id for source in request.app.state.sources.list(project_id)}
+    if any(table.source_id not in kept for table in restored.tables):
+        raise HTTPException(
+            409,
+            "그 버전에는 삭제한 소스의 테이블이 있어 되돌릴 수 없습니다. "
+            "소스를 다시 연결해 분석하거나 더 최근 버전을 고르세요.",
+        )
     version = publish_version(
         artifacts,
         knowledge,

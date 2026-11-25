@@ -33,3 +33,8 @@ class InMemoryArtifactStore:
 
     def delete(self, key: str) -> None:
         self._items.pop(key, None)
+
+    def delete_prefix(self, prefix: str) -> None:
+        """Every key under the folder `prefix` (S3Prefixes.delete_prefix's stand-in)."""
+        for key in [k for k in self._items if k.startswith(prefix)]:
+            self._items.pop(key, None)

@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 
+from application.knowledge.knowledge_store import VersionConflict
 from application.projects.access import Role, require
 from application.projects.csv_import import (
     CsvImportStarter,
@@ -31,6 +32,7 @@ from core.sources.csv_files import CsvFormatError, CsvPreview, CsvTableSpec, pre
 from core.sources.json_files import is_json, parses_as_json
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
+from knoria_api.source_deletion import removal
 from knoria_api.sources import Artifacts, Sources, source_or_404
 
 MAX_FILES = 20
@@ -316,6 +318,7 @@ def delete_table(
     project_id: str,
     source_id: str,
     table_name: str,
+    request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     sources: Sources,
@@ -330,6 +333,14 @@ def delete_table(
         raise HTTPException(404, "테이블을 찾을 수 없습니다.")
     if any(t.table_name == table_name and t.json_input for t in config.tables):
         raise HTTPException(409, "JSON 하위 테이블은 원본 파일과 함께 삭제하세요.")
+    # The knowledge first, without the table (its joins, metrics, codes): a question never
+    # reads a table that is gone. If it cannot be published, nothing is deleted.
+    try:
+        removal(request).remove(
+            project_id, source_id, frozenset({(config.glue_database, table_name)})
+        )
+    except VersionConflict as conflict:
+        raise HTTPException(409, "지식이 방금 바뀌었습니다. 다시 시도해 주세요.") from conflict
     warehouse.drop_table(config.glue_database, table_name)
     warehouse.delete_prefix(f"csv/{project_id}/{source_id}/tables/{table_name}/")
     catalog = warehouse.capture(config.glue_database)
