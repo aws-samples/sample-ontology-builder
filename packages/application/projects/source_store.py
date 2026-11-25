@@ -136,6 +136,9 @@ class SourceRepository(Protocol):
     def put_new(self, source: Source) -> None: ...
     def get(self, project_id: str, source_id: str) -> Source | None: ...
     def list(self, project_id: str) -> builtins.list[Source]: ...
+    def delete(self, project_id: str, source_id: str) -> None:
+        """The source's record gone (its files, catalog and tables are the caller's)."""
+        ...
 
 
 def save_catalog(store: ArtifactStore, key: str, catalog: Catalog) -> None:
@@ -186,3 +189,7 @@ class InMemorySourceRepository:
     def list(self, project_id: str) -> builtins.list[Source]:
         with self._lock:
             return [s.model_copy(deep=True) for (p, _), s in self._items.items() if p == project_id]
+
+    def delete(self, project_id: str, source_id: str) -> None:
+        with self._lock:
+            self._items.pop((project_id, source_id), None)

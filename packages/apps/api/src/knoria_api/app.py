@@ -164,6 +164,7 @@ from knoria_api import (
     questions,
     realtime,
     source_context,
+    source_deletion,
     sources,
     web_sources,
 )
@@ -218,6 +219,12 @@ def create_app(
         S3Prefixes(settings.artifact_bucket).delete_prefix
         if settings.artifact_bucket
         else app.state.artifacts.delete
+    )
+    # A folder of the artifacts, every version of each file in it (a source deleted).
+    app.state.artifact_folders = (
+        S3Prefixes(settings.artifact_bucket).delete_prefix
+        if settings.artifact_bucket
+        else app.state.artifacts.delete_prefix
     )
     app.state.prompt_store = _prompt_store(settings)
     app.state.evaluations = (
@@ -787,6 +794,7 @@ def create_app(
     app.include_router(projects.router)
     app.include_router(mcp_connections.router)
     app.include_router(sources.router)
+    app.include_router(source_deletion.router)
     app.include_router(analyses.router)
     app.include_router(analysis_progress.router)
     app.include_router(csv_sources.router)

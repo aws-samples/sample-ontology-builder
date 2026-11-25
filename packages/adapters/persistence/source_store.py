@@ -192,6 +192,11 @@ class DynamoSourceRepository:
             raise ValueError("Stored source belongs to another scope")
         return source
 
+    def delete(self, project_id: str, source_id: str) -> None:
+        """Its record gone; its externally stored spec (source_serialization) goes with its
+        folder, the caller's to delete."""
+        self._table.delete_item(Key={"PK": f"PROJECT#{project_id}", "SK": f"SOURCE#{source_id}"})
+
     def list(self, project_id: str) -> builtins.list[Source]:
         return self._list(project_id, metadata_only=False)
 

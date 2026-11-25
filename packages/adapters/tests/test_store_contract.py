@@ -373,6 +373,12 @@ def test_sources_read_back_by_project(kind):
     assert sources.get("p", "source-1") == made[0]
     assert sources.get("q", "source-1") is None
     assert sorted(s.id for s in sources.list("p")) == ["source-1", "source-2"]
+    # A deleted source is gone from its project alone; deleting it again is no error.
+    sources.delete("p", "source-1")
+    sources.delete("p", "source-1")
+    assert sources.get("p", "source-1") is None
+    assert sorted(s.id for s in sources.list("p")) == ["source-2"]
+    assert [s.id for s in sources.list("q")] == ["source-3"]
 
 
 def test_verified_queries_read_back_newest_first_and_go_when_deleted(kind):
