@@ -277,98 +277,170 @@ function DiscussButton({ onDiscuss }: { onDiscuss: (seed?: string) => void }) {
   );
 }
 
-/** What the project's documents say about the answer's words and instances, quoted: one
- * entry per passage of a document (the same quote of one segment said of one word as a
- * definition and as a metric is one, its kinds side by side), its own words first, where it
- * is from beneath, the analysis' explanation of it folded away (most often the same words
- * again). */
+/** Text reduced to its letters and digits, for telling two sayings of one thing apart. */
+const bare = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** The script most of a text's letters are in: what its reader must read. */
+export function scriptOf(text: string): 'hangul' | 'kana' | 'latin' | 'other' {
+  const count = (re: RegExp) => (text.match(re) ?? []).length;
+  const found = [
+    ['hangul', count(/[\uac00-\ud7a3]/g)],
+    ['kana', count(/[\u3040-\u30ff]/g)],
+    ['latin', count(/[A-Za-z]/g)],
+  ] as const;
+  const [script, n] = [...found].sort((a, b) => b[1] - a[1])[0];
+  return n ? script : 'other';
+}
+
+/** Whether two sayings are one, but for a word ending ("기준으로 나눈다", "로 나눈다"):
+ *  nine in ten of their letter pairs shared. */
+function oneSaying(a: string, b: string): boolean {
+  const [x, y] = [bare(a), bare(b)];
+  if (x === y) return true;
+  const pairs = (text: string) => {
+    const seen = new Map<string, number>();
+    for (let i = 0; i < text.length - 1; i++)
+      seen.set(text.slice(i, i + 2), (seen.get(text.slice(i, i + 2)) ?? 0) + 1);
+    return seen;
+  };
+  const [px, py] = [pairs(x), pairs(y)];
+  let shared = 0;
+  for (const [pair, n] of px) shared += Math.min(n, py.get(pair) ?? 0);
+  return (2 * shared) / Math.max(1, x.length + y.length - 2) >= 0.9;
+}
+
+type Saying = { text: string; language?: KnowledgeLanguage };
+type Passage = {
+  key: string;
+  document: string;
+  segment: number;
+  quote: string;
+  /** Each word or instance the passage is about, with what it is (definition, metric...). */
+  terms: { about: string; kinds: DocumentEvidence['kind'][] }[];
+  /** The analysis' sayings of it, but one that is the quote's own words. */
+  sayings: Saying[];
+};
+
+/** The analysis' text of an evidence in the reader's language, and that language. */
+function saying(item: DocumentEvidence): Saying {
+  // Evidence.text is an analysis explanation, not the verbatim source quote. Its words
+  // prepared with the analysis in the reader's language come first (kept, not asked:
+  // display-text.pickText); else its own, whose language only an unambiguous script tells
+  // (Latin text and Han characters alone do not).
+  const kept = pickText({ description: item.text, forms: textForms(item.texts) });
+  const language =
+    kept.state === 'ready' && KNOWLEDGE_LANGUAGES.includes(kept.language as KnowledgeLanguage)
+      ? (kept.language as KnowledgeLanguage)
+      : /[\uac00-\ud7a3]/.test(item.text)
+        ? 'ko'
+        : /[\u3040-\u30ff]/.test(item.text)
+          ? 'ja'
+          : undefined;
+  return { text: kept.description, language };
+}
+
+/** One passage of a document once, however many of the answer's words it speaks to. */
+function passages(evidence: DocumentEvidence[]): Passage[] {
+  const found = new Map<string, Passage>();
+  for (const item of evidence) {
+    const key = `${item.document_id}:${item.segment}:${bare(item.quote)}`;
+    const passage = found.get(key) ?? {
+      key,
+      document: item.document,
+      segment: item.segment,
+      quote: item.quote.trim(),
+      terms: [],
+      sayings: [],
+    };
+    found.set(key, passage);
+    const about = item.about.trim();
+    const term = passage.terms.find((t) => t.about === about);
+    if (term) {
+      if (!term.kinds.includes(item.kind)) term.kinds.push(item.kind);
+    } else passage.terms.push({ about, kinds: [item.kind] });
+    const said = item.text ? saying(item) : undefined;
+    if (
+      said?.text &&
+      bare(said.text) !== bare(passage.quote) &&
+      !passage.sayings.some((s) => oneSaying(s.text, said.text))
+    )
+      passage.sayings.push(said);
+  }
+  return [...found.values()];
+}
+
+/**
+ * What the project's documents say about the answer's words and instances: each passage
+ * once, as a card. The words it speaks to (and what they are, as tags) head it, its own
+ * words are quoted, the document and the piece it is from stand under; the analysis'
+ * explanation is folded beneath (shown where the quote is in another script), and left
+ * out where it is the quote's own words.
+ */
 function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
   const { t } = useTranslation('project');
   if (!evidence.length) return null;
-  type Said = { text: string; language?: KnowledgeLanguage; label: string };
-  const passages: {
-    key: string;
-    about: string;
-    kinds: DocumentEvidence['kind'][];
-    quote: string;
-    at: string;
-    said: Said[];
-  }[] = [];
-  for (const item of evidence) {
-    // Evidence.text is an analysis explanation, not the verbatim source quote. Its words
-    // prepared with the analysis in the reader's language come first (kept, not asked:
-    // display-text.pickText); else its own, whose language only an unambiguous script
-    // tells (Latin text and Han characters alone do not).
-    const kept = pickText({ description: item.text, forms: textForms(item.texts) });
-    const language =
-      kept.state === 'ready' && KNOWLEDGE_LANGUAGES.includes(kept.language as KnowledgeLanguage)
-        ? (kept.language as KnowledgeLanguage)
-        : /[\uac00-\ud7a3]/.test(item.text)
-          ? 'ko'
-          : /[\u3040-\u30ff]/.test(item.text)
-            ? 'ja'
-            : undefined;
-    const label = language
+  const read = passages(evidence);
+  const explanationLabel = (s: Saying) =>
+    s.language
       ? t('answer.analysisExplanationIn', {
-          language: t(`languages.${language}`, { ns: 'knowledge' }),
+          language: t(`languages.${s.language}`, { ns: 'knowledge' }),
         })
       : t('answer.analysisExplanation');
-    const quote = item.quote.trim();
-    const key = `${item.document_id}:${item.segment}:${item.about ?? ''}:${quote}`;
-    let passage = passages.find((p) => p.key === key);
-    if (!passage) {
-      passage = {
-        key,
-        about: item.about ?? '',
-        kinds: [],
-        quote,
-        at: t('answer.documentAt', { document: item.document, segment: item.segment + 1 }),
-        said: [],
-      };
-      passages.push(passage);
-    }
-    if (!passage.kinds.includes(item.kind)) passage.kinds.push(item.kind);
-    const text = kept.description;
-    if (text && !passage.said.some((x) => x.text === text))
-      passage.said.push({ text, language, label });
-  }
   return (
     <section className="answer-documents" aria-label={t('answer.documentsSay')}>
       <h4>
         <FileText size={13} aria-hidden="true" />
         {t('answer.documentsSay')}
+        <span className="answer-documents-count">{read.length}</span>
       </h4>
       <ul>
-        {passages.map((passage) => (
+        {read.map((passage) => (
           <li key={passage.key} className="answer-document">
-            <p className="answer-document-head">
-              {passage.about && <strong>{passage.about}</strong>}
-              {passage.kinds.map((kind) => (
-                <span key={kind} className="answer-documents-kind">
-                  {t(`answer.statementKind.${kind}`)}
+            <div className="answer-document-terms">
+              {passage.terms.map((term) => (
+                <span key={term.about} className="answer-document-term">
+                  {term.about && <strong>{term.about}</strong>}
+                  {term.kinds.map((kind) => (
+                    <span key={kind} className="answer-documents-kind" data-kind={kind}>
+                      {t(`answer.statementKind.${kind}`)}
+                    </span>
+                  ))}
                 </span>
               ))}
-            </p>
-            {passage.quote && (
-              <blockquote aria-label={t('answer.documentQuote')}>
+            </div>
+            {passage.quote ? (
+              <blockquote className="answer-document-quote" aria-label={t('answer.documentQuote')}>
                 <ModelMarkdown text={passage.quote} />
               </blockquote>
-            )}
-            <small className="answer-document-at">{passage.at}</small>
-            {passage.said.map((said) =>
-              // Folded beside the document's own words; with none, it is what is shown.
-              passage.quote ? (
-                <details key={said.text} className="answer-document-explanation">
-                  <summary>{said.label}</summary>
-                  <p lang={said.language}>{said.text}</p>
-                </details>
-              ) : (
-                <div key={said.text} className="answer-document-explanation">
-                  <small>{said.label}</small>
-                  <p lang={said.language}>{said.text}</p>
+            ) : (
+              // No quote: the analysis' words are the passage's, said to be the analysis'.
+              passage.sayings.map((s) => (
+                <div key={s.text} className="answer-document-saying">
+                  <small>{explanationLabel(s)}</small>
+                  <p lang={s.language}>{s.text}</p>
                 </div>
-              ),
+              ))
             )}
+            {passage.quote &&
+              passage.sayings.map((s) =>
+                // In another script than the quote (an English document read in Korean),
+                // the analysis' words are the only ones the reader reads: shown, not folded.
+                scriptOf(s.text) !== scriptOf(passage.quote) ? (
+                  <div key={s.text} className="answer-document-saying">
+                    <small>{explanationLabel(s)}</small>
+                    <p lang={s.language}>{s.text}</p>
+                  </div>
+                ) : (
+                  <details key={s.text} className="answer-document-explanation">
+                    <summary>{explanationLabel(s)}</summary>
+                    <p lang={s.language}>{s.text}</p>
+                  </details>
+                ),
+              )}
+            <span className="answer-document-source">
+              <FileText size={12} aria-hidden="true" />
+              {t('answer.documentAt', { document: passage.document, segment: passage.segment + 1 })}
+            </span>
           </li>
         ))}
       </ul>
