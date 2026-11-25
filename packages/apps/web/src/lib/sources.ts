@@ -185,6 +185,9 @@ export const sourcesApi = {
     request<{ sources: SourceView[] }>(base(projectId), { signal }),
   get: (projectId: string, sourceId: string) =>
     request<SourceView>(`${base(projectId)}/${encodeURIComponent(sourceId)}`),
+  /** Owners only: out of the knowledge (a version of its own), then what Knoria made of it. */
+  remove: (projectId: string, sourceId: string) =>
+    request<void>(`${base(projectId)}/${encodeURIComponent(sourceId)}`, { method: 'DELETE' }),
   /** Owners only. */
   changeSettings: (projectId: string, sourceId: string, settings: SourceSettings) =>
     request<SourceView>(`${base(projectId)}/${encodeURIComponent(sourceId)}/settings`, {

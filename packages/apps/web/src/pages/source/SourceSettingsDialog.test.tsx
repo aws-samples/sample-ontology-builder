@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { GIB, TIB } from '../../lib/budget';
 import type { AnalysisBudget, Source, SourceView } from '../../lib/sources';
+import { waitUntil } from '../../test-wait';
 import { SourceSettingsDialog } from './SourceSettingsDialog';
 
 const budget = (over: Partial<AnalysisBudget> = {}): AnalysisBudget => ({
@@ -80,7 +81,14 @@ const copy = view({
 
 type Call = { url: string; method: string; body: unknown };
 
-function show(source: SourceView, { canEdit = true, canManage = true } = {}) {
+function show(
+  source: SourceView,
+  {
+    canEdit = true,
+    canManage = true,
+    onDeleted,
+  }: { canEdit?: boolean; canManage?: boolean; onDeleted?: () => void } = {},
+) {
   const calls: Call[] = [];
   vi.stubGlobal(
     'fetch',
@@ -88,6 +96,7 @@ function show(source: SourceView, { canEdit = true, canManage = true } = {}) {
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ url, method: init?.method ?? 'GET', body });
       if (url.endsWith('/athena-glue/trust')) return Response.json({ external_id: 'knoria-p1' });
+      if (init?.method === 'DELETE') return new Response(null, { status: 204 });
       if (url.endsWith('/settings')) {
         const set = body.analysis_budget_bytes as number | null;
         return Response.json({
@@ -112,6 +121,7 @@ function show(source: SourceView, { canEdit = true, canManage = true } = {}) {
         onClose={() => {}}
         canEdit={canEdit}
         canManage={canManage}
+        onDeleted={onDeleted}
       />
     </QueryClientProvider>,
   );
@@ -249,4 +259,38 @@ test('current-account settings show the region and query target without role or 
   expect(row(connection, 'External ID')).toBeNull();
   expect(row(connection, 'Athena 워크그룹')).toHaveTextContent('sample-wg');
   expect(row(connection, '쿼리 결과 위치')).toHaveTextContent('s3://sample-results/athena/');
+});
+
+test('an owner deletes a source only after typing its name, and is taken back to the sources', async () => {
+  const deleted = vi.fn();
+  const calls = show(csv, { onDeleted: deleted });
+  const remove = section('소스 삭제');
+  await userEvent.click(within(remove).getByRole('button', { name: '소스 삭제…' }));
+  // What goes, for an upload: its files and data too; another source's knowledge stays.
+  expect(remove).toHaveTextContent('업로드한 파일과 가져온 데이터도 함께 지웁니다.');
+  const submit = within(remove).getByRole('button', { name: '소스 삭제' });
+  expect(submit).toBeDisabled();
+  await userEvent.type(within(remove).getByRole('textbox'), 'Sample');
+  expect(submit).toBeDisabled();
+  await userEvent.type(within(remove).getByRole('textbox'), ' warehouse');
+  await userEvent.click(submit);
+  await waitUntil(() => expect(deleted).toHaveBeenCalledOnce());
+  expect(calls.find((c) => c.method === 'DELETE')?.url).toBe('/api/projects/p1/sources/s1');
+});
+
+test('a connected source says only its connection goes', async () => {
+  show(glue, { onDeleted: () => {} });
+  const remove = section('소스 삭제');
+  await userEvent.click(within(remove).getByRole('button', { name: '소스 삭제…' }));
+  expect(remove).toHaveTextContent('연결된 데이터베이스는 그대로 두고 연결만 끊습니다.');
+});
+
+test('those who are not owners, and a copied source, have no delete', () => {
+  show(csv, { canManage: false, onDeleted: () => {} });
+  expect(screen.queryByRole('region', { name: '소스 삭제' })).toBeNull();
+});
+
+test('a copied source has no delete here', () => {
+  show(copy, { onDeleted: () => {} });
+  expect(screen.queryByRole('region', { name: '소스 삭제' })).toBeNull();
 });
