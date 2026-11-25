@@ -70,9 +70,17 @@ def test_duplicate_and_numeric_headers_get_distinct_names():
         (["2026-01-01 10:00:00", "2026-01-01T11:30"], "timestamp"),
         (["TRUE", "false"], "boolean"),
         (["1", "abc"], "string"),
-        (["100", "1,100"], "string"),
-        (["1,100", "2,000"], "string"),
+        # Thousands grouped by commas, exactly, are the number (spreadsheets' amounts);
+        # a comma anywhere else is no such number.
+        (["100", "1,100"], "bigint"),
+        (["1,100", "2,000", "-1,234,567"], "bigint"),
+        (["168,000.5", "2.25"], "double"),
         (["1,23", "4,56"], "string"),
+        (["1,100", "12,34"], "string"),
+        (["012,345", "1,000"], "string"),
+        (["1,0000"], "string"),
+        # Grouped or not, 19 digits are more than bigint holds: kept as written.
+        (["1,234,567,890,123,456,789"], "string"),
         (["", " "], "string"),
         # Beyond bigint: an id of 19 digits and more is kept as written, not rounded.
         (["12345678901234567890"], "string"),
@@ -90,6 +98,14 @@ def test_type_inference(values, expected):
     assert infer_type(values) == expected
 
 
+def test_a_semicolon_files_comma_is_not_read_as_thousands():
+    """Where ; parts the fields a comma is the decimal one: 1,234 may be one and a
+    fraction, and is not read as a thousand."""
+    assert infer_type(["1,234", "5,678"], grouped=False) == "string"
+    data = b"a;b\n1,234;x\n5,678;y\n"
+    assert preview(data, "eu.csv").spec.columns[0].type == "string"
+
+
 def test_a_comma_amount_after_the_inference_sample_is_checked_by_import():
     data = ("amount\n" + "100\n" * 200 + '"1,100"\n' + "200\n").encode()
     result = preview(data, "amount.csv")
@@ -99,6 +115,32 @@ def test_a_comma_amount_after_the_inference_sample_is_checked_by_import():
     check = lossy_rows_sql("db", "raw", result.spec)
     assert check is not None and "TRY_CAST(NULLIF(trim(\"amount\"), '') AS bigint)" in check
     assert "IS NULL" in check
+
+
+def test_grouped_thousands_import_as_numbers_and_a_stray_comma_still_stops_it():
+    """Beyond the sample too: 1,100 and -1,234,567.5 convert (not lost, cast as numbers);
+    1,2 and 012,345 do not, and are counted lost as before, so the import stops rather
+    than read them as 12 or 12345."""
+    import duckdb
+
+    spec = CsvTableSpec(
+        table_name="t",
+        columns=[CsvColumn(name="n", type="bigint"), CsvColumn(name="x", type="double")],
+    )
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA db")
+    db.execute("CREATE TABLE db.raw (n VARCHAR, x VARCHAR)")
+    db.execute(
+        "INSERT INTO db.raw VALUES ('1,100', '-1,234,567.5'), ('+2,000', '1,000'), ('7', '2.5')"
+    )
+    assert db.execute(lossy_rows_sql("db", "raw", spec, grouped=True)).fetchone() == (0, 0)
+    select = ctas_sql("db", "raw", "t", spec, "s3://x/", grouped=True).split(" AS SELECT ", 1)[1]
+    rows = db.execute(f"SELECT {select}").fetchall()
+    assert rows == [(1100, -1234567.5), (2000, 1000.0), (7, 2.5)]
+    db.execute("INSERT INTO db.raw VALUES ('1,2', '012,345')")
+    assert db.execute(lossy_rows_sql("db", "raw", spec, grouped=True)).fetchone() == (1, 1)
+    # Without grouping (a ; file), a grouped value is lost as before.
+    assert db.execute(lossy_rows_sql("db", "raw", spec)).fetchone() == (3, 3)
 
 
 def test_unreadable_and_empty_files_are_rejected():
@@ -142,6 +184,13 @@ def test_generated_sql_is_valid():
     lossy = lossy_rows_sql("knoria_s1", "sales__raw", SPEC)
     sqlglot.parse_one(lossy, dialect="trino")
     assert '"guid"' not in lossy  # text columns cannot lose values
+    # Thousands' commas read: still Athena's SQL.
+    for grouped in (
+        ctas_sql("knoria_s1", "sales__raw", "sales", SPEC, "s3://l/", grouped=True),
+        lossy_rows_sql("knoria_s1", "sales__raw", SPEC, grouped=True),
+    ):
+        assert grouped is not None and "replace(" in grouped
+        sqlglot.parse_one(grouped, dialect="trino")
 
 
 def test_all_text_table_needs_no_loss_check():
