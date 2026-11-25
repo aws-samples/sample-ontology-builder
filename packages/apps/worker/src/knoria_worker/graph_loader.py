@@ -136,19 +136,23 @@ def within(prefix: str, names: Iterable[str]) -> list[str]:
     return [g for g in dict.fromkeys(names) if g == prefix or g.startswith(under)]
 
 
+# Names looked up in one query: each read is of those graphs alone.
+PRESENT_BATCH = 16
+
+
 def present(endpoint: str, names: Iterable[str]) -> set[str]:
-    """Which of `names` Neptune holds: each looked up by its own IRI, a graph's first quad
-    enough (FILTER EXISTS), so as fast for a large graph as a small one."""
+    """Which of `names` Neptune holds, each looked up by its own IRI (load_modules' query:
+    a read of those graphs alone, never of all of Neptune). A FILTER EXISTS over the same
+    VALUES found none on Neptune (2026-11-25, a live count of loaded graphs: 0)."""
     ordered = list(dict.fromkeys(names))
     found: set[str] = set()
-    for start in range(0, len(ordered), 64):
-        values = " ".join(f"<{name}>" for name in ordered[start : start + 64])
+    for start in range(0, len(ordered), PRESENT_BATCH):
+        values = " ".join(f"<{name}>" for name in ordered[start : start + PRESENT_BATCH])
         found.update(
             row["g"]["value"]
             for row in graph.select(
                 endpoint,
-                f"SELECT ?g WHERE {{ VALUES ?g {{ {values} }} "
-                f"FILTER EXISTS {{ GRAPH ?g {{ ?s ?p ?o }} }} }}",
+                f"SELECT DISTINCT ?g WHERE {{ VALUES ?g {{ {values} }} GRAPH ?g {{ ?s ?p ?o }} }}",
                 timeout=120,
             )
         )
