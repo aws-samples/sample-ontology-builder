@@ -190,6 +190,20 @@ export class Monitoring extends Construct {
     this.alarm(`${name}Throttles`, fn.metricThrottles({ period }), 1, `${name} was throttled`);
   }
 
+  /**
+   * A project's erasure that failed (application/projects/project_deletion.py
+   * erase_failed): its owner deleted it, its data is not all gone yet. The sweep erases it
+   * again; one failure is said at once.
+   */
+  watchErasures(): void {
+    this.alarm(
+      'ProjectEraseFailed',
+      knoria(this.namespace, 'ProjectEraseFailed'),
+      1,
+      "A deleted project's erasure failed: its data is not all gone (the worker's log says why)",
+    );
+  }
+
   watchStream(name: string, fn: IFunction): void {
     this.alarm(
       `${name}Lag`,

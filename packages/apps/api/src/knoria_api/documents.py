@@ -704,7 +704,9 @@ def delete_document(
     request.app.state.source_knowledge.remove(document)
     files.delete_prefix(document_prefix(project_id, document_id))
     if request.app.state.document_graph_loader:
-        request.app.state.document_graph_loader(project_id, document_id, None)
+        request.app.state.document_graph_loader(
+            project_id, document_id, None, document.analysis_version
+        )
     if getattr(request.app.state, "expansion_registry", None) is not None:
         from application.knowledge.expansion_evidence import ExpansionEvidence
         from knoria_api.knowledge_evidence import service as evidence_service

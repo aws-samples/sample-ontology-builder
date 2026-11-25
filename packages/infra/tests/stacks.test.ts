@@ -931,10 +931,20 @@ describe('app', () => {
     });
   });
 
-  test('the erasure sweep says what it would erase unless local.env turns it on', () => {
+  test("the erasure sweep erases again what an owner's deletion left, unless local.env says otherwise", () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_worker.analysis_worker.handler',
-      Environment: { Variables: Match.objectLike({ KNORIA_ERASE_REDRIVE: 'dry_run' }) },
+      Environment: { Variables: Match.objectLike({ KNORIA_ERASE_REDRIVE: 'on' }) },
+    });
+  });
+
+  test("a deleted project's failed erasure is alarmed from the Knoria metric", () => {
+    app.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'Knoria',
+      MetricName: 'ProjectEraseFailed',
+      Statistic: 'Sum',
+      Period: 3600,
+      Threshold: 1,
     });
   });
 
@@ -1942,9 +1952,9 @@ describe('app', () => {
     // Errors and throttles of twelve functions, the question/operator workers' dropped
     // async invocations, seven kinds of run, the API's 5xx, and the answers' failed share,
     // latency and model cost, the progress stream's lag, and the analysis queue's dead
-    // letters.
+    // letters, and a deleted project's erasure that failed.
     // Also warn while origin verification is disabled for rotation.
-    expect(alarms).toHaveLength(16 * 2 + 3 + 7 + 1 + 3 + 1 + 1 + 1 + 1);
+    expect(alarms).toHaveLength(16 * 2 + 3 + 7 + 1 + 3 + 1 + 1 + 1 + 1 + 1);
     expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
       true,
     );

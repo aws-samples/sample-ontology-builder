@@ -6,6 +6,7 @@ the reader, which only reads.
 
 import http.client
 import json
+import re
 import ssl
 import time
 import urllib.parse
@@ -90,6 +91,16 @@ def update(endpoint: str, sparql: str) -> None:
     _post(endpoint, {"update": sparql}, timeout=120)
 
 
+class GraphResponseCut(RuntimeError):
+    """A SELECT's answer that is not whole: the server stopped streaming it (its query
+    timed out, or another error ended it after the first rows were sent). Said as such,
+    with what the server wrote last, never as the JSON it leaves unfinished."""
+
+
+# What Neptune writes in the stream when it stops a query after rows were sent.
+_STOPPED = re.compile(rb'"(?:code|detailedMessage)"\s*:\s*"([^"]{1,200})"')
+
+
 def select(
     endpoint: str,
     sparql: str,
@@ -97,7 +108,14 @@ def select(
     *,
     timings: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
-    """The rows of a SELECT, as SPARQL JSON bindings."""
+    """The rows of a SELECT, as SPARQL JSON bindings. An answer cut short raises
+    GraphResponseCut: rows read from it would be a part said as the whole."""
     body = _post(endpoint, {"query": sparql}, timeout, timings)
-    rows: list[dict[str, Any]] = json.loads(body)["results"]["bindings"]
+    try:
+        rows: list[dict[str, Any]] = json.loads(body)["results"]["bindings"]
+    except (json.JSONDecodeError, KeyError, TypeError) as error:
+        said = [m.decode(errors="replace") for m in _STOPPED.findall(body[-4096:])]
+        raise GraphResponseCut(
+            f"graph answer cut after {len(body)} bytes" + (f": {'; '.join(said)}" if said else "")
+        ) from error
     return rows

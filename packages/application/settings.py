@@ -137,8 +137,9 @@ class Settings(BaseSettings):
     # build.
     commit: str = ""
     # Projects left deleting erased again on the worker's schedule (project_deletion.
-    # redrive): dry_run says what it would erase, erasing nothing, until it is turned on.
-    erase_redrive: Literal["off", "dry_run", "on"] = "dry_run"
+    # redrive): on by default, an owner's deletion finished even if its first run stopped;
+    # dry_run says what it would erase, erasing nothing; off, nothing.
+    erase_redrive: Literal["off", "dry_run", "on"] = "on"
     # Uploaded CSV files and the Parquet tables made from them (our own account).
     datalake_bucket: str = ""
     csv_workgroup: str = "knoria"
