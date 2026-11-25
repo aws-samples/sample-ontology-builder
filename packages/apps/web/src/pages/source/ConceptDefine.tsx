@@ -42,6 +42,36 @@ import {
 import { draftedTerm } from './knowledge-draft';
 import { definitionAdd, kindOfChange, words as wordsOf } from './knowledge-edits';
 
+/** How a definition is said, as a frame of its parts in the picture's marks ("개념 이름은(는)
+ * 무엇의 한 종류 중 조건인 것"), the language's own order (define.composer.frame). */
+function DefinitionFrame() {
+  const { t } = useTranslation('knowledge');
+  // Each slot said as a mark the frame is split at, its words and its part beside.
+  const parts = t('define.composer.frame', {
+    name: '\u0000name\u0000',
+    kind: '\u0000kind\u0000',
+    condition: '\u0000condition\u0000',
+  }).split('\u0000');
+  const slots: Record<string, [string, string]> = {
+    name: [t('define.composer.slotName'), 'self'],
+    kind: [t('define.composer.slotKind'), 'uses'],
+    condition: [t('define.composer.slotCondition'), 'applied'],
+  };
+  return (
+    <div className="define-frame" aria-hidden="true">
+      {parts.map((part, i) =>
+        slots[part] ? (
+          <span key={i} className="define-frame-slot" data-state={slots[part][1]}>
+            {slots[part][0]}
+          </span>
+        ) : (
+          part && <span key={i}>{part}</span>
+        ),
+      )}
+    </div>
+  );
+}
+
 /** A concept defined within another's window: the term it will be, and the concepts its own
  * sentence named that nothing says yet (to define next, as the first one's). */
 type Made = { term: TermKnowledge; undefined: string[]; vocabulary: DraftWord[] };
@@ -457,37 +487,75 @@ export function ConceptDefineButton({
               }}
             >
               <p className="define-lead">{t('define.lead')}</p>
-              <textarea
-                className="define-sentence"
-                value={text}
-                autoFocus
-                rows={3}
-                maxLength={1000}
-                aria-label={t('define.sentence')}
-                placeholder={t('define.placeholder')}
-                // Read only while it is read, never disabled: the focus stays where it is.
-                readOnly={read.isPending}
-                aria-busy={read.isPending || undefined}
-                onChange={(event) => setText(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
-                }}
-              />
-              <Reading pending={read.isPending} error={read.error} />
-              <div className="edit-actions">
-                <Button variant="secondary" type="button" onClick={askClose}>
-                  {t('editor.cancel')}
-                </Button>
+              {/* One sentence, said as one: a line to write it on, read from its end. */}
+              <div className="define-composer" data-busy={read.isPending || undefined}>
+                {/* Said as a definition is: the concept, equivalent to what the sentence says. */}
+                <span className="define-composer-class" aria-hidden="true">
+                  <span className="define-composer-node" />
+                  {t('define.composer.concept')}
+                  <span className="define-composer-eq">≡</span>
+                </span>
+                {/* Nothing written yet: how a definition is said, faint, where it is written
+                    (it goes as one writes; the line keeps its height). */}
+                {!text && <DefinitionFrame />}
+                <textarea
+                  className="define-sentence define-composer-input"
+                  value={text}
+                  autoFocus
+                  rows={1}
+                  maxLength={1000}
+                  aria-label={t('define.sentence')}
+                  placeholder={t('define.placeholder')}
+                  // Read only while it is read, never disabled: the focus stays where it is.
+                  readOnly={read.isPending}
+                  aria-busy={read.isPending || undefined}
+                  onChange={(event) => setText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault();
+                      event.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                />
                 <Button
                   type="submit"
+                  className="define-composer-go"
                   disabled={text.trim().length < 2}
                   aria-disabled={read.isPending || undefined}
                 >
                   <Wand2 size={14} aria-hidden="true" />
                   {t('define.read')}
+                </Button>
+              </div>
+              {/* Sentences to write like, one press to start from; always here, so the
+                  window keeps its size as one writes. */}
+              <div className="define-examples">
+                <span>{t('define.tryLike')}</span>
+                {(['example1', 'example2', 'example3'] as const).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="define-example"
+                    onClick={() => setText(t(`define.${key}`))}
+                  >
+                    {t(`define.${key}`)}
+                  </button>
+                ))}
+              </div>
+              {/* What it is read into: the parts the picture draws, in its own marks. */}
+              <div className="define-legend define-composer-parts">
+                <strong>{t('define.composer.parts')}</strong>
+                <span data-state="applied">{t('define.composer.condition')}</span>
+                <span data-state="uses">{t('define.composer.uses')}</span>
+                <span data-state="relation">{t('define.composer.relation')}</span>
+                <span data-state="individual">{t('define.composer.individual')}</span>
+                <span data-state="unknown">{t('define.composer.unsaid')}</span>
+              </div>
+              <Reading pending={read.isPending} error={read.error} />
+              <div className="define-composer-foot">
+                <small>{t('define.shortcut')}</small>
+                <Button variant="secondary" type="button" onClick={askClose}>
+                  {t('editor.cancel')}
                 </Button>
               </div>
             </motion.form>

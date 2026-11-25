@@ -444,6 +444,21 @@ export default {
     incomplete: 'Translation finished with {{count}} still missing. You can retry.',
   },
   define: {
+    composer: {
+      frame: 'A {{name}} is a {{kind}} that {{condition}}',
+      slotName: 'concept name',
+      slotKind: 'kind of thing',
+      slotCondition: 'condition',
+      concept: 'Concept',
+      parts: 'Read into',
+      condition: 'data conditions',
+      uses: 'other concepts',
+      relation: 'relations',
+      individual: 'named things',
+      unsaid: 'not in the data',
+    },
+    tryLike: 'Try one like',
+    shortcut: '⌘/Ctrl + Enter to read it',
     inDraft: 'Uses the definition in your draft',
     replacesDraft:
       'Your draft already holds a definition of this name. Adding this one replaces it.',

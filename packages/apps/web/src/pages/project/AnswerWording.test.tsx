@@ -133,7 +133,8 @@ test('saved mixed-language prose is really translated without changing results o
   await act(async () =>
     finish(Response.json({ language: 'en', original: answerTexts(question), translated })),
   );
-  expect(await screen.findByText(translated['evidence.0.text'])).toBeVisible();
+  // The analysis' explanation, translated, folded beside the quote (AnswerCard).
+  expect(await screen.findByText(translated['evidence.0.text'])).toBeInTheDocument();
   expect(container).toHaveTextContent(translated.message);
   expect(container).not.toHaveTextContent('공급업체');
   expect(container).toHaveTextContent('79');
@@ -161,7 +162,8 @@ test('translation failure is explicit and retry never resubmits the original que
   failed = false;
   await userEvent.click(screen.getByRole('button', { name: 'Retry translation' }));
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
-  expect(await screen.findByText(translated['evidence.0.text'])).toBeVisible();
+  // The analysis' explanation, translated, folded beside the quote (AnswerCard).
+  expect(await screen.findByText(translated['evidence.0.text'])).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
