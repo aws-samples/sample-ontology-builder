@@ -161,7 +161,7 @@ export interface AppStackProps extends StackProps {
   specEngine?: string;
   /** The commit deployed (deploy-app sets it): what rollback-check and rollback-to read as the release running. */
   commit?: string;
-  /** What the erasure sweep does: says what it would erase (dry_run, the default), erases (on), or nothing (off). */
+  /** What the erasure sweep does: erases again what an owner's deletion left (on, the default), says what it would (dry_run), or nothing (off). */
   eraseRedrive?: 'off' | 'dry_run' | 'on';
   /** Whether a question of independent computations is answered in parts (RUNBOOK: two steps); off by default. */
   splitQuestions?: boolean;
@@ -2170,7 +2170,7 @@ export class AppStack extends Stack {
       KNORIA_STOP_QUESTIONS: props.stopQuestions ? '1' : '0',
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
       KNORIA_MEMBERSHIP_WRITES: membershipWrites,
-      KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'dry_run',
+      KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'on',
       KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
       KNORIA_COMMIT: props.commit ?? '',
       KNORIA_MEMBERSHIP_READER_VERSION: '1',
@@ -2794,6 +2794,7 @@ export class AppStack extends Stack {
     monitoring.watchFunction('Operator', operatorWorker);
     monitoring.watchAsyncDrops('Operator', operatorWorker);
     monitoring.watchFunction('GraphLoader', graphLoader);
+    monitoring.watchErasures();
     monitoring.watchFunction('GraphReader', graphReader);
     monitoring.watchFunction('DocumentOcr', ocr);
     monitoring.watchFunction('DocumentRenderer', renderer);

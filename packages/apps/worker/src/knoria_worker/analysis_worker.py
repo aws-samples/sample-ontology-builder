@@ -97,6 +97,7 @@ from application.projects.json_import import JsonPreparation
 from application.projects.project_deletion import (
     Place,
     ProjectEraser,
+    erase_once,
     project_places,
     redrive,
     split_s3,
@@ -818,7 +819,7 @@ def _redrive_erasures(
 def _delete_project(event: dict[str, Any]) -> dict[str, Any]:
     """A project its owner deleted: erased everywhere, every version of every file.
     Safe to run again if it stops; an active project is refused."""
-    return {"erased": _eraser().erase(event["project_id"])}
+    return {"erased": erase_once(_eraser(), event["project_id"])}
 
 
 def _measure(event: dict[str, Any]) -> dict[str, Any]:

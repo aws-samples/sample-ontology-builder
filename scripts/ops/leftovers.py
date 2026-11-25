@@ -120,7 +120,12 @@ def delete_listed(args: argparse.Namespace) -> None:
             boto3.client("glue"),
             write,
             drop_graphs=(
-                (lambda p: lambdas.call(graph, {"project_id": p, "drop": []}, read_timeout=300))
+                # A leftover's records may be gone: its graphs are found by reading Neptune.
+                (
+                    lambda p: lambdas.call(
+                        graph, {"project_id": p, "drop": [], "scan": True}, read_timeout=900
+                    )
+                )
                 if graph
                 else None
             ),

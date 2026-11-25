@@ -1,4 +1,6 @@
+import re
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import boto3
 import pytest
@@ -144,57 +146,89 @@ def test_erasing_takes_every_record_file_and_database_of_that_project_and_nothin
     assert glue.get_databases()["DatabaseList"] == []
 
 
-def test_the_graph_loader_drops_every_graph_of_a_deleted_project(monkeypatch):
+class Listed:
+    def __init__(self, names=()):
+        self.listed = list(names)
+
+    def add(self, project_id, names):
+        self.listed += [n for n in names if n not in self.listed]
+
+    def names(self, project_id, under=""):
+        return [n for n in self.listed if n.startswith(under)]
+
+
+def neptune(held: set[str], asked: list[str], sent: list[str]):
+    """A select answering those its VALUES name that are held; an update dropping."""
+
+    def select(endpoint, query, timeout=20):
+        asked.append(query)
+        named = re.findall(r"<([^>]+)>", query.split("VALUES", 1)[1]) if "VALUES" in query else []
+        return [{"g": {"value": n}} for n in named if n in held]
+
+    def update(endpoint, update):
+        sent.append(update)
+        held.difference_update(re.findall(r"DROP SILENT GRAPH <([^>]+)>", update))
+
+    return select, update
+
+
+def test_the_graph_loader_drops_every_graph_of_a_deleted_project_by_name(monkeypatch):
+    """Those listed beside its records and those its records say it may have (loaded
+    before graphs were listed): its versions', their modules', each document's to its
+    latest; another project's stay, and Neptune is never read whole (a quad scan of the
+    install ran past the query timeout and stopped the erasure, upstream 2026-11-19)."""
     from knoria_worker import graph_loader
 
+    g = "urn:knoria:p1:graph/"
+    held = {
+        g + "ontology/v0003",
+        g + "mapping/v0003",
+        g + "module/ontology/abc",
+        g + "document/d1/v0001",
+        g + "document/d1/v0002",
+        "urn:knoria:p10:graph/ontology/v0003",
+    }
+    asked: list[str] = []
     sent: list[str] = []
-    graphs = [
-        "urn:knoria:p1:graph/ontology/v0003",
-        "urn:knoria:p1:graph/mapping/v0003",
-        "urn:knoria:p1:graph/document/d1/v0002",
-    ]
+    select, update = neptune(held, asked, sent)
     monkeypatch.setenv("KNORIA_GRAPH_ENDPOINT", "https://graph")
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
-    monkeypatch.setattr(graph_loader.graph, "update", lambda endpoint, update: sent.append(update))
+    monkeypatch.setattr(graph_loader.graph, "select", select)
+    monkeypatch.setattr(graph_loader.graph, "update", update)
     monkeypatch.setattr(
-        graph_loader.graph,
-        "select",
-        lambda endpoint, query, timeout=20: [{"g": {"value": g}} for g in graphs],
+        graph_loader, "DynamoNamedGraphs", lambda _: Listed([g + "module/ontology/abc"])
     )
-    monkeypatch.setattr(graph_loader, "DynamoKnowledgeRepository", lambda table: None)
+    monkeypatch.setattr(
+        graph_loader,
+        "DynamoKnowledgeRepository",
+        lambda table: SimpleNamespace(
+            list=lambda p: [SimpleNamespace(version=3, graph_manifest_key="")]
+        ),
+    )
     monkeypatch.setattr(graph_loader, "S3ArtifactStore", lambda bucket: None)
     graph_loader.get_settings.cache_clear()
-    found = graph_loader.handler({"project_id": "p1", "drop": ["d1"]}, None)
-    assert found == {"dropped": 3}
-    assert sent == [f"DROP SILENT GRAPH <{g}>" for g in graphs]
+    found = graph_loader.handler({"project_id": "p1", "drop": {"d1": 2}}, None)
+    assert found == {"dropped": 5, "remaining": 0}
+    assert held == {"urn:knoria:p10:graph/ontology/v0003"}
+    assert not any("STRSTARTS" in q for q in asked)
 
 
-def test_a_new_version_is_loaded_whole_before_the_ones_it_replaces_are_dropped(monkeypatch):
-    from knoria_worker import graph_loader
+def test_an_erasure_with_graphs_left_stops_before_its_files_and_records(monkeypatch):
+    """The loader drops what it can in its time and says what is left: past the calls one
+    erasure makes, it raises, the files and records stay for the sweep to erase again."""
+    from adapters.execution import project_deletion as execution
 
-    sent: list[str] = []
-    monkeypatch.setattr(graph_loader.graph, "update", lambda endpoint, update: sent.append(update))
+    calls: list[dict] = []
     monkeypatch.setattr(
-        graph_loader.graph,
-        "select",
-        lambda endpoint, query, timeout=20: [
-            {"g": {"value": g}}
-            for g in (
-                "urn:knoria:p1:graph/document/d1",  # loaded before graphs had versions
-                "urn:knoria:p1:graph/document/d1/v0001",
-                "urn:knoria:p1:graph/document/d1/v0002",
-                "urn:knoria:p1:graph/document/d10/v0001",  # another document
-            )
-        ],
+        execution.lambdas,
+        "call",
+        lambda name, body, **kw: calls.append(body) or {"dropped": 10, "remaining": 4},
     )
-    turtle = "<urn:knoria:p1:document/d1> a <urn:knoria:vocab#Document> ."
-    name = "urn:knoria:p1:graph/document/d1/v0002"
-    assert graph_loader.load("graph", name, turtle) == 1
-    dropped = graph_loader.drop_others("graph", "urn:knoria:p1:graph/document/d1", {name})
-    assert dropped == ["urn:knoria:p1:graph/document/d1", "urn:knoria:p1:graph/document/d1/v0001"]
-    inserted = next(i for i, u in enumerate(sent) if "INSERT DATA" in u)
-    first_old_drop = sent.index("DROP SILENT GRAPH <urn:knoria:p1:graph/document/d1>")
-    assert inserted < first_old_drop
+    drop = execution.graph_dropper("loader")
+    with pytest.raises(execution.GraphsRemain, match="4 graphs left"):
+        drop("p1", {"d1": 2})
+    assert len(calls) == execution.GRAPH_DROP_CALLS
+    assert calls[0] == {"project_id": "p1", "drop": {"d1": 2}}
 
 
 def bucket(name: str, versioned: bool = True):

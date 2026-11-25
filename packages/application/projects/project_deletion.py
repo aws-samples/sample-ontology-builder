@@ -33,6 +33,7 @@ from application.install_names import install_names
 from application.projects.csv_import import glue_database_for
 from application.projects.repository import ProjectRepository
 from application.projects.source_store import SourceRepository
+from application.questions.emf import say
 from core.documents.model import Document
 from core.outside_errors import answered, error_code
 
@@ -257,8 +258,9 @@ class ProjectEraser:
     lake_sources: Callable[[str], list[str]] | None = None
     # The results of queries that ran before results had a folder per project.
     shared_results: SharedResults | None = None
-    # Drops the project's named graphs, given its documents; none without a graph.
-    drop_graphs: Callable[[str, list[str]], None] | None = None
+    # Drops the project's named graphs, its documents' to the latest version of each;
+    # none without a graph.
+    drop_graphs: Callable[[str, dict[str, int]], None] | None = None
     # Deletes its documents' search vectors (DocumentSearch.forget), how many: before its
     # files, which hold each version's ledger of them.
     drop_vectors: Callable[[list[Document]], int] | None = None
@@ -305,7 +307,7 @@ class ProjectEraser:
         databases = sorted(n for n in named if ours(n))
         note(f"project {project_id} ({state})")
         if self.drop_graphs:
-            self.drop_graphs(project_id, documents)
+            self.drop_graphs(project_id, {d.id: d.analysis_version or 0 for d in listed})
             note(f"graphs: ontology, mapping, {len(documents)} documents")
         if self.drop_vectors:
             note(f"document vectors: {self.drop_vectors(listed)}")
@@ -474,6 +476,7 @@ def redrive(
             except Exception as error:
                 log.exception("project re-erase failed")
                 eraser.records.tried(found.project_id, f"{type(error).__name__}: {error}")
+                erase_failed()
                 line |= {"ok": False, "error": type(error).__name__}
                 if found.attempts + 1 >= STUCK_AFTER:
                     log.warning("project.erase_stuck %s", json.dumps(line, sort_keys=True))
@@ -491,6 +494,27 @@ def redrive(
     }
     log.info("project.redrive_summary %s", json.dumps(said, sort_keys=True))
     return lines + late
+
+
+def erase_failed() -> None:
+    """An erasure that raised, as a metric (alarmed: packages/infra monitoring.ts
+    watchErasures): no project in it, only that one failed."""
+    say({"ProjectEraseFailed": 1}, {}, ((),), {})
+
+
+def erase_once(eraser: ProjectEraser, project_id: str) -> list[str]:
+    """The erasure its owner's deletion starts: a failure is kept on the project (its
+    error, an attempt: the sweep's redrive reads them) and counted, then raised."""
+    try:
+        return eraser.erase(project_id)
+    except Exception as error:
+        log.exception("project erase failed")
+        try:
+            eraser.records.tried(project_id, f"{type(error).__name__}: {error}")
+        except Exception:
+            log.exception("project erase failure not recorded")
+        erase_failed()
+        raise
 
 
 # What AWS answers a call the caller's role may not make.

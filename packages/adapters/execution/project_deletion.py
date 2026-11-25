@@ -19,20 +19,32 @@ def graph_counter(function_name: str) -> Callable[[str], int]:
 
 # The graph loader's own timeout (packages/infra/stacks/app-stack.ts, GraphLoader).
 GRAPH_DROP_WAIT = 600
+# Calls within one erasure: the worker lives 15 minutes, a call up to 10. What is left
+# after them stops the erasure before its files and records, and the sweep erases again
+# (project_deletion.redrive): each call drops what it can, none starts over.
+GRAPH_DROP_CALLS = 2
 
 
-def graph_dropper(function_name: str) -> Callable[[str, list[str]], None]:
-    """The graph lives in its VPC: the graph loader drops the project's named graphs."""
+class GraphsRemain(RuntimeError):
+    """The project's graphs were not all dropped within this erasure's time."""
 
-    def drop(project_id: str, documents: list[str]) -> None:
-        # The loader drops each version's graph in turn (every version's graph is kept): it
-        # can take up to six minutes, past the default wait. Wait as long as it
-        # may run (10 minutes, app-stack.ts) less nothing: the erasure goes on after it.
-        lambdas.call(
-            function_name,
-            {"project_id": project_id, "drop": documents},
-            read_timeout=GRAPH_DROP_WAIT,
-        )
+
+def graph_dropper(function_name: str) -> Callable[[str, dict[str, int]], None]:
+    """The graph lives in its VPC: the graph loader drops the project's named graphs, the
+    documents' to the latest version of each."""
+
+    def drop(project_id: str, documents: dict[str, int]) -> None:
+        remaining = 0
+        for _ in range(GRAPH_DROP_CALLS):
+            result = lambdas.call(
+                function_name,
+                {"project_id": project_id, "drop": documents},
+                read_timeout=GRAPH_DROP_WAIT,
+            )
+            remaining = int(result.get("remaining", 0))
+            if remaining == 0:
+                return
+        raise GraphsRemain(f"{remaining} graphs left to drop")
 
     return drop
 

@@ -2,6 +2,7 @@
 on their own, then promoted (rolled back by promoting the one replaced) or discarded."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -604,7 +605,7 @@ def test_the_graph_is_not_loaded_for_a_candidate(
     candidate(app, client, project_id, as_user, connector)
     loaded: list[str] = []
 
-    def load_modules(endpoint, manifest, artifacts):
+    def load_modules(endpoint, manifest, artifacts, registry=None):
         loaded.extend(manifest.graphs)
         return {kind: 0 for kind in manifest.graphs}
 
@@ -615,7 +616,11 @@ def test_the_graph_is_not_loaded_for_a_candidate(
         patch.setattr(graph_loader, "S3ArtifactStore", lambda _: app.state.artifacts)
         patch.setattr(graph_loader, "load", lambda *a: loaded.append(a[1]) or 0)
         patch.setattr(graph_loader, "load_modules", load_modules)
-        patch.setattr(graph_loader, "drop_others", lambda *a: [])
+        patch.setattr(
+            graph_loader,
+            "DynamoNamedGraphs",
+            lambda _: SimpleNamespace(add=lambda *a: None, names=lambda *a: []),
+        )
         skipped = graph_loader.handler({"project_id": project_id, "version": 2}, None)
         assert skipped == {"loaded": False, "skipped": "candidate"} and loaded == []
         assert graph_loader.handler({"project_id": project_id, "version": 1}, None)["loaded"]

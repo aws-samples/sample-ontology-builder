@@ -71,3 +71,22 @@ def test_timed_select_keeps_rows_and_never_traces_the_query(monkeypatch):
     assert {"sign_ms", "request_ms", "body_read_ms"} <= metrics.keys()
     assert "private_customer_text" not in str(trace.payload())
     assert "Authorization" not in str(trace.payload())
+
+
+def test_a_select_cut_short_says_so_with_what_the_server_wrote_last(monkeypatch):
+    """Neptune stops streaming a query past its timeout after the first rows: the half
+    of the JSON it sent is said as a cut answer, with its error code, never parsed into
+    a JSONDecodeError that hides why (upstream 2026-11-19, a project's erasure)."""
+    body = (
+        b'{"head":{"vars":["g"]},"results":{"bindings":[{"g":{"type":"uri","value":"urn:a"}},'
+        b'{"code":"TimeLimitExceededException","detailedMessage":"Operation terminated"}'
+    )
+    monkeypatch.setattr(graph, "_post", lambda *a, **k: body)
+    with pytest.raises(graph.GraphResponseCut, match="TimeLimitExceededException"):
+        graph.select("endpoint", "SELECT ?g WHERE { ?s ?p ?o }")
+
+
+def test_a_whole_select_is_read_as_before(monkeypatch):
+    body = b'{"head":{"vars":["g"]},"results":{"bindings":[{"g":{"value":"urn:a"}}]}}'
+    monkeypatch.setattr(graph, "_post", lambda *a, **k: body)
+    assert graph.select("endpoint", "SELECT ?g WHERE { ?s ?p ?o }") == [{"g": {"value": "urn:a"}}]

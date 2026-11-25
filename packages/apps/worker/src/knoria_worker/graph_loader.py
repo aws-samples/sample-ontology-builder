@@ -4,12 +4,19 @@ Neptune is a derived view: every graph can be rebuilt from the Turtle in S3. Eac
 version is a named graph of its own (`graph/ontology/v0012`, `graph/document/d/v0003`),
 retained independently of delivery order. Loading a version never collects other
 versions: cleanup belongs to an explicit retention operation.
+
+Every graph's name is listed beside the project's records before the graph is written
+(adapters/persistence/named_graphs.py): a project's graphs are found by name, never by
+listing Neptune, which keeps no catalog and would read every project's quads to find
+one's (past the query timeout on a large install, project erasure stopped there).
 """
 
 import hashlib
 import json
 import logging
 import os
+import time
+from collections.abc import Iterable
 from typing import Any
 
 from rdflib import Graph
@@ -18,6 +25,7 @@ from adapters.execution import logs
 from adapters.persistence import graph
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+from adapters.persistence.named_graphs import DynamoNamedGraphs
 from application.knowledge.graph_artifacts import GraphManifest
 from application.settings import get_settings
 from core.documents.evidence import document_graph_name, graph_name
@@ -30,18 +38,38 @@ CHUNK = 2000
 logs.configure()
 
 
+# A drop stops this long before the loader's own end, its remaining graphs said, and is
+# called again (adapters/execution/project_deletion.py).
+DROP_ROOM_S = 90
+
+
 def load(endpoint: str, name: str, turtle: str) -> int:
     return load_document(endpoint, name, turtle)
 
 
-def load_modules(
-    endpoint: str, manifest: GraphManifest, artifacts: S3ArtifactStore
-) -> dict[str, int]:
-    names = {
+def manifest_names(manifest: GraphManifest) -> tuple[dict[tuple[str, str], str], list[str]]:
+    """A version's module graphs (by kind and digest) and the version graphs they make."""
+    modules = {
         (kind, module.digest): graph_name(manifest.project_id, f"module/{kind}/{module.digest}")
         for kind, modules in manifest.graphs.items()
         for module in modules
     }
+    versions = [
+        graph_name(manifest.project_id, f"{kind}/v{manifest.version:04d}")
+        for kind in manifest.graphs
+    ]
+    return modules, versions
+
+
+def load_modules(
+    endpoint: str,
+    manifest: GraphManifest,
+    artifacts: S3ArtifactStore,
+    registry: DynamoNamedGraphs | None = None,
+) -> dict[str, int]:
+    names, destinations = manifest_names(manifest)
+    if registry is not None:
+        registry.add(manifest.project_id, [*names.values(), *destinations])
     present = set()
     for start in range(0, len(names), 64):
         selected = list(names.values())[start : start + 64]
@@ -101,51 +129,142 @@ def load_document(endpoint: str, name: str, turtle: str) -> int:
     return len(parsed)
 
 
-def graphs_of(endpoint: str, prefix: str) -> list[str]:
+def within(prefix: str, names: Iterable[str]) -> list[str]:
     """The named graph `prefix` and those under it (`prefix/...`): a document's own, not
     another's whose id begins alike."""
     under = prefix.rstrip("/") + "/"
+    return [g for g in dict.fromkeys(names) if g == prefix or g.startswith(under)]
+
+
+def present(endpoint: str, names: Iterable[str]) -> set[str]:
+    """Which of `names` Neptune holds: each looked up by its own IRI, a graph's first quad
+    enough (FILTER EXISTS), so as fast for a large graph as a small one."""
+    ordered = list(dict.fromkeys(names))
+    found: set[str] = set()
+    for start in range(0, len(ordered), 64):
+        values = " ".join(f"<{name}>" for name in ordered[start : start + 64])
+        found.update(
+            row["g"]["value"]
+            for row in graph.select(
+                endpoint,
+                f"SELECT ?g WHERE {{ VALUES ?g {{ {values} }} "
+                f"FILTER EXISTS {{ GRAPH ?g {{ ?s ?p ?o }} }} }}",
+                timeout=120,
+            )
+        )
+    return found
+
+
+def scanned(endpoint: str, prefix: str) -> list[str]:
+    """Every graph under `prefix`, found by reading all of Neptune: for an operator's
+    cleanup of graphs no record names (scripts/ops/leftovers.py), never on a path a
+    person waits on."""
     rows = graph.select(
         endpoint,
         f"SELECT DISTINCT ?g WHERE {{ GRAPH ?g {{ ?s ?p ?o }} "
         f'FILTER(STRSTARTS(STR(?g), "{prefix}")) }}',
-        timeout=120,
+        timeout=900,
     )
-    found = [row["g"]["value"] for row in rows]
-    return [g for g in found if g == prefix or g.startswith(under)]
+    return within(prefix, (row["g"]["value"] for row in rows))
 
 
-def drop_others(endpoint: str, prefix: str, kept: set[str]) -> list[str]:
-    """Drop the graphs under `prefix` but `kept`: the versions a new one replaced."""
-    dropped = [g for g in graphs_of(endpoint, prefix) if g not in kept]
-    for name in dropped:
+def stored_names(
+    project_id: str,
+    documents: dict[str, int],
+    repo: DynamoKnowledgeRepository,
+    artifacts: S3ArtifactStore,
+) -> list[str]:
+    """The graphs the project's records say it may have: its knowledge versions' (and
+    their modules'), and each document's versions up to its latest. Those loaded before
+    the names were listed (named_graphs) are found this way."""
+    names: list[str] = []
+    for version in repo.list(project_id):
+        names += [
+            graph_name(project_id, f"{kind}/v{version.version:04d}")
+            for kind in ("ontology", "mapping")
+        ]
+        if version.graph_manifest_key:
+            try:
+                manifest = GraphManifest.model_validate_json(
+                    artifacts.get_json(version.graph_manifest_key)
+                )
+            except Exception:
+                log.warning("graph.manifest_unread %s", json.dumps({"version": version.version}))
+                continue
+            modules, versions = manifest_names(manifest)
+            names += [*modules.values(), *versions]
+    for document, latest in documents.items():
+        names += [graph_name(project_id, f"document/{document}")]
+        names += [document_graph_name(project_id, document, n) for n in range(1, latest + 1)]
+    return names
+
+
+def drop(endpoint: str, names: Iterable[str], deadline: float) -> tuple[int, int]:
+    """Drop those of `names` Neptune holds, one at a time, until `deadline` (monotonic):
+    how many it dropped, and how many are left for the next call."""
+    live = sorted(present(endpoint, names))
+    dropped = 0
+    for name in live:
+        if time.monotonic() >= deadline:
+            break
         graph.update(endpoint, f"DROP SILENT GRAPH <{name}>")
-    return dropped
+        dropped += 1
+    return dropped, len(live) - dropped
+
+
+def _deadline(context: Any) -> float:
+    left = context.get_remaining_time_in_millis() / 1000 if context is not None else 600
+    return time.monotonic() + max(0.0, left - DROP_ROOM_S)
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     endpoint = os.environ["KNORIA_GRAPH_ENDPOINT"]
-    if event.get("count"):
-        # Read only: how many named graphs the project has (a deleted project's sweep
-        # looks for a load that wrote after its erasure).
-        return {"graphs": len(graphs_of(endpoint, graph_name(event["project_id"], "")))}
     settings = get_settings()
+    registry = DynamoNamedGraphs(settings.table_name)
+    project_id = event["project_id"]
+    if event.get("count"):
+        # Read only: how many of the project's listed graphs Neptune holds (a deleted
+        # project's sweep looks for a load that wrote after its erasure: its listing was
+        # erased with its records, a late load lists its graph again).
+        return {"graphs": len(present(endpoint, registry.names(project_id)))}
     repo = DynamoKnowledgeRepository(settings.table_name)
     artifacts = S3ArtifactStore(settings.artifact_bucket)
-    project_id = event["project_id"]
     if "drop" in event:
-        # The project is deleted: every graph of it, its documents' too.
-        dropped = drop_others(endpoint, graph_name(project_id, ""), set())
-        return {"dropped": len(dropped)}
+        # The project is deleted: every graph of it, its documents' too, by name: those
+        # listed, and those its records say it may have. Within this call's time; what
+        # is left is said, and the caller calls again.
+        if event.get("scan"):
+            names = scanned(endpoint, graph_name(project_id, ""))
+        else:
+            documents = event["drop"]
+            versions = documents if isinstance(documents, dict) else dict.fromkeys(documents, 0)
+            names = [
+                *registry.names(project_id),
+                *stored_names(project_id, versions, repo, artifacts),
+            ]
+        dropped, remaining = drop(endpoint, names, _deadline(context))
+        return {"dropped": dropped, "remaining": remaining}
     if "document_id" in event:
         # Readers select the published document version. Keep earlier versions available
         # if a reanalysis fails or an old citation is inspected.
         document = event["document_id"]
         prefix = graph_name(project_id, f"document/{document}")
         if event.get("key") is None:
-            return {"dropped": drop_others(endpoint, prefix, set())}
+            # The document is deleted: its graphs, listed or up to the version it had.
+            latest = int(event.get("version") or 0)
+            names = within(
+                prefix,
+                [
+                    *registry.names(project_id, prefix),
+                    prefix,
+                    *(document_graph_name(project_id, document, n) for n in range(1, latest + 1)),
+                ],
+            )
+            dropped, remaining = drop(endpoint, names, _deadline(context))
+            return {"dropped": dropped, "remaining": remaining}
         name = document_graph_name(project_id, document, int(event["version"]))
         turtle = S3ArtifactStore(settings.document_bucket).get_json(event["key"])
+        registry.add(project_id, [name])
         triples = load_document(endpoint, name, turtle)
         return {"loaded": True, "graph": name, "triples": triples}
     version = repo.get(project_id, int(event["version"]))
@@ -166,10 +285,11 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             if (manifest.project_id, manifest.version) != (project_id, version.version):
                 raise ValueError("RDF manifest belongs to another version")
-            counts = load_modules(endpoint, manifest, artifacts)
+            counts = load_modules(endpoint, manifest, artifacts, registry)
         else:
             for kind, key in (("ontology", version.ontology_key), ("mapping", version.mapping_key)):
                 name = graph_name(project_id, f"{kind}/v{version.version:04d}")
+                registry.add(project_id, [name])
                 counts[kind] = load(endpoint, name, artifacts.get_json(key))
         repo.put_version(version.model_copy(update={"graph_loaded": True, "graph_error": ""}))
     except Exception as error:

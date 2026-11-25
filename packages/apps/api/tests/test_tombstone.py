@@ -5,6 +5,7 @@ nothing was written beside for 30 days is forgotten. A job of a deleted project 
 before it writes."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import boto3
 import pytest
@@ -220,20 +221,28 @@ def test_the_graph_loader_counts_a_projects_graphs_and_writes_nothing(monkeypatc
     from knoria_worker import graph_loader
 
     asked: list[str] = []
+    late = f"urn:knoria:{P}:graph/ontology/v0001"
     monkeypatch.setenv("KNORIA_GRAPH_ENDPOINT", "https://neptune")
+    monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
+    graph_loader.get_settings.cache_clear()
+    # Its listing was erased with its records: a load that wrote after the erasure listed
+    # its graph again, and only that is looked up (never all of Neptune).
+    monkeypatch.setattr(
+        graph_loader,
+        "DynamoNamedGraphs",
+        lambda _: SimpleNamespace(names=lambda project, under="": [late, late + "x"]),
+    )
     monkeypatch.setattr(
         graph_loader.graph,
         "select",
-        lambda endpoint, sparql, timeout=0: (
-            asked.append(sparql) or [{"g": {"value": f"urn:knoria:{P}:graph/ontology/v0001"}}]
-        ),
+        lambda endpoint, sparql, timeout=0: asked.append(sparql) or [{"g": {"value": late}}],
     )
     monkeypatch.setattr(
         graph_loader.graph, "update", lambda *a, **k: pytest.fail("the count wrote")
     )
 
     assert graph_loader.handler({"project_id": P, "count": True}, None) == {"graphs": 1}
-    assert asked and asked[0].startswith("SELECT")
+    assert asked and asked[0].startswith("SELECT") and "STRSTARTS" not in asked[0]
 
 
 def test_a_question_whose_project_was_deleted_while_it_was_answered_is_not_written(
@@ -393,3 +402,38 @@ def test_each_sweep_says_once_which_mode_ran_and_what_it_did(aws, caplog):
         r.getMessage() for r in caplog.records if "project.redrive_summary" in r.getMessage()
     ]
     assert '"mode": "dry_run"' in summary and '"late": 1' in summary and '"errors": 0' in summary
+
+
+def test_a_projects_graph_names_are_listed_by_project_and_erased_with_its_records(aws):
+    """The listing a project's graphs are found by (named_graphs): its own partition, a
+    prefix read under it, another project's apart; gone when its records are."""
+    from adapters.persistence.named_graphs import DynamoNamedGraphs
+
+    listed = DynamoNamedGraphs(TABLE)
+    g = f"urn:knoria:{P}:graph/"
+    listed.add(P, [g + "ontology/v0001", g + "document/d/v0001", g + "document/d/v0001"])
+    listed.add("project-other", ["urn:knoria:project-other:graph/ontology/v0001"])
+    assert sorted(listed.names(P)) == [g + "document/d/v0001", g + "ontology/v0001"]
+    assert listed.names(P, g + "document/") == [g + "document/d/v0001"]
+    DynamoRecords(TABLE).erase(P)
+    assert listed.names(P) == []
+    assert listed.names("project-other") == ["urn:knoria:project-other:graph/ontology/v0001"]
+
+
+def test_an_owners_deletion_that_fails_is_kept_on_the_project_and_counted(capsys):
+    """The first erasure raised: its error and an attempt are kept (the sweep reads them),
+    a metric counts it (alarmed), and it is raised for the worker's own error."""
+    from application.projects.project_deletion import erase_once
+
+    tried: list[tuple[str, str]] = []
+
+    def erase(project_id):
+        raise RuntimeError("graph answer cut after 81922 bytes")
+
+    eraser = SimpleNamespace(
+        erase=erase, records=SimpleNamespace(tried=lambda p, e: tried.append((p, e)))
+    )
+    with pytest.raises(RuntimeError, match="81922"):
+        erase_once(eraser, P)
+    assert tried == [(P, "RuntimeError: graph answer cut after 81922 bytes")]
+    assert '"ProjectEraseFailed": 1' in capsys.readouterr().out
