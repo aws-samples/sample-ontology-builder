@@ -379,6 +379,9 @@ def test_sources_read_back_by_project(kind):
     assert sources.get("p", "source-1") is None
     assert sorted(s.id for s in sources.list("p")) == ["source-2"]
     assert [s.id for s in sources.list("q")] == ["source-3"]
+    # Its mark kept, for the project's erasure: by id and kind, its project's alone.
+    assert sources.removed("p") == [("source-1", "athena_glue")]
+    assert sources.removed("q") == []
 
 
 def test_verified_queries_read_back_newest_first_and_go_when_deleted(kind):

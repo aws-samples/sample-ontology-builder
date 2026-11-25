@@ -296,6 +296,10 @@ class ProjectEraser:
         }
         if self.lake_sources:
             csv |= set(self.lake_sources(project_id))
+        # A source deleted before the project: its upload's database, empty, stays named.
+        removed = getattr(self.sources, "removed", None)
+        if removed:
+            csv |= {s for s, kind in removed(project_id) if kind in {"csv_upload", "file_upload"}}
         # The databases its sources name: erasing never lists the catalog (GetDatabases
         # is not the worker's), so what is dropped is what the project's sources made.
         named = {glue_database_for(s) for s in csv} | set(databases)

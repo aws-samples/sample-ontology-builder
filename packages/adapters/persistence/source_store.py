@@ -23,6 +23,9 @@ from application.projects.source_store import (
 )
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
+# A deleted source's mark, beside the project's records until the project is erased.
+REMOVED = "SOURCE_REMOVED#"
+
 RUNS_AS = {
     "DynamoSourceRepository": ("api", "steward", "worker"),
 }
@@ -193,9 +196,47 @@ class DynamoSourceRepository:
         return source
 
     def delete(self, project_id: str, source_id: str) -> None:
-        """Its record gone; its externally stored spec (source_serialization) goes with its
-        folder, the caller's to delete."""
-        self._table.delete_item(Key={"PK": f"PROJECT#{project_id}", "SK": f"SOURCE#{source_id}"})
+        """Its record gone, a mark of it kept in its place (removed): the project's erasure
+        still drops the Glue database an upload made. Its externally stored spec
+        (source_serialization) goes with its folder, the caller's to delete."""
+        pk = f"PROJECT#{project_id}"
+        item = self._table.get_item(
+            Key={"PK": pk, "SK": f"SOURCE#{source_id}"}, ConsistentRead=True
+        ).get("Item")
+        if item is None:
+            return
+        kind = source_serialization.metadata(item["source"]).kind
+        self._table.meta.client.transact_write_items(
+            TransactItems=[
+                {
+                    "Delete": {
+                        "TableName": self._table.name,
+                        "Key": {"PK": pk, "SK": f"SOURCE#{source_id}"},
+                    }
+                },
+                {
+                    "Put": {
+                        "TableName": self._table.name,
+                        "Item": {"PK": pk, "SK": f"{REMOVED}{source_id}", "kind": kind},
+                    }
+                },
+            ]
+        )
+
+    def removed(self, project_id: str) -> builtins.list[tuple[str, str]]:
+        """The sources deleted from the project, by id and kind."""
+        query: dict[str, Any] = {
+            "ConsistentRead": True,
+            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
+            & Key("SK").begins_with(REMOVED),
+        }
+        found: builtins.list[tuple[str, str]] = []
+        while True:
+            page = self._table.query(**query)
+            found += [(i["SK"].removeprefix(REMOVED), i.get("kind", "")) for i in page["Items"]]
+            if "LastEvaluatedKey" not in page:
+                return found
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     def list(self, project_id: str) -> builtins.list[Source]:
         return self._list(project_id, metadata_only=False)
