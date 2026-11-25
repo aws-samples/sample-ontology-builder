@@ -137,7 +137,13 @@ class SourceRepository(Protocol):
     def get(self, project_id: str, source_id: str) -> Source | None: ...
     def list(self, project_id: str) -> builtins.list[Source]: ...
     def delete(self, project_id: str, source_id: str) -> None:
-        """The source's record gone (its files, catalog and tables are the caller's)."""
+        """The source's record gone, a mark of it kept (removed): its files, catalog and
+        tables are the caller's."""
+        ...
+
+    def removed(self, project_id: str) -> builtins.list[tuple[str, str]]:
+        """The sources deleted from the project, by id and kind: the project's erasure
+        drops the Glue database an upload of them made."""
         ...
 
 
@@ -161,6 +167,7 @@ class InMemorySourceRepository:
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], Source] = {}
         self._lock = threading.RLock()
+        self._removed: dict[str, dict[str, str]] = {}
 
     def put(self, source: Source) -> None:
         with self._lock:
@@ -192,4 +199,10 @@ class InMemorySourceRepository:
 
     def delete(self, project_id: str, source_id: str) -> None:
         with self._lock:
-            self._items.pop((project_id, source_id), None)
+            gone = self._items.pop((project_id, source_id), None)
+            if gone is not None:
+                self._removed.setdefault(project_id, {})[source_id] = gone.kind
+
+    def removed(self, project_id: str) -> builtins.list[tuple[str, str]]:
+        with self._lock:
+            return sorted(self._removed.get(project_id, {}).items())

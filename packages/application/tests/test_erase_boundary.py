@@ -110,6 +110,43 @@ def test_a_warehouse_source_s_databases_are_never_dropped_whatever_they_are_name
     assert all(ours(d) for d in dropped)
 
 
+def test_an_upload_deleted_before_its_project_still_has_its_database_dropped():
+    """Deleting a source drops its tables, not its (then empty) Glue database: the
+    project's erasure finds it by the source's mark, never a connected source's."""
+    projects, sources, eraser, dropped, _ = world()
+    for source_id, kind in (
+        ("source-0000000000c2", "csv_upload"),
+        ("source-0000000000w2", "athena_glue"),
+    ):
+        config = (
+            CsvConfig(glue_database=glue_database_for(source_id), tables=[])
+            if kind == "csv_upload"
+            else AthenaGlueConfig(
+                role_arn="arn:aws:iam::123456789012:role/Customer",
+                region="ap-northeast-2",
+                databases=["sales_dw"],
+                output_location="s3://customer-results/",
+            )
+        )
+        sources.put(
+            Source(
+                id=source_id,
+                project_id=P,
+                kind=kind,
+                name=kind,
+                config=config,
+                created_at=NOW,
+                updated_at=NOW,
+            )
+        )
+        sources.delete(P, source_id)
+    projects.close(P)
+
+    eraser.erase(P)
+
+    assert dropped == [glue_database_for("source-0000000000c2")]
+
+
 def test_a_database_not_of_knoria_s_making_is_refused_whatever_named_it(caplog):
     projects, _, eraser, dropped, _ = world()
     projects.close(P)
