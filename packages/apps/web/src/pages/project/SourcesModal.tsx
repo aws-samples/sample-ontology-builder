@@ -112,6 +112,7 @@ function DatabaseView({
           onClose={() => setSettingsOpen(false)}
           canEdit={canEdit}
           canManage={canManage}
+          onDeleted={() => setSettingsOpen(false)}
         />
       )}
       {canEdit && (
@@ -224,6 +225,7 @@ export function SourcesModal({
               canEdit={canEdit}
               canManage={canManage}
               onAsk={onAsk}
+              onDeleted={() => onOpenSource(undefined)}
             />
           </div>
         ) : knowledge ? (

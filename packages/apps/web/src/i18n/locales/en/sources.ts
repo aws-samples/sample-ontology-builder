@@ -395,6 +395,22 @@ export default {
     importId: 'Import ID',
     copiedAt: 'Copy connected',
     history: 'History',
+    remove: {
+      title: 'Delete source',
+      open: 'Delete source…',
+      lead: 'Removes this source from the project. This cannot be undone.',
+      what: {
+        knowledge:
+          "A new knowledge version is applied without this source's tables, joins, metrics and code lists.",
+        files: 'The uploaded files and imported data are deleted too.',
+        connection: 'The connected database stays as it is; only the connection is removed.',
+        kept: "Other sources' knowledge and the terms and concepts people defined stay.",
+      },
+      type: 'Type the source name "{{name}}" to delete it',
+      cancel: 'Cancel',
+      deleting: 'Deleting…',
+      submit: 'Delete source',
+    },
     createdAt: 'Connected',
     updatedAt: 'Last changed',
     capturedAt: 'Tables captured',

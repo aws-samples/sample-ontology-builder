@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Settings } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { ChevronDown, Settings, Trash2 } from 'lucide-react';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { AnalysisBudgetFields } from '../../components/AnalysisBudgetFields';
@@ -327,6 +327,100 @@ function History({ source }: { source: SourceView }) {
   return <Rows rows={rows} />;
 }
 
+/**
+ * Deleting the source, the owners' alone and not to be undone: what goes is said for its
+ * kind (an upload's files and data; a connection only, a customer's warehouse left as it
+ * is), and its name is typed again before the button works.
+ */
+function DeleteSource({
+  projectId,
+  source,
+  headingId,
+  onDeleted,
+}: {
+  projectId: string;
+  source: SourceView;
+  headingId: string;
+  onDeleted: () => void;
+}) {
+  const { t } = useTranslation('sources');
+  const queryClient = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const [typed, setTyped] = useState('');
+  const uploaded = source.kind === 'csv_upload' || source.kind === 'file_upload';
+  const remove = useMutation({
+    mutationFn: () => sourcesApi.remove(projectId, source.id),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: keys.sources(projectId) }),
+        queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) }),
+      ]);
+      onDeleted();
+    },
+  });
+  const named = typed.trim() === source.name;
+  return (
+    <>
+      <div className="settings-section-heading">
+        <h3 id={headingId}>{t('settings.remove.title')}</h3>
+        {!asking && (
+          <Button variant="ghost" className="settings-remove-open" onClick={() => setAsking(true)}>
+            <Trash2 size={15} aria-hidden="true" />
+            {t('settings.remove.open')}
+          </Button>
+        )}
+      </div>
+      <p className="field-hint">{t('settings.remove.lead')}</p>
+      {asking && (
+        <form
+          className="settings-remove-form"
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            if (named) remove.mutate();
+          }}
+        >
+          <ul className="settings-remove-what">
+            <li>{t('settings.remove.what.knowledge')}</li>
+            <li>
+              {t(uploaded ? 'settings.remove.what.files' : 'settings.remove.what.connection')}
+            </li>
+            <li>{t('settings.remove.what.kept')}</li>
+          </ul>
+          <label className="field">
+            <span>{t('settings.remove.type', { name: source.name })}</span>
+            <input
+              autoFocus
+              value={typed}
+              placeholder={source.name}
+              onChange={(event) => setTyped(event.target.value)}
+            />
+          </label>
+          {remove.isError && (
+            <p className="form-error" role="alert">
+              {remove.error.message}
+            </p>
+          )}
+          <div className="settings-remove-actions">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setAsking(false);
+                setTyped('');
+                remove.reset();
+              }}
+            >
+              {t('settings.remove.cancel')}
+            </Button>
+            <Button type="submit" variant="danger" disabled={!named || remove.isPending}>
+              {remove.isPending ? t('settings.remove.deleting') : t('settings.remove.submit')}
+            </Button>
+          </div>
+        </form>
+      )}
+    </>
+  );
+}
+
 /** The gear that opens a source's settings: in its header, and on its card in the list. */
 export function SourceSettingsButton({
   label,
@@ -353,7 +447,8 @@ export function SourceSettingsButton({
 
 /**
  * A source's settings, in sections: how it is connected (read only), what an analysis
- * of it may scan, and its history. A setting to come is a section more.
+ * of it may scan, its history, and (its owners') deleting it. A setting to come is a
+ * section more.
  */
 export function SourceSettingsDialog({
   projectId,
@@ -362,6 +457,7 @@ export function SourceSettingsDialog({
   onClose,
   canEdit,
   canManage,
+  onDeleted,
 }: {
   projectId: string;
   source: SourceView;
@@ -370,6 +466,8 @@ export function SourceSettingsDialog({
   canEdit: boolean;
   /** The project's owners change settings; the others read them. */
   canManage: boolean;
+  /** After the source is deleted (its owners alone): back to the sources. */
+  onDeleted?: () => void;
 }) {
   const { t } = useTranslation('sources');
   const idBase = useId();
@@ -399,6 +497,22 @@ export function SourceSettingsDialog({
             <History source={source} />
           </section>
         </Details>
+        {canManage && onDeleted && source.kind !== 'warehouse_copy' && (
+          <section
+            className="settings-section settings-remove"
+            aria-labelledby={`${idBase}-remove`}
+          >
+            <DeleteSource
+              projectId={projectId}
+              source={source}
+              headingId={`${idBase}-remove`}
+              onDeleted={() => {
+                onClose();
+                onDeleted();
+              }}
+            />
+          </section>
+        )}
       </div>
     </Dialog>
   );

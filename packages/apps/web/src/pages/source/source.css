@@ -3249,6 +3249,37 @@
   font-size: 12px;
 }
 
+/* Deleting the source: the owners' section, last, in the danger tone. */
+.settings-section.settings-remove {
+  border-color: var(--danger-border);
+}
+.settings-section-heading .settings-remove-open {
+  gap: 6px;
+  color: var(--danger-ink);
+}
+.settings-remove-form {
+  display: grid;
+  gap: 12px;
+}
+.settings-remove-what {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.settings-remove-form .field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.settings-remove-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .settings-budget-note {
   display: grid;
   gap: 4px;

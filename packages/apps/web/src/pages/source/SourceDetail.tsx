@@ -145,6 +145,7 @@ export function SourceDetail({
   canEdit,
   canManage = false,
   onAsk,
+  onDeleted,
 }: {
   projectId: string;
   sourceId: string;
@@ -153,6 +154,8 @@ export function SourceDetail({
   canManage?: boolean;
   /** Asks a question in the project's conversation (from the tables explored here). */
   onAsk?: (question: string) => void;
+  /** After its owner deleted the source: back to the sources. */
+  onDeleted?: () => void;
 }) {
   const { t } = useTranslation(['sources', 'common']);
   const tabsId = useId();
@@ -318,6 +321,7 @@ export function SourceDetail({
         onClose={() => setSettingsOpen(false)}
         canEdit={canEdit}
         canManage={canManage}
+        onDeleted={onDeleted}
       />
 
       {isFile && (
