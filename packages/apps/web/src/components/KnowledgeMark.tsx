@@ -29,9 +29,9 @@ export function KnowledgeMark({ drawing, className }: { drawing: boolean; classN
           y2="181"
           gradientUnits="userSpaceOnUse"
         >
-          <stop stopColor="#467F94" />
-          <stop offset=".48" stopColor="#6EADBF" />
-          <stop offset="1" stopColor="#ADE1EB" />
+          <stop stopColor="var(--mark-1)" />
+          <stop offset=".48" stopColor="var(--mark-2)" />
+          <stop offset="1" stopColor="var(--mark-3)" />
         </linearGradient>
       </defs>
       <g strokeLinecap="round" strokeLinejoin="round">
@@ -39,7 +39,7 @@ export function KnowledgeMark({ drawing, className }: { drawing: boolean; classN
         <motion.path
           d={MESH}
           transform="translate(0 2.2)"
-          stroke="#285C70"
+          stroke="var(--mark-edge)"
           strokeWidth={4.2}
           initial={false}
           animate={{ opacity: drawing ? 0 : 0.65 }}
@@ -80,7 +80,7 @@ export function KnowledgeMark({ drawing, className }: { drawing: boolean; classN
           cx={n.x}
           cy={n.y}
           r={3.4}
-          fill="rgb(217 243 246)"
+          fill="var(--mark-core)"
           initial={{ opacity: 0 }}
           animate={loop ? { opacity: [0, 0.95, 0.6, 0] } : { opacity: 0 }}
           transition={

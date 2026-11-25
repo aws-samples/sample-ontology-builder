@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTheme } from '../lib/theme';
 import { prefersReducedMotion } from './motion';
 
 /** What a frame is drawn with: the context in CSS pixels, its size, and the time. */
@@ -16,7 +17,7 @@ export type Frame = {
  * in a hidden tab, and for a reader who asks for less motion draws one still frame
  * (again when its size changes). Sharp on every display: the canvas is sized by the
  * device pixel ratio and drawn in CSS pixels. `t` is seconds since it started. Returns
- * the ref to put on the canvas.
+ * the ref to put on the canvas. Drawn again when the theme changes.
  */
 export type Ambience = {
   /** At most this many frames a second: what drifts slowly is drawn as often as it shows. */
@@ -73,6 +74,8 @@ export function useAmbient(
   deps: readonly unknown[] = [],
   { fps = 60, resolution = 1 }: Ambience = {},
 ) {
+  // Drawn again in a theme's colours when it changes (a still frame included).
+  const { key: theme } = useTheme();
   const paint = useRef(draw);
   useLayoutEffect(() => {
     paint.current = draw;
@@ -164,6 +167,6 @@ export function useAmbient(
       leave();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, fps, resolution, ...deps]);
+  }, [shown, fps, resolution, theme, ...deps]);
   return attach;
 }

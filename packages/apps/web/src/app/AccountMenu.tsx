@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { locale } from '../i18n';
 import { useSession } from './auth';
+import { ThemeChoices } from './ThemeChoices';
 
 export function AccountMenu() {
   const { t } = useTranslation();
@@ -45,6 +46,7 @@ export function AccountMenu() {
       {open && (
         <div className="account-popover" id={panelId} role="region" aria-label={name}>
           <p className="account-name">{name}</p>
+          <ThemeChoices />
           {signOut && (
             <button type="button" ref={first} onClick={signOut}>
               <LogOut size={15} aria-hidden="true" />

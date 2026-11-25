@@ -1,13 +1,15 @@
 import { useAmbient } from '../../components/useAmbient';
 import { paintStrands } from '../../components/viz/strands';
 import type { KnowledgeVersion } from '../../lib/knowledge';
+import { rgbToken } from '../../lib/theme';
 
-const TEAL = '102 166 181';
-const GOLD = '226 203 158';
+// The theme's: the strands in its glow, the current version in the accent's trace light.
+const TEAL = () => rgbToken('glow');
+const GOLD = () => rgbToken('trace-line');
 
 /**
  * How the knowledge grew: checked metrics per version, as light (components/viz/strands).
- * A quiet constellation of actual version values, with the current version in soft gold.
+ * A quiet constellation of actual version values, with the current version in the accent's light.
  * It draws itself in from the left; decoration never moves or smooths a measured value.
  * The numbers are said beside it in words; this is aria-hidden.
  */
@@ -29,7 +31,7 @@ export function GrowthStrands({ versions }: { versions: KnowledgeVersion[] }) {
       ctx.save();
       ctx.globalAlpha = 0.72;
       paintStrands(ctx, pts, {
-        rgb: TEAL,
+        rgb: TEAL(),
         baseline: height,
         t,
         reveal,
@@ -46,7 +48,7 @@ export function GrowthStrands({ versions }: { versions: KnowledgeVersion[] }) {
       pts.forEach((point, index) => {
         const latest = index === pts.length - 1;
         if (point.x > right || (!latest && index !== peak && index % step !== 0)) return;
-        const rgb = latest ? GOLD : TEAL;
+        const rgb = latest ? GOLD() : TEAL();
         const halo = latest ? 7 : 4;
         const light = latest ? 0.22 : 0.12;
         const glow = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, halo);

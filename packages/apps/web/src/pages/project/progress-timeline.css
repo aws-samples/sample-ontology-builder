@@ -128,7 +128,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgb(var(--shadow-rgb) / 6%);
+  background: rgb(var(--well-rgb) / 6%);
   transition: border-color var(--dur-base) var(--ease-out);
 }
 

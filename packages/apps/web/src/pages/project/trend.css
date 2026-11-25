@@ -10,7 +10,7 @@
   border-radius: var(--radius-md);
   background:
     radial-gradient(ellipse 80% 90% at 50% 100%, rgb(var(--teal-rgb) / 7%), transparent 70%),
-    linear-gradient(180deg, rgb(var(--shadow-rgb) / 12%), rgb(var(--shadow-rgb) / 26%));
+    linear-gradient(180deg, rgb(var(--well-rgb) / 12%), rgb(var(--well-rgb) / 26%));
   cursor: crosshair;
 }
 
@@ -88,7 +88,7 @@
 .trend-peak {
   position: absolute;
   padding: 1px 8px;
-  border: 1px solid rgb(87 196 216 / 40%);
+  border: 1px solid rgb(var(--glow-rgb) / 40%);
   border-radius: var(--radius-pill);
   background: rgb(var(--glass-rgb) / 80%);
   color: var(--ink);
@@ -106,8 +106,8 @@
   background: linear-gradient(
     180deg,
     transparent,
-    rgb(var(--shine-rgb) / 55%) 20%,
-    rgb(var(--shine-rgb) / 55%) 80%,
+    rgb(var(--sheen-rgb) / 55%) 20%,
+    rgb(var(--sheen-rgb) / 55%) 80%,
     transparent
   );
   pointer-events: none;

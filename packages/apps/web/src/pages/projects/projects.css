@@ -213,8 +213,8 @@
     linear-gradient(160deg, rgb(var(--pearl-rgb) / 9%), transparent 50%), var(--glass-fill);
   backdrop-filter: blur(28px) saturate(130%);
   box-shadow:
-    0 18px 36px -22px rgb(var(--shadow-rgb) / 65%),
-    inset 0 1px 0 rgb(var(--shine-rgb) / 19%);
+    var(--card-shadow),
+    inset 0 1px 0 rgb(var(--sheen-rgb) / 19%);
   transition:
     border-color 220ms,
     box-shadow 260ms,
@@ -228,7 +228,7 @@
   border-radius: inherit;
   background: radial-gradient(
     260px circle at var(--glow-x, 50%) var(--glow-y, 35%),
-    rgb(var(--shine-rgb) / 14%),
+    rgb(var(--sheen-rgb) / 14%),
     rgb(var(--teal-rgb) / 10%) 34%,
     transparent 72%
   );
@@ -242,9 +242,9 @@
   translate: 0 -4px;
   border-color: var(--graph-node-border);
   box-shadow:
-    0 26px 44px -24px rgb(var(--shadow-rgb) / 80%),
-    0 0 0 1px rgb(var(--teal-rgb) / 12%),
-    inset 0 1px 0 rgb(var(--shine-rgb) / 24%);
+    var(--card-shadow-hover),
+    0 0 0 1px rgb(var(--brand-rgb) / 12%),
+    inset 0 1px 0 rgb(var(--sheen-rgb) / 24%);
 }
 
 .project-card:hover::before,
@@ -344,7 +344,7 @@
 }
 
 .project-cover-hub {
-  color: #c2eceb;
+  color: var(--mark-3);
 }
 
 .project-hub-orbit {
@@ -410,13 +410,13 @@
   height: 46px;
   margin-top: -27px;
   margin-bottom: 14px;
-  border: 1px solid rgb(var(--shine-rgb) / 26%);
+  /* The project's mark: a tile of the accent's tint, as the sidebar's icons. */
+  border: 1px solid rgb(var(--sidebar-tone-rgb) / 30%);
   border-radius: 14px;
-  background: linear-gradient(140deg, var(--primary), var(--accent));
-  box-shadow:
-    0 10px 22px -8px color-mix(in srgb, var(--primary) 60%, transparent),
-    inset 0 1px 0 rgb(var(--shine-rgb) / 30%);
-  color: var(--on-primary);
+  background: rgb(var(--sidebar-tone-rgb) / 12%);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen-rgb) / 30%);
+  color: color-mix(in srgb, rgb(var(--sidebar-tone-rgb)) 75%, var(--ink));
   font-size: 15px;
   font-weight: 750;
   letter-spacing: -0.01em;

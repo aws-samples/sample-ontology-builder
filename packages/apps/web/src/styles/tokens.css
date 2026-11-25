@@ -1,60 +1,30 @@
-/* Knoria design tokens: deep slate glass with teal, blue and pearl light. */
+/*
+ * Knoria design tokens. Two layers, one place:
+ *
+ * - The palette: seven colours, the only literal colours of the screens (paper, ice mist,
+ *   plaster, vellum, deep marine, glacial blue, ink night), from the brand's material:
+ *   white plaster forms in mist, translucent steps, drafted lines, one glacial accent.
+ * - Roles: what each part of a screen is (its ground, a surface, its ink, a line, the
+ *   accent, glass, a status), set from the palette for each theme: dark (ink night ground)
+ *   and light (paper ground). Screens read roles only, never the palette.
+ *
+ * The theme is html[data-theme], set before the first paint (index.html) from the
+ * person's choice, else the system's (lib/theme.ts).
+ */
 :root {
-  color-scheme: dark;
+  /* The palette. */
+  --paper: #f7f7ff;
+  --ice-mist: #ccd4e1;
+  --plaster: #708a9a;
+  --vellum: #96a4b1;
+  --deep-marine: #0c3451;
+  --glacial: #0284c7;
+  --ink-night: #0d1117;
 
   --font-sans:
     'Pretendard', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Apple SD Gothic Neo',
     'Noto Sans KR', sans-serif;
   --font-mono: 'SFMono-Regular', Consolas, monospace;
-
-  --bg: #0b1216;
-  --surface: #182329;
-  --soft: #233139;
-  --line: #35464e;
-  --ink: #e8f0f2;
-  --muted: #b7c5cb;
-  --primary: #375c69;
-  --primary-hover: #426a78;
-  --brand: #9dc9d4;
-  --link: #bddfe7;
-  --accent: #6d929e;
-  --brand-soft: #203740;
-  --hover: #2b414b;
-  --on-primary: #fff;
-  --shadow-color: #00000038;
-  --backdrop: #07111680;
-
-  --success-ink: #c1d7a8;
-  --success-soft: #202b1b;
-  --success-border: #526948;
-  --warning-ink: #f6c76f;
-  --warning-soft: #33291a;
-  --warning-border: #8b662e;
-  --danger-ink: #ffb4b8;
-  --danger-soft: #3b1c26;
-  --danger-border: #864655;
-  --danger-solid: #c73442;
-  --info-ink: #bcddec;
-  --info-soft: #1d3441;
-  --info-border: #4e788d;
-  --violet-ink: #d0dbe9;
-  --violet-soft: #293543;
-  --violet-border: #647c94;
-  --graph-edge: #638895;
-  --graph-node-border: #aed7de;
-
-  /* Light sources as RGB triplets so gradients can vary alpha. */
-  --metal-rgb: 126 186 201;
-  --warm-rgb: 173 139 107;
-  --shine-rgb: 217 243 246;
-  --blue-rgb: 109 137 187;
-  --teal-rgb: 83 156 158;
-  --pearl-rgb: 184 202 209;
-  --surface-rgb: 24 35 41;
-  --shadow-rgb: 0 0 0;
-
-  --glass-fill: color-mix(in srgb, var(--surface) 48%, transparent);
-  --glass-border: color-mix(in srgb, var(--ink) 18%, transparent);
 
   /* Type scale, in rem so it follows the reader's own size (the root is 14px, so each is
      written as its size at the default over 14). 12px is the floor for anything read;
@@ -87,25 +57,421 @@
   --dur-ambient: 24s;
 
   /* Liquid glass: a tint over what lies behind, a blur, an edge of light. The tint is
-     dense enough that ink on it keeps WCAG AA over the brightest light behind it
-     (--backdrop-peak), measured in styles/glass-contrast.test.ts. */
-  --glass-rgb: 15 24 29;
-  --glass-alpha: 0.66;
-  --glass-alpha-strong: 0.8;
+     dense enough that ink on it keeps WCAG AA over the backdrop at its lightest and its
+     darkest, measured for each theme in styles/glass-contrast.test.ts. */
   --glass-blur: 22px;
-  --glass-edge-rgb: 214 240 246;
-  --backdrop-peak: #3b5f6b;
 
   /* Data: identity hues for up to four series, validated all-pairs on the dark surface
      (dataviz validate_palette: CVD ΔE 9.4, normal 17.1, contrast ≥ 3:1); the glow drawn
-     around a line is its own hue, never another. */
+     around a line is its own hue, never another. One series alone takes the theme's
+     accent (--viz-single, in each theme below). */
   --viz-1: #0072b2;
   --viz-2: #d95926;
   --viz-3: #199e70;
   --viz-4: #9085e9;
-  --viz-single: #57c4d8;
   --viz-grid: rgb(var(--pearl-rgb) / 9%);
   --viz-axis: rgb(var(--pearl-rgb) / 55%);
 
   --header-height: 64px;
+}
+
+/* Dark: an ink night ground, plaster-grey forms, the accent glacial. */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: var(--ink-night);
+  --surface: #15181d;
+  --soft: #1c2026;
+  --line: #2b3038;
+  --ink: #eceff8;
+  --muted: #a2a9b3;
+  --primary: #2a72b8;
+  --primary-hover: #3280c9;
+  --brand: #6cb0ea;
+  --link: #86bff0;
+  --accent: var(--vellum);
+  --brand-soft: #13233a;
+  --hover: #23282f;
+  --on-primary: #fff;
+  --shadow-color: #00000052;
+  --backdrop: #0d111799;
+
+  --success-ink: #b5d6a7;
+  --success-soft: #16221a;
+  --success-border: #43604a;
+  --warning-ink: #f0c674;
+  --warning-soft: #2a2317;
+  --warning-border: #7d602e;
+  --danger-ink: #ffa8af;
+  --danger-soft: #2f1820;
+  --danger-border: #7d3b48;
+  --danger-solid: #d0364a;
+  --info-ink: #95cdef;
+  --info-soft: #121f30;
+  --info-border: #2f6a8f;
+  --violet-ink: var(--ice-mist);
+  --violet-soft: #1c2530;
+  --violet-border: #566779;
+  --graph-edge: #5d6c7a;
+  --graph-node-border: var(--ice-mist);
+
+  /* Lights as RGB triplets so a surface can vary their alpha. */
+  --metal-rgb: 150 164 177;
+  --warm-rgb: 150 164 177;
+  --shine-rgb: 236 239 248;
+  /* The sheen glass and raised surfaces catch (gradients, inset highlights): light in
+     both themes, where --shine-rgb is the hairline and tint of a surface's edge. */
+  --sheen-rgb: 236 239 248;
+  --blue-rgb: 150 160 172;
+  --teal-rgb: 150 160 172;
+  --pearl-rgb: 200 205 212;
+  --surface-rgb: 21 24 29;
+  --shadow-rgb: 0 0 0;
+  /* A recessed well (code, a step's output, a veil): darker than what holds it. */
+  --well-rgb: 0 0 0;
+  --glow-rgb: 74 155 224;
+  --glow-soft-rgb: 128 178 230;
+  --concept-rgb: 150 196 230;
+  --brand-rgb: 90 166 230;
+  --violet-rgb: 150 164 177;
+  --warning-rgb: 240 198 116;
+  --danger-rgb: 255 168 175;
+  --success-rgb: 181 214 167;
+  --backdrop-rgb: 13 17 23;
+  --white-rgb: 255 255 255;
+  --source-db-rgb: 56 166 222;
+  --source-doc-rgb: 150 164 177;
+  --workspace-glass-rgb: 204 212 225;
+  /* The hairline around the workspace's panels (its glass is white in light, so apart). */
+  --workspace-edge-rgb: 204 212 225;
+
+  --glass-rgb: 20 23 28;
+  --glass-alpha: 0.7;
+  --glass-alpha-strong: 0.82;
+  --glass-edge-rgb: 204 212 225;
+  /* A glass surface's own fill, for what is drawn as glass without the .glass class. */
+  --glass-fill: rgb(var(--glass-rgb) / var(--glass-alpha));
+  --glass: var(--glass-fill);
+  /* A card lifted off the page. */
+  --card-shadow: 0 18px 36px -22px rgb(0 0 0 / 65%);
+  --card-shadow-hover: 0 26px 44px -24px rgb(0 0 0 / 80%);
+  /* Hairlines: a surface's border (--edge-rgb at an alpha of its own, --glass-border for
+     glass panels and menus). Apart from the glass's edge light, which is white in light. */
+  --edge-rgb: 204 212 225;
+  --glass-border: rgb(204 212 225 / 14%);
+
+  /* The backdrop's slow lights (components/AuroraField.tsx), each a colour and its
+     strength: deep marine pooling in the night, a breath of the accent, plaster mist. */
+  --aurora-ground: var(--ink-night);
+  --aurora-1-rgb: 40 46 54;
+  --aurora-1-alpha: 0.35;
+  --aurora-2-rgb: 2 132 199;
+  --aurora-2-alpha: 0.025;
+  --aurora-3-rgb: 150 164 177;
+  --aurora-3-alpha: 0.06;
+  --aurora-4-rgb: 112 138 154;
+  --aurora-4-alpha: 0.06;
+
+  /* Scenes drawn in code (the answer boards' SVG, the dioramas' 3D, the graph glances'
+     canvas; components/diorama/scene-palette.ts reads them): a floor, forms in plaster,
+     lines drafted on it, labels haloed in the ground, the accent where it is lit. */
+  --scene-shadow: #000000;
+  --scene-floor-hi: #1a1d22;
+  --scene-floor-lo: #111317;
+  --scene-floor-edge: #363b43;
+  --scene-grain: #96a4b1;
+  --scene-ground: #121418;
+  --scene-edge: #ccd4e1;
+  --scene-block: #3b4047;
+  --scene-block-side: #2a2e34;
+  --scene-block-deep: #1e2126;
+  --scene-block-edge: #6f7780;
+  --scene-block-lit: #1b3550;
+  --scene-line: #8a929c;
+  --scene-road-bed: #0e1013;
+  --scene-bar-hi: #7cc4ea;
+  --scene-bar-lo: #0c4a70;
+  --scene-cap-hi: #b5def5;
+  --scene-cap-lo: #2a6f98;
+  --scene-cap-edge: #d5ecf9;
+  --scene-row: #b5def5;
+  --scene-label: #e4e9f1;
+  --scene-label-soft: #a3b0bd;
+  --scene-halo: #0d1117;
+  --scene-lit: #5aa6e6;
+  --scene-lit-strong: #e1f2fc;
+  --scene-dim-block: #33373e;
+  --scene-dim-edge: #96a4b1;
+  --scene-dim-symbol: #ccd4e1;
+  --scene-warning: #f0c674;
+  --scene-kind-identifier: #5aa6e6;
+  --scene-kind-time: #c9d3de;
+  --scene-kind-measure: #9ea6b0;
+  --scene-kind-code: #7d8690;
+  --scene-kind-dimension: #b5bcc5;
+  --scene-kind-attribute: #8d949d;
+  --scene-kind-other: #5a6068;
+  --scene-kind-metric: #e1f2fc;
+  --scene-tone-1: #6cbbe6;
+  --scene-tone-2: #ccd4e1;
+  --scene-tone-3: #4f97c4;
+  --scene-tone-4: #96a4b1;
+  --scene-tone-5: #a9d8f2;
+  --scene-tone-6: #708a9a;
+  --scene-tone-7: #8fb2d6;
+  --scene-tone-8: #b8c3ce;
+
+  /* Light drawn on canvases (the graph glances, strands, the line field), as RGB triplets
+     for an alpha of their own (lib/theme.ts rgbToken). */
+  --trace-line-rgb: 108 187 230;
+  --trace-glow-rgb: 2 132 199;
+  --trace-node-rgb: 149 205 239;
+  --trace-core-rgb: 225 242 252;
+  --glance-aura-rgb: 74 155 224;
+  --glance-arc-rgb: 150 164 177;
+  --glance-edge-rgb: 120 186 226;
+  --glance-signal-rgb: 56 166 222;
+  --glance-signal-core-rgb: 213 236 249;
+  --glance-star-rgb: 236 239 248;
+  --glance-learned-rgb: 225 242 252;
+  --glance-event-rgb: 150 164 177;
+  --glance-concept-rgb: 150 196 230;
+  --glance-term-rgb: 150 164 177;
+  --glance-table-rgb: 56 166 222;
+  --glance-ink: 1;
+  --glance-cloud-1-rgb: 74 155 224;
+  --glance-cloud-2-rgb: 150 160 172;
+  --glance-cloud-3-rgb: 112 138 154;
+  --infographic-1-rgb: 108 187 230;
+  --infographic-2-rgb: 204 212 225;
+  --infographic-3-rgb: 150 164 177;
+  --viz-single-rgb: 108 187 230;
+  --viz-single: #6cbbe6;
+
+  /* The mark (KnowledgeMark, the loaders): deep marine rising to glacial and ice. */
+  --mark-1: #3b6f9c;
+  --mark-2: #5aa6e6;
+  --mark-3: #b5def5;
+  --mark-edge: #0c3451;
+  --mark-core: #e1f2fc;
+
+  /* Text on the brand's light, and code as it is read (components/sql-view.css). */
+  --on-brand: #0d1117;
+
+  /* The workspace's rail of glass, tinted top to bottom (pages/project/workspace-surface.css). */
+  --rail-tint-top: rgb(255 255 255 / 2.5%);
+  --rail-tint-bottom: rgb(0 0 0 / 28%);
+  --rail-edge: rgb(204 212 225 / 17%);
+  /* The answer panel beside it: its own tint, and how much it brightens what is behind. */
+  --panel-tint: linear-gradient(180deg, var(--rail-tint-top), var(--rail-tint-bottom));
+  --panel-brightness: 1;
+  --rail-card-fill: linear-gradient(145deg, rgb(255 255 255 / 4%), transparent 70%);
+  --sidebar-tone-rgb: var(--brand-rgb);
+  /* What a person said in a conversation (the answer and steward threads, evaluation
+     turns): a calm tint of the accent under ink, one bubble everywhere. */
+  --bubble-fill: rgb(var(--brand-rgb) / 13%);
+  --bubble-edge: rgb(var(--brand-rgb) / 26%);
+  --bubble-ink: var(--ink);
+  /* The sidebar cards' hairline, top to bottom (an even line on paper). */
+  --rail-card-edge-top: 22%;
+  --rail-card-edge-mid: 5%;
+  --rail-card-edge-end: 12%;
+
+  /* The sources window (pages/project/project.css): how much of its surface, the accent's
+     tint in its corner, and the veil it lays over the page. */
+  --modal-alpha: 38%;
+  --modal-tint: 5%;
+  --modal-veil: rgb(0 0 0 / 18%);
+  --code-keyword: #6cbbe6;
+  --code-function: #a9d8f2;
+  --code-string: #d9c08a;
+  --code-number: #c3b4e8;
+}
+
+/* Light: a paper ground in mist, ink-night type, deep marine for what acts, the accent
+   glacial. */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: var(--paper);
+  --surface: #f1f4f8;
+  --soft: #e7ebf1;
+  --line: var(--ice-mist);
+  --ink: var(--ink-night);
+  --muted: #4b6070;
+  --primary: var(--deep-marine);
+  --primary-hover: #134467;
+  --brand: #0369a1;
+  --link: #0369a1;
+  --accent: var(--plaster);
+  --brand-soft: #e2edf7;
+  --hover: #e7ebf3;
+  --on-primary: #fff;
+  --shadow-color: #0c345124;
+  --backdrop: rgb(204 212 225 / 45%);
+
+  --success-ink: #2f6b3d;
+  --success-soft: #e7f2ea;
+  --success-border: #a9ccb2;
+  --warning-ink: #855800;
+  --warning-soft: #fbf1dc;
+  --warning-border: #dcbd7a;
+  --danger-ink: #b0222f;
+  --danger-soft: #fbe8ea;
+  --danger-border: #e6a9b0;
+  --danger-solid: #c73442;
+  --info-ink: #0369a1;
+  --info-soft: #e2edf7;
+  --info-border: #9ac3e2;
+  --violet-ink: #3f5062;
+  --violet-soft: #eceff4;
+  --violet-border: #b3bdc9;
+  --graph-edge: var(--vellum);
+  --graph-node-border: var(--plaster);
+
+  --metal-rgb: 112 138 154;
+  --warm-rgb: 112 138 154;
+  --shine-rgb: 12 52 81;
+  --sheen-rgb: 255 255 255;
+  --blue-rgb: 2 132 199;
+  --teal-rgb: 2 132 199;
+  --pearl-rgb: 112 138 154;
+  --surface-rgb: 241 244 248;
+  --shadow-rgb: 12 52 81;
+  --well-rgb: 150 164 177;
+  --glow-rgb: 2 132 199;
+  --glow-soft-rgb: 56 150 210;
+  --concept-rgb: 112 138 154;
+  --brand-rgb: 2 132 199;
+  --violet-rgb: 112 138 154;
+  --warning-rgb: 191 128 23;
+  --danger-rgb: 199 52 66;
+  --success-rgb: 61 130 80;
+  --backdrop-rgb: 204 212 225;
+  --white-rgb: 255 255 255;
+  --source-db-rgb: 2 132 199;
+  --source-doc-rgb: 112 138 154;
+  --workspace-glass-rgb: 255 255 255;
+  --workspace-edge-rgb: 96 120 138;
+
+  --glass-rgb: 239 242 247;
+  --glass-alpha: 0.72;
+  --glass-alpha-strong: 0.86;
+  --glass-edge-rgb: 255 255 255;
+  --card-shadow: 0 14px 30px -22px rgb(12 52 81 / 22%);
+  --card-shadow-hover: 0 20px 36px -22px rgb(12 52 81 / 30%);
+  --edge-rgb: 70 95 115;
+  --glass-border: rgb(150 164 177 / 55%);
+
+  /* Paper in fog: ice mist drifting, a vellum shadow, the faintest glacial tint. */
+  --aurora-ground: var(--paper);
+  --aurora-1-rgb: 204 212 225;
+  --aurora-1-alpha: 0.22;
+  --aurora-2-rgb: 150 164 177;
+  --aurora-2-alpha: 0.06;
+  --aurora-3-rgb: 2 132 199;
+  --aurora-3-alpha: 0.05;
+  --aurora-4-rgb: 204 212 225;
+  --aurora-4-alpha: 0.18;
+
+  /* Scenes: paper floor, white plaster forms with mist sides, drafted plaster lines. */
+  --scene-shadow: #708a9a;
+  --scene-floor-hi: #ffffff;
+  --scene-floor-lo: #eef1f7;
+  --scene-floor-edge: #ccd4e1;
+  --scene-grain: #96a4b1;
+  --scene-ground: #eef1f7;
+  --scene-edge: #708a9a;
+  --scene-block: #ffffff;
+  --scene-block-side: #dfe5ee;
+  --scene-block-deep: #ccd4e1;
+  --scene-block-edge: #96a4b1;
+  --scene-block-lit: #e3f1fa;
+  --scene-line: #708a9a;
+  --scene-road-bed: #e9edf4;
+  --scene-bar-hi: #9fd3f1;
+  --scene-bar-lo: #0284c7;
+  --scene-cap-hi: #d6edfa;
+  --scene-cap-lo: #38a6de;
+  --scene-cap-edge: #ffffff;
+  --scene-row: #38a6de;
+  --scene-label: #0c3451;
+  --scene-label-soft: #4b6070;
+  --scene-halo: #f7f7ff;
+  --scene-lit: #38a6de;
+  --scene-lit-strong: #0c3451;
+  --scene-dim-block: #eef1f7;
+  --scene-dim-edge: #708a9a;
+  --scene-dim-symbol: #3f5062;
+  --scene-warning: #b07a12;
+  --scene-kind-identifier: #38a6de;
+  --scene-kind-time: #7cc4ea;
+  --scene-kind-measure: #96a4b1;
+  --scene-kind-code: #0284c7;
+  --scene-kind-dimension: #b4bfcd;
+  --scene-kind-attribute: #ccd4e1;
+  --scene-kind-other: #dfe5ee;
+  --scene-kind-metric: #0284c7;
+  --scene-tone-1: #0284c7;
+  --scene-tone-2: #7cc4ea;
+  --scene-tone-3: #708a9a;
+  --scene-tone-4: #38a6de;
+  --scene-tone-5: #b4bfcd;
+  --scene-tone-6: #96a4b1;
+  --scene-tone-7: #0369a1;
+  --scene-tone-8: #ccd4e1;
+
+  --trace-line-rgb: 2 132 199;
+  --trace-glow-rgb: 2 132 199;
+  --trace-node-rgb: 12 52 81;
+  --trace-core-rgb: 12 52 81;
+  --glance-aura-rgb: 2 132 199;
+  --glance-arc-rgb: 112 138 154;
+  --glance-edge-rgb: 2 132 199;
+  --glance-signal-rgb: 2 132 199;
+  --glance-signal-core-rgb: 2 132 199;
+  --glance-star-rgb: 12 52 81;
+  --glance-learned-rgb: 2 132 199;
+  --glance-event-rgb: 112 138 154;
+  --glance-concept-rgb: 2 132 199;
+  --glance-term-rgb: 12 52 81;
+  --glance-table-rgb: 3 105 161;
+  --glance-ink: 2.6;
+  --glance-cloud-1-rgb: 204 212 225;
+  --glance-cloud-2-rgb: 150 164 177;
+  --glance-cloud-3-rgb: 2 132 199;
+  --infographic-1-rgb: 2 132 199;
+  --infographic-2-rgb: 12 52 81;
+  --infographic-3-rgb: 112 138 154;
+  --viz-single-rgb: 2 132 199;
+  --viz-single: #0284c7;
+
+  --mark-1: #0c3451;
+  --mark-2: #0284c7;
+  --mark-3: #7cc4ea;
+  --mark-edge: #0c3451;
+  --mark-core: #ffffff;
+
+  --on-brand: #ffffff;
+
+  --rail-tint-top: rgb(236 239 245 / 82%);
+  --rail-tint-bottom: rgb(226 231 239 / 82%);
+  --rail-edge: rgb(150 164 177 / 75%);
+  --panel-tint: linear-gradient(180deg, var(--rail-tint-top), var(--rail-tint-bottom));
+  --panel-brightness: 1;
+  --rail-card-fill: transparent;
+  --bubble-fill: rgb(2 132 199 / 9%);
+  --bubble-edge: rgb(2 132 199 / 24%);
+  --rail-card-edge-top: 34%;
+  --rail-card-edge-mid: 26%;
+  --rail-card-edge-end: 30%;
+
+  --modal-alpha: 80%;
+  --modal-tint: 5%;
+  --modal-veil: rgb(204 212 225 / 30%);
+  --code-keyword: #0369a1;
+  --code-function: #0c3451;
+  --code-string: #7a5410;
+  --code-number: #5b4a8a;
 }

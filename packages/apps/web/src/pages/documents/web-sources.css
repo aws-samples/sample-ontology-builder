@@ -123,7 +123,7 @@
 }
 .library-settings-scroll .web-imported-header {
   padding: 0 0 14px;
-  border-bottom-color: rgb(var(--glass-edge-rgb) / 10%);
+  border-bottom-color: rgb(var(--edge-rgb) / 10%);
 }
 .dialog.collection-dialog .library-settings-scroll:has(.web-source-imported) {
   scrollbar-gutter: auto;

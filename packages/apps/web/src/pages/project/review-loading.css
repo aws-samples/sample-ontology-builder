@@ -35,7 +35,7 @@
   justify-content: space-between;
   gap: 24px;
   padding: 16px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 7%);
+  border: 1px solid rgb(var(--edge-rgb) / 7%);
   border-radius: 10px;
 }
 

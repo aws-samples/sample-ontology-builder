@@ -16,7 +16,7 @@
   width: var(--answer-explorer-width, 560px);
   max-width: calc(100vw - var(--conversation-sidebar-width) - 412px);
   margin-block: var(--workspace-top-gap) 8px;
-  border: 1px solid rgb(var(--workspace-glass-rgb) / 17%);
+  border: 1px solid var(--rail-edge);
   border-radius: 22px;
   container-type: inline-size;
   container-name: answer-explorer;
@@ -151,7 +151,7 @@
   border-radius: 16px;
   background:
     radial-gradient(ellipse at 50% 50%, rgb(var(--teal-rgb) / 8%), transparent 70%),
-    rgb(var(--shadow-rgb) / 8%);
+    rgb(var(--well-rgb) / 8%);
 }
 .answer-map-heading {
   display: flex;
@@ -221,7 +221,7 @@
   border-radius: 16px;
   background: linear-gradient(145deg, rgb(var(--teal-rgb) / 10%), rgb(var(--surface-rgb) / 98%));
   box-shadow:
-    inset 0 1px 0 rgb(var(--shine-rgb) / 15%),
+    inset 0 1px 0 rgb(var(--sheen-rgb) / 15%),
     0 8px 25px -12px rgb(var(--shadow-rgb) / 50%);
 }
 .answer-map-node strong {
@@ -258,7 +258,7 @@
   border-color: var(--brand);
   box-shadow:
     0 0 24px -8px rgb(var(--teal-rgb) / 50%),
-    inset 0 1px 0 rgb(var(--shine-rgb) / 20%);
+    inset 0 1px 0 rgb(var(--sheen-rgb) / 20%);
 }
 .answer-map-edge {
   position: absolute;

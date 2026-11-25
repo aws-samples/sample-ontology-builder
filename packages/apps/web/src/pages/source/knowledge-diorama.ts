@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { scenePalette } from '../../components/diorama/scene-palette';
 import type { Flight, Place } from '../../components/diorama/atoms';
 import type {
   ColumnKnowledge,
@@ -68,23 +69,23 @@ const LAYER_GAP = 60;
 const TALLEST = 150;
 const INVENTORY_COLUMNS = 4;
 
-// The palette of tokens.css, as colours a renderer reads.
+// The theme's scene colours (components/diorama/scene-palette.ts), read when a scene is built.
 export const TONE = {
-  ground: new THREE.Color('#182329'),
-  edge: new THREE.Color('#aed7de'),
-  warning: new THREE.Color('#f6c76f'),
-  link: new THREE.Color('#9dc9d4'),
-  weak: new THREE.Color('#f6c76f'),
-};
-const ROLE: Record<ColumnRole | 'metric', THREE.Color> = {
-  identifier: new THREE.Color('#9dc9d4'),
-  time: new THREE.Color('#6d89bb'),
-  measure: new THREE.Color('#d2a678'),
-  code: new THREE.Color('#539c9e'),
-  dimension: new THREE.Color('#7fb3a3'),
-  attribute: new THREE.Color('#b8cad1'),
-  other: new THREE.Color('#5e727a'),
-  metric: new THREE.Color('#e7c98f'),
+  get ground() {
+    return scenePalette().ground;
+  },
+  get edge() {
+    return scenePalette().edge;
+  },
+  get warning() {
+    return scenePalette().warning;
+  },
+  get link() {
+    return scenePalette().lit;
+  },
+  get weak() {
+    return scenePalette().warning;
+  },
 };
 export const KINDS: (ColumnRole | 'metric')[] = [
   'identifier',
@@ -96,16 +97,6 @@ export const KINDS: (ColumnRole | 'metric')[] = [
   'other',
   'metric',
 ];
-const CONCEPT_TONES = [
-  '#9dc9d4',
-  '#d2a678',
-  '#8fb0e0',
-  '#7fb3a3',
-  '#c7a0c8',
-  '#e0b36d',
-  '#a3c97f',
-  '#d98f8f',
-].map((c) => new THREE.Color(c));
 const BOTTOM: Record<ColumnRole, number> = {
   identifier: 0,
   time: 1,
@@ -189,7 +180,7 @@ export function diorama(
         w: tower.w,
         h: slab,
         d: tower.w,
-        color: ROLE[column.role] ?? ROLE.other,
+        color: scenePalette().kind[column.role] ?? scenePalette().kind.other,
         alpha: 1,
       });
     });
@@ -206,7 +197,7 @@ export function diorama(
         w: size,
         h: size,
         d: size,
-        color: ROLE.metric,
+        color: scenePalette().kind.metric,
         alpha: metric.status === 'valid' ? 1 : 0.55,
       });
     });
@@ -267,7 +258,7 @@ export function diorama(
     return {
       key: c.name,
       label: c.label || c.name,
-      color: CONCEPT_TONES[k % CONCEPT_TONES.length],
+      color: scenePalette().tones[k % scenePalette().tones.length],
       y: (ranked.length - k) * LAYER_GAP,
       atoms: mine.length,
       tables: new Set(mine.map((i) => atoms[i].table.id)).size,
@@ -316,7 +307,7 @@ export function diorama(
         w: size,
         h: kind === 'metric' ? size : 2.8,
         d: size,
-        color: ROLE[kind],
+        color: scenePalette().kind[kind],
         alpha: 1,
       });
     });

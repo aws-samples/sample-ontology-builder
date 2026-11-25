@@ -7,7 +7,7 @@
   width: 24px;
   height: 24px;
   overflow: visible;
-  filter: drop-shadow(0 0 3px rgb(87 196 216 / 45%));
+  filter: drop-shadow(0 0 3px rgb(var(--glow-rgb) / 45%));
 }
 
 .loader-mark-rest {

@@ -26,7 +26,7 @@
   overflow: hidden;
   background:
     radial-gradient(640px 220px at 12% -10%, rgb(var(--teal-rgb) / 22%), transparent 70%),
-    radial-gradient(420px 200px at 100% 0%, rgb(157 201 212 / 10%), transparent 70%),
+    radial-gradient(420px 200px at 100% 0%, rgb(var(--brand-rgb) / 10%), transparent 70%),
     linear-gradient(135deg, rgb(var(--pearl-rgb) / 7%), transparent), rgb(var(--surface-rgb) / 96%);
 }
 
@@ -293,7 +293,7 @@
 }
 
 .fix-said[data-empty] {
-  background: rgb(246 199 111 / 8%);
+  background: rgb(var(--warning-rgb) / 8%);
   color: var(--warning-ink);
 }
 
@@ -369,9 +369,9 @@
   border-radius: 6px;
   background: linear-gradient(
     90deg,
-    rgb(var(--shine-rgb) / 5%) 0%,
+    rgb(var(--sheen-rgb) / 5%) 0%,
     rgb(var(--teal-rgb) / 30%) 45%,
-    rgb(var(--shine-rgb) / 5%) 90%
+    rgb(var(--sheen-rgb) / 5%) 90%
   );
   background-size: 220% 100%;
   animation: fix-shimmer 1.3s ease-in-out infinite;
@@ -404,7 +404,7 @@
   margin: 0;
   padding: 10px 14px;
   border-radius: 12px;
-  background: rgb(193 215 168 / 12%);
+  background: rgb(var(--success-rgb) / 12%);
   color: var(--success-ink);
 }
 
@@ -432,8 +432,8 @@
 
 .answer-feedback-toggle:hover,
 .answer-feedback-toggle[aria-pressed='true'] {
-  border-color: rgb(246 199 111 / 55%);
-  background: rgb(246 199 111 / 10%);
+  border-color: rgb(var(--warning-rgb) / 55%);
+  background: rgb(var(--warning-rgb) / 10%);
   color: var(--warning-ink);
 }
 
@@ -449,7 +449,7 @@
   border: 1px solid var(--glass-border);
   border-radius: 12px;
   background: rgb(var(--surface-rgb) / 96%);
-  box-shadow: 0 14px 34px rgb(0 0 0 / 35%);
+  box-shadow: 0 14px 34px rgb(var(--shadow-rgb) / 35%);
 }
 
 .answer-feedback-pop input {

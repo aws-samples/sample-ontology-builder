@@ -4,6 +4,7 @@
  * meet it again at each one, so the look of a ribbon of light never moves a value. Below
  * it, a curtain of hairlines falls to the baseline.
  */
+import { glowComposite, rgbToken } from '../../lib/theme';
 export type Pt = { x: number; y: number };
 
 /** A Catmull-Rom curve through the points, of the given tension (0: straight lines). */
@@ -57,7 +58,7 @@ export function paintStrands(
   // Drawn in, the line is cut at the reveal; drawn, its ends and glow are whole.
   ctx.rect(pts[0].x - 12, -1e4, right - pts[0].x + (reveal >= 1 ? 24 : 12), 2e4);
   ctx.clip();
-  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalCompositeOperation = glowComposite();
 
   if (curtain) {
     // The curtain: hairlines from the line to the baseline, fading down.
@@ -125,11 +126,11 @@ export function paintMarker(
   p: Pt,
   rgb: string,
   t = 0,
-  surface = '#0f181d',
+  surface = `rgb(${rgbToken('surface')})`,
 ) {
   const pulse = (t % 2.4) / 2.4;
   ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalCompositeOperation = glowComposite();
   ctx.strokeStyle = `rgb(${rgb} / ${0.5 * (1 - pulse)})`;
   ctx.lineWidth = 1.5;
   ctx.beginPath();

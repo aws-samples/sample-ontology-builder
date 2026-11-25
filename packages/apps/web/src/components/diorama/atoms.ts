@@ -61,6 +61,9 @@ const FRAGMENT = /* glsl */ `
     vec3 light = normalize(vec3(0.45, 1.0, 0.65));
     float shade = uEdge > 0.5 ? 1.0 : 0.62 + 0.38 * max(dot(normalize(vNormal), light), 0.0);
     gl_FragColor = vec4(vColor.rgb * shade, a);
+    // The colours are THREE's (linear); shown as the line materials show theirs, so a
+    // scene token (tokens.css --scene-*) is the colour seen.
+    #include <colorspace_fragment>
   }
 `;
 

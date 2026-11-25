@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useAmbient, type Frame } from './useAmbient';
+import { rgbToken } from '../lib/theme';
 
 /** A point of the field: where it is, how it moves, how large and which light it is. */
 export type FieldNode = {
@@ -77,13 +78,13 @@ export function links(points: { x: number; y: number }[], reach: number) {
 }
 
 // The backdrop's own lights (tokens.css --metal-rgb, --pearl-rgb).
-const METAL = '126 186 201';
-const PEARL = '184 202 209';
+const METAL = () => rgbToken('metal');
+const PEARL = () => rgbToken('pearl');
 
 function paint(nodes: FieldNode[], pointer: Pointer, { ctx, width }: Frame) {
   for (const { a, b, strength } of links(nodes, linkReach(width))) {
     const near = Math.hypot(nodes[a].x - pointer.x, nodes[a].y - pointer.y) < POINTER_REACH;
-    ctx.strokeStyle = `rgb(${near || nodes[a].pearl ? PEARL : METAL} / ${strength * 0.55})`;
+    ctx.strokeStyle = `rgb(${near || nodes[a].pearl ? PEARL() : METAL()} / ${strength * 0.55})`;
     ctx.lineWidth = near ? 1.1 : 0.7;
     ctx.beginPath();
     ctx.moveTo(nodes[a].x, nodes[a].y);
@@ -91,7 +92,7 @@ function paint(nodes: FieldNode[], pointer: Pointer, { ctx, width }: Frame) {
     ctx.stroke();
   }
   for (const n of nodes) {
-    ctx.fillStyle = `rgb(${n.pearl ? PEARL : METAL} / 0.9)`;
+    ctx.fillStyle = `rgb(${n.pearl ? PEARL() : METAL()} / 0.9)`;
     ctx.beginPath();
     ctx.arc(n.x, n.y, n.size, 0, Math.PI * 2);
     ctx.fill();

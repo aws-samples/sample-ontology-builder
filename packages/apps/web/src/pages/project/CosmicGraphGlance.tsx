@@ -6,17 +6,27 @@ import { conceptGraph } from '../../lib/concept-graph';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { SourceGraphPage, SourceNode } from '../../lib/source-knowledge';
 import { useGraphLayout } from '../../lib/use-graph-layout';
+import { numberToken, rgbToken } from '../../lib/theme';
 
 type Point = { x: number; y: number; z: number };
 type StarPoint = Point & { id: string; concept: boolean; phase: number; hue: string };
 type ConstellationLink = { a: StarPoint; b: StarPoint; curve: Point[]; phase: number };
 
-// Answer evidence is warm light within the cool star field, including its moving signals.
+// Answer evidence is the accent's light within the star field, its moving signals too
+// (the theme's, rgbToken).
 const TRACE = {
-  line: '205 176 128',
-  glow: '199 147 88',
-  node: '226 203 158',
-  core: '243 229 199',
+  get line() {
+    return rgbToken('trace-line');
+  },
+  get glow() {
+    return rgbToken('trace-glow');
+  },
+  get node() {
+    return rgbToken('trace-node');
+  },
+  get core() {
+    return rgbToken('trace-core');
+  },
 };
 
 const TAU = Math.PI * 2;
@@ -69,9 +79,9 @@ const ORBITS = Array.from({ length: 3 }, (_, orbit) =>
   }),
 );
 const CLOUDS = [
-  { x: -0.3, y: 0.12, z: 0.15, radius: 0.78, hue: '43 154 178' },
-  { x: 0.28, y: -0.2, z: -0.1, radius: 0.68, hue: '76 109 194' },
-  { x: 0.05, y: 0.3, z: 0.2, radius: 0.58, hue: '47 158 155' },
+  { x: -0.3, y: 0.12, z: 0.15, radius: 0.78, hue: 'glance-cloud-1' },
+  { x: 0.28, y: -0.2, z: -0.1, radius: 0.68, hue: 'glance-cloud-2' },
+  { x: 0.05, y: 0.3, z: 0.2, radius: 0.58, hue: 'glance-cloud-3' },
 ];
 
 /**
@@ -150,10 +160,10 @@ function GlanceSky({
         phase: (i * 0.618034) % 1,
         hue:
           node.kind === 'concept'
-            ? '110 225 232'
+            ? 'glance-concept'
             : node.kind === 'term'
-              ? '142 167 217'
-              : '76 162 197',
+              ? 'glance-term'
+              : 'glance-table',
       };
     });
     const at = new Map(nodes.map((node) => [node.id, node]));
@@ -244,6 +254,9 @@ function GlanceSky({
 
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = appear;
+      // Lines faint enough on the night ground vanish into paper: the theme says how much
+      // more ink they take (--glance-ink).
+      const ink = numberToken('glance-ink', 1);
       const aura = ctx.createRadialGradient(
         width / 2,
         height / 2,
@@ -252,9 +265,9 @@ function GlanceSky({
         height / 2,
         scale * 1.12,
       );
-      aura.addColorStop(0, 'rgb(46 161 181 / 0.055)');
-      aura.addColorStop(0.7, 'rgb(33 131 154 / 0.035)');
-      aura.addColorStop(1, 'rgb(33 131 154 / 0)');
+      aura.addColorStop(0, `rgb(${rgbToken('glance-aura')} / 0.055)`);
+      aura.addColorStop(0.7, `rgb(${rgbToken('glance-aura')} / 0.035)`);
+      aura.addColorStop(1, `rgb(${rgbToken('glance-aura')} / 0)`);
       ctx.fillStyle = aura;
       ctx.fillRect(0, 0, width, height);
 
@@ -262,9 +275,9 @@ function GlanceSky({
         const center = project(cloud);
         const radius = scale * cloud.radius * center.perspective;
         const glow = ctx.createRadialGradient(center.x, center.y, 0, center.x, center.y, radius);
-        glow.addColorStop(0, `rgb(${cloud.hue} / 0.075)`);
-        glow.addColorStop(0.45, `rgb(${cloud.hue} / 0.035)`);
-        glow.addColorStop(1, `rgb(${cloud.hue} / 0)`);
+        glow.addColorStop(0, `rgb(${rgbToken(cloud.hue)} / 0.075)`);
+        glow.addColorStop(0.45, `rgb(${rgbToken(cloud.hue)} / 0.035)`);
+        glow.addColorStop(1, `rgb(${rgbToken(cloud.hue)} / 0)`);
         ctx.fillStyle = glow;
         ctx.fillRect(center.x - radius, center.y - radius, radius * 2, radius * 2);
       }
@@ -277,7 +290,7 @@ function GlanceSky({
           const b = points[i];
           const light = (a.light + b.light) / 2;
           const fade = Math.sin((i / points.length) * Math.PI);
-          ctx.strokeStyle = `rgb(82 171 209 / ${(0.012 + light ** 3 * 0.085) * fade})`;
+          ctx.strokeStyle = `rgb(${rgbToken('glance-arc')} / ${Math.min(1, (0.012 + light ** 3 * 0.085) * fade * ink)})`;
           ctx.lineWidth = 0.5;
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
@@ -301,7 +314,7 @@ function GlanceSky({
         }
         ctx.strokeStyle = active
           ? `rgb(${TRACE.line} / ${0.18 + depth * 0.27})`
-          : `rgb(78 186 207 / ${(0.025 + depth ** 2 * 0.19) * density * weight})`;
+          : `rgb(${rgbToken('glance-edge')} / ${Math.min(1, (0.025 + depth ** 2 * 0.19) * density * weight * ink)})`;
         ctx.lineWidth = active ? 0.8 : 0.55;
         ctx.stroke();
 
@@ -321,8 +334,11 @@ function GlanceSky({
         const py = a.y + (b.y - a.y) * mix;
         const intensity = Math.sin((progress / 0.42) * Math.PI) * (0.25 + depth * 0.55);
         const glow = ctx.createRadialGradient(px, py, 0, px, py, 4);
-        const signal = active ? TRACE.glow : '67 203 223';
-        glow.addColorStop(0, `rgb(${active ? TRACE.core : '155 238 240'} / ${intensity})`);
+        const signal = active ? TRACE.glow : rgbToken('glance-signal');
+        glow.addColorStop(
+          0,
+          `rgb(${active ? TRACE.core : rgbToken('glance-signal-core')} / ${intensity})`,
+        );
         glow.addColorStop(0.25, `rgb(${signal} / ${intensity * 0.6})`);
         glow.addColorStop(1, `rgb(${signal} / 0)`);
         ctx.fillStyle = glow;
@@ -345,18 +361,18 @@ function GlanceSky({
         if (active || ((p.node.concept || learned) && p.light > 0.35)) {
           const halo = radius * (active ? 4 : 3.5);
           const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, halo);
-          const hue = active ? TRACE.glow : '62 199 219';
+          const hue = active ? TRACE.glow : rgbToken('glance-signal');
           glow.addColorStop(0, `rgb(${hue} / ${brightness * (active ? 0.28 : 0.38)})`);
           glow.addColorStop(1, `rgb(${hue} / 0)`);
           ctx.fillStyle = glow;
           ctx.fillRect(p.x - halo, p.y - halo, halo * 2, halo * 2);
         }
-        ctx.fillStyle = `rgb(${active ? TRACE.node : learned ? '187 224 203' : p.node.hue} / ${Math.min(1, brightness)})`;
+        ctx.fillStyle = `rgb(${active ? TRACE.node : learned ? rgbToken('glance-learned') : rgbToken(p.node.hue)} / ${Math.min(1, brightness)})`;
         ctx.beginPath();
         ctx.arc(p.x, p.y, Math.max(0.45, radius), 0, TAU);
         ctx.fill();
         if (active || (p.node.concept && p.light > 0.8)) {
-          ctx.fillStyle = `rgb(${active ? TRACE.core : '215 251 249'} / ${brightness * 0.7})`;
+          ctx.fillStyle = `rgb(${active ? TRACE.core : rgbToken('glance-star')} / ${brightness * 0.7})`;
           ctx.beginPath();
           ctx.arc(p.x - radius * 0.2, p.y - radius * 0.2, radius * 0.3, 0, TAU);
           ctx.fill();

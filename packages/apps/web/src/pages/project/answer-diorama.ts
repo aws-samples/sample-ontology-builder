@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { scenePalette } from '../../components/diorama/scene-palette';
 import { internalColumn } from '../../lib/identifier-reference';
 import type { Flight, Place } from '../../components/diorama/atoms';
 import type { AnswerRead } from '../../lib/answer-basis';
@@ -45,19 +46,28 @@ const BAR_W = 16;
 const BAR_MAX = 120;
 const MAX_BARS = 24;
 
+// The theme's scene colours (components/diorama/scene-palette.ts), read when a scene is built.
 const TONE = {
-  used: new THREE.Color('#9dc9d4'),
-  idle: new THREE.Color('#5e727a'),
-  row: new THREE.Color('#bddfe7'),
-  left: new THREE.Color('#f6c76f'),
-  bar: new THREE.Color('#d2a678'),
+  get used() {
+    return scenePalette().lit;
+  },
+  get idle() {
+    return scenePalette().idle;
+  },
+  get row() {
+    return scenePalette().row;
+  },
+  get left() {
+    return scenePalette().warning;
+  },
+  get bar() {
+    return scenePalette().lit;
+  },
 };
-const ROLE: Partial<Record<ColumnRole, THREE.Color>> = {
-  identifier: new THREE.Color('#9dc9d4'),
-  time: new THREE.Color('#6d89bb'),
-  measure: new THREE.Color('#d2a678'),
-  code: new THREE.Color('#539c9e'),
-};
+// The kinds of column drawn in their own colour; the rest are the used one.
+const ROLE_LIT: ColumnRole[] = ['identifier', 'time', 'measure', 'code'];
+const ROLE = (role: ColumnRole) =>
+  ROLE_LIT.includes(role) ? scenePalette().kind[role] : undefined;
 
 export type AnswerModel = {
   towers: Tower[];
@@ -150,7 +160,7 @@ export function answerModel(
       w: t.w,
       h: (step * SLAB) / STEP,
       d: t.w,
-      color: p.lit ? (ROLE[p.role] ?? TONE.used) : TONE.idle,
+      color: p.lit ? (ROLE(p.role) ?? TONE.used) : TONE.idle,
       alpha: p.lit ? 1 : 0.55,
     } satisfies Place;
   });

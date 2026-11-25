@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { useTranslation } from 'react-i18next';
 import { LANGUAGES, locale } from '../i18n';
 import { useSession } from './auth';
+import { ThemeChoices } from './ThemeChoices';
 import './sidebar-account.css';
 
 /** The sidebar's account row; only available actions are supplied by the current page. */
@@ -195,6 +196,7 @@ export function SidebarAccountMenu({ children }: { children?: ReactNode }) {
             ))}
           </div>
         )}
+        <ThemeChoices />
         {signOut && (
           <div className="sidebar-account-signout">
             <button type="button" onClick={signOut}>

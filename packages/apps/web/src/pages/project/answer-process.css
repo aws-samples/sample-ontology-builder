@@ -83,7 +83,7 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   overflow: hidden;
-  background: rgb(var(--shadow-rgb) / 6%);
+  background: rgb(var(--well-rgb) / 6%);
 }
 .process-step[open] {
   border-color: rgb(var(--teal-rgb) / 26%);

@@ -38,14 +38,14 @@ function ProjectCover({ id }: { id: string }) {
       <svg viewBox={`0 0 ${MESH_WIDTH} ${MESH_HEIGHT}`} preserveAspectRatio="xMidYMid meet">
         <defs>
           <linearGradient id={linksId} x1="0" y1="1" x2="1" y2="0">
-            <stop offset="0" stopColor="#7ea6b5" stopOpacity="0.1" />
-            <stop offset="0.5" stopColor="#92d8dd" stopOpacity="0.7" />
-            <stop offset="1" stopColor="#a4b6ce" stopOpacity="0.25" />
+            <stop offset="0" stopColor="var(--mark-1)" stopOpacity="0.1" />
+            <stop offset="0.5" stopColor="var(--mark-2)" stopOpacity="0.7" />
+            <stop offset="1" stopColor="var(--mark-3)" stopOpacity="0.25" />
           </linearGradient>
           <radialGradient id={glowId}>
-            <stop stopColor="#bbf2ef" stopOpacity="0.5" />
-            <stop offset="0.3" stopColor="#7bcdd3" stopOpacity="0.15" />
-            <stop offset="1" stopColor="#7bcdd3" stopOpacity="0" />
+            <stop stopColor="var(--mark-3)" stopOpacity="0.5" />
+            <stop offset="0.3" stopColor="var(--mark-2)" stopOpacity="0.15" />
+            <stop offset="1" stopColor="var(--mark-2)" stopOpacity="0" />
           </radialGradient>
         </defs>
         <g className="project-card-orbits">

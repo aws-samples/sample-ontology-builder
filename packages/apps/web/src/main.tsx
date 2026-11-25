@@ -16,7 +16,9 @@ import './styles/tokens.css';
 import './styles/base.css';
 import './styles/glass.css';
 import { markRefraction } from './components/Glass';
+import { startTheme } from './lib/theme';
 
+startTheme();
 markRefraction();
 clearKeptTokens();
 const root = createRoot(document.getElementById('root')!);

@@ -230,9 +230,9 @@
   gap: 2px;
   padding: 3px;
   justify-self: start;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 14%);
+  border: 1px solid rgb(var(--edge-rgb) / 14%);
   border-radius: 9px;
-  background: rgb(var(--shadow-rgb) / 12%);
+  background: rgb(var(--well-rgb) / 12%);
 }
 
 .source-tabs button {
@@ -461,7 +461,7 @@
 .analysis-pipeline li[data-state='done'] .pipeline-mark {
   border-color: var(--brand);
   background: var(--brand);
-  color: var(--on-primary);
+  color: var(--on-brand);
 }
 
 .analysis-pipeline li[data-state='active'] .pipeline-mark {
@@ -710,7 +710,7 @@
 
 .summary-chip[aria-pressed='true'] {
   background: rgb(var(--shine-rgb) / 9%);
-  box-shadow: inset 0 0 0 1px rgb(var(--shine-rgb) / 18%);
+  box-shadow: inset 0 0 0 1px rgb(var(--sheen-rgb) / 18%);
 }
 
 .summary-chip[data-list='terms'][data-some='true'],
@@ -764,7 +764,7 @@
   border: 1px solid rgb(var(--shine-rgb) / 10%);
   border-radius: 18px;
   background:
-    radial-gradient(circle at 1px 1px, rgb(var(--shine-rgb) / 7%) 1px, transparent 0) 0 0 / 22px
+    radial-gradient(circle at 1px 1px, rgb(var(--sheen-rgb) / 7%) 1px, transparent 0) 0 0 / 22px
       22px,
     rgb(var(--surface-rgb) / 35%);
 }
@@ -2938,11 +2938,11 @@
 /* What the selected node knows travelling along what joins it to its neighbours. */
 .graph-edge-flow {
   fill: none;
-  stroke: rgb(217 243 246 / 85%);
+  stroke: rgb(var(--shine-rgb) / 85%);
   stroke-width: 2.5;
   stroke-linecap: round;
   stroke-dasharray: 0.07 0.93;
-  filter: drop-shadow(0 0 3px rgb(87 196 216 / 90%));
+  filter: drop-shadow(0 0 3px rgb(var(--glow-rgb) / 90%));
   pointer-events: none;
   animation: graph-flow 1.6s linear infinite;
 }
@@ -2977,18 +2977,18 @@
 }
 
 .graph-ring [data-lane='event'] {
-  stroke: rgb(200 154 110);
-  filter: drop-shadow(0 0 3px rgb(200 154 110 / 50%));
+  stroke: rgb(var(--glance-event-rgb));
+  filter: drop-shadow(0 0 3px rgb(var(--glance-event-rgb) / 50%));
 }
 
 .graph-ring [data-lane='reference'] {
-  stroke: rgb(125 151 201);
-  filter: drop-shadow(0 0 3px rgb(125 151 201 / 50%));
+  stroke: rgb(var(--source-doc-rgb));
+  filter: drop-shadow(0 0 3px rgb(var(--source-doc-rgb) / 50%));
 }
 
 .graph-ring [data-lane='snapshot'] {
-  stroke: rgb(83 156 158);
-  filter: drop-shadow(0 0 3px rgb(83 156 158 / 50%));
+  stroke: rgb(var(--teal-rgb));
+  filter: drop-shadow(0 0 3px rgb(var(--teal-rgb) / 50%));
 }
 
 .graph-concept:not(.lit) .graph-ring {
@@ -3058,7 +3058,7 @@
   align-content: start;
   gap: 6px;
   min-width: 0;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 12px;
   line-height: 1.55;
@@ -3090,7 +3090,7 @@
 }
 
 .definition-days td.apart {
-  color: var(--warn, #f0b35a);
+  color: var(--warning-ink);
 }
 
 /* A table's no-value proposals (TableDetail NoValueProposals): one line, opened to a list
@@ -3582,7 +3582,7 @@
   margin: 8px 0 0;
   padding: 8px 12px;
   border-radius: 10px;
-  background: rgb(193 215 168 / 12%);
+  background: rgb(var(--success-rgb) / 12%);
   color: var(--success-ink);
   font-size: 12.5px;
 }

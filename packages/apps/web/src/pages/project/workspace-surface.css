@@ -4,7 +4,6 @@
 .conversation-sidebar,
 .dialog.conversation-sidebar-dialog,
 .answer-explorer {
-  --workspace-glass-rgb: 232 235 240;
   isolation: isolate;
   background: transparent;
   box-shadow:
@@ -34,11 +33,11 @@
       transparent 78%,
       rgb(var(--workspace-glass-rgb) / 2%)
     ),
-    rgb(8 17 22 / 3%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%) brightness(1.08);
-  backdrop-filter: blur(18px) saturate(145%) brightness(1.08);
+    var(--panel-tint);
+  -webkit-backdrop-filter: blur(18px) saturate(145%) brightness(var(--panel-brightness));
+  backdrop-filter: blur(18px) saturate(145%) brightness(var(--panel-brightness));
 }
-/* The rail sits over the teal background pool; tint it toward the blue answer panel. */
+/* The rail sits over the backdrop's pool of light; the theme tints it (--rail-tint-*). */
 .conversation-sidebar::before,
 .conversation-sidebar-dialog::before {
   background:
@@ -52,7 +51,7 @@
       transparent 78%,
       rgb(var(--workspace-glass-rgb) / 2%)
     ),
-    linear-gradient(180deg, rgb(36 86 125 / 26%), rgb(4 12 22 / 40%));
+    linear-gradient(180deg, var(--rail-tint-top), var(--rail-tint-bottom));
   -webkit-backdrop-filter: blur(18px) saturate(75%) brightness(1.08);
   backdrop-filter: blur(18px) saturate(75%) brightness(1.08);
 }

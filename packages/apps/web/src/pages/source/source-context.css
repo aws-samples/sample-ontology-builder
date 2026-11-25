@@ -250,7 +250,7 @@
 .context-tabs [role='tab'][aria-selected='true'] {
   background: linear-gradient(135deg, rgb(var(--pearl-rgb) / 10%), transparent), var(--soft);
   color: var(--ink);
-  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 10%);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen-rgb) / 10%);
 }
 
 .context-tab-count {
@@ -438,7 +438,7 @@
   background:
     linear-gradient(135deg, rgb(var(--pearl-rgb) / 7%), transparent 60%),
     rgb(var(--surface-rgb) / 45%);
-  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 8%);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen-rgb) / 8%);
 }
 
 .context-summary-text {

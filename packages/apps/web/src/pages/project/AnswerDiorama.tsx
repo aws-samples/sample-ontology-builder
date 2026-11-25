@@ -4,18 +4,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as THREE from 'three';
 import { Atoms } from '../../components/diorama/atoms';
+import { scenePalette } from '../../components/diorama/scene-palette';
 import { placeLabels } from '../../components/diorama/overlay';
 import { Stage } from '../../components/diorama/stage';
 import { prefersReducedMotion, spring } from '../../components/motion';
 import { answerBasis, type AnswerRead } from '../../lib/answer-basis';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Answer } from '../../lib/questions';
+import { useTheme } from '../../lib/theme';
 import { answerModel, STEPS, type AnswerModel, type AnswerStep } from './answer-diorama';
 import '../source/diorama.css';
 import './answer-diorama.css';
 
-const EDGE = new THREE.Color('#aed7de');
-const LINK = new THREE.Color('#9dc9d4');
 const PAD = 0.14;
 
 /**
@@ -36,13 +36,16 @@ export default function AnswerDiorama({
   const overlay = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState<AnswerStep>('read');
   const currentStep = useRef<AnswerStep>('read');
+  // Built again in a theme's colours when it changes (scene-palette.ts).
+  const { key: theme } = useTheme();
   const model = useMemo(
     () =>
       answerModel(answer, read, snapshot, {
         period: (start, end) => `${start ?? '…'} ~ ${end ?? '…'}`,
         hidden: t('basis.hiddenRule'),
       }),
-    [answer, read, snapshot, t],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the theme the colours are read in
+    [answer, read, snapshot, t, theme],
   );
   const scene = useRef<{
     stage: Stage;
@@ -56,13 +59,13 @@ export default function AnswerDiorama({
     const still = prefersReducedMotion();
     const initial = currentStep.current;
     const stage = new Stage(host.current, { still });
-    const atoms = new Atoms(model.count, EDGE);
+    const atoms = new Atoms(model.count, scenePalette().edge);
     stage.scene.add(atoms.group);
     atoms.set((i) => {
       const p = model.place(initial, i);
       return still ? p : { ...p, y: p.y - 50, alpha: 0 };
     });
-    atoms.outline(() => ({ color: EDGE, alpha: 0.3 }));
+    atoms.outline(() => ({ color: scenePalette().edge, alpha: 0.3 }));
     atoms.fly((i) => model.place(initial, i), {
       duration: still ? 0 : 1400,
       stagger: 0.55,
@@ -122,8 +125,8 @@ export default function AnswerDiorama({
     });
     s.atoms.outline((i) =>
       next === 'join' && model.keyed[i]
-        ? { color: LINK, alpha: 0.9 }
-        : { color: EDGE, alpha: next === 'join' ? 0.12 : 0.3 },
+        ? { color: scenePalette().lit, alpha: 0.9 }
+        : { color: scenePalette().edge, alpha: next === 'join' ? 0.12 : 0.3 },
     );
     s.stage.move((at) => s.atoms.update(at));
     s.show(next, s.stage.still ? 0 : 700);
@@ -287,14 +290,14 @@ function buildExtras(stage: Stage, model: AnswerModel) {
         new THREE.BufferGeometry().setFromPoints(
           new THREE.QuadraticBezierCurve3(a, mid, b).getPoints(40),
         ),
-        new THREE.LineBasicMaterial({ color: LINK, opacity: 0.9 }),
+        new THREE.LineBasicMaterial({ color: scenePalette().lit, opacity: 0.9 }),
       );
     }),
   );
   add(
     'filter',
     model.sieves.flatMap((sieve) => {
-      const color = sieve.kind === 'rule' ? new THREE.Color('#f6c76f') : new THREE.Color('#9dc9d4');
+      const color = sieve.kind === 'rule' ? scenePalette().warning : scenePalette().lit;
       const glass = new THREE.Mesh(
         new THREE.PlaneGeometry(90, 56),
         new THREE.MeshBasicMaterial({ color, opacity: 0.1, side: THREE.DoubleSide }),

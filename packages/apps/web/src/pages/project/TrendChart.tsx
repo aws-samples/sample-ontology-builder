@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAmbient } from '../../components/useAmbient';
 import { hueOf } from '../../components/viz/palette';
+import { rgbToken } from '../../lib/theme';
 import { paintMarker, paintStrands } from '../../components/viz/strands';
 import { compactKo, type Reading } from '../../lib/format';
 import type { Series } from '../../lib/answer-trend';
@@ -61,7 +62,7 @@ export function TrendChart({
       const reveal = still ? 1 : Math.min(1, time / 1.1);
       const eased = 1 - (1 - reveal) ** 3;
       // A hairline grid, one shade off the surface: recessive, never dashed.
-      ctx.strokeStyle = 'rgb(184 202 209 / 0.08)';
+      ctx.strokeStyle = `rgb(${rgbToken('pearl')} / 0.12)`;
       ctx.lineWidth = 1;
       for (const tick of geometry.ticks) {
         const y = Math.round(geometry.y(tick)) + 0.5;

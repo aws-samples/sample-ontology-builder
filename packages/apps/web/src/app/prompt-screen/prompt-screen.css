@@ -342,7 +342,7 @@
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius-xs);
-  background: rgb(var(--shadow-rgb) / 28%);
+  background: rgb(var(--well-rgb) / 28%);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);

@@ -7,7 +7,7 @@ import type { MapSelection } from './AnswerMap';
 import './answer-infographic.css';
 
 // Each branch keeps its color and row identity, independent of magnitude.
-const COLORS = ['139 198 208', '179 166 219', '219 186 139'];
+const COLORS = [1, 2, 3].map((i) => `var(--infographic-${i}-rgb)`);
 
 /** The recorded sources, grouping, and returned values form one visual explanation. */
 export function AnswerInfographic({
