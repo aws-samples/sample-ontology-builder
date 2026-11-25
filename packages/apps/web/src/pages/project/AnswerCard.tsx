@@ -277,10 +277,61 @@ function DiscussButton({ onDiscuss }: { onDiscuss: (seed?: string) => void }) {
   );
 }
 
-/** What the project's documents say about the answer's words and instances, quoted. */
+/** What the project's documents say about the answer's words and instances, quoted: one
+ * entry per passage of a document (the same quote of one segment said of one word as a
+ * definition and as a metric is one, its kinds side by side), its own words first, where it
+ * is from beneath, the analysis' explanation of it folded away (most often the same words
+ * again). */
 function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
   const { t } = useTranslation('project');
   if (!evidence.length) return null;
+  type Said = { text: string; language?: KnowledgeLanguage; label: string };
+  const passages: {
+    key: string;
+    about: string;
+    kinds: DocumentEvidence['kind'][];
+    quote: string;
+    at: string;
+    said: Said[];
+  }[] = [];
+  for (const item of evidence) {
+    // Evidence.text is an analysis explanation, not the verbatim source quote. Its words
+    // prepared with the analysis in the reader's language come first (kept, not asked:
+    // display-text.pickText); else its own, whose language only an unambiguous script
+    // tells (Latin text and Han characters alone do not).
+    const kept = pickText({ description: item.text, forms: textForms(item.texts) });
+    const language =
+      kept.state === 'ready' && KNOWLEDGE_LANGUAGES.includes(kept.language as KnowledgeLanguage)
+        ? (kept.language as KnowledgeLanguage)
+        : /[\uac00-\ud7a3]/.test(item.text)
+          ? 'ko'
+          : /[\u3040-\u30ff]/.test(item.text)
+            ? 'ja'
+            : undefined;
+    const label = language
+      ? t('answer.analysisExplanationIn', {
+          language: t(`languages.${language}`, { ns: 'knowledge' }),
+        })
+      : t('answer.analysisExplanation');
+    const quote = item.quote.trim();
+    const key = `${item.document_id}:${item.segment}:${item.about ?? ''}:${quote}`;
+    let passage = passages.find((p) => p.key === key);
+    if (!passage) {
+      passage = {
+        key,
+        about: item.about ?? '',
+        kinds: [],
+        quote,
+        at: t('answer.documentAt', { document: item.document, segment: item.segment + 1 }),
+        said: [],
+      };
+      passages.push(passage);
+    }
+    if (!passage.kinds.includes(item.kind)) passage.kinds.push(item.kind);
+    const text = kept.description;
+    if (text && !passage.said.some((x) => x.text === text))
+      passage.said.push({ text, language, label });
+  }
   return (
     <section className="answer-documents" aria-label={t('answer.documentsSay')}>
       <h4>
@@ -288,55 +339,38 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
         {t('answer.documentsSay')}
       </h4>
       <ul>
-        {evidence.map((item) => {
-          // Evidence.text is an analysis explanation, not the verbatim source quote. Its
-          // words prepared with the analysis in the reader's language come first (kept, not
-          // asked: display-text.pickText); else its own, whose language only an
-          // unambiguous script tells (Latin text and Han characters alone do not).
-          const kept = pickText({ description: item.text, forms: textForms(item.texts) });
-          const text = kept.description;
-          const language =
-            kept.state === 'ready' &&
-            KNOWLEDGE_LANGUAGES.includes(kept.language as KnowledgeLanguage)
-              ? (kept.language as KnowledgeLanguage)
-              : /[\uac00-\ud7a3]/.test(item.text)
-                ? 'ko'
-                : /[\u3040-\u30ff]/.test(item.text)
-                  ? 'ja'
-                  : undefined;
-          const explanationLabel = language
-            ? t('answer.analysisExplanationIn', {
-                language: t(`languages.${language}`, { ns: 'knowledge' }),
-              })
-            : t('answer.analysisExplanation');
-          return (
-            <li key={`${item.document_id}:${item.text}`}>
-              <p>
-                <span className="answer-documents-kind">
-                  {t(`answer.statementKind.${item.kind}`)}
+        {passages.map((passage) => (
+          <li key={passage.key} className="answer-document">
+            <p className="answer-document-head">
+              {passage.about && <strong>{passage.about}</strong>}
+              {passage.kinds.map((kind) => (
+                <span key={kind} className="answer-documents-kind">
+                  {t(`answer.statementKind.${kind}`)}
                 </span>
-                {item.about && <strong>{item.about}</strong>}
-              </p>
-              {item.text && (
-                <div className="answer-document-explanation">
-                  <small>{explanationLabel}</small>
-                  <p lang={language}>{text}</p>
+              ))}
+            </p>
+            {passage.quote && (
+              <blockquote aria-label={t('answer.documentQuote')}>
+                <ModelMarkdown text={passage.quote} />
+              </blockquote>
+            )}
+            <small className="answer-document-at">{passage.at}</small>
+            {passage.said.map((said) =>
+              // Folded beside the document's own words; with none, it is what is shown.
+              passage.quote ? (
+                <details key={said.text} className="answer-document-explanation">
+                  <summary>{said.label}</summary>
+                  <p lang={said.language}>{said.text}</p>
+                </details>
+              ) : (
+                <div key={said.text} className="answer-document-explanation">
+                  <small>{said.label}</small>
+                  <p lang={said.language}>{said.text}</p>
                 </div>
-              )}
-              {item.quote.trim() && (
-                <div className="answer-document-quote">
-                  <small>{t('answer.documentQuote')}</small>
-                  <blockquote>
-                    <ModelMarkdown text={item.quote} />
-                  </blockquote>
-                </div>
-              )}
-              <small>
-                {t('answer.documentAt', { document: item.document, segment: item.segment + 1 })}
-              </small>
-            </li>
-          );
-        })}
+              ),
+            )}
+          </li>
+        ))}
       </ul>
     </section>
   );

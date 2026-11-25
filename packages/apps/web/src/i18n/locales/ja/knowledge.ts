@@ -439,6 +439,21 @@ export default {
     incomplete: '翻訳は完了しましたが、{{count}}件が未完了です。再試行できます。',
   },
   define: {
+    composer: {
+      frame: '{{name}}は、{{condition}}{{kind}}',
+      slotName: '概念の名前',
+      slotKind: '何の一種か',
+      slotCondition: '条件の',
+      concept: '概念',
+      parts: 'こう分けて整理します',
+      condition: 'データの条件',
+      uses: 'ほかの概念',
+      relation: '関係',
+      individual: '個体',
+      unsaid: 'データにないもの',
+    },
+    tryLike: 'たとえば',
+    shortcut: '⌘/Ctrl + Enter ですぐ整理',
     inDraft: '下書きの定義を使います',
     replacesDraft:
       '下書きに同じ名前の定義があります。追加すると、その定義をこの内容に置き換えます。',

@@ -24,8 +24,31 @@
 .clarification-group .scope-selection-heading h3 {
   font-size: 14px;
 }
+/* Its own room below the tabs and above the footer: the options start, and scroll, apart
+   from both lines. The room is outside the panel (it scrolls, and its own padding scrolls
+   away with what it holds). */
 .clarification-group-panel {
-  padding: 10px 3px;
+  margin: 14px 0 10px;
+  padding: 6px 3px;
+}
+
+/* Options scrolled past fade out before the line they pass instead of being cut at it: only
+   the edge with more past it, so nothing is dimmed at rest. */
+.clarification-group[data-choice-layout] .clarification-group-panel[data-choice-above] {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22px);
+}
+.clarification-group[data-choice-layout] .clarification-group-panel[data-choice-below] {
+  mask-image: linear-gradient(to top, transparent 0, #000 22px);
+}
+.clarification-group[data-choice-layout]
+  .clarification-group-panel[data-choice-above][data-choice-below] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 22px,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
 }
 .clarification-group-panel h4 {
   margin-bottom: 8px;
@@ -96,6 +119,11 @@
 .clarification-group-options[role='radiogroup']:not(:has(small)) > label {
   flex: 1 1 max-content;
   max-width: 100%;
+}
+/* One's own words' field, apart from the option that opened it. */
+.clarification-group-panel .clarify-text {
+  display: block;
+  margin-top: 8px;
 }
 .clarification-group-option {
   display: flex;

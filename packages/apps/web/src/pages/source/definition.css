@@ -46,6 +46,220 @@
   box-shadow: 0 0 0 3px rgb(var(--teal-rgb) / 18%);
 }
 
+/* The sentence written on a line of its own, read from its end (ConceptDefine): no box, a
+   light beneath it that wakes as it is written in, the line growing with the sentence. */
+.define-composer {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 14px 14px 12px 16px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgb(var(--teal-rgb) / 7%), rgb(var(--surface-rgb) / 30%) 70%);
+}
+.define-composer::after {
+  position: absolute;
+  right: 16px;
+  bottom: 0;
+  left: 16px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(var(--teal-rgb) / 35%) 20%,
+    rgb(var(--teal-rgb) / 35%) 80%,
+    transparent
+  );
+  content: '';
+  transition: opacity var(--dur-quick) var(--ease-out);
+}
+.define-composer:focus-within::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(var(--teal-rgb) / 85%) 15%,
+    rgb(var(--teal-rgb) / 85%) 85%,
+    transparent
+  );
+  box-shadow: 0 0 14px rgb(var(--teal-rgb) / 45%);
+}
+/* "개념 ≡": the concept as the picture draws it (a node), equivalent to the sentence. */
+.define-composer-class {
+  display: inline-flex;
+  align-self: start;
+  align-items: center;
+  gap: 7px;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.define-composer-node {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid rgb(var(--teal-rgb));
+  border-radius: 4px;
+  background: rgb(var(--teal-rgb) / 18%);
+  box-shadow: 0 0 10px rgb(var(--teal-rgb) / 35%);
+}
+.define-composer-eq {
+  color: rgb(var(--teal-rgb));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 15px;
+}
+.define-composer[data-busy] .define-composer-node {
+  animation: define-composer-breathe 1.4s ease-in-out infinite;
+}
+.define-composer-parts {
+  align-items: center;
+  gap: 10px;
+}
+.define-composer-parts strong {
+  font-weight: 500;
+}
+.define-legend [data-state='individual']::before {
+  border-radius: 999px;
+  background: rgb(var(--shine-rgb) / 45%);
+}
+@keyframes define-composer-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+/* How a definition is said, faint where it is written while nothing is (DefinitionFrame): in
+   the line's own cell, at its foot, under the sentence it gives way to. */
+.define-frame {
+  display: flex;
+  flex-wrap: wrap;
+  grid-row: 1;
+  grid-column: 2;
+  align-items: center;
+  align-self: end;
+  gap: 6px;
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+  opacity: 0.75;
+  pointer-events: none;
+}
+.define-frame-slot {
+  padding: 2px 9px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.define-frame-slot[data-state='self'] {
+  border-color: rgb(var(--teal-rgb) / 55%);
+  color: rgb(var(--teal-rgb));
+}
+.define-frame-slot[data-state='uses'] {
+  border-color: color-mix(in srgb, var(--primary) 70%, transparent);
+}
+.define-frame-slot[data-state='applied'] {
+  border-color: color-mix(in srgb, var(--success-ink) 60%, transparent);
+  color: var(--success-ink);
+}
+.define-composer > .define-composer-input {
+  grid-row: 1;
+  grid-column: 2;
+}
+.define-composer > .define-composer-class {
+  grid-row: 1;
+  grid-column: 1;
+}
+.define-composer > .define-composer-go {
+  grid-row: 1;
+  grid-column: 3;
+}
+
+/* Three lines high whatever is written (a longer sentence scrolls in it): the window keeps
+   its size as one writes. */
+.define-sentence.define-composer-input {
+  height: calc(3 * 1.55em + 4px);
+  min-height: 0;
+  padding: 2px 0;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 17px;
+  line-height: 1.55;
+  resize: none;
+  scrollbar-width: thin;
+}
+.define-sentence.define-composer-input:focus {
+  box-shadow: none;
+}
+.define-composer-go {
+  white-space: nowrap;
+}
+.define-examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.define-example {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgb(var(--surface-rgb) / 40%);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-quick) var(--ease-out),
+    background var(--dur-quick) var(--ease-out);
+}
+.define-example:hover {
+  border-color: rgb(var(--teal-rgb) / 45%);
+  background: rgb(var(--teal-rgb) / 10%);
+}
+.define-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.define-composer-foot small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+@media (max-width: 560px) {
+  .define-composer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .define-composer > .define-composer-class {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .define-composer > .define-composer-input,
+  .define-frame {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .define-frame {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .define-frame-slot {
+    padding: 1px 6px;
+    font-size: 11px;
+  }
+  .define-composer > .define-composer-go {
+    grid-row: 3;
+    grid-column: 1;
+    justify-self: end;
+  }
+  .define-composer-parts strong {
+    flex-basis: 100%;
+  }
+}
+
 .define-reading {
   display: inline-flex;
   align-items: center;

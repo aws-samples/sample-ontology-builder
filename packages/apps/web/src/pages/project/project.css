@@ -3058,21 +3058,48 @@
   }
 }
 
-.answer-document-explanation,
-.answer-document-quote {
-  margin-top: 6px;
+/* One passage of a document: what it is about and as what, its own words, where it is from,
+   the analysis' explanation folded away. */
+.answer-document {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgb(var(--surface-rgb) / 35%);
+}
+.answer-document-head {
+  align-items: center;
+}
+.answer-document-head strong {
+  font-size: 13px;
+}
+.answer-document .answer-documents-kind {
+  font-size: 11px;
+}
+.answer-document blockquote {
+  margin: 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid rgb(var(--teal-rgb) / 45%);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.answer-document-at {
+  font-size: 11px;
 }
 .answer-document-explanation summary {
+  width: max-content;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 .answer-document-explanation[open] summary {
   margin-bottom: 4px;
 }
-.answer-document-explanation p,
-.answer-document-quote p {
+.answer-document-explanation p {
   display: block;
+  color: var(--muted);
 }
 .answer-wording-status {
   display: flex;

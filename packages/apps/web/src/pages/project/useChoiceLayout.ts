@@ -23,12 +23,21 @@ export function useChoiceLayout(
 
     const updateScrollContainment = () => {
       const panel = card.querySelector<HTMLElement>('.scope-selection-panel');
-      if (panel)
-        panel.toggleAttribute(
-          'data-choice-scrollable',
-          panel.scrollHeight > panel.clientHeight + 1,
-        );
+      if (!panel) return;
+      const scrollable = panel.scrollHeight > panel.clientHeight + 1;
+      panel.toggleAttribute('data-choice-scrollable', scrollable);
+      // Which edge has more past it: only that one fades (nothing dimmed at rest).
+      panel.toggleAttribute('data-choice-above', scrollable && panel.scrollTop > 1);
+      panel.toggleAttribute(
+        'data-choice-below',
+        scrollable && panel.scrollTop + panel.clientHeight < panel.scrollHeight - 1,
+      );
     };
+    const scrolled = (event: Event) => {
+      if ((event.target as HTMLElement).classList?.contains('scope-selection-panel'))
+        updateScrollContainment();
+    };
+    card.addEventListener('scroll', scrolled, true);
 
     const measure = () => {
       const panel = card.querySelector<HTMLElement>('.scope-selection-panel');
@@ -54,9 +63,10 @@ export function useChoiceLayout(
         72,
         Math.min(MIN_BODY_HEIGHT, thread.clientHeight - inset - controls),
       );
-      // Size a short card to its initial content, then keep that height while
-      // choosing and reviewing. Reflow for a new width, never for a new answer.
-      if (fitContent && (!fitted || Math.abs(fitted.width - card.clientWidth) > 1)) {
+      // Size a short card to its content, and keep that height while choosing and
+      // reviewing: reflow for a new width; grow for what opens in it (one's own words'
+      // field), never shrink back for a new answer, so nothing jumps under the pointer.
+      if (fitContent) {
         const last = panel.lastElementChild;
         const contentHeight = last
           ? last.getBoundingClientRect().bottom -
@@ -65,7 +75,10 @@ export function useChoiceLayout(
             (parseFloat(view.getComputedStyle(last).marginBottom) || 0) +
             (parseFloat(view.getComputedStyle(panel).paddingBottom) || 0)
           : 0;
-        fitted = { width: card.clientWidth, height: chrome + contentHeight };
+        const wanted = chrome + contentHeight;
+        if (!fitted || Math.abs(fitted.width - card.clientWidth) > 1)
+          fitted = { width: card.clientWidth, height: wanted };
+        else if (wanted > fitted.height + 1) fitted = { ...fitted, height: wanted };
       }
       const available = Math.min(
         thread.clientHeight - inset,
@@ -124,10 +137,14 @@ export function useChoiceLayout(
       typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit);
     observer?.observe(thread);
     observer?.observe(card);
+    // What opens or closes in it: measured again (a card sized to its content grows for
+    // it), else only whether its body scrolls.
     const content =
       typeof MutationObserver === 'undefined'
         ? undefined
-        : new MutationObserver(updateScrollContainment);
+        : new MutationObserver(() => {
+            if (!fitContent || !measure()) updateScrollContainment();
+          });
     content?.observe(card, {
       childList: true,
       characterData: true,
@@ -143,7 +160,10 @@ export function useChoiceLayout(
       if (frame !== undefined) view.cancelAnimationFrame?.(frame);
       observer?.disconnect();
       content?.disconnect();
+      card.removeEventListener('scroll', scrolled, true);
       observedPanel?.removeAttribute('data-choice-scrollable');
+      observedPanel?.removeAttribute('data-choice-above');
+      observedPanel?.removeAttribute('data-choice-below');
       if (layout.current === fit) layout.current = null;
       delete card.dataset.choiceLayout;
       card.style.removeProperty('--choice-layout-height');

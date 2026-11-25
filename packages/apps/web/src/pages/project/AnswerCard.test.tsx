@@ -1335,6 +1335,40 @@ test('an explanation with no source quote remains visible instead of leaving emp
   }
 });
 
+test('one passage said of a word as a definition and as a metric is shown once, its kinds side by side', () => {
+  const said = {
+    document_id: 'd',
+    document: 'DVD 지표 정의서.docx',
+    text: '대여 건수는 대여 기록의 수이며, 기간은 대여일 기준으로 나눈다.',
+    quote: '대여 건수: 대여 기록의 수입니다. 기간은 대여일로 나눕니다.',
+    segment: 0,
+    about: '대여 건수',
+  };
+  render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          evidence: [
+            { ...said, kind: 'definition' },
+            { ...said, kind: 'metric' },
+          ],
+        },
+      })}
+    />,
+  );
+  const region = screen.getByRole('region', { name: '문서에서' });
+  // One entry: the document's own words once, both kinds on it, where it is from once.
+  expect(within(region).getAllByRole('listitem')).toHaveLength(1);
+  expect(within(region).getByText('정의')).toBeInTheDocument();
+  expect(within(region).getByText('지표')).toBeInTheDocument();
+  expect(region.querySelectorAll('blockquote')).toHaveLength(1);
+  expect(within(region).getAllByText('DVD 지표 정의서.docx · 1번째 조각')).toHaveLength(1);
+  // The analysis' explanation, the same words again, folded away once.
+  expect(region.querySelectorAll('details')).toHaveLength(1);
+  expect(region.querySelector('details')).not.toHaveAttribute('open');
+});
+
 test("an earlier attempt a later path's SQL contradicts is shown by its neutral word", async () => {
   // On Chinook: the QuerySpec's "60,000으로 나누기 계산은 표현할 수
   // 없습니다" beside an answer whose SQL divides by 60,000.
