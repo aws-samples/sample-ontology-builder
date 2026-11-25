@@ -39,6 +39,7 @@ from core.sources import json_sql
 from core.sources.csv_files import (
     as_text,
     ctas_sql,
+    groups_thousands,
     leading_zero_rows_sql,
     lossy_rows_sql,
     raw_table_ddl,
@@ -233,7 +234,8 @@ class CsvImportPipeline:
         )
         try:
             spec = table.spec
-            lossy = self._counts(lossy_rows_sql(database, raw_table, spec), source)
+            grouped = groups_thousands(table.delimiter)
+            lossy = self._counts(lossy_rows_sql(database, raw_table, spec, grouped=grouped), source)
             codes: list[str] = []
             if lossy:
                 zeros = self._counts(leading_zero_rows_sql(database, raw_table, spec), source)
@@ -259,6 +261,7 @@ class CsvImportPipeline:
                     table.table_name,
                     spec,
                     self.warehouse.location(data_prefix),
+                    grouped=grouped,
                 ),
                 source.project_id,
             )

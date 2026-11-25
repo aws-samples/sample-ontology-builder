@@ -31,6 +31,21 @@ _BOOLEAN = {"true", "false"}
 _LEADING_ZERO = re.compile(r"^[+-]?0\d")
 # Digits a double holds exactly; more are rounded (two ids of 19 digits become one).
 _DOUBLE_DIGITS = 15
+# A number with its thousands grouped by commas, exactly (168,000 · -1,234,567.5), as
+# spreadsheets and public data export amounts: read as the number. A comma anywhere else
+# (1,2 · 12,34 · 012,345) is no such number, and stays what it was.
+_GROUPED = re.compile(r"^[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$")
+_GROUPED_SQL = "^[+-]?[1-9][0-9]{0,2}(,[0-9]{3})+([.][0-9]+)?$"
+
+
+def groups_thousands(delimiter: str) -> bool:
+    """Whether a file's numbers may group thousands by commas: not where ; parts the
+    fields (the decimal comma's files, where 1,234 may be one and a fraction)."""
+    return delimiter != ";"
+
+
+def _ungrouped(value: str, grouped: bool) -> str:
+    return value.replace(",", "") if grouped and _GROUPED.match(value) else value
 
 
 class CsvFormatError(ValueError):
@@ -114,11 +129,12 @@ def _digits(value: str) -> int:
     return len(mantissa.replace("+", "").replace("-", "").replace(".", "").lstrip("0"))
 
 
-def infer_type(values: list[str]) -> ColumnType:
+def infer_type(values: list[str], *, grouped: bool = True) -> ColumnType:
     """The column's type from its values. A number that type would change is kept as
     text: a leading zero (a zip, a phone number, a store code) or more digits than the
-    type holds (an id of 19 digits)."""
-    present = [v.strip() for v in values if v.strip()]
+    type holds (an id of 19 digits). With `grouped`, a number with its thousands grouped
+    by commas is read as the number (_GROUPED)."""
+    present = [_ungrouped(v.strip(), grouped) for v in values if v.strip()]
     if not present:
         return "string"
     numeric = all(_FLOAT.match(v) for v in present)
@@ -154,7 +170,8 @@ def preview(sample: bytes, file_name: str, sample_rows: int = 200) -> CsvPreview
             name = f"{name}_{index + 1}"
         used.add(name)
         values = [row[index] if index < len(row) else "" for row in body]
-        columns.append(CsvColumn(name=name, type=infer_type(values), source_name=title.strip()))
+        kind = infer_type(values, grouped=groups_thousands(delimiter))
+        columns.append(CsvColumn(name=name, type=kind, source_name=title.strip()))
     stem = file_name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     return CsvPreview(
         encoding=encoding,
@@ -183,7 +200,18 @@ def raw_table_ddl(
     )
 
 
-def _typed(column: CsvColumn) -> str:
+def _number(raw: str, grouped: bool) -> str:
+    """A number column's value as cast: its thousands' commas out when it groups them
+    exactly (_GROUPED), as it was otherwise (a stray comma does not cast, and is lost)."""
+    if not grouped:
+        return raw
+    # The whole value is the pattern when removing it leaves nothing (as Athena and DuckDB
+    # both read it: leading_zero_rows_sql's way).
+    exact = f"regexp_replace({raw}, '{_GROUPED_SQL}', '') = ''"
+    return f"CASE WHEN {exact} THEN replace({raw}, ',', '') ELSE {raw} END"
+
+
+def _typed(column: CsvColumn, *, grouped: bool = False) -> str:
     raw = f"NULLIF(trim({ident(column.name)}), '')"
     if column.type == "string":
         return f"{ident(column.name)} AS {ident(column.name)}"
@@ -191,11 +219,21 @@ def _typed(column: CsvColumn) -> str:
         return f"TRY_CAST(lower({raw}) AS boolean) AS {ident(column.name)}"
     if column.type == "timestamp":
         return f"TRY_CAST(replace({raw}, 'T', ' ') AS timestamp) AS {ident(column.name)}"
+    if column.type in ("bigint", "double"):
+        return f"TRY_CAST({_number(raw, grouped)} AS {column.type}) AS {ident(column.name)}"
     return f"TRY_CAST({raw} AS {column.type}) AS {ident(column.name)}"
 
 
-def ctas_sql(database: str, raw_table: str, table: str, spec: CsvTableSpec, location: str) -> str:
-    select = ", ".join(_typed(c) for c in spec.columns)
+def ctas_sql(
+    database: str,
+    raw_table: str,
+    table: str,
+    spec: CsvTableSpec,
+    location: str,
+    *,
+    grouped: bool = False,
+) -> str:
+    select = ", ".join(_typed(c, grouped=grouped) for c in spec.columns)
     return (
         f"CREATE TABLE {ident(database)}.{ident(table)} "
         f"WITH (format = 'PARQUET', write_compression = 'SNAPPY', "
@@ -233,19 +271,23 @@ def as_text(spec: CsvTableSpec, names: Iterable[str]) -> CsvTableSpec:
     )
 
 
-def lossy_rows_sql(database: str, raw_table: str, spec: CsvTableSpec) -> str | None:
+def lossy_rows_sql(
+    database: str, raw_table: str, spec: CsvTableSpec, *, grouped: bool = False
+) -> str | None:
     """Rows where a value was present but did not convert to its column type, or did and
     changed: the schema is proposed from the first rows, and a code with a leading zero
-    further down would lose it (007 as a number is 7)."""
+    further down would lose it (007 as a number is 7). With `grouped`, a number whose
+    thousands are grouped exactly converts and is not lost; another comma still is."""
     checks = []
     for column in spec.columns:
         if column.type == "string":
             continue
-        typed = _typed(column).rsplit(" AS ", 1)[0]
+        typed = _typed(column, grouped=grouped).rsplit(" AS ", 1)[0]
         raw = f"NULLIF(trim({ident(column.name)}), '')"
         changed = "false"
         if column.type == "bigint":
-            changed = f"CAST({typed} AS VARCHAR) <> regexp_replace({raw}, '^[+]', '')"
+            written = _number(raw, grouped)
+            changed = f"CAST({typed} AS VARCHAR) <> regexp_replace({written}, '^[+]', '')"
         elif column.type == "double":
             changed = f"regexp_replace({raw}, '^[+-]?0[0-9].*', '') = ''"
         checks.append(
