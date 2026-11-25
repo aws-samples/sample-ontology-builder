@@ -20,9 +20,9 @@ export function LoaderMark({ className }: { className?: string }) {
     >
       <defs>
         <linearGradient id={depth} x1="125" y1="25" x2="78" y2="181" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#467F94" />
-          <stop offset=".48" stopColor="#6EADBF" />
-          <stop offset="1" stopColor="#ADE1EB" />
+          <stop stopColor="var(--mark-1)" />
+          <stop offset=".48" stopColor="var(--mark-2)" />
+          <stop offset="1" stopColor="var(--mark-3)" />
         </linearGradient>
       </defs>
       <g strokeLinecap="round" strokeLinejoin="round" strokeWidth="11">

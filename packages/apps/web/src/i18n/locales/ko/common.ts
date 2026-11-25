@@ -18,6 +18,7 @@ export default {
   textPreparing: '번역 준비 중',
   textPreparingNote: '이 언어의 문구를 아직 준비하는 중입니다. 원래 언어로 표시합니다.',
   language: { label: '화면 언어' },
+  theme: { label: '화면 테마', system: '시스템', light: '라이트', dark: '다크' },
   loading: '불러오는 중',
   close: '닫기',
   configFailed: '설정을 불러오지 못했습니다: {{message}}',
@@ -27,7 +28,7 @@ export default {
     backToProjects: '모든 프로젝트로 돌아가기: {{name}}',
     brand: 'Knoria 프로젝트',
   },
-  account: { language: '언어', label: '계정: {{name}}', signOut: '로그아웃' },
+  account: { theme: '테마', language: '언어', label: '계정: {{name}}', signOut: '로그아웃' },
   auth: {
     failed: '로그인에 실패했습니다: {{message}}',
     signingIn: '로그인 중',

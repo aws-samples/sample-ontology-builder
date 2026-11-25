@@ -218,8 +218,9 @@
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: color-mix(in srgb, var(--primary) 80%, transparent);
-  box-shadow: inset 0 0 0 1px rgb(var(--shine-rgb) / 0.18);
+  /* The step shown: the accent's tint under ink, legible in either theme. */
+  background: rgb(var(--brand-rgb) / 16%);
+  box-shadow: inset 0 0 0 1px rgb(var(--brand-rgb) / 38%);
 }
 
 .diorama-caption {
@@ -366,7 +367,8 @@
   min-height: 360px;
   padding: 14px;
   background:
-    radial-gradient(ellipse at 48% 56%, rgb(var(--teal-rgb) / 10%), transparent 65%), #101b22;
+    radial-gradient(ellipse at 48% 56%, rgb(var(--teal-rgb) / 10%), transparent 65%),
+    var(--scene-ground);
 }
 
 .knowledge-model .diorama-topbar {
@@ -482,11 +484,11 @@
   position: relative;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 8%);
+  border: 1px solid rgb(var(--edge-rgb) / 8%);
   border-radius: 14px;
   background:
     radial-gradient(ellipse at 50% 82%, rgb(var(--teal-rgb) / 10%), transparent 65%),
-    linear-gradient(180deg, rgb(var(--shadow-rgb) / 9%), transparent);
+    linear-gradient(180deg, rgb(var(--well-rgb) / 9%), transparent);
   box-shadow: inset 0 0 60px rgb(var(--shadow-rgb) / 12%);
 }
 
@@ -507,8 +509,8 @@
 }
 
 .knowledge-model .diorama-label-tower[data-active] {
-  border-color: rgb(226 203 158 / 55%);
-  color: #e2cb9e;
+  border-color: rgb(var(--brand-rgb) / 55%);
+  color: var(--brand);
 }
 
 .knowledge-model .diorama-label-tower[data-active] > span {
@@ -519,7 +521,7 @@
   max-width: min(190px, 42%);
   align-items: center;
   padding: 4px 6px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 14%);
+  border: 1px solid rgb(var(--edge-rgb) / 14%);
   border-radius: 7px;
   background: rgb(var(--surface-rgb) / 90%);
 }
@@ -576,7 +578,7 @@
 }
 
 .knowledge-model .diorama-selection strong {
-  color: #e2cb9e;
+  color: var(--brand);
   font-size: var(--text-xs);
 }
 

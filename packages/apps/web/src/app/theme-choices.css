@@ -1,0 +1,33 @@
+.theme-choices {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 6px 6px 12px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.theme-choices > span {
+  flex: 1;
+}
+.theme-choices-options {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+/* Above the menus' own row buttons (a full-width row each). */
+.theme-choices .theme-choices-options button {
+  width: auto;
+  min-height: 30px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.theme-choices .theme-choices-options button[aria-pressed='true'] {
+  background: rgb(var(--glow-rgb) / 16%);
+  color: var(--ink);
+  font-weight: 600;
+}

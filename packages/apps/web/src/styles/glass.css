@@ -31,7 +31,8 @@
   }
 }
 
-/* The edge: a hairline of light, brighter at the top, drawn as a masked ring. */
+/* The edge: a hairline, brighter at the top, drawn as a masked ring (--edge-rgb: light on
+   the night ground, plaster on paper). */
 .glass::before {
   content: '';
   position: absolute;
@@ -41,10 +42,10 @@
   border-radius: inherit;
   background: linear-gradient(
     165deg,
-    rgb(var(--glass-edge-rgb) / 38%),
-    rgb(var(--glass-edge-rgb) / 8%) 38%,
-    rgb(var(--glass-edge-rgb) / 4%) 62%,
-    rgb(var(--glass-edge-rgb) / 18%)
+    rgb(var(--edge-rgb) / 38%),
+    rgb(var(--edge-rgb) / 8%) 38%,
+    rgb(var(--edge-rgb) / 4%) 62%,
+    rgb(var(--edge-rgb) / 18%)
   );
   mask:
     linear-gradient(#000 0 0) content-box,
@@ -62,7 +63,7 @@
   border-radius: inherit;
   background: radial-gradient(
     420px circle at var(--mx, 30%) var(--my, -20%),
-    rgb(var(--shine-rgb) / 9%),
+    rgb(var(--sheen-rgb) / 9%),
     transparent 60%
   );
   opacity: var(--shine, 0.6);

@@ -22,6 +22,7 @@ export default {
   textPreparing: '翻訳を準備中',
   textPreparingNote: 'この言語の文言はまだ準備中です。元の言語で表示しています。',
   language: { label: '表示言語' },
+  theme: { label: '表示テーマ', system: 'システム', light: 'ライト', dark: 'ダーク' },
   loading: '読み込み中',
   close: '閉じる',
   configFailed: '設定を読み込めませんでした: {{message}}',
@@ -31,7 +32,12 @@ export default {
     backToProjects: 'すべてのプロジェクトに戻る: {{name}}',
     brand: 'Knoria プロジェクト',
   },
-  account: { language: '言語', label: 'アカウント: {{name}}', signOut: 'ログアウト' },
+  account: {
+    theme: 'テーマ',
+    language: '言語',
+    label: 'アカウント: {{name}}',
+    signOut: 'ログアウト',
+  },
   auth: {
     failed: 'ログインに失敗しました: {{message}}',
     signingIn: 'ログイン中',

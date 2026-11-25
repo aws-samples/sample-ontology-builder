@@ -39,7 +39,7 @@
   border: 1px solid rgb(var(--shine-rgb) / 10%);
   border-radius: 14px;
   background: rgb(var(--shine-rgb) / 5%);
-  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 16%);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen-rgb) / 16%);
   color: var(--link);
 }
 
@@ -117,11 +117,11 @@
   border-radius: 22px;
   background:
     radial-gradient(120% 140% at 0% 0%, rgb(var(--teal-rgb) / 10%), transparent 55%),
-    linear-gradient(160deg, rgb(var(--shine-rgb) / 7%), transparent 60%),
+    linear-gradient(160deg, rgb(var(--sheen-rgb) / 7%), transparent 60%),
     color-mix(in srgb, var(--surface) 88%, transparent);
   box-shadow:
     0 10px 32px -16px rgb(var(--shadow-rgb) / 40%),
-    inset 0 1px 0 rgb(var(--shine-rgb) / 14%);
+    inset 0 1px 0 rgb(var(--sheen-rgb) / 14%);
   backdrop-filter: blur(28px) saturate(140%);
   transition:
     border-color 180ms ease,
@@ -155,7 +155,7 @@
   box-shadow:
     0 10px 32px -16px rgb(var(--shadow-rgb) / 40%),
     0 0 0 3px rgb(var(--teal-rgb) / 6%),
-    inset 0 1px 0 rgb(var(--shine-rgb) / 16%);
+    inset 0 1px 0 rgb(var(--sheen-rgb) / 16%);
 }
 
 .question-composer:focus-within::before {
@@ -231,11 +231,11 @@
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: linear-gradient(135deg, rgb(var(--teal-rgb)), var(--primary));
-  color: var(--on-primary, #fff);
+  background: linear-gradient(135deg, var(--primary-hover), var(--primary));
+  color: var(--on-primary);
   box-shadow:
     0 8px 22px -6px rgb(var(--teal-rgb) / 55%),
-    inset 0 1px 0 rgb(255 255 255 / 25%);
+    inset 0 1px 0 rgb(var(--white-rgb) / 25%);
   transition:
     transform 160ms ease,
     box-shadow 160ms ease,
@@ -246,7 +246,7 @@
   transform: translateY(-1px);
   box-shadow:
     0 12px 26px -6px rgb(var(--teal-rgb) / 70%),
-    inset 0 1px 0 rgb(255 255 255 / 30%);
+    inset 0 1px 0 rgb(var(--white-rgb) / 30%);
 }
 
 .send-button:disabled:not([data-busy]) {
@@ -259,8 +259,8 @@
 .send-spinner {
   width: 16px;
   height: 16px;
-  border: 2px solid rgb(255 255 255 / 35%);
-  border-top-color: #fff;
+  border: 2px solid rgb(var(--white-rgb) / 35%);
+  border-top-color: var(--on-primary);
   border-radius: 50%;
   animation: send-spin 700ms linear infinite;
 }
@@ -278,14 +278,14 @@
   color: var(--ink);
   box-shadow:
     0 0 0 4px rgb(var(--teal-rgb) / 10%),
-    inset 0 1px 0 rgb(var(--shine-rgb) / 14%);
+    inset 0 1px 0 rgb(var(--sheen-rgb) / 14%);
 }
 
 .send-button.stop-button:hover:not(:disabled) {
   border-color: rgb(var(--teal-rgb) / 55%);
   box-shadow:
     0 0 0 5px rgb(var(--teal-rgb) / 16%),
-    inset 0 1px 0 rgb(var(--shine-rgb) / 18%);
+    inset 0 1px 0 rgb(var(--sheen-rgb) / 18%);
 }
 
 /* The model a question is answered with: a chip in the composer, a short list above it. */
@@ -399,14 +399,18 @@
   border: 1px solid rgb(var(--shine-rgb) / 12%);
   border-radius: 26px;
   background:
-    radial-gradient(ellipse at 0% 0%, rgb(var(--shine-rgb) / 17%), transparent 52%),
-    radial-gradient(ellipse at 100% 100%, rgb(var(--blue-rgb) / 12%), transparent 65%),
-    rgb(var(--surface-rgb) / 38%);
+    radial-gradient(ellipse at 0% 0%, rgb(var(--sheen-rgb) / 17%), transparent 52%),
+    radial-gradient(
+      ellipse at 100% 100%,
+      rgb(var(--blue-rgb) / var(--modal-tint)),
+      transparent 65%
+    ),
+    rgb(var(--surface-rgb) / var(--modal-alpha));
   backdrop-filter: blur(38px) saturate(150%);
   box-shadow:
     0 36px 100px rgb(var(--shadow-rgb) / 32%),
-    inset 0 1px 1px rgb(var(--shine-rgb) / 42%),
-    inset 1px 0 0 rgb(var(--shine-rgb) / 12%);
+    inset 0 1px 1px rgb(var(--sheen-rgb) / 42%),
+    inset 1px 0 0 rgb(var(--sheen-rgb) / 12%);
 }
 
 /* A source or the knowledge map needs the room of the whole window. */
@@ -416,7 +420,7 @@
 }
 
 .dialog.sources-modal::backdrop {
-  background: rgb(var(--shadow-rgb) / 18%);
+  background: var(--modal-veil);
   backdrop-filter: blur(8px) saturate(90%);
 }
 
@@ -482,8 +486,8 @@
   padding: 16px 20px;
   border: 1px solid rgb(var(--shine-rgb) / 9%);
   border-radius: 16px;
-  background: linear-gradient(135deg, rgb(var(--shine-rgb) / 8%), rgb(var(--shine-rgb) / 2%));
-  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 12%);
+  background: linear-gradient(135deg, rgb(var(--sheen-rgb) / 8%), rgb(var(--sheen-rgb) / 2%));
+  box-shadow: inset 0 1px 0 rgb(var(--sheen-rgb) / 12%);
   color: var(--ink);
   text-align: left;
   transition:
@@ -493,7 +497,7 @@
 
 .sources-category:hover {
   border-color: rgb(var(--metal-rgb) / 40%);
-  background: linear-gradient(135deg, rgb(var(--shine-rgb) / 14%), rgb(var(--metal-rgb) / 5%));
+  background: linear-gradient(135deg, rgb(var(--sheen-rgb) / 14%), rgb(var(--metal-rgb) / 5%));
 }
 
 .sources-category > svg {
@@ -547,7 +551,7 @@
   padding: 14px 16px;
   border: 1px solid rgb(var(--shine-rgb) / 9%);
   border-radius: 14px;
-  background: linear-gradient(135deg, rgb(var(--shine-rgb) / 6%), transparent);
+  background: linear-gradient(135deg, rgb(var(--sheen-rgb) / 6%), transparent);
   color: var(--link);
 }
 
@@ -1069,7 +1073,7 @@
   gap: 6px;
   min-width: 0;
   padding-top: 10px;
-  border-top: 1px solid rgb(var(--glass-edge-rgb) / 10%);
+  border-top: 1px solid rgb(var(--edge-rgb) / 10%);
 }
 
 .file-output[data-child] {
@@ -1320,8 +1324,8 @@
 .question-examples button:hover {
   box-shadow:
     inset 0 1px 0 rgb(var(--glass-edge-rgb) / 20%),
-    0 0 0 1px rgb(87 196 216 / 45%),
-    0 0 24px rgb(87 196 216 / 25%);
+    0 0 0 1px rgb(var(--glow-rgb) / 45%),
+    0 0 24px rgb(var(--glow-rgb) / 25%);
   transform: translateY(-1px);
 }
 
@@ -1404,8 +1408,10 @@
   justify-self: end;
   max-width: 80%;
   padding: 10px 16px;
+  border: 1px solid var(--bubble-edge);
   border-radius: 18px 18px 4px;
-  background: var(--primary);
+  background: var(--bubble-fill);
+  color: var(--bubble-ink);
   font-size: 14px;
   line-height: 1.6;
 }
@@ -1430,7 +1436,7 @@
   border: 1px solid rgb(var(--shine-rgb) / 12%);
   border-radius: 4px 20px 20px;
   background:
-    linear-gradient(145deg, rgb(var(--shine-rgb) / 6%), transparent 60%),
+    linear-gradient(145deg, rgb(var(--sheen-rgb) / 6%), transparent 60%),
     rgb(var(--surface-rgb) / 55%);
   opacity: 0;
   pointer-events: none;
@@ -1530,13 +1536,14 @@
   content: '';
   position: absolute;
   z-index: -1;
+  /* Inside the card: it starts at the number's edge, never past the card's own. */
   top: 10%;
-  left: -6%;
-  width: min(360px, 90%);
+  left: 0;
+  width: min(320px, 85%);
   height: 90%;
   background: radial-gradient(
-    ellipse at 30% 55%,
-    rgb(87 196 216 / 22%),
+    ellipse at 28% 55%,
+    rgb(var(--glow-rgb) / 22%),
     rgb(var(--blue-rgb) / 8%) 45%,
     transparent 70%
   );
@@ -1563,7 +1570,7 @@
   font-weight: 620;
   letter-spacing: -0.03em;
   line-height: 1.1;
-  text-shadow: 0 0 28px rgb(87 196 216 / 35%);
+  text-shadow: 0 0 14px rgb(var(--glow-rgb) / 30%);
   animation: figure-in 0.9s var(--ease-out) both;
 }
 
@@ -1622,7 +1629,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: 3px;
-  background: linear-gradient(90deg, rgb(87 196 216 / 25%), rgb(87 196 216 / 60%));
+  background: linear-gradient(90deg, rgb(var(--glow-rgb) / 25%), rgb(var(--glow-rgb) / 60%));
   animation: bar-grow 0.8s var(--ease-out) both;
   animation-delay: calc(0.2s + var(--i, 0) * 120ms);
   transform-origin: left;
@@ -1636,8 +1643,8 @@
   bottom: -1px;
   width: 2px;
   border-radius: 1px;
-  background: rgb(160 230 242);
-  box-shadow: 0 0 8px 1px rgb(87 196 216 / 70%);
+  background: var(--brand);
+  box-shadow: 0 0 8px 1px rgb(var(--glow-rgb) / 70%);
 }
 
 .answer-figures-relation {
@@ -1786,7 +1793,7 @@
   gap: 6px 12px;
   margin-top: 2px;
   padding-top: 10px;
-  border-top: 1px solid rgb(var(--glass-edge-rgb) / 11%);
+  border-top: 1px solid rgb(var(--edge-rgb) / 11%);
 }
 
 /* The way into the answer, then its notes and terms as quiet secondary items. */
@@ -1910,7 +1917,7 @@
 }
 
 .answer-notes-list [data-family='reading'] {
-  --hue: rgb(190 183 244);
+  --hue: rgb(var(--violet-rgb));
 }
 
 .answer-notes-list [data-family='retry'] {
@@ -2607,7 +2614,7 @@
   overflow: auto;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgb(var(--shadow-rgb) / 28%);
+  background: rgb(var(--well-rgb) / 28%);
   font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.6;
@@ -2710,7 +2717,7 @@
   gap: 14px 18px;
   margin: 16px 0 20px;
   padding-bottom: 16px;
-  border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+  border-bottom: 1px solid rgb(var(--edge-rgb) / 12%);
 }
 
 .evidence-facts > div {
@@ -2844,7 +2851,7 @@
   align-items: flex-start;
   margin: 0 0 8px;
   padding: 8px 12px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 8%);
+  border: 1px solid rgb(var(--edge-rgb) / 8%);
   border-left: 2px solid color-mix(in srgb, var(--info-ink) 55%, transparent);
   border-radius: var(--radius-sm);
   background: rgb(var(--glass-rgb) / 35%);
@@ -2969,7 +2976,7 @@
   gap: 6px;
   min-height: 34px;
   padding: 6px 10px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 18%);
+  border: 1px solid rgb(var(--edge-rgb) / 18%);
   border-radius: 8px;
   background: rgb(var(--glass-edge-rgb) / 4%);
   color: var(--link);
@@ -2994,8 +3001,8 @@
 
 .answer-open-desk:hover,
 .answer-actions .answer-discuss:hover {
-  border-color: rgb(125 197 216 / 30%);
-  background: rgb(87 196 216 / 8%);
+  border-color: rgb(var(--glow-soft-rgb) / 30%);
+  background: rgb(var(--glow-rgb) / 8%);
   color: var(--ink);
 }
 

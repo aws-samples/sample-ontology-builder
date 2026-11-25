@@ -42,7 +42,7 @@
   display: grid;
   gap: 10px;
   padding: 16px 18px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 9%);
+  border: 1px solid rgb(var(--edge-rgb) / 9%);
   border-radius: var(--radius-md);
   background: rgb(var(--glass-rgb) / 45%);
 }
@@ -143,7 +143,7 @@
 }
 
 .passed-on-shape {
-  border: 1px solid rgb(var(--glass-edge-rgb) / 7%);
+  border: 1px solid rgb(var(--edge-rgb) / 7%);
   border-radius: var(--radius-sm);
   background: rgb(var(--glass-rgb) / 35%);
   animation: passed-in 280ms var(--ease-out) both;
@@ -151,9 +151,9 @@
 }
 
 .passed-on-shape[data-first] {
-  border-color: rgb(87 196 216 / 35%);
+  border-color: rgb(var(--glow-rgb) / 35%);
   background:
-    radial-gradient(ellipse at 0% 50%, rgb(87 196 216 / 10%), transparent 60%),
+    radial-gradient(ellipse at 0% 50%, rgb(var(--glow-rgb) / 10%), transparent 60%),
     rgb(var(--glass-rgb) / 45%);
 }
 
@@ -215,7 +215,7 @@
   align-items: center;
   gap: 4px;
   padding: 0 7px;
-  border: 1px solid rgb(87 196 216 / 45%);
+  border: 1px solid rgb(var(--glow-rgb) / 45%);
   border-radius: var(--radius-pill);
   color: var(--link);
   font-size: var(--text-2xs);

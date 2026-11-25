@@ -184,7 +184,7 @@
   top: calc(100% + 10px);
   right: 0;
   z-index: 60;
-  width: 220px;
+  width: 264px;
   padding: 7px;
   border: 1px solid var(--glass-border);
   border-radius: 13px;
@@ -192,7 +192,7 @@
     linear-gradient(135deg, rgb(var(--pearl-rgb) / 7%), transparent), rgb(var(--surface-rgb) / 94%);
   box-shadow:
     0 16px 40px rgb(var(--shadow-rgb) / 35%),
-    inset 0 1px 0 rgb(var(--shine-rgb) / 12%);
+    inset 0 1px 0 rgb(var(--sheen-rgb) / 12%);
   backdrop-filter: blur(24px);
 }
 
@@ -205,7 +205,8 @@
   white-space: nowrap;
 }
 
-.account-popover button {
+.account-popover button,
+.account-popover a {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -217,7 +218,9 @@
 }
 
 .account-popover button:hover,
-.account-popover button:focus-visible {
+.account-popover button:focus-visible,
+.account-popover a:hover,
+.account-popover a:focus-visible {
   background: var(--hover);
   outline: none;
 }

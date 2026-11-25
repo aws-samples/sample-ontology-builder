@@ -32,7 +32,7 @@
 }
 .measure-origin {
   padding: 16px 0 20px;
-  border-top: 1px solid rgb(var(--workspace-glass-rgb) / 13%);
+  border-top: 1px solid rgb(var(--workspace-edge-rgb) / 13%);
 }
 .measure-origin-title {
   display: flex;
@@ -74,7 +74,7 @@
   min-width: 0;
   min-height: 52px;
   padding: 10px 12px;
-  border: 1px solid rgb(var(--workspace-glass-rgb) / 15%);
+  border: 1px solid rgb(var(--workspace-edge-rgb) / 15%);
   border-radius: 10px;
   background: rgb(var(--workspace-glass-rgb) / 3%);
   color: var(--ink);

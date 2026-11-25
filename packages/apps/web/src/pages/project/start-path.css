@@ -51,8 +51,8 @@
 
 .start-path ol::after {
   width: calc(var(--track) / 2 * var(--at));
-  background: linear-gradient(90deg, rgb(87 196 216 / 70%), rgb(217 243 246 / 90%));
-  box-shadow: 0 0 10px rgb(87 196 216 / 35%);
+  background: linear-gradient(90deg, rgb(var(--glow-rgb) / 70%), rgb(var(--sheen-rgb) / 90%));
+  box-shadow: 0 0 10px rgb(var(--glow-rgb) / 35%);
   animation: start-reach 1.4s var(--ease-out) both;
   transform-origin: left;
 }
@@ -80,31 +80,31 @@
   width: 46px;
   height: 46px;
   margin-bottom: 6px;
-  border: 1.5px solid rgb(var(--glass-edge-rgb) / 20%);
+  border: 1.5px solid rgb(var(--edge-rgb) / 20%);
   border-radius: 50%;
   background: rgb(var(--surface-rgb) / 92%);
   color: var(--muted);
 }
 
 .start-path [data-state='done'] .start-node {
-  border-color: rgb(87 196 216);
+  border-color: rgb(var(--glow-rgb));
   color: var(--link);
-  box-shadow: 0 0 14px rgb(87 196 216 / 40%);
+  box-shadow: 0 0 14px rgb(var(--glow-rgb) / 40%);
 }
 
 .start-path [data-state='now'] .start-node {
-  border-color: rgb(87 196 216);
+  border-color: rgb(var(--glow-rgb));
   color: var(--ink);
   box-shadow:
-    0 0 0 5px rgb(87 196 216 / 12%),
-    0 0 22px rgb(87 196 216 / 45%);
+    0 0 0 5px rgb(var(--glow-rgb) / 12%),
+    0 0 22px rgb(var(--glow-rgb) / 45%);
 }
 
 .start-path [data-state='now'] .start-node::after {
   content: '';
   position: absolute;
   inset: -8px;
-  border: 1px solid rgb(87 196 216 / 55%);
+  border: 1px solid rgb(var(--glow-rgb) / 55%);
   border-radius: 50%;
   animation: start-ping 2s var(--ease-out) infinite;
 }

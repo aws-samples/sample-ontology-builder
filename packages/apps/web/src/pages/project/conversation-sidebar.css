@@ -8,7 +8,7 @@
   height: calc(100% - var(--workspace-top-gap) - 12px);
   min-width: 0;
   margin: var(--workspace-top-gap) 0 12px 12px;
-  border: 1px solid rgb(var(--workspace-glass-rgb) / 17%);
+  border: 1px solid var(--rail-edge);
   border-radius: 22px;
 }
 .conversation-sidebar-content {
@@ -26,7 +26,7 @@
   flex: none;
   padding: 13px 14px;
   min-height: 46px;
-  border: 1px solid rgb(var(--workspace-glass-rgb) / 16%);
+  border: 1px solid rgb(var(--workspace-edge-rgb) / 16%);
   border-radius: 11px;
   background: rgb(var(--workspace-glass-rgb) / 3%);
   color: var(--ink);
@@ -77,7 +77,7 @@
 }
 .sidebar-history-search:focus-within {
   border-color: var(--line);
-  background: rgb(var(--shadow-rgb) / 10%);
+  background: rgb(var(--well-rgb) / 10%);
 }
 .sidebar-history-search input {
   min-width: 0;
@@ -112,7 +112,7 @@
 }
 .sidebar-history-list li[data-current] {
   background: rgb(var(--workspace-glass-rgb) / 6%);
-  border-color: rgb(var(--workspace-glass-rgb) / 12%);
+  border-color: rgb(var(--workspace-edge-rgb) / 12%);
 }
 .sidebar-history-item {
   display: flex;
@@ -148,7 +148,6 @@
   flex: none;
   white-space: nowrap;
   color: var(--muted);
-  opacity: 0.65;
   font-size: 10px;
 }
 .sidebar-history-list li[data-current] .sidebar-history-item {
@@ -503,7 +502,7 @@
 
 .sidebar-knowledge .glass {
   border-radius: 13px;
-  background: linear-gradient(145deg, rgb(var(--workspace-glass-rgb) / 4%), transparent 70%);
+  background: var(--rail-card-fill);
   box-shadow: inset 0 1px 0 rgb(var(--workspace-glass-rgb) / 7%);
 }
 .sidebar-knowledge .glass,
@@ -514,9 +513,9 @@ html[data-refract] .sidebar-knowledge .glass[data-refract] {
 .sidebar-knowledge .glass::before {
   background: linear-gradient(
     155deg,
-    rgb(var(--workspace-glass-rgb) / 22%),
-    rgb(var(--workspace-glass-rgb) / 5%) 45%,
-    rgb(var(--workspace-glass-rgb) / 12%)
+    rgb(var(--workspace-edge-rgb) / var(--rail-card-edge-top)),
+    rgb(var(--workspace-edge-rgb) / var(--rail-card-edge-mid)) 45%,
+    rgb(var(--workspace-edge-rgb) / var(--rail-card-edge-end))
   );
 }
 .sidebar-knowledge .glass::after {
@@ -539,8 +538,11 @@ html[data-refract] .sidebar-knowledge .glass[data-refract] {
 .sidebar-knowledge .knowledge-deck .deck-symbol {
   width: 24px;
   height: 24px;
+  border: 1px solid rgb(var(--sidebar-tone-rgb) / 26%);
   border-radius: 8px;
-  background: rgb(var(--workspace-glass-rgb) / 5%);
+  background: rgb(var(--sidebar-tone-rgb) / 10%);
+  box-shadow: none;
+  color: color-mix(in srgb, rgb(var(--sidebar-tone-rgb)) 75%, var(--ink));
 }
 
 .sidebar-knowledge .deck-symbol svg {
@@ -591,17 +593,10 @@ html[data-refract] .sidebar-knowledge .glass[data-refract] {
   font-size: 12px;
 }
 
-/* Source badges retain the graph palette; both cards share the same glass surface. */
-.sidebar-knowledge .deck-sources > span[data-source-kind='databases'] {
-  --source-rgb: 76 162 197;
-}
-.sidebar-knowledge .deck-sources > span[data-source-kind='documents'] {
-  --source-rgb: 142 167 217;
-}
-.sidebar-knowledge .deck-sources > span[data-source-kind='definitions'] {
-  --source-rgb: 110 225 232;
-}
+/* Source badges, the cards' icon tiles and the new-conversation button share one tone: the
+   theme's accent (--sidebar-tone-rgb), each kind told by its icon and word. */
 .sidebar-knowledge .deck-sources > span[data-source-kind] {
+  --source-rgb: var(--sidebar-tone-rgb);
   color: color-mix(in srgb, rgb(var(--source-rgb)) 75%, var(--ink));
   border: 1px solid rgb(var(--source-rgb) / 26%);
   background: rgb(var(--source-rgb) / 10%);
@@ -615,11 +610,11 @@ html[data-refract] .sidebar-knowledge .glass[data-refract] {
   min-height: 44px;
   padding: 9px 12px;
   margin-bottom: 10px;
-  border: 1px solid rgb(110 225 232 / 25%);
+  border: 1px solid rgb(var(--sidebar-tone-rgb) / 26%);
   border-radius: 13px;
   background:
-    radial-gradient(ellipse at 0 0, rgb(110 225 232 / 12%), transparent 75%),
-    linear-gradient(120deg, rgb(76 162 197 / 9%), rgb(142 167 217 / 5%));
+    radial-gradient(ellipse at 0 0, rgb(var(--sidebar-tone-rgb) / 12%), transparent 75%),
+    rgb(var(--sidebar-tone-rgb) / 6%);
   box-shadow: inset 0 1px 0 rgb(var(--workspace-glass-rgb) / 7%);
   color: var(--ink);
   font-weight: 600;
@@ -629,17 +624,17 @@ html[data-refract] .sidebar-knowledge .glass[data-refract] {
     box-shadow 160ms;
 }
 .conversation-sidebar-content .sidebar-new-chat > svg {
-  color: rgb(110 225 232);
+  color: color-mix(in srgb, rgb(var(--sidebar-tone-rgb)) 75%, var(--ink));
 }
 .conversation-sidebar-content .sidebar-new-chat:hover:not(:disabled) {
-  border-color: rgb(110 225 232 / 38%);
+  border-color: rgb(var(--sidebar-tone-rgb) / 38%);
   background:
-    radial-gradient(ellipse at 0 0, rgb(110 225 232 / 17%), transparent 75%),
-    linear-gradient(120deg, rgb(76 162 197 / 13%), rgb(142 167 217 / 8%));
+    radial-gradient(ellipse at 0 0, rgb(var(--sidebar-tone-rgb) / 17%), transparent 75%),
+    rgb(var(--sidebar-tone-rgb) / 9%);
   box-shadow: inset 0 1px 0 rgb(var(--workspace-glass-rgb) / 12%);
 }
 .conversation-sidebar-content .sidebar-new-chat:focus-visible {
-  outline: 2px solid rgb(110 225 232 / 80%);
+  outline: 2px solid rgb(var(--sidebar-tone-rgb) / 80%);
   outline-offset: 2px;
 }
 

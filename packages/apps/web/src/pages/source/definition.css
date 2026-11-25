@@ -860,7 +860,7 @@
   padding: 12px 14px 12px 18px;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--warning-soft) 92%, rgb(var(--surface-rgb)));
-  box-shadow: 0 10px 30px rgb(0 0 0 / 28%);
+  box-shadow: 0 10px 30px rgb(var(--shadow-rgb) / 28%);
   backdrop-filter: blur(12px);
   font-size: 13px;
 }

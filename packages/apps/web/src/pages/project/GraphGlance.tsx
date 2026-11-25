@@ -10,15 +10,17 @@ import { growthOrder } from '../../lib/growth-order';
 import { grownKey, useGrownOnce } from '../../lib/grown-once';
 import { useGraphLayout } from '../../lib/use-graph-layout';
 import { layoutGlance } from '../../lib/glance-layout';
+import { glowComposite, rgbToken } from '../../lib/theme';
 
-// The hues of the knowledge graph's kinds (as the full graph draws them): concepts in
-// teal light, event tables warm, reference tables blue, the others teal; terms green.
+// The hues of the knowledge graph's kinds (as the full graph draws them), named by their
+// theme tokens (rgbToken): concepts in the accent's light, event tables plaster,
+// reference tables the documents' tone, the others the accent; terms green.
 const HUE = {
-  concept: '87 196 216',
-  event: '200 154 110',
-  reference: '125 151 201',
-  snapshot: '83 156 158',
-  term: '193 215 168',
+  concept: 'concept',
+  event: 'glance-event',
+  reference: 'source-doc',
+  snapshot: 'teal',
+  term: 'success',
 };
 
 type Placed = {
@@ -153,7 +155,7 @@ export function GraphGlance({
       // A traced node shines; one not traced recedes as the trace comes in.
       const weight = (id: string) =>
         traced ? (traced.has(id) ? 1 + 0.9 * blend : 1 - 0.75 * blend) : 1;
-      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalCompositeOperation = glowComposite();
       ctx.globalAlpha = 0.9;
       scene.edges.forEach((e, index) => {
         // An edge reaches out from the node known first to the one it brings, arriving with it.
@@ -165,8 +167,8 @@ export function GraphGlance({
         const b = { x: a.x + (full.x - a.x) * reach, y: a.y + (full.y - a.y) * reach };
         const line = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
         const w = Math.min(weight(near.id), weight(far.id));
-        line.addColorStop(0, `rgb(${near.hue} / ${(e.strong ? 0.26 : 0.12) * w})`);
-        line.addColorStop(1, `rgb(${far.hue} / ${(e.strong ? 0.26 : 0.12) * w})`);
+        line.addColorStop(0, `rgb(${rgbToken(near.hue)} / ${(e.strong ? 0.26 : 0.12) * w})`);
+        line.addColorStop(1, `rgb(${rgbToken(far.hue)} / ${(e.strong ? 0.26 : 0.12) * w})`);
         ctx.strokeStyle = line;
         ctx.lineWidth = e.strong ? 1.4 : 1;
         ctx.beginPath();
@@ -176,8 +178,8 @@ export function GraphGlance({
         // The growing tip is bright, like a line being drawn.
         if (reach < 1) {
           const tip = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, 5);
-          tip.addColorStop(0, 'rgb(217 243 246 / 0.7)');
-          tip.addColorStop(1, 'rgb(217 243 246 / 0)');
+          tip.addColorStop(0, `rgb(${rgbToken('shine')} / 0.7)`);
+          tip.addColorStop(1, `rgb(${rgbToken('shine')} / 0)`);
           ctx.fillStyle = tip;
           ctx.fillRect(b.x - 5, b.y - 5, 10, 10);
           return;
@@ -192,8 +194,11 @@ export function GraphGlance({
         const px = a.x + (b.x - a.x) * p;
         const py = a.y + (b.y - a.y) * p;
         const bead = ctx.createRadialGradient(px, py, 0, px, py, 6);
-        bead.addColorStop(0, `rgb(217 243 246 / ${(along ? 0.67 : 0.38) * Math.sin(p * Math.PI)})`);
-        bead.addColorStop(1, 'rgb(217 243 246 / 0)');
+        bead.addColorStop(
+          0,
+          `rgb(${rgbToken('shine')} / ${(along ? 0.67 : 0.38) * Math.sin(p * Math.PI)})`,
+        );
+        bead.addColorStop(1, `rgb(${rgbToken('shine')} / 0)`);
         ctx.fillStyle = bead;
         ctx.fillRect(px - 6, py - 6, 12, 12);
       });
@@ -205,7 +210,7 @@ export function GraphGlance({
         // What was learned lately blooms once as it arrives: a ring opening out.
         const since = age - bornOf(n);
         if (n.lit && since > 0 && since < 1.2) {
-          ctx.strokeStyle = `rgb(${n.hue} / ${0.6 * (1 - since / 1.2)})`;
+          ctx.strokeStyle = `rgb(${rgbToken(n.hue)} / ${0.6 * (1 - since / 1.2)})`;
           ctx.lineWidth = 1.2;
           ctx.beginPath();
           ctx.arc(x, y, r * (1 + since * 2.2), 0, Math.PI * 2);
@@ -215,11 +220,14 @@ export function GraphGlance({
         const w = weight(n.id);
         const halo = r * (n.lit ? 2.6 : 1.8) * breathe * Math.max(1, w);
         const glow = ctx.createRadialGradient(x, y, r * 0.2, x, y, halo);
-        glow.addColorStop(0, `rgb(${n.hue} / ${Math.min(0.5, (n.lit ? 0.32 : 0.14) * w)})`);
-        glow.addColorStop(1, `rgb(${n.hue} / 0)`);
+        glow.addColorStop(
+          0,
+          `rgb(${rgbToken(n.hue)} / ${Math.min(0.5, (n.lit ? 0.32 : 0.14) * w)})`,
+        );
+        glow.addColorStop(1, `rgb(${rgbToken(n.hue)} / 0)`);
         ctx.fillStyle = glow;
         ctx.fillRect(x - halo, y - halo, halo * 2, halo * 2);
-        ctx.fillStyle = `rgb(${n.hue} / ${Math.min(1, (n.concept ? 0.85 : 0.75) * w)})`;
+        ctx.fillStyle = `rgb(${rgbToken(n.hue)} / ${Math.min(1, (n.concept ? 0.85 : 0.75) * w)})`;
         ctx.beginPath();
         if (n.concept) ctx.arc(x, y, Math.max(2.5, r * 0.55), 0, Math.PI * 2);
         else ctx.roundRect(x - r * 0.5, y - r * 0.5, r, r, r * 0.3);

@@ -40,7 +40,7 @@
   flex-direction: column;
 }
 .conversation-activity-dialog::backdrop {
-  background: rgb(var(--shadow-rgb) / 38%);
+  background: rgb(var(--well-rgb) / 38%);
   backdrop-filter: blur(5px);
 }
 .conversation-activity-dialog .dialog-header {

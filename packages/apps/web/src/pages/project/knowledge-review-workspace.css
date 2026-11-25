@@ -101,6 +101,13 @@
   text-align: left;
 }
 
+/* Every entry of the menu is one row alike, a primary button among them too. */
+.review-workspace-tools-menu > .button-primary {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-weight: inherit;
+}
 .review-workspace-tools-menu > button:hover,
 .review-workspace-tools summary:hover {
   background: var(--hover);

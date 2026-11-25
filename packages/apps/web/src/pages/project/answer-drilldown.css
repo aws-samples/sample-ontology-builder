@@ -64,7 +64,7 @@
   gap: 6px 14px;
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px solid rgb(var(--workspace-glass-rgb) / 12%);
+  border-top: 1px solid rgb(var(--workspace-edge-rgb) / 12%);
 }
 .answer-drill-actions > button,
 .answer-drill-link {
@@ -86,7 +86,7 @@
   gap: 10px;
   padding: 24px 16px;
   margin-bottom: 20px;
-  border: 1px solid rgb(var(--workspace-glass-rgb) / 16%);
+  border: 1px solid rgb(var(--workspace-edge-rgb) / 16%);
   border-radius: 16px;
   background: linear-gradient(140deg, rgb(var(--workspace-glass-rgb) / 6%), transparent);
 }
@@ -109,7 +109,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 16px;
   padding: 11px 2px;
-  border-bottom: 1px solid rgb(var(--workspace-glass-rgb) / 10%);
+  border-bottom: 1px solid rgb(var(--workspace-edge-rgb) / 10%);
   font-size: 12px;
   overflow-wrap: anywhere;
 }

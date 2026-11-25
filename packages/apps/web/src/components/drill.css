@@ -5,7 +5,7 @@
 }
 
 .drill-card-ghost {
-  border: 1px dashed rgb(var(--glass-edge-rgb) / 10%);
+  border: 1px dashed rgb(var(--edge-rgb) / 10%);
   border-radius: var(--radius-lg);
 }
 
@@ -20,8 +20,8 @@
   inset: 0;
   background: radial-gradient(
     ellipse at 30% 40%,
-    rgb(var(--shadow-rgb) / 28%),
-    rgb(var(--shadow-rgb) / 52%)
+    rgb(var(--well-rgb) / 28%),
+    rgb(var(--well-rgb) / 52%)
   );
   backdrop-filter: blur(2px) saturate(90%);
 }

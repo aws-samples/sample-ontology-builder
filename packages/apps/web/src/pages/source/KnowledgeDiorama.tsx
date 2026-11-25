@@ -27,6 +27,7 @@ import {
   type MetricKnowledge,
   type TableKnowledge,
 } from '../../lib/knowledge';
+import { useTheme } from '../../lib/theme';
 import { diorama, MODES, TONE, type Diorama, type DioramaMode } from './knowledge-diorama';
 import { fitModel } from './model-framing';
 import './diorama.css';
@@ -74,10 +75,12 @@ export default function KnowledgeDiorama({
   const [hovered, setHovered] = useState<string | null>(null);
   const motionId = useId();
   const still = prefersReducedMotion();
+  // Built again in a theme's colours when it changes (scene-palette.ts).
+  const { key: theme } = useTheme();
   const shape = useMemo(
     () => diorama(tables, joins, metrics, concepts, waiting),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- its two numbers, not the object
-    [tables, joins, metrics, concepts, waiting.concepts, waiting.proposals],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- its two numbers, not the object; the theme the colours are read in
+    [tables, joins, metrics, concepts, waiting.concepts, waiting.proposals, theme],
   );
   // Translate display names without rebuilding the geometry or resetting the view.
   const namedLayers = useMemo(() => {

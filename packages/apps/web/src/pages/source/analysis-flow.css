@@ -40,7 +40,7 @@
   border-radius: 8px;
   background: var(--bg);
   color: var(--ink);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 20%);
+  box-shadow: 0 6px 20px rgb(var(--shadow-rgb) / 20%);
   font-size: var(--text-2xs);
   font-weight: 400;
   text-align: left;
@@ -109,7 +109,7 @@
   min-width: 0;
   overflow: hidden;
   padding: 10px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 8%);
+  border: 1px solid rgb(var(--edge-rgb) / 8%);
   border-radius: var(--radius-md);
   background: rgb(var(--glass-rgb) / 55%);
 }
@@ -138,7 +138,7 @@
   justify-content: space-between;
   margin: 0;
   padding: 2px 4px 10px;
-  border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 10%);
+  border-bottom: 1px solid rgb(var(--edge-rgb) / 10%);
   color: var(--ink);
   font-size: var(--text-xs);
   font-weight: 600;
@@ -167,7 +167,7 @@
   align-items: center;
   gap: 8px;
   padding: 0 4px 8px;
-  border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 10%);
+  border-bottom: 1px solid rgb(var(--edge-rgb) / 10%);
 }
 
 .analysis-document-heading h4 {
@@ -256,7 +256,7 @@
   min-width: 0;
   min-height: 32px;
   padding: 5px 6px;
-  border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 6%);
+  border-bottom: 1px solid rgb(var(--edge-rgb) / 6%);
   color: var(--ink);
   transition: background var(--dur-quick) var(--ease-out);
 }

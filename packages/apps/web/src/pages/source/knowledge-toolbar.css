@@ -5,7 +5,7 @@
   min-width: 0;
   gap: 12px;
   padding-bottom: 12px;
-  border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+  border-bottom: 1px solid rgb(var(--edge-rgb) / 12%);
 }
 
 .knowledge-control-row {
@@ -74,9 +74,9 @@
   gap: 2px;
   height: 36px;
   padding: 3px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 14%);
+  border: 1px solid rgb(var(--edge-rgb) / 14%);
   border-radius: 9px;
-  background: rgb(var(--shadow-rgb) / 12%);
+  background: rgb(var(--well-rgb) / 12%);
 }
 
 .knowledge-display-switch button {
@@ -109,7 +109,7 @@
   min-height: 34px;
   margin: 0;
   padding: 5px 10px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 10%);
+  border: 1px solid rgb(var(--edge-rgb) / 10%);
   border-radius: 8px;
   background: rgb(var(--surface-rgb) / 16%);
   font-size: var(--text-2xs);
@@ -133,7 +133,7 @@
 .knowledge-toolbar .summary-chip[data-list='reviews'],
 .knowledge-toolbar .summary-chip[data-list='proposals'] {
   color: var(--warning-ink);
-  border-color: rgb(246 199 111 / 18%);
+  border-color: rgb(var(--warning-rgb) / 18%);
 }
 
 .knowledge-toolbar .knowledge-actions {
@@ -175,7 +175,7 @@
 }
 
 .knowledge-toolbar .knowledge-version-changes:hover {
-  border-color: rgb(var(--glass-edge-rgb) / 12%);
+  border-color: rgb(var(--edge-rgb) / 12%);
   background: rgb(var(--glass-edge-rgb) / 6%);
   color: var(--ink);
 }
@@ -186,7 +186,7 @@
 }
 
 .knowledge-toolbar .knowledge-refresh {
-  border-color: rgb(var(--glass-edge-rgb) / 18%);
+  border-color: rgb(var(--edge-rgb) / 18%);
   background: rgb(var(--surface-rgb) / 24%);
   color: var(--ink);
 }
@@ -309,7 +309,7 @@
   margin: 0;
   padding: 20px;
   gap: 16px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 10%);
+  border: 1px solid rgb(var(--edge-rgb) / 10%);
   background: rgb(var(--surface-rgb) / 30%);
 }
 
@@ -333,7 +333,7 @@
   grid-template-columns: 112px minmax(0, 1fr);
   align-items: start;
   padding: 12px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 10%);
+  border: 1px solid rgb(var(--edge-rgb) / 10%);
   border-radius: 10px;
   background: rgb(var(--surface-rgb) / 30%);
   line-height: 1.7;

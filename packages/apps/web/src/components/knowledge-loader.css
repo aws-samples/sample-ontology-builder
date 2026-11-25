@@ -11,7 +11,7 @@
   width: 96px;
   height: 96px;
   overflow: visible;
-  filter: drop-shadow(0 0 14px rgb(87 196 216 / 28%));
+  filter: drop-shadow(0 0 14px rgb(var(--glow-rgb) / 28%));
 }
 
 /* Each line draws in from the middle outward, holds, and fades, to draw again. */
@@ -46,7 +46,7 @@
 
 /* A node lights as the line that reaches it arrives. */
 .knowledge-loader circle {
-  fill: rgb(217 243 246);
+  fill: rgb(var(--shine-rgb));
   opacity: 0;
   animation: loader-node 2.6s ease-out infinite;
   animation-delay: calc(240ms + var(--i, 0) * 45ms);

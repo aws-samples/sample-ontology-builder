@@ -283,7 +283,7 @@
   align-items: center;
   gap: 8px;
   flex: 1 1 220px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 15%);
+  border: 1px solid rgb(var(--edge-rgb) / 15%);
   border-radius: 10px;
   padding: 0 12px;
 }
@@ -295,7 +295,7 @@
   color: inherit;
 }
 .decision-search:focus-within {
-  border-color: rgb(var(--glass-edge-rgb) / 30%);
+  border-color: rgb(var(--edge-rgb) / 30%);
   background: rgb(var(--glass-edge-rgb) / 3%);
 }
 .decision-search input:focus,
@@ -327,15 +327,15 @@
   align-items: center;
   gap: 7px;
   background: rgb(var(--glass-rgb) / 25%);
-  border: 1px solid rgb(var(--glass-edge-rgb) / 16%);
+  border: 1px solid rgb(var(--edge-rgb) / 16%);
   border-radius: 8px;
   padding: 7px 10px;
   color: inherit;
   cursor: pointer;
 }
 .decision-states [aria-pressed='true'] {
-  background: rgb(87 196 216 / 12%);
-  border-color: rgb(87 196 216 / 45%);
+  background: rgb(var(--glow-rgb) / 12%);
+  border-color: rgb(var(--glow-rgb) / 45%);
 }
 .decision-workbench {
   display: grid;
@@ -343,7 +343,7 @@
   grid-template-rows: minmax(0, 1fr);
   min-height: 360px;
   height: min(65dvh, 780px);
-  border: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+  border: 1px solid rgb(var(--edge-rgb) / 12%);
   border-radius: 14px;
   overflow: hidden;
 }
@@ -359,7 +359,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-right: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+  border-right: 1px solid rgb(var(--edge-rgb) / 12%);
 }
 .decision-list > ul {
   list-style: none;
@@ -384,8 +384,8 @@
 }
 .decision-list li > button:hover,
 .decision-list li > button[aria-current='true'] {
-  background: rgb(87 196 216 / 8%);
-  border-color: rgb(87 196 216 / 30%);
+  background: rgb(var(--glow-rgb) / 8%);
+  border-color: rgb(var(--glow-rgb) / 30%);
 }
 .decision-list li > button > span,
 .decision-list li > button > small {
@@ -409,7 +409,7 @@
   margin: 0 0 6px;
   padding: 9px 11px;
   border-radius: 7px;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+  border: 1px solid rgb(var(--edge-rgb) / 12%);
   background: color-mix(in srgb, var(--surface) 94%, rgb(var(--pearl-rgb)));
   color: var(--ink);
   font-size: 12px;
@@ -491,8 +491,8 @@
   align-items: center;
 }
 .decision-meaning {
-  background: rgb(87 196 216 / 6%);
-  border-left: 2px solid rgb(87 196 216 / 60%);
+  background: rgb(var(--glow-rgb) / 6%);
+  border-left: 2px solid rgb(var(--glow-rgb) / 60%);
   padding: 12px 14px;
   margin-bottom: 18px;
   font-size: 13px;
@@ -527,7 +527,7 @@
   line-height: 1.6;
 }
 .decision-detail .proposal-actions .reject {
-  border-color: rgb(var(--glass-edge-rgb) / 25%);
+  border-color: rgb(var(--edge-rgb) / 25%);
   color: var(--muted);
 }
 .decision-links {
@@ -536,7 +536,7 @@
 .decision-impact {
   display: grid;
   gap: 8px;
-  border-top: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+  border-top: 1px solid rgb(var(--edge-rgb) / 12%);
   margin-top: 20px;
   padding: 16px 11px;
   font-size: 13px;
@@ -584,7 +584,7 @@
     height: 48dvh;
     max-height: none;
     border-right: 0;
-    border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+    border-bottom: 1px solid rgb(var(--edge-rgb) / 12%);
   }
   .decision-detail {
     max-height: none;
@@ -642,7 +642,7 @@
 }
 .pending-definition-list > li {
   padding: 16px 0;
-  border-bottom: 1px solid rgb(var(--glass-edge-rgb) / 12%);
+  border-bottom: 1px solid rgb(var(--edge-rgb) / 12%);
   line-height: 1.6;
 }
 .pending-definition-list small {
@@ -671,9 +671,9 @@
   align-items: center;
   padding: 14px;
   margin: 18px 0;
-  border: 1px solid rgb(var(--glass-edge-rgb) / 13%);
+  border: 1px solid rgb(var(--edge-rgb) / 13%);
   border-radius: 14px;
-  background: radial-gradient(ellipse at 15% 50%, rgb(87 196 216 / 7%), transparent 70%);
+  background: radial-gradient(ellipse at 15% 50%, rgb(var(--glow-rgb) / 7%), transparent 70%);
 }
 .review-connections-glance {
   height: 160px;
@@ -703,7 +703,7 @@
 }
 .review-connected-names button,
 .review-model-open {
-  border: 1px solid rgb(var(--glass-edge-rgb) / 16%);
+  border: 1px solid rgb(var(--edge-rgb) / 16%);
   background: rgb(var(--glass-rgb) / 20%);
   color: var(--link);
   border-radius: 7px;

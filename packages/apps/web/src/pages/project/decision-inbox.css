@@ -83,7 +83,7 @@
   min-width: 0;
   min-height: 0;
   border-right: 1px solid var(--line);
-  background: rgb(var(--shadow-rgb) / 8%);
+  background: rgb(var(--well-rgb) / 8%);
 }
 .decision-list-heading {
   display: flex;

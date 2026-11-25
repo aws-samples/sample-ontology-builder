@@ -55,7 +55,7 @@
 }
 
 .basis-question em[data-engine='direct'] {
-  background: rgb(246 199 111 / 14%);
+  background: rgb(var(--warning-rgb) / 14%);
   color: var(--warning-ink);
 }
 
@@ -171,8 +171,8 @@
 }
 
 .basis-card[data-tone='rule'] {
-  border-color: rgb(246 199 111 / 35%);
-  background: rgb(246 199 111 / 7%);
+  border-color: rgb(var(--warning-rgb) / 35%);
+  background: rgb(var(--warning-rgb) / 7%);
 }
 
 .basis-card[data-tone='result'] {

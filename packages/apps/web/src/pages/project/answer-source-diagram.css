@@ -46,7 +46,7 @@
   gap: 8px;
   min-height: 38px;
   padding: 9px 14px;
-  border-top: 1px solid rgb(var(--workspace-glass-rgb) / 10%);
+  border-top: 1px solid rgb(var(--workspace-edge-rgb) / 10%);
   font-size: 12px;
 }
 .source-diagram-fields li > span:not(.source-diagram-port) {
@@ -79,7 +79,7 @@
 }
 .source-diagram-measure {
   padding: 14px;
-  border: 1px solid rgb(var(--workspace-glass-rgb) / 16%);
+  border: 1px solid rgb(var(--workspace-edge-rgb) / 16%);
   border-radius: 12px;
 }
 .source-diagram-measure > header {
@@ -102,7 +102,7 @@
   width: 100%;
   min-width: 0;
   padding: 14px;
-  border: 1px solid rgb(var(--workspace-glass-rgb) / 20%);
+  border: 1px solid rgb(var(--workspace-edge-rgb) / 20%);
   border-radius: 10px;
   color: var(--ink);
   font-size: 12px;
@@ -138,5 +138,5 @@
 }
 .source-diagram-reference {
   padding-top: 10px;
-  border-top: 1px solid rgb(var(--workspace-glass-rgb) / 12%);
+  border-top: 1px solid rgb(var(--workspace-edge-rgb) / 12%);
 }

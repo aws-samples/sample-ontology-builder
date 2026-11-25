@@ -4,7 +4,7 @@
   background:
     linear-gradient(135deg, rgb(var(--pearl-rgb) / 7%), transparent 70%),
     rgb(var(--surface-rgb) / 34%);
-  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 7%);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen-rgb) / 7%);
   transition: border-color var(--dur-quick) var(--ease-out);
 }
 

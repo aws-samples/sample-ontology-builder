@@ -163,8 +163,10 @@
 .steward-message[data-role='user'] {
   align-self: flex-end;
   padding: 9px 14px;
+  border: 1px solid var(--bubble-edge);
   border-radius: 16px 16px 4px;
-  background: var(--primary);
+  background: var(--bubble-fill);
+  color: var(--bubble-ink);
 }
 
 .steward-message[data-role='assistant'] {

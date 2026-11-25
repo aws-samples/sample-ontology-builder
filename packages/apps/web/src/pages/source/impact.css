@@ -11,8 +11,8 @@
 }
 
 .impact[data-safe='false'] {
-  border-color: rgb(246 199 111 / 50%);
-  background: rgb(246 199 111 / 8%);
+  border-color: rgb(var(--warning-rgb) / 50%);
+  background: rgb(var(--warning-rgb) / 8%);
 }
 
 .impact > [role='status'],
@@ -182,7 +182,7 @@
   background: linear-gradient(
     135deg,
     color-mix(in srgb, var(--warning-soft) 70%, transparent),
-    rgb(var(--shine-rgb) / 3%)
+    rgb(var(--sheen-rgb) / 3%)
   );
 }
 
@@ -399,14 +399,14 @@
 }
 
 .impact-focus[data-how='breaks'] {
-  border-color: rgb(255 180 184 / 40%);
-  background: rgb(255 180 184 / 7%);
+  border-color: rgb(var(--danger-rgb) / 40%);
+  background: rgb(var(--danger-rgb) / 7%);
 }
 
 .impact-focus-delta {
   padding: 1px 8px;
   border-radius: 999px;
-  background: rgb(246 199 111 / 14%);
+  background: rgb(var(--warning-rgb) / 14%);
   color: var(--warning-ink);
   font-size: 12px;
 }

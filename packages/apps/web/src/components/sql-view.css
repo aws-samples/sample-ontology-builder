@@ -17,22 +17,22 @@
 }
 
 .sql-view .hljs-keyword {
-  color: rgb(var(--teal-rgb));
+  color: var(--code-keyword);
   font-weight: 600;
 }
 
 .sql-view .hljs-built_in,
 .sql-view .hljs-type {
-  color: rgb(var(--blue-rgb));
+  color: var(--code-function);
 }
 
 .sql-view .hljs-string {
-  color: #e8c48a;
+  color: var(--code-string);
 }
 
 .sql-view .hljs-number,
 .sql-view .hljs-literal {
-  color: #c9a3e6;
+  color: var(--code-number);
 }
 
 .sql-view .hljs-comment {

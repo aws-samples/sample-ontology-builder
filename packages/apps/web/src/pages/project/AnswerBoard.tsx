@@ -300,23 +300,29 @@ export function AnswerBoard({
         >
           <defs>
             <linearGradient id={`${id}-floor`} x1="0" y1="0" x2="0" y2="1">
-              <stop stopColor="#29414b" />
-              <stop offset="1" stopColor="#172b34" />
+              <stop stopColor="var(--scene-floor-hi)" />
+              <stop offset="1" stopColor="var(--scene-floor-lo)" />
             </linearGradient>
             <linearGradient id={`${id}-top`} x1="0" y1="0" x2="1" y2="1">
-              <stop stopColor="#85bec6" />
-              <stop offset="1" stopColor="#3e6b7b" />
+              <stop stopColor="var(--scene-cap-hi)" />
+              <stop offset="1" stopColor="var(--scene-cap-lo)" />
             </linearGradient>
             <linearGradient id={`${id}-bar`} x1="0" y1="0" x2=".8" y2="1">
-              <stop stopColor="#a0d9de" />
-              <stop offset="1" stopColor="#426d80" />
+              <stop stopColor="var(--scene-bar-hi)" />
+              <stop offset="1" stopColor="var(--scene-bar-lo)" />
             </linearGradient>
             <linearGradient id={`${id}-side`}>
-              <stop stopColor="#345868" />
-              <stop offset="1" stopColor="#24414e" />
+              <stop stopColor="var(--scene-block-side)" />
+              <stop offset="1" stopColor="var(--scene-block-deep)" />
             </linearGradient>
             <filter id={`${id}-shadow`} x="-30%" y="-50%" width="160%" height="220%">
-              <feDropShadow dx="0" dy="10" stdDeviation="9" floodColor="#000" floodOpacity=".28" />
+              <feDropShadow
+                dx="0"
+                dy="10"
+                stdDeviation="9"
+                floodColor="var(--scene-shadow)"
+                floodOpacity=".28"
+              />
             </filter>
             <marker
               id={`${id}-arrow`}
@@ -327,30 +333,35 @@ export function AnswerBoard({
               markerHeight="5"
               orient="auto"
             >
-              <path d="M0 0L8 4L0 8" fill="#9ac8d1" />
+              <path d="M0 0L8 4L0 8" fill="var(--scene-line)" />
             </marker>
           </defs>
           <g aria-hidden="true">
             <path
               d={`M90 68 L710 68 L780 ${height - 52} L766 ${height - 28} L34 ${height - 28} L20 ${height - 52} Z`}
-              fill="#0b171e"
+              fill="var(--scene-shadow)"
               filter={`url(#${id}-shadow)`}
             />
             <path
               d={`M90 52 L710 52 L780 ${height - 52} L20 ${height - 52} Z`}
               fill={`url(#${id}-floor)`}
-              stroke="#46636d"
+              stroke="var(--scene-floor-edge)"
               strokeWidth="1.5"
             />
             {[0, 1, 2, 3, 4].map((v) => (
               <path
                 key={v}
                 d={`M${90 + v * 155} 52 L${20 + v * 190} ${height - 52}`}
-                stroke="#98c2c9"
+                stroke="var(--scene-grain)"
                 opacity=".045"
               />
             ))}
-            <path d={`M60 ${lane} H740`} stroke="#688b97" opacity=".4" strokeDasharray="3 9" />
+            <path
+              d={`M60 ${lane} H740`}
+              stroke="var(--scene-grain)"
+              opacity=".4"
+              strokeDasharray="3 9"
+            />
             <text x="104" y="42" className="board-zone">
               {t('explorer.board.sources')}
             </text>
@@ -434,12 +445,19 @@ export function AnswerBoard({
               >
                 <title>{`${node.label} · ${node.sourceLabel}`}</title>
                 <g transform={`translate(${x},${y})`}>
-                  <ellipse cx="0" cy="23" rx="69" ry="16" fill="#07151c" opacity=".35" />
+                  <ellipse
+                    cx="0"
+                    cy="23"
+                    rx="69"
+                    ry="16"
+                    fill="var(--scene-shadow)"
+                    opacity=".35"
+                  />
                   {[18, 10, 2].map((offset) => (
                     <g key={offset} transform={`translate(0,${offset})`}>
                       <path d="M-65 -7 L-20 -27 L65 -8 L20 12 Z" className="board-source-top" />
-                      <path d="M-65 -7 L20 12 L20 18 L-65 -1 Z" fill="#294856" />
-                      <path d="M20 12 L65 -8 L65 -2 L20 18 Z" fill="#1a3543" />
+                      <path d="M-65 -7 L20 12 L20 18 L-65 -1 Z" fill="var(--scene-block-side)" />
+                      <path d="M20 12 L65 -8 L65 -2 L20 18 Z" fill="var(--scene-block-deep)" />
                     </g>
                   ))}
                   <g transform="translate(-12,-27)" className="board-source-symbol">
@@ -462,14 +480,14 @@ export function AnswerBoard({
             <g className="board-timeline">
               <path
                 d={`M72 ${resultBase + 20} L728 ${resultBase + 20} L746 ${resultBase + 42} L54 ${resultBase + 42} Z`}
-                fill="#344d5b"
-                stroke="#6c8c97"
+                fill="var(--scene-block)"
+                stroke="var(--scene-block-edge)"
               />
               {[0, 0.5, 1].map((ratio) => (
                 <path
                   key={ratio}
                   d={`M85 ${resultBase - 12 - ratio * 145} H716`}
-                  stroke="#8ba8b3"
+                  stroke="var(--scene-line)"
                   opacity=".18"
                   strokeDasharray="3 6"
                 />
@@ -477,14 +495,14 @@ export function AnswerBoard({
               <path
                 d={timePath}
                 fill="none"
-                stroke="#0a202b"
+                stroke="var(--scene-road-bed)"
                 strokeWidth="11"
                 strokeLinejoin="round"
               />
               <path
                 d={timePath}
                 fill="none"
-                stroke="#acd6de"
+                stroke="var(--scene-line)"
                 strokeWidth="4"
                 strokeLinejoin="round"
               />
@@ -511,7 +529,7 @@ export function AnswerBoard({
                     {labeled && (
                       <path
                         d={`M${x} ${y} V${resultBase + 24}`}
-                        stroke="#7b9fae"
+                        stroke="var(--scene-line)"
                         strokeWidth="1"
                         opacity=".5"
                       />
@@ -522,8 +540,8 @@ export function AnswerBoard({
                       cx={x}
                       cy={y}
                       r={selectedValue === value.id ? 7 : labeled ? 5 : 3}
-                      fill="#ead8a3"
-                      stroke="#172e3b"
+                      fill="var(--scene-lit)"
+                      stroke="var(--scene-halo)"
                       strokeWidth="2"
                     />
                     <text
@@ -582,7 +600,7 @@ export function AnswerBoard({
                       cy={resultBase + 25}
                       rx="74"
                       ry="20"
-                      fill="#07151c"
+                      fill="var(--scene-shadow)"
                       opacity=".5"
                     />
                     <path
@@ -591,11 +609,11 @@ export function AnswerBoard({
                     />
                     <path
                       d={`M-68 ${resultBase - 14} L18 ${resultBase + 13} L18 ${resultBase + 28} L-68 ${resultBase + 1} Z`}
-                      fill="#30434b"
+                      fill="var(--scene-block-side)"
                     />
                     <path
                       d={`M18 ${resultBase + 13} L68 ${resultBase - 14} L68 ${resultBase + 1} L18 ${resultBase + 28} Z`}
-                      fill="#1e333f"
+                      fill="var(--scene-block-deep)"
                     />
                     {lift > 0 ? (
                       <g className="board-tower">
@@ -610,7 +628,7 @@ export function AnswerBoard({
                         <path
                           d={`M-42 ${top - 17} L-5 ${top - 35} L45 ${top - 17} L8 ${top + 1} Z`}
                           fill={`url(#${id}-top)`}
-                          stroke="#c6e5e7"
+                          stroke="var(--scene-cap-edge)"
                           strokeOpacity=".45"
                         />
                       </g>
@@ -622,12 +640,12 @@ export function AnswerBoard({
                           width="92"
                           height="72"
                           rx="7"
-                          fill="#344e5c"
-                          stroke="#7b9da8"
+                          fill="var(--scene-block)"
+                          stroke="var(--scene-block-edge)"
                         />
                         <path
                           d="M-29 -47H7 M-29 -32H28 M-29 -17H18"
-                          stroke="#adc6cc"
+                          stroke="var(--scene-line)"
                           strokeWidth="3"
                           opacity=".7"
                         />
@@ -652,7 +670,7 @@ export function AnswerBoard({
                       <path
                         d={`M-68 ${resultBase - 14} L-18 ${resultBase - 37} L68 ${resultBase - 14} L18 ${resultBase + 13} Z`}
                         fill="none"
-                        stroke="#ead59a"
+                        stroke="var(--scene-lit)"
                         strokeWidth="2.5"
                       />
                     )}
@@ -668,8 +686,8 @@ export function AnswerBoard({
                 width="266"
                 height="98"
                 rx="16"
-                fill="#1a303b"
-                stroke="#506873"
+                fill="var(--scene-block)"
+                stroke="var(--scene-floor-edge)"
                 strokeDasharray="6 7"
               />
               <text x="400" y={resultBase - 46} className="board-empty">
