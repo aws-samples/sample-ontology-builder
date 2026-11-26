@@ -328,8 +328,8 @@ function History({ source }: { source: SourceView }) {
 }
 
 /**
- * Deleting the source, the owners' alone and not to be undone: what goes is said for its
- * kind (an upload's files and data; a connection only, a customer's warehouse left as it
+ * Deleting the source, the owners' alone and not to be undone: one line until asked (the
+ * settings keep their compact height), then what goes is said for its kind (an upload's files and data; a connection only, a customer's warehouse left as it
  * is), and its name is typed again before the button works.
  */
 function DeleteSource({
@@ -370,7 +370,6 @@ function DeleteSource({
           </Button>
         )}
       </div>
-      <p className="field-hint">{t('settings.remove.lead')}</p>
       {asking && (
         <form
           className="settings-remove-form"
@@ -379,6 +378,7 @@ function DeleteSource({
             if (named) remove.mutate();
           }}
         >
+          <p className="field-hint">{t('settings.remove.lead')}</p>
           <ul className="settings-remove-what">
             <li>{t('settings.remove.what.knowledge')}</li>
             <li>

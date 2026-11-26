@@ -3251,6 +3251,7 @@
 
 /* Deleting the source: the owners' section, last, in the danger tone. */
 .settings-section.settings-remove {
+  padding-block: 8px;
   border-color: var(--danger-border);
 }
 .settings-section-heading .settings-remove-open {
