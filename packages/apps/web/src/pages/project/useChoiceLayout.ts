@@ -63,10 +63,11 @@ export function useChoiceLayout(
         72,
         Math.min(MIN_BODY_HEIGHT, thread.clientHeight - inset - controls),
       );
-      // Size a short card to its content, and keep that height while choosing and
-      // reviewing: reflow for a new width; grow for what opens in it (one's own words'
-      // field), never shrink back for a new answer, so nothing jumps under the pointer.
-      if (fitContent) {
+      // Size a short card to its initial content, then keep that height while choosing
+      // and reviewing: reflow for a new width, never for a new answer or a longer tab (the
+      // review), so the footer never moves under the pointer. What opens in it (one's own
+      // words' field) scrolls in its body, the edge with more past it faded.
+      if (fitContent && (!fitted || Math.abs(fitted.width - card.clientWidth) > 1)) {
         const last = panel.lastElementChild;
         const contentHeight = last
           ? last.getBoundingClientRect().bottom -
@@ -75,10 +76,7 @@ export function useChoiceLayout(
             (parseFloat(view.getComputedStyle(last).marginBottom) || 0) +
             (parseFloat(view.getComputedStyle(panel).paddingBottom) || 0)
           : 0;
-        const wanted = chrome + contentHeight;
-        if (!fitted || Math.abs(fitted.width - card.clientWidth) > 1)
-          fitted = { width: card.clientWidth, height: wanted };
-        else if (wanted > fitted.height + 1) fitted = { ...fitted, height: wanted };
+        fitted = { width: card.clientWidth, height: chrome + contentHeight };
       }
       const available = Math.min(
         thread.clientHeight - inset,
@@ -137,14 +135,11 @@ export function useChoiceLayout(
       typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit);
     observer?.observe(thread);
     observer?.observe(card);
-    // What opens or closes in it: measured again (a card sized to its content grows for
-    // it), else only whether its body scrolls.
+    // What opens or closes in it: only whether its body scrolls, and which edge fades.
     const content =
       typeof MutationObserver === 'undefined'
         ? undefined
-        : new MutationObserver(() => {
-            if (!fitContent || !measure()) updateScrollContainment();
-          });
+        : new MutationObserver(updateScrollContainment);
     content?.observe(card, {
       childList: true,
       characterData: true,
