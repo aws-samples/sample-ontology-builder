@@ -24,12 +24,10 @@
 .clarification-group .scope-selection-heading h3 {
   font-size: 14px;
 }
-/* Its own room below the tabs and above the footer: the options start, and scroll, apart
-   from both lines. The room is outside the panel (it scrolls, and its own padding scrolls
-   away with what it holds). */
+/* Its room inside the panel: the card's height is measured from it (useChoiceLayout), and
+   a margin outside it made a longer tab (the review) grow the card and move its footer. */
 .clarification-group-panel {
-  margin: 14px 0 10px;
-  padding: 6px 3px;
+  padding: 10px 3px;
 }
 
 /* Options scrolled past fade out before the line they pass instead of being cut at it: only

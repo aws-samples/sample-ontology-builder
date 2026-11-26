@@ -121,10 +121,10 @@ test('words alone are said as prose, a data answer keeps its card, and history i
     await expect(reply(status).first()).not.toHaveClass(/\bqa-card\b/);
   }
   await expect(reply('answered')).toHaveClass(/\bqa-card\b/);
-  // The user's own words keep their bubble.
-  await expect(thread.locator('.qa-question').first()).toHaveCSS(
+  // The user's own words keep their bubble: a fill of its own (the theme's tint), never none.
+  await expect(thread.locator('.qa-question').first()).not.toHaveCSS(
     'background-color',
-    /rgb\(\d+, \d+, \d+\)/,
+    'rgba(0, 0, 0, 0)',
   );
   // The greeting's suggestions are still under it.
   await expect(reply('chat').first().locator('.answer-suggestions button').first()).toBeVisible();
