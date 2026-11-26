@@ -147,6 +147,9 @@
       "lambda:InvokeFunction"
     ],
     "not_made": {
+      "adapters.persistence.source_store:DynamoSourceRepository": [
+        "dynamodb TransactWriteItems"
+      ],
       "adapters.persistence.change_store:DynamoChangeRepository": [
         "dynamodb TransactWriteItems"
       ],

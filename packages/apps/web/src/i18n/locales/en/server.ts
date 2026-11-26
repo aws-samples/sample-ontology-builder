@@ -1535,4 +1535,13 @@ export default {
     'The definition {{value0}} uses concepts that do not exist: {{value1}}',
   '{{value0}}: 정의가 서로 맞지 않습니다 ({{value1}})':
     '{{value0}}: the definition contradicts itself ({{value1}})',
+  '지식이 방금 바뀌었습니다. 다시 시도해 주세요.': 'The knowledge just changed. Please try again.',
+  '그 버전에는 삭제한 소스의 테이블이 있어 되돌릴 수 없습니다. 소스를 다시 연결해 분석하거나 더 최근 버전을 고르세요.':
+    'That version has tables of a deleted source, so it cannot be restored. Connect and analyze the source again, or choose a more recent version.',
+  '복사해 온 소스는 아직 여기서 지울 수 없습니다. 관리자에게 요청해 주세요.':
+    'A copied source cannot be deleted here yet. Please ask an administrator.',
+  '업로드한 파일을 지우려면 데이터 레이크 설정이 필요합니다.':
+    'Deleting uploaded files needs the data lake to be configured.',
+  '이 소스를 분석하는 중입니다. 끝난 뒤 다시 시도해 주세요.':
+    'This source is being analyzed. Please try again when it finishes.',
 } satisfies Record<keyof typeof ko, string>;

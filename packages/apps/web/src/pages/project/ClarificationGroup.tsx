@@ -142,10 +142,10 @@ export function ClarificationGroup({
   );
   const tabs = [...offers.map((offer) => offer.question.id), 'review'];
   const active = tabs.includes(current.active) ? current.active : tabs[0];
-  // Room for its options and one's own words' field when it opens (useChoiceLayout grows a
-  // card sized to its content up to this, never past the conversation's height).
+  // A card sized to its content up to this (useChoiceLayout), never past the conversation's
+  // height: past it the options scroll, so choosing one never moves the footer.
   const choiceLayout = useChoiceLayout(active, !allSubmitted, {
-    preferredHeight: 520,
+    preferredHeight: 340,
     fitContent: true,
   });
   const at = tabs.indexOf(active);
