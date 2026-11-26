@@ -142,8 +142,8 @@ export function ClarificationGroup({
   );
   const tabs = [...offers.map((offer) => offer.question.id), 'review'];
   const active = tabs.includes(current.active) ? current.active : tabs[0];
-  // A card sized to its content up to this (useChoiceLayout), never past the conversation's
-  // height: past it the options scroll, so choosing one never moves the footer.
+  // A card sized to its initial content up to this (useChoiceLayout), never past the
+  // conversation's height; past it the options scroll, so the footer never moves.
   const choiceLayout = useChoiceLayout(active, !allSubmitted, {
     preferredHeight: 340,
     fitContent: true,
