@@ -563,6 +563,7 @@ def evaluate(
                 built[asked] = later_at(asked)
             return list(built[asked].items())
 
+    cases = [in_ids(snapshot, c) for c in cases]
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(
             pool.map(
@@ -804,6 +805,27 @@ def _case(
                 else []
             ),
             "false_split": answer.scope_selection is not None or answer.status == "split",
+        }
+    )
+
+
+def in_ids(snapshot: KnowledgeSnapshot, case: EvalCase) -> EvalCase:
+    """`case` with the tables it allows asking back between, and the one it picks, named
+    as the knowledge's answers name them (offered: table ids). A gold names a table as its
+    reader does (database.table); under scoped identifiers that is no id, so no ask-back
+    matched it and no pick was made. A name the knowledge does not hold stays as written."""
+    if not case.clarify_acceptable and not case.clarify_answer:
+        return case
+    ids = {f"{t.database}.{t.name}".casefold(): t.id for t in snapshot.tables}
+    ids |= {t.id.casefold(): t.id for t in snapshot.tables}
+
+    def named(table: str) -> str:
+        return ids.get(table.replace('"', "").casefold(), table)
+
+    return case.model_copy(
+        update={
+            "clarify_acceptable": [named(t) for t in case.clarify_acceptable],
+            "clarify_answer": named(case.clarify_answer) if case.clarify_answer else "",
         }
     )
 

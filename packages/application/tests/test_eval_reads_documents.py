@@ -87,3 +87,25 @@ def test_a_case_and_its_parts_are_asked_with_the_documents_labels():
     assert runner.read[0] == ("강남점 매출과 판교점 매출", {"1": "강남점"})
     assert [text for text, _ in runner.read[1:]] == ["강남점 매출", "판교점 매출"]
     assert all(found == {"1": "강남점"} for _, found in runner.read[1:])
+
+
+def test_a_case_names_its_ask_back_tables_as_its_reader_does_and_is_read_in_ids():
+    """A gold allows asking back between "shop.store" tables, as a person names them; the
+    knowledge's answers offer table ids (scoped identifiers): read in ids, the ask-back
+    is the case's, and the table it picks is one the answer offered."""
+    from application.questions.evaluation import clarified, in_ids
+
+    case = EvalCase(
+        id="c",
+        question="매장 수",
+        gold_sql="SELECT 1",
+        clarify_acceptable=['"shop"."store"', "shop.other"],
+        clarify_answer="SHOP.store",
+    )
+    read = in_ids(snapshot(), case)
+    assert read.clarify_acceptable == [TABLE, "shop.other"]
+    assert read.clarify_answer == TABLE
+    assert clarified(read, [TABLE]) and not clarified(case, [TABLE])
+    # A case naming no ask-back is read as it is.
+    plain = EvalCase(id="d", question="q", gold_sql="SELECT 1")
+    assert in_ids(snapshot(), plain) is plain
