@@ -425,3 +425,23 @@ def test_a_comment_naming_a_column_its_table_lacks_proposes_a_peer_never_a_paren
     declared = tables("territory_id", "Foreign key to SalesTerritory.TerritoryID.")
     assert len(commented_candidates(declared, profiles)) == 1
     assert commented_peers(declared, profiles) == []
+
+
+def test_without_comments_an_order_line_joins_the_header_its_key_is_named_after():
+    """As a CSV upload is read: no comments. The lines' purchase_order_id is among the
+    work orders' ids too (1..9,000, a dense key of its own) and the header's; the header's
+    key has the line's own name, so the header is its parent (the work orders were picked
+    on 2026-11-27 for their key named after their table, and the header left unconfirmed:
+    a line had no path to its order)."""
+    db = entities()
+    order_lines(db)
+    profiles = linkbench.profiles(db)
+    result = link.discover(profiles, {}, linkbench.querier(db))
+    lines = sorted(
+        (r.pairs[0].child, r.parent_table, r.pairs[0].parent)
+        for r in result.relationships
+        if r.child_table == "tpch.purchase_order_detail"
+        and r.status == "join"
+        and r.pairs[0].child == "purchase_order_id"
+    )
+    assert lines == [("purchase_order_id", "tpch.purchase_order_header", "purchase_order_id")]
