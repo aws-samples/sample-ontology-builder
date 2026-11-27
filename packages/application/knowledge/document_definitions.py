@@ -37,6 +37,7 @@ from core.knowledge.concepts import entity_iri
 from core.knowledge.definition_structure import (
     MOST_TABLES,
     CodeLabel,
+    DefinedCondition,
     StructuredDefinition,
     as_metric,
     catalog_slice,
@@ -123,6 +124,77 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
     return list(found.values())
 
 
+def own_key(snapshot: KnowledgeSnapshot, concept: str, iri: str) -> tuple[str, str, str] | None:
+    """(table, column, value) of the instance `iri` names by its concept's own key (the
+    binding whose rows are the instances), or None: of another key space, or none."""
+    from urllib.parse import unquote
+
+    found = next((c for c in snapshot.concepts if c.name == concept), None)
+    for binding in found.bindings if found else ():
+        if not (binding.identity and binding.aligned and len(binding.columns) == 1):
+            continue
+        prefix = entity_iri(snapshot.project_id, concept, [], scope=binding.identity_scope)
+        if iri.startswith(prefix) and iri[len(prefix) :]:
+            return binding.table, binding.columns[0], unquote(iri[len(prefix) :])
+    return None
+
+
+# A word that turns a saying around: the instances it lists are not what it defines.
+_TURNED = ("제외", "빼", "아닌", "않", "외의", "나머지", "except", "exclud", "other than", "not ")
+
+
+def by_instances(
+    snapshot: KnowledgeSnapshot, analysis: DocumentAnalysis, definition: DocumentDefinition
+) -> DocumentDefinition:
+    """`definition` read by the instances it lists, where nothing read it whole (no
+    structure, nor a metric or term it is held against): a statement defining its word by
+    naming instances of one concept, each tied by that concept's own key (주요 장르: the
+    categories Action, Comedy, Drama, Family) defines the word as those instances, its
+    key IN their values. One that turns around (제외, except), or names any instance not
+    so tied, is left as it was: the document's words, not a structure."""
+    if definition.structure or definition.metrics or definition.terms or not definition.word:
+        return definition
+    entities = {e.id: e for e in analysis.entities}
+    keys: list[tuple[str, str, str]] = []
+    for statement in analysis.statements:
+        if word(" ".join(statement.term.split())) != word(definition.word) or prose(
+            statement.text
+        ) != prose(definition.meaning):
+            continue
+        if any(t in statement.text.casefold() for t in _TURNED):
+            return definition
+        for id in statement.entities:
+            entity = entities.get(id)
+            link = entity.link if entity else None
+            if (
+                entity is None
+                or link is None
+                or link.by not in {"key", "code"}
+                or link.model_read
+                or not link.iri
+            ):
+                return definition
+            key = own_key(snapshot, entity.concept, link.iri)
+            if key is None:
+                return definition
+            keys.append(key)
+    places = {(table, column) for table, column, _ in keys}
+    if len(keys) < 2 or len(places) != 1:
+        return definition
+    [(table, column)] = places
+    values = list(dict.fromkeys(value for *_, value in keys))
+    return definition.model_copy(
+        update={
+            "usable": True,
+            "structure": StructuredDefinition(
+                mapped=True,
+                table=table,
+                conditions=[DefinedCondition(table=table, column=column, op="in", value=values)],
+            ).model_dump(mode="json"),
+        }
+    )
+
+
 def named_instances(
     snapshot: KnowledgeSnapshot, document: Document, analysis: DocumentAnalysis
 ) -> list[DocumentDefinition]:
@@ -132,8 +204,6 @@ def named_instances(
     value (code_labels), so an answer reads the name where the data has the code, and a
     question saying the name finds the value: the document's, not approved. A name
     that is the value itself, or an entity tied by the model's words, is none."""
-    from urllib.parse import unquote
-
     from core.documents.resolve import instance_names, link, own_keys
 
     names, own = instance_names(snapshot), own_keys(snapshot)
@@ -147,16 +217,10 @@ def named_instances(
         # Its name a value the data holds for it: the data names it so already.
         if any(iri == tied.iri for iri, _ in names[concept.name].get(normalized(entity.name), ())):
             continue
-        keyed = [
-            (b, entity_iri(snapshot.project_id, concept.name, [], scope=b.identity_scope))
-            for b in concept.bindings
-            if b.identity and b.aligned and len(b.columns) == 1
-        ]
-        place = next(((b, p) for b, p in keyed if tied.iri and tied.iri.startswith(p)), None)
-        if place is None:
+        keyed = own_key(snapshot, concept.name, tied.iri or "")
+        if keyed is None:
             continue
-        binding, prefix = place
-        value = unquote((tied.iri or "")[len(prefix) :])
+        table, column, value = keyed
         name = " ".join(entity.name.split())
         if not value or not name or normalized(name) == normalized(value):
             continue
@@ -167,7 +231,7 @@ def named_instances(
         said = f"{name}({', '.join(aliases)})" if aliases else name
         found[key] = DocumentDefinition(
             word=name,
-            meaning=f"{said}: {concept.label or concept.name} {binding.columns[0]} {value}",
+            meaning=f"{said}: {concept.label or concept.name} {column} {value}",
             document_id=document.id,
             document_name=document.name,
             concepts=[concept.name],
@@ -181,11 +245,7 @@ def named_instances(
             usable=True,
             structure=StructuredDefinition(
                 mapped=True,
-                code_labels=[
-                    CodeLabel(
-                        table=binding.table, column=binding.columns[0], value=value, label=name
-                    )
-                ],
+                code_labels=[CodeLabel(table=table, column=column, value=value, label=name)],
             ).model_dump(mode="json"),
         )
     return list(found.values())
@@ -566,6 +626,8 @@ def register(
         ]
         read += [_of_rule(current, d, comparer, own) for d in found if not d.word]
         found = one_per_structure(current, read)
+        # A definition read by no structure, read by the instances it lists.
+        found = [by_instances(current, analysis, d) for d in found]
         # The instances it names (by no definition of their own): their values labelled.
         canon = canonical(current)
         said = {canon(d.word) for d in found if d.word}
