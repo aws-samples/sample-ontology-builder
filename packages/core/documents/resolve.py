@@ -215,7 +215,32 @@ def instance_names(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, set[tuple
     return found
 
 
-def link(entity: DocumentEntity, project_id: str, names, document_id: str = "") -> EntityLink:
+def own_keys(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, ...]]:
+    """concept -> the IRI prefixes of its instances as its own tables key them (a binding
+    whose rows are the instances, ConceptBinding.identity), one per identity scope."""
+    found: dict[str, list[str]] = defaultdict(list)
+    for concept in snapshot.concepts:
+        for binding in concept.bindings:
+            if binding.identity and binding.aligned and len(binding.columns) == 1:
+                prefix = entity_iri(
+                    snapshot.project_id, concept.name, [], scope=binding.identity_scope
+                )
+                if prefix not in found[concept.name]:
+                    found[concept.name].append(prefix)
+    return {concept: tuple(prefixes) for concept, prefixes in found.items()}
+
+
+def link(
+    entity: DocumentEntity,
+    project_id: str,
+    names,
+    document_id: str = "",
+    own: dict[str, tuple[str, ...]] | None = None,
+) -> EntityLink:
+    """The instance `entity` is, of the names `names` holds (instance_names). Two matches
+    of which one alone is keyed by the concept's own table (`own`: own_keys) are that one:
+    the same value in a column of no verified join to the concept's table (a customer's
+    store number) is not known to be that instance, the concept's own key is."""
     known = names.get(entity.concept, {})
     said = [*words(entity), *(a.value for a in entity.attributes)]
     found: dict[str, str] = {}
@@ -223,6 +248,10 @@ def link(entity: DocumentEntity, project_id: str, names, document_id: str = "") 
         for value, why in known.get(normalized(word), set()):
             found.setdefault(value, why)
     matches = found
+    prefixes = (own or {}).get(entity.concept, ())
+    keyed = {v: why for v, why in found.items() if v.startswith(prefixes)} if prefixes else {}
+    if len(found) > 1 and len(keyed) == 1:
+        matches = keyed
     if len(matches) == 1:
         [(value, why)] = matches.items()
         by, reason = why.split(":", 1)
@@ -259,6 +288,7 @@ def resolve(
     """`run` answers a lookup in the database; without it only the knowledge is used."""
     merged = merge_within(parts)
     names = instance_names(snapshot) if snapshot else {}
+    own = own_keys(snapshot) if snapshot else {}
     problems = []
     for asked in lookups(snapshot, merged.entities) if snapshot and run else []:
         try:
@@ -277,7 +307,7 @@ def resolve(
     return merged.model_copy(
         update={
             "entities": [
-                e.model_copy(update={"link": link(e, project_id, names, document_id)})
+                e.model_copy(update={"link": link(e, project_id, names, document_id, own)})
                 for e in merged.entities
             ],
             "rejected": [*merged.rejected, *problems],

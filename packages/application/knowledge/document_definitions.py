@@ -32,8 +32,11 @@ from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
 from core.analysis.athena import QueryResult
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement
+from core.documents.resolve import normalized
+from core.knowledge.concepts import entity_iri
 from core.knowledge.definition_structure import (
     MOST_TABLES,
+    CodeLabel,
     StructuredDefinition,
     as_metric,
     catalog_slice,
@@ -117,6 +120,74 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
             held.citations.append(cited)
         if s.evidence.quote not in held.quotes and len(held.quotes) < 3:
             held.quotes.append(s.evidence.quote[:300])
+    return list(found.values())
+
+
+def named_instances(
+    snapshot: KnowledgeSnapshot, document: Document, analysis: DocumentAnalysis
+) -> list[DocumentDefinition]:
+    """The instances the document calls by a name of its own, each a definition of that
+    name: an entity tied, by the knowledge as it is now (resolve.link), to one value of
+    its concept's own key (강남점: the store whose store_id is 1). Its structure labels the
+    value (code_labels), so an answer reads the name where the data has the code, and a
+    question saying the name finds the value: the document's, not approved. A name
+    that is the value itself, or an entity tied by the model's words, is none."""
+    from urllib.parse import unquote
+
+    from core.documents.resolve import instance_names, link, own_keys
+
+    names, own = instance_names(snapshot), own_keys(snapshot)
+    concepts = {c.name: c for c in snapshot.concepts}
+    found: dict[str, DocumentDefinition] = {}
+    for entity in analysis.entities:
+        tied = link(entity, snapshot.project_id, names, document.id, own)
+        concept = concepts.get(entity.concept)
+        if tied.by not in {"key", "code"} or tied.model_read or concept is None:
+            continue
+        # Its name a value the data holds for it: the data names it so already.
+        if any(iri == tied.iri for iri, _ in names[concept.name].get(normalized(entity.name), ())):
+            continue
+        keyed = [
+            (b, entity_iri(snapshot.project_id, concept.name, [], scope=b.identity_scope))
+            for b in concept.bindings
+            if b.identity and b.aligned and len(b.columns) == 1
+        ]
+        place = next(((b, p) for b, p in keyed if tied.iri and tied.iri.startswith(p)), None)
+        if place is None:
+            continue
+        binding, prefix = place
+        value = unquote((tied.iri or "")[len(prefix) :])
+        name = " ".join(entity.name.split())
+        if not value or not name or normalized(name) == normalized(value):
+            continue
+        key = word(name)
+        if key in found:
+            continue
+        aliases = [a for a in entity.aliases if normalized(a) not in {normalized(value), ""}]
+        said = f"{name}({', '.join(aliases)})" if aliases else name
+        found[key] = DocumentDefinition(
+            word=name,
+            meaning=f"{said}: {concept.label or concept.name} {binding.columns[0]} {value}",
+            document_id=document.id,
+            document_name=document.name,
+            concepts=[concept.name],
+            citations=list(
+                dict.fromkeys(
+                    f"document:{document.id}#analysis-{analysis.version}/segment-{m.segment}"
+                    for m in entity.mentions
+                )
+            ),
+            quotes=[m.quote[:300] for m in entity.mentions[:3]],
+            usable=True,
+            structure=StructuredDefinition(
+                mapped=True,
+                code_labels=[
+                    CodeLabel(
+                        table=binding.table, column=binding.columns[0], value=value, label=name
+                    )
+                ],
+            ).model_dump(mode="json"),
+        )
     return list(found.values())
 
 
@@ -495,6 +566,12 @@ def register(
         ]
         read += [_of_rule(current, d, comparer, own) for d in found if not d.word]
         found = one_per_structure(current, read)
+        # The instances it names (by no definition of their own): their values labelled.
+        canon = canonical(current)
+        said = {canon(d.word) for d in found if d.word}
+        found += [
+            d for d in named_instances(current, document, analysis) if canon(d.word) not in said
+        ]
     # A rule read for no class or assignee (or with no knowledge to read it on) is no
     # definition of any word.
     found = [d for d in found if d.word]

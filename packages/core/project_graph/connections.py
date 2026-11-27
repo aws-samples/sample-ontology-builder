@@ -4,7 +4,7 @@ import json
 from collections.abc import Iterable
 
 from core.documents.model import DocumentAnalysis
-from core.documents.resolve import instance_names
+from core.documents.resolve import instance_names, own_keys
 from core.documents.resolve import link as resolve_link
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
@@ -61,10 +61,11 @@ def connections(
                         )
                     ] = node
     catalog = instance_names(snapshot)
+    own = own_keys(snapshot)
     for entity in analysis.entities:
         original = origins.get(entity.id)
         concept = concepts.get(entity.concept)
-        resolved = resolve_link(entity, project, catalog, document_id=document.origin_id)
+        resolved = resolve_link(entity, project, catalog, document_id=document.origin_id, own=own)
         iri = resolved.iri
         if (
             not original
