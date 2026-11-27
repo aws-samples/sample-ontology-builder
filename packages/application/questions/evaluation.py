@@ -22,6 +22,7 @@ from pydantic import (
     model_validator,
 )
 
+from application.questions.conversation_state import with_documents
 from application.questions.local_time import today_here
 from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
@@ -705,7 +706,9 @@ def _case(
     try:
         # Measured once, then read: what the report keeps is what the answer read.
         pins = runner.pin(project_id, snapshot, case.as_of or today)
-        answer = runner.ask(project_id, case.question, snapshot, pins=pins)
+        answer = runner.ask(
+            project_id, case.question, with_documents(snapshot, case.question), pins=pins
+        )
     except Exception as error:  # a throttled model call fails this case, not the run
         # Where it failed, kept to read again (its type and frames, never its message).
         log.warning("evaluation.case_failed %s", json.dumps({"case": case.id, **failure_of(error)}))
@@ -847,13 +850,19 @@ def _pick(
             return runner.ask(
                 project_id,
                 text,
-                snapshot,
+                with_documents(snapshot, text),
                 pins=pins,
                 split=False,
                 part=True,
                 chosen=[case.clarify_answer],
             )
-        return runner.ask(project_id, text, snapshot, pins=pins, chosen=[case.clarify_answer])
+        return runner.ask(
+            project_id,
+            text,
+            with_documents(snapshot, text),
+            pins=pins,
+            chosen=[case.clarify_answer],
+        )
     except Exception as error:
         log.warning("eval.after_pick_failed %s", type(error).__name__)
         return AfterPick(
@@ -968,7 +977,11 @@ def _compound(
     try:
         pins = runner.pin(project_id, snapshot, case.as_of or today)
         answer = runner.ask(
-            project_id, case.question, snapshot, pins=pins, split=runner.split_questions
+            project_id,
+            case.question,
+            with_documents(snapshot, case.question),
+            pins=pins,
+            split=runner.split_questions,
         )
         if answer.status == "needs_clarification" and answer.scope_selection is not None:
             # This evaluation case explicitly declares its component calculations.
@@ -995,7 +1008,9 @@ def _compound(
                 }
             )
         asked = [
-            runner.ask(project_id, text, snapshot, pins=pins, split=False, part=True)
+            runner.ask(
+                project_id, text, with_documents(snapshot, text), pins=pins, split=False, part=True
+            )
             for text in answer.parts
         ]
     except Exception as error:  # a throttled model call fails this case, not the run

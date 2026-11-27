@@ -34,7 +34,7 @@ from application.questions.conversation_state import (
     chosen_of,
     defined_in_conversation,
     history_of,
-    with_document_terms,
+    with_documents,
 )
 from application.questions.evidence import EarlyEvidence, Evidence, partial_note
 from application.questions.execution_trace import keep as keep_trace
@@ -72,7 +72,6 @@ from application.refusals import Refused
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     still_held,
-    with_document_labels,
 )
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
@@ -809,12 +808,9 @@ class QuestionRunner(TermLearning, NewestData):
         # A definition the person picked earlier in it, of a word a document defines
         # otherwise than the data: the conversation's choice (not asked again in it).
         snapshot = defined_in_conversation(turns, question, snapshot)
-        # A document's definition of a word the question says that no metric holds.
-        snapshot = with_document_terms(snapshot, question.question)
-        # A document's code labels: on the columns nothing else labels, and beside the
-        # catalog's where those are in another language than the question's (last: an
-        # edit applied before builds a snapshot without them).
-        snapshot = with_document_labels(snapshot, question.question)
+        # A document's definition of a word the question says that no metric holds, and
+        # its code labels on the columns nothing else labels (with_documents).
+        snapshot = with_documents(snapshot, question.question)
 
         chain = self._replies(question) if question.term_answer else []
         logical_task = question.agent_turn_id or (

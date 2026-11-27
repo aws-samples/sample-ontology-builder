@@ -153,6 +153,16 @@ def defined_in_conversation(
     return kept
 
 
+def with_documents(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeSnapshot:
+    """The snapshot a question is read with beside the documents: their definitions of
+    the words it says (with_document_terms), then their code labels (last: an edit
+    applied before builds a snapshot without them). One reading for every path that
+    asks: a person's question, its parts, an evaluation's case."""
+    from core.knowledge.document_definitions import with_document_labels
+
+    return with_document_labels(with_document_terms(snapshot, question), question)
+
+
 def with_document_terms(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeSnapshot:
     """The snapshot with the documents' definitions the question's words are of no
     metric's (definition_choice.document_terms), as terms of this question: read as the
