@@ -465,3 +465,34 @@ def test_a_documents_word_said_spaced_otherwise_is_shown_in_the_prompt_with_its_
     # A person's term is shown only where the question names it, as before.
     own = term.model_copy(update={"added_by": "alice", "term": "다른 말"})
     assert detail(data.model_copy(update={"terms": [own]}), [], question).terms == []
+
+
+def test_a_question_back_about_a_term_offers_the_document_definition_it_is_about():
+    """ "품질 문제 상세" is no document's word, but the document's 품질 이슈 건 says what it is
+    about (two of its words): offered first, as the document's, never applied; a term of
+    other words is offered none."""
+    from core.query.answer import Answer, _asked_back
+    from core.query.definition_choice import document_options
+    from core.query.spec import Clarification, Option
+
+    data = with_held(snapshot([QUALITY]), quality_held())
+    [offered] = document_options(data, "품질 이슈 상세 건")
+    assert "품질 이슈 건" in offered.label and "공급사 평가 기준.pdf" in offered.label
+    assert offered.meaning.startswith("자료 기준(미승인)")
+    assert "rejected_qty(불합격 수량) > 0.05 * order_qty(발주 수량)" in offered.meaning
+    assert {r.column for r in offered.refers} == {"order_qty", "rejected_qty"}
+    assert document_options(data, "배송 지연 주문") == []
+
+    asking = Clarification(
+        term="품질 이슈 상세 건",
+        question="어떤 기준으로 볼까요?",
+        options=[Option(label=f"기준 {i}") for i in range(4)],
+    )
+    result = Answer(question="품질 이슈 상세 건은?", status="answered", knowledge_version=1)
+    asked, _ = _asked_back(result, data, asking)
+    labels = [o.label for o in asked.clarification.options]
+    assert labels[0] == offered.label and labels[1:] == [f"기준 {i}" for i in range(4)]
+    # A question back that offers the documents' definitions already adds none.
+    held = asking.model_copy(update={"options": [offered.model_copy(update={"label": "x"})]})
+    again, _ = _asked_back(result, data, held)
+    assert [o.label for o in again.clarification.options] == ["x"]
