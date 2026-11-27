@@ -8,7 +8,12 @@ no verified join to it (another identity scope)."""
 from datetime import UTC, datetime
 
 from application.artifacts import InMemoryArtifactStore
-from application.knowledge.document_definitions import named_instances, pending
+from application.knowledge.document_definitions import (
+    by_instances,
+    definitions_of,
+    named_instances,
+    pending,
+)
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
@@ -19,11 +24,13 @@ from core.documents.model import (
     Document,
     DocumentAnalysis,
     DocumentEntity,
+    DocumentStatement,
+    EntityLink,
     Evidence,
 )
 from core.documents.resolve import instance_names, link, own_keys
 from core.knowledge.concepts import derive_concepts, entity_iri
-from core.knowledge.document_definitions import with_document_labels
+from core.knowledge.document_definitions import DocumentDefinition, with_document_labels
 from core.knowledge.model import ColumnKnowledge, Concept, KnowledgeSnapshot, TableKnowledge
 
 NOW = datetime(2026, 11, 27, tzinfo=UTC)
@@ -201,3 +208,78 @@ def test_registration_keeps_the_named_instance_for_questions():
     # Registered again unchanged: the same two, no more.
     intake.document(DOCUMENT, analysis(store("강남점", "1"), store("판교점", "2")))
     assert len(pending(registry.records, "p")) == 2
+
+
+def genre_analysis(text: str, linked=("1", "5")) -> DocumentAnalysis:
+    s = snapshot()
+    own = s.concepts[0].bindings[0]
+    entities = [
+        DocumentEntity(
+            id=f"g{value}",
+            name=f"store {value}",
+            concept="store",
+            mentions=[quoted(f"store {value}")],
+            link=EntityLink(
+                iri=entity_iri("p", "store", [value], scope=own.identity_scope),
+                by="key",
+                reason=f"store.name = store {value}",
+            ),
+        )
+        for value in linked
+    ]
+    return analysis(*entities).model_copy(
+        update={
+            "statements": [
+                DocumentStatement(
+                    id="s1",
+                    kind="definition",
+                    term="주요 매장",
+                    text=text,
+                    entities=[e.id for e in entities],
+                    evidence=quoted(text),
+                )
+            ]
+        }
+    )
+
+
+def held_as(read: DocumentAnalysis) -> DocumentDefinition:
+    [definition] = definitions_of(DOCUMENT, read)
+    return by_instances(snapshot(), read, definition)
+
+
+def test_a_word_defined_by_the_instances_it_lists_is_their_keys():
+    found = held_as(genre_analysis("주요 매장은 store 1, store 5이다."))
+    assert found.usable
+    [condition] = found.structure["conditions"]
+    assert (condition["column"], condition["op"], condition["value"]) == (
+        "store_id",
+        "in",
+        ["1", "5"],
+    )
+    assert found.structure["table"] == IDS["store"]
+
+
+def test_a_list_turned_around_or_one_instance_is_no_definition_by_instances():
+    for read in (
+        genre_analysis("주요 매장은 store 1, store 5를 제외한 매장이다."),
+        genre_analysis("주요 매장은 store 1이다.", linked=("1",)),
+    ):
+        found = held_as(read)
+        assert not found.usable and found.structure is None
+
+
+def test_an_instance_tied_by_another_key_space_leaves_the_definition_as_it_was():
+    read = genre_analysis("주요 매장은 store 1, store 5이다.")
+    other = snapshot().concepts[0].bindings[1]
+    moved = read.entities[1].model_copy(
+        update={
+            "link": EntityLink(
+                iri=entity_iri("p", "store", ["5"], scope=other.identity_scope),
+                by="key",
+                reason="customer.store_id = 5",
+            )
+        }
+    )
+    read = read.model_copy(update={"entities": [read.entities[0], moved]})
+    assert held_as(read).structure is None
