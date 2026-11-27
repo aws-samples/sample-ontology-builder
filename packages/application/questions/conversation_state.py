@@ -11,6 +11,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
 from core.query.relative_days import YEAR_PICKED, picked_year
+from core.query.spec import Clarification, Option
 from core.query.terms import term_from_option
 
 log = logging.getLogger(__name__)
@@ -51,28 +52,31 @@ def chosen_of(turns: list[Question], question: Question) -> list[str]:
             continue
         if not 0 <= reply.option < len(clarification.options):
             continue
-        option = clarification.options[reply.option]
-        if option.join_path is not None:
-            continue  # Applied to its saved spec only, not to later unrelated questions.
-        if (year := picked_year(option)) is not None:
-            # A year of the data for a period said without one (relative_days).
-            found.append(f"{YEAR_PICKED}{year}")
-            continue
-        refers = option.refers
-        valued = [r for r in refers if r.table and r.column and r.values]
-        if valued:
-            # A reading of a term's values (matched_values): its exact values next time.
-            from core.query.matched_values import chosen_marker
-
-            found.extend(chosen_marker(r, clarification.term) for r in valued)
-            continue
-        tables = [r.table for r in refers if r.table]
-        if len(tables) == 1:
-            found.append(tables[0])
-        elif tables:
-            # "범위마다 따로 보기": every member apart (alike_tables.EACH).
-            found.append(EACH + ",".join(sorted(tables)))
+        found.extend(option_chosen(clarification, clarification.options[reply.option]))
     return found
+
+
+def option_chosen(clarification: Clarification, option: Option) -> list[str]:
+    """What a choice's option, picked, passes on to the questions after it (chosen_of)."""
+    if option.join_path is not None:
+        return []  # Applied to its saved spec only, not to later unrelated questions.
+    if (year := picked_year(option)) is not None:
+        # A year of the data for a period said without one (relative_days).
+        return [f"{YEAR_PICKED}{year}"]
+    refers = option.refers
+    valued = [r for r in refers if r.table and r.column and r.values]
+    if valued:
+        # A reading of a term's values (matched_values): its exact values next time.
+        from core.query.matched_values import chosen_marker
+
+        return [chosen_marker(r, clarification.term) for r in valued]
+    tables = [r.table for r in refers if r.table]
+    if len(tables) == 1:
+        return [tables[0]]
+    if tables:
+        # "범위마다 따로 보기": every member apart (alike_tables.EACH).
+        return [EACH + ",".join(sorted(tables))]
+    return []
 
 
 def _summary(question: Question) -> str:
