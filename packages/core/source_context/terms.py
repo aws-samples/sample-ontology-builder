@@ -177,7 +177,11 @@ def merged(terms: list[TermChoice]) -> list[TermChoice]:
     """One term for the suggestions that share a word or a synonym (as confirmation
     compares them): the first of the best meaning kept, the others' names, synonyms and
     collections joined to it. A documented definition is better than a group's name, a
-    plain one better than definitions still to choose between, then the more cited."""
+    plain one better than definitions still to choose between, then the more cited.
+    The term asks for its criteria (definition_required) where the meaning it keeps does:
+    a member sharing only a word with it (a deletion record's customerId beside the
+    tenant's customerId) keeps its own alternatives for review, and its two wordings of one
+    definition make no question of the term the others define plainly."""
     owner: dict[str, int] = {}
     parent = list(range(len(terms)))
 
@@ -212,7 +216,7 @@ def merged(terms: list[TermChoice]) -> list[TermChoice]:
             ),
         )
         rest = [t for t in group if t is not best]
-        required = any(t.requirement == "definition_required" for t in group)
+        required = best.requirement == "definition_required"
         result.append(
             best.model_copy(
                 update={
