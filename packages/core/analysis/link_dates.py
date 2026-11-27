@@ -1,5 +1,5 @@
 """A join of two daily tables checked day by day: whether it pairs the days too, over the
-newest ALIGN_DAYS of them (part of link).
+newest ALIGN_DAYS of them and the oldest and middle day both tables hold (part of link).
 """
 
 import re
@@ -11,8 +11,8 @@ from core.analysis.link_relationships import Pair, Relationship, _and, key_sql
 from core.analysis.profile import TableProfile, ident, literal
 from core.query.join_contract import null_key
 
-# Days a date-aligned join is checked over, newest first, and how close its day-by-day
-# match must stay to the match on the newest day alone.
+# The newest days a date-aligned join is checked over (with its oldest and middle day), and
+# how close its day-by-day match must stay to the match on the newest day alone.
 ALIGN_DAYS = 3
 ALIGN_TOLERANCE = 0.05
 
@@ -99,7 +99,22 @@ def align(
     child_day, parent_day = _day(child[1]), _day(parent[1])
     assert child_day is not None and parent_day is not None  # date_key keeps only a day
     newest = min(child_day, parent_day)
-    days = [_as_written(child[1], newest - timedelta(days=n)) for n in range(ALIGN_DAYS)]
+    recent = [newest - timedelta(days=n) for n in range(ALIGN_DAYS)]
+    # Beside the newest days, the oldest and the middle day both tables hold: a question is
+    # read only within the days checked (plan: verified_days), and a warehouse of daily
+    # snapshots is asked of its past as often as of its last three days.
+    firsts = [
+        _day(p.partition.first.get(key, ""))
+        for p, key in ((child_profile, child[0]), (parent_profile, parent[0]))
+        if p is not None and p.partition is not None
+    ]
+    oldest = max((d for d in firsts if d is not None), default=None)
+    spread = (
+        [oldest, oldest + (newest - oldest) / 2]
+        if oldest is not None and oldest < recent[-1]
+        else []
+    )
+    days = [_as_written(child[1], day) for day in dict.fromkeys([*recent, *spread])]
     # Written the way the table's own filter writes it: quoted, or a number.
     quoted = "'" in filters.get(rel.child_table, "'")
     try:
