@@ -357,3 +357,25 @@ def test_fallback_without_source_does_not_call_a_model(path):
         today=NOW.date(),
     )
     assert result.status == "not_answerable" and not result.sql
+
+
+def test_a_plain_definition_is_no_list_a_question_must_read_from_its_own_records():
+    """The registry's word defined plainly (a tenant's id, held by the telemetry too): a
+    question naming it is answered from the telemetry, not refused as reading another
+    service's reference ids, which a list or target term (resource) still is."""
+    found, _ = projected(
+        [TermChoice(term="등록 ID", meaning="등록 원장의 키", collections=[REGISTRY.id])]
+    )
+    assert check(found, "등록 ID 기준 텔레메트리 건수", {"db.telemetry"}) is None
+    listed, _ = projected(
+        [
+            TermChoice(
+                term="등록 ID",
+                meaning="등록 원장의 키",
+                collections=[REGISTRY.id],
+                requirement="resource",
+            )
+        ]
+    )
+    refusal = check(listed, "등록 ID 기준 텔레메트리 건수", {"db.telemetry"})
+    assert refusal is not None and refusal.code == "grounding.reference_only"
