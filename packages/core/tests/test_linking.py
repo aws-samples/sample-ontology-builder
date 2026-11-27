@@ -156,3 +156,17 @@ def test_a_short_term_word_links_only_as_a_word_of_its_own(word, question, said)
     from core.query.linking import said as says
 
     assert says(word, question.lower()) is said
+
+
+def test_a_long_korean_word_is_said_however_it_is_spaced_a_short_one_as_written():
+    from core.query.linking import said
+    from core.query.prompt_knowledge import named
+
+    # A code set named "주요국가" is the one a question saying "주요 국가" means.
+    assert said("주요국가", "이 게임의 주요 국가에서 기타에 해당되는 유저")
+    assert said("주요 국가", "주요국가 유저 수")
+    assert named(["code_set_x", "주요국가"], "이 게임의 주요 국가에서 기타에 해당되는 유저")
+    # A short word is not found across a space: "가입" is in no "추가 입력".
+    assert not said("가입", "추가 입력 건수")
+    # Latin words stay as written.
+    assert not said("main country", "maincountry")

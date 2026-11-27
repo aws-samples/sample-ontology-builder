@@ -190,16 +190,26 @@ class Bm25:
         return sorted(scored, key=lambda s: -s[1])
 
 
+# A word of other letters this long is said however it is spaced: Korean is written
+# both ways ("주요국가", "주요 국가"); a shorter one only as written ("가입" is in no
+# "추가 입력").
+SPACED = 4
+
+
 def said(word: str, asked: str) -> bool:
     """Whether the question (lower-cased) says a term's word: a short Latin word (an
     abbreviation such as a product's two or three letters) only as a word of its own,
-    not inside another ("ke" in "make"); any other word as written."""
+    not inside another ("ke" in "make"); a Latin word as written; any other as written,
+    its spacing aside when it is SPACED letters or more."""
     word = word.strip().lower()
     if not word:
         return False
     if word.isascii() and len(word) <= 3:
         return re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", asked) is not None
-    return word in asked
+    if word in asked:
+        return True
+    plain = re.sub(r"\s+", "", word)
+    return not word.isascii() and len(plain) >= SPACED and plain in re.sub(r"\s+", "", asked)
 
 
 def expanded(
