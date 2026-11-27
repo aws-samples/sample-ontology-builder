@@ -649,8 +649,35 @@ def test_a_join_between_daily_tables_pairs_the_days_when_each_day_has_one_parent
     align(rel, profiles, filters, answering("300", "288", "1", "3"))
     assert (rel.aligned_on, rel.aligned_coverage) == (Pair(child="base_dt", parent="base_dt"), 0.96)
     sql = sent[-1]
-    assert "'2026-07-29', '2026-07-28', '2026-07-27'" in sql and "c.d = p.d" in sql
+    # The newest three days, and the oldest and middle day both tables hold: the days a
+    # question is read within (verified_days) reach back over their history.
+    assert "'2026-07-29', '2026-07-28', '2026-07-27', '2026-05-01', '2026-06-14'" in sql
+    assert "c.d = p.d" in sql
+    assert rel.verification is None or rel.verification.aligned_days[-2:] == [
+        "2026-05-01",
+        "2026-06-14",
+    ]
     sqlglot.parse_one(sql, dialect="trino")
+    # One table starting later than the other: its first day is the oldest checked.
+    later = daily("users").model_copy(
+        update={
+            "partition": daily("users").partition.model_copy(
+                update={"first": {"base_dt": "2026-07-01"}}
+            )
+        }
+    )
+    align(joined(), {**profiles, "db.users": later}, filters, answering("300", "288", "1", "3"))
+    assert "'2026-07-27', '2026-07-01', '2026-07-15'" in sent[-1]
+    # Tables no older than the newest days: those days alone.
+    young = daily("users").model_copy(
+        update={
+            "partition": daily("users").partition.model_copy(
+                update={"first": {"base_dt": "2026-07-28"}}
+            )
+        }
+    )
+    align(joined(), {"db.sales": young, "db.users": young}, filters, answering("1", "1", "1", "2"))
+    assert "'2026-07-29', '2026-07-28', '2026-07-27')" in sent[-1]
 
     # A user that has two rows a day is not a parent to join a day to.
     rel = joined()
