@@ -3,7 +3,13 @@
 from collections import defaultdict, deque
 from collections.abc import Iterable
 
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+    TermKnowledge,
+)
 from core.knowledge.sql import row_rules, with_row_rules
 from core.query.grounding import requirements
 from core.query.linking import Bm25, restricted, said, tokens
@@ -25,6 +31,12 @@ def description_shown(
     if column.description and (table.source_id in snapshot.source_context or coded):
         return {"description": column.description[:SHOWN_DESCRIPTION]}
     return {}
+
+
+def read_for_question(term: TermKnowledge) -> bool:
+    """A document's definition added for one question (definition_choice.document_terms,
+    by the question saying its word): not the knowledge's, so never kept past it."""
+    return term.added_by == "document" and term.source.startswith("document:")
 
 
 def named(words: Iterable[str], question: str) -> bool:
@@ -57,7 +69,7 @@ def needed_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str], question: s
     known = {table.id for table in snapshot.tables}
     roots = set(seeds) & known
     for term in snapshot.terms:
-        if named([term.term, *term.synonyms], question):
+        if named([term.term, *term.synonyms], question) or read_for_question(term):
             roots.update(ref.table for ref in term.refers if ref.table in known)
     graph: dict[str, set[str]] = defaultdict(set)
     for join in snapshot.joins:
@@ -172,6 +184,9 @@ def detail(
         if term.term in required_terms
         or term.term in seeds.terms
         or named([term.term, *term.synonyms], question)
+        # A document's definition read for this question: its word was found said in it
+        # (definition_choice, however it is spaced), so its definition is shown.
+        or read_for_question(term)
         # A person's default scope or default filter holds over every question reading
         # its tables, named or not: the model writing SQL must see the condition.
         or (
