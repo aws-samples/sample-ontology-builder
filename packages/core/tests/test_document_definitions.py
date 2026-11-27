@@ -447,3 +447,21 @@ def test_numbers_are_compared_by_their_exact_value():
     # The same value written otherwise is still one.
     assert compare(document("1e6"), high("1000000.0")).outcome == "equivalent"
     assert compare(document("4.0"), high("4")).outcome == "equivalent"
+
+
+def test_a_documents_word_said_spaced_otherwise_is_shown_in_the_prompt_with_its_table():
+    """ "품질이슈 건" in the document, "품질 이슈 건" in the question: the definition is read
+    for the question (its word found however it is spaced), and the prompt's detail keeps
+    it with its table, which a match of the word as written would leave out."""
+    from core.query.definition_choice import document_terms
+    from core.query.prompt_knowledge import detail, needed_tables
+
+    data = with_held(snapshot([QUALITY]), quality_held().model_copy(update={"word": "품질이슈 건"}))
+    question = "품질 이슈 건 몇 개야?"
+    [term] = document_terms(data, question)
+    read_in = data.model_copy(update={"terms": [term]})
+    assert [t.term for t in detail(read_in, [], question).terms] == ["품질이슈 건"]
+    assert "shop.po_line" in needed_tables(read_in, [], question)
+    # A person's term is shown only where the question names it, as before.
+    own = term.model_copy(update={"added_by": "alice", "term": "다른 말"})
+    assert detail(data.model_copy(update={"terms": [own]}), [], question).terms == []
