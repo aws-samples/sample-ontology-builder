@@ -335,9 +335,11 @@ def one_parent_per_column(
     service's devices and the hub, 1:1 on koid). Between parents of unrelated subjects
     (an order's id held by work orders too), the child's parent is the subject a
     directed declaration names (a column comment, a structural link: `directed`; a key
-    note pairing peers is no direction), else the one the child is named after
-    (vendor_id of vendor), else one whose key is its table's own row key (_record_id,
-    id) where others' are not, else the one its name agrees with: the others are
+    note pairing peers is no direction), else the one whose key has the child's own name
+    (purchase_order_id of the order header: "order" of work_order is the end of the name,
+    not what it names), else the one the child is named after (vendor_id of vendor), else
+    one whose key is its table's own row key (_record_id, id) where others' are not, else the
+    one its name agrees with: the others are
     unconfirmed (PARENT_NAMED_ELSEWHERE). Nothing telling them apart, none is picked
     (PARENTS_ALIKE: an uploader id held by three user tables)."""
     by = {(c.table_id, c.name): c for c in columns}
@@ -408,6 +410,12 @@ def one_parent_per_column(
         child, parent = by.get((rel.child_table, rel.pairs[0].child)), by.get(key(rel))
         return child is not None and parent is not None and names_agree(child, parent, own)
 
+    def same_name(rel: Relationship) -> bool:
+        # The child's column is named as the parent's key, a name no table gives its own
+        # row number (own: id, seq): a line's purchase_order_id of the order header's.
+        [pair] = rel.pairs
+        return pair.child.lower() == pair.parent.lower() and pair.parent.lower() not in own
+
     for rels in plain.values():
         if len({r.parent_table for r in rels}) < 2:
             continue
@@ -428,7 +436,7 @@ def one_parent_per_column(
         if len(groups) < 2:
             continue
         alive = groups
-        for test in (declared, named_for, row_key, agrees):
+        for test in (declared, same_name, named_for, row_key, agrees):
             kept = [s for s in alive if any(test(r) for r in s)]
             if kept and len(kept) < len(alive):
                 alive = kept
