@@ -13874,6 +13874,11 @@ export interface components {
             /** Meaning Id */
             meaning_id?: string | null;
             structure?: components["schemas"]["DefinitionStructure"] | null;
+            /**
+             * Describes Tables
+             * @default false
+             */
+            describes_tables: boolean;
         };
         /**
          * TermRef
