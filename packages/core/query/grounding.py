@@ -138,7 +138,16 @@ def check(
                 "현재 상태나 보존 기간 내에 이벤트가 없다는 사실만으로는 판단할 수 없습니다.",
             )
         expected = set(term["tables"])
-        if tables is not None and expected and not expected & source_tables:
+        # A list or target term (resource) is read from its own records: another service's
+        # reference ids are no list of them. A plain definition is the meaning of a word
+        # its collections hold (a tenant's customerId, held by every device table too):
+        # a question naming it is answered from whichever tables hold what is asked.
+        if (
+            tables is not None
+            and expected
+            and term["requirement"] == "resource"
+            and not expected & source_tables
+        ):
             return MissingEvidence(
                 "grounding.reference_only",
                 name,
@@ -153,7 +162,7 @@ def check(
                     name,
                     f"'{name}'의 최초 상태나 전체 이력을 확인하는 데이터를 함께 읽지 못했습니다.",
                 )
-        if tables is not None and expected and not expected & tables:
+        if tables is not None and expected & source_tables and not expected & tables:
             # Its records read through an owned child alone: the child is the root's data,
             # but a condition the term is defined by on the root's own columns is not in it.
             defined_on = defined_tables.get(name, set())
