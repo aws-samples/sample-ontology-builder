@@ -35,6 +35,9 @@ def add(commands: Commands) -> None:
     evaluate.add_argument(
         "--model", help="the model the questions are asked with, one of the choices (default)"
     )
+    evaluate.add_argument(
+        "--engine", help="who writes the spec for this run (default: the deployment's)"
+    )
     evaluate.set_defaults(handler=evaluate_cases)
     probing = commands.add_parser("probe")
     probing.add_argument("project_id")
@@ -68,6 +71,8 @@ def evaluate_cases(args: argparse.Namespace) -> None:
         event["split"] = args.split == "on"
     if args.model:
         event["model_id"] = args.model
+    if args.engine:
+        event["engine"] = args.engine
     report = invoke_async(deployed_function("OperatorWorker"), event)
     if args.out:
         write_report(args.out, report, "evaluate")
