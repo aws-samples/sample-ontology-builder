@@ -502,6 +502,25 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
     entities, words, concepts = asked_about(known, spec)
     assert entities == ["urn:knoria:p:entity/game/PC_ASTRARI"] and "NPU" in words
     assert concepts == ["game"]
+    # A metric's names in the other languages are words of it too (a document in English).
+    from core.knowledge.model import MetricKnowledge, TextForm
+
+    revenue = MetricKnowledge(
+        id="m.revenue",
+        name="revenue",
+        label="매출",
+        table="dw.sales",
+        aggregation="sum",
+        target_column="amount",
+        time_column=None,
+        i18n={"en": TextForm(label="Revenue", synonyms=["Sales"], origin="generated", basis="b")},
+    )
+    priced = known.model_copy(update={"metrics": [*known.metrics, revenue]})
+    _, said, _ = asked_about(
+        priced,
+        QuerySpec(answerable=True, measures=[Measure(metric="m.revenue", label="매출")]),
+    )
+    assert said == ["매출", "Revenue", "Sales"]
     query = evidence_sparql([name], entities, words)
     found = read_evidence(
         [{k: {"value": str(v)} for k, v in row.asdict().items()} for row in graphs.query(query)]

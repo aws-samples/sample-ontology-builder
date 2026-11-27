@@ -107,6 +107,10 @@ def asked_about(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Asked:
     for measure in spec.measures:
         metric = metrics.get(measure.metric or "")
         words += [measure.label, *([metric.label, *metric.synonyms] if metric else [])]
+        # Its names in the project's other languages too: a document written in one of
+        # them defines it by that name (kn:term is the document's own word).
+        for form in metric.i18n.values() if metric else ():
+            words += [form.label, *form.synonyms]
     words += spec.used_terms
     unique = list(dict.fromkeys(w.strip() for w in words if w and w.strip()))
     return Asked(list(dict.fromkeys(entities)), unique, list(dict.fromkeys(concepts)))
