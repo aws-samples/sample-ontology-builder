@@ -1768,6 +1768,19 @@ def _asked_back(
     result: Answer, snapshot: KnowledgeSnapshot, asking: Clarification
 ) -> tuple[Answer, Fallthrough | None]:
     limit = 8 if any(option.join_path for option in asking.options) else 4
+    if (
+        asking.term.strip()
+        and not asks_service(asking)
+        and not any(option.join_path for option in asking.options)
+        and not any("문서 '" in option.meaning for option in asking.options)
+    ):
+        from core.query.definition_choice import document_options
+
+        # A document's definition the term is about, though not its word: offered first.
+        offered = document_options(snapshot, asking.term)
+        if offered:
+            asking = asking.model_copy(update={"options": [*offered, *asking.options]})
+            limit += len(offered)
     options = grounded_options(asking, snapshot, SERVICE_OPTIONS if asks_service(asking) else limit)
     asked = result.model_copy(
         update={

@@ -138,6 +138,13 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "Document definition ({word})",
         "ja": "文書の定義 ({word})",
     },
+    # A document's definition offered where the question's words are not its word but
+    # say what it is about (definition_choice.document_options).
+    "document_term_option": {
+        "ko": "문서 '{document}'의 '{word}'",
+        "en": "'{word}' in the document '{document}'",
+        "ja": "文書「{document}」の「{word}」",
+    },
     "same_definition": {
         "ko": " (데이터의 '{word}'와 같음)",
         "en": " (same as '{word}' in the data)",

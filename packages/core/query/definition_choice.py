@@ -263,3 +263,55 @@ def used_definition_notes(snapshot: KnowledgeSnapshot, question: str) -> list[No
         )
         for d in _usable(snapshot, question)
     ]
+
+
+# The most a question back offers of the documents' definitions its term is about.
+_DOCUMENT_OPTIONS = 2
+# Words shared with the term (its tokens) a definition needs to be offered for it.
+_SHARED_WORDS = 2
+
+
+def document_options(snapshot: KnowledgeSnapshot, term: str) -> list[Option]:
+    """The documents' usable definitions a question back about `term` offers, beside its
+    own options: those whose word and meaning share the most of the term's words (BM25),
+    at least _SHARED_WORDS of them, the best first. "재무 사전 검토" is no document's word,
+    but the document's "재무팀 거래 위험 검토" is about it: offered, never applied, so the
+    person says whether it is what they meant. Picked, its meaning is the document's
+    definition as the catalog reads it (term_from_option)."""
+    from core.query.linking import Bm25, tokens
+
+    held: list[DocumentDefinition] = getattr(snapshot, "_document_definitions", None) or []
+    usable = {
+        str(i): d
+        for i, d in enumerate(held)
+        if d.usable and d.structure and not _codes_alone(d.structure) and d.word.strip()
+    }
+    asked_words = set(tokens(term))
+    if not usable or not asked_words:
+        return []
+    said = {i: tokens(f"{d.word} {d.meaning}") for i, d in usable.items()}
+    ranked = [
+        usable[i]
+        for i, score in Bm25(said).rank(term)
+        if score > 0 and len(asked_words & set(said[i])) >= _SHARED_WORDS
+    ]
+    options = []
+    for d in ranked[:_DOCUMENT_OPTIONS]:
+        structure = StructuredDefinition.model_validate(d.structure)
+        name = d.document_name or d.document_id
+        columns = {c.column for c in structure.conditions} | {
+            x for c in structure.comparisons for x in (c.column, c.other)
+        }
+        options.append(
+            Option(
+                label=asked("document_term_option", options="", word=d.word, document=name)[:120],
+                description=d.meaning[:300],
+                meaning=(
+                    f"자료 기준(미승인), 문서 '{name}'의 '{d.word}' 정의: {d.meaning} "
+                    f"[카탈로그로: {described(snapshot, structure)}]"
+                ),
+                refers=[TermRef(table=structure.table, column=c) for c in sorted(columns)]
+                or [TermRef(table=structure.table)],
+            )
+        )
+    return options
