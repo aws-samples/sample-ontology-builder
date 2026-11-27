@@ -24,6 +24,7 @@ def test_only_registered_evaluations_can_reach_the_dispatcher(monkeypatch, actio
     [
         {"result_key": "ops-results/side-effect.json"},
         {"model_id": "unapproved"},
+        {"engine": "llm_membership"},
         {"sql": "SELECT * FROM other.data"},
         {"split": True},
         {"changes": []},
@@ -62,3 +63,17 @@ def test_registered_evaluation_keeps_project_fencing_and_actual_lambda_deadline(
     gate.return_value = False
     assert evaluation_worker.handler(event, context) == {"skipped": "project.deleted"}
     run.assert_not_called()
+
+
+@pytest.mark.parametrize(("engine", "writes"), [("unknown", True), ("llm_membership", False)])
+def test_an_operators_engine_for_one_run_is_one_the_deployment_could_run(
+    monkeypatch, engine, writes
+):
+    monkeypatch.setattr(
+        analysis_worker, "get_settings", lambda: SimpleNamespace(membership_writes=writes)
+    )
+    built = Mock(side_effect=AssertionError("must refuse before reading the knowledge"))
+    monkeypatch.setattr(analysis_worker, "_runner_at", built)
+    with pytest.raises(ValueError):
+        analysis_worker._evaluate({"project_id": "p", "cases": [], "engine": engine})
+    built.assert_not_called()

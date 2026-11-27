@@ -690,7 +690,20 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     project_id = event["project_id"]
     cases = [EvalCase.model_validate(c) for c in event["cases"]]
     settings = get_settings()
+    engine = event.get("engine")
+    if engine:
+        from core.query.engines import ENGINES
+
+        # Who writes the spec for this run alone (an engine measured before it is made the
+        # deployment's): one the deployment could run, the membership writer only where
+        # its writes are on, as Settings holds the deployment's own.
+        if engine not in ENGINES:
+            raise ValueError(f"engine {engine!r} is not one of {sorted(ENGINES)}")
+        if engine == "llm_membership" and not settings.membership_writes:
+            raise ValueError("llm_membership requires KNORIA_MEMBERSHIP_WRITES=1")
     runner = _runner_at(project_id, event.get("version"))
+    if engine:
+        runner = replace(runner, spec_engine=engine)
     if event.get("split") is not None:
         # The operator's for this run alone (a flag change measured before it is made): a
         # copy, the runner the worker keeps for users' questions as it is.
