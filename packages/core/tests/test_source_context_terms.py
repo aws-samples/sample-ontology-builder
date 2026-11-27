@@ -240,3 +240,29 @@ def test_a_scoped_reader_sees_a_linked_term_on_what_they_may_see_only():
     assert "uploaded" not in by_term(seen.terms)
     view = runtime_view(seen, [rev], whole=False)
     assert "db.orders" not in str(view)
+
+
+def test_a_merged_term_asks_for_criteria_only_where_the_meaning_it_keeps_does():
+    """The tenant's customerId, defined plainly, shares the word with a deletion record's
+    customerId that two materials word differently (two alternatives, criteria asked):
+    merged, the term keeps the plain definition and asks nothing; the member's alternatives
+    stay its own for review. A word whose kept meaning is still to choose asks as before."""
+    from core.source_context.model import TermChoice
+    from core.source_context.terms import OTHER_DEFINITION, merged
+
+    plain = TermChoice(
+        term="customerId (tenants)",
+        meaning="고객사 기본 주키",
+        synonyms=["customerId"],
+    )
+    worded_twice = TermChoice(
+        term="deleteInformation.customerId",
+        meaning=f"고객사 ID{OTHER_DEFINITION}고객사의 고유 ID",
+        synonyms=["customerId"],
+        requirement="definition_required",
+    )
+    [term] = merged([plain, worded_twice])
+    assert term.term == "customerId (tenants)" and term.requirement == "definition"
+    assert "deleteInformation.customerId" in term.synonyms
+    [alone] = merged([worded_twice])
+    assert alone.requirement == "definition_required"
