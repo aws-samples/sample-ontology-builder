@@ -895,6 +895,11 @@ class TermKnowledge(Persisted):
     structure: DefinitionStructure | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # A source's definition of its own data (a collection named by its name, a field of
+    # one), not a name grouping collections by their service or group: its refers are the
+    # tables it is about, and it is no scope of them (concept_roles.scope_terms). Additive:
+    # a release that does not know it reads the term as before.
+    describes_tables: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class MeaningDecision(Persisted):

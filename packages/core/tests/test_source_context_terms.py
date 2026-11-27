@@ -266,3 +266,37 @@ def test_a_merged_term_asks_for_criteria_only_where_the_meaning_it_keeps_does():
     assert "deleteInformation.customerId" in term.synonyms
     [alone] = merged([worded_twice])
     assert alone.requirement == "definition_required"
+
+
+def test_a_definition_of_a_collection_s_own_data_is_no_scope_of_its_tables():
+    from core.knowledge.concept_roles import scope_terms, service_groups
+
+    # "orders" names its collection by the collection's own name, "id (carts)" a field of
+    # one: each defines that data. "Shop" names the collections by their service.
+    orders = TermChoice(term="orders", meaning="주문 문서 하나가 한 행", collections=["orders"])
+    field = TermChoice(
+        term="id (carts)",
+        meaning="장바구니의 id는 주키이며 orders와 carts를 잇는다",
+        collections=["orders", "carts"],
+        synonyms=["id", "carts"],
+    )
+    found, _ = projected([SHOP, orders, field])
+    terms = by_term(found.terms)
+    assert terms["orders"].describes_tables and terms["id (carts)"].describes_tables
+    assert not terms["Shop"].describes_tables
+    # Still the tables they are about, for linking...
+    assert [r.table for r in terms["orders"].refers] == ["db.orders"]
+    # ...but no scope: a question naming "id" is not narrowed to them, and services
+    # holding one kind of record are not joined into one by it.
+    assert [t.term for t in scope_terms(found)] == ["Shop"]
+    assert {g.name for g in service_groups(found).values()} == {"Shop"}
+
+
+def test_a_group_or_listed_service_name_groups_the_collections_it_names():
+    from core.source_context.terms import groups_collections
+
+    listed = Collection(id="x", name="users", service="jme, jc", group="Common")
+    assert groups_collections(["jc"], [listed])
+    assert groups_collections(["Common"], [listed])
+    assert groups_collections(["KE", "JFM"], [Collection(id="y", name="devices", group="KE")])
+    assert not groups_collections(["users", "customerId"], [listed])

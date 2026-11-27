@@ -69,6 +69,23 @@ def scope_targets(words: list[str], collections: list[Collection]) -> list[str]:
     ]
 
 
+def groups_collections(words: list[str], collections: list[Collection]) -> bool:
+    """Whether the words name some of the collections by their service or group (each
+    one of a listed "A, B"), as scope_targets matches them: a service's or a group's
+    term. Words naming collections only by their own name ("devices", "X (tenants)")
+    define that data, and group nothing."""
+    keys = {normalized(w) for w in words if normalized(w)}
+    return any(
+        keys
+        & (
+            {normalized(c.service), normalized(c.group)}
+            | {normalized(v) for v in LISTED.split(c.service)}
+        )
+        - {""}
+        for c in collections
+    )
+
+
 def unique_synonyms(term: str, synonyms: list[str]) -> list[str]:
     """Use the confirmation rule, preserving the first spelling of each word."""
     seen = {normalized(term)}

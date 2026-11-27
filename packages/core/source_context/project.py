@@ -16,7 +16,7 @@ from core.source_context.code_table import merged, split
 from core.source_context.match import names_scope
 from core.source_context.model import BoundContext, Claim, Revision, TermChoice
 from core.source_context.model import Collection as ContextCollection
-from core.source_context.terms import LISTED, OTHER_DEFINITION
+from core.source_context.terms import LISTED, OTHER_DEFINITION, groups_collections, name_parts
 from core.sources.catalog import Catalog, SourceValueLabel
 from core.sources.comment_codes import comment_labels, with_comment_labels
 
@@ -417,6 +417,7 @@ def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeS
     }
     labelled: dict[tuple[str, str], dict[str, ValueLabel]] = defaultdict(dict)
     references = _ContextRefs(tables)
+    by_id = {c.id: c for c in context.collections}
     for choice in context.terms:
         if choice.term in terms:
             continue
@@ -428,11 +429,14 @@ def apply_context(snapshot: KnowledgeSnapshot, revision: Revision) -> KnowledgeS
                 labelled[ref.table or "", ref.column or ""].setdefault(
                     value, ValueLabel(meaning=choice.meaning[:500])
                 )
+        about = [by_id[c] for c in choice.collections if c in by_id]
         terms[choice.term] = TermKnowledge(
             term=choice.term,
             meaning=choice.meaning,
             refers=refs,
             synonyms=choice.synonyms,
+            describes_tables=bool(about)
+            and not groups_collections([*name_parts(choice.term), *choice.synonyms], about),
             source=context_source(revision),
             added_by=revision.created_by,
             added_at=revision.created_at,
