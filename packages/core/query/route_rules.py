@@ -6,9 +6,10 @@ column it reads the attribute from, the one relation from the rows to that colum
 and the concept the column is of. A spec counting those rows whose condition or breakdown is
 on another column of that concept (the rented copy's store, inventory.store_id) reads it as
 the rule says: the rule's column, through its relation, said as the relation used
-(join.selected) and as the document's (document.route). A reference whose relation is given
-(a person's choice, one the spec names) is left as it is; so is everything where the rule's
-relation no longer holds (its joins changed since it was read).
+(join.selected) and as the document's (document.route), whatever relation the model wrote
+for it (2026-11-28: it wrote the rented copy's). A spec replayed (a person's chosen relation
+applied to it) is not read here (answer); nor is anything where the rule's relation no longer
+holds (its joins changed since it was read).
 """
 
 from dataclasses import dataclass
@@ -75,7 +76,7 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
     notes: list[Note] = []
 
     def read(ref: Condition | Dimension) -> Condition | Dimension:
-        if ref.via or not ref.table or not ref.column:
+        if not ref.table or not ref.column:
             return ref
         concept = bound.get((ref.table, ref.column))
         rule = next(
