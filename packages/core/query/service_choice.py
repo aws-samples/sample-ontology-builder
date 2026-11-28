@@ -147,7 +147,17 @@ def service_names(snapshot: KnowledgeSnapshot, tables: Sequence[str]) -> list[st
         if not holding:
             return None
         best = min(holding, key=lambda t: (t.meaning.startswith(GROUP_MEANING), -len(t.refers)))
-        names.append(best.term)
+        # A person's or a document's name holding it and others too says what it is of
+        # ("JAI · jdai-be", JAI holding security-center's tables as well).
+        broader = [
+            t
+            for t in terms
+            if any(r.table == table for r in t.refers)
+            and not t.meaning.startswith(GROUP_MEANING)
+            and len(t.refers) > len(best.refers)
+        ]
+        of = max(broader, key=lambda t: len(t.refers)) if broader else None
+        names.append(f"{of.term} · {best.term}" if of else best.term)
     return names
 
 

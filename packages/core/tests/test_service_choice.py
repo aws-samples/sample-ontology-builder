@@ -1161,6 +1161,12 @@ def test_a_service_is_named_by_the_broadest_term_telling_it_apart_a_person_s_fir
     )  # fmt: skip
     named = service_names(knowing(person), ["dw.alpha_devices", "dw.bravo_devices"])
     assert named == ["Main", "Bravo"]
+    # A person's name holding both says what each is of.
+    family = person.model_copy(
+        update={"term": "Suite", "refers": [TermRef(table=f"dw.{s}_devices") for s in SERVICES]}
+    )
+    named = service_names(knowing(family), ["dw.alpha_devices", "dw.bravo_devices"])
+    assert named == ["Suite · Alpha", "Suite · Bravo"]
     assert service_names(knowing(), ["dw.alpha_devices", "dw.nowhere"]) is None
 
 
