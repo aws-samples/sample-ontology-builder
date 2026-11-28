@@ -1372,7 +1372,7 @@ def held_apart(
             # A service that has the id's column but could not be measured may hold it as
             # well: which of them is asked, those it holds and those not told.
             asked = {**holders, **{s: (tables[s][0], "") for s in maybe}}
-            services_ = [Service(name, (name,), frozenset({t})) for name, (t, _) in asked.items()]
+            services_ = _holding_services(snapshot, asked)
             concept = next((m.label for m in spec.measures if m.label), "")
             return None, _ask(concept or values[0], services_, note_names(snapshot)), None
         apart = _apart(snapshot, spec, c, holders)
@@ -1405,10 +1405,25 @@ def held_apart(
                     ),
                 )
             return apart, None, note("service.each", services=services)
-        services_ = [Service(name, (name,), frozenset({t})) for name, (t, _) in holders.items()]
+        services_ = _holding_services(snapshot, holders)
         concept = next((m.label for m in spec.measures if m.label), "")
         return None, _ask(concept or values[0], services_, note_names(snapshot)), None
     return None, None, None
+
+
+def _holding_services(
+    snapshot: KnowledgeSnapshot, holders: dict[str, tuple[str, str]]
+) -> list[Service]:
+    """The services holding an id, each one table, called as a service question calls
+    them (service_names: JAI, not jdai-be), matched still by their own term too."""
+    found = [(name, table) for name, (table, _) in holders.items()]
+    called = service_names(snapshot, [t for _, t in found])
+    if called is None or len(set(called)) != len(called):
+        called = [name for name, _ in found]
+    return [
+        Service(shown, tuple(dict.fromkeys((shown, name))), frozenset({table}))
+        for shown, (name, table) in zip(called, found, strict=True)
+    ]
 
 
 def _excluded(service: str, question: str) -> bool:
