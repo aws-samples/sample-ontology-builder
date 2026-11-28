@@ -151,7 +151,7 @@ def term_alternatives(materials: list[Material]) -> dict[str, list[TermChoice]]:
     }
 
 
-_GROUP_MEANING = "자료가 컬렉션을 묶은 "
+GROUP_MEANING = "자료가 컬렉션을 묶은 "
 
 
 def group_terms(materials: list[Material], known: set[str]) -> list[TermChoice]:
@@ -180,7 +180,7 @@ def group_terms(materials: list[Material], known: set[str]) -> list[TermChoice]:
         result.append(
             TermChoice(
                 term=word[:200],
-                meaning=f"{_GROUP_MEANING}{'·'.join(sorted(named))} 이름: {word}"[:4000],
+                meaning=f"{GROUP_MEANING}{'·'.join(sorted(named))} 이름: {word}"[:4000],
                 synonyms=unique_synonyms(word, name_parts(word))[:30],
                 collections=ids,
                 citation=citation,
@@ -226,7 +226,7 @@ def merged(terms: list[TermChoice]) -> list[TermChoice]:
         best = min(
             group,
             key=lambda t: (
-                t.meaning.startswith(_GROUP_MEANING),
+                t.meaning.startswith(GROUP_MEANING),
                 OTHER_DEFINITION in t.meaning,
                 -len(t.citations),
                 len(name_parts(t.term)),
