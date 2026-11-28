@@ -95,6 +95,18 @@ class RelatedRows(BaseModel):
     )
 
 
+class ReadThrough(BaseModel):
+    """Which column a rule says an attribute of some rows is read from ("대여의 지점은 처리한
+    직원의 소속 매장"): the rows, and the column of another table (or theirs) it is."""
+
+    rows: str = Field(description="database.table whose rows the rule says it of (the rentals)")
+    table: str = Field(description="database.table holding the value it is read from")
+    column: str = Field(description="that table's column (the handling staff's store)")
+    name: str = Field(
+        description="the attribute of those rows in the document's words ('대여의 지점')"
+    )
+
+
 class StructuredDefinition(BaseModel):
     mapped: bool = Field(description="true only when every part maps onto the catalog")
     unmapped: list[str] = Field(default=[], description="the parts with no column to say them")
@@ -111,6 +123,16 @@ class StructuredDefinition(BaseModel):
     assigns: str = Field(
         default="",
         description="of a rule with no word: the class or assignee it assigns, its words",
+    )
+    # Of a rule with no word saying which column an attribute of some rows is read from.
+    # Additive: empty, a structure is keyed and stored as it was.
+    reads: list[ReadThrough] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        description=(
+            "of a rule with no word saying through which relation an attribute of some "
+            "rows is read: for each table whose rows it names, the column it is read from"
+        ),
     )
 
 
@@ -406,6 +428,11 @@ def within(
     for r in found.related_rows:
         if not has(r.table, r.time_column):
             missing.append(f"{r.table}.{r.time_column or ''}")
+    for read in found.reads:
+        if not has(read.rows, None):
+            missing.append(f"{read.rows}.")
+        if not has(read.table, read.column):
+            missing.append(f"{read.table}.{read.column}")
     if not missing:
         return found
     return found.model_copy(

@@ -22,6 +22,12 @@ itself says, never as a column's name suggests:
   says follows for those rows (a further review, a procedure after it) is no condition
   on them and is left out. A rule assigning no class or assignee by conditions (a
   procedure or a schedule alone) has no assigns: mapped false, its words in unmapped.
+- reads: given a rule and no word saying through which relation an attribute of some
+  rows is read ("대여와 결제의 지점은 처리한 직원의 소속 매장으로 본다"), for each table
+  whose rows it names (the rentals, the payments): rows, the table and column the value
+  is read from (the staff's store column), and the attribute of those rows in the
+  document's words ("대여의 지점"). Nothing else is recorded for such a rule (no table, no
+  aggregation): mapped true when each read maps.
 - related_rows: a requirement that rows of another table exist for it ("at least one
   purchase order in the last 6 months"): that table, its conditions, and within_days
   with the time column it is counted on; or that none exist ("no rental in the last 90

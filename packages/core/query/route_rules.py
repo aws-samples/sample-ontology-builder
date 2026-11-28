@@ -1,0 +1,114 @@
+"""The relation a document says an attribute of some rows is read through ("대여와 결제의
+지점은 처리한 직원의 소속 매장으로 본다"), applied to a spec reading that attribute another way.
+
+A rule of this kind is kept with its reads (document_definitions._of_reads): the rows, the
+column it reads the attribute from, the one relation from the rows to that column's table,
+and the concept the column is of. A spec counting those rows whose condition or breakdown is
+on another column of that concept (the rented copy's store, inventory.store_id) reads it as
+the rule says: the rule's column, through its relation, said as the relation used
+(join.selected) and as the document's (document.route). A reference whose relation is given
+(a person's choice, one the spec names) is left as it is; so is everything where the rule's
+relation no longer holds (its joins changed since it was read).
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.notes import Note, note
+from core.query.spec import Condition, Dimension, QuerySpec
+
+
+@dataclass(frozen=True)
+class Route:
+    rows: str
+    concept: str
+    table: str
+    column: str
+    via: tuple[str, ...]
+    document: str
+
+
+def routes(snapshot: KnowledgeSnapshot) -> list[Route]:
+    """The documents' route rules held for questions, whose relation still holds."""
+    joins = {j.id for j in snapshot.joins}
+    found = []
+    for d in getattr(snapshot, "_document_definitions", None) or []:
+        structure: dict[str, Any] = d.structure or {}
+        if not d.usable or structure.get("table"):
+            continue
+        for read in structure.get("reads", []):
+            via = tuple(read.get("via") or ())
+            if not read.get("concept") or not all(j in joins for j in via):
+                continue
+            found.append(
+                Route(
+                    rows=read["rows"],
+                    concept=read["concept"],
+                    table=read["table"],
+                    column=read["column"],
+                    via=via,
+                    document=d.document_name or d.document_id,
+                )
+            )
+    return found
+
+
+def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
+    metrics = {m.id: m.table for m in snapshot.metrics}
+    return {m.table or metrics.get(m.metric or "", "") for m in spec.measures} - {""}
+
+
+def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, list[Note]]:
+    """`spec` with each condition and breakdown on another column of a rule's concept, of
+    rows the rule is of, read through the rule's column and relation; and what was so."""
+    rules = routes(snapshot)
+    if not rules or not spec.answerable:
+        return spec, []
+    counted = _counted(snapshot, spec)
+    bound = {
+        (b.table, b.columns[0]): c.name
+        for c in snapshot.concepts
+        for b in c.bindings
+        if b.aligned and len(b.columns) == 1
+    }
+    notes: list[Note] = []
+
+    def read(ref: Condition | Dimension) -> Condition | Dimension:
+        if ref.via or not ref.table or not ref.column:
+            return ref
+        concept = bound.get((ref.table, ref.column))
+        rule = next(
+            (
+                r
+                for r in rules
+                if r.concept == concept
+                and r.rows in counted
+                and (r.table, r.column) != (ref.table, ref.column)
+            ),
+            None,
+        )
+        if rule is None:
+            return ref
+        notes.append(
+            note(
+                "document.route",
+                reference=ref.label if isinstance(ref, Dimension) and ref.label else ref.column,
+                document=rule.document,
+            )
+        )
+        return ref.model_copy(
+            update={"table": rule.table, "column": rule.column, "via": list(rule.via)}
+        )
+
+    changed = spec.model_copy(
+        update={
+            "filters": [read(f) for f in spec.filters],
+            "dimensions": [read(d) for d in spec.dimensions],
+            "measures": [
+                m.model_copy(update={"filters": [read(f) for f in m.filters]})
+                for m in spec.measures
+            ],
+        }
+    )
+    return (changed, notes) if notes else (spec, [])

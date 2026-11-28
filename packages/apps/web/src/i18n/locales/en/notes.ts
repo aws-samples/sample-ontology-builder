@@ -113,6 +113,10 @@ export default {
     inherited_row_day: '{{table}} was read as it stood on each row’s own day.',
     hidden_rule: 'Rows a rule excludes by data you may not see are left out as well.',
   },
+  document: {
+    route:
+      "{{reference}}: read as the rule of the document '{{document}}' says (source-based, not approved).",
+  },
   join: {
     selected: '{{reference}}: calculated using the {{relationship}} relationship.',
     newest_day:

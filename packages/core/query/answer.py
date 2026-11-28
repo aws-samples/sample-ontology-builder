@@ -1244,6 +1244,12 @@ def _spec_path(
         # they allow is asked, never lost to it.
         sense_refused = reading.refused
         spec = reading.spec
+        # An attribute a document says is read through another relation (route_rules):
+        # read so, said as the document's.
+        from core.query.route_rules import routed
+
+        spec, route_said = routed(state.snapshot, spec)
+        period_said = [*period_said, *route_said]
         result.spec = spec
         if not spec.answerable and spec.clarify:
             from core.query.partitioned_scope import resolved_clarification
