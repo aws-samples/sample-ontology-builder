@@ -11,6 +11,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
 from core.query.relative_days import YEAR_PICKED, picked_year
+from core.query.spec import Clarification
 from core.query.terms import term_from_option
 
 log = logging.getLogger(__name__)
@@ -60,18 +61,18 @@ def chosen_of(turns: list[Question], question: Question) -> list[str]:
             continue
         refers = option.refers
         valued = [r for r in refers if r.table and r.column and r.values]
+        own = {r.table for r in valued if r.table is not None}
+        if valued and len(own) == 1 and _tables_apart(clarification):
+            # The options are one reading on several tables (a game's churned users, each
+            # game's table an option): what was picked is that table, or the family is
+            # asked again (2026-11-28); its values are each option's alike.
+            found.append(own.pop())
+            continue
         if valued:
             # A reading of a term's values (matched_values): its exact values next time.
             from core.query.matched_values import chosen_marker
 
             found.extend(chosen_marker(r, clarification.term) for r in valued)
-            # Its values on one table, where the options were of several (a game's
-            # churned users, each game's table an option): that table is picked too, or
-            # the family is asked again (2026-11-28, a game picked was asked once more).
-            own = {r.table for r in valued}
-            offered = {r.table for o in clarification.options for r in o.refers if r.table}
-            if len(own) == 1 and len(offered) > 1:
-                found.append(own.pop())
             continue
         tables = [r.table for r in refers if r.table]
         if len(tables) == 1:
@@ -80,6 +81,16 @@ def chosen_of(turns: list[Question], question: Question) -> list[str]:
             # "범위마다 따로 보기": every member apart (alike_tables.EACH).
             found.append(EACH + ",".join(sorted(tables)))
     return found
+
+
+def _tables_apart(clarification: Clarification) -> bool:
+    """Whether the options read the same values each on a table of its own: they differ in
+    their table alone."""
+    readings = {
+        (r.column, tuple(r.values)) for o in clarification.options for r in o.refers if r.values
+    }
+    tables = {r.table for o in clarification.options for r in o.refers if r.table}
+    return len(readings) == 1 and len(tables) > 1
 
 
 def _summary(question: Question) -> str:

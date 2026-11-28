@@ -106,9 +106,10 @@ def test_a_year_picked_is_kept_for_the_conversation():
     assert chosen_of([asked, picked], turn("q3", 2)) == [f"{YEAR_PICKED}2012"]
 
 
-def test_an_option_reading_values_of_one_of_several_tables_picks_that_table_too():
-    """The options were each game's table, read by a value (its churned users): the game
-    picked is its table, or the family is asked again."""
+def test_options_differing_in_their_table_alone_pick_the_table():
+    """The options were each game's table, read by one value (its churned users): the game
+    picked is its table, or the family is asked again; a reading of values differing
+    between the options stays a reading."""
     from core.query.matched_values import VALUES
 
     asked = turn("q1", 0)
@@ -118,5 +119,7 @@ def test_an_option_reading_values_of_one_of_several_tables_picks_that_table_too(
         for g in ("alpha", "bravo")
     ]
     picked = turn("q2", 1, reply=TermAnswer(question_id="q1", option=1))
-    marker, table = chosen_of([asked, picked], turn("q3", 2))
-    assert marker.startswith(VALUES) and table == "dw.bravo_user_mst"
+    assert chosen_of([asked, picked], turn("q3", 2)) == ["dw.bravo_user_mst"]
+    asked.answer.clarification.options[0].refers[0].values = ["NEW"]
+    [marker] = chosen_of([asked, picked], turn("q3", 2))
+    assert marker.startswith(VALUES)
