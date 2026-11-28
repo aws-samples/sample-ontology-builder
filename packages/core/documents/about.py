@@ -30,10 +30,12 @@ MOST_NAMES = 20
 
 class About(BaseModel):
     summary: str = Field(description="What the document is about, two sentences")
+    # Not bounded in the schema: a long list is cut here, not refused (a FAQ page names
+    # its every product, 2026-11-29).
     names: list[str] = Field(
         default=[],
-        max_length=MOST_NAMES,
-        description="The names it is about, copied exactly as the document writes them",
+        description=f"The names it is about, at most {MOST_NAMES}, the most central first, "
+        "copied exactly as the document writes them",
     )
 
 
@@ -93,8 +95,7 @@ def about(
                     error = str(invalid)[:300]
                     continue
                 names = [n.strip() for n in found.names if n.strip() and n.strip() in said]
-                return "\n".join(
-                    x for x in (found.summary.strip(), " · ".join(dict.fromkeys(names))) if x
-                )
+                names = list(dict.fromkeys(names))[:MOST_NAMES]
+                return "\n".join(x for x in (found.summary.strip(), " · ".join(names)) if x)
         error = error or "no tool call"
     raise AboutFailed(f"what the document is about was not said: {error}")

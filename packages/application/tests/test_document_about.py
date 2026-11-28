@@ -110,3 +110,13 @@ def test_without_an_about_model_a_page_read_by_code_calls_no_model():
     client = Client(None)
     analysis = published(client, about_model="")
     assert client.asked == [] and analysis.summary.startswith("Reset")
+
+
+def test_a_page_naming_more_than_the_most_names_is_cut_not_refused():
+    from core.documents.about import MOST_NAMES, about
+    from core.documents.model import Segment
+
+    words = [f"Name{n}" for n in range(MOST_NAMES + 5)]
+    page = Segment(index=0, kind="section", text=" ".join(words))
+    said = about("t", [page], Client({"summary": "요약.", "names": words}).converse, "m", "ko")
+    assert said == "요약.\n" + " · ".join(words[:MOST_NAMES])
