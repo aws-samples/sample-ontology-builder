@@ -269,9 +269,10 @@ def _search(service, embedding):
     return search, memory
 
 
-def test_a_collection_is_ranked_whole_by_one_query_of_the_search_index(service):
+def test_a_collection_is_ranked_whole_by_one_filter_of_the_search_index(service):
     def embedding(text, purpose):
-        return [1.0, 0.0] if "enroll" in text.lower() else [0.0, 1.0]
+        # The devices document (its card too) is about enrolling.
+        return [1.0, 0.0] if "enroll" in text.lower() or "devices" in text else [0.0, 1.0]
 
     head, item = prepared(
         service,
@@ -292,12 +293,14 @@ def test_a_collection_is_ranked_whole_by_one_query_of_the_search_index(service):
     assert found["matches"][0]["source"]["collection_id"] == head.id
     # One query, filtered to the project and the collection's current documents.
     current = {f"{d.id}#{d.analysis_version}" for d in service.visible("p")}
-    [(_, query)] = memory.queries
+    # One query of its passages (and one of the same documents' cards).
+    [(_, query), (_, cards)] = memory.queries
     assert query.filter.parts[0].value == "p" and set(query.filter.parts[1].values) == current
+    assert cards.filter.parts[1] == query.filter.parts[1]
     # A project-wide search asks for the collection's documents beside its own.
     memory.queries.clear()
     assert search.search("p", "never enrolled", limit=1)["matches"][0]["name"] == "z_devices.md"
-    [(_, query)] = memory.queries
+    [(_, query), _] = memory.queries
     assert current <= set(query.filter.parts[1].values)
     with pytest.raises(LookupError):
         search.search("p", "never enrolled", collection_id="different")

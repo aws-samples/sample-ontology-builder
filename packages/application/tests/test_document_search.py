@@ -35,6 +35,13 @@ def service():
     return search
 
 
+def _of_cards(query):
+    """Whether a query is the one for the documents' cards (segment CARD)."""
+    from application.search.search_index import Eq
+
+    return Eq("segment", module.CARD) in query.filter.parts
+
+
 def indexed(search, project, id, text, version=1, *, publish=True):
     document = Document(
         project_id=project,
@@ -89,7 +96,17 @@ def test_records_carry_their_ids_as_filters_their_place_and_their_words():
     search = service()
     indexed(search, "project", "document", "x" * 4000)
     keys = sorted(search.items)
-    assert keys == ["project#document#1#0", "project#document#1#1", "project#document#1#2"]
+    # Its three chunks, and its card last.
+    assert keys == [f"project#document#1#{n}" for n in range(4)]
+    card = search.items["project#document#1#3"]
+    assert card.fields["segment"] == module.CARD
+    # No source hash: a release before cards drops it as a hit it cannot place, never
+    # reading a segment of it.
+    assert "source_sha256" not in card.fields
+    document = search.documents.get("project", "document")
+    hit = SearchHit(card.key, 1.0, card.fields)
+    assert module._placed("project", {"document": document}, hit) is None
+    assert module._carded("project", {"document": document}, hit) == document
     stored = search.items["project#document#1#1"]
     assert {k: v for k, v in stored.fields.items() if k not in {"text", "context"}} == {
         "project_id": "project",
@@ -149,7 +166,7 @@ def test_a_vector_of_another_project_under_an_allowed_documents_name_is_never_re
     assert all(q.filter.parts[0] == Eq("project_id", "project") for _, q in search.memory.queries)
     # Deleting one project's document leaves the other's of the same id.
     search.forget(search.documents.get("project", "shared-name"))
-    assert set(search.items) == {"other#shared-name#1#0"}
+    assert set(search.items) == {"other#shared-name#1#0", "other#shared-name#1#1"}
 
 
 def test_a_hit_the_index_returns_outside_its_filter_is_dropped(caplog):
@@ -166,7 +183,9 @@ def test_a_hit_the_index_returns_outside_its_filter_is_dropped(caplog):
         ),
         SearchHit("project#owned#1#0", 0.9, search.items["project#owned#1#0"].fields),
     ]
-    search.index_records = SearchIndex(search=lambda *_: SearchResult(meaning=leaked))
+    search.index_records = SearchIndex(
+        search=lambda _, query: SearchResult() if _of_cards(query) else SearchResult(meaning=leaked)
+    )
     [hit] = search.search("project", "policy")["matches"]
     assert hit["document_id"] == "owned" and hit["analysis_version"] == 1
     assert caplog.text.count("outside its query's filter") == 2
@@ -192,8 +211,9 @@ def test_a_version_indexed_before_it_is_published_is_not_searched_and_its_predec
     search.documents.put(published)
     quotes = [m["evidence"]["quote"] for m in search.search("project", "policy")["matches"]]
     assert quotes == ["New policy text."]
-    assert search.retire(published, 2) == 1
-    assert set(search.items) == {"project#policy#2#0"}
+    # Its one chunk and its card.
+    assert search.retire(published, 2) == 2
+    assert set(search.items) == {"project#policy#2#0", "project#policy#2#1"}
     # Again is free: the ledger says the version is retired.
     search.index_records = SearchIndex(search=search.memory.search)
     assert search.retire(published, 2) == 0
@@ -206,8 +226,8 @@ def test_retiring_never_touches_a_version_newer_than_the_one_published():
     indexed(search, "project", "policy", "Policy two.", version=2, publish=False)
     indexed(search, "project", "policy", "Policy three.", version=3, publish=False)
     attempt = document.model_copy(update={"processing_version": 3, "analysis_version": 2})
-    assert search.retire(attempt, 2) == 1
-    assert set(search.items) == {"project#policy#2#0", "project#policy#3#0"}
+    assert search.retire(attempt, 2) == 2
+    assert {k.rpartition("#")[0] for k in search.items} == {"project#policy#2", "project#policy#3"}
 
 
 def test_forgetting_a_document_deletes_every_version_a_failed_attempt_included():
@@ -217,8 +237,8 @@ def test_forgetting_a_document_deletes_every_version_a_failed_attempt_included()
     indexed(search, "project", "policy", "Policy two.", version=2, publish=False)
     indexed(search, "project", "other", "Another document.")
     failed = document.model_copy(update={"processing_version": 2})
-    assert search.forget(failed) == 2
-    assert set(search.items) == {"project#other#1#0"}
+    assert search.forget(failed) == 4
+    assert set(search.items) == {"project#other#1#0", "project#other#1#1"}
 
 
 def test_a_ledger_is_written_before_any_vector_so_a_stopped_run_is_deleted_too():
@@ -349,9 +369,12 @@ def test_many_documents_are_one_query_both_retrievals_under_one_filter():
         indexed(search, "project", f"doc-{n:03d}", f"policy {n}")
     search.memory.queries.clear()
     result = search.search("project", "policy", limit=20)
-    [(name, query)] = search.memory.queries
+    # The passages, then the documents' cards, under the same documents.
+    [(name, query), (_, cards)] = search.memory.queries
     assert name == DOCUMENTS and query.text == "policy" and query.vector is not None
     assert len(query.filter.parts[1].values) == 60
+    assert _of_cards(cards) and not _of_cards(query) and cards.vector == query.vector
+    assert cards.filter.parts[1] == query.filter.parts[1] and not cards.text
     assert len(result["matches"]) == 20
 
 
@@ -416,7 +439,7 @@ def test_a_document_indexed_only_in_the_earlier_shards_is_said_unavailable_until
     result = search.search("project", "policy")
     assert result["unavailable_documents"] == ["document"] and result["incomplete"]
     loaded = search.backfill(search.documents.get("project", "document"))
-    assert loaded == 1 and set(search.items) == {"project#document#1#0"}
+    assert loaded == 2 and set(search.items) == {"project#document#1#0", "project#document#1#1"}
     search.documents.put(
         document.model_copy(update={"search_indexed": True, "search_index": INDEXED})
     )
@@ -433,10 +456,10 @@ def test_backfill_loads_the_stored_vectors_without_embedding_again():
     before = {k: (list(v.vector), dict(v.fields)) for k, v in search.items.items()}
     search.items.clear()
     search.embed = lambda *_: pytest.fail("The shards hold the vectors")
-    assert search.backfill(document.model_copy(update={"search_indexed": True})) == 3
+    assert search.backfill(document.model_copy(update={"search_indexed": True})) == 4
     assert {k: (list(v.vector), dict(v.fields)) for k, v in search.items.items()} == before
     # Its ledger was written: the loaded chunks are deleted with the document.
-    assert search.forget(document) == 3 and not search.items
+    assert search.forget(document) == 4 and not search.items
 
 
 def test_backfill_refuses_shards_of_another_model():
@@ -461,12 +484,13 @@ def test_index_limit_stops_before_embedding_or_writing_a_vector(monkeypatch):
 
 def test_the_shards_keep_each_chunk_with_its_vector():
     search = service()
-    indexed(search, "project", "document", "x" * 5000)
+    document = indexed(search, "project", "document", "x" * 5000)
     prefix = "projects/project/documents/document/content/v0001/search"
     manifest = json.loads(search.files.get_json(f"{prefix}/manifest.json"))
-    assert manifest["format"] == "document-search-1" and manifest["chunks"] == 3
+    assert manifest["format"] == "document-search-1" and manifest["chunks"] == 4
     [shard] = [json.loads(search.files.get_json(f"{prefix}/00000.json"))]
-    assert len(shard) == 3 and all({"vector", "text", "context"} <= set(e) for e in shard)
+    assert len(shard) == 4 and all({"vector", "text", "context"} <= set(e) for e in shard)
+    assert shard[-1]["segment"] == module.CARD and search.has_card(document)
 
 
 def test_the_index_refuses_what_the_service_refuses():
@@ -539,8 +563,8 @@ def test_erasing_a_project_deletes_its_documents_vectors_before_its_files_and_no
     )
     projects.close("project")
     lines = eraser.erase("project")
-    assert "document vectors: 2" in lines
-    assert order == [("files", {"other#kept#1#0"})]
+    assert "document vectors: 4" in lines
+    assert order == [("files", {"other#kept#1#0", "other#kept#1#1"})]
 
 
 def test_a_page_is_found_by_what_its_analysis_read_and_the_concepts_in_it_cited_by_its_text():
@@ -610,7 +634,9 @@ def test_a_page_is_found_by_what_its_analysis_read_and_the_concepts_in_it_cited_
     search.documents.put(
         document.model_copy(update={"search_indexed": True, "search_index": marker})
     )
-    [record] = search.items.values()
+    [record, card] = search.items.values()
+    # What the document is about: its name, its summary and the things it names.
+    assert card.fields["text"] == f"{document.name}\n분기 실적 보고\n라이브운영팀"
     # What only the chart shows, and the team's other name, are what the page is found by.
     assert "4분기 170억" in record.fields["context"] and "LiveOps" in record.fields["context"]
     assert record.fields["text"] == text
@@ -630,6 +656,8 @@ def test_a_segment_is_cut_into_chunks_with_none_held_whole_in_the_one_before():
     indexed(search, "project", "long", "나" * (step + module.OVERLAP + 50))
     chunks = {}
     for record in search.items.values():
+        if record.fields["segment"] == module.CARD:
+            continue
         chunks.setdefault(record.fields["document_id"], []).append(
             (record.fields["start"], record.fields["end"])
         )
@@ -638,3 +666,37 @@ def test_a_segment_is_cut_into_chunks_with_none_held_whole_in_the_one_before():
         (0, module.CHUNK_SIZE),
         (step, step + module.OVERLAP + 50),
     ]
+
+
+def test_a_document_is_found_by_what_it_is_about_beside_its_passages_words():
+    """Three documents' passages say the same; the one whose card (what it is about, by
+    meaning) is the question's moves up: the cards are an order joined with the passages'."""
+    search = service()
+    # Only the card of c (its name first, then its summary) is of the question's meaning.
+    search.embed = lambda text, _purpose: (
+        [0.0, 1.0] if text.startswith("c.txt\n") or "매출" in text else [1.0, 0.0]
+    )
+    for name in ("a", "b", "c"):
+        indexed(search, "project", name, "See the policy page.")
+    order = [m["document_id"] for m in search.search("project", "매출 policy")["matches"]]
+    assert order == ["a", "c", "b"]
+    # A version indexed before cards were is searched by its passages alone.
+    for key in [k for k, r in search.items.items() if r.fields["segment"] == module.CARD]:
+        del search.items[key]
+    order = [m["document_id"] for m in search.search("project", "매출 policy")["matches"]]
+    assert order == ["a", "b", "c"]
+
+
+def test_a_card_search_that_does_not_answer_leaves_the_passages(caplog):
+    search = service()
+    indexed(search, "project", "guide", "Policy guide.")
+    real = search.index_records.search
+
+    def search_only_passages(name, query):
+        if _of_cards(query):
+            raise TimeoutError("cold")
+        return real(name, query)
+
+    search.index_records = SearchIndex(search=search_only_passages)
+    [hit] = search.search("project", "policy")["matches"]
+    assert hit["document_id"] == "guide" and "cards_unanswered" in caplog.text

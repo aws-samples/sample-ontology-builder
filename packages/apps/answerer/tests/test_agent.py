@@ -1330,8 +1330,8 @@ def test_agent_chat_finds_a_document_by_meaning_through_its_semantic_search(
     seen = json.dumps(routing.requests[1]["messages"])
     assert source in seen and "document-policy" in seen
     assert embedded[-1] == "TEXT_RETRIEVAL"
-    [query] = memory.queries
-    assert query[1].filter.parts[0].value == connected
+    # Its passages, then the documents' cards: both of the connected project.
+    assert [q[1].filter.parts[0].value for q in memory.queries] == [connected, connected]
 
 
 @pytest.mark.parametrize("changed_source", [False, True])

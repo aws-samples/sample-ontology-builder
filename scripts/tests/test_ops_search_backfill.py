@@ -50,7 +50,8 @@ def shard_only(search, project, id, status="analyzed"):
         content_version=1,
     )
     search.index(document, analysis, [segment])
-    search.index_records.delete(DOCUMENTS, [f"{project}#{id}#1#0"])
+    # Its chunk and its card.
+    search.index_records.delete(DOCUMENTS, [f"{project}#{id}#1#0", f"{project}#{id}#1#1"])
     search.documents.put(
         document.model_copy(update={"search_indexed": True, "search_index": "s3vectors-1"})
     )
@@ -87,8 +88,10 @@ def test_a_dry_run_counts_and_writes_nothing(world):
 def test_apply_loads_and_marks_and_again_is_free(world):
     search, memory = world
     totals = backfill_search(search.documents, search, ["project"], apply=True)
-    assert totals == {"documents": 2, "chunks": 2, "changed": 0, "failed": 0}
-    assert set(memory.items[DOCUMENTS]) == {"project#one#1#0", "project#two#1#0"}
+    assert totals == {"documents": 2, "chunks": 4, "changed": 0, "failed": 0}
+    assert set(memory.items[DOCUMENTS]) == {
+        f"project#{d}#1#{n}" for d in ("one", "two") for n in (0, 1)
+    }
     marked = {d.id: d.search_index for d in search.documents.list("project")}
     assert marked == {"one": INDEXED, "two": INDEXED, "failed": "s3vectors-1"}
     assert backfill_search(search.documents, search, ["project"], apply=True)["documents"] == 0
