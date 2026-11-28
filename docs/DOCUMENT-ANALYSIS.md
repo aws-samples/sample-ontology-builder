@@ -69,24 +69,6 @@ Excel 수식은 값으로 대체하지 않는다. 렌더링 중 계산된 결과
 기존 MCP `search_documents`의 기본 문자 검색은 유지한다. 원격 MCP와 첫 화면 에이전트 챗봇(answerer의 in-process MCP)이 같은 도구를 쓴다. `mode="semantic"`은 문서의
 원문 조각·제목·요약을 사용한 Nova 임베딩과 문자 점수를 결합한다.
 
-- 모델: `amazon.nova-2-multimodal-embeddings-v1:0`, 1024차원
-- 기본 리전: `us-east-1`
-- 조각은 Knoria-Data의 검색 컬렉션(OpenSearch Serverless NextGen, 인덱스 `documents-v1`)에
-  원문 글자·문맥·Nova 벡터와 함께 들어간다. 키는 `{project_id}#{document_id}#{analysis_version}#{chunk}`,
-  필터 필드는 `project_id`와 `document_version`(`{document_id}#{analysis_version}`)이다.
-- 검색은 프로젝트와 허용된 문서의 **현재** 버전으로 거른 한 질의에서 단어(BM25, nori·kuromoji
-  하위 필드)와 의미(k-NN)를 따로 받아 순위로 합친다(RRF, k=60). 점수를 더하지 않는다.
-- 새 버전은 실제 검색에 보인 뒤에만 검색 가능으로 표시한다(새로 고침 기본 5초에 기대지
-  않고 기록을 검색해 확인한다). 이전 버전의 기록은 공개 뒤에, 문서를 지우면 API가,
-  프로젝트를 지우면 worker의 eraser가 지운다.
-- 문서 기록의 `search_index`가 `opensearch-1`일 때만 검색한다. 이전 릴리스가 색인한 문서는
-  `knoria_ops search-backfill`로 조각에 저장된 벡터를 다시 임베딩하지 않고 옮긴다
-  (`docs/RUNBOOK.md` "검색 컬렉션").
-- 검색은 API 요청의 29초 안에서 끝나야 한다. 질의 임베딩과 벡터 질의는 짧은 시간
-  제한과 한 번의 재시도만 쓴다.
-- 반환 인용은 원문 해시와 위치를 다시 검사한다. 접근 범위도 모델 작업 전후 확인한다.
-- 의미 검색 결과의 `analysis_version`과 `source_revision`을 근거 조회에 함께 전달한다.
-
 ## 변환기와 설정
 
 `packages/apps/document-renderer`는 LibreOffice를 포함한 별도 이미지다.

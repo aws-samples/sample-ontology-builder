@@ -11,8 +11,11 @@ current analysis version, for the chunks its words find (BM25, with Korean and J
 analyzers beside the standard one: in a chunk's text or its context) and those its meaning
 finds (k-NN), under the same
 filter; the two orders are joined by rank (core.search.fusion), never by adding scores of
-different scales. Every hit's segment is then read to check its citation against the
-source as it is now.
+different scales. Each version's last record is its card (segment CARD): what the document
+is about (its name, summary and the things it names most), found by meaning in a second
+query under the same filter; the documents in the cards' order are joined by rank with the
+passages', each standing for its best passage. Every hit's segment is then read to check
+its citation against the source as it is now.
 
 A collection's documents (DocumentSource) are searched with the project's: the filter
 names each searchable document at its current version, so a document a newer import
@@ -58,6 +61,7 @@ from application.search.search_index import (
     All,
     Eq,
     In,
+    Not,
     SearchHit,
     SearchIndex,
     SearchQuery,
@@ -77,6 +81,11 @@ READING_CHARS = 2000
 CONCEPT_CHARS = 1500
 CONTEXT_CHARS = 4000
 MAX_CHUNKS = 10_000
+# A version's last record is its card (_card): no segment's, segment CARD.
+CARD = -1
+CARD_ENTITIES = 12
+# Documents the cards rank for one search, per result asked for.
+CARD_POOL = 4
 # The shards' format: each chunk with its vector (what loading another index reads).
 FORMAT = "document-search-1"
 # What Document.search_index says once the version's chunks are in the index and a search
@@ -147,6 +156,18 @@ def _found_in(analysis: DocumentAnalysis) -> dict[int, list[tuple[int, int, str]
 def _concepts(found: list[tuple[int, int, str]], start: int, end: int) -> list[str]:
     """Of a segment's things and sayings (_found_in), those in the chunk [start, end)."""
     return list(dict.fromkeys(text for at, to, text in found if at < end and start < to))
+
+
+def _card(document: Document, analysis: DocumentAnalysis) -> str:
+    """What the document is about, as one text: its name, what the analysis says it says, and
+    the things it names most (its entities by how often it mentions them). Found by meaning
+    as the document's own record (CARD), it ranks the documents for a question beside the
+    passages: a page of a guide whose words are English is found by the Korean of what it is
+    about (2026-11-28: R set MRR 0.70 -> 0.85, docs/local/architecture/ontology-12)."""
+    named = sorted(analysis.entities, key=lambda e: -len(e.mentions))[:CARD_ENTITIES]
+    return "\n".join(
+        x for x in (document.name, analysis.summary, " · ".join(e.name for e in named)) if x
+    )[:CONTEXT_CHARS]
 
 
 def _context(
@@ -293,11 +314,27 @@ class DocumentSearch:
                         "context": context,
                     }
                 )
+        if len(entries) >= MAX_CHUNKS:
+            raise ValueError("The document exceeds the semantic index bound")
+        card = _card(document, analysis)
+        entries.append(
+            {
+                # No source text's hash: a release before cards drops a hit without one
+                # (_placed) rather than read a segment of the card's.
+                "segment": CARD,
+                "start": 0,
+                "end": len(card),
+                "text": card,
+                "context": "",
+            }
+        )
         # Written before any vector: what deleting them takes, a run that stops included.
         self._write_ledger(project, document.id, version, len(entries))
         prefix = _prefix(project, document.id, version)
 
         def embedded(entry: dict[str, Any]) -> list[float]:
+            if entry["segment"] == CARD:
+                return self._vector(entry["text"], "GENERIC_INDEX")
             return self._vector(entry["context"] + "\n" + entry["text"], "GENERIC_INDEX")
 
         sample: list[str] = []
@@ -379,6 +416,19 @@ class DocumentSearch:
         ]
         return self.index(document, analysis, segments)
 
+    def has_card(self, document: Document) -> bool:
+        """Whether the current version's shards end with its card (_card): a version indexed
+        before cards were has none until it is indexed again (knoria_ops search-cards)."""
+        if not document.analysis_version:
+            return False
+        prefix = _prefix(document.project_id, document.id, document.analysis_version)
+        manifest = json.loads(self.files.get_json(f"{prefix}/manifest.json"))
+        shards = manifest.get("shards")
+        if type(shards) is not int or shards < 1:
+            return False
+        last = json.loads(self.files.get_json(f"{prefix}/{shards - 1:05d}.json"))
+        return bool(last) and last[-1].get("segment") == CARD
+
     @staticmethod
     def _record(
         document: Document,
@@ -401,7 +451,7 @@ class DocumentSearch:
                 "segment": entry["segment"],
                 "start": entry["start"],
                 "end": entry["end"],
-                "source_sha256": entry["source_sha256"],
+                **({"source_sha256": entry["source_sha256"]} if "source_sha256" in entry else {}),
                 "text": entry["text"],
                 "context": entry["context"],
             },
@@ -609,24 +659,32 @@ class DocumentSearch:
         # The page asked for and the ones before it: a cursor re-runs the same search.
         wanted = offset + limit
         size = min(MAX_SIZE, wanted * POOL)
-        result = self.index_records.search(
-            DOCUMENTS,
-            SearchQuery(
-                filter=All(
-                    (
-                        Eq("project_id", project),
-                        In(
-                            "document_version",
-                            tuple(_version(d.id, d.analysis_version or 0) for d in searchable),
-                        ),
-                    )
-                ),
-                text=query,
-                text_fields=("text", "context"),
-                vector=self._query_vector(project, query),
-                size=size,
-            ),
+        versions = In(
+            "document_version",
+            tuple(_version(d.id, d.analysis_version or 0) for d in searchable),
         )
+        vector = self._query_vector(project, query)
+        passages = SearchQuery(
+            filter=All((Eq("project_id", project), versions, Not(Eq("segment", CARD)))),
+            text=query,
+            text_fields=("text", "context"),
+            vector=vector,
+            size=size,
+        )
+        # The documents by what each is about (its card, by meaning): one order more.
+        cards = SearchQuery(
+            filter=All((Eq("project_id", project), versions, Eq("segment", CARD))),
+            vector=vector,
+            size=min(MAX_SIZE, wanted * CARD_POOL),
+        )
+        result = self.index_records.search(DOCUMENTS, passages)
+        # After the passages, on the instance that answered them (two at once start a cold
+        # one more often); one that does not answer leaves the passages as they are.
+        try:
+            carded = self.index_records.search(DOCUMENTS, cards).meaning
+        except Exception as error:
+            log.warning("document_search.cards_unanswered error=%s", type(error).__name__)
+            carded = []
         candidates: dict[str, tuple[Document, dict[str, Any]]] = {}
         orders: dict[str, list[str]] = {"words": [], "meaning": []}
         for retrieval, hits in (("words", result.words), ("meaning", result.meaning)):
@@ -637,7 +695,26 @@ class DocumentSearch:
                     continue
                 candidates[hit.key] = placed
                 orders[retrieval].append(hit.key)
-        fused = fuse(orders)
+        # The passages in one order, each document's best before any one's next (as a page
+        # shows them); and the documents by what each is about (their cards), each standing
+        # for its best passage: a document no passage of which was found is not added by
+        # its card alone. The two are joined by rank as the passages' two orders are:
+        # what a document is about weighs as much as the words of its passages.
+        found = by_document_turns(
+            [(item.score, *candidates[item.key], item.key) for item in fuse(orders)]
+        )
+        best: dict[str, str] = {}
+        for _, document, _, key in found:
+            best.setdefault(document.id, key)
+        about: list[str] = []
+        for hit in carded:
+            carded_document = _carded(project, allowed, hit)
+            if carded_document is None:
+                log.error("document search: a hit outside its query's filter was dropped")
+                continue
+            if (stands := best.get(carded_document.id)) is not None:
+                about.append(stands)
+        fused = fuse({"passages": [key for *_, key in found], "about": about})
         ranked = by_document_turns([(item.score, *candidates[item.key]) for item in fused])
         # One more than the page: whether another page follows.
         matches, changed = self._matches(project, ranked, wanted + 1)
@@ -735,20 +812,38 @@ class DocumentSearch:
         return matches, changed
 
 
-def by_document_turns(ranked: list[Candidate]) -> list[Candidate]:
+def by_document_turns[C: tuple[Any, ...]](ranked: list[C]) -> list[C]:
     """`ranked` (best first) with each document's best passage before any document's next:
     turn by turn, the documents in the order of their best. A few documents of many strong
     passages (a long spreadsheet the question's words fill) never push every other one
     out of a page (2026-11-28: a guide page that answered was 58th behind six files)."""
-    turns: dict[str, list[Candidate]] = {}
+    turns: dict[str, list[C]] = {}
     for candidate in ranked:
         turns.setdefault(candidate[1].id, []).append(candidate)
-    found: list[Candidate] = []
+    found: list[C] = []
     depth = 0
     while len(found) < len(ranked):
         found += [passages[depth] for passages in turns.values() if depth < len(passages)]
         depth += 1
     return found
+
+
+def _carded(project: str, allowed: dict[str, Document], hit: SearchHit) -> Document | None:
+    """The document a card hit is of, when it is a card of one the query allowed at its
+    version; None otherwise."""
+    fields = hit.fields
+    named = fields.get("document_id")
+    document = allowed.get(named) if isinstance(named, str) else None
+    if (
+        document is None
+        or fields.get("project_id") != project
+        or _whole(fields.get("analysis_version")) != document.analysis_version
+        or not hit.key.startswith(f"{project}#{document.id}#{document.analysis_version}#")
+        or _whole(fields.get("segment")) != CARD
+        or not math.isfinite(hit.score)
+    ):
+        return None
+    return document
 
 
 def _placed(

@@ -34,6 +34,10 @@ def add(commands: Commands) -> None:
     loading.add_argument("--apply", action="store_true", help="write; without, only count")
     loading.add_argument("--project", help="one project; every project without it")
     loading.set_defaults(handler=search_backfill)
+    carding = commands.add_parser("search-cards")
+    carding.add_argument("--apply", action="store_true", help="index; without, only count")
+    carding.add_argument("--project", help="one project; every project without it")
+    carding.set_defaults(handler=search_cards)
     commands.add_parser("search-smoke").set_defaults(handler=search_smoke)
     retokenizing = commands.add_parser("search-retokenize")
     retokenizing.add_argument("--apply", action="store_true", help="rewrite; without, only list")
@@ -241,6 +245,82 @@ def search_backfill(args: argparse.Namespace) -> None:
     )
     totals = backfill_search(documents, search, projects, apply=args.apply)
     print(json.dumps(totals), "" if args.apply else "(dry run)")
+
+
+def search_cards(args: argparse.Namespace) -> None:
+    """Once, after the deploy whose index gives each document version a card (what it is
+    about, application.documents.document_search._card): each searched document indexed
+    before has its current version indexed again from what it was analyzed into (no model
+    reads it again; its chunks are embedded again with the card). Again is free."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_settings, scan_all
+
+    from adapters.models.document_embeddings import DocumentEmbeddings
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.search_backends import marker, search_index
+    from application.documents.document_search import DocumentSearch
+
+    settings = deployed_settings()
+    written = search_index(settings, put=True, visible=True)
+    if written is None:
+        sys.exit("The deployed API names no search index")
+    documents = DynamoDocumentRepository(settings.table_name)
+    search = DocumentSearch(
+        documents,
+        S3DocumentFiles(settings.document_bucket),
+        DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
+        settings.document_embedding_model,
+        written,
+        indexed_as=marker(settings),
+    )
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    totals = card_search(documents, search, projects, apply=args.apply)
+    print(json.dumps(totals), "" if args.apply else "(dry run)")
+
+
+def card_search(
+    documents: DocumentRepository,
+    search: DocumentSearch,
+    projects: Iterable[str],
+    *,
+    apply: bool,
+) -> dict[str, int]:
+    """search-cards over these projects: a line per document to index again (or indexed),
+    and how many were, already had a card, and failed (the next run tries it again)."""
+    totals = {"documents": 0, "carded": 0, "failed": 0}
+    for project in projects:
+        for document in documents.list(project):
+            if not (
+                document.status == "analyzed"
+                and document.analysis_version
+                and document.search_indexed
+                and document.search_index == search.indexed_as
+            ):
+                continue
+            where = f"{project} {document.id} v{document.analysis_version}"
+            try:
+                if search.has_card(document):
+                    totals["carded"] += 1
+                    continue
+                if not apply:
+                    print(where, "to index again")
+                    totals["documents"] += 1
+                    continue
+                search.reindex(document)
+            except Exception as error:
+                print(where, f"failed: {type(error).__name__}: {error}")
+                totals["failed"] += 1
+                continue
+            print(where, "indexed with its card")
+            totals["documents"] += 1
+    return totals
 
 
 def search_retokenize(args: argparse.Namespace) -> None:

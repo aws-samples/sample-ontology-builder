@@ -34,6 +34,7 @@
     uv run python scripts/knoria_ops.py hold-conversations [--apply]  # counts; --apply writes
     uv run python scripts/knoria_ops.py index-pending [--apply]       # counts; --apply writes
     uv run python scripts/knoria_ops.py search-backfill [--project <id>] [--apply]  # likewise
+    uv run python scripts/knoria_ops.py search-cards [--project <id>] [--apply]  # likewise
     uv run python scripts/knoria_ops.py search-smoke   # writes and deletes a synthetic two
     uv run python scripts/knoria_ops.py search-retokenize [--project <id>] [--apply]  # LanceDB:
         keywords cut again from each record's text after a tokenizer change (no embedding)
