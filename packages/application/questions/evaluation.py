@@ -22,14 +22,13 @@ from pydantic import (
     model_validator,
 )
 
-from application.questions.conversation_state import option_chosen, with_documents
+from application.questions.conversation_state import with_documents
 from application.questions.local_time import today_here
 from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
 from application.questions.result_judging import result_judge
 from application.questions.scoped_sql import Billed
 from core.analysis.athena import QueryFailed, QueryResult
-from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer, Refusal, failure_of, goes_on
 from core.query.column_schema import ColumnSchema, read_schema
@@ -44,7 +43,6 @@ from core.query.path import Fallthrough, PathAnswer, PathRun, StatedPeriod
 from core.query.scope_selection import selected_parts
 from core.query.sparql import construct_refusal
 from core.query.spec import QuerySpec, spec_hash
-from core.query.terms import term_from_option
 
 SAMPLE_ROWS = 5
 
@@ -734,7 +732,7 @@ def _case(
                 which, matched, verdict = note, same_result(alt, got), alt_judge(got)
                 break
     asked = offered(answer)
-    picked = _after_pick(runner, project_id, snapshot, case, answer, pins, gold, judge)
+    picked = _after_pick(runner, project_id, snapshot, case, asked, pins, gold, judge)
     engines = {
         name: _engine_case(
             engine, case, snapshot, gold, judge, answer.spec, allowed, answer._periods
@@ -858,49 +856,34 @@ def _pick(
     snapshot: KnowledgeSnapshot,
     case: EvalCase,
     text: str,
-    answer: Answer,
+    asked: list[str] | None,
     pins: Pins,
     *,
     part: bool = False,
 ) -> AfterPick | Answer:
-    """`text` asked back offering the case's clarify_answer, asked again with its option
-    picked as a person's reply is read: the option taught as the conversation's term
-    (question_terms._learn) and passed on to the question (conversation_state.chosen_of);
-    a part as a part (not split again). AfterPick() where it was not asked back so, and
-    AfterPick("failed") where the model call failed: a throttled call fails this pick,
-    not the case."""
-    asked = offered(answer)
+    """`text` asked back offering the case's clarify_answer, asked again with it picked,
+    as the conversation passes a pick on (chosen); a part as a part (not split again).
+    AfterPick() where it was not asked back so, and AfterPick("failed") where the model
+    call failed: a throttled call fails this pick, not the case."""
     if not case.clarify_answer or not asked or case.clarify_answer not in asked:
         return AfterPick()
-    assert answer.clarification is not None
-    clarification = answer.clarification
-    option = next(
-        o for o in clarification.options if any(r.table == case.clarify_answer for r in o.refers)
-    )
-    taught = snapshot
-    if option.join_path is None:
-        term = term_from_option(
-            clarification, option, source=f"conversation:eval-{case.id}", added_by="evaluation"
-        )
-        taught = apply_changes(snapshot, [TermAdd(term=term)])
-    chosen = option_chosen(clarification, option) or [case.clarify_answer]
     try:
         if part:
             return runner.ask(
                 project_id,
                 text,
-                with_documents(taught, text),
+                with_documents(snapshot, text),
                 pins=pins,
                 split=False,
                 part=True,
-                chosen=chosen,
+                chosen=[case.clarify_answer],
             )
         return runner.ask(
             project_id,
             text,
-            with_documents(taught, text),
+            with_documents(snapshot, text),
             pins=pins,
-            chosen=chosen,
+            chosen=[case.clarify_answer],
         )
     except Exception as error:
         log.warning("eval.after_pick_failed %s", type(error).__name__)
@@ -929,7 +912,7 @@ def _after_pick(
     project_id: str,
     snapshot: KnowledgeSnapshot,
     case: EvalCase,
-    answer: Answer,
+    asked: list[str] | None,
     pins: Pins,
     gold: QueryResult,
     judge: Callable[[QueryResult], Verdict],
@@ -937,7 +920,7 @@ def _after_pick(
     """Asked back offering the case's clarify_answer: the question asked again with it
     picked, and whether that answer is the gold's. AfterPick() where it was not asked
     back so."""
-    after = _pick(runner, project_id, snapshot, case, case.question, answer, pins)
+    after = _pick(runner, project_id, snapshot, case, case.question, asked, pins)
     if isinstance(after, AfterPick):
         return after
     kept = _kept(after)
@@ -1057,7 +1040,7 @@ def _compound(
     # A part asked back is read as a whole question's ask-back is: right where the case
     # allows its tables, and asked again with the case's clarify_answer picked.
     picks = [
-        _pick(runner, project_id, snapshot, case, text, a, pins, part=True)
+        _pick(runner, project_id, snapshot, case, text, offered(a), pins, part=True)
         for text, a in zip(answer.parts, asked, strict=True)
     ]
     picked = {i: p if isinstance(p, AfterPick) else _kept(p) for i, p in enumerate(picks)}

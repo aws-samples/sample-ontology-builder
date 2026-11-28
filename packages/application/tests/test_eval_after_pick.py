@@ -3,7 +3,7 @@ again with it picked, as a person's pick is passed on in the conversation (chose
 answer after the pick is scored (answered_after_pick), beside the ask-back itself; and an
 answer after the pick that is none keeps what it said (its message and refusal)."""
 
-from datetime import UTC, date, datetime
+from datetime import date
 
 from application.questions.evaluation import (
     AfterPick,
@@ -16,7 +16,6 @@ from application.questions.evaluation import (
     gold_key,
 )
 from core.analysis.athena import QueryResult
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.answer import Answer, Refusal
 from core.query.spec import Clarification, Option, TermRef
 
@@ -65,36 +64,8 @@ def case(answer: str = "dw.a") -> EvalCase:
     return EvalCase(id="c", question="어제 NRU", gold_sql="SELECT 7", clarify_answer=answer)
 
 
-def snapshot() -> KnowledgeSnapshot:
-    def table(id):
-        return TableKnowledge(
-            id=id,
-            source_id="s",
-            database="dw",
-            name=id.split(".")[1],
-            columns=[ColumnKnowledge(name="n", type="bigint", role="measure")],
-        )
-
-    return KnowledgeSnapshot(
-        project_id="p",
-        version=1,
-        created_at=datetime(2026, 10, 5, tzinfo=UTC),
-        analysis_runs=[],
-        tables=[table("dw.a"), table("dw.b"), table("dw.c")],
-        joins=[],
-        code_domains=[],
-        concepts=[],
-        metrics=[],
-    )
-
-
 def pick(runner, asked, picked_case=None):
-    answer = (
-        asked_back("어제 NRU", asked)
-        if asked is not None
-        else Answer(question="어제 NRU", status="answered", knowledge_version=1)
-    )
-    return _after_pick(runner, "p", snapshot(), picked_case or case(), answer, None, GOLD, judge)
+    return _after_pick(runner, "p", None, picked_case or case(), asked, None, GOLD, judge)
 
 
 def test_the_gold_s_table_picked_is_asked_again_and_its_answer_scored():
@@ -225,7 +196,7 @@ class PartsRunner:
 
 def compound(runner: PartsRunner, case: EvalCase) -> CaseResult:
     start = CaseResult(id=case.id, question=case.question, tags=[], status="failed", match=False)
-    return _compound(runner, "p", snapshot(), case, start, DAY)
+    return _compound(runner, "p", None, case, start, DAY)
 
 
 def test_a_part_asked_back_right_and_answered_right_after_the_pick_is_the_ask_back_s_hit():
@@ -299,39 +270,3 @@ def test_parts_answered_without_asking_back_are_scored_as_before():
     found = compound(Direct(answered("x", "1")), two_parts())
     assert (found.match_v2, found.clarify_correct, found.after_pick_status) == (True, False, "")
     assert found.clarify_tables is None and found.billed_bytes == 120
-
-
-def test_the_option_picked_is_taught_as_the_conversation_s_term_as_a_reply_is():
-    # A metric asked back (two figures of one name): its option names the gold's table and
-    # its column. A person's pick teaches the option as a term and passes it on; the
-    # evaluation's pick does the same, so the figure is not asked again.
-    seen = []
-
-    class Taught(Runner):
-        def ask(self, project_id, question, snapshot, *, pins, chosen):
-            seen.append(([t.term for t in snapshot.terms], list(chosen)))
-            return super().ask(project_id, question, snapshot, pins=pins, chosen=chosen)
-
-    options = [
-        Option(
-            label="결제 유저 수 (a)",
-            meaning="a의 결제 유저 수",
-            refers=[TermRef(table="dw.a", column="n")],
-        ),
-        Option(
-            label="결제 유저 수 (b)",
-            meaning="b의 결제 유저 수",
-            refers=[TermRef(table="dw.b", column="n")],
-        ),
-    ]
-    metric = Answer(
-        question="어제 NRU",
-        status="needs_clarification",
-        knowledge_version=1,
-        clarification=Clarification(
-            kind="choice", term="결제 유저 수", question="어느 지표로 볼까요?", options=options
-        ),
-    )
-    found = _after_pick(Taught([["7"]]), "p", snapshot(), case(), metric, None, GOLD, judge)
-    assert (found.status, found.match) == ("answered", True)
-    assert seen == [(["결제 유저 수"], ["dw.a"])]
