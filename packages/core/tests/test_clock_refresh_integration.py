@@ -117,3 +117,24 @@ def test_model_greeting_starts_no_measurement_or_source_query():
         fresh=forbidden,
     )
     assert got.status == "chat"
+
+
+def test_a_refusal_starts_no_measurement_or_source_query():
+    """A spec the model refuses (no question back) says its reason: it reads no data, so
+    it never waits for every table's newest data to be measured."""
+    known, _ = fixture()
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("A refusal must not refresh or query data")
+
+    got = answer(
+        "Show device-1's patch history",
+        known,
+        engine=ReplayEngine(QuerySpec(answerable=False, reason="이력 테이블이 없습니다.")),
+        client=None,
+        model_id="fake",
+        run_sql=forbidden,
+        today=TODAY,
+        fresh=forbidden,
+    )
+    assert got.status == "not_answerable"

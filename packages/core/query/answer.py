@@ -1180,9 +1180,10 @@ def _spec_path(
             continue
         # A multi-query plan needs the person's selection first: it never waits for the
         # data clocks. Its saved parts are validated below without executing a query.
-        no_data = not spec.answerable and (
-            len(spec.parts) >= 2 or (spec.chat.strip() and not spec.clarify)
-        )
+        # Nor does a refusal or a reply in words (no question back to probe values for):
+        # what it says is the model's reason, no data read (a refusal measured every
+        # table's newest data of a 233-table project first, 22 s, 2026-11-28).
+        no_data = not spec.answerable and (len(spec.parts) >= 2 or not spec.clarify)
         if fresh is not None and not no_data:
             state = replace(
                 state, snapshot=_fresh_for_plan(fresh, hinted, spec, question, today, chosen)
