@@ -115,8 +115,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # words it leaves unread, words saying who asks setting no condition and written in
     # asked_as, a defined calendar read from the data, explicit record-list sources,
     # explicit denominator populations and the concepts a person defined, named in
-    # used_terms or excluded_terms, never written as conditions; checked live on a
-    # synthetic catalog, 7 of 7).
+    # used_terms or excluded_terms, never written as conditions, and the concepts a key
+    # column is or names with each join's cardinality (concepts.md, sent with them only;
+    # prompt-ab intent OK 2026-11-28); checked live on a synthetic catalog, 7 of 7).
     # The reference-level join-ID rule is covered by test_intent_join_catalog's synthetic
     # prompt/schema checks; it has no live-model prompt-ab run.
     # Every rule written (system_all); knowledge showing no dynamics and no code set is
@@ -126,7 +127,7 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     assert "Write the period the question asks" in intent.system()
     assert (
         hashlib.sha256(intent.system_all().encode()).hexdigest()
-        == "96c4951ccd430629984fda89c37b564de328ac9114f11d093bce31cd71938c0a"
+        == "456c188813e810bd6eac77b64664716fac72c5ba0fbb4c855620217ff65cb337"
     )
 
 

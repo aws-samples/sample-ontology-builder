@@ -181,3 +181,32 @@ def test_not_picking_asks_the_model_nothing_and_links_by_names_and_bm25():
 
     linked = link("매출 합계", KNOWLEDGE, Refuses(), "m", pick=False)
     assert "dw.sales" in linked.tables and linked.tokens == {}
+
+
+def test_the_catalog_says_what_thing_a_key_column_is_and_each_join_s_cardinality():
+    """The model reads the knowledge's concepts: a column that is the identity of its
+    table's rows `is` the thing, one naming a thing the rows refer to is `of` it; the
+    concepts shown are those columns', and each join says it is N:1."""
+    from core.knowledge.model import Concept, ConceptBinding
+    from core.query.intent import catalog
+
+    users = Concept(
+        name="user", label="유저", synonyms=["회원"],
+        bindings=[
+            ConceptBinding(table="dw.users", columns=["uid"], identity=True),
+            ConceptBinding(table="dw.daily", columns=["uid"]),
+        ],
+    )  # fmt: skip
+    shown = catalog(KNOWLEDGE.model_copy(update={"concepts": [users]}))
+    columns = {(t["id"], c["name"]): c for t in shown["tables"] for c in t["columns"]}
+    assert columns["dw.users", "uid"]["is"] == "user"
+    assert columns["dw.daily", "uid"]["of"] == "user"
+    assert shown["concepts"] == [{"name": "user", "label": "유저", "synonyms": ["회원"]}]
+    assert {j["cardinality"] for j in shown["joins"]} == {"N:1"}
+    assert "concepts" not in catalog(KNOWLEDGE)
+    # The rule of reading them is sent with them only.
+    from core.query.intent import system_for
+
+    rule = "`concepts` are the kinds of things"
+    assert rule in system_for(KNOWLEDGE.model_copy(update={"concepts": [users]}))
+    assert rule not in system_for(KNOWLEDGE)

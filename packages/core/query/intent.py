@@ -45,17 +45,20 @@ def system() -> str:
         "query/intent/lifecycle",
         "query/intent/code-sets",
         "query/intent/defined-terms",
+        "query/intent/concepts",
     )
 
 
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
     column shows `dynamics`, the code sets' only where its catalog lists some, the defined
-    concepts' only where a person defined one (defined_concepts)."""
+    concepts' only where a person defined one (defined_concepts), the concepts' only where a
+    column is of one (concept_columns)."""
     left_out = [
         *([] if shows_dynamics(snapshot) else ["query/intent/lifecycle"]),
         *([] if code_set_list(snapshot) else ["query/intent/code-sets"]),
         *([] if any(t.structure for t in snapshot.terms) else ["query/intent/defined-terms"]),
+        *([] if concept_columns(snapshot) else ["query/intent/concepts"]),
     ]
     sent = without("query/intent/system-all", *left_out)
     if snapshot.identifier_format == "scoped-v1":
@@ -89,12 +92,16 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
     tables = []
     shown_labels = table_labels(snapshot)  # alike labels told apart (labels.py)
     sets_of = code_sets_of(snapshot)
+    # What thing each key column is of (the knowledge's concepts): `is` the rows' own
+    # identity, `of` a thing the rows refer to. Said where it is known only.
+    things = concept_columns(snapshot)
     for table in snapshot.tables:
         columns = [
             {
                 "name": c.name,
                 "label": c.label,
                 "role": c.role,
+                **things.get((table.id, c.name), {}),
                 **description_shown(snapshot, table, c),
                 **({"synonyms": c.synonyms} if c.synonyms else {}),
                 **({"code_list": c.code_domain} if c.code_domain else {}),
@@ -172,6 +179,9 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
             "child": join.child_table,
             "parent": join.parent_table,
             "pairs": [list(pair) for pair in join.pairs],
+            # Many child rows to one parent (N:1): a parent's figure summed over its
+            # children repeats it.
+            "cardinality": join.cardinality,
             **(
                 {"parent_conditions": [list(condition) for condition in join.parent_conditions]}
                 if join.parent_conditions
@@ -231,8 +241,10 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
             ]
         )
     ]
+    shown_concepts = concepts_shown(snapshot, things)
     return {
         **catalog_context(snapshot),
+        **({"concepts": shown_concepts} if shown_concepts else {}),
         **({"meanings": meanings} if meanings else {}),
         "terms": terms,
         "metrics": metrics,
@@ -243,6 +255,41 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         **({"code_sets": sets} if (sets := code_set_list(snapshot)) else {}),
         **({"alike": groups} if groups else {}),
     }
+
+
+def concept_columns(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], dict[str, str]]:
+    """(table, column) -> {"is": concept} where the column is the identity of the table's
+    rows (each row one of that thing), {"of": concept} where it names one the rows refer
+    to: each aligned binding of one column (a key of another shape names no instance)."""
+    found: dict[tuple[str, str], dict[str, str]] = {}
+    for concept in snapshot.concepts:
+        for b in concept.bindings:
+            if not b.aligned or len(b.columns) != 1 or b.columns[0].startswith("_"):
+                continue
+            key = (b.table, b.columns[0])
+            if "is" not in found.get(key, {}):
+                found[key] = {"is" if b.identity else "of": concept.name}
+    return found
+
+
+# A concept's other names shown at most: what a question may call it.
+CONCEPT_SYNONYMS = 5
+
+
+def concepts_shown(
+    snapshot: KnowledgeSnapshot, things: dict[tuple[str, str], dict[str, str]]
+) -> list[dict[str, Any]]:
+    """The concepts a shown column is of, each by its name, label and a few other names."""
+    named = {v for kinds in things.values() for v in kinds.values()}
+    return [
+        {
+            "name": c.name,
+            "label": c.label,
+            **({"synonyms": c.synonyms[:CONCEPT_SYNONYMS]} if c.synonyms else {}),
+        }
+        for c in sorted(snapshot.concepts, key=lambda c: c.name)
+        if c.name in named
+    ]
 
 
 def code_sets_of(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
