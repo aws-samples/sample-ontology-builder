@@ -104,3 +104,19 @@ def test_a_year_picked_is_kept_for_the_conversation():
     )  # fmt: skip
     picked = turn("q2", 1, reply=TermAnswer(question_id="q1", option=1))
     assert chosen_of([asked, picked], turn("q3", 2)) == [f"{YEAR_PICKED}2012"]
+
+
+def test_an_option_reading_values_of_one_of_several_tables_picks_that_table_too():
+    """The options were each game's table, read by a value (its churned users): the game
+    picked is its table, or the family is asked again."""
+    from core.query.matched_values import VALUES
+
+    asked = turn("q1", 0)
+    assert asked.answer is not None and asked.answer.clarification is not None
+    asked.answer.clarification.options = [
+        Option(label=g, refers=[TermRef(table=f"dw.{g}_user_mst", column="type", values=["CHURN"])])
+        for g in ("alpha", "bravo")
+    ]
+    picked = turn("q2", 1, reply=TermAnswer(question_id="q1", option=1))
+    marker, table = chosen_of([asked, picked], turn("q3", 2))
+    assert marker.startswith(VALUES) and table == "dw.bravo_user_mst"
