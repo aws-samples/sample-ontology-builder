@@ -1305,9 +1305,11 @@ class QuestionRunner(TermLearning, NewestData):
 
         # A question back or a refusal the knowledge alone decides is said before any
         # model call, the tables' linking too (answer.early_choice, answer.early_missing).
+        # Past the target the model also picks the tables (linking.link `pick`).
+        past_target = linking.needed(snapshot)
         if (
             replay_selected
-            or not (self.select_always or linking.needed(snapshot))
+            or not (self.select_always or past_target)
             or early_choice(snapshot, text, chosen) is not None
             or early_missing(snapshot, text) is not None
         ):
@@ -1334,6 +1336,7 @@ class QuestionRunner(TermLearning, NewestData):
                 scope_key=link_scope,
                 found=found_items,
                 lean=self.lean_linking,
+                pick=past_target,
             )
         found = asked(linking.linked(snapshot, tables))
         # What the question cost is every call it made: the tables picked, each answer.

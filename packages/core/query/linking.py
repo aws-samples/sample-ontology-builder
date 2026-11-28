@@ -500,6 +500,7 @@ def link(
     scope_key: str | None = None,
     found: Seeds | None = None,
     lean: bool = False,
+    pick: bool = True,
 ) -> Linked:
     """The question's tables: BM25's top `most` and the model's pick of as many (R1 + R2,
     the one that found every answer's tables at every size measured), with what they need
@@ -518,7 +519,13 @@ def link(
     kept so: on the right answers' SQL they added no table the pick missed, but a
     question rightly asked back reads them, such as the role and permission tables of
     "the services Red has rights to" (left out, the model finds no definition and asks
-    what was meant instead of which services)."""
+    what was meant instead of which services).
+
+    Not `pick`: the model is not asked which tables; the approved names, the knowledge
+    search and BM25 select alone. Below the target (`needed`) they kept every table and
+    column the gold SQL of four projects reads (65 questions, scripts/real_gold_retrieval
+    forced_linked: 167 of 167 tables), the model's pick adding none of them; past it the
+    pick is kept. A miss is linked again wide, with the pick."""
     from core.query.follow_up import TEST_LABEL
     from core.query.seeds import named, named_widely
 
@@ -531,9 +538,10 @@ def link(
     picked: list[str] = []
     tokens: dict[str, int] = {}
     try:
-        picked, tokens = pick_tables(
-            question, snapshot, client, model_id, most=most, cache=cache, scope_key=scope_key
-        )
+        if pick:
+            picked, tokens = pick_tables(
+                question, snapshot, client, model_id, most=most, cache=cache, scope_key=scope_key
+            )
     except ContextTooLarge:
         raise
     except Exception as error:  # the pick is a help: BM25's tables are sent without it
@@ -560,6 +568,7 @@ def link(
                 "of": len(snapshot.tables),
                 "most": most,
                 "lean": lean and bool(picked),
+                "picked_by_model": pick,
                 "seeded": len(seeded),
                 "seeds": list((seeds | searched).reasons[:20]),
             },
