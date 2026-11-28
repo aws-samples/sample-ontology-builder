@@ -92,6 +92,36 @@ def _dated_words_removed(question: str, spec: QuerySpec) -> str:
     return kept
 
 
+# A date the model wrote beside a word it quoted ("어제(2026-07-28)"): the word, then the date.
+_WITH_ITS_DATE = re.compile(r"^(?P<word>.+?)\s*[(\[\uff08][^)\]\uff09]*[)\]\uff09]\s*$")
+
+# The relative kinds a word alone says, with no number or day of its own.
+_PLAIN_KINDS = (
+    "today", "yesterday", "this_week", "last_week",
+    "this_month", "last_month", "this_year", "last_year",
+)  # fmt: skip
+
+
+def as_said(question: str, spec: QuerySpec, today: date) -> QuerySpec:
+    """`spec` with a period the model wrote as the days of a relative word, quoting the word
+    and its own reading of it ("어제(2026-07-28)", the question saying "어제"), read as that
+    word: a relative period of the kind whose days, found from `today`, are exactly those
+    days. Any other is as it was: days of the model's own the code does not find for the
+    word are sent back (days_not_stated), never taken."""
+    period = spec.period
+    if not spec.answerable or period is None or spec.period_relative is not None:
+        return spec
+    found = _WITH_ITS_DATE.match(period.quote or "")
+    word = found["word"].strip() if found else ""
+    if not word or not _RELATIVE.fullmatch(word) or _quoted_at(word, question) is None:
+        return spec
+    for kind in _PLAIN_KINDS:
+        relative = RelativePeriod(relative=kind, column=period.column)  # type: ignore[arg-type]
+        if relative_days(relative, today) == (period.start, period.end):
+            return spec.model_copy(update={"period": None, "period_relative": relative})
+    return spec
+
+
 def stated_for_relative(question: str, spec: QuerySpec) -> bool:
     """The question says a relative period, and the spec writes days instead of its kind.
     A relative word beside the stated date it says ("어제(2026-07-31)") is that date's."""

@@ -1189,6 +1189,12 @@ def _spec_path(
             )
         if state.via_repair is not None and not state.via_repair.still_valid(state.snapshot):
             return refused_via()
+        if not authored.replayed:
+            # A relative word quoted with the model's own reading of it, the code's days
+            # for the word: read as the word (relative_days.as_said).
+            from core.query.relative_days import as_said
+
+            spec = as_said(question, spec, today)
         if not authored.replayed and days_not_stated(question, spec):
             # Days the question does not state (a relative phrase, a date without its
             # year, no quote of its words): code's to find, never the model's
