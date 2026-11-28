@@ -666,6 +666,7 @@ def create_app(
                 app.state.knowledge,
                 settings.llm_model_id,
                 tier_models=settings.document_tier_models,
+                about_model=settings.document_about_model,
                 expansion=app.state.expansion_intake,
                 summary_invoke=overview_with_bedrock(settings.llm_model_id),
                 render_office=(

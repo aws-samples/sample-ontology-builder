@@ -55,6 +55,8 @@ from application.questions import cost_metrics
 from core.analysis.athena import QueryResult
 from core.bedrock import tokens_of, usd
 from core.documents import texts as analysis_words
+from core.documents.about import PROMPT_VERSION as ABOUT_PROMPT_VERSION
+from core.documents.about import about
 from core.documents.bundle_reading import METADATA_ONLY
 from core.documents.evidence_index import graph_membership
 from core.documents.extract import (
@@ -277,6 +279,9 @@ class DocumentPipeline:
     # tier is the document's source.reading (core.web.tiers, docs/web-sources/STRATEGY.md
     # §9). Tiers C and D are read by code (core.web.structured), no model.
     tier_models: dict[str, str] = field(default_factory=dict)
+    # The model saying what a document read by code is about, in the project's language
+    # (core.documents.about): its summary. Empty: its own first lines are.
+    about_model: str = ""
     # What each collection import's documents have cost (application.documents.
     # import_spend): added to as each call returns, read as each document's turn begins.
     spend: Any = None
@@ -1043,6 +1048,25 @@ class DocumentPipeline:
         overview.overview.prompt_version = (
             OVERVIEW_PROMPT_VERSION if self.summary_invoke else "structural"
         )
+        summary = overview.summary
+        if self._by_code(document) and self.about_model:
+            # Read by code, its summary is its own first lines in its own language: what
+            # it is about is said in the project's (core.documents.about), and by whom.
+            try:
+                summary = about(
+                    document.source.title if document.source else document.name,
+                    segments,
+                    self._counted(document).converse,
+                    self.about_model,
+                    self._base(document.project_id),
+                )
+                overview.overview.model = self.about_model
+                overview.overview.prompt_version = ABOUT_PROMPT_VERSION
+            except Exception as error:
+                log.warning("document.about_failed error=%s", type(error).__name__)
+                overview.overview.issues.append(
+                    f"문서가 무엇에 관한지 쓰지 못했습니다: {type(error).__name__}"
+                )
         known_statements = {(s.kind, s.term, s.text) for s in resolved.statements}
         statements = [
             *resolved.statements,
@@ -1070,7 +1094,7 @@ class DocumentPipeline:
         )
         placed = page_placer(segments)
         resolved = on_rendered_pages(
-            resolved.model_copy(update={"summary": overview.summary, "statements": statements}),
+            resolved.model_copy(update={"summary": summary, "statements": statements}),
             segments,
             placed,
         )

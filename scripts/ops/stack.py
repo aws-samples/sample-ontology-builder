@@ -38,6 +38,10 @@ def add(commands: Commands) -> None:
     carding.add_argument("--apply", action="store_true", help="index; without, only count")
     carding.add_argument("--project", help="one project; every project without it")
     carding.set_defaults(handler=search_cards)
+    saying = commands.add_parser("about-backfill")
+    saying.add_argument("--apply", action="store_true", help="write; without, only count")
+    saying.add_argument("--project", help="one project; every project without it")
+    saying.set_defaults(handler=about_backfill)
     commands.add_parser("search-smoke").set_defaults(handler=search_smoke)
     retokenizing = commands.add_parser("search-retokenize")
     retokenizing.add_argument("--apply", action="store_true", help="rewrite; without, only list")
@@ -319,6 +323,136 @@ def card_search(
                 totals["failed"] += 1
                 continue
             print(where, "indexed with its card")
+            totals["documents"] += 1
+    return totals
+
+
+def about_backfill(args: argparse.Namespace) -> None:
+    """Once, after the deploy whose publish says what a document read by code is about
+    (core.documents.about): each one published before has its current analysis's summary
+    said so (one small model call), its record's summary with it, and its search records
+    indexed again with it. Again is free: one said by the about prompt is left."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_settings, scan_all
+
+    from adapters.models.document_embeddings import DocumentEmbeddings
+    from adapters.models.document_pipeline import document_client
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.repository import DynamoProjectRepository
+    from adapters.persistence.search_backends import marker, search_index
+    from application.documents.document_search import DocumentSearch
+    from application.projects.repository import knowledge_languages
+
+    settings = deployed_settings()
+    if not settings.document_about_model:
+        sys.exit("The deployed settings name no about model")
+    written = search_index(settings, put=True, visible=True)
+    if written is None:
+        sys.exit("The deployed API names no search index")
+    documents = DynamoDocumentRepository(settings.table_name)
+    files = S3DocumentFiles(settings.document_bucket)
+    search = DocumentSearch(
+        documents,
+        files,
+        DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
+        settings.document_embedding_model,
+        written,
+        indexed_as=marker(settings),
+    )
+    projects_store = DynamoProjectRepository(settings.table_name)
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    totals = say_about(
+        documents,
+        files,
+        search,
+        document_client().converse,
+        settings.document_about_model,
+        lambda project: knowledge_languages(projects_store, project)[0],
+        projects,
+        apply=args.apply,
+    )
+    print(json.dumps(totals), "" if args.apply else "(dry run)")
+
+
+def say_about(
+    documents: DocumentRepository,
+    files: Any,
+    search: DocumentSearch,
+    converse: Any,
+    model: str,
+    language: Any,
+    projects: Iterable[str],
+    *,
+    apply: bool,
+) -> dict[str, int]:
+    """about-backfill over these projects: a line per document to say (or said), and how
+    many were, were said already, changed meanwhile and failed (tried again next run)."""
+    from application.documents.document_store import load_analysis, load_segment, save_analysis
+    from core.documents.about import PROMPT_VERSION, about
+    from core.documents.model import DocumentOverview
+    from core.web.structured import CODE_TIERS
+
+    totals = {"documents": 0, "said": 0, "changed": 0, "failed": 0}
+    for project in projects:
+        for document in documents.list(project):
+            if not (
+                document.status == "analyzed"
+                and document.analysis_version
+                and document.source
+                and document.source.reading in CODE_TIERS
+            ):
+                continue
+            where = f"{project} {document.id} v{document.analysis_version}"
+            try:
+                analysis = load_analysis(files, project, document.id, document.analysis_version)
+                if analysis.overview and analysis.overview.prompt_version == PROMPT_VERSION:
+                    totals["said"] += 1
+                    continue
+                if not apply:
+                    print(where, "to say")
+                    totals["documents"] += 1
+                    continue
+                segments = [
+                    load_segment(files, project, document.id, i, document.content_version)
+                    for i in range(document.segments)
+                ]
+                summary = about(
+                    document.source.title or document.name,
+                    segments,
+                    converse,
+                    model,
+                    language(project),
+                )
+                overview = (analysis.overview or DocumentOverview()).model_copy(
+                    update={"model": model, "prompt_version": PROMPT_VERSION}
+                )
+                current = documents.get(project, document.id)
+                if current is None or current.analysis_version != document.analysis_version:
+                    print(where, "changed meanwhile: left to its new analysis")
+                    totals["changed"] += 1
+                    continue
+                save_analysis(
+                    files, analysis.model_copy(update={"summary": summary, "overview": overview})
+                )
+                said = current.model_copy(update={"summary": summary[:1000]})
+                if not documents.put_if_current(said):
+                    print(where, "changed meanwhile: left to its new analysis")
+                    totals["changed"] += 1
+                    continue
+                if said.search_indexed and said.search_index == search.indexed_as:
+                    search.reindex(said)
+            except Exception as error:
+                print(where, f"failed: {type(error).__name__}: {error}")
+                totals["failed"] += 1
+                continue
+            print(where, "said")
             totals["documents"] += 1
     return totals
 
