@@ -73,12 +73,14 @@ def test_catalog_preserves_both_roles_ids_columns_and_parent_conditions():
             "child": "db.flights",
             "parent": "db.airports",
             "pairs": [["arrival_id", "id"]],
+            "cardinality": "N:1",
         },
         {
             "id": "departure_airport",
             "child": "db.flights",
             "parent": "db.airports",
             "pairs": [["departure_id", "id"]],
+            "cardinality": "N:1",
             "parent_conditions": [["kind", "airport"]],
         },
     ]
