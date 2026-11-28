@@ -638,7 +638,7 @@ class DocumentSearch:
                 candidates[hit.key] = placed
                 orders[retrieval].append(hit.key)
         fused = fuse(orders)
-        ranked = [(item.score, *candidates[item.key]) for item in fused]
+        ranked = by_document_turns([(item.score, *candidates[item.key]) for item in fused])
         # One more than the page: whether another page follows.
         matches, changed = self._matches(project, ranked, wanted + 1)
         unavailable += changed
@@ -733,6 +733,22 @@ class DocumentSearch:
             if len(matches) >= limit:
                 break
         return matches, changed
+
+
+def by_document_turns(ranked: list[Candidate]) -> list[Candidate]:
+    """`ranked` (best first) with each document's best passage before any document's next:
+    turn by turn, the documents in the order of their best. A few documents of many strong
+    passages (a long spreadsheet the question's words fill) never push every other one
+    out of a page (2026-11-28: a guide page that answered was 58th behind six files)."""
+    turns: dict[str, list[Candidate]] = {}
+    for candidate in ranked:
+        turns.setdefault(candidate[1].id, []).append(candidate)
+    found: list[Candidate] = []
+    depth = 0
+    while len(found) < len(ranked):
+        found += [passages[depth] for passages in turns.values() if depth < len(passages)]
+        depth += 1
+    return found
 
 
 def _placed(
