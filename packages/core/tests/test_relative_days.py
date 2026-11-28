@@ -1139,3 +1139,35 @@ def test_an_agent_s_rewording_states_the_days_the_person_s_words_state():
         assert days_not_stated(agent, spec)
         with pytest.raises(ResolveError):
             check_quote("2026-07-31", agent)
+
+
+def test_a_relative_word_quoted_with_the_code_s_own_days_for_it_is_read_as_the_word():
+    """ "어제(2026-09-23)" for a question saying 어제, on 2026-09-24: the model's reading is the
+    code's, so the period is the word (asked nothing again); days the code does not find
+    for the word stay the model's, sent back as before."""
+    from core.query.relative_days import as_said
+
+    today = date(2026, 9, 24)
+    own = by_country(
+        period=Period(start=D(2026, 9, 23), end=D(2026, 9, 23), quote="어제(2026-09-23)")
+    )
+    read = as_said("이 게임의 어제 국가별 매출", own, today)
+    assert read.period is None and read.period_relative == rel("yesterday")
+    other = own.model_copy(
+        update={"period": Period(start=D(2026, 9, 22), end=D(2026, 9, 22), quote="어제(9/22)")}
+    )
+    assert as_said("어제 국가별 매출", other, today) == other
+    # A word the question does not say, or a date with no relative word, is not read so.
+    assert as_said("국가별 매출", own, today) == own
+    dated = own.model_copy(
+        update={"period": Period(start=D(2026, 9, 23), end=D(2026, 9, 23), quote="9월 23일(화)")}
+    )
+    assert as_said("9월 23일(화) 국가별 매출", dated, today) == dated
+
+    model = Readings(own.model_dump(mode="json"))
+    found = answer(
+        "어제 국가별 매출", SNAPSHOT, client=model, model_id="m",
+        run_sql=lambda *_: result_rows(), today=today,
+    )  # fmt: skip
+    assert found.status == "answered" and len(model.calls) == 1
+    assert found.spec.period == Period(start=D(2026, 9, 23), end=D(2026, 9, 23))
