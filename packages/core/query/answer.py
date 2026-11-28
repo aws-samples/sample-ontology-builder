@@ -1124,6 +1124,20 @@ def _spec_path(
                 state, failed=(spec, MISSING if record_list(spec) else FORBIDDEN), why="unreadable"
             )
             continue
+        from core.query import condition_coverage
+
+        if (
+            not attempt
+            and not authored.replayed
+            and state.via_repair is None
+            and (lost := condition_coverage.dropped(question, spec))
+        ):
+            # A condition the question states by a number that the spec holds nowhere:
+            # read once more, told which. Read so again, it goes on as read: a number the
+            # spec says another way (a share, a unit) is not refused for its form.
+            log.info("spec.condition_dropped %s", json.dumps(lost, ensure_ascii=False))
+            state = replace(state, failed=(spec, condition_coverage.repair(lost)), why="compile")
+            continue
         if (
             fresh is not None
             and (
