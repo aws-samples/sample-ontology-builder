@@ -1,0 +1,113 @@
+"""A document's rule of the relation an attribute of some rows is read through (대여의 지점은
+처리한 직원의 소속 매장) reads a spec's condition or breakdown on another column of that
+attribute's concept (the rented copy's store) through the rule's relation."""
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+from core.knowledge.model import Concept, ConceptBinding, MetricKnowledge
+from core.query.plan import compile_plan
+from core.query.route_rules import routed
+from core.query.spec import Condition, Dimension, Measure, QuerySpec
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import column, join, snapshot, table
+
+RENTAL = table(
+    "dw.rental",
+    [
+        column("rental_id", "bigint", "identifier"),
+        column("inventory_id", "bigint", "identifier"),
+        column("staff_id", "bigint", "identifier"),
+    ],
+)
+INVENTORY = table(
+    "dw.inventory",
+    [column("inventory_id", "bigint", "identifier"), column("store_id", "bigint", "identifier")],
+    role="dimension",
+)
+STAFF = table(
+    "dw.staff",
+    [column("staff_id", "bigint", "identifier"), column("store_id", "bigint", "identifier")],
+    role="dimension",
+)
+STORE = table("dw.store", [column("store_id", "bigint", "identifier")], role="dimension")
+TO_STAFF = join("dw.rental", "dw.staff", ("staff_id", "staff_id"))
+STORE_CONCEPT = Concept(
+    name="store",
+    label="매장",
+    bindings=[
+        ConceptBinding(table=t, columns=["store_id"], identity=t == "dw.store")
+        for t in ("dw.inventory", "dw.staff", "dw.store")
+    ],
+)
+RENTALS = MetricKnowledge(
+    id="rentals", name="rentals", label="대여 건수", table="dw.rental", aggregation="count",
+    target_column=None, time_column=None,
+)  # fmt: skip
+
+
+def knowledge(*, rule=True, joins=None):
+    known = snapshot(
+        [RENTAL, INVENTORY, STAFF, STORE],
+        joins=joins
+        if joins is not None
+        else [
+            join("dw.rental", "dw.inventory", ("inventory_id", "inventory_id")),
+            TO_STAFF,
+            join("dw.inventory", "dw.store", ("store_id", "store_id")),
+            join("dw.staff", "dw.store", ("store_id", "store_id")),
+        ],
+        metrics=[RENTALS],
+    ).model_copy(update={"concepts": [STORE_CONCEPT]})
+    if rule:
+        read = {
+            "rows": "dw.rental", "table": "dw.staff", "column": "store_id", "name": "대여의 지점",
+            "via": [TO_STAFF.id], "concept": "store",
+        }  # fmt: skip
+        known._document_definitions = [
+            SimpleNamespace(
+                usable=True,
+                structure={"mapped": True, "reads": [read]},
+                document_name="운영 지표 정의서",
+                document_id="doc",
+            )
+        ]
+    return known
+
+
+def by_store(**extra) -> QuerySpec:
+    fields = {
+        "answerable": True,
+        "measures": [Measure(metric="rentals", label="대여 건수")],
+        "filters": [Condition(table="dw.inventory", column="store_id", op="=", value="2")],
+    }
+    return QuerySpec(**(fields | extra))
+
+
+def test_a_condition_on_another_column_of_the_concept_is_read_through_the_rule():
+    spec, notes = routed(knowledge(), by_store())
+    [read] = spec.filters
+    assert (read.table, read.column, read.via) == ("dw.staff", "store_id", [TO_STAFF.id])
+    assert [n.code for n in notes] == ["document.route"]
+    sql = compile_plan(knowledge(), spec).sql
+    assert '"staff"' in sql and '"inventory"' not in sql
+
+
+def test_a_breakdown_is_read_so_too_and_a_given_relation_is_left_as_it_is():
+    dimension = Dimension(table="dw.inventory", column="store_id", label="지점")
+    spec, _ = routed(knowledge(), by_store(filters=[], dimensions=[dimension]))
+    assert (spec.dimensions[0].table, spec.dimensions[0].via) == ("dw.staff", [TO_STAFF.id])
+    chosen = Condition(
+        table="dw.inventory", column="store_id", op="=", value="2",
+        via=["dw.rental->dw.inventory"],
+    )  # fmt: skip
+    kept, notes = routed(knowledge(), by_store(filters=[chosen]))
+    assert kept.filters == [chosen] and notes == []
+
+
+def test_no_rule_or_a_rule_whose_relation_is_gone_reads_nothing_otherwise():
+    assert routed(knowledge(rule=False), by_store()) == (by_store(), [])
+    gone = knowledge(joins=[join("dw.rental", "dw.inventory", ("inventory_id", "inventory_id"))])
+    assert routed(gone, by_store()) == (by_store(), [])

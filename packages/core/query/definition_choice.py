@@ -199,10 +199,17 @@ def _usable(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefiniti
     for _, held in _held_by_word(snapshot, question):
         # One of codes alone (its code_labels, no rows counted) is shown as value labels
         # (with_document_labels), no term.
-        usable = [d for d in held if d.usable and d.structure and not _codes_alone(d.structure)]
+        usable = [d for d in held if d.usable and d.structure and not _no_reading(d.structure)]
         if usable:
             found.append(usable[0])
     return found
+
+
+def _no_reading(structure: dict[str, Any]) -> bool:
+    """A structure no question is read with as a word's definition: a code list
+    (_codes_alone), or a rule of the relation an attribute is read through, counting
+    nothing (its reads: route_rules applies them)."""
+    return _codes_alone(structure) or (bool(structure.get("reads")) and not structure.get("table"))
 
 
 def _codes_alone(structure: dict[str, Any]) -> bool:
@@ -284,7 +291,7 @@ def document_options(snapshot: KnowledgeSnapshot, term: str) -> list[Option]:
     usable = {
         str(i): d
         for i, d in enumerate(held)
-        if d.usable and d.structure and not _codes_alone(d.structure) and d.word.strip()
+        if d.usable and d.structure and not _no_reading(d.structure) and d.word.strip()
     }
     asked_words = set(tokens(term))
     if not usable or not asked_words:

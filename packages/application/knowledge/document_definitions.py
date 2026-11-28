@@ -388,6 +388,8 @@ def _of_rule(
     except Exception:
         log.exception("document.rule_unread", extra={"rule": definition.meaning[:80]})
         return definition
+    if structure is not None and structure.mapped and structure.reads and not structure.assigns:
+        return _of_reads(snapshot, definition, structure)
     word = " ".join((structure.assigns if structure else "").split())
     if (
         structure is None
@@ -404,6 +406,38 @@ def _of_rule(
         return compared(snapshot, definition.model_copy(update={"word": word}), comparer)
     return definition.model_copy(
         update={"word": word, "usable": True, "structure": structure.model_dump(mode="json")}
+    )
+
+
+def _of_reads(
+    snapshot: KnowledgeSnapshot, definition: DocumentDefinition, structure: Any
+) -> DocumentDefinition:
+    """A rule saying through which relation an attribute of some rows is read (대여의 지점은
+    처리한 직원의 소속 매장): each read with the one relation from its rows to the column's
+    table, and the concept that column is of (route_rules applies them). A read with no
+    such relation, or several, or a column of no concept, leaves the rule unkept."""
+    from core.query.plan.resolve_tables import candidate_paths
+
+    bound = {
+        (b.table, b.columns[0]): c.name
+        for c in snapshot.concepts
+        for b in c.bindings
+        if b.aligned and len(b.columns) == 1
+    }
+    reads = []
+    for read in structure.reads:
+        concept = bound.get((read.table, read.column))
+        paths = candidate_paths(snapshot, read.rows, read.table)
+        if concept is None or len(paths) != 1:
+            return definition
+        reads.append({**read.model_dump(mode="json"), "via": list(paths[0]), "concept": concept})
+    names = list(dict.fromkeys(" ".join(r["name"].split()) for r in reads if r["name"].strip()))
+    if not reads or not names:
+        return definition
+    body = structure.model_dump(mode="json")
+    body["reads"] = reads
+    return definition.model_copy(
+        update={"word": ", ".join(names), "usable": True, "structure": body}
     )
 
 
