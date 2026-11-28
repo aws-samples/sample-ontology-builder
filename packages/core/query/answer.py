@@ -4375,9 +4375,16 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         for n in given.notes
     ]
     notes = [n for n in notes if n.code != "text" or str(n.params.get("text", "")).strip()]
+    message = given.message
+    if given.status != "answered" and given.refusal is not None:
+        # A refusal the model was to mend, none of its readings mending it: said in the
+        # person's words, never the spec's fields it was sent back with (refusals.PERSON).
+        from core.query.refusals import to_person
+
+        message = to_person(given.refusal.code, given.refusal.params) or message
     update: dict[str, Any] = {
         "notes": notes,
-        "message": checked(given.message, measured),
+        "message": checked(message, measured),
         # Every model-written text shown is held to the measured days alike: the reason
         # shown beside the answer, its question back.
         "reason_shown": checked(given.reason_shown, measured),

@@ -15,20 +15,22 @@ export default {
   'answer.nothing': 'Could not determine what to calculate.',
   'answer.unanswerable': '{{reason}}',
   'between.column':
-    '{{measure}}: Leave column empty for a between measure; its value is the time between two dates.',
-  'between.metric': '{{measure}}: between applies to a measure, not a metric.',
+    '{{measure}}: the time between the two dates could not be set up, so it was not calculated.',
+  'between.metric':
+    '{{measure}}: a registered metric cannot count the time between two dates, so it was not calculated.',
   'bug.additive': '{{measure}}: A non-additive value is being summed again using {{what}}.',
   'bug.base_table': 'The table {{table}} needed to execute the SQL is not in the knowledge.',
   'bug.combine': 'The calculations being combined have different {{detail}}.',
   'bug.contradiction':
-    'The SQL requires {{column}} to have two different values at the same time (I17).',
+    'The calculation was built to require two different values of {{column}} at once, so it was not run.',
   'bug.date_form': '{{column}}, whose date format is unknown, was used for {{use}}.',
   'bug.meet': 'The calculations being combined have different {{detail}}.',
   'bug.no_target':
     '{{measure}}: The SQL type cannot be determined because this value has no column to read.',
   'bug.node': '{{node}}: {{detail}}',
   'bug.note': 'Node {{node}} changed the meaning but has no explanatory note.',
-  'bug.order': 'In the post-aggregation order (D11), {{above}} was placed above {{below}}.',
+  'bug.order':
+    'The order after aggregation was built wrongly, so it was not run: {{above}} was placed above {{below}}.',
   'bug.output_type':
     'Output {{output}} has a SQL type different from its declaration ({{declared}}): {{lowered}}',
   'bug.partition':
@@ -51,13 +53,13 @@ export default {
     '{{measure}} is a {{kind}} value and cannot be compared with {{other}}. Numbers must be compared with numbers, and dates or text with values of the same type.',
   'compare.value': 'A comparison condition requires another measure or a single number.',
   'condition.entries_mixed':
-    'Use entries on {{column}} only for persistent-state values ({{values}}). Put other values in separate conditions.',
+    "The condition on {{column}} mixed 'became that value' with 'holds that value', so it was not calculated. Please ask about each state separately.",
   'condition.entries_where':
     'entries for {{column}} (entities newly taking that value on that day) can only be used in question or measure filters, on a column belonging to the table being counted. That table must have a date partition and a verified entity key.',
   'condition.reading_unneeded':
-    'Do not use reading ({{reading}}) for the condition on {{column}}: the value changes daily or is not a persistent state. Leave reading empty.',
+    'The condition on {{column}} was read as a change of state, but that value is not a lasting state, so it was not calculated.',
   'condition.sticky_reading':
-    "{{values}} in {{column}} is a state that persists into the next day once reached. Set the condition's reading to entries (entities newly taking that value that day, but not the day before) or holders (entities with that value that day). Choose according to whether the question asks about an event (such as leaving or joining) or a state (such as being in a state, as of a date, or holding something).",
+    '{{values}} of {{column}} is a state that lasts once reached. It could not be decided whether you mean those who newly reached it that day or those holding it that day. Please say which in the question.',
   'data.join_unmet':
     'Rows from {{start_label}} do not connect to rows from {{goal_label}}. The joins between them ({{joins}}) were measured and no rows matched a parent. Since the data does not connect the two, a different calculation will not produce an answer.',
   'data.join_unmet_scope':
@@ -76,23 +78,24 @@ export default {
   'defined.unread':
     "Could not read whether the question counts within '{{term}}' or everything except '{{term}}'. Say which in the question.",
   'derive.fields':
-    '{{measure}}: derived values do not use {{fields}}. Put them on the source measure (of).',
+    '{{measure}}: a value derived from another carried settings it cannot have ({{fields}}), so it was not calculated.',
   'derive.no_time':
     '{{measure}}: Cumulative values, moving averages, and previous values require a time dimension such as day, week, or month.',
   'derive.not_additive':
-    "{{measure}}: {{of}} cannot be added across dimensions, so {{what}} cannot be calculated. For a cumulative count of unique entities, first find each entity's first day (over), then count by that day. For a share, divide by a separately counted total.",
+    '{{measure}}: {{of}} cannot be added up across groups, so its {{what}} was not calculated.',
   'derive.of':
     '{{measure}}: Derived values must use aggregated measures; index {{ref}} does not exist.',
   'derive.periods': '{{measure}}: a moving average requires a row count (periods) of at least 1.',
   'derive.snapshot_days':
     '{{measure}}: {{table_label}} is a daily snapshot, so the same entity appears as a row again each day. Summing {{of}} over multiple days would count the same entity each day, so {{what}} is not calculated.{{hint}}',
-  'derive.two': '{{measure}}: {{op}} requires two measures (of, other).',
+  'derive.two':
+    '{{measure}}: the two values this calculation needs could not be decided, so it was not calculated.',
   'derive.within':
     '{{measure}}: Grouping dimension {{within}}, requested for the share calculation, does not exist.',
   'derive.within_whole':
-    '{{measure}}: calculating a share within the only dimension makes every value 100%. Leave within empty to calculate a share of the overall total.',
+    '{{measure}}: a share within the only grouping is always 100%, so it was not calculated. If you mean the share of the whole, please ask so.',
   'dimension.bins':
-    '{{dimension}}: Use bins to divide a numeric column by boundary values, without a time grain.',
+    '{{dimension}}: it cannot be split into number ranges and time units at once, so it was not calculated.',
   'family.columns_differ':
     '{{table}} and {{others}} have different columns or interpretations, so their rows cannot be read together as one table.',
   'family.joins_differ':
@@ -111,46 +114,45 @@ export default {
   'filter.code_set_op':
     'A code set condition on {{column}} only supports in (included in the set) or not in (excluded from the set), with values left empty: {{op}}.',
   'filter.code_set_unknown': 'Code set {{code_set}} does not exist.',
-  'filter.empty_list':
-    'The condition {{column}} {{op}} has no values (an empty list). Provide at least one value.',
+  'filter.empty_list': 'The condition on {{column}} has no value, so it was not calculated.',
   'filter.no_value': 'Condition {{column}} {{op}} has no value.',
   'filter.one_value': 'The condition {{column}} {{op}} takes only one value.',
   'filter.value_type':
     'Condition value {{value}} does not match the type of {{column}} ({{type}}).',
   'filter.value_unchecked':
-    'Condition {{table}}.{{column}} {{op}} {{values}}: the knowledge has not verified what these codes mean (they appear in neither the code list, terms, nor the question). The name of what {{column}} refers to is in {{name_column}} on {{name_table}}. If the question uses a name, filter that name column (table {{name_table}}, column {{name_column}}) by the name instead of using a guessed code.',
+    'It could not be confirmed what {{values}} codes for in {{table}}.{{column}}, so it was not calculated. The names are in {{name_column}} of {{name_table}}; please ask by the name instead of the code.',
   'funnel.fields': 'Do not use {{fields}} together with a funnel.',
   'funnel.filter_table': 'Funnel conditions can only filter columns on a step table: {{table}}.',
   'funnel.step_filter':
     "{{step}}: Apply step conditions to columns in that step's table ({{table}}).",
   'funnel.step_time': "{{step}}: a step on another table requires that table's time column (time).",
-  'gap.between': '{{measure}}: Use either gap or between in a measure, not both.',
-  'gap.column':
-    '{{measure}}: leave column empty for a measure that calculates a gap (gap); the gap itself is the value.',
+  'gap.between':
+    '{{measure}}: a gap and the time between two dates cannot be counted as one value, so it was not calculated.',
+  'gap.column': '{{measure}}: the gap to count could not be set up, so it was not calculated.',
   'gap.metric':
-    '{{measure}}: Do not attach gap to a metric. Specify table and aggregation for an ad hoc aggregation.',
+    '{{measure}}: a registered metric cannot be counted as a gap, so it was not calculated.',
   'join.day_form':
     '{{join}}: the child date ({{child}}) and parent date ({{parent}}) use different formats and cannot be matched to the same day.',
   'join.day_unmatched':
-    "The state in {{table_label}} cannot be aligned to the day of the rows being counted. No join matching the two tables on the same day has been measured, so the state on the latest day ({{newest}}) would be read instead of each day's state in the requested period. Please ask about the current state without a period.",
+    "The state in {{table_label}} cannot be read on each counted row's day: no relationship joining the two tables day by day was confirmed, so only the newest day's ({{newest}}) state is read. Please ask as of now, without a period.",
   'join.unverified_scope':
-    '{{join}}: the comparison conditions or query period are outside the verified scope. The connection must be verified again for this scope.',
+    'The relationship joining the two tables is not verified for this period or condition, so it was not calculated.',
   'measure.by':
-    '{{measure}}: {{aggregation}} requires a value column (column) and an ordering column (by).',
+    '{{measure}}: the value and the order that {{aggregation}} needs could not be decided, so it was not calculated.',
   'measure.duplicate':
-    'Some measures have different names but identical calculations. Conditions apply to the whole question; to compare separate groups, split by a dimension rather than by measures.',
+    'The same calculation appeared twice under different names, so it was not calculated. To compare groups, please say in the question what to split them by.',
   'measure.incomplete':
-    '{{measure}}: Neither a metric nor a table and aggregation method were specified. For a registered metric, use metric; for a column to aggregate, specify its table in table.{{hint}}',
+    '{{measure}}: what to count and how could not be decided, so it was not calculated.{{hint}}',
   'measure.needs_column':
-    '{{measure}}: {{aggregation}} requires a column. Use count to count rows.',
+    '{{measure}}: the value for {{aggregation}} could not be decided, so it was not calculated.',
   'measure.not_number':
     '{{measure}}: {{aggregation}} can only be used with numbers, but {{column_label}} is not numeric.',
   'measure.reading_unneeded':
-    '{{measure}} does not use reading ({{reading}}): this metric does not count persistent states. Leave reading empty.',
+    '{{measure}} was read as a change of state, but that metric does not count a lasting state, so it was not calculated.',
   'measure.sticky_reading':
-    "{{measure}} counts persistent states ({{values}}). Set the measure's reading to entries (entities newly entering that state that day, but not in it the previous day) or holders (entities in that state that day). Choose based on whether the question asks about an event, such as leaving, or a state, such as being in a state or holding something.",
+    '{{measure}} counts a state that lasts once reached ({{values}}). It could not be decided whether you mean those who newly reached it that day or those in it that day. Please say which in the question.',
   'measures.none':
-    'Rows from the inner query (over) are not shown directly in the answer; they are aggregated again. Provide outer measures (measures). To list rows, ask without an inner query.',
+    'The final value of a calculation done in steps could not be decided, so it was not calculated.',
   'metric.denominator_missing':
     'Denominator metric {{denominator}} for metric {{metric}} is missing from the knowledge.',
   'metric.invalid': 'The metric {{metric}} has not been verified: {{problems}}',
@@ -158,10 +160,10 @@ export default {
     "Metric {{metric}} only counts rows excluded by a rule (rows where {{column}} = '{{value}}' are excluded from all figures), so it is always 0 under that rule. To count these rows, change the rule's scope in the knowledge.",
   'metric.unknown': 'Unknown metric: {{metric}}',
   'over.aggregation':
-    '{{measure}}: Specify an aggregation method (aggregation) for aggregating the inner results again.',
+    "{{measure}}: how to combine the step's results again could not be decided, so it was not calculated.",
   'over.measures': 'The inner query must contain measures to aggregate, without derived values.',
   'over.period':
-    'The inner query and the outer question have different periods. Specify the period only in the inner query (over.period).',
+    'In a calculation done in steps, the period was read twice differently, so it was not calculated.',
   'path.ambiguous':
     'There are multiple connection paths from {{start}} to {{goal}}: {{chains}}. Choose which relationship the calculation should use.{{hint}}',
   'path.none': 'There is no verified join from {{start}} to {{goal}}.',
@@ -170,18 +172,19 @@ export default {
   'period.column_elsewhere':
     'The requested date {{column_label}} is not the date of the rows being counted. In your question, distinguish the counting period from date conditions on other data.',
   'period.column_not_time':
-    'Column {{column_label}}, used for the period, is not a date column. Choose one of the date columns ({{dates}}).',
+    '{{column_label}} was chosen as the date for the period but is not a date, so it was not calculated. Please say which date ({{dates}}) to use.',
   'period.column_unused':
     '{{measure}} uses {{own}} to calculate the period, so the requested {{column_label}} is not used as its date. Say whether this date should be an additional condition or replace the date used for the counting period.',
   'period.from_day_named':
-    'A named period ({{relative}}) is not counted from today, so it must not specify a reference day (from_day).',
+    'A reference day was read with a named period ({{relative}}), so it was not calculated.',
   'period.from_day_range':
-    'The reference date for a relative period (from_day) must be a single day, not {{start}}–{{end}}. Specify that day.',
+    'The reference day of the relative period was read as {{start}} to {{end}} instead of one day, so it was not calculated.',
   'period.key_condition': '{{said}}',
   'period.no_such_day': 'The date {{month}}/{{day}} does not exist.',
   'period.no_such_range': 'The range {{start}}–{{end}} contains a date that does not exist.',
   'period.no_time': '{{measure}}: {{table}} has no date column, so a period cannot be applied.',
-  'period.order': 'The period starts ({{start}}) after it ends ({{end}}). Correct start and end.',
+  'period.order':
+    "The period's start ({{start}}) was read later than its end ({{end}}), so it was not calculated.",
   'period.quote_not_asked':
     "The calculation stopped because it interpreted a period, '{{quote}}', that is not in your question. Ask again with the period you want to use.",
   'period.quote_without_year':
@@ -193,11 +196,11 @@ export default {
   'point.filter_table':
     'Conditions for selecting rows from {{table}} must use columns reachable from {{table}}: {{other}}.',
   'point.subject':
-    'The entity for which to select a date in {{table}} is ambiguous ({{candidates}}). Specify the entity table in per.{{hint}}',
+    'Whose date to pick in {{table}} is not one ({{candidates}}). Please say in the question whom (or what) it is for.{{hint}}',
   'point.tie':
     'A unique join from rows in {{table}} to entity {{subject}} could not be determined.',
   'ratio.counted_apart':
-    '{{measure}}: The numerator counts {{numerator}} while the denominator counts {{denominator}}, so they count different things. Count the same column in both, or use keys that count the same rows.',
+    '{{measure}}: the numerator counts {{numerator}} and the denominator {{denominator}}, different things, so it was not calculated.',
   'records.population_unverified':
     'A query that preserves the requested record scope could not be confirmed.',
   'records.source_required': 'Could not determine the source of the requested records.',
@@ -218,48 +221,47 @@ export default {
   'rows_in.having_column':
     'To aggregate rows of {{table_label}} by {{aggregation}} for each entity, having requires a column.',
   'rows_in.having_days':
-    "{{table_label}} records each day's state again. Aggregating multiple days per entity with {{aggregation}} would add the same state once per day. Specify a one-day period in that table's rows_in.",
+    '{{table_label}} records each state again every day, so combining several days per subject with {{aggregation}} would add one state once per day; it was not calculated. Please say which day to look at.',
   'rows_in.having_number':
     '{{column}} is not numeric, so it cannot be aggregated by {{aggregation}} for each entity and compared with a number.',
   'rows_in.not_yet': 'The data in {{table_label}} only extends through {{newest}}{{hint}}',
   'rows_in.of':
-    "To examine the following period or date range in {{table_label}}, both date and the current row's date (of) are required.",
+    'The date to look at the next period or date range in {{table_label}} could not be decided, so it was not calculated.',
   'rows_in.opposite':
-    "Requiring both the presence and absence of rows for the same entity leaves no rows. To compare the two, use a dimension that groups by that table's rows_in.",
+    'Both having and not having records were required of the same subjects, so none remain. To compare the two, please say so in the question.',
   'rows_in.period_no_data':
     'The data for {{table_label}} ({{held}}) has no rows for {{start}}–{{end}}, so the entities in that period cannot be determined.',
   'rows_in.period_no_time':
     '{{table_label}} has no unambiguous date for its rows, so it cannot have its own period.',
   'rows_in.period_unquoted':
-    "For {{table}}'s own rows_in period, copy the question's exact date wording, including the year, into quote.",
+    "The period put on {{table}} does not follow from the question's words, so it was not calculated. Please give the period with its year in the question.",
   'rows_in.period_with':
-    'For rows_in on {{table_label}}, its own period cannot be combined with within=ever. Its own period or aggregation condition (having) cannot be combined with a following period (date) or a date range.',
+    'The period on {{table_label}} was read together with conditions it cannot be combined with, so it was not calculated.',
   'rows_in.range':
     'A date range requires a start ({{start}}) and an end ({{end}}), with the start before the end.',
   'rows_in.subject':
-    'The entity linking rows in {{table}} to the rows being counted is ambiguous ({{candidates}}). Specify the entity table in rows_in.subject.{{hint}}',
+    'Which subject the records of {{table}} are counted for is not one ({{candidates}}). Please say in the question whom (or what) to count by.{{hint}}',
   'rows_in.tie':
     'A single join from the rows of {{table}} to the entity {{subject}} could not be determined.',
   'shift.over_unsupported':
-    'Measures over an inner query (over) cannot use period_shift. Specify the shifted period on a measure inside the inner query.',
+    'A value calculated in steps cannot be compared with the previous or year-ago period, so it was not calculated.',
   'shift.period':
-    'There is no period to shift. A previous-period or previous-year shift (period_shift) must be used with a period (period).',
+    'There is no period to compare with the previous or year-ago one, so it was not calculated. Please give the period in the question.',
   'shift.time_dimension':
-    'A measure with a shifted period (period_shift) cannot be combined with a dimension grouped by a time grain.',
+    'A comparison with the previous or year-ago period is not calculated together with a split by time unit.',
   'spec.contradiction':
-    'The question requires {{column}} to have two different values at the same time. Specify a single condition.',
+    'The question was read as requiring {{column}} to be two different values at once, so it was not calculated.',
   'spec.over_dimension':
-    '{{what}}: A {{kind}} over an inner query (over) must use a column from the inner result: table "over", column "d0"… (the order of the inner dimensions) or "m0"… (the order of the inner measures). It currently uses table {{table}}, column {{column}}.{{hint}}',
+    "{{what}}: the {{kind}} of a calculation done in steps could not be attached to the earlier step's result, so it was not calculated.{{hint}}",
   'spec.over_measure':
-    '{{what}}: {{kind}} above an inner query (over) must use columns from its results: table "over", column "d0"… (the order of the inner dimensions) or "m0"… (the order of the inner measures). The current reference is table {{table}}, column {{column}}.{{hint}}',
+    "{{what}}: the {{kind}} of a calculation done in steps could not be attached to the earlier step's result, so it was not calculated.{{hint}}",
   'spec.parts_answerable':
-    'Specify independent questions (parts) only when answerable is false. If the question can be answered in one calculation, leave parts empty.',
+    'A question answerable at once was split into several, so it was not calculated.',
   'table.unknown':
-    'Unknown table: {{table}}. Only tables in the catalog (database.table) can be used.',
+    'Table {{table}}, not in the knowledge, was to be read, so it was not calculated.',
   'time.ambiguous':
     '{{table_label}} has several dates. In your question, specify which date to use for the period ({{candidates}}).',
-  'time.not_time':
-    '{{column_label}} is not a date, so it cannot be grouped by a time unit (time_grain). Select a date column or leave time_grain empty.',
+  'time.not_time': '{{column_label}} is not a date, so it cannot be split by time unit.',
   'time.own_grouped':
     '{{column}} is grouped both by a time grain ({{grain}}) and by its raw value, so there is no calendar. Values spanning periods (previous values, moving averages, or cumulative values) and filling all periods cannot be answered.',
   'top.no_measure':
@@ -267,23 +269,23 @@ export default {
   'top_per_group.index':
     'The top-per-group condition refers to a dimension ({{dimension}}) or measure ({{measure}}) that does not exist.',
   'top_share.along':
-    '{{measure}}: top_share does not calculate derived values that require the whole group, such as shares or cumulative totals.',
+    '{{measure}}: shares or running totals are not calculated together with a top percentage.',
   'top_share.bucketed':
-    '{{dimension}}: Rank top_share within each outer dimension that uses an inner-result column unchanged. Put dimensions grouped by time grain or bins in the inner query (over).',
+    '{{dimension}}: a top percentage cannot be calculated per time unit or range grouping.',
   'top_share.missing':
-    '{{measure}}: ranked_by must be used with top_share (the top percentage to select).',
+    '{{measure}}: the top percentage could not be decided, so it was not calculated.',
   'top_share.no_inner':
-    'top_share counts rows from an inner query (over). An over query must first calculate a value for each entity.',
+    'The per-subject values to rank for a top percentage could not be decided, so it was not calculated.',
   'top_share.outer_filter':
-    "When calculating top_share, put conditions in the inner query's (over) filters so they apply before ranking.",
+    'The conditions could not be applied before the ranking for a top percentage, so it was not calculated.',
   'top_share.percents':
     'Top percentages must be distinct values greater than 0 and no greater than 100: {{percents}}',
   'top_share.ranked_by':
     "{{measure}}: ranked_by must be a numeric inner measure (m0, m1…) used for ranking. It is currently '{{by}}'.",
   'top_share.unranked':
-    'There is no measure for top_share. In ranked_by of the outer measure that counts only top rows, specify the inner measure (m0…) used for ranking.',
+    'The value to rank for a top percentage could not be decided, so it was not calculated.',
   'window.anchor_self': '{{text}}',
   'window.empty': '{{text}}',
   'window.unreachable':
-    "The rows of {{table_label}} cannot reach the window's date ({{column_label}}). Put the window on the measure that has that date, and leave figures that can be counted without a window, such as the total entity count, unchanged.",
+    "The window's date ({{column_label}}) cannot be reached from the records of {{table_label}}, so it was not calculated.",
 } satisfies Record<keyof typeof ko, string>;
