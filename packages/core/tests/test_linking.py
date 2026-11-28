@@ -170,3 +170,14 @@ def test_a_long_korean_word_is_said_however_it_is_spaced_a_short_one_as_written(
     assert not said("가입", "추가 입력 건수")
     # Latin words stay as written.
     assert not said("main country", "maincountry")
+
+
+def test_not_picking_asks_the_model_nothing_and_links_by_names_and_bm25():
+    from core.query.linking import link
+
+    class Refuses:
+        def converse(self, **request):
+            raise AssertionError("the model was asked which tables")
+
+    linked = link("매출 합계", KNOWLEDGE, Refuses(), "m", pick=False)
+    assert "dw.sales" in linked.tables and linked.tokens == {}
