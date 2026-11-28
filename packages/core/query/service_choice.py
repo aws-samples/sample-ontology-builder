@@ -128,6 +128,29 @@ def table_service(snapshot: KnowledgeSnapshot, table_id: str) -> str | None:
     return min(holding, key=lambda t: len(t.refers)).term if holding else None
 
 
+def service_names(snapshot: KnowledgeSnapshot, tables: Sequence[str]) -> list[str] | None:
+    """What each table's service is called where tables are told apart by it: the broadest
+    service or group term holding it and none of the others' tables, a person's or a
+    document's name (KAI, KFM) before a grouping the source alone made (Common, which holds
+    KC's and KME's tables both). None where one is of no such term."""
+    from core.source_context.terms import GROUP_MEANING
+
+    terms = _scope_terms(snapshot)
+    names = []
+    for table in tables:
+        others = set(tables) - {table}
+        holding = [
+            t
+            for t in terms
+            if any(r.table == table for r in t.refers) and not others & {r.table for r in t.refers}
+        ]
+        if not holding:
+            return None
+        best = min(holding, key=lambda t: (t.meaning.startswith(GROUP_MEANING), -len(t.refers)))
+        names.append(best.term)
+    return names
+
+
 def named_scopes(snapshot: KnowledgeSnapshot, text: str) -> dict[str, set[str]]:
     """The service and group terms the text names as whole words (a term or a synonym),
     each with the tables it holds."""

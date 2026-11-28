@@ -1143,3 +1143,22 @@ def test_lean_linking_sends_the_picked_table_s_twins_by_their_keys(monkeypatch):
     lean = linking.link("단말 수", known, client=None, model_id="m", lean=True)
     assert {"dw.alpha_devices", "dw.charlie_devices"} <= lean.tables
     assert lean.whole == {"dw.bravo_devices"}
+
+
+def test_a_service_is_named_by_the_broadest_term_telling_it_apart_a_person_s_first():
+    """A metric's service is called by the broadest term holding its table and none of the
+    others' (a grouping holding both tells nothing apart), a person's or a document's name
+    before one the source's grouping made."""
+    from core.query.service_choice import service_names
+
+    both = service("retail", "dw.alpha_devices", "dw.bravo_devices", "dw.charlie_devices")
+    known = knowing(both)
+    assert service_names(known, ["dw.alpha_devices", "dw.bravo_devices"]) == ["Alpha", "Bravo"]
+    person = TermKnowledge(
+        term="Main", meaning="알파 서비스의 다른 이름",
+        refers=[TermRef(table="dw.alpha_devices"), TermRef(table="dw.alpha_campaigns")],
+        source="person", added_by="u", added_at=datetime.now(UTC),
+    )  # fmt: skip
+    named = service_names(knowing(person), ["dw.alpha_devices", "dw.bravo_devices"])
+    assert named == ["Main", "Bravo"]
+    assert service_names(knowing(), ["dw.alpha_devices", "dw.nowhere"]) is None

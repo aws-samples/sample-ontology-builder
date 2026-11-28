@@ -174,8 +174,10 @@ def _one_per_copy(
 def _by_service(
     snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]
 ) -> dict[str, list[MetricKnowledge]] | None:
-    """The members by their table's service, in their order; None when one is of none."""
-    from core.query.service_choice import table_service
+    """The members by their table's service, in their order, each service called as a
+    service question calls it (service_choice.service_names, its own term where none tells
+    the services apart); None when one is of none."""
+    from core.query.service_choice import service_names, table_service
 
     found: dict[str, list[MetricKnowledge]] = {}
     for m in members:
@@ -183,18 +185,21 @@ def _by_service(
         if service is None:
             return None
         found.setdefault(service, []).append(m)
-    return found
+    named = service_names(snapshot, [group[0].table for group in found.values()])
+    if named is None or len(set(named)) != len(named):
+        return found
+    return dict(zip(named, found.values(), strict=True))
 
 
 def _services(snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]) -> list[str] | None:
-    """Each member's service, when the members differ by service alone: one each, all
-    apart. None otherwise."""
-    from core.query.service_choice import table_service
+    """Each member's service as a service question names it (service_choice.service_names),
+    when the members differ by service alone: one each, all apart. None otherwise."""
+    from core.query.service_choice import service_names
 
-    found = [table_service(snapshot, m.table) for m in members]
-    if any(s is None for s in found) or len(set(found)) != len(found):
+    found = service_names(snapshot, [m.table for m in members])
+    if found is None or len(set(found)) != len(found):
         return None
-    return [s for s in found if s is not None]
+    return found
 
 
 def _told_apart(
