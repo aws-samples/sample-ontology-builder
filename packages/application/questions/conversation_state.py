@@ -65,6 +65,13 @@ def chosen_of(turns: list[Question], question: Question) -> list[str]:
             from core.query.matched_values import chosen_marker
 
             found.extend(chosen_marker(r, clarification.term) for r in valued)
+            # Its values on one table, where the options were of several (a game's
+            # churned users, each game's table an option): that table is picked too, or
+            # the family is asked again (2026-11-28, a game picked was asked once more).
+            own = {r.table for r in valued}
+            offered = {r.table for o in clarification.options for r in o.refers if r.table}
+            if len(own) == 1 and len(offered) > 1:
+                found.append(own.pop())
             continue
         tables = [r.table for r in refers if r.table]
         if len(tables) == 1:
