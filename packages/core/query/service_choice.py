@@ -444,7 +444,23 @@ def _picked(
     return []
 
 
-def _ask(concept: str, services: list[Service], shown: dict[str, str]) -> Clarification:
+def _called(snapshot: KnowledgeSnapshot, services: list[Service]) -> list[Service]:
+    """The services as a question back calls them (service_names: JAI, not one table's
+    jdai-be), each still matched by its own words; as they are where those names do not
+    tell them apart."""
+    names = service_names(snapshot, [min(s.tables) for s in services])
+    if names is None or len(set(names)) != len(names):
+        return services
+    return [
+        Service(n, tuple(dict.fromkeys((n, *s.words))), s.tables, s.termed)
+        for n, s in zip(names, services, strict=True)
+    ]
+
+
+def _ask(
+    concept: str, services: list[Service], shown: dict[str, str], snapshot: KnowledgeSnapshot
+) -> Clarification:
+    services = _called(snapshot, services)
     options = [
         Option(
             label=s.name,
@@ -1170,7 +1186,7 @@ def service_choice(
         if apart is not None:
             each = ", ".join(s.name for s in decided.services)
             return apart, None, note("service.each", services=each)
-    return spec, _ask(concept or shown[decided.table], decided.options, shown), None
+    return spec, _ask(concept or shown[decided.table], decided.options, shown, snapshot), None
 
 
 def service_gate(
@@ -1189,7 +1205,7 @@ def service_gate(
     if decided is None or isinstance(decided, Note):
         return None, decided
     shown = note_names(snapshot)
-    return _ask(shown[decided.table], decided.options, shown), None
+    return _ask(shown[decided.table], decided.options, shown, snapshot), None
 
 
 def service_split(
@@ -1247,7 +1263,7 @@ def service_split(
     # alike to another's).
     _, table_id, options = min(found, key=lambda f: (f[0], f[1]))
     shown = note_names(snapshot)
-    return _ask(shown[table_id], options, shown)
+    return _ask(shown[table_id], options, shown, snapshot)
 
 
 def _with_own(
@@ -1372,9 +1388,9 @@ def held_apart(
             # A service that has the id's column but could not be measured may hold it as
             # well: which of them is asked, those it holds and those not told.
             asked = {**holders, **{s: (tables[s][0], "") for s in maybe}}
-            services_ = _holding_services(snapshot, asked)
+            services_ = [Service(name, (name,), frozenset({t})) for name, (t, _) in asked.items()]
             concept = next((m.label for m in spec.measures if m.label), "")
-            return None, _ask(concept or values[0], services_, note_names(snapshot)), None
+            return None, _ask(concept or values[0], services_, note_names(snapshot), snapshot), None
         apart = _apart(snapshot, spec, c, holders)
         if apart is not None:
             services = ", ".join(holders)
@@ -1405,25 +1421,10 @@ def held_apart(
                     ),
                 )
             return apart, None, note("service.each", services=services)
-        services_ = _holding_services(snapshot, holders)
+        services_ = [Service(name, (name,), frozenset({t})) for name, (t, _) in holders.items()]
         concept = next((m.label for m in spec.measures if m.label), "")
-        return None, _ask(concept or values[0], services_, note_names(snapshot)), None
+        return None, _ask(concept or values[0], services_, note_names(snapshot), snapshot), None
     return None, None, None
-
-
-def _holding_services(
-    snapshot: KnowledgeSnapshot, holders: dict[str, tuple[str, str]]
-) -> list[Service]:
-    """The services holding an id, each one table, called as a service question calls
-    them (service_names: JAI, not jdai-be), matched still by their own term too."""
-    found = [(name, table) for name, (table, _) in holders.items()]
-    called = service_names(snapshot, [t for _, t in found])
-    if called is None or len(set(called)) != len(called):
-        called = [name for name, _ in found]
-    return [
-        Service(shown, tuple(dict.fromkeys((shown, name))), frozenset({table}))
-        for shown, (name, table) in zip(called, found, strict=True)
-    ]
 
 
 def _excluded(service: str, question: str) -> bool:
@@ -1563,4 +1564,4 @@ def service_before_definition(
         # Require the missing service to be supported by each original service.
         if supported_by[name] >= original:
             selected.setdefault(name, service)
-    return _ask(clarification.term, list(selected.values()), note_names(snapshot))
+    return _ask(clarification.term, list(selected.values()), note_names(snapshot), snapshot)

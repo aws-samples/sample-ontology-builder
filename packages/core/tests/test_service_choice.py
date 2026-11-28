@@ -1164,16 +1164,19 @@ def test_a_service_is_named_by_the_broadest_term_telling_it_apart_a_person_s_fir
     assert service_names(knowing(), ["dw.alpha_devices", "dw.nowhere"]) is None
 
 
-def test_the_services_holding_an_id_are_called_as_a_service_question_calls_them():
-    from core.query.service_choice import _holding_services
+def test_a_question_back_calls_its_services_as_people_do_and_still_matches_their_own_words():
+    from core.query.service_choice import Service, _called
 
     person = TermKnowledge(
         term="Main", meaning="알파 서비스의 다른 이름",
         refers=[TermRef(table="dw.alpha_devices"), TermRef(table="dw.alpha_campaigns")],
         source="person", added_by="u", added_at=datetime.now(UTC),
     )  # fmt: skip
-    holders = {"Alpha": ("dw.alpha_devices", ""), "Bravo": ("dw.bravo_devices", "")}
-    found = _holding_services(knowing(person), holders)
+    services = [
+        Service("Alpha", ("Alpha",), frozenset({"dw.alpha_devices"})),
+        Service("Bravo", ("Bravo",), frozenset({"dw.bravo_devices"})),
+    ]
+    found = _called(knowing(person), services)
     assert [(s.name, s.words) for s in found] == [
         ("Main", ("Main", "Alpha")),
         ("Bravo", ("Bravo",)),
