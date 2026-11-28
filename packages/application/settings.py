@@ -99,6 +99,9 @@ class Settings(BaseSettings):
     # STRATEGY.md §9: decided by the phase 1 bench); tiers C and D are read by code.
     # JSON, e.g. {"B": "global.anthropic.claude-haiku-5-5"}.
     document_tier_models: dict[str, str] = {}
+    # The model saying what a web page read by code (tiers C and D) is about, in the
+    # project's language: its summary (core.documents.about). Empty: its first lines are.
+    document_about_model: str = "global.anthropic.claude-haiku-5-5"
     # A web source's requests a second to its site.
     web_source_per_second: float = 3.0
     # Whether a person may stop a question while it is answered (status cancelled). Off
@@ -267,6 +270,7 @@ class Settings(BaseSettings):
     def _claude_models(self) -> Settings:
         claude_only(self.model_choices)
         claude_only(tuple(self.document_tier_models.values()))
+        claude_only((self.document_about_model,) if self.document_about_model else ())
         return self
 
     @property

@@ -230,7 +230,8 @@
   - 실패하면 `web_fail`이 처리한다. import 단계에서 실패하면 import가 실패를 말한다.
 - **등급별 읽기:**
   - 매니페스트의 `tier`는 서버가 쓴 import(origin `web`)일 때만 `DocumentSource.reading`이 된다. 사람이 올린 폴더의 열 이름은 아무 뜻도 갖지 않는다.
-  - C와 D는 `core/web/structured.py`가 읽는다. 제목 구간의 첫 줄, 목록 항목, 표 행(머리글 이름과 함께), 명세의 연산 요약이 각각 정확한 인용을 가진 진술이 된다. 모델은 없고, 문서 요약도 부르지 않는다.
+  - C와 D는 `core/web/structured.py`가 읽는다. 제목 구간의 첫 줄, 목록 항목, 표 행(머리글 이름과 함께), 명세의 연산 요약이 각각 정확한 인용을 가진 진술이 된다. 읽기에 모델은 없고, 문서 요약(overview)도 부르지 않는다.
+  - 공개할 때 작은 모델 한 번(`KNORIA_DOCUMENT_ABOUT_MODEL`, 기본 Haiku 5.5)이 프로젝트 언어로 문서가 무엇에 관한지 두 문장과 다루는 이름을 쓴다(`core/documents/about.py`). 이것이 문서 요약이고 검색 카드와 조각 문맥이 된다. 진술은 페이지 자신의 줄 그대로다. 2026-11-29 Samsung: 79개 중 33개가 영어 첫 줄 요약이었고, 처음 보는 조각 질문 12개의 MRR이 0.53 → 0.74(오프라인). 페이지당 약 2천 토큰 입력·200 토큰 출력(Haiku 5.5, 약 $0.0004). 이미 공개된 문서는 `knoria_ops about-backfill --apply`.
   - A와 B는 `llm_model_id`로 읽는다. 등급마다 모델을 따로 두려면 `KNORIA_DOCUMENT_TIER_MODELS`(JSON)에 적는다. 1단계 판정에 따라 지금은 비어 있다.
   - E는 파일로 만들지 않는다.
 - **API 레퍼런스:** 스크립트가 그리는 페이지(Redoc 등)는 `spec-url`의 명세를 같은 호스트에서 가져온다. 그 명세를 `<페이지>.spec-N.yaml`로 함께 넣는다. 컬렉션은 이것을 OpenAPI 문서(D)로 읽는다.

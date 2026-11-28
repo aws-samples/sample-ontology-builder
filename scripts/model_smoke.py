@@ -70,7 +70,7 @@ from application.projects.repository import InMemoryProjectRepository, Project
 from application.questions import answer_wording, gap_queue
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-from core.documents import extract, overview, page_tools, pages, reading
+from core.documents import about, extract, overview, page_tools, pages, reading
 from core.documents.bundle_reading import read_bundle_document
 from core.documents.model import Segment
 from core.documents.prepare import prepare
@@ -1644,6 +1644,12 @@ def paths(model: str) -> list[Path]:
                 {"meaning": "The holder of a customer account"},
             ),
             tool_input(SemanticComparison.model_validate, name="compare_candidates"),
+        ),
+        # What a page read by code is about, in the project's language (core.documents.about).
+        Path(
+            "about.about",
+            lambda c, m: about.about("Release notes", [section], c.converse, m, "ko"),
+            tool_input(about.About.model_validate, name=about.TOOL),
         ),
         # A text segment read and extracted in one call; as a whole document, its
         # overview in the same answer (core.documents.reading).

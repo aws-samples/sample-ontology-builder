@@ -459,6 +459,7 @@ def _documents() -> DocumentPipeline:
         source_knowledge=_source_knowledge(),
         model_id=settings.llm_model_id,
         tier_models=settings.document_tier_models,
+        about_model=settings.document_about_model,
         spend=DynamoImportSpend(settings.table_name),
         summary_invoke=overview_with_bedrock(settings.llm_model_id),
         render_office=lambda_renderer(
