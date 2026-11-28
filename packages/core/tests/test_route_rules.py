@@ -95,16 +95,18 @@ def test_a_condition_on_another_column_of_the_concept_is_read_through_the_rule()
     assert '"staff"' in sql and '"inventory"' not in sql
 
 
-def test_a_breakdown_is_read_so_too_and_a_given_relation_is_left_as_it_is():
+def test_a_breakdown_is_read_so_too_and_a_relation_the_model_wrote_gives_way():
     dimension = Dimension(table="dw.inventory", column="store_id", label="지점")
     spec, _ = routed(knowledge(), by_store(filters=[], dimensions=[dimension]))
     assert (spec.dimensions[0].table, spec.dimensions[0].via) == ("dw.staff", [TO_STAFF.id])
-    chosen = Condition(
+    # The model's own relation to the rented copy's store is no person's choice.
+    written = Condition(
         table="dw.inventory", column="store_id", op="=", value="2",
         via=["dw.rental->dw.inventory"],
     )  # fmt: skip
-    kept, notes = routed(knowledge(), by_store(filters=[chosen]))
-    assert kept.filters == [chosen] and notes == []
+    read, notes = routed(knowledge(), by_store(filters=[written]))
+    assert (read.filters[0].table, read.filters[0].via) == ("dw.staff", [TO_STAFF.id])
+    assert [n.code for n in notes] == ["document.route"]
 
 
 def test_no_rule_or_a_rule_whose_relation_is_gone_reads_nothing_otherwise():

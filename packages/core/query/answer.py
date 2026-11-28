@@ -1255,8 +1255,9 @@ def _spec_path(
         # read so, said as the document's.
         from core.query.route_rules import routed
 
-        spec, route_said = routed(state.snapshot, spec)
-        period_said = [*period_said, *route_said]
+        if not authored.replayed:
+            spec, route_said = routed(state.snapshot, spec)
+            period_said = [*period_said, *route_said]
         result.spec = spec
         if not spec.answerable and spec.clarify:
             from core.query.partitioned_scope import resolved_clarification
