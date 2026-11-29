@@ -6743,6 +6743,10 @@ export interface components {
             concepts: {
                 [key: string]: number;
             };
+            /** Texts */
+            texts?: {
+                [key: string]: "ready" | "preparing";
+            };
             evidence_index?: components["schemas"]["EvidenceMembership"] | null;
             /**
              * Failed Batches
@@ -9565,6 +9569,10 @@ export interface components {
              */
             concepts: {
                 [key: string]: number;
+            };
+            /** Texts */
+            texts?: {
+                [key: string]: "ready" | "preparing";
             };
             evidence_index?: components["schemas"]["EvidenceMembership"] | null;
             /**
