@@ -114,7 +114,9 @@ def propose(
             examples[kind].append(name)
     found = _ask(snapshot, kinds, examples, converse, model)
     concepts = {c.name: c for c in snapshot.concepts}
-    held = {normalised(n) for c in snapshot.concepts for n in (c.name, c.label, *c.synonyms)}
+    held = {
+        normalised(n): c.name for c in snapshot.concepts for n in (c.name, c.label, *c.synonyms)
+    }
     under: dict[str, list[str]] = {}
     changes: list[Change] = []
     evidence: dict[int, list[str]] = {}
@@ -123,14 +125,9 @@ def propose(
         if not narrower:
             continue
         if b.name in concepts or normalised(b.label) in held:
-            # One the knowledge holds already: its narrower ones go under it, nothing added.
-            target = (
-                b.name
-                if b.name in concepts
-                else next(
-                    c.name for c in snapshot.concepts if normalised(c.label) == normalised(b.label)
-                )
-            )
+            # One the knowledge holds already (by its name, label or another name): its
+            # narrower ones go under it, nothing added.
+            target = b.name if b.name in concepts else held[normalised(b.label)]
         else:
             target = b.name
             changes.append(
