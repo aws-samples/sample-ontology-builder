@@ -548,7 +548,7 @@ def test_a_statement_about_an_entity_linked_to_a_column_the_answer_reads_is_its_
     link taken, or a sure `related`), the statements about that entity."""
     from rdflib import Dataset
 
-    from core.documents.evidence import document_graph_name, evidence_sparql, read_evidence
+    from core.documents.evidence import document_graph_name, graph_evidence_rows, read_evidence
     from core.documents.evidence_index import graph_membership, membership_key
     from core.documents.links import DocumentLinks
     from core.documents.model import DocumentEntity, DocumentStatement, Evidence
@@ -620,10 +620,16 @@ def test_a_statement_about_an_entity_linked_to_a_column_the_answer_reads_is_its_
     name = document_graph_name("p", "d1", 2)
     for triple in graph:
         graphs.graph(URIRef(name)).add(triple)
-    query = evidence_sparql([name], [], [], [str(column)])
-    found = read_evidence(
-        [{k: {"value": str(v)} for k, v in row.asdict().items()} for row in graphs.query(query)]
-    )
+
+    def select(query):
+        return [
+            {k: {"value": str(v)} for k, v in row.asdict().items()} for row in graphs.query(query)
+        ]
+
+    found = read_evidence(graph_evidence_rows(select, [name], [], [], [str(column)]))
+    # A graph the reader is not given is not read, linked or not.
+    other = document_graph_name("p", "d2", 1)
+    assert graph_evidence_rows(select, [other], [], [], [str(column)]) == []
     # The taken link's statement, said as about the document's own name for it; the
     # unsure `related` one's is not said.
     assert [(e.text, e.about) for e in found] == [("game_id는 게임 코드다.", "game_id")]
