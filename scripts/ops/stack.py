@@ -45,6 +45,11 @@ def add(commands: Commands) -> None:
     linking = commands.add_parser("links-backfill")
     linking.add_argument("--apply", action="store_true", help="judge; without, only count")
     linking.add_argument("--project", help="one project; every project without it")
+    linking.add_argument(
+        "--graph-only",
+        action="store_true",
+        help="write each graph again from the links kept; judge nothing",
+    )
     linking.set_defaults(handler=links_backfill)
     naming = commands.add_parser("links-synonyms")
     naming.add_argument("--apply", action="store_true", help="propose; without, only list")
@@ -548,6 +553,8 @@ def links_backfill(args: argparse.Namespace) -> None:
 
         def one(document: Any) -> dict[str, Any]:
             try:
+                if args.graph_only:
+                    return pipeline.rewrite_graph(document.project_id, document.id)
                 return pipeline.link_entities(document.project_id, document.id)
             except Exception as error:
                 return {"document": document.id, "failed": f"{type(error).__name__}: {error}"}

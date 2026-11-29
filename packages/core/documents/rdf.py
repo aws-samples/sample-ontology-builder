@@ -178,6 +178,13 @@ def _links(g: Graph, snapshot: KnowledgeSnapshot, iri: dict, links: DocumentLink
             continue
         if link.status == "accepted":
             g.add((entity, _MATCH[link.relation], target))
+            # The link taken as one plain triple (and a column's table too): what an
+            # answer's read follows in one indexed step, never through the link's node.
+            g.add((entity, KN.linkedTo, target))
+            if link.kind == "column":
+                from core.knowledge.rdf import table_class
+
+                g.add((entity, KN.linkedTo, table_class(snapshot, link.item.rpartition(".")[0])))
         node = BNode()
         g.add((entity, KN.link, node))
         g.add((node, KN.target, target))
