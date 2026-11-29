@@ -339,6 +339,11 @@ def test_a_thing_two_documents_name_and_the_data_is_about_is_proposed_as_a_term(
     assert [r.table for r in change.term.refers] == ["kai.devices"]
     assert change.term.meaning == "Knox E-FOTA는 펌웨어 업데이트를 관리한다."
     assert evidence == {0: ["a", "b"]}
+    # A thing named about the data: never a service its tables are asked back by.
+    from core.knowledge.concept_roles import scope_terms
+
+    applied = SNAPSHOT.model_copy(update={"terms": [*SNAPSHOT.terms, change.term]})
+    assert change.term.term not in {t.term for t in scope_terms(applied)}
 
 
 def test_an_entity_judged_one_of_a_concept_is_the_row_its_name_finds():
