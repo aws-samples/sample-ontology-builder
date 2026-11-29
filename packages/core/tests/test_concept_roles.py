@@ -495,3 +495,24 @@ def test_a_counted_key_the_spec_also_filters_on_is_a_column_others_must_hold():
     )
     asked, said = service_choice(snapshot, held, "k-1의 오류 코드 상위 5개")[1:]
     assert asked is None and said is not None and said.code == "service.only"
+
+
+def test_a_count_of_one_services_key_is_its_rows_another_service_counts_by_its_own():
+    """Counted as values, not distinct ones, Alpha's own key is its rows counted all the
+    same: the others' logs, keyed otherwise, count theirs (2026-11-30: a count of a JAI
+    error log's `id`, no column of JFM's, answered 0 rows from JAI alone)."""
+    own = column("a_key", role="identifier", label="알파 고유 키")
+    known = knowing()
+    snapshot = known.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"columns": [*t.columns, own]}) if t.id == "dw.alpha_log" else t
+                for t in known.tables
+            ]
+        }
+    )
+    counted = Measure(table="dw.alpha_log", column="a_key", aggregation="count", label="오류 건수")
+    spec = top_codes().model_copy(update={"measures": [counted]})
+    asked, said = service_choice(snapshot, spec, "9월 오류 코드 상위 5개")[1:]
+    assert said is None and asked is not None
+    assert [o.label for o in asked.options] == ["Alpha", "Bravo", "Charlie"]
