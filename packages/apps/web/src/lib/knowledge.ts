@@ -337,6 +337,8 @@ export type ConceptKnowledge = {
   bindings: ConceptBinding[];
   key_size: number;
   problems: string[];
+  /** The broader concepts it is a kind of (rdfs:subClassOf): 단말 over a device record. */
+  broader?: string[];
 };
 
 /** Each `subject` instance has one `object`, through columns of the subject's own table. */

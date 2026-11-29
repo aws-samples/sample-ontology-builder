@@ -2,6 +2,15 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/documents';
 
 export default {
+  languages: {
+    status: 'Document languages',
+    complete: '{{language}} complete',
+    missingCount: '{{language}}: {{count}} documents missing',
+    lastFailed: 'The last fill could not complete {{count}} documents.',
+    retry: 'Fill again',
+    started: 'Filling started',
+    incomplete: 'Filling finished with {{count}} documents left. You can try again.',
+  },
   collection: {
     noMatches: 'No documents match these filters.',
     rowCount: '{{count}} rows',

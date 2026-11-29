@@ -248,6 +248,8 @@ export default {
     arrow: 'One concept points at another (payment → user: a payment record names its user)',
     stated:
       'A faint arrow is a relation the analysis judged (not a join measured by comparing values)',
+    kind: 'An open arrow is a kind of (device record → device). {{count}} such links',
+    kindOf: '{{narrower}} is a kind of {{broader}}',
     isolated: 'Dashed circle',
     isolatedHint: 'A concept connected to no other concept',
     recent: 'Glowing circle',

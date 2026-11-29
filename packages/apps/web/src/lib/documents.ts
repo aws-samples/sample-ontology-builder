@@ -345,10 +345,32 @@ async function send(
 const complete = (projectId: string, id: string) =>
   request<DocumentRecord>(`${one(projectId, id)}/complete`, { method: 'POST' });
 
+/** The documents' languages and what each but the base holds (knoria_api/documents.py
+ * DocumentTranslations): of the analyzed documents, how many are ready and missing. */
+export type DocumentTranslations = {
+  languages: string[];
+  base_language: string;
+  counts: Record<string, { done: number; missing: number }>;
+  last: {
+    at: string;
+    round: number;
+    prepared: number;
+    failed: number;
+    missing: Record<string, number>;
+    error: string;
+    more: boolean;
+  } | null;
+};
+
 export const documentsApi = {
   tickets,
   send,
   complete,
+  translations: (projectId: string) =>
+    request<DocumentTranslations>(`${base(projectId)}/translations`),
+  /** Write what the documents miss in the other languages again (an editor's retry). */
+  translate: (projectId: string) =>
+    request<null>(`${base(projectId)}/translations`, { method: 'POST' }),
   list: (projectId: string, signal?: AbortSignal) =>
     request<{ documents: DocumentRecord[] }>(`${base(projectId)}?standalone=true`, { signal }),
   get: (projectId: string, id: string) => request<DocumentRecord>(one(projectId, id)),

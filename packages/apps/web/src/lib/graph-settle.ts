@@ -29,7 +29,7 @@ export type SettleNode = {
 export type SettleLink = {
   source: string;
   target: string;
-  kind: 'relation' | 'record' | 'mention' | 'term' | 'document';
+  kind: 'relation' | 'record' | 'mention' | 'term' | 'document' | 'broader';
   /** Its length at rest, where its ends are wider than its kind's. */
   distance?: number;
 };
@@ -57,7 +57,7 @@ export function settle(nodes: SettleNode[], links: SettleLink[]): number[] {
             ? l.distance
             : l.kind === 'relation'
               ? 150
-              : l.kind === 'mention'
+              : l.kind === 'mention' || l.kind === 'broader'
                 ? 110
                 : l.kind === 'document'
                   ? 96
@@ -66,7 +66,7 @@ export function settle(nodes: SettleNode[], links: SettleLink[]): number[] {
         .strength((l) =>
           l.kind === 'relation'
             ? 0.25
-            : l.kind === 'mention'
+            : l.kind === 'mention' || l.kind === 'broader'
               ? 0.15
               : l.kind === 'document'
                 ? 0.3
