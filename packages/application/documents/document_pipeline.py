@@ -1433,6 +1433,24 @@ class DocumentPipeline:
             "unjudged": len(found.unjudged),
         }
 
+    def rewrite_graph(self, project_id: str, document_id: str) -> dict[str, Any]:
+        """The published analysis's graph written and loaded again from what is kept (its
+        analysis, its judged links): no model asked. Its evidence membership with it."""
+        document = self.documents.get(project_id, document_id)
+        if document is None or document.status != "analyzed" or document.analysis_version is None:
+            return {"document": document_id, "skipped": "not analyzed"}
+        version = document.analysis_version
+        analysis = load_analysis(self.files, project_id, document_id, version)
+        graph = self._write_graph(
+            document, analysis, self._read_on(project_id, analysis.knowledge_version)
+        )
+        if self.graph_loader:
+            membership = graph_membership(graph, project_id, document_id, version)
+            self.documents.put_if_current(
+                document.model_copy(update={"evidence_index": membership})
+            )
+        return {"document": document_id, "rewritten": True}
+
     def _read_on(self, project_id: str, version: int | None) -> KnowledgeSnapshot | None:
         """The knowledge an analysis was read on (DocumentAnalysis.knowledge_version)."""
         if version is None:
