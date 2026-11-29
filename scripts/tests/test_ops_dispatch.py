@@ -58,6 +58,7 @@ RUNS = {
     "links-backfill": ("stack", "links_backfill"),
     "links-synonyms": ("stack", "links_synonyms"),
     "hierarchy-propose": ("stack", "hierarchy_propose"),
+    "apply-pending": ("knowledge", "apply_pending"),
     "knowledge-index": ("stack", "knowledge_index"),
     "search-retokenize": ("stack", "search_retokenize"),
     "search-smoke": ("stack", "search_smoke"),

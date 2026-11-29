@@ -27,6 +27,11 @@ def add(commands: Commands) -> None:
         "--check", action="store_true", help="applied to the active version in memory only"
     )
     applying.set_defaults(handler=apply_edits)
+    pending = commands.add_parser("apply-pending")
+    pending.add_argument("project_id")
+    pending.add_argument("change_ids", nargs="+", help="the pending change sets, in order")
+    pending.add_argument("--by", default="ops")
+    pending.set_defaults(handler=apply_pending)
     parts = commands.add_parser(
         "partitions",
         help="measure whether each family's members share identity keys (read only)",
@@ -169,6 +174,48 @@ def apply_edits(args: argparse.Namespace) -> None:
     )
     changes.put(applied)
     print(f"v{snapshot.version} -> v{applied.applied_version} ({applied.id})")
+
+
+def apply_pending(args: argparse.Namespace) -> None:
+    """Pending change sets (a proposal a person said to apply without reviewing it in
+    the web: links-synonyms, hierarchy-propose), applied in order through the same code
+    as the API: each a new version, recorded as decided by `--by`. A metric edited needs
+    the API's verification: refused here."""
+    from knoria_ops import deployed_settings
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.knowledge.edit import apply_changes
+    from core.knowledge.verify import edited_metrics
+    from knoria_api.knowledge_changes import apply_sets
+
+    settings = deployed_settings()
+    knowledge = DynamoKnowledgeRepository(settings.table_name)
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    changes = DynamoChangeRepository(settings.table_name)
+
+    def no_metrics(before: Any, after: Any) -> Any:
+        if edited := edited_metrics(before, after):
+            metrics = ", ".join(m.id for m in edited)
+            sys.exit(f"edits a metric ({metrics}): apply it through the API")
+        return after
+
+    for change_id in args.change_ids:
+        pending = changes.get(args.project_id, change_id)
+        if pending is None or pending.status != "pending":
+            sys.exit(f"{change_id}: no pending change set")
+        active = knowledge.active(args.project_id)
+        if active is None:
+            sys.exit(f"{args.project_id} has no active knowledge version")
+        snapshot = load_snapshot(artifacts, active)
+        no_metrics(snapshot, apply_changes(snapshot, pending.changes))  # EditError if wrong
+        [applied] = apply_sets(
+            published(settings), knowledge, artifacts, [pending], args.by, no_metrics
+        )
+        changes.put(applied)
+        print(f"{change_id}: v{snapshot.version} -> v{applied.applied_version}")
 
 
 def stamped_edits(given: dict[str, Any], title: str, by: str, now: datetime) -> list[Any]:

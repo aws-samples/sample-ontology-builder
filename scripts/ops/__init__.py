@@ -7,7 +7,7 @@ script, knoria_ops is that module, and a test's stand-in for one of them is the 
     questions   ask, fallthroughs
     evaluation  evaluate, probe, replay, gold-sheet, golden-capture
     versions    versions, diff-versions, compare-versions, carried, promote, discard
-    knowledge   accept-proposal, apply-edits
+    knowledge   accept-proposal, apply-edits, apply-pending
     copying     inventory, warehouse-copy
     files       file-import
     stack       live-env, cost, csp-reports, index-pending, hold-conversations,
