@@ -502,6 +502,8 @@ export default {
       failed: '내려받지 못했어요. 잠시 뒤 다시 시도해 주세요.',
       owl: 'OWL',
       shacl: 'SHACL 규칙',
+      ontology: '전체 온톨로지',
+      quality: '품질 검사 모양(SHACL)',
     },
     inferred: {
       why: {

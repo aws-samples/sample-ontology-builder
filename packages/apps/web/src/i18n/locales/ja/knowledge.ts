@@ -507,6 +507,8 @@ export default {
       failed: 'ダウンロードできませんでした。しばらくしてからもう一度お試しください。',
       owl: 'OWL',
       shacl: 'SHACL ルール',
+      ontology: 'オントロジー全体',
+      quality: '品質チェックの形(SHACL)',
     },
     inferred: {
       why: {

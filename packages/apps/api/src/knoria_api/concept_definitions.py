@@ -11,11 +11,14 @@ from pydantic import BaseModel, Field
 
 from application.knowledge.knowledge_search import KnowledgeSearch, hidden
 from application.projects.access import Role, require
+from application.projects.repository import knowledge_languages
 from core.knowledge.concept_definitions import Draft, InferenceSaid, Search, draft, said
 from core.knowledge.concept_inference import inferred
 from core.knowledge.definition_structure import StructuredDefinition, structured
 from core.knowledge.definitions_owl import definitions_graph, shapes_graph
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, structure_problems
+from core.knowledge.quality_shapes import quality_shapes
+from core.knowledge.rdf import ontology_graph
 from core.query.firewall import visible
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge import Knowledge
@@ -143,15 +146,24 @@ def definitions_export(
     projects: ProjectRepo,
     knowledge: Knowledge,
     artifacts: Artifacts,
-    form: Literal["owl", "shacl"] = "owl",
+    form: Literal["owl", "shacl", "ontology", "quality"] = "owl",
 ) -> PlainTextResponse:
-    """The concepts defined as ontology (core.knowledge.definitions_owl), Turtle, of what the
-    asker may read: the OWL 2 DL classes and named things, or the SHACL rows they require."""
+    """The knowledge as ontology, Turtle, of what the asker may read: the concepts defined
+    (core.knowledge.definitions_owl) as OWL 2 DL classes and named things (owl), or the
+    SHACL rows they require (shacl); the whole ontology (core.knowledge.rdf: the classes and
+    their hierarchy, the tables and columns, the terms and metrics, as OWL and SKOS) for an
+    ontology tool (ontology); or the SHACL shapes the project's graph is checked against
+    each time it is loaded (core.knowledge.quality_shapes) (quality)."""
     require(projects, project_id, principal.sub, Role.VIEWER)
     snapshot = visible(
         _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
     )
-    graph = definitions_graph(snapshot) if form == "owl" else shapes_graph(snapshot)
+    if form == "ontology":
+        graph = ontology_graph(snapshot)
+    elif form == "quality":
+        graph = quality_shapes(snapshot, list(knowledge_languages(projects, project_id)))
+    else:
+        graph = definitions_graph(snapshot) if form == "owl" else shapes_graph(snapshot)
     return PlainTextResponse(
         graph.serialize(format="turtle"),
         media_type="text/turtle",

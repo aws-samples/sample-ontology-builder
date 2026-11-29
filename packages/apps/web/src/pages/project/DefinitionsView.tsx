@@ -10,6 +10,7 @@ import {
   definitionParent,
   initialKnowledge,
   knowledgeApi,
+  type OntologyForm,
   shown,
   type InferenceSaid,
   type KnowledgeSnapshot,
@@ -143,11 +144,14 @@ function Definitions({
     (to === 'detail' ? heading.current : pickedItem.current)?.focus();
   });
   const exporting = useMutation({
-    mutationFn: (form: 'owl' | 'shacl') => knowledgeApi.exportDefinitions(projectId, form),
+    mutationFn: (form: OntologyForm) => knowledgeApi.exportDefinitions(projectId, form),
     onSuccess: (text, form) => {
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([text], { type: 'text/turtle' }));
-      link.download = `definitions-${form}.ttl`;
+      link.download =
+        form === 'ontology' || form === 'quality'
+          ? `knowledge-${form}.ttl`
+          : `definitions-${form}.ttl`;
       link.click();
       // Let go of a while later: taken back at once, the download can be cancelled before it
       // starts (Safari, Firefox).
@@ -182,10 +186,15 @@ function Definitions({
         )}
         <div className="definitions-head-text">
           {canEdit && <p>{t('define.lead')}</p>}
-          {known.some((x) => x.structure) && (
+          {
             <div className="definitions-export">
               <span>{t('define.export.lead')}</span>
-              {(['owl', 'shacl'] as const).map((form) => {
+              {/* The definitions' forms where some are structured; the whole ontology and
+                  the shapes its graph is checked against, always. */}
+              {(known.some((x) => x.structure)
+                ? (['owl', 'shacl', 'ontology', 'quality'] as const)
+                : (['ontology', 'quality'] as const)
+              ).map((form) => {
                 const busy = exporting.isPending && exporting.variables === form;
                 return (
                   <button
@@ -207,7 +216,7 @@ function Definitions({
                 );
               })}
             </div>
-          )}
+          }
           {exporting.isError && (
             <p className="field-error" role="alert">
               {t('define.export.failed')}

@@ -166,6 +166,12 @@ def test_the_concepts_defined_are_served_as_owl_and_shacl_of_what_the_asker_read
     shacl = client.get(f"{root}?form=shacl", headers=as_user("alice"))
     assert shacl.status_code == 200
     assert client.get(root, headers=as_user("mallory")).status_code in {403, 404}
+    # The whole ontology for an ontology tool, and the shapes its graph is checked against.
+    whole = client.get(f"{root}?form=ontology", headers=as_user("alice"))
+    assert whole.status_code == 200 and "owl:Class" in whole.text and "skos:" in whole.text
+    quality = client.get(f"{root}?form=quality", headers=as_user("alice"))
+    assert quality.status_code == 200 and "sh:NodeShape" in quality.text
+    assert client.get(f"{root}?form=ontology", headers=as_user("mallory")).status_code in {403, 404}
 
 
 def test_a_drafted_definition_the_query_cannot_read_is_read_as_nothing_not_a_server_error(
