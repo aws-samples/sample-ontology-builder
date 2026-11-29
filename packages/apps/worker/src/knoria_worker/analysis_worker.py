@@ -272,6 +272,35 @@ def _start_translation(project_id: str, round_: int = 0) -> None:
 
 
 @cache
+def _knowledge_lookup() -> KnowledgeSearch:
+    """The knowledge index as a document's linking reads it (searching only)."""
+    settings = get_settings()
+    return KnowledgeSearch(
+        S3ArtifactStore(settings.artifact_bucket),
+        search_index(settings, search=True) or SearchIndex(),
+        DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
+        settings.document_embedding_model,
+        backend=search_backend(settings),
+    )
+
+
+def _start_linking(project_id: str, document_id: str) -> None:
+    """A published document's linking, in the worker apart from its publish."""
+    function = get_settings().question_function_name or os.environ.get(
+        "AWS_LAMBDA_FUNCTION_NAME", ""
+    )
+    if function:
+        start(
+            function,
+            {"action": "link_document", "project_id": project_id, "document_id": document_id},
+        )
+
+
+def _link_document(event: dict[str, Any]) -> dict[str, Any]:
+    return _documents().link_entities(event["project_id"], event["document_id"])
+
+
+@cache
 def _document_translation() -> DocumentTranslation:
     settings = get_settings()
     return DocumentTranslation(
@@ -495,6 +524,10 @@ def _documents() -> DocumentPipeline:
         model_id=settings.llm_model_id,
         tier_models=settings.document_tier_models,
         about_model=settings.document_about_model,
+        knowledge_lookup=lambda snapshot, text, kinds: _knowledge_lookup().lookup(
+            snapshot, text, kinds, size=8
+        ),
+        start_linking=_start_linking,
         spend=DynamoImportSpend(settings.table_name),
         summary_invoke=overview_with_bedrock(settings.llm_model_id),
         render_office=lambda_renderer(
@@ -1591,6 +1624,7 @@ ACTIONS = {
     "source_sample": lambda: _source_sample,
     "translate": lambda: _translate,
     "translate_documents": lambda: _translate_documents,
+    "link_document": lambda: _link_document,
     "knowledge_index": lambda: _knowledge_index,
 }
 

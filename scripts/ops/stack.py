@@ -42,6 +42,10 @@ def add(commands: Commands) -> None:
     saying.add_argument("--apply", action="store_true", help="write; without, only count")
     saying.add_argument("--project", help="one project; every project without it")
     saying.set_defaults(handler=about_backfill)
+    linking = commands.add_parser("links-backfill")
+    linking.add_argument("--apply", action="store_true", help="judge; without, only count")
+    linking.add_argument("--project", help="one project; every project without it")
+    linking.set_defaults(handler=links_backfill)
     commands.add_parser("search-smoke").set_defaults(handler=search_smoke)
     retokenizing = commands.add_parser("search-retokenize")
     retokenizing.add_argument("--apply", action="store_true", help="rewrite; without, only list")
@@ -462,6 +466,89 @@ def say_about(
             print(where, "said")
             totals["documents"] += 1
     return totals
+
+
+def links_backfill(args: argparse.Namespace) -> None:
+    """Each analyzed document's entities linked to its project's active knowledge
+    (DocumentPipeline.link_entities, as a publish starts it): judged by the documents'
+    model among the knowledge index's nearest items, kept beside the analysis and written
+    into its graph. Again judges again (the knowledge may have changed)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_settings, scan_all
+
+    from adapters.execution.document_pipeline import lambda_graph_loader
+    from adapters.models.document_embeddings import DocumentEmbeddings
+    from adapters.models.document_pipeline import document_client
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from adapters.persistence.repository import DynamoProjectRepository
+    from adapters.persistence.search_backends import backend, search_index
+    from adapters.warehouse.analysis import source_query
+    from application.documents.document_pipeline import DocumentPipeline
+    from application.knowledge.knowledge_search import KnowledgeSearch
+    from application.projects.repository import knowledge_languages
+
+    settings = deployed_settings()
+    searched = search_index(settings, search=True)
+    if searched is None:
+        sys.exit("The deployed API names no search index")
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    lookup = KnowledgeSearch(
+        artifacts,
+        searched,
+        DocumentEmbeddings(settings.document_embedding_model, settings.document_embedding_region),
+        settings.document_embedding_model,
+        backend=backend(settings),
+    )
+    documents = DynamoDocumentRepository(settings.table_name)
+    project_store = DynamoProjectRepository(settings.table_name)
+    pipeline = DocumentPipeline(
+        documents,
+        S3DocumentFiles(settings.document_bucket),
+        artifacts,
+        DynamoKnowledgeRepository(settings.table_name),
+        settings.llm_model_id,
+        graph_loader=lambda_graph_loader(settings.graph_loader_function_name),
+        query_factory=source_query,
+        model_client=document_client,
+        languages=lambda project_id: knowledge_languages(project_store, project_id),
+        knowledge_lookup=lambda snapshot, text, kinds: lookup.lookup(snapshot, text, kinds, size=8),
+    )
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    totals = {"documents": 0, "accepted": 0, "proposed": 0, "unjudged": 0, "failed": 0}
+    for project in projects:
+        analyzed = [d for d in documents.list(project) if d.status == "analyzed"]
+        if not args.apply:
+            print(project, len(analyzed), "documents to link")
+            totals["documents"] += len(analyzed)
+            continue
+
+        def one(document: Any) -> dict[str, Any]:
+            try:
+                return pipeline.link_entities(document.project_id, document.id)
+            except Exception as error:
+                return {"document": document.id, "failed": f"{type(error).__name__}: {error}"}
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for said in pool.map(one, analyzed):
+                print(project, json.dumps(said, ensure_ascii=False))
+                if "failed" in said:
+                    totals["failed"] += 1
+                    continue
+                totals["documents"] += "skipped" not in said
+                for k in ("accepted", "proposed", "unjudged"):
+                    totals[k] += said.get(k, 0)
+    print(json.dumps(totals), "" if args.apply else "(dry run)")
 
 
 def search_retokenize(args: argparse.Namespace) -> None:

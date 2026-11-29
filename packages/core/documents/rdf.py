@@ -12,6 +12,7 @@ base words stay the one `rdfs:comment` every reader reads, a reader of the store
 picks its language's beside it (core.documents.evidence).
 """
 
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from rdflib import RDF, RDFS, BNode, Graph, Literal, Namespace, URIRef
@@ -23,15 +24,26 @@ from core.knowledge.rdf import KN, concept_iri, relation_type_property
 
 PROV = Namespace("http://www.w3.org/ns/prov#")
 
+if TYPE_CHECKING:
+    from core.documents.links import DocumentLinks
+    from core.knowledge.model import KnowledgeSnapshot
+
 
 def document_node(project_id: str, document_id: str) -> URIRef:
     return URIRef(f"urn:knoria:{project_id}:document/{quote(document_id, safe='-_')}")
 
 
 def document_graph(
-    document: Document, analysis: DocumentAnalysis, approved: set[str], language: str = "ko"
+    document: Document,
+    analysis: DocumentAnalysis,
+    approved: set[str],
+    language: str = "ko",
+    links: DocumentLinks | None = None,
+    snapshot: KnowledgeSnapshot | None = None,
 ) -> Graph:
-    """`approved`: relation type names the knowledge holds, to mark the others proposed."""
+    """`approved`: relation type names the knowledge holds, to mark the others proposed.
+    `links` (judged on `snapshot`): each entity's link to a knowledge item, the item's own
+    IRI in the knowledge's graph, so the document's and the knowledge's graphs are one."""
     project = analysis.project_id
     doc = document_node(project, document.id)
 
@@ -134,9 +146,40 @@ def document_graph(
             g.add((node, KN.about, iri[entity_id]))
         g.add((node, KN.inDocument, doc))
         evidence(node, statement.evidence)
+    if links is not None and snapshot is not None:
+        _links(g, snapshot, iri, links)
     for index in sorted(segments):
         segment = URIRef(f"{doc}/segment/{index}")
         g.add((segment, RDF.type, KN.Segment))
         g.add((segment, KN.inDocument, doc))
         g.add((segment, KN["index"], Literal(index, datatype=XSD.integer)))
     return g
+
+
+# A link's relation as SKOS says it: the same thing, a narrower kind of the item (or one
+# of its instances), or one the item is about.
+_MATCH = {"same": SKOS.exactMatch, "kind_of": SKOS.broadMatch, "related": SKOS.relatedMatch}
+
+
+def _links(g: Graph, snapshot: KnowledgeSnapshot, iri: dict, links: DocumentLinks) -> None:
+    """Each accepted link as its SKOS match from the entity to the item; every link, taken
+    or proposed, as a `kn:link` node saying how sure and why (a reader of proposals sees
+    them, one of matches reads the taken alone)."""
+    from core.knowledge.rdf import item_iri
+
+    for link in links.links:
+        entity = iri.get(link.entity)
+        target = item_iri(snapshot, link.kind, link.item)
+        if entity is None or target is None:
+            continue
+        if link.status == "accepted":
+            g.add((entity, _MATCH[link.relation], target))
+        node = BNode()
+        g.add((entity, KN.link, node))
+        g.add((node, KN.target, target))
+        g.add((node, KN.relation, Literal(link.relation)))
+        g.add((node, KN.status, Literal(link.status)))
+        g.add((node, KN.confidence, Literal(round(link.confidence, 3), datatype=XSD.decimal)))
+        g.add((node, KN.decidedBy, Literal(f"{links.model} {links.prompt_version}")))
+        if link.why:
+            g.add((node, RDFS.comment, Literal(link.why)))

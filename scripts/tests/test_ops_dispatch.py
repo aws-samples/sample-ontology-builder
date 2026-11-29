@@ -55,6 +55,7 @@ RUNS = {
     "search-backfill": ("stack", "search_backfill"),
     "search-cards": ("stack", "search_cards"),
     "about-backfill": ("stack", "about_backfill"),
+    "links-backfill": ("stack", "links_backfill"),
     "knowledge-index": ("stack", "knowledge_index"),
     "search-retokenize": ("stack", "search_retokenize"),
     "search-smoke": ("stack", "search_smoke"),

@@ -70,7 +70,7 @@ from application.projects.repository import InMemoryProjectRepository, Project
 from application.questions import answer_wording, gap_queue
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-from core.documents import about, extract, overview, page_tools, pages, reading
+from core.documents import about, extract, links, overview, page_tools, pages, reading
 from core.documents.bundle_reading import read_bundle_document
 from core.documents.model import Segment
 from core.documents.prepare import prepare
@@ -1644,6 +1644,31 @@ def paths(model: str) -> list[Path]:
                 {"meaning": "The holder of a customer account"},
             ),
             tool_input(SemanticComparison.model_validate, name="compare_candidates"),
+        ),
+        # Which knowledge items a document's entities are (core.documents.links).
+        Path(
+            "links.judge",
+            lambda c, m: links.judge(
+                [
+                    links.Entity(
+                        ref="e1",
+                        name="imeiHashes",
+                        taken_for="data_field",
+                        context="스키마 명세: imeiHashes 단말 IMEI 해시 배열",
+                        candidates=[
+                            links.Candidate(
+                                kind="column",
+                                id="jai.devices.imeiHashes",
+                                names=["imeiHashes", "IMEI 해시"],
+                                text="단말의 IMEI 해시 목록",
+                            )
+                        ],
+                    )
+                ],
+                c.converse,
+                m,
+            ),
+            tool_input(links.Judgement.model_validate, name=links.TOOL),
         ),
         # What a page read by code is about, in the project's language (core.documents.about).
         Path(
