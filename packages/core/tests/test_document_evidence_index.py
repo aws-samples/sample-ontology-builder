@@ -10,7 +10,7 @@ from core.documents.evidence import (
     Asked,
     document_graph_name,
     evidence_requests,
-    evidence_sparql,
+    graph_evidence_rows,
     read_evidence,
 )
 from core.documents.evidence_index import graph_membership, membership_key
@@ -142,11 +142,13 @@ def test_indexed_queries_return_identical_evidence_even_when_each_query_hits_its
     assert after == before[1:]
 
     def read(requests):
-        rows = [
-            {key: {"value": str(value)} for key, value in row.asdict().items()}
-            for request in requests
-            for row in dataset.query(evidence_sparql(*request))
-        ]
+        def select(query):
+            return [
+                {key: {"value": str(value)} for key, value in row.asdict().items()}
+                for row in dataset.query(query)
+            ]
+
+        rows = [row for request in requests for row in graph_evidence_rows(select, *request)]
         return rows, read_evidence(rows, asked.words)
 
     # Raw result order and multiplicity agree, not only the final top eight.

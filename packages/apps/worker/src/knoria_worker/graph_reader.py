@@ -12,7 +12,7 @@ _IMPORT_STARTED = time.monotonic()
 # Measure application dependency imports; the AWS REPORT contains full runtime init.
 from adapters.execution import logs  # noqa: E402
 from adapters.persistence import graph  # noqa: E402
-from core.documents.evidence import evidence_sparql, graph_name  # noqa: E402
+from core.documents.evidence import graph_evidence_rows, graph_name  # noqa: E402
 from core.query.execution_trace import Trace, span, tracing  # noqa: E402
 
 logs.configure()
@@ -36,13 +36,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     ):
         ours = graph_name(project_id, "document/")
         graphs = [g for g in event.get("graphs", []) if g.startswith(ours)]
-        query = evidence_sparql(
-            graphs, event.get("entities", []), event.get("words", []), event.get("items", [])
-        )
-        bindings = (
-            graph.select(os.environ["KNORIA_GRAPH_ENDPOINT"], query, timings=metrics)
-            if query
-            else []
+        bindings = graph_evidence_rows(
+            # Connected only when there is something to read.
+            lambda query: graph.select(os.environ["KNORIA_GRAPH_ENDPOINT"], query, timings=metrics),
+            graphs,
+            event.get("entities", []),
+            event.get("words", []),
+            event.get("items", []),
         )
         record.update(graphs=len(graphs), bindings=len(bindings))
         timings = {

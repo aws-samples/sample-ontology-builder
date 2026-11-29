@@ -8,6 +8,7 @@ query is fixed; only the IRIs and words it asks about are filled in.
 """
 
 import re
+from collections.abc import Callable
 from typing import Any, NamedTuple
 from urllib.parse import unquote
 
@@ -213,18 +214,62 @@ def evidence_requests(
     return requests
 
 
-def evidence_sparql(
+# The statements linked to the items asked that one read finds at most.
+MOST_LINKED = MOST * 8
+
+
+def linked_sparql(items: tuple[str, ...] | list[str]) -> str:
+    """The statements about a document entity linked to one of `items` (a knowledge table,
+    column, concept, term or metric: a link taken, as its plain kn:linkedTo triple), with
+    the graph each is in: found from the items, the one selective pattern, alone. Read in
+    the full query beside the statements' own patterns, 29 graphs took 3-21 s on Neptune
+    (2026-11-29), past the 3 s a question waits for them."""
+    for iri in items:
+        if not _IRI.match(iri):
+            raise ValueError(f"not an IRI of ours: {iri!r}")
+    linked = " ".join(f"<{i}>" for i in items)
+    return f"""PREFIX kn: <urn:knoria:vocab#>
+SELECT DISTINCT ?g ?node ?named WHERE {{
+  VALUES ?item {{ {linked} }}
+  GRAPH ?g {{ ?named kn:linkedTo ?item . ?node kn:about ?named . }}
+}} LIMIT {MOST_LINKED}"""
+
+
+def graph_evidence_rows(
+    select: Callable[[str], list[dict[str, Any]]],
     graphs: list[str],
     entities: list[str],
     words: list[str],
     items: tuple[str, ...] | list[str] = (),
+) -> list[dict[str, Any]]:
+    """The SPARQL rows of what `graphs` say of the entities, words and items asked: the
+    statements linked to the items found first (linked_sparql), those of other graphs
+    than `graphs` dropped (a reader's graphs are what it may read), then read with the
+    rest by their own IRIs."""
+    nodes: list[tuple[str, str]] = []
+    if items and graphs:
+        allowed = set(graphs)
+        nodes = list(
+            dict.fromkeys(
+                (row["node"]["value"], row["named"]["value"])
+                for row in select(linked_sparql(items))
+                if row["g"]["value"] in allowed
+            )
+        )
+    query = evidence_sparql(graphs, entities, words, nodes)
+    return select(query) if query else []
+
+
+def evidence_sparql(
+    graphs: list[str],
+    entities: list[str],
+    words: list[str],
+    nodes: list[tuple[str, str]] | tuple[tuple[str, str], ...] = (),
 ) -> str:
     """The statements of `graphs` about `entities` or defining `words`, with their quotes;
-    and those about an entity linked to one of `items` (a knowledge table, column or metric:
-    a link taken, as its plain kn:linkedTo triple: following the link's node with its
-    status made each read 12-25 s on Neptune, 2026-11-29; a `related` one is a project
-    graph's candidate alone)."""
-    for iri in [*graphs, *entities, *items]:
+    and the statements `nodes` (statement IRI, the linked entity it is about: found by
+    linked_sparql)."""
+    for iri in [*graphs, *entities, *(i for pair in nodes for i in pair)]:
         if not _IRI.match(iri):
             raise ValueError(f"not an IRI of ours: {iri!r}")
     about = " ".join(f"<{e}>" for e in entities)
@@ -239,12 +284,9 @@ def evidence_sparql(
         )
     if terms:
         ways.append(f"{{ VALUES ?word {{ {terms} }} ?node kn:term ?word . BIND(?word AS ?of) }}")
-    if items:
-        linked = " ".join(f"<{i}>" for i in items)
-        ways.append(
-            f"{{ VALUES ?item {{ {linked} }} ?named kn:linkedTo ?item . "
-            f"?node kn:about ?named . BIND(?named AS ?of) }}"
-        )
+    if nodes:
+        pairs = " ".join(f"(<{node}> <{named}>)" for node, named in nodes)
+        ways.append(f"{{ VALUES (?node ?of) {{ {pairs} }} }}")
     if not ways or not graphs:
         return ""
     return f"""PREFIX kn: <urn:knoria:vocab#>

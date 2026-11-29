@@ -180,7 +180,7 @@ def graph_rules(
     graph: the statements about a document entity linked to one of them or a column of
     one (core.documents.links), rules and definitions alone. Nothing when the read fails
     or is late: the question is written without them, as before."""
-    from core.knowledge.rdf import concept_class, table_class
+    from core.knowledge.rdf import concept_class, item_iri, table_class
     from core.query.intent import ancestors
 
     read_asked = asked_reader(function_name, documents, claims, call=call, deadline=deadline)
@@ -198,9 +198,22 @@ def graph_rules(
             if any(i.rsplit(".", 1)[0] in tables for i in c.identifiers if "." in i)
         ]
         kinds = list(dict.fromkeys([*held, *(a for c in held for a in ancestors(snapshot, c))]))
+        # The terms that refer to them, the first table's first: what most documents link
+        # their names to (a product, a license kind named as the knowledge words it).
+        terms = [
+            t.term
+            for table in tables
+            for t in snapshot.terms
+            if any(r.table == table for r in t.refers)
+        ]
         items = tuple(
             [str(table_class(snapshot, t)) for t in tables[:8]]
             + [str(concept_class(snapshot, c)) for c in kinds[:8]]
+            + [
+                str(iri)
+                for t in list(dict.fromkeys(terms))[:8]
+                if (iri := item_iri(snapshot, "term", t)) is not None
+            ]
         )
         if not items:
             return []

@@ -137,7 +137,7 @@ def graph_membership(
 
 def _evidence_targets(graph: Graph) -> set[str]:
     """The knowledge items a statement of the graph may be read for: each linked entity's
-    target (and a column's table) of a link taken (evidence_sparql's third way), and only
+    target (and a column's table) of a link taken (what linked_sparql finds), and only
     of an entity some statement is about."""
     from core.knowledge.rdf import KN
 

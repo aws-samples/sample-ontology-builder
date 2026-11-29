@@ -8,7 +8,13 @@ from types import SimpleNamespace
 from adapters.execution.evidence import graph_rules
 from application.questions.question_runner import QuestionRunner
 from core.documents.model import Document
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    TableKnowledge,
+    TermKnowledge,
+    TermRef,
+)
 from core.query import intent
 from core.query.firewall import EVERYTHING
 
@@ -79,6 +85,24 @@ def test_the_rules_are_read_for_the_tables_and_kept_to_rules_and_definitions():
     assert said == [RULE]
     [event] = asked
     assert len(event["items"]) == 1 and "table/" in event["items"][0]
+    # The terms referring to the tables are asked too: most documents link their names
+    # to a term of the knowledge.
+    worded = SNAPSHOT.model_copy(
+        update={
+            "terms": [
+                TermKnowledge(
+                    term="협력사 등급",
+                    meaning="vendor credit rating",
+                    refers=[TermRef(table="pu.vendor", column="credit_rating")],
+                    source="",
+                    added_by="u",
+                    added_at=datetime.now(UTC),
+                )
+            ]
+        }
+    )
+    graph_rules("reader", documents, call=call)("p", worded, ["pu.vendor"])
+    assert [i.split(":")[-1].split("/")[0] for i in asked[-1]["items"]] == ["table", "term"]
     # A read that fails says nothing; the question is written as before.
     failing = graph_rules("reader", documents, call=lambda *_a, **_k: 1 / 0)
     assert failing("p", SNAPSHOT, ["pu.vendor"]) == []
