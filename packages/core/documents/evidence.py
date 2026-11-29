@@ -243,7 +243,7 @@ def evidence_sparql(
             f"{{ VALUES ?item {{ {linked} }} ?link kn:target ?item . ?named kn:link ?link . "
             f'{{ ?link kn:status "accepted" }} UNION {{ ?link kn:relation "related" ; '
             f"kn:confidence ?sure . FILTER(?sure >= {RELATED_EVIDENCE}) }} "
-            f"?node kn:about ?named . BIND(?item AS ?of) }}"
+            f"?node kn:about ?named . BIND(?named AS ?of) }}"
         )
     if not ways or not graphs:
         return ""
