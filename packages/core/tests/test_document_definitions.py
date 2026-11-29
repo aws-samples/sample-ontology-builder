@@ -496,3 +496,22 @@ def test_a_question_back_about_a_term_offers_the_document_definition_it_is_about
     held = asking.model_copy(update={"options": [offered.model_copy(update={"label": "x"})]})
     again, _ = _asked_back(result, data, held)
     assert [o.label for o in again.clarification.options] == ["x"]
+
+
+def test_a_documents_definition_is_read_without_a_cache_write_a_persons_with_one():
+    from core.knowledge.definition_structure import structured
+
+    sent = []
+
+    class Client:
+        def converse(self, **request):
+            sent.append(request)
+            return {"output": {"message": {"content": [{"text": "none"}]}}}
+
+    known = snapshot([VENDOR, HEADER], [])
+    structured(
+        Client(), "m", known, ["shop.vendor"], "활성 공급업체", "활성인 공급업체", cached=False
+    )
+    structured(Client(), "m", known, ["shop.vendor"], "활성 공급업체", "활성인 공급업체")
+    points = [sum("cachePoint" in block for block in r["system"]) for r in sent]
+    assert points == [0, 1]
