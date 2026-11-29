@@ -118,3 +118,55 @@ def test_a_stale_link_and_a_missing_label_are_each_found():
     assert not found.conforms
     assert shapes["LinkTargets"].count == 1
     assert shapes["ConceptLabels"].examples == ["urn:knoria:p:concept/vendor"]
+
+
+def test_a_project_is_checked_with_its_analyzed_documents_graphs_and_summarized():
+    from application.documents.document_pipeline import graph_key
+    from application.knowledge.graph_quality import project_quality, summarized
+    from application.knowledge.knowledge_store import KnowledgeVersion
+
+    def doc(id, status, version):
+        return Document(
+            id=id,
+            project_id="p",
+            name=f"{id}.pdf",
+            media_type="application/pdf",
+            uploaded_by="u",
+            uploaded_at=datetime.now(UTC),
+            status=status,
+            analysis_version=version,
+        )
+
+    analyzed, pending, unread = (
+        doc("d", "analyzed", 1),
+        doc("x", "processing", None),
+        doc("y", "analyzed", 3),
+    )
+    files = {graph_key(analyzed, 1): graph(knowledge())}
+
+    def read(key):
+        return files[key]  # an unread graph (y's) is a KeyError: left out, not fatal
+
+    found = project_quality(knowledge(), ["ko", "ja"], [analyzed, pending, unread], read)
+    summary = summarized(found)
+    assert summary.documents == 1 and not summary.conforms
+    assert summary.findings == {"ConceptLabels": 1}
+    # Kept on the version's record, and read back by a release that knows it.
+    record = KnowledgeVersion(
+        project_id="p",
+        version=2,
+        created_at=datetime.now(UTC),
+        origin="o",
+        applied="automatic",
+        snapshot_key="s",
+        ontology_key="o",
+        mapping_key="m",
+        tables=1,
+        joins=0,
+        metrics=0,
+        valid_metrics=0,
+        graph_quality=summary,
+    )
+    again = KnowledgeVersion.model_validate_json(record.model_dump_json())
+    assert again.graph_quality == summary
+    assert "graph_quality" not in record.model_copy(update={"graph_quality": None}).model_dump()

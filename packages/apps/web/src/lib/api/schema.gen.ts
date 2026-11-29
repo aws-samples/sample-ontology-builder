@@ -9530,6 +9530,7 @@ export interface components {
              * @default
              */
             graph_error: string;
+            graph_quality?: components["schemas"]["QualitySummary"] | null;
             /**
              * Schema Version
              * @default 1
@@ -11357,6 +11358,31 @@ export interface components {
             references: {
                 [key: string]: unknown;
             }[];
+        };
+        /**
+         * QualitySummary
+         * @description What a version's record says of its check: whether the graph conforms, and each
+         *     shape's count of findings (the report itself: the operator's, graph-quality).
+         */
+        QualitySummary: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Conforms */
+            conforms: boolean;
+            /** Documents */
+            documents: number;
+            /** Triples */
+            triples: number;
+            /**
+             * Findings
+             * @default {}
+             */
+            findings: {
+                [key: string]: number;
+            };
         };
         /** QuerySpec */
         QuerySpec: {

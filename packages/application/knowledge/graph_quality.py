@@ -6,7 +6,8 @@ Nothing is changed by it: what it finds is said, and fixed where it belongs (a d
 linked again, a language filled, a hierarchy edited)."""
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,8 +19,10 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.quality_shapes import SH, quality_shapes
 from core.knowledge.rdf import ontology_graph
 
-# The focus nodes a report keeps of each shape, as examples.
+# The focus nodes a report keeps of each shape, as examples; the documents' graphs read
+# at once.
 EXAMPLES = 8
+READERS = 16
 
 
 class ShapeFindings(BaseModel):
@@ -37,6 +40,54 @@ class GraphQuality(BaseModel):
     triples: int
     conforms: bool
     findings: list[ShapeFindings] = []
+
+
+class QualitySummary(BaseModel):
+    """What a version's record says of its check: whether the graph conforms, and each
+    shape's count of findings (the report itself: the operator's, graph-quality)."""
+
+    checked_at: datetime
+    conforms: bool
+    documents: int
+    triples: int
+    findings: dict[str, int] = {}
+
+
+def summarized(found: GraphQuality) -> QualitySummary:
+    return QualitySummary(
+        checked_at=found.checked_at,
+        conforms=found.conforms,
+        documents=found.documents,
+        triples=found.triples,
+        findings={f.shape: f.count for f in found.findings},
+    )
+
+
+def project_quality(
+    snapshot: KnowledgeSnapshot,
+    languages: list[str],
+    documents: Iterable[Any],
+    read: Callable[[str], str],
+) -> GraphQuality:
+    """The project's whole graph checked: `snapshot`'s ontology and the graph of each
+    analyzed document (its published analysis's Turtle, `read` by key), read at once."""
+    from application.documents.document_pipeline import graph_key
+
+    keys = [
+        graph_key(d, d.analysis_version)
+        for d in documents
+        if d.status == "analyzed" and d.analysis_version
+    ]
+
+    def one(key: str) -> str | None:
+        try:
+            return read(key)
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(READERS) as pool:
+        graphs = [g for g in pool.map(one, keys) if g]
+    return validated(snapshot, languages, graphs)
 
 
 def report_key(project_id: str, version: int) -> str:

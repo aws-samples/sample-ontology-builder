@@ -705,8 +705,7 @@ def graph_quality(args: argparse.Namespace) -> None:
     from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from adapters.persistence.repository import DynamoProjectRepository
-    from application.documents.document_pipeline import graph_key
-    from application.knowledge.graph_quality import report_key, summary, validated
+    from application.knowledge.graph_quality import project_quality, report_key, summary
     from application.knowledge.knowledge_store import load_snapshot
     from application.projects.repository import knowledge_languages
 
@@ -716,22 +715,15 @@ def graph_quality(args: argparse.Namespace) -> None:
     if active is None:
         sys.exit("The project has no knowledge applied")
     snapshot = load_snapshot(artifacts, active)
-    files = S3DocumentFiles(settings.document_bucket)
-    documents = [
-        d
-        for d in DynamoDocumentRepository(settings.table_name).list(args.project)
-        if d.status == "analyzed" and d.analysis_version
-    ]
-    graphs = []
-    for document in documents:
-        try:
-            graphs.append(files.get_json(graph_key(document, document.analysis_version or 0)))
-        except Exception as error:
-            print(document.id, f"no graph: {type(error).__name__}")
     languages = list(
         knowledge_languages(DynamoProjectRepository(settings.table_name), args.project)
     )
-    found = validated(snapshot, languages, graphs)
+    found = project_quality(
+        snapshot,
+        languages,
+        DynamoDocumentRepository(settings.table_name).list(args.project),
+        S3DocumentFiles(settings.document_bucket).get_json,
+    )
     for finding in found.findings:
         print(finding.shape, finding.count, finding.message, finding.examples[:3])
     if args.save:

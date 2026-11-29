@@ -293,10 +293,50 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 break
             time.sleep(2**attempt)
             continue
-        repo.put_version(version.model_copy(update={"graph_loaded": True, "graph_error": ""}))
+        loaded = {"graph_loaded": True, "graph_error": ""}
+        repo.put_version(version.model_copy(update={**loaded, **_checked(project_id, version)}))
         return {"loaded": True, "triples": json.dumps(counts)}
     repo.put_version(version.model_copy(update={"graph_error": str(error)[:1000]}))
     return {"loaded": False, "error": str(error)[:500]}
+
+
+def _checked(project_id: str, version: Any) -> dict[str, Any]:
+    """The loaded version's graph checked against the quality shapes, with the documents'
+    graphs linked to it (application.knowledge.graph_quality): its summary for the
+    version's record. Nothing when the check fails: the load stands."""
+    try:
+        from adapters.persistence.document_store import DynamoDocumentRepository
+        from adapters.persistence.repository import DynamoProjectRepository
+        from application.knowledge.graph_quality import project_quality, summarized
+        from application.knowledge.knowledge_store import load_snapshot
+        from application.projects.repository import knowledge_languages
+
+        settings = get_settings()
+        started = time.monotonic()
+        snapshot = load_snapshot(S3ArtifactStore(settings.artifact_bucket), version)
+        found = project_quality(
+            snapshot,
+            list(knowledge_languages(DynamoProjectRepository(settings.table_name), project_id)),
+            DynamoDocumentRepository(settings.table_name).list(project_id),
+            S3ArtifactStore(settings.document_bucket).get_json,
+        )
+        summary = summarized(found)
+        log.info(
+            "graph.quality %s",
+            json.dumps(
+                {
+                    "version": version.version,
+                    "conforms": summary.conforms,
+                    "findings": summary.findings,
+                    "triples": summary.triples,
+                    "seconds": round(time.monotonic() - started, 1),
+                }
+            ),
+        )
+        return {"graph_quality": summary}
+    except Exception:
+        log.exception("graph.quality_failed")
+        return {}
 
 
 def _load_version(
