@@ -567,8 +567,11 @@ def _carried(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[str]
 
 
 def counted_keys(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[str]]:
-    """Table -> the identifiers the spec's figures count the distinct values of on it: each
-    service's own rows are counted by its own key, never a column another must carry."""
+    """Table -> the identifiers the spec's figures count (their distinct values, or their
+    values: a key is never empty) on it: each service's own rows are counted by its own
+    key, never a column another must carry. A count of a KAI error log's `id` read as a
+    column KFM's log must hold answered a question naming no service from KAI's alone,
+    0 rows, its error codes in KFM's too (2026-11-30)."""
     found: dict[str, set[str]] = {}
     metrics = {m.id: m for m in snapshot.metrics}
     for measure in spec.measures:
@@ -578,7 +581,7 @@ def counted_keys(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[
             if m is not None
             else (measure.table, measure.column, measure.aggregation)
         )
-        if aggregation != "count_distinct" or not table or not column:
+        if aggregation not in {"count", "count_distinct"} or not table or not column:
             continue
         held = next((t for t in snapshot.tables if t.id == table), None)
         role = next((c.role for c in held.columns if c.name == column), None) if held else None
