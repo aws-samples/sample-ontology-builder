@@ -300,6 +300,15 @@ function GraphLegend({ scope }: { scope: KnowledgeScope }) {
           </svg>
           <span>{t('graphLegend.stated')}</span>
         </li>
+        {!!scope.concepts.kinds?.length && (
+          <li className="legend-line kind">
+            <svg width="34" height="10" aria-hidden="true">
+              <path d="M 1 5 L 26 5" />
+              <path d="M 26 1.5 L 32 5 L 26 8.5 z" className="head" />
+            </svg>
+            <span>{t('graphLegend.kind', { count: scope.concepts.kinds.length })}</span>
+          </li>
+        )}
         <li className="legend-shape">
           <svg width="34" height="22" aria-hidden="true">
             <circle cx="17" cy="11" r="9" className="legend-concept isolated" />

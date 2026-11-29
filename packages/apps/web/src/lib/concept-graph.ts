@@ -72,6 +72,8 @@ export type ConceptGraph = {
   standaloneTables?: string[];
   concepts: ConceptInfo[];
   links: ConceptLink[];
+  /** A concept that is a kind of a broader one (narrower → broader), both shown. */
+  kinds?: { from: string; to: string }[];
   /** The concept a table's rows are instances of. */
   home: Map<string, string>;
 };
@@ -105,7 +107,13 @@ export function conceptGraph(
     found.measured ||= relation.join !== null;
   }
   for (const kind of snapshot.relation_types ?? []) link(kind.domain, kind.range).stated.push(kind);
-  const linked = new Set([...links.values()].flatMap((l) => [l.from, l.to]));
+  const kinds = (snapshot.concepts ?? []).flatMap((c) =>
+    (c.broader ?? []).map((broader) => ({ from: c.name, to: broader })),
+  );
+  const linked = new Set([
+    ...[...links.values()].flatMap((l) => [l.from, l.to]),
+    ...kinds.flatMap((k) => [k.from, k.to]),
+  ]);
 
   const home = new Map<string, string>();
   const concepts = (snapshot.concepts ?? []).map((concept): ConceptInfo => {
@@ -159,7 +167,7 @@ export function conceptGraph(
   }
 
   // A concept documents brought in has no tables; it is there as long as they speak of it.
-  const shown = concepts.filter(
+  const held = concepts.filter(
     (c) =>
       withoutDatabase ||
       c.tables.length ||
@@ -167,10 +175,17 @@ export function conceptGraph(
       c.concept.source?.startsWith('document:') ||
       c.concept.source?.startsWith('collection:'),
   );
+  // A broader concept holds no table of its own (단말 over the device records): it is
+  // there while a concept shown is a kind of it.
+  const over = new Set(
+    kinds.filter((k) => held.some((c) => c.concept.name === k.from)).map((k) => k.to),
+  );
+  const shown = concepts.filter((c) => held.includes(c) || over.has(c.concept.name));
   const names = new Set(shown.map((c) => c.concept.name));
   return {
     concepts: shown,
     links: [...links.values()].filter((l) => names.has(l.from) && names.has(l.to)),
+    kinds: kinds.filter((k) => names.has(k.from) && names.has(k.to)),
     home,
   };
 }
@@ -189,7 +204,7 @@ export type GraphNode = {
 
 export type GraphEdge = {
   id: string;
-  kind: 'relation' | 'record' | 'mention' | 'term' | 'document';
+  kind: 'relation' | 'record' | 'mention' | 'term' | 'document' | 'broader';
   source: GraphNode;
   target: GraphNode;
   link?: ConceptLink;
@@ -251,6 +266,9 @@ export function prepareLayout(
     kind: 'relation',
     link,
   }));
+  for (const kind of graph.kinds ?? []) {
+    links.push({ source: `c:${kind.from}`, target: `c:${kind.to}`, kind: 'broader' });
+  }
   for (const table of [...tables].sort((a, b) => a.id.localeCompare(b.id))) {
     const present = graph.concepts.filter((c) => c.tables.includes(table.id));
     if (!present.length && !graph.standaloneTables?.includes(table.id)) continue;

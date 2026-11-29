@@ -221,3 +221,32 @@ test('documents hang off the concepts they speak of; a concept they brought in s
   const edges = layout.edges.filter((e) => e.kind === 'document').map((e) => e.target.ref);
   expect(edges.sort()).toEqual(['team', 'user']); // not a concept the knowledge lacks
 });
+
+test('a broader concept holding no table is drawn over the kinds of it the graph shows', () => {
+  const kinds = {
+    ...snapshot,
+    concepts: [
+      ...snapshot.concepts.map((c) =>
+        c.name === 'payment_line' || c.name === 'payment' ? { ...c, broader: ['purchase'] } : c,
+      ),
+      concept('purchase', []),
+      // Over nothing the graph shows: left out, as a concept of no table is.
+      { ...concept('commerce', []), broader: [] },
+      { ...concept('unseen', []), broader: ['commerce'] },
+    ],
+  } satisfies KnowledgeSnapshot;
+  const graph = conceptGraph(kinds, tables);
+  const names = graph.concepts.map((c) => c.concept.name);
+  expect(names).toContain('purchase');
+  expect(names).not.toContain('commerce');
+  expect(graph.kinds).toEqual([
+    { from: 'payment_line', to: 'purchase' },
+    { from: 'payment', to: 'purchase' },
+  ]);
+  expect(graph.concepts.find((c) => c.concept.name === 'purchase')!.isolated).toBe(false);
+  const edges = layoutGraph(graph, tables).edges.filter((e) => e.kind === 'broader');
+  expect(edges.map((e) => `${e.source.ref}>${e.target.ref}`)).toEqual([
+    'payment_line>purchase',
+    'payment>purchase',
+  ]);
+});
