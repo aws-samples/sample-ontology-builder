@@ -88,3 +88,19 @@ def test_the_proposal_keeps_given_names_and_adds_a_broader_concept_once():
     assert evidence[0] == ["모두 라이선스 기록", "document-kind:라이선스"]
     # Applied, it holds: no name the knowledge lacks, no cycle.
     apply_changes(snapshot(KME, KC), changes)
+
+
+def test_a_broader_concept_the_knowledge_holds_by_another_name_takes_the_narrower_ones():
+    vendor = Concept(name="vendor", label="공급사", synonyms=["벤더"])
+    preferred = Concept(name="preferred_vendor", label="우선 공급사")
+
+    def converse(**_request):
+        said = {
+            "broader": [{"name": "supplier", "label": "벤더", "narrower": ["preferred_vendor"]}]
+        }
+        return {"output": {"message": {"content": [{"toolUse": {"name": TOOL, "input": said}}]}}}
+
+    changes, _ = propose(snapshot(vendor, preferred), [], converse, "m")
+    assert [(c.kind, getattr(c, "broader", None)) for c in changes] == [
+        ("concept.update", ["vendor"])
+    ]
