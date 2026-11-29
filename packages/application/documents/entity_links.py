@@ -146,3 +146,57 @@ def link_analysis(
         links=links,
         unjudged=unjudged,
     )
+
+
+def instances_of(
+    analysis: DocumentAnalysis,
+    found: DocumentLinks,
+    snapshot: KnowledgeSnapshot,
+    run: Any,
+) -> dict[str, tuple[str, str]]:
+    """The rows of the data the document's entities are: an entity judged one of a
+    concept's kind (`kind_of`, taken) is looked up in that concept's identity table by its
+    own names, exactly (core.documents.lookup, as a publish looks up entities read as an
+    instance), and the one row found is it. entity id -> (instance IRI, what matched); one
+    whose names match several rows, or none, is none."""
+    from core.documents.lookup import lookups, matches
+    from core.documents.resolve import link, normalized, own_keys
+    from core.knowledge.concepts import entity_iri
+
+    concepts = {c.name for c in snapshot.concepts}
+    kind = {
+        link.entity: link.item
+        for link in found.links
+        if link.status == "accepted" and link.relation == "kind_of" and link.item in concepts
+    }
+    asked = [
+        e.model_copy(update={"concept": kind[e.id]}) for e in analysis.entities if e.id in kind
+    ]
+    if not asked or run is None:
+        return {}
+    names: dict[str, Any] = {}
+    for lookup in lookups(snapshot, asked):
+        try:
+            rows = matches(lookup, run(lookup))
+        except Exception as error:
+            log.warning(
+                "document.instance_lookup_failed concept=%s error=%s",
+                lookup.concept,
+                type(error).__name__,
+            )
+            continue
+        for word, keys in rows.items():
+            for value, why in keys.items():
+                iri = entity_iri(
+                    snapshot.project_id, lookup.concept, [value], scope=lookup.identity_scope
+                )
+                names.setdefault(lookup.concept, {}).setdefault(normalized(word), set()).add(
+                    (iri, why)
+                )
+    own = own_keys(snapshot)
+    tied: dict[str, tuple[str, str]] = {}
+    for entity in asked:
+        said = link(entity, snapshot.project_id, names, analysis.document_id, own)
+        if said.by == "key" and said.iri and not said.model_read:
+            tied[entity.id] = (said.iri, said.reason)
+    return tied

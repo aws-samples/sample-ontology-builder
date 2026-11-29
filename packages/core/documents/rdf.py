@@ -79,12 +79,16 @@ def document_graph(
     for entity in analysis.entities:
         # Legacy "document" links used names across documents. Only explicit
         # key/code/term resolution is a mapping beyond this source's boundary.
+        found_row = (links.instances.get(entity.id) or [""])[0] if links is not None else ""
         node = (
             URIRef(entity.link.iri)
             if entity.link.iri
             and entity.link.by in {"key", "code", "term"}
             and not entity.link.model_read
             and entity.link.iri.startswith(f"urn:knoria:{project}:")
+            # The row its judged kind's lookup found it to be (core.documents.links).
+            else URIRef(found_row)
+            if found_row.startswith(f"urn:knoria:{project}:")
             else URIRef(f"{doc}/entity/{entity.id}")
         )
         iri[entity.id] = node
