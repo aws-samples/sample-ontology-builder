@@ -142,6 +142,10 @@ class Document(BaseModel):
     content_version: int | None = None
     processing_version: int = 0
     processing_started_at: datetime | None = None
+    # The collection import whose turn is reading it (set as its turn begins): what its
+    # model calls cost is that import's, held to its budget. A page a later import reads
+    # again keeps the import it came by (`source`); its reading is the later one's.
+    spend_import: str = Field(default="", exclude_if=lambda value: not value)
     # Frozen at admission and retained across queue claims/retries. Successful
     # publication leaves its record beside the analysis and clears this active input.
     knowledge_basis: DocumentKnowledgeBasis | None = Field(

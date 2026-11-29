@@ -20532,6 +20532,11 @@
       ],
       "title": "Processing Started At"
      },
+     "spend_import": {
+      "type": "string",
+      "title": "Spend Import",
+      "default": ""
+     },
      "knowledge_basis": {
       "anyOf": [
        {
@@ -26778,6 +26783,11 @@
        }
       ],
       "title": "Processing Started At"
+     },
+     "spend_import": {
+      "type": "string",
+      "title": "Spend Import",
+      "default": ""
      },
      "knowledge_basis": {
       "anyOf": [
