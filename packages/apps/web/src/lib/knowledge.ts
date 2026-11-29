@@ -910,6 +910,10 @@ export type PublicationJob = {
   error: string;
 };
 
+/** The knowledge as Turtle: the definitions (OWL, their SHACL rows), the whole ontology,
+ * or the SHACL shapes its graph is checked against. */
+export type OntologyForm = 'owl' | 'shacl' | 'ontology' | 'quality';
+
 export const knowledgeApi = {
   /** A sentence read as a concept's definition (one model call; nothing kept). */
   draftDefinition: (projectId: string, body: { text: string; name?: string }) =>
@@ -917,7 +921,7 @@ export const knowledgeApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  exportDefinitions: (projectId: string, form: 'owl' | 'shacl') =>
+  exportDefinitions: (projectId: string, form: OntologyForm) =>
     requestText(`${project(projectId)}/knowledge/definitions/export?form=${form}`),
   /** What the engine reads of the definitions with the draft's in place of those they
    * define again (and a new one beside them; "?" one not named yet). */

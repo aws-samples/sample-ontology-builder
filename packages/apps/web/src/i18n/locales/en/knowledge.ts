@@ -516,6 +516,8 @@ export default {
       failed: 'Could not download. Please try again shortly.',
       owl: 'OWL',
       shacl: 'SHACL rules',
+      ontology: 'Whole ontology',
+      quality: 'Quality shapes (SHACL)',
     },
     inferred: {
       why: {

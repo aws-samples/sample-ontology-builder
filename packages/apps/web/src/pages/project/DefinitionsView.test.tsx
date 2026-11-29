@@ -324,14 +324,34 @@ test('U14: an export is one at a time, says a failure, and lets its file go only
     const owl = screen.getByRole('button', { name: /^OWL/ });
     await user.click(owl);
     await user.click(owl);
-    await user.click(screen.getByRole('button', { name: /SHACL/ }));
+    await user.click(screen.getByRole('button', { name: /SHACL 규칙/ }));
     expect(exported).toHaveBeenCalledTimes(1);
     expect(owl).toHaveAttribute('aria-busy', 'true');
     await act(async () => answer('@prefix : <x> .'));
     expect(clicked).toHaveBeenCalledTimes(1);
     expect(revoked).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: /SHACL/ }));
+    await user.click(screen.getByRole('button', { name: /SHACL 규칙/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('내려받지 못했어요');
+  } finally {
+    URL.createObjectURL = was.made;
+    URL.revokeObjectURL = was.revoked;
+  }
+});
+
+test('the whole ontology and its quality shapes are offered even before a concept is defined', async () => {
+  const { knowledgeApi } = await import('../../lib/knowledge');
+  const user = userEvent.setup();
+  const exported = vi.spyOn(knowledgeApi, 'exportDefinitions').mockResolvedValue('@prefix : <x> .');
+  const was = { made: URL.createObjectURL, revoked: URL.revokeObjectURL };
+  URL.createObjectURL = vi.fn(() => 'blob:x');
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    render(shell(<DefinitionsView projectId="p1" snapshot={snapshot} canEdit />));
+    expect(screen.queryByRole('button', { name: /^OWL/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: /전체 온톨로지/ }));
+    expect(exported).toHaveBeenCalledWith('p1', 'ontology');
+    expect(screen.getByRole('button', { name: /품질 검사 모양/ })).toBeVisible();
   } finally {
     URL.createObjectURL = was.made;
     URL.revokeObjectURL = was.revoked;

@@ -6419,7 +6419,7 @@
      "knowledge"
     ],
     "summary": "Definitions Export",
-    "description": "The concepts defined as ontology (core.knowledge.definitions_owl), Turtle, of what the\nasker may read: the OWL 2 DL classes and named things, or the SHACL rows they require.",
+    "description": "The knowledge as ontology, Turtle, of what the asker may read: the concepts defined\n(core.knowledge.definitions_owl) as OWL 2 DL classes and named things (owl), or the\nSHACL rows they require (shacl); the whole ontology (core.knowledge.rdf: the classes and\ntheir hierarchy, the tables and columns, the terms and metrics, as OWL and SKOS) for an\nontology tool (ontology); or the SHACL shapes the project's graph is checked against\neach time it is loaded (core.knowledge.quality_shapes) (quality).",
     "operationId": "definitions_export_projects__project_id__knowledge_definitions_export_get",
     "parameters": [
      {
@@ -6438,7 +6438,9 @@
       "schema": {
        "enum": [
         "owl",
-        "shacl"
+        "shacl",
+        "ontology",
+        "quality"
        ],
        "type": "string",
        "default": "owl",

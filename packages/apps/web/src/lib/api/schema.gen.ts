@@ -1943,8 +1943,12 @@ export interface paths {
         };
         /**
          * Definitions Export
-         * @description The concepts defined as ontology (core.knowledge.definitions_owl), Turtle, of what the
-         *     asker may read: the OWL 2 DL classes and named things, or the SHACL rows they require.
+         * @description The knowledge as ontology, Turtle, of what the asker may read: the concepts defined
+         *     (core.knowledge.definitions_owl) as OWL 2 DL classes and named things (owl), or the
+         *     SHACL rows they require (shacl); the whole ontology (core.knowledge.rdf: the classes and
+         *     their hierarchy, the tables and columns, the terms and metrics, as OWL and SKOS) for an
+         *     ontology tool (ontology); or the SHACL shapes the project's graph is checked against
+         *     each time it is loaded (core.knowledge.quality_shapes) (quality).
          */
         get: operations["definitions_export_projects__project_id__knowledge_definitions_export_get"];
         put?: never;
@@ -19148,7 +19152,7 @@ export interface operations {
     definitions_export_projects__project_id__knowledge_definitions_export_get: {
         parameters: {
             query?: {
-                form?: "owl" | "shacl";
+                form?: "owl" | "shacl" | "ontology" | "quality";
             };
             header?: never;
             path: {
