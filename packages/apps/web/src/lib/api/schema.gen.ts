@@ -6797,6 +6797,11 @@ export interface components {
             processing_version: number;
             /** Processing Started At */
             processing_started_at?: string | null;
+            /**
+             * Spend Import
+             * @default
+             */
+            spend_import: string;
             knowledge_basis?: components["schemas"]["DocumentKnowledgeBasis"] | null;
             previous_publication?: components["schemas"]["DocumentPublication"] | null;
             /**
@@ -9684,6 +9689,11 @@ export interface components {
             processing_version: number;
             /** Processing Started At */
             processing_started_at?: string | null;
+            /**
+             * Spend Import
+             * @default
+             */
+            spend_import: string;
             knowledge_basis?: components["schemas"]["DocumentKnowledgeBasis"] | null;
             previous_publication?: components["schemas"]["DocumentPublication"] | null;
             /**

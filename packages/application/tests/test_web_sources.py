@@ -330,7 +330,7 @@ def test_an_import_stops_at_its_budget_keeping_what_was_read(service):  # noqa: 
     service.spend = spend
     service.queue.turns.collection_budget = service.over_budget
     # Each document's reading costs a dollar, counted as the pipeline counts its calls.
-    service.queue.run = lambda d: (spend.add("p", d.source.import_id, 1.0), _analyze(service, d))
+    service.queue.run = lambda d: (spend.add("p", d.spend_import, 1.0), _analyze(service, d))
     _, item = prepared(service, {f"page-{i}.md": f"# Page {i}\n\nWords {i}." for i in range(4)})
     item = service.records.put_import(item.model_copy(update={"budget_usd": 1.5}), item.version)
     item = service.confirm("p", item.id, item.version, [])
@@ -359,6 +359,12 @@ def test_each_reading_call_is_counted_for_its_import():
     # A million input tokens at Sonnet 5.5's price.
     assert pipeline.spend.get("p", "i") == pytest.approx(2.20)
     pipeline._read_text(_document("C"), 1, SEGMENT, None)  # by code: nothing spent
+    assert pipeline.spend.get("p", "i") == pytest.approx(2.20)
+    # A page a later import reads again is that import's reading, held to its budget: a
+    # refresh's $535 were counted to the import the pages first came by (2026-11-30).
+    again = _document("A").model_copy(update={"spend_import": "j"})
+    pipeline._read_text(again, 1, SEGMENT, None)
+    assert pipeline.spend.get("p", "j") == pytest.approx(2.20)
     assert pipeline.spend.get("p", "i") == pytest.approx(2.20)
 
 

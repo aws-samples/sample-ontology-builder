@@ -242,7 +242,12 @@ class QueueTurns:
         self.serve(job.ticket)
         now = datetime.now(UTC)
         begun = document.model_copy(
-            update={"queue_ticket": None, "started_at": now, "processing_started_at": now}
+            update={
+                "queue_ticket": None,
+                "started_at": now,
+                "processing_started_at": now,
+                "spend_import": job.collection.import_id if job.collection else "",
+            }
         )
         if not self.documents.restarted(document, begun):
             return {"run": False, "skipped": "stale"}

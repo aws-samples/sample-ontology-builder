@@ -322,7 +322,9 @@ class DocumentPipeline:
         if self.spend is not None and document.source is not None:
             dollars = usd(tokens, model)
             if dollars:
-                self.spend.add(document.project_id, document.source.import_id, dollars)
+                # The import reading it now (its budget's), else the one it came by.
+                spent_on = document.spend_import or document.source.import_id
+                self.spend.add(document.project_id, spent_on, dollars)
 
     def _document(self, event: dict[str, Any]) -> Document:
         document = self.documents.get(event["project_id"], event["document_id"])
