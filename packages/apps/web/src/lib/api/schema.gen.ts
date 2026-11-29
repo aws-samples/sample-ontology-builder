@@ -4581,7 +4581,7 @@ export interface components {
             tokens: number;
             /**
              * Usd
-             * @default 30
+             * @default 200
              */
             usd: number;
         };

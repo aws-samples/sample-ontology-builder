@@ -15233,7 +15233,7 @@
       "type": "number",
       "exclusiveMinimum": 0.0,
       "title": "Usd",
-      "default": 30.0
+      "default": 200.0
      }
     },
     "type": "object",
