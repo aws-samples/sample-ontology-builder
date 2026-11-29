@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Languages, RefreshCw } from 'lucide-react';
+import { Languages } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -15,6 +15,7 @@ import { useDraft } from './DraftContext';
 import { Field } from './edit-parts';
 import { words } from './knowledge-edits';
 import { LoadError } from '../../components/LoadError';
+import { LanguageStatus } from '../../components/LanguageStatus';
 
 // An item's words in the knowledge's other languages (knowledge/forms.py): what each holds
 // (translated, written by a person, to check again, none yet), edited beside the base words
@@ -186,41 +187,32 @@ export function TranslationStatus({ projectId, canEdit }: { projectId: string; c
   const data = found.data;
   // An answer of another shape (an older API) says nothing about languages.
   if (!data?.languages || data.languages.length < 2 || !data.counts) return null;
-  const others = Object.entries(data.counts);
-  const missing = others.reduce((n, [, c]) => n + c.missing, 0);
+  const missing = Object.values(data.counts).reduce((n, c) => n + c.missing, 0);
   const waiting =
     retry.isPending ||
     (retry.isSuccess && (!data.last || data.last.at === retry.variables || data.last.more));
   return (
-    <div className="translation-status" role="status">
-      <Languages size={13} aria-hidden="true" />
-      <span className="visually-hidden">{t('forms.status')}</span>
-      {others.map(([lang, c]) => {
+    <LanguageStatus
+      label={t('forms.status')}
+      counts={data.counts}
+      said={(lang, c) => {
         const language = t(`languages.${lang as KnowledgeLanguage}`);
-        return (
-          <span key={lang} className={c.missing ? 'missing' : c.review ? 'review' : 'complete'}>
-            {c.missing
-              ? t('forms.missingCount', { language, count: c.missing })
-              : c.review
-                ? t('forms.reviewCount', { language, count: c.review })
-                : t('forms.complete', { language })}
-          </span>
-        );
-      })}
-      {data.last?.failed ? (
-        <span className="missing">{t('forms.lastFailed', { count: data.last.failed })}</span>
-      ) : null}
-      {canEdit && missing > 0 && (
-        <button
-          type="button"
-          className="edit-button"
-          disabled={waiting}
-          onClick={() => retry.mutate(data.last?.at ?? null)}
-        >
-          <RefreshCw size={12} aria-hidden="true" />
-          {waiting ? t('forms.started') : t('forms.retry')}
-        </button>
-      )}
+        return c.missing
+          ? t('forms.missingCount', { language, count: c.missing })
+          : c.review
+            ? t('forms.reviewCount', { language, count: c.review })
+            : t('forms.complete', { language });
+      }}
+      waiting={waiting}
+      canRetry={canEdit}
+      retryLabel={waiting ? t('forms.started') : t('forms.retry')}
+      onRetry={() => retry.mutate(data.last?.at ?? null)}
+      note={
+        data.last?.failed ? (
+          <span className="missing">{t('forms.lastFailed', { count: data.last.failed })}</span>
+        ) : null
+      }
+    >
       {retry.isSuccess && !waiting && missing > 0 && (
         <span className="missing">{t('forms.incomplete', { count: missing })}</span>
       )}
@@ -228,6 +220,6 @@ export function TranslationStatus({ projectId, canEdit }: { projectId: string; c
       {found.isError && (
         <LoadError error={found.error} onRetry={() => void found.refetch()} compact />
       )}
-    </div>
+    </LanguageStatus>
   );
 }

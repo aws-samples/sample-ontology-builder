@@ -40,6 +40,7 @@ import { keys } from '../../lib/query-keys';
 import { useRealtimeQuery } from '../../lib/useRealtime';
 import { liveInterval } from '../../lib/realtime';
 import { LoadError, isAbsent } from '../../components/LoadError';
+import { DocumentLanguageStatus } from './DocumentLanguageStatus';
 
 // Distinct uploads remain distinct even when their file names match.
 export const PAGE_SIZE = 20;
@@ -318,6 +319,7 @@ export function DocumentsView({
               </button>
             ))}
           </span>
+          <DocumentLanguageStatus projectId={projectId} canEdit={canEdit} />
           {canEdit && (
             <Button onClick={() => setAdding(true)}>
               <Plus size={16} aria-hidden="true" />
