@@ -282,6 +282,13 @@ class DocumentPipeline:
     # The model saying what a document read by code is about, in the project's language
     # (core.documents.about): its summary. Empty: its own first lines are.
     about_model: str = ""
+    # The knowledge items a document entity's names find (KnowledgeSearch.lookup): its
+    # links to the knowledge are judged among them (application.documents.entity_links).
+    # None: no links are made.
+    knowledge_lookup: Any = None
+    # Starts a published document's linking apart from its publish (the worker's
+    # `link_document`); None: not started.
+    start_linking: Callable[[str, str], None] | None = None
     # What each collection import's documents have cost (application.documents.
     # import_spend): added to as each call returns, read as each document's turn begins.
     spend: Any = None
@@ -1345,14 +1352,65 @@ class DocumentPipeline:
         self, document: Document, analysis: DocumentAnalysis, snapshot: KnowledgeSnapshot | None
     ) -> Any:
         """The analysis's graph, its relations approved by the knowledge it was read on
-        (`snapshot`), written and loaded; the one writer of a document's graph."""
+        (`snapshot`), and its links to the knowledge as judged (entity_links), written and
+        loaded; the one writer of a document's graph."""
+        from application.documents.entity_links import load_links
+
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
-        graph = document_graph(document, analysis, approved, self._base(document.project_id))
+        links = load_links(self.files, document.project_id, document.id, analysis.version)
+        judged_on = self._read_on(document.project_id, links.knowledge_version) if links else None
+        graph = document_graph(
+            document,
+            analysis,
+            approved,
+            self._base(document.project_id),
+            links=links,
+            snapshot=judged_on,
+        )
         key = graph_key(document, analysis.version)
         self.files.put_json(key, graph.serialize(format="turtle"))
         if self.graph_loader:
             self.graph_loader(document.project_id, document.id, key, analysis.version)
         return graph
+
+    def link_entities(self, project_id: str, document_id: str) -> dict[str, Any]:
+        """The published analysis's entities linked to the active knowledge, kept beside it,
+        and its graph written again with them: how many links were taken, proposed, and
+        how many entities were left unjudged."""
+        from application.documents.entity_links import link_analysis, links_key
+        from application.knowledge.knowledge_search import records
+
+        document = self.documents.get(project_id, document_id)
+        if document is None or document.status != "analyzed" or document.analysis_version is None:
+            return {"document": document_id, "skipped": "not analyzed"}
+        active = self.knowledge.active(project_id)
+        if active is None or self.knowledge_lookup is None:
+            return {"document": document_id, "skipped": "no knowledge to link to"}
+        snapshot = load_snapshot(self.artifacts, active)
+        version = document.analysis_version
+        analysis = load_analysis(self.files, project_id, document_id, version)
+        described = {(r.kind, r.item_id): (r.names, r.text) for r in records(snapshot)}
+        found = link_analysis(
+            analysis,
+            document.name,
+            snapshot,
+            self.knowledge_lookup,
+            described,
+            self._counted(document).converse,
+            self.model_id,
+            self._base(project_id),
+        )
+        current = self.documents.get(project_id, document_id)
+        if current is None or current.analysis_version != version:
+            return {"document": document_id, "skipped": "analyzed again"}
+        self.files.put_json(links_key(project_id, document_id, version), found.model_dump_json())
+        self._write_graph(current, analysis, self._read_on(project_id, analysis.knowledge_version))
+        return {
+            "document": document_id,
+            "accepted": sum(link.status == "accepted" for link in found.links),
+            "proposed": sum(link.status == "proposed" for link in found.links),
+            "unjudged": len(found.unjudged),
+        }
 
     def _read_on(self, project_id: str, version: int | None) -> KnowledgeSnapshot | None:
         """The knowledge an analysis was read on (DocumentAnalysis.knowledge_version)."""
@@ -1379,6 +1437,12 @@ class DocumentPipeline:
             except Exception:
                 # The context workflow can retry; a published document stays published.
                 log.exception("document context preparation could not be notified")
+        if self.start_linking:
+            try:
+                self.start_linking(document.project_id, document.id)
+            except Exception:
+                # The links are the document's to the knowledge, made again by a backfill.
+                log.exception("document linking could not be started")
 
     def _comparer(self, document: Document) -> Any:
         """How the document's definitions are compared with the metrics: read onto the

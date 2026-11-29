@@ -106,6 +106,26 @@ def relation_type_property(project_id: str, name: str) -> URIRef:
     return URIRef(f"urn:knoria:{project_id}:relation-type/{quote(name, safe='-_')}")
 
 
+def item_iri(snapshot: KnowledgeSnapshot, kind: str, item: str) -> URIRef | None:
+    """The IRI the ontology graph gives a knowledge item of `kind` (the knowledge index's
+    kinds: concept, term, table, column `table.column`, metric); None for one it holds no
+    node of (an individual)."""
+    ns = _ns(snapshot)
+    if kind == "concept":
+        return concept_class(snapshot, item)
+    if kind == "table":
+        return table_class(snapshot, item)
+    if kind == "column":
+        tables = {t.id for t in snapshot.tables}
+        table, _, column = item.rpartition(".")
+        return column_property(snapshot, table, column) if table in tables else None
+    if kind == "term":
+        return ns[f"term/{_local(item, snapshot)}"]
+    if kind == "metric":
+        return ns[f"metric/{_local(item, snapshot)}"]
+    return None  # an individual is no node of the ontology graph
+
+
 def relation_property(snapshot: KnowledgeSnapshot, relation_id: str) -> URIRef:
     return _ns(snapshot)[f"relation/{_local(relation_id, snapshot)}"]
 
