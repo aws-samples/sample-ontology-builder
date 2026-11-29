@@ -692,6 +692,27 @@ def create_app(
         )
 
     collection_setup.attach(app, settings)
+    # The documents' missing words in the project's other languages: a round in the worker
+    # when there is one; else here, with the pipeline analyzing documents in this process.
+    from adapters.execution.translation import document_translation_starter
+    from application.documents.document_translation import (
+        DocumentTranslation,
+        InlineDocumentTranslationStarter,
+    )
+
+    inline_pipeline = getattr(app.state.document_starter, "_pipeline", None)
+    app.state.document_translations = (
+        document_translation_starter(settings.source_function_name)
+        if settings.source_function_name or inline_pipeline is None
+        else InlineDocumentTranslationStarter(
+            DocumentTranslation(
+                documents=getattr(app.state, "document_reads", app.state.documents),
+                artifacts=app.state.artifacts,
+                languages=lambda project_id: knowledge_languages(app.state.projects, project_id),
+                prepare=inline_pipeline.prepare_texts,
+            )
+        )
+    )
     from adapters.persistence.project_graph_runtime import attach as attach_project_graph
 
     attach_project_graph(app, settings)

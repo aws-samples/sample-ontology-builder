@@ -24,17 +24,21 @@ from application.documents.document_store import (
     outline_key,
     page_key,
 )
+from application.documents.document_translation import DocumentTranslationRecord
+from application.documents.document_translation import counts as translation_counts
+from application.documents.document_translation import last_record as last_translation
 from application.documents.knowledge_input import capture_basis
 from application.knowledge.knowledge_store import KnowledgeRepository
 from application.projects.access import Role, require, require_whole_data
 from application.projects.document_access import DocumentAccess
-from application.projects.repository import ProjectRepository
+from application.projects.repository import ProjectRepository, knowledge_languages
 from application.projects.source_context import ContextService
 from core.documents.model import Document, DocumentAnalysis, Outline, Segment
 from core.query.firewall import EVERYTHING
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.errors import coded
 from knoria_api.projects import Repository as ProjectRepo
+from knoria_api.sources import Artifacts
 
 MAX_FILES = 20
 URL_TTL_S = 3600
@@ -435,6 +439,64 @@ def search_document_meanings(
     # A model call may outlast a scope change.
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     return result
+
+
+class DocumentLanguageCount(BaseModel):
+    """Of the analyzed documents a person sees: how many are ready in the language, and how
+    many still miss some of their words in it."""
+
+    done: int
+    missing: int
+
+
+class DocumentTranslations(BaseModel):
+    """The project's languages, its base first, what each but the base holds of the
+    documents as the reader sees them, and what the last round did."""
+
+    languages: list[str]
+    base_language: str
+    counts: dict[str, DocumentLanguageCount]
+    last: DocumentTranslationRecord | None
+
+
+@router.get("/translations")
+def document_translations(
+    request: Request,
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+    artifacts: Artifacts,
+) -> DocumentTranslations:
+    project, _ = require(projects, project_id, principal.sub, Role.VIEWER)
+    scope = projects.scope_of(project_id, principal.sub)
+    whole = scope == EVERYTHING
+    shown = getattr(request.app.state, "document_reads", documents).list(project_id)
+    access = request.app.state.document_access
+    grants = access.grants(project_id) if not whole else {}
+    policy = access.policy(project_id, principal.sub, scope=scope, member=True, grants=grants)
+    languages = knowledge_languages(projects, project_id)
+    found = translation_counts([d for d in shown if policy.allows(d)], languages)
+    return DocumentTranslations(
+        languages=list(languages),
+        base_language=project.base_language,
+        counts={lang: DocumentLanguageCount(**c) for lang, c in found.items()},
+        # The last round is the project's whole: a member kept to part of it reads the
+        # counts of what they see alone.
+        last=last_translation(artifacts, project_id) if whole else None,
+    )
+
+
+@router.post("/translations", status_code=202)
+def start_document_translations(
+    project_id: str, request: Request, principal: CurrentPrincipal, projects: ProjectRepo
+) -> None:
+    """Write what the documents miss in the project's other languages again (an editor's
+    retry): no document is read again, only its words are written."""
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    if len(knowledge_languages(projects, project_id)) < 2:
+        raise HTTPException(409, "기본 언어 말고는 만들 언어가 없어 번역할 것이 없습니다.")
+    request.app.state.document_translations(project_id)
 
 
 @router.get("/{document_id}")

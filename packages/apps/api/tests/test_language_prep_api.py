@@ -315,3 +315,66 @@ def test_a_pin_a_release_before_made_by_the_whole_analysis_reads_the_same_analys
     save_analysis(files, changed)
     with pytest.raises(Refused):
         validate_sources(state, turn)
+
+
+def test_the_documents_say_what_each_language_misses_and_a_retry_fills_it(
+    worded_app, client, as_user, asked
+):
+    """A language added to the project leaves its documents missing their words in it until
+    a round writes them (on the addition, or an editor's retry): counted from the records."""
+    from application.documents.document_translation import (
+        DocumentTranslation,
+        InlineDocumentTranslationStarter,
+    )
+
+    pipeline = worded_app.state.document_starter._pipeline
+    rounds = []
+
+    def started(project_id):
+        rounds.append(project_id)
+
+    worded_app.state.document_translations = started
+    alice, bob = as_user("alice"), as_user("bob")
+    project = client.post(
+        "/projects", json={"name": "p", "knowledge_languages": ["ko", "en"]}, headers=alice
+    ).json()["id"]
+    client.post(
+        f"/projects/{project}/sources", json={"name": "DW", "config": CONFIG}, headers=alice
+    )
+    document_id = upload(worded_app, client, project, as_user)
+    client.post(f"/projects/{project}/documents/{document_id}/complete", headers=alice)
+    path = f"/projects/{project}/documents/translations"
+    said = client.get(path, headers=alice).json()
+    assert said["languages"] == ["ko", "en"] and said["base_language"] == "ko"
+    assert said["counts"] == {"en": {"done": 1, "missing": 0}} and said["last"] is None
+    # Japanese added: missing on every document until written, and a round is started.
+    client.patch(
+        f"/projects/{project}",
+        json={"name": "p", "knowledge_languages": ["ko", "en", "ja"]},
+        headers=alice,
+    )
+    assert rounds == [project]
+    said = client.get(path, headers=alice).json()
+    assert said["counts"]["ja"] == {"done": 0, "missing": 1}
+    # The round writes them; the record says what it did.
+    worded_app.state.document_translations = InlineDocumentTranslationStarter(
+        DocumentTranslation(
+            documents=worded_app.state.document_reads,
+            artifacts=worded_app.state.artifacts,
+            languages=lambda p: knowledge_languages(worded_app.state.projects, p),
+            prepare=pipeline.prepare_texts,
+        )
+    )
+    assert client.post(path, headers=alice).status_code == 202
+    said = client.get(path, headers=alice).json()
+    assert said["counts"] == {"en": {"done": 1, "missing": 0}, "ja": {"done": 1, "missing": 0}}
+    assert said["last"]["prepared"] == 1 and said["last"]["missing"] == {"en": 0, "ja": 0}
+    assert any("ja" in langs for batch in asked for *_, langs in batch)
+    # Only an editor retries; a project of one language has nothing to write.
+    assert client.post(path, headers=bob).status_code in {403, 404}
+    alone = client.post(
+        "/projects", json={"name": "q", "knowledge_languages": ["ko"]}, headers=alice
+    )
+    assert (
+        client.post(f"/projects/{alone.json()['id']}/documents/translations", headers=alice)
+    ).status_code == 409

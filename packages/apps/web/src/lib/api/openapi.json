@@ -10521,6 +10521,87 @@
     }
    }
   },
+  "/projects/{project_id}/documents/translations": {
+   "get": {
+    "tags": [
+     "documents"
+    ],
+    "summary": "Document Translations",
+    "operationId": "document_translations_projects__project_id__documents_translations_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocumentTranslations"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "documents"
+    ],
+    "summary": "Start Document Translations",
+    "description": "Write what the documents miss in the project's other languages again (an editor's\nretry): no document is read again, only its words are written.",
+    "operationId": "start_document_translations_projects__project_id__documents_translations_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/documents/{document_id}": {
    "get": {
     "tags": [
@@ -20877,6 +20958,25 @@
     "title": "DocumentKnowledgeBasis",
     "description": "None version means explicitly no knowledge; no basis object means a legacy job."
    },
+   "DocumentLanguageCount": {
+    "properties": {
+     "done": {
+      "type": "integer",
+      "title": "Done"
+     },
+     "missing": {
+      "type": "integer",
+      "title": "Missing"
+     }
+    },
+    "type": "object",
+    "required": [
+     "done",
+     "missing"
+    ],
+    "title": "DocumentLanguageCount",
+    "description": "Of the analyzed documents a person sees: how many are ready in the language, and how\nmany still miss some of their words in it."
+   },
    "DocumentList": {
     "properties": {
      "documents": {
@@ -21342,6 +21442,95 @@
     ],
     "title": "DocumentStatement",
     "description": "What the document says a word means, or a rule of the business it states."
+   },
+   "DocumentTranslationRecord": {
+    "properties": {
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     },
+     "round": {
+      "type": "integer",
+      "title": "Round"
+     },
+     "prepared": {
+      "type": "integer",
+      "title": "Prepared"
+     },
+     "failed": {
+      "type": "integer",
+      "title": "Failed"
+     },
+     "missing": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Missing"
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     },
+     "more": {
+      "type": "boolean",
+      "title": "More",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "at",
+     "round",
+     "prepared",
+     "failed",
+     "missing"
+    ],
+    "title": "DocumentTranslationRecord",
+    "description": "What the project's last document translation round did: how many documents it\nprepared, how many it could not, and what is still missing per language after it."
+   },
+   "DocumentTranslations": {
+    "properties": {
+     "languages": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Languages"
+     },
+     "base_language": {
+      "type": "string",
+      "title": "Base Language"
+     },
+     "counts": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/DocumentLanguageCount"
+      },
+      "type": "object",
+      "title": "Counts"
+     },
+     "last": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentTranslationRecord"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "languages",
+     "base_language",
+     "counts",
+     "last"
+    ],
+    "title": "DocumentTranslations",
+    "description": "The project's languages, its base first, what each but the base holds of the\ndocuments as the reader sees them, and what the last round did."
    },
    "DocumentUpload": {
     "properties": {
