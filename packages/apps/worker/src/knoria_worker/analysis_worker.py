@@ -24,7 +24,7 @@ from adapters.execution.ontop_engine import ontop_engine
 from adapters.execution.project_deletion import graph_counter, graph_dropper
 from adapters.execution.question_starters import LambdaQuestionStarter, graph_loader
 from adapters.execution.source_catalog import connect
-from adapters.execution.translation import translation_starter
+from adapters.execution.translation import document_translation_starter, translation_starter
 from adapters.models.analysis import interpret_with_bedrock
 from adapters.models.document_embeddings import DocumentEmbeddings
 from adapters.models.document_pipeline import (
@@ -38,7 +38,10 @@ from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.csv_import import DynamoUploadRepository
-from adapters.persistence.document_collections import DynamoCollectionRepository
+from adapters.persistence.document_collections import (
+    DynamoCollectionReader,
+    DynamoCollectionRepository,
+)
 from adapters.persistence.document_store import (
     DynamoDocumentRepository,
     S3CollectionFiles,
@@ -71,10 +74,13 @@ from adapters.warehouse.source_catalog import BotoAthenaGlueConnector
 from application import process_memory
 from application.analysis.analysis import Pipeline
 from application.analysis.republish import Republish
+from application.documents.collection_store import VisibleDocuments
 from application.documents.collections import Collections
 from application.documents.document_pipeline import DocumentPipeline
 from application.documents.document_queue import QueueJob, QueueTurns
 from application.documents.document_search import DocumentSearch
+from application.documents.document_translation import ROUNDS as DOCUMENT_TRANSLATION_ROUNDS
+from application.documents.document_translation import DocumentTranslation
 from application.documents.web_sources import WebSources, tier_readings
 from application.install_names import install_names
 from application.knowledge.candidate_texts import CandidateTexts
@@ -263,6 +269,35 @@ def _start_translation(project_id: str, round_: int = 0) -> None:
         "AWS_LAMBDA_FUNCTION_NAME", ""
     )
     translation_starter(function)(project_id, round_)
+
+
+@cache
+def _document_translation() -> DocumentTranslation:
+    settings = get_settings()
+    return DocumentTranslation(
+        documents=VisibleDocuments(
+            DynamoDocumentRepository(settings.table_name),
+            DynamoCollectionReader(settings.table_name),
+        ),
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        languages=lambda project_id: knowledge_languages(
+            DynamoProjectRepository(settings.table_name), project_id
+        ),
+        prepare=lambda project_id, document_id: _documents().prepare_texts(project_id, document_id),
+    )
+
+
+def _translate_documents(event: dict[str, Any], remaining: Callable[[], float]) -> dict[str, Any]:
+    """One round of the project's documents' missing words, the next started when time ran
+    out with some left (application/documents/document_translation.py)."""
+    project_id, round_ = event["project_id"], int(event.get("round", 0))
+    record = _document_translation().run(project_id, round_, remaining)
+    if record.more and round_ + 1 < DOCUMENT_TRANSLATION_ROUNDS:
+        function = get_settings().question_function_name or os.environ.get(
+            "AWS_LAMBDA_FUNCTION_NAME", ""
+        )
+        document_translation_starter(function)(project_id, round_ + 1)
+    return record.model_dump(mode="json")
 
 
 def _translate(event: dict[str, Any], remaining: Callable[[], float]) -> dict[str, Any]:
@@ -1555,6 +1590,7 @@ ACTIONS = {
     "source_query": lambda: _source_query,
     "source_sample": lambda: _source_sample,
     "translate": lambda: _translate,
+    "translate_documents": lambda: _translate_documents,
     "knowledge_index": lambda: _knowledge_index,
 }
 
@@ -1569,6 +1605,7 @@ _TIMED = {
     "republish_publish",
     "evaluate_registered",
     "translate",
+    "translate_documents",
 }
 
 

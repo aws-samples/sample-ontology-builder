@@ -2986,6 +2986,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/documents/translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Document Translations */
+        get: operations["document_translations_projects__project_id__documents_translations_get"];
+        put?: never;
+        /**
+         * Start Document Translations
+         * @description Write what the documents miss in the project's other languages again (an editor's
+         *     retry): no document is read again, only its words are written.
+         */
+        post: operations["start_document_translations_projects__project_id__documents_translations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/documents/{document_id}": {
         parameters: {
             query?: never;
@@ -6984,6 +7006,17 @@ export interface components {
             /** Version */
             version?: number | null;
         };
+        /**
+         * DocumentLanguageCount
+         * @description Of the analyzed documents a person sees: how many are ready in the language, and how
+         *     many still miss some of their words in it.
+         */
+        DocumentLanguageCount: {
+            /** Done */
+            done: number;
+            /** Missing */
+            missing: number;
+        };
         /** DocumentList */
         DocumentList: {
             /** Documents */
@@ -7287,6 +7320,54 @@ export interface components {
             i18n?: {
                 [key: string]: components["schemas"]["TextForm"];
             };
+        };
+        /**
+         * DocumentTranslationRecord
+         * @description What the project's last document translation round did: how many documents it
+         *     prepared, how many it could not, and what is still missing per language after it.
+         */
+        DocumentTranslationRecord: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Round */
+            round: number;
+            /** Prepared */
+            prepared: number;
+            /** Failed */
+            failed: number;
+            /** Missing */
+            missing: {
+                [key: string]: number;
+            };
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * More
+             * @default false
+             */
+            more: boolean;
+        };
+        /**
+         * DocumentTranslations
+         * @description The project's languages, its base first, what each but the base holds of the
+         *     documents as the reader sees them, and what the last round did.
+         */
+        DocumentTranslations: {
+            /** Languages */
+            languages: string[];
+            /** Base Language */
+            base_language: string;
+            /** Counts */
+            counts: {
+                [key: string]: components["schemas"]["DocumentLanguageCount"];
+            };
+            last: components["schemas"]["DocumentTranslationRecord"] | null;
         };
         /** DocumentUpload */
         DocumentUpload: {
@@ -21344,6 +21425,68 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    document_translations_projects__project_id__documents_translations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentTranslations"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_document_translations_projects__project_id__documents_translations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

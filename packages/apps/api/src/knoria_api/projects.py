@@ -179,6 +179,10 @@ def rename_project(
         if project is not None and added and request.app.state.knowledge.active(project_id):
             # Written from the knowledge there is, in the worker: no source read again.
             request.app.state.translations(project_id)
+        starter = getattr(request.app.state, "document_translations", None)
+        if project is not None and added and starter is not None:
+            # The documents' words too, from their analyses: no document read again.
+            starter(project_id)
     if (
         project is not None
         and body.transcribe_media is not None

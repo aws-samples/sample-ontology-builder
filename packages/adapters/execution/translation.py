@@ -17,3 +17,17 @@ def translation_starter(function_name: str) -> Callable[..., None]:
             )
 
     return start
+
+
+def document_translation_starter(function_name: str) -> Callable[..., None]:
+    """Start round `round_` (0: a new job) of `project_id`'s document translation in the
+    worker named (application.documents.document_translation); none named starts nothing."""
+
+    def start(project_id: str, round_: int = 0) -> None:
+        if function_name:
+            lambdas.start(
+                function_name,
+                {"action": "translate_documents", "project_id": project_id, "round": round_},
+            )
+
+    return start
