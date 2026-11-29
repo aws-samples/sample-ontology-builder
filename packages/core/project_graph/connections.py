@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from core.documents.model import DocumentAnalysis, EntityLink
 from core.documents.resolve import instance_names, own_keys
@@ -13,13 +14,18 @@ from core.project_graph.model import (
     LINKING,
     GraphFragment,
     GraphScope,
+    LinkObservation,
     NodeObservation,
     Provenance,
+    RelationKind,
     graph_id,
     link,
 )
 from core.project_graph.structure import declaration_key
 from core.source_context.model import Binding
+
+if TYPE_CHECKING:
+    from core.documents.links import DocumentLinks
 
 
 def connections(
@@ -29,6 +35,7 @@ def connections(
     *,
     bindings: Iterable[Binding] = (),
     reviewed_mappings: Iterable[dict] = (),
+    judged: DocumentLinks | None = None,
 ) -> GraphFragment:
     """Readers supply only applied, still-valid mapping records and source-context bindings.
 
@@ -138,6 +145,8 @@ def connections(
             ),
         ]:
             links[edge.id] = edge
+    for edge in _judged(project, snapshot, origins, judged):
+        links[edge.id] = edge
     for mapping in reviewed_mappings:
         original = source_nodes.get(mapping["node"])
         concept = concepts.get(mapping["concept"])
@@ -280,3 +289,101 @@ def _looked_up(found: EntityLink, project: str, concept: Concept) -> bool:
         if b.identity and b.aligned and len(b.columns) == 1
     }
     return any(found.iri.startswith(p) and "/" not in found.iri[len(p) :] for p in prefixes)
+
+
+# A judged link as the project graph says it: the item a document entity is the same as
+# or a kind of corresponds to it; one it is about, the entity explains.
+_JUDGED_KIND: dict[str, RelationKind] = {
+    "same": "concept_correspondence",
+    "kind_of": "concept_correspondence",
+    "related": "explains",
+}
+_NODE_KIND = {"concept": "concept", "table": "table", "term": "term", "metric": "metric"}
+
+
+def _judged(
+    project: str,
+    snapshot: KnowledgeSnapshot,
+    origins: dict[str, NodeObservation],
+    judged: DocumentLinks | None,
+) -> list[LinkObservation]:
+    """The document's judged links (core.documents.links) to items of the snapshot: a link
+    taken, confirmed; a `related` one at RELATED_EVIDENCE or surer, a candidate a person may
+    confirm. Each with the judge as its decision (model and prompt) and how sure."""
+    from core.documents.evidence import RELATED_EVIDENCE
+
+    if judged is None or judged.knowledge_version is None:
+        return []
+    tables = {t.id: t for t in snapshot.tables}
+    present = {
+        "concept": {c.name for c in snapshot.concepts},
+        "term": {t.term for t in snapshot.terms},
+        "metric": {m.id for m in snapshot.metrics},
+        "table": set(tables),
+    }
+    concepts = {c.name: c for c in snapshot.concepts}
+    terms = {t.term: t for t in snapshot.terms}
+    metrics = {m.id: m for m in snapshot.metrics}
+
+    def needs(kind: str, item: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The tables and columns a person must read to see the item (its access)."""
+        if kind == "column":
+            return (item.rpartition(".")[0],), (item,)
+        if kind == "table":
+            return (item,), ()
+        if kind == "concept":
+            ids = concepts[item].identifiers
+            return tuple(dict.fromkeys(i.rsplit(".", 1)[0] for i in ids if "." in i)), tuple(ids)
+        if kind == "term":
+            refs = terms[item].refers
+            return (
+                tuple(dict.fromkeys(r.table for r in refs if r.table)),
+                tuple(f"{r.table}.{r.column}" for r in refs if r.table and r.column),
+            )
+        metric = metrics[item]
+        return (metric.table,), tuple(
+            f"{metric.table}.{c}" for c in (metric.target_column, metric.time_column) if c
+        )
+
+    found = []
+    for item in judged.links:
+        original = origins.get(item.entity)
+        taken = item.status == "accepted"
+        sure = item.relation == "related" and item.confidence >= RELATED_EVIDENCE
+        if original is None or not (taken or sure):
+            continue
+        if item.kind == "column":
+            table, _, column = item.item.rpartition(".")
+            if table not in tables or column not in {c.name for c in tables[table].columns}:
+                continue
+            target = graph_id(project, "column", [table, column])
+        elif item.item in present.get(item.kind, set()):
+            target = graph_id(project, _NODE_KIND[item.kind], item.item)
+        else:
+            continue
+        tables_read, columns_read = needs(item.kind, item.item)
+        if not tables_read:
+            continue  # an item no table backs: nothing a person's access could say of it
+        evidence = (
+            *original.provenance,
+            Provenance(
+                kind="database",
+                knowledge_version=judged.knowledge_version,
+                tables=tables_read,
+                columns=columns_read,
+            ),
+        )
+        found.append(
+            link(
+                project,
+                original.id,
+                target,
+                _JUDGED_KIND[item.relation],
+                evidence,
+                basis=f"judged-{item.relation}:{item.confidence:.2f}:{judged.prompt_version}",
+                scope=original.scope,
+                label=item.why[:200],
+                judgment="confirmed" if taken else "candidate",
+            )
+        )
+    return found
