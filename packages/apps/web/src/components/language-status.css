@@ -1,0 +1,14 @@
+/* What a project's other languages hold of the knowledge or the documents, on one line. */
+.translation-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.translation-status .missing,
+.translation-status .review {
+  color: var(--warning-ink);
+  border-color: var(--warning-border);
+}

@@ -90,6 +90,8 @@ export const keys = {
   },
 
   documents: (projectId: string) => [...project(projectId), 'documents'] as const,
+  documentTranslations: (projectId: string) =>
+    [...project(projectId), 'documents', 'translations'] as const,
   document,
   documentPart: (projectId: string, documentId: string, part: string, ...of: unknown[]) =>
     [...document(projectId, documentId), part, ...of] as const,

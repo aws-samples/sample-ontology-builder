@@ -2,6 +2,15 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/documents';
 
 export default {
+  languages: {
+    status: '文書の言語',
+    complete: '{{language}}はすべてあり',
+    missingCount: '{{language}}: 文書{{count}}件が未作成',
+    lastFailed: '前回の作成で文書{{count}}件を作成できませんでした。',
+    retry: 'もう一度作成',
+    started: '作成を始めました',
+    incomplete: '作成は終わりましたが文書{{count}}件が残っています。もう一度試せます。',
+  },
   collection: {
     noMatches: '条件に一致する資料がありません。',
     rowCount: '{{count}}行',
