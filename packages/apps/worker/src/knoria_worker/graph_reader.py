@@ -36,7 +36,9 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     ):
         ours = graph_name(project_id, "document/")
         graphs = [g for g in event.get("graphs", []) if g.startswith(ours)]
-        query = evidence_sparql(graphs, event.get("entities", []), event.get("words", []))
+        query = evidence_sparql(
+            graphs, event.get("entities", []), event.get("words", []), event.get("items", [])
+        )
         bindings = (
             graph.select(os.environ["KNORIA_GRAPH_ENDPOINT"], query, timings=metrics)
             if query

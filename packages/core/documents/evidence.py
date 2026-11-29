@@ -29,6 +29,10 @@ CANDIDATES = 24
 # Graphs one read asks of at once: a read of every document's graph in one query is
 # evaluated graph by graph and outlasts its timeout on a project of hundreds.
 CHUNK = 50
+# The knowledge items one answer asks about, and how sure a `related` link is to say a
+# document's statement is about the item.
+MOST_ITEMS = 12
+RELATED_EVIDENCE = 0.7
 # An IRI we made: nothing in it that could close the <...> it is written in.
 _IRI = re.compile(r"^urn:knoria:[^\s<>\"{}|\\^`]+$")
 
@@ -62,14 +66,20 @@ class Asked(NamedTuple):
     entities: list[str]
     words: list[str]
     concepts: list[str]
+    # The knowledge items the answer reads (its tables, columns and metrics), as the
+    # ontology graph names them: a document entity linked to one is about it
+    # (core.documents.links).
+    items: tuple[str, ...] = ()
 
 
 class EvidenceRequest(NamedTuple):
-    """One read of the graph reader: its graphs, and the instances or words asked."""
+    """One read of the graph reader: its graphs, and the instances, words or knowledge
+    items asked."""
 
     graphs: list[str]
     entities: list[str]
     words: list[str]
+    items: tuple[str, ...] = ()
 
 
 def graph_name(project_id: str, name: str) -> str:
@@ -113,7 +123,31 @@ def asked_about(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Asked:
             words += [form.label, *form.synonyms]
     words += spec.used_terms
     unique = list(dict.fromkeys(w.strip() for w in words if w and w.strip()))
-    return Asked(list(dict.fromkeys(entities)), unique, list(dict.fromkeys(concepts)))
+    return Asked(
+        list(dict.fromkeys(entities)),
+        unique,
+        list(dict.fromkeys(concepts)),
+        tuple(read_items(snapshot, spec)),
+    )
+
+
+def read_items(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
+    """The IRIs of the tables, columns and metrics the spec reads (its conditions, groups
+    and measures), at most MOST_ITEMS, as the ontology graph names them."""
+    from core.knowledge.rdf import item_iri
+
+    tables = {t.id for t in snapshot.tables}
+    found: list[tuple[str, str]] = []
+    for measure in spec.measures:
+        if measure.metric:
+            found.append(("metric", measure.metric))
+    for part in (*spec.filters, *spec.dimensions):
+        if part.table in tables:
+            found += [("table", part.table)]
+            if part.column:
+                found.append(("column", f"{part.table}.{part.column}"))
+    iris = [item_iri(snapshot, kind, item) for kind, item in dict.fromkeys(found)]
+    return [str(i) for i in iris if i is not None][:MOST_ITEMS]
 
 
 def evidence_requests(
@@ -136,10 +170,16 @@ def evidence_requests(
     def named(document: Document) -> str:
         return document_graph_name(project_id, document.id, document.analysis_version or 0)
 
-    def possible(group: list[Document], entities: list[str], words: list[str]) -> bool:
+    def possible(
+        group: list[Document],
+        entities: list[str],
+        words: list[str],
+        items: tuple[str, ...] = (),
+    ) -> bool:
         keys = {
             *(membership_key("entity", value) for value in entities),
             *(membership_key("term", value) for value in words),
+            *(membership_key("item", value) for value in items),
         }
         return any(
             document.evidence_index is None
@@ -162,12 +202,27 @@ def evidence_requests(
             for at in range(0, len(analysed), CHUNK)
             if possible(group := analysed[at : at + CHUNK], [], asked.words)
         ]
+    if asked.items:
+        # A document says something of a table, column or metric through an entity it
+        # names that is linked to it (core.documents.links): read where one may be.
+        requests += [
+            EvidenceRequest([named(d) for d in group], [], [], asked.items)
+            for at in range(0, len(analysed), CHUNK)
+            if possible(group := analysed[at : at + CHUNK], [], [], asked.items)
+        ]
     return requests
 
 
-def evidence_sparql(graphs: list[str], entities: list[str], words: list[str]) -> str:
-    """The statements of `graphs` about `entities` or defining `words`, with their quotes."""
-    for iri in [*graphs, *entities]:
+def evidence_sparql(
+    graphs: list[str],
+    entities: list[str],
+    words: list[str],
+    items: tuple[str, ...] | list[str] = (),
+) -> str:
+    """The statements of `graphs` about `entities` or defining `words`, with their quotes;
+    and those about an entity linked to one of `items` (a knowledge table, column or metric:
+    a link taken, or one of `related` at RELATED_EVIDENCE or surer)."""
+    for iri in [*graphs, *entities, *items]:
         if not _IRI.match(iri):
             raise ValueError(f"not an IRI of ours: {iri!r}")
     about = " ".join(f"<{e}>" for e in entities)
@@ -182,6 +237,14 @@ def evidence_sparql(graphs: list[str], entities: list[str], words: list[str]) ->
         )
     if terms:
         ways.append(f"{{ VALUES ?word {{ {terms} }} ?node kn:term ?word . BIND(?word AS ?of) }}")
+    if items:
+        linked = " ".join(f"<{i}>" for i in items)
+        ways.append(
+            f"{{ VALUES ?item {{ {linked} }} ?link kn:target ?item . ?named kn:link ?link . "
+            f'{{ ?link kn:status "accepted" }} UNION {{ ?link kn:relation "related" ; '
+            f"kn:confidence ?sure . FILTER(?sure >= {RELATED_EVIDENCE}) }} "
+            f"?node kn:about ?named . BIND(?item AS ?of) }}"
+        )
     if not ways or not graphs:
         return ""
     return f"""PREFIX kn: <urn:knoria:vocab#>

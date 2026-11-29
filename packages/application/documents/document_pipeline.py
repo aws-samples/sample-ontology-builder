@@ -1404,7 +1404,14 @@ class DocumentPipeline:
         if current is None or current.analysis_version != version:
             return {"document": document_id, "skipped": "analyzed again"}
         self.files.put_json(links_key(project_id, document_id, version), found.model_dump_json())
-        self._write_graph(current, analysis, self._read_on(project_id, analysis.knowledge_version))
+        graph = self._write_graph(
+            current, analysis, self._read_on(project_id, analysis.knowledge_version)
+        )
+        if self.graph_loader:
+            # What a statement of its graph may be read for now: the knowledge items its
+            # entities are linked to too (evidence_index), so an answer reading one asks it.
+            membership = graph_membership(graph, project_id, document_id, version)
+            self.documents.put_if_current(current.model_copy(update={"evidence_index": membership}))
         return {
             "document": document_id,
             "accepted": sum(link.status == "accepted" for link in found.links),
