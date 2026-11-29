@@ -90,7 +90,14 @@ Excel 수식은 값으로 대체하지 않는다. 렌더링 중 계산된 결과
   지식 항목 자신의 IRI로 쓴다(`skos:exactMatch`·`broadMatch`·`relatedMatch` + `kn:link` 노드: 확신도·이유·상태). 그래서
   Neptune에서 문서 그래프와 ontology 그래프가 이어진다. 기존 문서는 `knoria_ops links-backfill --apply`.
 - 답의 근거 읽기: 답이 읽는 테이블·열·지표에 이어진 문서 개체에 관한 진술도 Neptune에서 읽는다(지식 항목 → 연결 →
-  진술, 두 단계). 받아들인 연결 또는 확신도 0.7 이상의 `related`만.
+  진술, 두 단계). 받아들인 연결 또는 확신도 0.7 이상의 `related`만. 리더는 먼저 항목의 `kn:linkedTo`만 묻고
+  (`core/documents/evidence.py` `linked_sparql`, 받은 그래프 밖의 것은 버림) 찾은 진술을 IRI로 읽는다. 진술 패턴과
+  함께 묻던 때는 29개 그래프에 3~21초였고, 나눈 뒤 리더 안에서 0.1~0.3초다(2026-11-29).
+- 질문 전 규칙 읽기(`graph_rules`): 질문의 테이블, 그 테이블이 담은 개념과 상위 개념, 그 테이블을 가리키는 용어에
+  이어진 문서의 규칙·정의를 최대 8개 읽어 질문 작성에 보인다(3초 안, 전체 데이터를 보는 사람만).
+- 그래프 품질: 지식 버전이 Neptune에 적재될 때마다 graph loader가 프로젝트 전체 그래프(ontology + 분석된 문서 그래프)를
+  SHACL 모양(`core/knowledge/quality_shapes.py`)으로 검사하고 요약을 버전 기록의 `graph_quality`에 둔다(맞는지, 모양별
+  건수). 검사 실패는 적재에 영향이 없다. 예시까지 보려면 `knoria_ops graph-quality --project P [--save]`.
 - 새 버전은 실제 검색에 보인 뒤에만 검색 가능으로 표시한다(새로 고침 기본 5초에 기대지
   않고 기록을 검색해 확인한다). 이전 버전의 기록은 공개 뒤에, 문서를 지우면 API가,
   프로젝트를 지우면 worker의 eraser가 지운다.
