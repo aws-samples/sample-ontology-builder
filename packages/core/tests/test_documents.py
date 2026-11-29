@@ -624,8 +624,9 @@ def test_a_statement_about_an_entity_linked_to_a_column_the_answer_reads_is_its_
     found = read_evidence(
         [{k: {"value": str(v)} for k, v in row.asdict().items()} for row in graphs.query(query)]
     )
-    # The taken link's statement; the unsure `related` one's is not said.
-    assert [e.text for e in found] == ["game_id는 게임 코드다."]
+    # The taken link's statement, said as about the document's own name for it; the
+    # unsure `related` one's is not said.
+    assert [(e.text, e.about) for e in found] == [("game_id는 게임 코드다.", "game_id")]
     membership = graph_membership(graph, "p", "d1", 2)
     assert membership.may_contain("p", "d1", 2, {membership_key("item", str(column))})
 
