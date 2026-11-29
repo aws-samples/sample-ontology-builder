@@ -557,8 +557,9 @@ def links_backfill(args: argparse.Namespace) -> None:
 
 def links_synonyms(args: argparse.Namespace) -> None:
     """The other names the project's documents give its knowledge items (links taken as
-    the same, application.knowledge.link_synonyms), listed; with --apply, proposed as one
-    pending change set an editor applies or not."""
+    the same, application.knowledge.link_synonyms) and the things several of them name that
+    it holds no item of (link_clusters), listed; with --apply, proposed as pending change
+    sets an editor applies or not. Proposed again, a name already proposed is again."""
     from knoria_ops import deployed_settings
 
     from adapters.persistence.artifacts import S3ArtifactStore
@@ -569,6 +570,7 @@ def links_synonyms(args: argparse.Namespace) -> None:
     from application.documents.entity_links import load_links
     from application.knowledge.change_store import new_change_set
     from application.knowledge.knowledge_store import load_snapshot
+    from application.knowledge.link_clusters import proposed_terms
     from application.knowledge.link_synonyms import proposed_synonyms
 
     settings = deployed_settings()
@@ -586,23 +588,29 @@ def links_synonyms(args: argparse.Namespace) -> None:
         if links is not None:
             analysis = load_analysis(files, args.project, document.id, document.analysis_version)
             read.append((analysis, links))
-    changes, evidence = proposed_synonyms(snapshot, read)
-    for n, change in enumerate(changes):
-        print(change.model_dump_json(exclude_none=True), evidence.get(n, []))
-    if not args.apply or not changes:
-        print(json.dumps({"changes": len(changes)}), "" if args.apply else "(dry run)")
-        return
-    change_set = new_change_set(
-        args.project,
-        changes,
-        title="문서가 쓰는 다른 이름",
-        author="operator",
-        base_version=snapshot.version,
-        origin="document-links",
-        evidence_by_change={n: [f"document:{d}" for d in ds] for n, ds in evidence.items()},
-    )
-    DynamoChangeRepository(settings.table_name).put(change_set)
-    print(json.dumps({"changes": len(changes), "change_set": change_set.id}))
+    proposals = [
+        ("문서가 쓰는 다른 이름", *proposed_synonyms(snapshot, read)),
+        ("여러 문서가 함께 말하는 것", *proposed_terms(snapshot, read)),
+    ]
+    said: dict[str, int | str] = {}
+    for title, changes, evidence in proposals:
+        for n, change in enumerate(changes):
+            print(title, change.model_dump_json(exclude_none=True)[:300], evidence.get(n, []))
+        said[title] = len(changes)
+        if not args.apply or not changes:
+            continue
+        change_set = new_change_set(
+            args.project,
+            changes,
+            title=title,
+            author="operator",
+            base_version=snapshot.version,
+            origin="document-links",
+            evidence_by_change={n: [f"document:{d}" for d in ds] for n, ds in evidence.items()},
+        )
+        DynamoChangeRepository(settings.table_name).put(change_set)
+        said[title] = f"{len(changes)} {change_set.id}"
+    print(json.dumps(said, ensure_ascii=False), "" if args.apply else "(dry run)")
 
 
 def search_retokenize(args: argparse.Namespace) -> None:
