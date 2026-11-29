@@ -11,6 +11,7 @@ judged again by the next run), never the document unpublished.
 
 import logging
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
@@ -37,6 +38,8 @@ KINDS: tuple[Kind, ...] = ("concept", "term", "table", "column", "metric")
 # puts to the model (a long table of fields is its first ones).
 CONTEXT_CHARS = 300
 MOST_ENTITIES = 400
+# The batches of one document judged at once (each its own model call).
+JUDGED_AT_ONCE = 4
 
 # The knowledge items `text` finds of `kinds`, best first: (kind, id).
 Lookup = Callable[[KnowledgeSnapshot, str, Sequence[str]], list[tuple[str, str]]]
@@ -118,17 +121,27 @@ def link_analysis(
             unique.append(e)
     links: list[Link] = []
     unjudged: list[str] = []
-    for start in range(0, len(unique), BATCH):
-        part = unique[start : start + BATCH]
+    parts = [unique[start : start + BATCH] for start in range(0, len(unique), BATCH)]
+
+    def judged(part: list[Entity]) -> list[Link] | None:
         try:
-            links += judge(part, converse, model, language)
+            return judge(part, converse, model, language)
         except (LinksFailed, Exception) as error:
             log.warning(
                 "document.links_unjudged document=%s error=%s",
                 analysis.document_id,
                 type(error).__name__,
             )
-            unjudged += [e.ref for e in part]
+            return None
+
+    # JUDGED_AT_ONCE batches at a time, kept in their order: one after another, a page of
+    # 300 names took 2.7 minutes (2026-11-30).
+    with ThreadPoolExecutor(JUDGED_AT_ONCE) as pool:
+        for part, found in zip(parts, pool.map(judged, parts), strict=True):
+            if found is None:
+                unjudged += [e.ref for e in part]
+            else:
+                links += found
     by_ref: dict[str, list[Link]] = {}
     for link in links:
         by_ref.setdefault(link.entity, []).append(link)
