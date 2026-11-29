@@ -243,3 +243,109 @@ def test_a_key_the_publish_found_in_the_data_ties_the_entity_to_its_row():
     assert tied(EntityLink(iri=row, by="key", model_read=True)) == []
     other = entity_iri("p", "device", ["R58N"], scope="old")
     assert tied(EntityLink(iri=other, by="key")) == []
+
+
+def test_a_judged_link_ties_the_entity_to_the_knowledge_item_it_is_or_is_about():
+    """A link taken is a confirmed correspondence; a sure `related` one is a candidate; an
+    unsure one, or one to an item the knowledge no longer holds, is no edge."""
+    from core.documents.links import DocumentLinks
+    from core.documents.model import Document, DocumentEntity, Evidence
+    from core.project_graph.projection import source_projection
+
+    text = "구매오더는 공급사 신용등급에 따라 재무 검토를 받는다."
+    segment = Segment(index=0, kind="section", text=text)
+    mention = Evidence(segment=0, start=0, end=4, quote="구매오더")
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=2,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id="pu.vendor",
+                source_id="pu",
+                database="pu",
+                name="vendor",
+                columns=[ColumnKnowledge(name="credit_rating", type="int")],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        metrics=[],
+        concepts=[
+            Concept(
+                name="purchase_order", label="구매 주문", identifiers=["pu.vendor.credit_rating"]
+            )
+        ],
+    )
+    entities = [
+        DocumentEntity(id=f"e{n}", name=name, concept="doc_term", mentions=[mention])
+        for n, name in enumerate(["구매오더", "신용등급", "재무 검토", "공급사"])
+    ]
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="policy",
+        version=1,
+        created_at=datetime.now(UTC),
+        model="m",
+        prompt_version="v",
+        entities=entities,
+    )
+    document = Document(
+        id="policy",
+        project_id="p",
+        name="policy.pdf",
+        media_type="application/pdf",
+        uploaded_by="u",
+        uploaded_at=datetime.now(UTC),
+        analysis_version=1,
+    )
+    judged = DocumentLinks(
+        project_id="p",
+        document_id="policy",
+        analysis_version=1,
+        knowledge_version=2,
+        model="m",
+        created_at=datetime.now(UTC),
+        links=[
+            {
+                "entity": "e0",
+                "kind": "concept",
+                "item": "purchase_order",
+                "relation": "same",
+                "confidence": 0.93,
+                "status": "accepted",
+            },
+            {
+                "entity": "e1",
+                "kind": "column",
+                "item": "pu.vendor.credit_rating",
+                "relation": "related",
+                "confidence": 0.8,
+                "status": "proposed",
+            },
+            {
+                "entity": "e2",
+                "kind": "table",
+                "item": "pu.vendor",
+                "relation": "related",
+                "confidence": 0.4,
+                "status": "proposed",
+            },
+            {
+                "entity": "e3",
+                "kind": "concept",
+                "item": "gone",
+                "relation": "same",
+                "confidence": 0.95,
+                "status": "accepted",
+            },
+        ],
+    )
+    graph = source_projection(document, analysis, [segment])
+    linked = connections(graph, snapshot, analysis, judged=judged)
+    said = {(e.object, e.kind, e.judgment) for e in linked.links if e.basis.startswith("judged-")}
+    assert said == {
+        (graph_id("p", "concept", "purchase_order"), "concept_correspondence", "confirmed"),
+        (graph_id("p", "column", ["pu.vendor", "credit_rating"]), "explains", "candidate"),
+    }

@@ -12,6 +12,7 @@ from typing import Any
 from uuid import uuid4
 
 from application.documents.document_store import load_analysis, load_segment
+from application.documents.entity_links import load_links
 from application.documents.source_knowledge import usable_claim_documents
 from application.knowledge.knowledge_store import load_snapshot
 from application.knowledge.project_graph_mapping import validated
@@ -554,6 +555,9 @@ class ProjectGraph:
                         reviewed_mappings=validated(
                             self.source.files, project, document, graph, mappings
                         ),
+                        judged=load_links(
+                            self.source.files, project, document.id, analysis.version
+                        ),
                     )
                 )
             body = json.dumps(
@@ -896,6 +900,7 @@ class ProjectGraph:
             analysis,
             bindings=bindings,
             reviewed_mappings=validated(self.source.files, project, document, source, mappings),
+            judged=load_links(self.source.files, project, document.id, version),
         )
         with self._lock:
             self._links_cache[key] = linked
