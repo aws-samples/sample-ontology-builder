@@ -180,3 +180,26 @@ def test_a_query_with_less_room_than_it_would_get_waits_for_the_running_one_to_s
     # The first settled at 5 scanned: 45 left, the second's cap the query's 40.
     assert caps == [40, 40]
     assert store.get_run("p", "r").reserved_bytes == 0
+
+
+def test_a_run_handed_on_mid_query_settles_what_it_reserved_before_any_query_waits():
+    """Paused at its deadline with a query reserved, the invocation before never settled
+    it: claimed again, the reservation is said unknown and a query starts at once, never
+    waiting for room the ended query holds (eval-20261129041215)."""
+    from application.knowledge.evaluation_runner import settle_handed_on
+
+    store, run = running()
+    run.reserved_bytes, run.model_reserved_micros = 7, 30
+    assert settle_handed_on(run)
+    assert (run.reserved_bytes, run.unknown_bytes) == (0, 7)
+    assert (run.model_reserved_micros, run.model_unknown_micros) == (0, 30)
+    control = EvaluationControl(store, run, lambda: 900, lambda _: True)
+    caps = []
+
+    def build(cap, _stop):
+        caps.append(cap)
+        return lambda _sql: QueryResult(columns=[], rows=[], scanned_bytes=1)
+
+    control._query(build, "SELECT 1", None)
+    assert caps == [3]
+    assert not settle_handed_on(run)

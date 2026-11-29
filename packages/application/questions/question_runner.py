@@ -198,6 +198,10 @@ class QuestionRunner(TermLearning, NewestData):
     parts_together: bool = False
     # What the documents say about an answer, from the graph; None: no graph here.
     evidence: Evidence | None = None
+    # What the documents state about the question's tables, read off the graph before
+    # it is written (adapters.execution.evidence.graph_rules): (project, snapshot, tables
+    # best first) -> rules. None: written without them.
+    graph_rules: Callable[[str, KnowledgeSnapshot, list[str]], list[dict[str, str]]] | None = None
     # Whether the question's project is not deleted: its answer is not written after it.
     project_open: Callable[[str], bool] = lambda _project: True
     # The knowledge version questions are read with; None: the active one. Another is
@@ -1069,6 +1073,21 @@ class QuestionRunner(TermLearning, NewestData):
             )
         return snapshot
 
+    def _with_rules(
+        self, project_id: str, scope: DataScope, view: KnowledgeSnapshot, tables: Any
+    ) -> KnowledgeSnapshot:
+        """`view` with what the documents state about its tables (graph_rules), for a person
+        who reads the whole data alone (as the documents' evidence is): a read that fails
+        or is late leaves it as it was."""
+        if self.graph_rules is None or scope != EVERYTHING:
+            return view
+        order = [*tables.ranked, *sorted(set(tables.tables) - set(tables.ranked))]
+        try:
+            view._document_rules = self.graph_rules(project_id, view, order)
+        except Exception:
+            log.exception("graph rules for %s could not be read", project_id)
+        return view
+
     def _ask_index(self, project_id: str, version: int) -> None:
         """Ask the knowledge index to be brought up to `version`, once a version."""
         if self.request_index is None or self._index_requested.get(project_id) == version:
@@ -1338,7 +1357,7 @@ class QuestionRunner(TermLearning, NewestData):
                 lean=self.lean_linking,
                 pick=past_target,
             )
-        found = asked(linking.linked(snapshot, tables))
+        found = asked(self._with_rules(project_id, scope, linking.linked(snapshot, tables), tables))
         # What the question cost is every call it made: the tables picked, each answer.
         spent = [tables.tokens, found.tokens]
         # A new authoring episode would forget this relationship, even if the first

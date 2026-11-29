@@ -9,7 +9,7 @@ runs its SQL through the worker and starts a part in it (deployed_runner's argum
 from collections.abc import Callable
 from functools import partial
 
-from adapters.execution.evidence import graph_evidence
+from adapters.execution.evidence import graph_evidence, graph_rules
 from adapters.execution.paths import lambda_translator
 from adapters.models.bedrock import question_client
 from adapters.models.document_embeddings import DocumentEmbeddings
@@ -114,6 +114,15 @@ def deployed_runner(
                     documents,
                     DynamoCollectionReader(settings.table_name),
                 ),
+                claims=partial(usable_claim_documents, expansion),
+            )
+            if settings.graph_reader_function_name
+            else None
+        ),
+        graph_rules=(
+            graph_rules(
+                settings.graph_reader_function_name,
+                VisibleDocuments(documents, DynamoCollectionReader(settings.table_name)),
                 claims=partial(usable_claim_documents, expansion),
             )
             if settings.graph_reader_function_name

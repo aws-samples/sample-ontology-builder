@@ -181,6 +181,11 @@ def _links(g: Graph, snapshot: KnowledgeSnapshot, iri: dict, links: DocumentLink
         node = BNode()
         g.add((entity, KN.link, node))
         g.add((node, KN.target, target))
+        if link.kind == "column":
+            # A column's table too: what a question's tables are read by (graph rules).
+            from core.knowledge.rdf import table_class
+
+            g.add((node, KN.targetTable, table_class(snapshot, link.item.rpartition(".")[0])))
         g.add((node, KN.relation, Literal(link.relation)))
         g.add((node, KN.status, Literal(link.status)))
         g.add((node, KN.confidence, Literal(round(link.confidence, 3), datatype=XSD.decimal)))

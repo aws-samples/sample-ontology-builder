@@ -18,6 +18,7 @@ from adapters.execution import lambdas
 from application.documents.document_store import DocumentRepository
 from application.questions.evidence import Evidence
 from core.documents.evidence import (
+    Asked,
     EvidenceRead,
     EvidenceRequest,
     asked_about,
@@ -47,8 +48,25 @@ def graph_evidence(
     call: Callable[..., Any] = lambdas.call,
     deadline: float = DEADLINE,
 ) -> Evidence:
+    read_asked = asked_reader(function_name, documents, claims, call=call, deadline=deadline)
+
     def read(project_id: str, snapshot: KnowledgeSnapshot, spec: QuerySpec) -> EvidenceRead:
-        asked = asked_about(snapshot, spec)
+        return read_asked(project_id, asked_about(snapshot, spec))
+
+    return read
+
+
+def asked_reader(
+    function_name: str,
+    documents: DocumentRepository,
+    claims: Callable[[str, list[Document]], list[Document]] | None = None,
+    *,
+    call: Callable[..., Any] = lambdas.call,
+    deadline: float = DEADLINE,
+) -> Callable[[str, Asked], EvidenceRead]:
+    """What the documents' graphs say of what is asked (instances, words, knowledge items)."""
+
+    def read(project_id: str, asked: Asked) -> EvidenceRead:
         if not (asked.entities or asked.words or asked.items):
             return EvidenceRead()
         available = documents.list(project_id)
@@ -141,3 +159,63 @@ def graph_evidence(
         return EvidenceRead(found=read_evidence(bindings, asked.words), partial=partial)
 
     return read
+
+
+# What a question is read with of the documents: their rules, definitions and computations
+# about its tables, at most RULES; read within RULES_DEADLINE (the question waits for it).
+RULES = 8
+RULES_DEADLINE = 6
+RULE_KINDS = frozenset({"rule", "definition", "metric"})
+
+
+def graph_rules(
+    function_name: str,
+    documents: DocumentRepository,
+    claims: Callable[[str, list[Document]], list[Document]] | None = None,
+    *,
+    call: Callable[..., Any] = lambdas.call,
+    deadline: float = RULES_DEADLINE,
+) -> Callable[[str, KnowledgeSnapshot, list[str]], list[dict[str, str]]]:
+    """What the documents state about `tables` (the question's, best first), read off the
+    graph: the statements about a document entity linked to one of them or a column of
+    one (core.documents.links), rules and definitions alone. Nothing when the read fails
+    or is late: the question is written without them, as before."""
+    from core.knowledge.rdf import concept_class, table_class
+    from core.query.intent import ancestors
+
+    read_asked = asked_reader(function_name, documents, claims, call=call, deadline=deadline)
+
+    def rules(
+        project_id: str, snapshot: KnowledgeSnapshot, tables: list[str]
+    ) -> list[dict[str, str]]:
+        known = {t.id for t in snapshot.tables}
+        tables = [t for t in tables if t in known]
+        # The concepts these tables hold, and the broader ones they are a kind of (the
+        # hierarchy's inference): a document's rule of 라이선스 is one of each license's.
+        held = [
+            c.name
+            for c in snapshot.concepts
+            if any(i.rsplit(".", 1)[0] in tables for i in c.identifiers if "." in i)
+        ]
+        kinds = list(dict.fromkeys([*held, *(a for c in held for a in ancestors(snapshot, c))]))
+        items = tuple(
+            [str(table_class(snapshot, t)) for t in tables[:8]]
+            + [str(concept_class(snapshot, c)) for c in kinds[:8]]
+        )
+        if not items:
+            return []
+        with span("graph.rules", tables=len(items)) as observed:
+            try:
+                found = read_asked(project_id, Asked([], [], [], items)).found
+            except Exception as error:
+                log.warning("graph rules for %s could not be read: %s", project_id, error)
+                return []
+            said = [
+                {"document": e.document, "kind": e.kind, "about": e.about, "says": e.text}
+                for e in found
+                if e.kind in RULE_KINDS
+            ][:RULES]
+            observed["rules"] = len(said)
+        return said
+
+    return rules
