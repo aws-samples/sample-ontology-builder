@@ -263,6 +263,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 - 연기 시험 `knoria_ops search-smoke`, 문서 옮기기 `search-backfill`(건수, `--apply`),
   카드 없이 색인된 문서 다시 색인 `search-cards`(건수, `--apply`; 조각을 다시 임베딩),
   코드로 읽은 웹 페이지의 요약을 프로젝트 언어로 `about-backfill`(건수, `--apply`; 작은 모델 한 번, 다시 색인),
+  문서 개체를 지식에 잇기 `links-backfill`(건수, `--apply`; 문서 모델로 판정, 그래프 다시 적재),
   지식 색인 `knowledge-index`(건수, `--apply`). 문서 기록의 `search_index`는 백엔드를 말한다
   (`opensearch-1`, `lancedb-1`): 다른 백엔드의 표시가 붙은 문서는 옮기기 전까지 검색 불가로
   알려진다. 지식 원장도 백엔드를 적어 다른 백엔드의 원장은 쓰지 않는다.

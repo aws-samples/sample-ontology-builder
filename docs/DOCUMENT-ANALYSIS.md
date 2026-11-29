@@ -83,6 +83,14 @@ Excel 수식은 값으로 대체하지 않는다. 렌더링 중 계산된 결과
   버전은 `knoria_ops search-cards --apply`로 다시 색인한다. 카드 질의가 답하지 않으면 조각만 쓴다.
 - 코드로 읽은 웹 페이지(등급 C·D)의 요약은 공개 때 작은 모델이 프로젝트 언어로 쓴다(무엇에 관한지
   두 문장 + 다루는 이름, `core/documents/about.py`). 영어 페이지도 카드가 한국어로 찾힌다.
+- 문서 개체 ↔ 지식 연결(`core/documents/links.py`, `application/documents/entity_links.py`): 공개 뒤 worker의
+  `link_document`가 개체마다 지식 색인이 찾은 가까운 항목(개념·용어·테이블·열·지표)을 문서 주변 말과 함께 모델에 보여
+  `same`(같은 것)·`kind_of`(그 개념의 한 종류·사례)·`related`(그 항목이 다루는 것)와 확신도를 받는다. `same`/`kind_of`
+  0.85 이상은 받아들이고 나머지는 제안으로 둔다. 결과는 분석 옆 `analysis/vNNNN.links.json`에 두고, 문서 그래프에
+  지식 항목 자신의 IRI로 쓴다(`skos:exactMatch`·`broadMatch`·`relatedMatch` + `kn:link` 노드: 확신도·이유·상태). 그래서
+  Neptune에서 문서 그래프와 ontology 그래프가 이어진다. 기존 문서는 `knoria_ops links-backfill --apply`.
+- 답의 근거 읽기: 답이 읽는 테이블·열·지표에 이어진 문서 개체에 관한 진술도 Neptune에서 읽는다(지식 항목 → 연결 →
+  진술, 두 단계). 받아들인 연결 또는 확신도 0.7 이상의 `related`만.
 - 새 버전은 실제 검색에 보인 뒤에만 검색 가능으로 표시한다(새로 고침 기본 5초에 기대지
   않고 기록을 검색해 확인한다). 이전 버전의 기록은 공개 뒤에, 문서를 지우면 API가,
   프로젝트를 지우면 worker의 eraser가 지운다.
