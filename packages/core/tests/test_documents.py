@@ -499,7 +499,7 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
         ],
         filters=[Condition(table="dw.sales", column="game_id", op="=", value="PC_ASTRARI")],
     )
-    entities, words, concepts = asked_about(known, spec)
+    entities, words, concepts, _ = asked_about(known, spec)
     assert entities == ["urn:knoria:p:entity/game/PC_ASTRARI"] and "NPU" in words
     assert concepts == ["game"]
     # A metric's names in the other languages are words of it too (a document in English).
@@ -516,7 +516,7 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
         i18n={"en": TextForm(label="Revenue", synonyms=["Sales"], origin="generated", basis="b")},
     )
     priced = known.model_copy(update={"metrics": [*known.metrics, revenue]})
-    _, said, _ = asked_about(
+    _, said, _, _ = asked_about(
         priced,
         QuerySpec(answerable=True, measures=[Measure(metric="m.revenue", label="매출")]),
     )
@@ -541,6 +541,93 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
     )
     with pytest.raises(ValueError):
         evidence_sparql([name], ["urn:knoria:p:x> } DROP ALL {"], [])
+
+
+def test_a_statement_about_an_entity_linked_to_a_column_the_answer_reads_is_its_evidence():
+    """Two hops in the graph: the answer's column, the document entity linked to it (a
+    link taken, or a sure `related`), the statements about that entity."""
+    from rdflib import Dataset
+
+    from core.documents.evidence import document_graph_name, evidence_sparql, read_evidence
+    from core.documents.evidence_index import graph_membership, membership_key
+    from core.documents.links import DocumentLinks
+    from core.documents.model import DocumentEntity, DocumentStatement, Evidence
+    from core.knowledge.rdf import column_property
+
+    known = snapshot()
+    mention = Evidence(segment=0, quote="아스트라리 나이트메어(ASR)", start=0, end=16)
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="d1",
+        version=2,
+        created_at=datetime.now(UTC),
+        model="m",
+        prompt_version="v",
+        entities=[
+            DocumentEntity(id="e1", name="game_id", concept="field", mentions=[mention]),
+            DocumentEntity(id="e2", name="ASR", concept="code", mentions=[mention]),
+        ],
+        statements=[
+            DocumentStatement(
+                id="s1",
+                kind="rule",
+                text="game_id는 게임 코드다.",
+                entities=["e1"],
+                evidence=mention,
+            ),
+            DocumentStatement(
+                id="s2", kind="fact", text="ASR은 출시 예정이다.", entities=["e2"], evidence=mention
+            ),
+        ],
+    )
+    column = column_property(known, "dw.sales", "game_id")
+    links = DocumentLinks(
+        project_id="p",
+        document_id="d1",
+        analysis_version=2,
+        knowledge_version=known.version,
+        model="m",
+        created_at=datetime.now(UTC),
+        links=[
+            {
+                "entity": "e1",
+                "kind": "column",
+                "item": "dw.sales.game_id",
+                "relation": "same",
+                "confidence": 0.95,
+                "status": "accepted",
+            },
+            {
+                "entity": "e2",
+                "kind": "column",
+                "item": "dw.sales.game_id",
+                "relation": "related",
+                "confidence": 0.5,
+                "status": "proposed",
+            },
+        ],
+    )
+    document = Document(
+        id="d1",
+        project_id="p",
+        name="memo.md",
+        media_type="text/markdown",
+        uploaded_by="u",
+        uploaded_at=datetime.now(UTC),
+    )
+    graph = document_graph(document, analysis, set(), links=links, snapshot=known)
+    graphs = Dataset()
+    name = document_graph_name("p", "d1", 2)
+    for triple in graph:
+        graphs.graph(URIRef(name)).add(triple)
+    query = evidence_sparql([name], [], [], [str(column)])
+    found = read_evidence(
+        [{k: {"value": str(v)} for k, v in row.asdict().items()} for row in graphs.query(query)]
+    )
+    # The taken link's statement; the unsure `related` one's is not said.
+    assert [e.text for e in found] == ["game_id는 게임 코드다."]
+    membership = graph_membership(graph, "p", "d1", 2)
+    assert membership.may_contain("p", "d1", 2, {membership_key("item", str(column))})
 
 
 def _analysed(id: str, concepts: dict[str, int], version: int | None = 1) -> Document:
@@ -618,3 +705,25 @@ def test_evidence_in_the_answers_words_comes_before_other_things_said_about_its_
     ]
     # Of what is said about the game in other words, a few.
     assert len(found) == 2 + 3
+
+
+def test_an_answer_asks_of_the_columns_it_reads_where_a_document_may_link_them():
+    from core.documents.evidence import Asked, asked_about, evidence_requests
+    from core.knowledge.rdf import column_property, table_class
+    from core.query.spec import Condition, Dimension, Measure, QuerySpec
+
+    known = snapshot()
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(aggregation="count", table="dw.sales", label="건수")],
+        dimensions=[Dimension(table="dw.sales", column="game_id", label="게임")],
+        filters=[Condition(table="dw.unknown", column="x", op="=", value="1")],
+    )
+    items = asked_about(known, spec).items
+    assert items == (
+        str(table_class(known, "dw.sales")),
+        str(column_property(known, "dw.sales", "game_id")),
+    )
+    documents = [_analysed(f"d{n}", {}) for n in range(60)]
+    requests = evidence_requests("p", documents, Asked([], [], [], items))
+    assert [len(r.graphs) for r in requests] == [50, 10] and all(r.items == items for r in requests)

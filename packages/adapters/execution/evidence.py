@@ -49,7 +49,7 @@ def graph_evidence(
 ) -> Evidence:
     def read(project_id: str, snapshot: KnowledgeSnapshot, spec: QuerySpec) -> EvidenceRead:
         asked = asked_about(snapshot, spec)
-        if not (asked.entities or asked.words):
+        if not (asked.entities or asked.words or asked.items):
             return EvidenceRead()
         available = documents.list(project_id)
         if claims:
