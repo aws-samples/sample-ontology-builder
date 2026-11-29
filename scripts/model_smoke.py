@@ -74,7 +74,7 @@ from core.documents import about, extract, links, overview, page_tools, pages, r
 from core.documents.bundle_reading import read_bundle_document
 from core.documents.model import Segment
 from core.documents.prepare import prepare
-from core.knowledge import definition_structure, translate
+from core.knowledge import definition_structure, hierarchy, translate
 from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
@@ -1644,6 +1644,14 @@ def paths(model: str) -> list[Path]:
                 {"meaning": "The holder of a customer account"},
             ),
             tool_input(SemanticComparison.model_validate, name="compare_candidates"),
+        ),
+        # The ontology's business layer proposed (core.knowledge.hierarchy).
+        Path(
+            "hierarchy.propose",
+            lambda c, m: hierarchy.propose(
+                SNAPSHOT, [("라이선스", "Knox Suite"), ("제품", "Knox E-FOTA")], c.converse, m
+            ),
+            tool_input(hierarchy.Hierarchy.model_validate, name=hierarchy.TOOL),
         ),
         # Which knowledge items a document's entities are (core.documents.links).
         Path(
