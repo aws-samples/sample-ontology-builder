@@ -59,7 +59,7 @@ from core.knowledge.model import (
 )
 from core.knowledge.service_namesakes import registry_of
 from core.query.alike_tables import EACH, _each_spec, _mentioned, _read
-from core.query.asked_words import asked
+from core.query.asked_words import asked, listed
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Condition, Option, QuerySpec
 
@@ -478,7 +478,7 @@ def _ask(
                 "service_rows",
                 options="",
                 word=s.name,
-                tables=", ".join(shown[t] for t in sorted(s.tables)),
+                tables=listed([shown[t] for t in sorted(s.tables)]),
             ),
             refers=[TermRef(table=t) for t in sorted(s.tables)],
         )

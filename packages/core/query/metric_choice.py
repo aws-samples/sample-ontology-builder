@@ -32,7 +32,7 @@ from core.knowledge.model import (
 )
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
-from core.query.asked_words import asked
+from core.query.asked_words import asked, listed
 from core.query.spec import Clarification, Measure, Option, QuerySpec
 
 
@@ -450,7 +450,7 @@ def _service_asked(
     options = []
     for service, members in spread.items():
         tables = list(dict.fromkeys(m.table for m in members))
-        shown = ", ".join(table_label(snapshot, t) for t in tables)
+        shown = listed([table_label(snapshot, t) for t in tables])
         options.append(
             Option(
                 label=service,
