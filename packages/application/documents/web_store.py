@@ -31,7 +31,7 @@ class Caps(BaseModel):
 
     pages: int = Field(default=5000, ge=1, le=5000)
     tokens: int = Field(default=5_000_000, ge=1)
-    usd: float = Field(default=30.0, gt=0)
+    usd: float = Field(default=200.0, gt=0)
 
 
 class WebSource(BaseModel):

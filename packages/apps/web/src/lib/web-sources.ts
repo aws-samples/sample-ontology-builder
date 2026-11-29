@@ -55,7 +55,7 @@ export type WebSummaryPage = {
   items: { text: string; links: string[] }[];
 };
 
-export const DEFAULT_CAPS: WebCaps = { pages: 5000, tokens: 5_000_000, usd: 30 };
+export const DEFAULT_CAPS: WebCaps = { pages: 5000, tokens: 5_000_000, usd: 200 };
 
 export const webKeys = {
   all: (p: string) => ['project', p, 'web-sources'] as const,
