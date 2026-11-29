@@ -297,7 +297,8 @@ def card_search(
     apply: bool,
 ) -> dict[str, int]:
     """search-cards over these projects: a line per document to index again (or indexed),
-    and how many were, already had a card, and failed (the next run tries it again)."""
+    and how many were, already had the cards its analysis says now, and failed (the next
+    run tries it again)."""
     totals = {"documents": 0, "carded": 0, "failed": 0}
     for project in projects:
         for document in documents.list(project):
@@ -310,7 +311,7 @@ def card_search(
                 continue
             where = f"{project} {document.id} v{document.analysis_version}"
             try:
-                if search.has_card(document):
+                if search.cards_current(document):
                     totals["carded"] += 1
                     continue
                 if not apply:
@@ -374,7 +375,7 @@ def about_backfill(args: argparse.Namespace) -> None:
         search,
         document_client().converse,
         settings.document_about_model,
-        lambda project: knowledge_languages(projects_store, project)[0],
+        lambda project: knowledge_languages(projects_store, project),
         projects,
         apply=args.apply,
     )
@@ -387,7 +388,7 @@ def say_about(
     search: DocumentSearch,
     converse: Any,
     model: str,
-    language: Any,
+    languages: Any,
     projects: Iterable[str],
     *,
     apply: bool,
@@ -395,6 +396,7 @@ def say_about(
     """about-backfill over these projects: a line per document to say (or said), and how
     many were, were said already, changed meanwhile and failed (tried again next run)."""
     from application.documents.document_store import load_analysis, load_segment, save_analysis
+    from core.documents import texts as analysis_texts
     from core.documents.about import PROMPT_VERSION, about
     from core.documents.model import DocumentOverview
     from core.web.structured import CODE_TIERS
@@ -428,7 +430,7 @@ def say_about(
                     segments,
                     converse,
                     model,
-                    language(project),
+                    languages(project)[0],
                 )
                 overview = (analysis.overview or DocumentOverview()).model_copy(
                     update={"model": model, "prompt_version": PROMPT_VERSION}
@@ -438,10 +440,15 @@ def say_about(
                     print(where, "changed meanwhile: left to its new analysis")
                     totals["changed"] += 1
                     continue
-                save_analysis(
-                    files, analysis.model_copy(update={"summary": summary, "overview": overview})
+                written = analysis.model_copy(update={"summary": summary, "overview": overview})
+                # Its summary in the other languages is for the words before: those languages
+                # are preparing again, filled by a document translation round.
+                written = written.model_copy(
+                    update={"texts": analysis_texts.readiness(written, languages(project))}
                 )
-                said = current.model_copy(update={"summary": summary[:1000]})
+                save_analysis(files, written)
+                ready = dict(written.texts.languages) if written.texts else {}
+                said = current.model_copy(update={"summary": summary[:1000], "texts": ready})
                 if not documents.put_if_current(said):
                     print(where, "changed meanwhile: left to its new analysis")
                     totals["changed"] += 1

@@ -9,6 +9,7 @@ from application.documents.document_search import INDEXED, DocumentSearch
 from application.documents.document_store import (
     InMemoryDocumentFiles,
     InMemoryDocumentRepository,
+    save_analysis,
     save_segment,
 )
 from application.search.search_index import (
@@ -68,6 +69,7 @@ def indexed(search, project, id, text, version=1, *, publish=True):
         summary=id,
         content_version=version,
     )
+    save_analysis(search.files, analysis)
     marker = search.index(document, analysis, [segment])
     assert marker == INDEXED
     if publish:
@@ -490,7 +492,7 @@ def test_the_shards_keep_each_chunk_with_its_vector():
     assert manifest["format"] == "document-search-1" and manifest["chunks"] == 4
     [shard] = [json.loads(search.files.get_json(f"{prefix}/00000.json"))]
     assert len(shard) == 4 and all({"vector", "text", "context"} <= set(e) for e in shard)
-    assert shard[-1]["segment"] == module.CARD and search.has_card(document)
+    assert shard[-1]["segment"] == module.CARD and search.cards_current(document)
 
 
 def test_the_index_refuses_what_the_service_refuses():
@@ -700,3 +702,32 @@ def test_a_card_search_that_does_not_answer_leaves_the_passages(caplog):
     search.index_records = SearchIndex(search=search_only_passages)
     [hit] = search.search("project", "policy")["matches"]
     assert hit["document_id"] == "guide" and "cards_unanswered" in caplog.text
+
+
+def test_a_document_has_a_card_a_language_its_summary_is_said_in_now():
+    """The base language's, then each other language whose form was written for the
+    summary as it is now; a form for words changed since is no card."""
+    from core.knowledge.forms import basis
+    from core.knowledge.model import TextForm
+
+    search = service()
+    document = indexed(search, "project", "guide", "See the policy page.")
+    analysis = module.load_analysis(search.files, "project", "guide", 1)
+    now = basis("", analysis.summary, ())
+    said = analysis.model_copy(
+        update={
+            "summary_i18n": {
+                "en": TextForm(description="A guide", origin="generated", basis=now),
+                "ja": TextForm(description="古い", origin="generated", basis="before"),
+            }
+        }
+    )
+    assert module._cards(document, said) == ["guide.txt\nguide", "guide.txt\nA guide"]
+    # Its records hold the base card alone: not current until indexed again with both.
+    assert search.cards_current(document)
+    save_analysis(search.files, said)
+    assert not search.cards_current(document)
+    search.reindex(document)
+    cards = [r for r in search.items.values() if r.fields["segment"] == module.CARD]
+    assert sorted(r.fields["text"] for r in cards) == ["guide.txt\nA guide", "guide.txt\nguide"]
+    assert search.cards_current(document)

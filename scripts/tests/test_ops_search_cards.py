@@ -87,7 +87,7 @@ def test_a_version_indexed_before_cards_is_indexed_again_with_its_card():
     assert "project#old#1#1" not in records
     assert card_search(search.documents, search, ["project"], apply=True)["documents"] == 1
     assert records["project#old#1#1"].fields["segment"] == module.CARD
-    assert search.has_card(search.documents.get("project", "old"))
+    assert search.cards_current(search.documents.get("project", "old"))
     # Again is free.
     assert card_search(search.documents, search, ["project"], apply=True) == {
         "documents": 0,

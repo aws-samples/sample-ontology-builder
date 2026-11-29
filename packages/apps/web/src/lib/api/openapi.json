@@ -20354,6 +20354,17 @@
       "title": "Concepts",
       "default": {}
      },
+     "texts": {
+      "additionalProperties": {
+       "type": "string",
+       "enum": [
+        "ready",
+        "preparing"
+       ]
+      },
+      "type": "object",
+      "title": "Texts"
+     },
      "evidence_index": {
       "anyOf": [
        {
@@ -26471,6 +26482,17 @@
       "type": "object",
       "title": "Concepts",
       "default": {}
+     },
+     "texts": {
+      "additionalProperties": {
+       "type": "string",
+       "enum": [
+        "ready",
+        "preparing"
+       ]
+      },
+      "type": "object",
+      "title": "Texts"
      },
      "evidence_index": {
       "anyOf": [

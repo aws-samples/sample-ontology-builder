@@ -86,7 +86,7 @@ def test_a_page_read_by_code_is_said_once_and_indexed_again_with_it():
         search,
         converse,
         "haiku-id",
-        lambda _project: "ko",
+        lambda _project: ("ko", "en"),
         ["p"],
         apply=apply,
     )
@@ -96,6 +96,9 @@ def test_a_page_read_by_code_is_said_once_and_indexed_again_with_it():
     analysis = load_analysis(search.files, "p", "kb", 1)
     assert analysis.summary == f"{SAID}\nSettings"
     assert search.documents.get("p", "kb").summary == analysis.summary
+    # Its English summary is to be written for these words: preparing, on both.
+    assert analysis.texts.languages == {"en": "preparing"}
+    assert search.documents.get("p", "kb").texts == {"en": "preparing"}
     card = memory.items[DOCUMENTS]["p#kb#1#1"]
     assert SAID in card.fields["text"]
     assert run(True) == {"documents": 0, "said": 1, "changed": 0, "failed": 0}

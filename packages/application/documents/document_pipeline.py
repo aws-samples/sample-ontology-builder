@@ -17,7 +17,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 import core.documents.prepare as preparing
 from application.analysis.analysis import QueryFactory
@@ -1196,6 +1196,7 @@ class DocumentPipeline:
                     "analysis_version": version,
                     "error": "",
                     "summary": analysis.summary[:1000],
+                    "texts": _texts(analysis),
                     "concepts": dict(Counter(e.concept for e in analysis.entities)),
                     "evidence_index": evidence_index,
                     "failed_batches": failed,
@@ -1304,6 +1305,25 @@ class DocumentPipeline:
             return {"document": document_id, "skipped": "analyzed again"}
         if after != before:
             save_analysis(self.files, after)
+        # Its languages said on its record: the project's counts read them there.
+        texts = _texts(after)
+        if current.texts != texts and self.documents.put_if_current(
+            current.model_copy(update={"texts": texts})
+        ):
+            current = self.documents.get(project_id, document_id) or current
+        # Its summary said in another language: a card of its own in the search index
+        # (document_search._cards), its records put again.
+        reindexed = bool(
+            after.summary_i18n != before.summary_i18n
+            and self.index_document
+            and current.search_indexed
+        )
+        if reindexed and self.index_document:
+            segments = [
+                load_segment(self.files, project_id, document_id, i, current.content_version)
+                for i in range(current.segments)
+            ]
+            self.index_document(current, after, segments)
         graph = due(self.files, after, "graph")
         if graph:
             # Its relations approved as when it was published: by the knowledge it was
@@ -1317,6 +1337,7 @@ class DocumentPipeline:
             "written": len(said.forms) if after != before else 0,
             "failed": said.failed,
             "graph": graph,
+            "reindexed": reindexed,
             "texts": _texts(after),
         }
 
@@ -1529,7 +1550,7 @@ class DocumentPipeline:
             self.fail({**ids, "error": {"Cause": str(error)}})
 
 
-def _texts(analysis: DocumentAnalysis) -> dict[str, str]:
+def _texts(analysis: DocumentAnalysis) -> dict[str, Literal["ready", "preparing"]]:
     return dict(analysis.texts.languages) if analysis.texts else {}
 
 

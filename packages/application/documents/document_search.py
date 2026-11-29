@@ -158,16 +158,35 @@ def _concepts(found: list[tuple[int, int, str]], start: int, end: int) -> list[s
     return list(dict.fromkeys(text for at, to, text in found if at < end and start < to))
 
 
-def _card(document: Document, analysis: DocumentAnalysis) -> str:
-    """What the document is about, as one text: its name, what the analysis says it says, and
-    the things it names most (its entities by how often it mentions them). Found by meaning
-    as the document's own record (CARD), it ranks the documents for a question beside the
-    passages: a page of a guide whose words are English is found by the Korean of what it is
-    about (2026-11-28: R set MRR 0.70 -> 0.85, docs/local/architecture/ontology-12)."""
+def _cards(document: Document, analysis: DocumentAnalysis) -> list[str]:
+    """What the document is about, one text a language its summary is said in: its name,
+    its summary in that language, and the things it names most (its entities by how often
+    it mentions them; a name is not translated). The base language's first, then each of
+    the project's other languages its summary has a form fitting its words now in
+    (core.documents.texts: written when it is published, or filled later). Found by meaning
+    as the document's own records (CARD), they rank the documents for a question beside
+    the passages: a page whose words are English is found by what it is about in the
+    language the question is asked in (2026-11-28: R set MRR 0.70 -> 0.87,
+    docs/local/architecture/ontology-12)."""
+    from core.knowledge.forms import basis
+
     named = sorted(analysis.entities, key=lambda e: -len(e.mentions))[:CARD_ENTITIES]
-    return "\n".join(
-        x for x in (document.name, analysis.summary, " · ".join(e.name for e in named)) if x
-    )[:CONTEXT_CHARS]
+    names = " · ".join(e.name for e in named)
+    now = basis("", analysis.summary, ())
+    said = [
+        analysis.summary,
+        *(
+            form.description
+            for _, form in sorted(analysis.summary_i18n.items())
+            if form.basis == now and form.description.strip()
+        ),
+    ]
+    return list(
+        dict.fromkeys(
+            "\n".join(x for x in (document.name, summary, names) if x)[:CONTEXT_CHARS]
+            for summary in said
+        )
+    )
 
 
 def _context(
@@ -314,20 +333,15 @@ class DocumentSearch:
                         "context": context,
                     }
                 )
-        if len(entries) >= MAX_CHUNKS:
+        cards = _cards(document, analysis)
+        if len(entries) + len(cards) > MAX_CHUNKS:
             raise ValueError("The document exceeds the semantic index bound")
-        card = _card(document, analysis)
-        entries.append(
-            {
-                # No source text's hash: a release before cards drops a hit without one
-                # (_placed) rather than read a segment of the card's.
-                "segment": CARD,
-                "start": 0,
-                "end": len(card),
-                "text": card,
-                "context": "",
-            }
-        )
+        # Last, its cards: no source text's hash, so a release before cards drops a hit of
+        # one (_placed) rather than read a segment of it.
+        entries += [
+            {"segment": CARD, "start": 0, "end": len(card), "text": card, "context": ""}
+            for card in cards
+        ]
         # Written before any vector: what deleting them takes, a run that stops included.
         self._write_ledger(project, document.id, version, len(entries))
         prefix = _prefix(project, document.id, version)
@@ -416,18 +430,30 @@ class DocumentSearch:
         ]
         return self.index(document, analysis, segments)
 
-    def has_card(self, document: Document) -> bool:
-        """Whether the current version's shards end with its card (_card): a version indexed
-        before cards were has none until it is indexed again (knoria_ops search-cards)."""
+    def cards_current(self, document: Document) -> bool:
+        """Whether the current version's records end with the cards its analysis says now
+        (_cards): one indexed before cards were, or before its summary was said in a
+        language the project has, has others until it is indexed again (knoria_ops
+        search-cards; a document translation round does it)."""
         if not document.analysis_version:
             return False
-        prefix = _prefix(document.project_id, document.id, document.analysis_version)
+        version = document.analysis_version
+        prefix = _prefix(document.project_id, document.id, version)
         manifest = json.loads(self.files.get_json(f"{prefix}/manifest.json"))
         shards = manifest.get("shards")
         if type(shards) is not int or shards < 1:
             return False
-        last = json.loads(self.files.get_json(f"{prefix}/{shards - 1:05d}.json"))
-        return bool(last) and last[-1].get("segment") == CARD
+        # The cards are a version's last few records: in its last shard, or its last two.
+        last: list[dict[str, Any]] = []
+        for at in range(max(0, shards - 2), shards):
+            last += json.loads(self.files.get_json(f"{prefix}/{at:05d}.json"))
+        stored = []
+        for entry in reversed(last):
+            if entry.get("segment") != CARD:
+                break
+            stored.insert(0, entry.get("text"))
+        analysis = load_analysis(self.files, document.project_id, document.id, version)
+        return bool(stored) and stored == _cards(document, analysis)
 
     @staticmethod
     def _record(

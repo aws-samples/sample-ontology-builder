@@ -122,6 +122,13 @@ class Document(BaseModel):
     summary: str = ""
     # Concept -> how many of its instances the document names.
     concepts: dict[str, int] = {}
+    # Of the current analysis, each of the project's other languages its words are
+    # `ready` or still `preparing` in (DocumentAnalysis.texts): counted for the project
+    # without reading each analysis. Empty: not said (published before it was, or a
+    # project of one language). Additive: a release before ignores it.
+    texts: dict[str, Literal["ready", "preparing"]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     # Server-owned negative membership proof for exactly analysis_version. None
     # (including an invalid/unknown stored receipt) keeps the full graph search.
     evidence_index: EvidenceMembership | None = Field(
