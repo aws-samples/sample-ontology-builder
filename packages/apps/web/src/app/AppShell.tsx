@@ -14,6 +14,7 @@ import { PromptShortcut } from './PromptShortcut';
 import { HeaderSlotContext, WorkspaceChromeContext } from './HeaderSlot';
 import './app-shell.css';
 import { keys } from '../lib/query-keys';
+import { KnowledgeMark } from '../components/KnowledgeMark';
 
 /** The project's name once its access is confirmed (undefined until then): never a name
  * read before the realtime subscription's authority check. */
@@ -101,7 +102,7 @@ export function AppShell() {
             <header className="global-header">
               <div className="global-header-left">
                 <Link className="brand" to="/" aria-label={t('shell.brand')}>
-                  <img src="/brand-mark.svg" alt="" />
+                  <KnowledgeMark drawing={false} />
                   <span>Knoria</span>
                 </Link>
                 <span className="header-divider" aria-hidden="true" />

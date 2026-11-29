@@ -100,7 +100,8 @@
   letter-spacing: -0.7px;
 }
 
-.brand img {
+.brand img,
+.brand svg {
   width: 30px;
   height: 32px;
 }
