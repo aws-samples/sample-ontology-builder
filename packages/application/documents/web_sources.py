@@ -27,6 +27,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
@@ -194,6 +195,11 @@ class WebSources:
                 )
             except Exception:
                 said[name] = None
+        # Why its import stopped reading (its dollar cap reached), for a refresh to go on.
+        said["stopped"] = ""
+        if self.collections is not None and found.import_id:
+            with suppress(LookupError):
+                said["stopped"] = self.collections.imported(project, found.import_id).stopped
         return said
 
     # The API's steps.
@@ -250,11 +256,15 @@ class WebSources:
             error="",
         )
 
-    def refresh(self, project: str, id: str, version: int, user: str) -> WebSource:
+    def refresh(
+        self, project: str, id: str, version: int, user: str, caps: Caps | None = None
+    ) -> WebSource:
         """An imported source fetched again: only the pages it has, each asked whether
         it changed (its ETag, Last-Modified, then its body's hash), new pages in scope
         reported, not imported. Its folder is the collection's next import: a page
-        unchanged is the same file, so its document is not read again."""
+        unchanged is the same file, so its document is not read again; one its last
+        import did not read (its dollar cap reached, `stopped`) is read now, under
+        `caps` when given."""
         found = self.get(project, id)
         if found.version != version or found.phase != "imported":
             raise WebSourceChanged("Only an imported web source is fetched again")
@@ -275,6 +285,7 @@ class WebSources:
         return self._put(
             found,
             phase="crawling",
+            caps=caps or found.caps,
             refresh=True,
             chosen_by=user,
             run_token=uuid.uuid4().hex,

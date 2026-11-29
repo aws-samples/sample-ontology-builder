@@ -497,6 +497,7 @@ export default {
     summaryEmpty: 'This section has no summary findings.',
     summaryNotWritten: 'No site summary yet. Create one to explore the key findings by section.',
     importInfo: 'Import details',
+    readOn: 'Raise the caps and read the rest',
     raise: 'Raise the caps and import',
     failed: 'Failed: {{error}}',
   },

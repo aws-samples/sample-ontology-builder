@@ -46,7 +46,13 @@ export type WebPreview = {
     upper_bound_all_sonnet_full: { dollars: number; hours: number };
   };
 };
-export type WebView = { source: WebSource; preview: WebPreview | null; report: unknown };
+export type WebView = {
+  source: WebSource;
+  preview: WebPreview | null;
+  report: unknown;
+  /** Why its import stopped reading ([job.budget_reached] …), or empty. */
+  stopped?: string;
+};
 export type WebSummaryPage = {
   sections: { id: string; name: string; pages?: number; total: number }[];
   section: string;
@@ -77,9 +83,10 @@ export const webApi = {
       caps,
       confirm: true,
     }),
-  refresh: (p: string, source: WebSource) =>
+  refresh: (p: string, source: WebSource, caps?: WebCaps) =>
     post<{ source: WebSource }>(`${root(p)}/${encodeURIComponent(source.id)}/refresh`, {
       version: source.version,
+      ...(caps ? { caps } : {}),
     }),
   askSummary: (p: string, source: WebSource) =>
     post<{ source: WebSource }>(`${root(p)}/${encodeURIComponent(source.id)}/summary`, {

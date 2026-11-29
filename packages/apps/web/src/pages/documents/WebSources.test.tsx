@@ -184,6 +184,26 @@ test('an imported source is listed with its refresh', async () => {
   expect(again).toHaveBeenCalledWith('p', imported);
 });
 
+test('an import stopped at its dollar cap reads the pages left under larger caps', async () => {
+  const imported = { ...source, phase: 'imported', caps: { ...source.caps, usd: 40 } } as WebSource;
+  vi.spyOn(webApi, 'read').mockResolvedValue({
+    source: imported,
+    preview,
+    report: null,
+    stopped:
+      '[job.budget_reached] 모델 비용 $40.57가 상한 $40.00에 닿아 남은 문서를 읽지 않았습니다.',
+  });
+  const again = vi
+    .spyOn(webApi, 'refresh')
+    .mockResolvedValue({ source: { ...imported, phase: 'crawling' } });
+  show([imported]);
+  expect(await screen.findByText(/모델 비용이 상한에 닿아/)).toBeVisible();
+  // The default cap is offered where the source's own is lower.
+  expect(screen.getByLabelText('금액(USD)')).toHaveValue(200);
+  await userEvent.click(screen.getByRole('button', { name: '상한을 올려 남은 페이지 읽기' }));
+  expect(again).toHaveBeenCalledWith('p', imported, { pages: 5000, tokens: 5_000_000, usd: 200 });
+});
+
 test('an imported source writes its summary and shows it once written', async () => {
   const imported = { ...source, phase: 'imported', summary_key: 'k' } as WebSource;
   vi.spyOn(webApi, 'read').mockResolvedValue({ source: imported, preview, report: null });

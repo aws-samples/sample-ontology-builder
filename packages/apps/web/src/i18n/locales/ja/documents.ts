@@ -486,6 +486,7 @@ export default {
     summaryEmpty: 'このセクションには要約がありません。',
     summaryNotWritten: 'サイトの要約はまだありません。作成するとセクション別の要点を確認できます。',
     importInfo: '取り込み情報',
+    readOn: '上限を上げて残りのページを読む',
     raise: '上限を上げて取り込む',
     failed: '失敗しました: {{error}}',
   },
