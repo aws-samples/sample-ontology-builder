@@ -136,6 +136,8 @@ def start(
 
 class Refresh(BaseModel):
     version: int = Field(ge=1)
+    # Larger caps for this fetch (its import stopped at its dollar cap): the source's own.
+    caps: Caps | None = None
 
 
 @router.post("/{source_id}/refresh", status_code=202)
@@ -150,7 +152,9 @@ def refresh(
     """An imported site fetched again: only its pages, each asked whether it changed;
     one unchanged is not read again, new pages in scope are reported, not imported."""
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
-    source = call(service(request).refresh, project_id, source_id, body.version, principal.sub)
+    source = call(
+        service(request).refresh, project_id, source_id, body.version, principal.sub, body.caps
+    )
     launch(request, source, "web_crawl")
     return {"source": source.model_dump(mode="json")}
 

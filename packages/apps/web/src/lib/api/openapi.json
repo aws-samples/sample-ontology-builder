@@ -32475,6 +32475,16 @@
       "type": "integer",
       "minimum": 1.0,
       "title": "Version"
+     },
+     "caps": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Caps"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",

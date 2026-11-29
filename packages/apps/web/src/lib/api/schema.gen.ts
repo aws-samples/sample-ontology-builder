@@ -12285,6 +12285,7 @@ export interface components {
         Refresh: {
             /** Version */
             version: number;
+            caps?: components["schemas"]["Caps"] | null;
         };
         /**
          * Refusal

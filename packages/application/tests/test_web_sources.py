@@ -360,3 +360,51 @@ def test_each_reading_call_is_counted_for_its_import():
     assert pipeline.spend.get("p", "i") == pytest.approx(2.20)
     pipeline._read_text(_document("C"), 1, SEGMENT, None)  # by code: nothing spent
     assert pipeline.spend.get("p", "i") == pytest.approx(2.20)
+
+
+def test_a_refresh_after_the_dollar_cap_reads_what_was_left_under_larger_caps(
+    service,  # noqa: F811
+):
+    site = _site()
+    sources = _sources(service, site)
+    found = sources.create("p", START, "editor")
+    sources.preview(_event(found))
+    found = sources.get("p", found.id)
+    found = sources.start("p", found.id, found.version, [], Caps(usd=40), "editor")
+    while sources.crawl(_event(found))["continue"]:
+        found = sources.get("p", found.id)
+    first = sources.assemble(_event(sources.get("p", found.id)))
+    service.prepare({"project_id": "p", "import_id": first["import_id"], "token": first["token"]})
+    paths = [
+        e["path"]
+        for e in service.manifest(service.imported("p", first["import_id"]))["units"]
+        if e["path"].endswith(".md")
+    ]
+    # Its reading stopped at the cap: one page left unread (failed), the import says why.
+    left = paths[0]
+    service.failing = {left}
+    confirmed = sources.confirm({"project_id": "p", "import_id": first["import_id"]})
+    event = {"project_id": "p", "import_id": first["import_id"], "token": confirmed["token"]}
+    if service.enqueue(event)["finish"]:
+        service.finish(event)
+    item = service.imported("p", first["import_id"])
+    stopped = "[job.budget_reached] 모델 비용 $40.57가 상한 $40.00에 닿았습니다."
+    service.records.put_import(item.model_copy(update={"stopped": stopped}), item.version)
+    assert sources.view("p", found.id, details=False)["stopped"] == stopped
+    read_first = list(service.analyses)
+    service.failing = set()
+    found = sources.get("p", found.id)
+    found = sources.refresh("p", found.id, found.version, "editor", Caps(usd=200))
+    assert found.caps.usd == 200
+    while sources.crawl(_event(found))["continue"]:
+        found = sources.get("p", found.id)
+    again = sources.assemble(_event(sources.get("p", found.id)))
+    assert service.imported("p", again["import_id"]).budget_usd == 200
+    service.prepare({"project_id": "p", "import_id": again["import_id"], "token": again["token"]})
+    confirmed = sources.confirm({"project_id": "p", "import_id": again["import_id"]})
+    event = {"project_id": "p", "import_id": again["import_id"], "token": confirmed["token"]}
+    if service.enqueue(event)["finish"]:
+        service.finish(event)
+    # Only the page left unread is read; the others stay as they were read.
+    assert service.analyses[len(read_first) :] == [left]
+    assert sources.view("p", found.id, details=False)["stopped"] == ""

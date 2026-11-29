@@ -114,6 +114,7 @@ export function WebSourceSteps({
         <Imported
           projectId={projectId}
           source={source}
+          stopped={view.data?.stopped ?? ''}
           canEdit={canEdit}
           onDone={refresh}
           onReview={onReview}
@@ -138,12 +139,14 @@ export function WebSourceSteps({
 function Imported({
   projectId,
   source,
+  stopped,
   canEdit,
   onDone,
   onReview,
 }: {
   projectId: string;
   source: WebSource;
+  stopped: string;
   canEdit: boolean;
   onDone: () => void;
   onReview?: () => void;
@@ -198,6 +201,15 @@ function Imported({
       {source.error && (
         <p className="form-error">{t('web.failed', { error: jobError(source.error) })}</p>
       )}
+      {stopped && (
+        <ReadOn
+          projectId={projectId}
+          source={source}
+          stopped={stopped}
+          canEdit={canEdit}
+          onDone={onDone}
+        />
+      )}
       {canEdit && (
         <>
           {again.isError && <LoadError error={again.error} />}
@@ -211,6 +223,48 @@ function Imported({
         ) : (
           <div className="web-summary-empty">{t('web.summaryNotWritten')}</div>
         ))}
+    </div>
+  );
+}
+
+/** Its import stopped at its dollar cap: fetched again under larger caps, the pages left
+ * unread are read; those read stay as they are. */
+function ReadOn({
+  projectId,
+  source,
+  stopped,
+  canEdit,
+  onDone,
+}: {
+  projectId: string;
+  source: WebSource;
+  stopped: string;
+  canEdit: boolean;
+  onDone: () => void;
+}) {
+  const { t } = useTranslation('documents');
+  const [caps, setCaps] = useState<WebCaps>({
+    ...source.caps,
+    usd: Math.max(source.caps.usd, DEFAULT_CAPS.usd),
+  });
+  const go = useMutation({
+    mutationFn: () => webApi.refresh(projectId, source, caps),
+    onSuccess: onDone,
+  });
+  return (
+    <div className="web-over-cap">
+      <p>{jobError(stopped)}</p>
+      {canEdit && source.phase === 'imported' && (
+        <>
+          <CapsFields caps={caps} onChange={setCaps} />
+          {go.isError && <LoadError error={go.error} />}
+          <div className="edit-actions">
+            <Button disabled={go.isPending} onClick={() => go.mutate()}>
+              {t('web.readOn')}
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

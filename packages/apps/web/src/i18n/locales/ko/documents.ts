@@ -485,6 +485,7 @@ export default {
     summaryNotWritten:
       '아직 사이트 요약이 없습니다. 요약을 만들면 섹션별 핵심 내용을 볼 수 있습니다.',
     importInfo: '수집 정보',
+    readOn: '상한을 올려 남은 페이지 읽기',
     raise: '상한을 올려 가져오기',
     failed: '실패했습니다: {{error}}',
   },
