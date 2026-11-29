@@ -180,7 +180,7 @@ def test_delayed_knowledge_load_never_collects_other_versions(monkeypatch):
     assert saved[0]["update"]["graph_loaded"]
 
 
-def test_a_failed_version_load_is_recorded_and_raised_for_lambda_to_retry(monkeypatch):
+def test_a_slow_version_load_is_tried_again_then_recorded_never_raised(monkeypatch):
     monkeypatch.setenv("KNORIA_GRAPH_ENDPOINT", "endpoint")
     version = SimpleNamespace(
         version=2,
@@ -204,14 +204,28 @@ def test_a_failed_version_load_is_recorded_and_raised_for_lambda_to_retry(monkey
     monkeypatch.setattr(
         graph_loader, "S3ArtifactStore", lambda _: SimpleNamespace(get_json=lambda key: "")
     )
+    monkeypatch.setattr(graph_loader.time, "sleep", lambda _s: None)
+    tries = []
+
+    def slow_once(_endpoint, name, _turtle):
+        tries.append(name)
+        if len(tries) == 1:
+            raise TimeoutError("The read operation timed out")
+        return 1
+
+    monkeypatch.setattr(graph_loader, "load", slow_once)
+    # The analysis's publish waits on this call: a slow read is tried again, not raised.
+    assert graph_loader.handler({"project_id": "p", "version": 2}, None)["loaded"]
+    assert saved[-1]["update"]["graph_loaded"]
 
     def slow(*_):
         raise TimeoutError("The read operation timed out")
 
     monkeypatch.setattr(graph_loader, "load", slow)
-    with pytest.raises(TimeoutError):
-        graph_loader.handler({"project_id": "p", "version": 2}, None)
-    assert saved[0]["update"]["graph_error"] == "The read operation timed out"
+    saved.clear()
+    result = graph_loader.handler({"project_id": "p", "version": 2}, None)
+    assert result["loaded"] is False
+    assert saved == [{"update": {"graph_error": "The read operation timed out"}}]
 
 
 def test_loaded_modules_are_found_sixteen_names_a_read(monkeypatch):

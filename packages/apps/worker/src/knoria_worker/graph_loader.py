@@ -41,6 +41,9 @@ logs.configure()
 # A drop stops this long before the loader's own end, its remaining graphs said, and is
 # called again (adapters/execution/project_deletion.py).
 DROP_ROOM_S = 90
+# A version's load tried this many times in one call, while this much time is left.
+LOAD_ATTEMPTS = 3
+RETRY_ROOM_S = 150
 
 
 def load(endpoint: str, name: str, turtle: str) -> int:
@@ -274,26 +277,43 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         # A candidate is not what questions read: its graph is loaded when it is promoted,
         # and is not loaded until then.
         return {"loaded": False, "skipped": version.status}
-    counts = {}
-    try:
-        if version.graph_manifest_key:
-            manifest = GraphManifest.model_validate_json(
-                artifacts.get_json(version.graph_manifest_key)
-            )
-            if (manifest.project_id, manifest.version) != (project_id, version.version):
-                raise ValueError("RDF manifest belongs to another version")
-            counts = load_modules(endpoint, manifest, artifacts, registry)
-        else:
-            for kind, key in (("ontology", version.ontology_key), ("mapping", version.mapping_key)):
-                name = graph_name(project_id, f"{kind}/v{version.version:04d}")
-                registry.add(project_id, [name])
-                counts[kind] = load(endpoint, name, artifacts.get_json(key))
+    # A load is idempotent (modules inserted once, version graphs rebuilt): a slow read
+    # is tried again here, within this call. Never raised: the analysis's publish waits
+    # on this call (its LoadGraph state catches nothing) and its graph is a derived view;
+    # recorded, a load left undone shows on the version (graph_error).
+    error: Exception | None = None
+    for attempt in range(LOAD_ATTEMPTS):
+        try:
+            counts = _load_version(endpoint, project_id, version, artifacts, registry)
+        except Exception as failed:
+            error = failed
+            log.exception("handler failed attempt=%d", attempt + 1)
+            last = attempt + 1 == LOAD_ATTEMPTS
+            if last or time.monotonic() + RETRY_ROOM_S > _deadline(context) + DROP_ROOM_S:
+                break
+            time.sleep(2**attempt)
+            continue
         repo.put_version(version.model_copy(update={"graph_loaded": True, "graph_error": ""}))
-    except Exception as error:
-        log.exception("handler failed")
-        repo.put_version(version.model_copy(update={"graph_error": str(error)[:1000]}))
-        # A version's load is started without waiting (graph_loader): raised, Lambda calls
-        # it again (a load is idempotent: modules inserted once, version graphs rebuilt);
-        # returned, one slow read left the version unloaded for good.
-        raise
-    return {"loaded": True, "triples": json.dumps(counts)}
+        return {"loaded": True, "triples": json.dumps(counts)}
+    repo.put_version(version.model_copy(update={"graph_error": str(error)[:1000]}))
+    return {"loaded": False, "error": str(error)[:500]}
+
+
+def _load_version(
+    endpoint: str,
+    project_id: str,
+    version: Any,
+    artifacts: S3ArtifactStore,
+    registry: DynamoNamedGraphs,
+) -> dict[str, int]:
+    if version.graph_manifest_key:
+        manifest = GraphManifest.model_validate_json(artifacts.get_json(version.graph_manifest_key))
+        if (manifest.project_id, manifest.version) != (project_id, version.version):
+            raise ValueError("RDF manifest belongs to another version")
+        return load_modules(endpoint, manifest, artifacts, registry)
+    counts = {}
+    for kind, key in (("ontology", version.ontology_key), ("mapping", version.mapping_key)):
+        name = graph_name(project_id, f"{kind}/v{version.version:04d}")
+        registry.add(project_id, [name])
+        counts[kind] = load(endpoint, name, artifacts.get_json(key))
+    return counts
