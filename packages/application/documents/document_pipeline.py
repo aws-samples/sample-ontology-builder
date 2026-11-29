@@ -1492,7 +1492,7 @@ class DocumentPipeline:
 
         def structure(snapshot: KnowledgeSnapshot, tables: list[str], word: str, meaning: str):
             client = self._counted(document)
-            return structured(client, self.model_id, snapshot, tables, word, meaning)
+            return structured(client, self.model_id, snapshot, tables, word, meaning, cached=False)
 
         def measure(source_id: str, sql: str, cap: int) -> QueryResult:
             source = self.sources.get(document.project_id, source_id) if self.sources else None

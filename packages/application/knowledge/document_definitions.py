@@ -24,6 +24,7 @@ case, and the context's need as any analysis decision's.
 import json
 import logging
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -83,6 +84,8 @@ MEASURE_SCAN_BYTES = 2 * 1024**3
 MOST_DEFINITIONS = 100
 # The rules of no word a document's are read for what they assign, at most.
 MOST_RULES = 40
+# The definitions of one document compared at once (each its own model call).
+COMPARED_AT_ONCE = 4
 # Cases a question reads its pending definitions from at most.
 _MOST_CASES = 200
 _UNDECIDED = {"open", "prepared", "deferred"}
@@ -645,7 +648,13 @@ def register(
     rules = [d for d in found if not d.word][MOST_RULES:]
     found = [d for d in found if d not in rules]
     if current is not None:
-        read = [compared(current, d, comparer) for d in found if d.word]
+        # Each its own model call (and a measure, when it reads as a metric's figure): read
+        # COMPARED_AT_ONCE at a time, in their order. One after another, a glossary page's
+        # fifteen took 40 s of its 88 s analysis (2026-11-30).
+        with ThreadPoolExecutor(COMPARED_AT_ONCE) as pool:
+            read = list(
+                pool.map(lambda d: compared(current, d, comparer), [d for d in found if d.word])
+            )
         # A rule is read on the tables the document's own definitions are read on, beside
         # those its words rank (its words alone rank another table's "총액" first).
         own = [

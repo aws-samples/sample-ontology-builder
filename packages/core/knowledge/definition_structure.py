@@ -367,9 +367,14 @@ def structured(
     meaning: str,
     *,
     named: bool = False,
+    cached: bool = True,
 ) -> StructuredDefinition | None:
     """The document's definition read onto the catalog of `tables` (one model call), held
-    to it (within); None when the model records none."""
+    to it (within); None when the model records none. `cached`: the catalog kept in the
+    prompt cache for the next reading of the same tables (a person drafting a definition
+    again). A document's definitions are each read on their own metrics' tables: on a
+    large install 124 of 125 such writes (51k tokens each, at 1.25x the input price) were
+    never read (2026-11-30), so a document's are not cached."""
     response = converse_within(
         client,
         "definitions",
@@ -378,7 +383,7 @@ def structured(
             {"text": system(named)},
             BLOCK,
             {"text": catalog_text(snapshot, tables)},
-            {"cachePoint": {"type": "default"}},
+            *([{"cachePoint": {"type": "default"}}] if cached else []),
         ],
         messages=[
             {
