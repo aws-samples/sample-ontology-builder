@@ -178,3 +178,67 @@ def test_delayed_knowledge_load_never_collects_other_versions(monkeypatch):
     assert graph_loader.handler({"project_id": "p", "version": 2}, None)["loaded"]
     assert len(loaded) == 2 and all(name.endswith("/v0002") for name in loaded)
     assert saved[0]["update"]["graph_loaded"]
+
+
+def test_a_failed_version_load_is_recorded_and_raised_for_lambda_to_retry(monkeypatch):
+    monkeypatch.setenv("KNORIA_GRAPH_ENDPOINT", "endpoint")
+    version = SimpleNamespace(
+        version=2,
+        status="published",
+        ontology_key="ontology",
+        mapping_key="mapping",
+        graph_manifest_key="",
+        model_copy=lambda **kwargs: kwargs,
+    )
+    saved = []
+    monkeypatch.setattr(
+        graph_loader,
+        "get_settings",
+        lambda: SimpleNamespace(table_name="table", artifact_bucket="artifacts"),
+    )
+    monkeypatch.setattr(
+        graph_loader,
+        "DynamoKnowledgeRepository",
+        lambda _: SimpleNamespace(get=lambda *_: version, put_version=saved.append),
+    )
+    monkeypatch.setattr(
+        graph_loader, "S3ArtifactStore", lambda _: SimpleNamespace(get_json=lambda key: "")
+    )
+
+    def slow(*_):
+        raise TimeoutError("The read operation timed out")
+
+    monkeypatch.setattr(graph_loader, "load", slow)
+    with pytest.raises(TimeoutError):
+        graph_loader.handler({"project_id": "p", "version": 2}, None)
+    assert saved[0]["update"]["graph_error"] == "The read operation timed out"
+
+
+def test_loaded_modules_are_found_sixteen_names_a_read(monkeypatch):
+    from application.knowledge.graph_artifacts import GraphManifest, GraphModule
+
+    modules = [
+        GraphModule(
+            digest=f"{n:064x}",
+            key=f"projects/p/knowledge/graph-modules/{n:064x}.nt",
+            triples=1,
+        )
+        for n in range(40)
+    ]
+    manifest = GraphManifest(project_id="p", version=1, graphs={"ontology": modules, "mapping": []})
+    reads, updates = [], []
+
+    def select(endpoint, text, timeout=20, **_):
+        reads.append((text.count("<urn:"), timeout))
+        return [
+            {"g": {"value": name}}
+            for name in graph_loader.manifest_names(manifest)[0].values()
+            if f"<{name}>" in text
+        ]
+
+    monkeypatch.setattr(graph_loader.graph, "select", select)
+    monkeypatch.setattr(graph_loader.graph, "update", lambda _, text: updates.append(text))
+    graph_loader.load_modules("endpoint", manifest, SimpleNamespace())
+    assert [n for n, _ in reads] == [16, 16, 8]
+    assert all(t >= 120 for _, t in reads)
+    assert len(updates) == 1  # every module was there: the version graph assembled only
