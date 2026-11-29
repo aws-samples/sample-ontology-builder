@@ -1187,3 +1187,12 @@ def test_a_question_back_calls_its_services_as_people_do_and_still_matches_their
         ("Main", ("Main", "Alpha")),
         ("Bravo", ("Bravo",)),
     ]
+
+
+def test_an_option_names_its_first_tables_and_counts_the_rest():
+    from core.query.asked_words import listed
+
+    names = [f"KC 표 {i}" for i in range(46)]
+    assert listed(names) == "KC 표 0, KC 표 1, KC 표 2 외 43개"
+    assert listed(names, language="en") == "KC 표 0, KC 표 1, KC 표 2 and 43 more"
+    assert listed(["a", "b", "a"]) == "a, b"

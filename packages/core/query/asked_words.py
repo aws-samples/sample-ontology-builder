@@ -335,6 +335,20 @@ _SAID: dict[str, dict[str, str]] = {
 }
 
 
+# The tables an option's description names at most; the rest are counted ("외 43개").
+SHOWN_TABLES = 3
+
+
+def listed(names: list[str], *, most: int = SHOWN_TABLES, language: str | None = None) -> str:
+    """`names` as an option says them: the first `most`, the rest counted. A service
+    holding 46 tables named every one in its option (2026-11-29)."""
+    names = list(dict.fromkeys(n for n in names if n))
+    shown = ", ".join(names[:most])
+    if len(names) > most:
+        shown += asked("more_values", options="", count=str(len(names) - most), language=language)
+    return shown
+
+
 def asked(
     kind: str, *, options: str, word: str = "", language: str | None = None, **parts: str
 ) -> str:
