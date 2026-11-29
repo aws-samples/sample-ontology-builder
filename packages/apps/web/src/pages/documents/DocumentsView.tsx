@@ -319,7 +319,6 @@ export function DocumentsView({
               </button>
             ))}
           </span>
-          <DocumentLanguageStatus projectId={projectId} canEdit={canEdit} />
           {canEdit && (
             <Button onClick={() => setAdding(true)}>
               <Plus size={16} aria-hidden="true" />
@@ -327,6 +326,7 @@ export function DocumentsView({
             </Button>
           )}
         </div>
+        <DocumentLanguageStatus projectId={projectId} canEdit={canEdit} />
         {view === 'list' && (
           <div className="document-purpose-filters" role="group" aria-label={t('list.purpose')}>
             {(['all', 'general', 'connection'] as const).map((value) => (

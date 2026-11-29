@@ -1080,6 +1080,7 @@
 }
 
 .documents-view > .documents-toolbar,
+.documents-view > .translation-status,
 .documents-view > .document-purpose-filters,
 .documents-view > .documents-pager {
   flex: none;
@@ -1812,4 +1813,11 @@ audio.recording-player {
 .segment-text mark[role='button']:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 1px;
+}
+
+/* The documents' languages: one line under the toolbar, never squeezing it. */
+.documents-view > .translation-status {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
 }
