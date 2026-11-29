@@ -246,3 +246,96 @@ def test_the_names_documents_call_an_item_by_are_proposed_to_it_once():
     # "Invoice" is its own name (normalised): only 영수증 is new, said by document a.
     assert change.kind == "concept.update" and change.synonyms == ["bill", "영수증"]
     assert evidence == {0: ["a"]}
+
+
+def test_a_thing_two_documents_name_and_the_data_is_about_is_proposed_as_a_term():
+    """ "Zeno E-SYNC" in one document and "E-SYNC" (its other name there: "Zeno E-SYNC")
+    in another, both judged about the devices table: one term, its refers the table. A
+    field-shaped name, one taken as an item already, or one document's alone is not."""
+    from application.knowledge.link_clusters import proposed_terms
+
+    def said(document, entities, links):
+        analysis = DocumentAnalysis(
+            project_id="p",
+            document_id=document,
+            version=1,
+            created_at=datetime.now(UTC),
+            model="m",
+            prompt_version="v",
+            entities=[
+                DocumentEntity(
+                    id=i,
+                    name=n,
+                    aliases=a,
+                    concept="product",
+                    proposed_concept=True,
+                    mentions=[MENTION],
+                )
+                for i, n, a in entities
+            ],
+            statements=[
+                {
+                    "id": "s1",
+                    "kind": "fact",
+                    "text": "Zeno E-SYNC는 펌웨어 업데이트를 관리한다.",
+                    "entities": [entities[0][0]],
+                    "evidence": MENTION.model_dump(),
+                },
+            ],
+        )
+        return analysis, DocumentLinks(
+            project_id="p",
+            document_id=document,
+            analysis_version=1,
+            knowledge_version=3,
+            model="m",
+            created_at=datetime.now(UTC),
+            links=[
+                {
+                    "entity": e,
+                    "kind": k,
+                    "item": item,
+                    "relation": r,
+                    "confidence": c,
+                    "status": "accepted" if r == "same" and c >= 0.85 else "proposed",
+                }
+                for e, k, item, r, c in links
+            ],
+        )
+
+    changes, evidence = proposed_terms(
+        SNAPSHOT,
+        [
+            said(
+                "a",
+                [
+                    ("e1", "Zeno E-SYNC", []),
+                    ("e2", "deviceInfo.fotaVersion", []),
+                    ("e3", "Zeno Guard", []),
+                ],
+                [
+                    ("e1", "table", "jai.devices", "related", 0.5),
+                    ("e2", "table", "jai.devices", "related", 0.9),
+                    ("e3", "column", COLUMN.id, "same", 0.9),
+                ],
+            ),
+            said(
+                "b",
+                [
+                    ("e1", "E-SYNC", ["Zeno E-SYNC"]),
+                    ("e2", "deviceInfo.fotaVersion", []),
+                    ("e3", "Zeno Guard", []),
+                ],
+                [("e1", "column", COLUMN.id, "related", 0.6)],
+            ),
+            said(
+                "c", [("e1", "Zeno Manage", [])], [("e1", "table", "jai.devices", "related", 0.9)]
+            ),
+        ],
+    )
+    [change] = changes
+    assert change.term.term in {"Zeno E-SYNC", "E-SYNC"}
+    assert {change.term.term, *change.term.synonyms} == {"Zeno E-SYNC", "E-SYNC"}
+    assert [r.table for r in change.term.refers] == ["jai.devices"]
+    assert change.term.meaning == "Zeno E-SYNC는 펌웨어 업데이트를 관리한다."
+    assert evidence == {0: ["a", "b"]}
