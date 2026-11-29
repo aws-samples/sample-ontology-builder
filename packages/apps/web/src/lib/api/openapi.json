@@ -26443,6 +26443,16 @@
       "title": "Graph Error",
       "default": ""
      },
+     "graph_quality": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/QualitySummary"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "schema_version": {
       "type": "integer",
       "title": "Schema Version",
@@ -30647,6 +30657,44 @@
     ],
     "title": "PublishedSection",
     "description": "Complete source paragraph whose references and live access were checked."
+   },
+   "QualitySummary": {
+    "properties": {
+     "checked_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Checked At"
+     },
+     "conforms": {
+      "type": "boolean",
+      "title": "Conforms"
+     },
+     "documents": {
+      "type": "integer",
+      "title": "Documents"
+     },
+     "triples": {
+      "type": "integer",
+      "title": "Triples"
+     },
+     "findings": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Findings",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "checked_at",
+     "conforms",
+     "documents",
+     "triples"
+    ],
+    "title": "QualitySummary",
+    "description": "What a version's record says of its check: whether the graph conforms, and each\nshape's count of findings (the report itself: the operator's, graph-quality)."
    },
    "QuerySpec": {
     "properties": {

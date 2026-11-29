@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from application.artifacts import ArtifactStore
 from application.knowledge import evidence as provenance
 from application.knowledge.graph_artifacts import GraphManifest, save_modules
+from application.knowledge.graph_quality import QualitySummary
 from application.knowledge.identifier_manifest import IdentifierManifest, empty_snapshot, migrated
 from application.knowledge.identifier_verification import MigrationVerification
 from application.knowledge.source_epoch import SourceEpoch
@@ -97,6 +98,12 @@ class KnowledgeVersion(BaseModel):
     valid_metrics: int
     graph_loaded: bool = False
     graph_error: str = ""
+    # Its graph checked against the quality shapes once loaded (graph_quality); None: not
+    # checked (a release before, or the check failed). Additive: an older release reads
+    # the record without it.
+    graph_quality: QualitySummary | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # The knowledge schema of the release that published it (SNAPSHOT_SCHEMA).
     schema_version: int = 1
     # "published": made active when published (or promoted since); "candidate": published
