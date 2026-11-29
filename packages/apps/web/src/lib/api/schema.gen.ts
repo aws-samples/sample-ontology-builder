@@ -5605,6 +5605,8 @@ export interface components {
             };
             /** Meaning Id */
             meaning_id?: string | null;
+            /** Broader */
+            broader?: string[];
         };
         /** ConceptAdd */
         ConceptAdd: {
@@ -5632,6 +5634,8 @@ export interface components {
              * @default
              */
             source: string;
+            /** Broader */
+            broader?: string[];
         };
         /**
          * ConceptBind
@@ -5769,6 +5773,8 @@ export interface components {
             label?: string | null;
             /** Synonyms */
             synonyms?: string[] | null;
+            /** Broader */
+            broader?: string[] | null;
         };
         /** Condition */
         Condition: {

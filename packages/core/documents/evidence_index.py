@@ -137,21 +137,16 @@ def graph_membership(
 
 def _evidence_targets(graph: Graph) -> set[str]:
     """The knowledge items a statement of the graph may be read for: each linked entity's
-    target, of a link taken, or `related` at RELATED_EVIDENCE or surer (evidence_sparql's
-    third way), and only of an entity some statement is about."""
-    from core.documents.evidence import RELATED_EVIDENCE
+    target (and a column's table) of a link taken (evidence_sparql's third way), and only
+    of an entity some statement is about."""
     from core.knowledge.rdf import KN
 
     about = set(graph.objects(None, KN.about))
     found: set[str] = set()
     for named, link in graph.subject_objects(KN.link):
-        if named not in about:
-            continue
         status = {str(v) for v in graph.objects(link, KN.status)}
-        relation = {str(v) for v in graph.objects(link, KN.relation)}
-        sure = [float(str(v)) for v in graph.objects(link, KN.confidence)]
-        if "accepted" in status or (
-            "related" in relation and any(c >= RELATED_EVIDENCE for c in sure)
-        ):
-            found.update(str(t) for t in graph.objects(link, KN.target))
+        if named not in about or "accepted" not in status:
+            continue
+        found.update(str(t) for t in graph.objects(link, KN.target))
+        found.update(str(t) for t in graph.objects(link, KN.targetTable))
     return found

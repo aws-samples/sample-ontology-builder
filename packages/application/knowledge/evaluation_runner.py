@@ -638,6 +638,22 @@ def outcome(old: EvaluationAnswer, new: EvaluationAnswer | None) -> ChangeOutcom
     return "unchanged"
 
 
+def settle_handed_on(run: EvaluationRun) -> bool:
+    """A run claimed again whose invocation before handed on (paused at its deadline)
+    with queries or model calls reserved and never settled: they ended with it. Left
+    reserved, every query of the new invocation waits for room that never comes until its
+    own deadline, and the run hands on again without a case (eval-20261129041215: 3 hours
+    at 10 of 47). What they scanned or spent is not known, said so as a dead invocation's
+    is (evaluation_store.expire). Whether there was any."""
+    if not (run.reserved_bytes or run.model_reserved_micros):
+        return False
+    run.unknown_bytes += run.reserved_bytes
+    run.reserved_bytes = 0
+    run.model_unknown_micros += run.model_reserved_micros
+    run.model_reserved_micros = 0
+    return True
+
+
 def execute(
     store: EvaluationRepository,
     runner: QuestionRunner,
@@ -658,6 +674,8 @@ def execute(
     run = store.get_run(project_id, run_id)
     if run is None:
         return
+    if settle_handed_on(run):
+        store.budget(run)
     deadline = time.monotonic() + RUN_SECONDS
     control = EvaluationControl(
         store, run, remaining_s or (lambda: deadline - time.monotonic()), runner.project_open

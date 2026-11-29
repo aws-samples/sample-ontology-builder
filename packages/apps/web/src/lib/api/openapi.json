@@ -17962,6 +17962,13 @@
        }
       ],
       "title": "Meaning Id"
+     },
+     "broader": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Broader"
      }
     },
     "additionalProperties": false,
@@ -18006,6 +18013,13 @@
       "type": "string",
       "title": "Source",
       "default": ""
+     },
+     "broader": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Broader"
      }
     },
     "type": "object",
@@ -18300,6 +18314,20 @@
        }
       ],
       "title": "Synonyms"
+     },
+     "broader": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Broader"
      }
     },
     "type": "object",

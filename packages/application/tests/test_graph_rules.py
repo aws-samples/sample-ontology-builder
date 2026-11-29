@@ -1,0 +1,93 @@
+"""What the documents state about a question's tables, read off the graph before it is
+written: shown to the writer as `document_rules` with its rule, for a person reading the
+whole data; nothing otherwise, and nothing when the read fails."""
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+from adapters.execution.evidence import graph_rules
+from application.questions.question_runner import QuestionRunner
+from core.documents.model import Document
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query import intent
+from core.query.firewall import EVERYTHING
+
+SNAPSHOT = KnowledgeSnapshot(
+    project_id="p",
+    version=1,
+    created_at=datetime.now(UTC),
+    analysis_runs=[],
+    tables=[
+        TableKnowledge(
+            id="pu.vendor",
+            source_id="pu",
+            database="pu",
+            name="vendor",
+            columns=[ColumnKnowledge(name="credit_rating", type="int", role="dimension")],
+        )
+    ],
+    joins=[],
+    code_domains=[],
+    metrics=[],
+    concepts=[],
+)
+RULE = {"document": "규정.pdf", "kind": "rule", "about": "신용등급", "says": "4등급은 재무 검토"}
+
+
+def test_the_writer_is_shown_the_rules_and_told_how_to_read_them_only_when_there_are_some():
+    plain = SNAPSHOT.model_copy()
+    assert "document_rules" not in intent.catalog(plain)
+    assert "document_rules" not in intent.system_for(plain)
+    ruled = SNAPSHOT.model_copy()
+    ruled._document_rules = [RULE]
+    assert intent.catalog(ruled)["document_rules"] == [RULE]
+    assert "document_rules" in intent.system_for(ruled)
+
+
+def test_the_rules_are_read_for_the_tables_and_kept_to_rules_and_definitions():
+    asked = []
+
+    def call(_function, event, **_):
+        asked.append(event)
+        row = {
+            "doc": {"value": "urn:knoria:p:document/d"},
+            "name": {"value": "규정.pdf"},
+            "text": {"value": "4등급은 재무 검토"},
+            "quote": {"value": "4등급"},
+            "segment": {"value": "0"},
+            "of": {"value": "urn:knoria:p:document/d/entity/e1"},
+            "label": {"value": "신용등급"},
+        }
+        return {
+            "bindings": [
+                row | {"kind": {"value": "rule"}},
+                row | {"kind": {"value": "fact"}, "text": {"value": "그 밖의 사실"}},
+            ]
+        }
+
+    document = Document(
+        id="d",
+        project_id="p",
+        name="규정.pdf",
+        media_type="application/pdf",
+        uploaded_by="u",
+        uploaded_at=datetime.now(UTC),
+        analysis_version=1,
+    )
+    documents = SimpleNamespace(list=lambda _p: [document])
+    said = graph_rules("reader", documents, call=call)("p", SNAPSHOT, ["pu.vendor", "gone"])
+    assert said == [RULE]
+    [event] = asked
+    assert len(event["items"]) == 1 and "table/" in event["items"][0]
+    # A read that fails says nothing; the question is written as before.
+    failing = graph_rules("reader", documents, call=lambda *_a, **_k: 1 / 0)
+    assert failing("p", SNAPSHOT, ["pu.vendor"]) == []
+
+
+def test_a_person_kept_to_part_of_the_data_is_not_shown_them():
+    runner = SimpleNamespace(graph_rules=lambda *_: [RULE])
+    tables = SimpleNamespace(ranked=("pu.vendor",), tables=frozenset({"pu.vendor"}))
+    whole = QuestionRunner._with_rules(runner, "p", EVERYTHING, SNAPSHOT.model_copy(), tables)
+    assert whole._document_rules == [RULE]
+    part = QuestionRunner._with_rules(runner, "p", object(), SNAPSHOT.model_copy(), tables)
+    assert part._document_rules == []

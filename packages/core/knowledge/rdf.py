@@ -201,6 +201,11 @@ def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
         if concept.description:
             g.add((node, SKOS.definition, Literal(concept.description, lang=base)))
         _forms(g, node, concept.i18n, (SKOS.prefLabel, RDFS.label), SKOS.definition, SKOS.altLabel)
+        for parent in concept.broader:
+            # A kind of a broader concept: every instance of it is one of that (OWL), and
+            # its meaning narrower (SKOS).
+            g.add((node, RDFS.subClassOf, concept_class(snapshot, parent)))
+            g.add((node, SKOS.broader, concept_class(snapshot, parent)))
         if concept.source:
             g.add((node, KN.definedIn, Literal(concept.source)))
         if snapshot.identifier_format == "legacy":

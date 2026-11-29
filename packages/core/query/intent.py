@@ -46,6 +46,7 @@ def system() -> str:
         "query/intent/code-sets",
         "query/intent/defined-terms",
         "query/intent/concepts",
+        "query/intent/document-rules",
     )
 
 
@@ -59,6 +60,7 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
         *([] if code_set_list(snapshot) else ["query/intent/code-sets"]),
         *([] if any(t.structure for t in snapshot.terms) else ["query/intent/defined-terms"]),
         *([] if concept_columns(snapshot) else ["query/intent/concepts"]),
+        *([] if snapshot._document_rules else ["query/intent/document-rules"]),
     ]
     sent = without("query/intent/system-all", *left_out)
     if snapshot.identifier_format == "scoped-v1":
@@ -254,6 +256,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         "code_lists": codes,
         **({"code_sets": sets} if (sets := code_set_list(snapshot)) else {}),
         **({"alike": groups} if groups else {}),
+        **({"document_rules": rules} if (rules := snapshot._document_rules) else {}),
     }
 
 
@@ -279,17 +282,38 @@ CONCEPT_SYNONYMS = 5
 def concepts_shown(
     snapshot: KnowledgeSnapshot, things: dict[tuple[str, str], dict[str, str]]
 ) -> list[dict[str, Any]]:
-    """The concepts a shown column is of, each by its name, label and a few other names."""
+    """The concepts a shown column is of, each by its name, label and a few other names,
+    and the broader concepts it is a kind of (Concept.broader), themselves shown: a
+    question asking by the broader word (라이선스) reads the narrower ones shown as it."""
+    by_name = {c.name: c for c in snapshot.concepts}
     named = {v for kinds in things.values() for v in kinds.values()}
+    shown = set(named)
+    for name in sorted(named):
+        shown.update(b for b in ancestors(snapshot, name) if b in by_name)
     return [
         {
             "name": c.name,
             "label": c.label,
             **({"synonyms": c.synonyms[:CONCEPT_SYNONYMS]} if c.synonyms else {}),
+            **({"kind_of": [b for b in c.broader if b in by_name]} if c.broader else {}),
         }
         for c in sorted(snapshot.concepts, key=lambda c: c.name)
-        if c.name in named
+        if c.name in shown
     ]
+
+
+def ancestors(snapshot: KnowledgeSnapshot, concept: str) -> list[str]:
+    """The broader concepts `concept` is a kind of, near ones first, each once."""
+    parents = {c.name: c.broader for c in snapshot.concepts}
+    found: list[str] = []
+    todo = list(parents.get(concept, []))
+    while todo:
+        name = todo.pop(0)
+        if name in found or name == concept:
+            continue
+        found.append(name)
+        todo += parents.get(name, [])
+    return found
 
 
 def code_sets_of(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:

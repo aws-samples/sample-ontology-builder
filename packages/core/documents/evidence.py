@@ -221,7 +221,8 @@ def evidence_sparql(
 ) -> str:
     """The statements of `graphs` about `entities` or defining `words`, with their quotes;
     and those about an entity linked to one of `items` (a knowledge table, column or metric:
-    a link taken, or one of `related` at RELATED_EVIDENCE or surer)."""
+    a link taken: a `related` one, unsure by its kind, is a project graph's candidate alone,
+    and the extra branch made each read 12-16 s on Neptune, 2026-11-29)."""
     for iri in [*graphs, *entities, *items]:
         if not _IRI.match(iri):
             raise ValueError(f"not an IRI of ours: {iri!r}")
@@ -240,9 +241,8 @@ def evidence_sparql(
     if items:
         linked = " ".join(f"<{i}>" for i in items)
         ways.append(
-            f"{{ VALUES ?item {{ {linked} }} ?link kn:target ?item . ?named kn:link ?link . "
-            f'{{ ?link kn:status "accepted" }} UNION {{ ?link kn:relation "related" ; '
-            f"kn:confidence ?sure . FILTER(?sure >= {RELATED_EVIDENCE}) }} "
+            f"{{ VALUES ?item {{ {linked} }} ?link kn:target|kn:targetTable ?item . "
+            f'?link kn:status "accepted" . ?named kn:link ?link . '
             f"?node kn:about ?named . BIND(?named AS ?of) }}"
         )
     if not ways or not graphs:

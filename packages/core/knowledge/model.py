@@ -544,6 +544,10 @@ class Concept(Persisted):
     # The business meaning it is one of (Meaning, knowledge/meanings.py): a person linked
     # it, with evidence and scope. Additive: a release that does not know it keeps it.
     meaning_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The broader concepts it is a kind of (rdfs:subClassOf): a device record is a kind of
+    # 단말, a KME license of 라이선스. A person's (or an approved proposal's), never the
+    # analysis's; acyclic (edit.py). Additive: a release that does not know it keeps it.
+    broader: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class ConceptRelation(Persisted):
@@ -1025,6 +1029,10 @@ class KnowledgeSnapshot(Persisted):
     # (knowledge/document_definitions.DocumentDefinition), as the question's person may
     # read them: asked back (query/definition_choice.py). Never stored or sent.
     _document_definitions: list[Any] = PrivateAttr(default_factory=list)
+    # What the documents state about the question's tables, read off the graph before the
+    # question is written (application.questions: graph rules): each {document, kind,
+    # about, says}. Shown to the writer as `document_rules` (core.query.intent).
+    _document_rules: list[dict[str, str]] = PrivateAttr(default_factory=list)
     # The columns whose value labels a document gave (with_document_labels): table.column
     # -> the document. Never stored or sent.
     _document_labels: dict[str, str] = PrivateAttr(default_factory=dict)

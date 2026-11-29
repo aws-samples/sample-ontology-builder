@@ -213,6 +213,8 @@ class ConceptUpdate(BaseModel):
     concept: str
     label: str | None = None
     synonyms: list[str] | None = None
+    # The broader concepts it is a kind of (Concept.broader); [] says none.
+    broader: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ConceptAdd(BaseModel):
@@ -222,6 +224,7 @@ class ConceptAdd(BaseModel):
     synonyms: list[str] = []
     description: str = ""
     source: str = ""
+    broader: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class RelationTypeAdd(BaseModel):
@@ -1277,6 +1280,8 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
         case ConceptUpdate():
             concept = _concept(snapshot, change.concept)
             fields = change.model_dump(exclude={"kind", "concept"}, exclude_none=True)
+            if change.broader is not None:
+                _broader_holds(snapshot, change.concept, change.broader)
             return _replace_concept(snapshot, concept.model_copy(update=fields))
         case ConceptAdd():
             if any(c.name == change.name for c in snapshot.concepts):
@@ -1290,6 +1295,8 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     return snapshot
                 raise EditError(f"이미 있는 개념 {change.name}")
             added = Concept(**change.model_dump(exclude={"kind"}))
+            if added.broader:
+                _broader_holds(snapshot, added.name, added.broader)
             return _with_concepts(snapshot, [*snapshot.concepts, added])
         case ConceptRemove():
             _concept(snapshot, change.concept)
@@ -1989,3 +1996,23 @@ def _meanings(
     except ValueError as error:
         raise EditError(str(error)) from error
     return updated
+
+
+def _broader_holds(snapshot: KnowledgeSnapshot, concept: str, broader: list[str]) -> None:
+    """Each broader concept is one the knowledge holds, and none is the concept or one of
+    its own kinds (the hierarchy stays acyclic)."""
+    names = {c.name for c in snapshot.concepts}
+    unknown = [b for b in broader if b not in names]
+    if unknown:
+        raise EditError(f"{concept}: 없는 상위 개념 {', '.join(unknown)}")
+    parents = {c.name: c.broader for c in snapshot.concepts}
+    parents[concept] = list(broader)
+    seen: set[str] = set()
+    todo = list(broader)
+    while todo:
+        name = todo.pop()
+        if name == concept:
+            raise EditError(f"{concept}: 상위 개념이 자기 자신으로 돌아옵니다")
+        if name not in seen:
+            seen.add(name)
+            todo += parents.get(name, [])

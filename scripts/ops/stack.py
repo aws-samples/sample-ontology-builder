@@ -53,6 +53,10 @@ def add(commands: Commands) -> None:
         "--only", choices=["synonyms", "terms"], help="one kind of proposal; both without it"
     )
     naming.set_defaults(handler=links_synonyms)
+    layering = commands.add_parser("hierarchy-propose")
+    layering.add_argument("--apply", action="store_true", help="propose; without, only list")
+    layering.add_argument("--project", required=True, help="the project")
+    layering.set_defaults(handler=hierarchy_propose)
     commands.add_parser("search-smoke").set_defaults(handler=search_smoke)
     retokenizing = commands.add_parser("search-retokenize")
     retokenizing.add_argument("--apply", action="store_true", help="rewrite; without, only list")
@@ -624,6 +628,59 @@ def links_synonyms(args: argparse.Namespace) -> None:
         DynamoChangeRepository(settings.table_name).put(change_set)
         said[title] = f"{len(changes)} {change_set.id}"
     print(json.dumps(said, ensure_ascii=False), "" if args.apply else "(dry run)")
+
+
+def hierarchy_propose(args: argparse.Namespace) -> None:
+    """The business layer of the project's ontology proposed (core.knowledge.hierarchy):
+    the broader concepts over the analysis's record kinds, from its concepts and the kinds
+    its documents speak of; listed, and with --apply one pending change set."""
+    from knoria_ops import deployed_settings
+
+    from adapters.models.bedrock import model_client
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.documents.document_store import load_analysis
+    from application.knowledge.change_store import new_change_set
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.knowledge.hierarchy import propose
+
+    settings = deployed_settings()
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    active = DynamoKnowledgeRepository(settings.table_name).active(args.project)
+    if active is None:
+        sys.exit("The project has no knowledge applied")
+    snapshot = load_snapshot(artifacts, active)
+    files = S3DocumentFiles(settings.document_bucket)
+    kinds = []
+    for document in DynamoDocumentRepository(settings.table_name).list(args.project):
+        if document.status != "analyzed" or not document.analysis_version:
+            continue
+        analysis = load_analysis(files, args.project, document.id, document.analysis_version)
+        labels = {c.name: c.label for c in analysis.class_proposals}
+        kinds += [
+            (labels.get(e.concept, e.concept), e.name)
+            for e in analysis.entities
+            if e.proposed_concept
+        ]
+    changes, evidence = propose(snapshot, kinds, model_client().converse, settings.llm_model_id)
+    for n, change in enumerate(changes):
+        print(change.model_dump_json(exclude_none=True)[:300], evidence.get(n, [])[:2])
+    if not args.apply or not changes:
+        print(json.dumps({"changes": len(changes)}), "" if args.apply else "(dry run)")
+        return
+    change_set = new_change_set(
+        args.project,
+        changes,
+        title="온톨로지의 업무 개념 층",
+        author="operator",
+        base_version=snapshot.version,
+        origin="hierarchy",
+        evidence_by_change=evidence,
+    )
+    DynamoChangeRepository(settings.table_name).put(change_set)
+    print(json.dumps({"changes": len(changes), "change_set": change_set.id}))
 
 
 def search_retokenize(args: argparse.Namespace) -> None:
