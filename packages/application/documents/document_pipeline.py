@@ -1377,7 +1377,7 @@ class DocumentPipeline:
         """The published analysis's entities linked to the active knowledge, kept beside it,
         and its graph written again with them: how many links were taken, proposed, and
         how many entities were left unjudged."""
-        from application.documents.entity_links import link_analysis, links_key
+        from application.documents.entity_links import instances_of, link_analysis, links_key
         from application.knowledge.knowledge_search import records
 
         document = self.documents.get(project_id, document_id)
@@ -1400,6 +1400,9 @@ class DocumentPipeline:
             self.model_id,
             self._base(project_id),
         )
+        # The rows of the data the entities judged a kind of a concept are (its lookup).
+        rows = instances_of(analysis, found, snapshot, self._lookup(snapshot))
+        found = found.model_copy(update={"instances": {e: list(r) for e, r in rows.items()}})
         current = self.documents.get(project_id, document_id)
         if current is None or current.analysis_version != version:
             return {"document": document_id, "skipped": "analyzed again"}
@@ -1411,9 +1414,20 @@ class DocumentPipeline:
             # What a statement of its graph may be read for now: the knowledge items its
             # entities are linked to too (evidence_index), so an answer reading one asks it.
             membership = graph_membership(graph, project_id, document_id, version)
-            self.documents.put_if_current(current.model_copy(update={"evidence_index": membership}))
+            # The concepts it names instances of, its judged ones counted too: an answer
+            # about an instance reads the documents naming that concept's (evidence).
+            kinds = {
+                x.entity: x.item
+                for x in found.links
+                if x.relation == "kind_of" and x.entity in found.instances
+            }
+            counted = Counter(e.concept for e in analysis.entities) + Counter(kinds.values())
+            self.documents.put_if_current(
+                current.model_copy(update={"evidence_index": membership, "concepts": dict(counted)})
+            )
         return {
             "document": document_id,
+            "instances": len(found.instances),
             "accepted": sum(link.status == "accepted" for link in found.links),
             "proposed": sum(link.status == "proposed" for link in found.links),
             "unjudged": len(found.unjudged),

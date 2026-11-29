@@ -74,6 +74,21 @@ def connections(
         original = origins.get(entity.id)
         concept = concepts.get(entity.concept)
         resolved = resolve_link(entity, project, catalog, document_id=document.origin_id, own=own)
+        judged_row = (judged.instances.get(entity.id) if judged else None) or []
+        if resolved.by == "document" and len(judged_row) == 2:
+            # The row its judged kind's lookup found it to be: the kind its link says.
+            concept = concepts.get(
+                next(
+                    (
+                        x.item
+                        for x in judged.links  # type: ignore[union-attr]
+                        if x.entity == entity.id and x.relation == "kind_of"
+                    ),
+                    "",
+                )
+            )
+            found = EntityLink(iri=judged_row[0], by="key", reason=judged_row[1])
+            entity = entity.model_copy(update={"link": found})
         looked_up = bool(
             concept and resolved.by == "document" and _looked_up(entity.link, project, concept)
         )

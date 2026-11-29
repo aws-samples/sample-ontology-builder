@@ -339,3 +339,90 @@ def test_a_thing_two_documents_name_and_the_data_is_about_is_proposed_as_a_term(
     assert [r.table for r in change.term.refers] == ["jai.devices"]
     assert change.term.meaning == "Zeno E-SYNC는 펌웨어 업데이트를 관리한다."
     assert evidence == {0: ["a", "b"]}
+
+
+def test_an_entity_judged_one_of_a_concept_is_the_row_its_name_finds():
+    """강남점 judged one 매장: looked up by its name in the store table, the one row found is
+    it; 판교점, whose name finds two rows, and one not judged a kind, are none."""
+    from application.documents.entity_links import instances_of
+    from core.analysis.athena import QueryResult
+    from core.knowledge.concepts import entity_iri
+    from core.knowledge.model import ConceptBinding
+
+    store = TableKnowledge(
+        id="dvd.store",
+        source_id="dvd",
+        database="dvd",
+        name="store",
+        columns=[
+            ColumnKnowledge(name="store_id", type="int", role="identifier"),
+            ColumnKnowledge(name="store_name", type="string", role="dimension"),
+        ],
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [store],
+            "concepts": [
+                Concept(
+                    name="store",
+                    label="매장",
+                    identifiers=["dvd.store.store_id"],
+                    bindings=[
+                        ConceptBinding(
+                            table="dvd.store", columns=["store_id"], identity=True, aligned=True
+                        )
+                    ],
+                )
+            ],
+        }
+    )
+    entities = [
+        DocumentEntity(
+            id=f"e{n}",
+            name=name,
+            concept="branch",
+            mentions=[Evidence(segment=0, start=0, end=len(name), quote=name)],
+        )
+        for n, name in enumerate(["강남점", "판교점", "본사"])
+    ]
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="ops",
+        version=1,
+        created_at=datetime.now(UTC),
+        model="m",
+        prompt_version="v",
+        entities=entities,
+    )
+    found = DocumentLinks(
+        project_id="p",
+        document_id="ops",
+        analysis_version=1,
+        knowledge_version=3,
+        model="m",
+        created_at=datetime.now(UTC),
+        links=[
+            {
+                "entity": e,
+                "kind": "concept",
+                "item": "store",
+                "relation": "kind_of",
+                "confidence": 0.9,
+                "status": "accepted",
+            }
+            for e in ("e0", "e1")
+        ],
+    )
+    asked = []
+
+    def run(lookup):
+        asked.append(lookup.sql)
+        return QueryResult(
+            columns=lookup.columns,
+            rows=[["1", "강남점"], ["2", "판교점"], ["3", "판교점"]],
+            scanned_bytes=0,
+        )
+
+    tied = instances_of(analysis, found, snapshot, run)
+    assert tied == {"e0": (entity_iri("p", "store", ["1"]), "store.store_name = 강남점")}
+    assert len(asked) == 1 and "본사" not in asked[0]

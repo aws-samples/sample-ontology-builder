@@ -101,6 +101,12 @@ class DocumentLinks(BaseModel):
     links: list[Link] = []
     # Entities whose batch the model did not answer: judged again by the next run.
     unjudged: list[str] = []
+    # The rows of the data some entities are (entity id -> [instance IRI, what matched]):
+    # one judged a kind of a concept and found by its own names in the concept's identity
+    # table (application.documents.entity_links.instances_of).
+    instances: dict[str, list[str]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
 
 class LinksFailed(RuntimeError):

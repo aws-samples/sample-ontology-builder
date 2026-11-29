@@ -493,6 +493,7 @@ def links_backfill(args: argparse.Namespace) -> None:
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from adapters.persistence.repository import DynamoProjectRepository
     from adapters.persistence.search_backends import backend, search_index
+    from adapters.persistence.source_store import DynamoSourceRepository
     from adapters.warehouse.analysis import source_query
     from application.documents.document_pipeline import DocumentPipeline
     from application.knowledge.knowledge_search import KnowledgeSearch
@@ -523,6 +524,7 @@ def links_backfill(args: argparse.Namespace) -> None:
         model_client=document_client,
         languages=lambda project_id: knowledge_languages(project_store, project_id),
         knowledge_lookup=lambda snapshot, text, kinds: lookup.lookup(snapshot, text, kinds, size=8),
+        sources=DynamoSourceRepository(settings.table_name),
     )
     if args.project:
         projects = [args.project]
