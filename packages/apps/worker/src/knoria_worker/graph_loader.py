@@ -70,21 +70,14 @@ def load_modules(
     names, destinations = manifest_names(manifest)
     if registry is not None:
         registry.add(manifest.project_id, [*names.values(), *destinations])
-    present = set()
-    for start in range(0, len(names), 64):
-        selected = list(names.values())[start : start + 64]
-        values = " ".join(f"<{name}>" for name in selected)
-        present.update(
-            row["g"]["value"]
-            for row in graph.select(
-                endpoint,
-                f"SELECT DISTINCT ?g WHERE {{ VALUES ?g {{ {values} }} GRAPH ?g {{ ?s ?p ?o }} }}",
-            )
-        )
+    # The modules loaded before, by the reader the project's erasure uses: 64 names a query
+    # under the 20-second read timed out on a project of 79 documents (2026-11-29, two
+    # versions left unloaded).
+    loaded = present(endpoint, names.values())
     for kind, modules in manifest.graphs.items():
         for module in modules:
             name = names[kind, module.digest]
-            if name in present:
+            if name in loaded:
                 continue
             expected = f"projects/{manifest.project_id}/knowledge/graph-modules/{module.digest}.nt"
             if module.key != expected:
@@ -101,7 +94,7 @@ def load_modules(
             if len(update.encode()) > 32 * 1024**2:
                 raise ValueError("RDF module exceeds the atomic publication limit")
             graph.update(endpoint, update)
-            present.add(name)
+            loaded.add(name)
     updates = []
     for kind, modules in manifest.graphs.items():
         destination = graph_name(manifest.project_id, f"{kind}/v{manifest.version:04d}")
@@ -299,5 +292,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except Exception as error:
         log.exception("handler failed")
         repo.put_version(version.model_copy(update={"graph_error": str(error)[:1000]}))
-        return {"loaded": False, "error": str(error)[:500]}
+        # A version's load is started without waiting (graph_loader): raised, Lambda calls
+        # it again (a load is idempotent: modules inserted once, version graphs rebuilt);
+        # returned, one slow read left the version unloaded for good.
+        raise
     return {"loaded": True, "triples": json.dumps(counts)}
