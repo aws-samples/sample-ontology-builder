@@ -181,7 +181,12 @@ export function ConceptMap({
       bounds={layout.bounds}
       label={t('conceptMap.label')}
       whole
-      defs={<ArrowMarker id="concept-arrow" />}
+      defs={
+        <>
+          <ArrowMarker id="concept-arrow" />
+          <ArrowMarker id="concept-kind" hollow />
+        </>
+      }
       hint={
         !tables.length
           ? t('conceptMap.documentHint')
@@ -212,7 +217,13 @@ export function ConceptMap({
               edge,
               edge.kind === 'relation' && reverse.has(`${edge.target.id}>${edge.source.id}`),
             )}
-            markerEnd={edge.kind === 'relation' ? 'url(#concept-arrow)' : undefined}
+            markerEnd={
+              edge.kind === 'relation'
+                ? 'url(#concept-arrow)'
+                : edge.kind === 'broader'
+                  ? 'url(#concept-kind)'
+                  : undefined
+            }
             // Drawn in along its length: only a solid relation (a dashed line keeps its dashes).
             pathLength={edge.kind === 'relation' && edge.link?.measured !== false ? 1 : undefined}
             style={
@@ -221,6 +232,14 @@ export function ConceptMap({
                 : undefined
             }
           >
+            {edge.kind === 'broader' && (
+              <title>
+                {t('graphLegend.kindOf', {
+                  narrower: shownLabel(info.get(edge.source.ref)?.concept ?? {}, edge.source.ref),
+                  broader: shownLabel(info.get(edge.target.ref)?.concept ?? {}, edge.target.ref),
+                })}
+              </title>
+            )}
             {edge.link && (
               <title>
                 {[

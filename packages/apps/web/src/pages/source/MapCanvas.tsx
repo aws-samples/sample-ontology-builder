@@ -156,7 +156,8 @@ export function MapCanvas({
 }
 
 /** The arrowhead a join ends with, on the table many rows point to. */
-export function ArrowMarker({ id }: { id: string }) {
+/** An edge's head; `hollow`: an open triangle, a kind of the concept it points to. */
+export function ArrowMarker({ id, hollow = false }: { id: string; hollow?: boolean }) {
   return (
     <marker
       id={id}
@@ -167,7 +168,7 @@ export function ArrowMarker({ id }: { id: string }) {
       markerHeight="7"
       orient="auto-start-reverse"
     >
-      <path d="M 0 1 L 9 5 L 0 9 z" className="map-arrow" />
+      <path d="M 0 1 L 9 5 L 0 9 z" className={hollow ? 'map-arrow hollow' : 'map-arrow'} />
     </marker>
   );
 }
