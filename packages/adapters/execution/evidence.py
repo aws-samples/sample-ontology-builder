@@ -164,7 +164,7 @@ def asked_reader(
 # What a question is read with of the documents: their rules, definitions and computations
 # about its tables, at most RULES; read within RULES_DEADLINE (the question waits for it).
 RULES = 8
-RULES_DEADLINE = 6
+RULES_DEADLINE = 3
 RULE_KINDS = frozenset({"rule", "definition", "metric"})
 
 

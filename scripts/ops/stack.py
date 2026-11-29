@@ -62,6 +62,10 @@ def add(commands: Commands) -> None:
     layering.add_argument("--apply", action="store_true", help="propose; without, only list")
     layering.add_argument("--project", required=True, help="the project")
     layering.set_defaults(handler=hierarchy_propose)
+    quality = commands.add_parser("graph-quality")
+    quality.add_argument("--project", required=True, help="the project")
+    quality.add_argument("--save", action="store_true", help="keep the report beside the version")
+    quality.set_defaults(handler=graph_quality)
     commands.add_parser("search-smoke").set_defaults(handler=search_smoke)
     retokenizing = commands.add_parser("search-retokenize")
     retokenizing.add_argument("--apply", action="store_true", help="rewrite; without, only list")
@@ -688,6 +692,51 @@ def hierarchy_propose(args: argparse.Namespace) -> None:
     )
     DynamoChangeRepository(settings.table_name).put(change_set)
     print(json.dumps({"changes": len(changes), "change_set": change_set.id}))
+
+
+def graph_quality(args: argparse.Namespace) -> None:
+    """The project's whole graph (the active knowledge's ontology and every analyzed
+    document's graph, links included) validated against its SHACL quality shapes
+    (application.knowledge.graph_quality): each shape's findings and a few examples;
+    with --save, the report kept beside the knowledge version."""
+    from knoria_ops import deployed_settings
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from adapters.persistence.repository import DynamoProjectRepository
+    from application.documents.document_pipeline import graph_key
+    from application.knowledge.graph_quality import report_key, summary, validated
+    from application.knowledge.knowledge_store import load_snapshot
+    from application.projects.repository import knowledge_languages
+
+    settings = deployed_settings()
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    active = DynamoKnowledgeRepository(settings.table_name).active(args.project)
+    if active is None:
+        sys.exit("The project has no knowledge applied")
+    snapshot = load_snapshot(artifacts, active)
+    files = S3DocumentFiles(settings.document_bucket)
+    documents = [
+        d
+        for d in DynamoDocumentRepository(settings.table_name).list(args.project)
+        if d.status == "analyzed" and d.analysis_version
+    ]
+    graphs = []
+    for document in documents:
+        try:
+            graphs.append(files.get_json(graph_key(document, document.analysis_version or 0)))
+        except Exception as error:
+            print(document.id, f"no graph: {type(error).__name__}")
+    languages = list(
+        knowledge_languages(DynamoProjectRepository(settings.table_name), args.project)
+    )
+    found = validated(snapshot, languages, graphs)
+    for finding in found.findings:
+        print(finding.shape, finding.count, finding.message, finding.examples[:3])
+    if args.save:
+        artifacts.put_json(report_key(args.project, snapshot.version), found.model_dump_json())
+    print(json.dumps(summary(found), ensure_ascii=False))
 
 
 def search_retokenize(args: argparse.Namespace) -> None:
