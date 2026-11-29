@@ -49,6 +49,9 @@ def add(commands: Commands) -> None:
     naming = commands.add_parser("links-synonyms")
     naming.add_argument("--apply", action="store_true", help="propose; without, only list")
     naming.add_argument("--project", required=True, help="the project")
+    naming.add_argument(
+        "--only", choices=["synonyms", "terms"], help="one kind of proposal; both without it"
+    )
     naming.set_defaults(handler=links_synonyms)
     commands.add_parser("search-smoke").set_defaults(handler=search_smoke)
     retokenizing = commands.add_parser("search-retokenize")
@@ -589,8 +592,16 @@ def links_synonyms(args: argparse.Namespace) -> None:
             analysis = load_analysis(files, args.project, document.id, document.analysis_version)
             read.append((analysis, links))
     proposals = [
-        ("문서가 쓰는 다른 이름", *proposed_synonyms(snapshot, read)),
-        ("여러 문서가 함께 말하는 것", *proposed_terms(snapshot, read)),
+        *(
+            [("문서가 쓰는 다른 이름", *proposed_synonyms(snapshot, read))]
+            if args.only != "terms"
+            else []
+        ),
+        *(
+            [("여러 문서가 함께 말하는 것", *proposed_terms(snapshot, read))]
+            if args.only != "synonyms"
+            else []
+        ),
     ]
     said: dict[str, int | str] = {}
     for title, changes, evidence in proposals:
