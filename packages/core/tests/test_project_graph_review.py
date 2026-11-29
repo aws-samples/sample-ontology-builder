@@ -160,3 +160,86 @@ def test_versioned_codes_and_conflicting_same_scope_definitions_are_all_preserve
         ("v1", "One", "Available"),
         ("v1", "Two", "Active"),
     }
+
+
+def test_a_key_the_publish_found_in_the_data_ties_the_entity_to_its_row():
+    """A key no catalog lists (identity keys rarely are) but the publish's lookup found in
+    the data stays the entity's identity under the concept's rule now; one under another
+    rule, or the model's own words, does not."""
+    from core.documents.model import (
+        Document,
+        DocumentEntity,
+        EntityLink,
+        Evidence,
+    )
+    from core.knowledge.concepts import entity_iri
+    from core.project_graph.projection import source_projection
+
+    text = "단말 R58N 은 JFM에 등록되어 있다."
+    segment = Segment(index=0, kind="section", text=text)
+    mention = Evidence(segment=0, start=3, end=7, quote="R58N")
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id="jfm.devices",
+                source_id="jfm",
+                database="jfm",
+                name="devices",
+                columns=[ColumnKnowledge(name="serial", type="string")],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        metrics=[],
+        concepts=[
+            Concept(
+                name="device",
+                label="단말",
+                identifiers=["jfm.devices.serial"],
+                bindings=[
+                    ConceptBinding(
+                        table="jfm.devices", columns=["serial"], identity=True, aligned=True
+                    )
+                ],
+            )
+        ],
+    )
+    row = entity_iri("p", "device", ["R58N"])
+
+    def tied(found: EntityLink) -> list[str]:
+        entity = DocumentEntity(
+            id="e1", name="R58N", concept="device", mentions=[mention], link=found
+        )
+        analysis = DocumentAnalysis(
+            project_id="p",
+            document_id="memo",
+            version=1,
+            created_at=datetime.now(UTC),
+            model="stored",
+            prompt_version="stored",
+            entities=[entity],
+        )
+        document = Document(
+            id="memo",
+            project_id="p",
+            name="memo.md",
+            media_type="text/markdown",
+            uploaded_by="u",
+            uploaded_at=datetime.now(UTC),
+            analysis_version=1,
+        )
+        graph = source_projection(document, analysis, [segment])
+        linked = connections(graph, snapshot, analysis)
+        return [e.object for e in linked.links if e.kind == "entity_identity"]
+
+    assert tied(EntityLink(iri=row, by="key", reason="jfm.devices.serial R58N")) == [
+        graph_id("p", "entity", row)
+    ]
+    # Read by the model, or under a rule the concept no longer has: no identity.
+    assert tied(EntityLink(iri=row, by="key", model_read=True)) == []
+    other = entity_iri("p", "device", ["R58N"], scope="old")
+    assert tied(EntityLink(iri=other, by="key")) == []
