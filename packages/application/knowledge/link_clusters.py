@@ -111,6 +111,10 @@ def proposed_terms(
                     source="document-links",
                     added_by="document-links",
                     added_at=now,
+                    # A thing the documents name, about these tables: no service or
+                    # group of them (concept_roles.scope_terms). Read as one, nine such
+                    # terms made the services a question is asked back with.
+                    describes_tables=True,
                 )
             )
         )
