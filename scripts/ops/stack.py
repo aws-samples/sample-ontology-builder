@@ -46,6 +46,10 @@ def add(commands: Commands) -> None:
     linking.add_argument("--apply", action="store_true", help="judge; without, only count")
     linking.add_argument("--project", help="one project; every project without it")
     linking.set_defaults(handler=links_backfill)
+    naming = commands.add_parser("links-synonyms")
+    naming.add_argument("--apply", action="store_true", help="propose; without, only list")
+    naming.add_argument("--project", required=True, help="the project")
+    naming.set_defaults(handler=links_synonyms)
     commands.add_parser("search-smoke").set_defaults(handler=search_smoke)
     retokenizing = commands.add_parser("search-retokenize")
     retokenizing.add_argument("--apply", action="store_true", help="rewrite; without, only list")
@@ -549,6 +553,56 @@ def links_backfill(args: argparse.Namespace) -> None:
                 for k in ("accepted", "proposed", "unjudged"):
                     totals[k] += said.get(k, 0)
     print(json.dumps(totals), "" if args.apply else "(dry run)")
+
+
+def links_synonyms(args: argparse.Namespace) -> None:
+    """The other names the project's documents give its knowledge items (links taken as
+    the same, application.knowledge.link_synonyms), listed; with --apply, proposed as one
+    pending change set an editor applies or not."""
+    from knoria_ops import deployed_settings
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.documents.document_store import load_analysis
+    from application.documents.entity_links import load_links
+    from application.knowledge.change_store import new_change_set
+    from application.knowledge.knowledge_store import load_snapshot
+    from application.knowledge.link_synonyms import proposed_synonyms
+
+    settings = deployed_settings()
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    active = DynamoKnowledgeRepository(settings.table_name).active(args.project)
+    if active is None:
+        sys.exit("The project has no knowledge applied")
+    snapshot = load_snapshot(artifacts, active)
+    files = S3DocumentFiles(settings.document_bucket)
+    read = []
+    for document in DynamoDocumentRepository(settings.table_name).list(args.project):
+        if document.status != "analyzed" or not document.analysis_version:
+            continue
+        links = load_links(files, args.project, document.id, document.analysis_version)
+        if links is not None:
+            analysis = load_analysis(files, args.project, document.id, document.analysis_version)
+            read.append((analysis, links))
+    changes, evidence = proposed_synonyms(snapshot, read)
+    for n, change in enumerate(changes):
+        print(change.model_dump_json(exclude_none=True), evidence.get(n, []))
+    if not args.apply or not changes:
+        print(json.dumps({"changes": len(changes)}), "" if args.apply else "(dry run)")
+        return
+    change_set = new_change_set(
+        args.project,
+        changes,
+        title="문서가 쓰는 다른 이름",
+        author="operator",
+        base_version=snapshot.version,
+        origin="document-links",
+        evidence_by_change={n: [f"document:{d}" for d in ds] for n, ds in evidence.items()},
+    )
+    DynamoChangeRepository(settings.table_name).put(change_set)
+    print(json.dumps({"changes": len(changes), "change_set": change_set.id}))
 
 
 def search_retokenize(args: argparse.Namespace) -> None:

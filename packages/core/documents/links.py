@@ -140,8 +140,8 @@ def judge(
 ) -> list[Link]:
     """The links of `entities` (one call): each judgement of one of its own candidates,
     taken at ACCEPT or above when it is `same` or `kind_of`, else proposed. A judgement of
-    an entity or candidate not asked about is dropped; one `same` of a kind its candidate
-    cannot be (a concept is a kind, not a thing) is read as `kind_of`."""
+    an entity or candidate not asked about is dropped. `same` of a concept: the document
+    speaks of the kind itself under another name (a synonym the concept may take)."""
     if not entities:
         return []
     by_ref = {e.ref: e for e in entities}
@@ -165,9 +165,7 @@ def judge(
                     if not 0 <= j.candidate < len(entity.candidates):
                         continue
                     c = entity.candidates[j.candidate]
-                    relation = (
-                        "kind_of" if j.relation == "same" and c.kind == "concept" else j.relation
-                    )
+                    relation = j.relation
                     taken = relation in {"same", "kind_of"} and j.confidence >= ACCEPT
                     links.append(
                         Link(

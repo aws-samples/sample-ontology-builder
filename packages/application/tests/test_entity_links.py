@@ -78,7 +78,8 @@ def test_a_sure_same_is_taken_a_concept_is_a_kind_and_the_unsure_are_proposed():
         answered(("e1", [{"candidate": 0, "relation": "same", "confidence": 0.9}])),
         "m",
     )
-    assert (kind.relation, kind.status) == ("kind_of", "accepted")
+    # Of a concept, `same` is the kind itself under another name (a synonym to propose).
+    assert (kind.relation, kind.status) == ("same", "accepted")
 
 
 def test_two_sure_sames_of_one_entity_are_left_to_a_person():
@@ -191,3 +192,57 @@ def test_the_links_are_in_the_documents_graph_under_the_knowledges_own_iris():
     # A proposal is said with how sure, never as a match.
     assert concept_class(SNAPSHOT, "license") not in set(g.objects(entity_iri, SKOS.relatedMatch))
     assert len(list(g.objects(entity_iri, URIRef("urn:knoria:vocab#link")))) == 2
+
+
+def test_the_names_documents_call_an_item_by_are_proposed_to_it_once():
+    """영수증 in one document and 청구서 in another, both taken as the concept: one change
+    proposing both, with the documents saying them; a name it holds is not proposed."""
+    from application.knowledge.link_synonyms import proposed_synonyms
+
+    invoice = Concept(name="invoice", label="청구서", synonyms=["bill"])
+    snapshot = SNAPSHOT.model_copy(update={"concepts": [invoice]})
+
+    def said(document, name, relation="same", status="accepted"):
+        analysis = DocumentAnalysis(
+            project_id="p",
+            document_id=document,
+            version=1,
+            created_at=datetime.now(UTC),
+            model="m",
+            prompt_version="v",
+            entities=[DocumentEntity(id="e1", name=name, concept="doc", mentions=[MENTION])],
+        )
+        links = DocumentLinks(
+            project_id="p",
+            document_id=document,
+            analysis_version=1,
+            knowledge_version=3,
+            model="m",
+            created_at=datetime.now(UTC),
+            links=[
+                {
+                    "entity": "e1",
+                    "kind": "concept",
+                    "item": "invoice",
+                    "relation": relation,
+                    "confidence": 0.9,
+                    "status": status,
+                },
+            ],
+        )
+        return analysis, links
+
+    changes, evidence = proposed_synonyms(
+        snapshot,
+        [
+            said("a", "영수증"),
+            said("b", "Invoice"),
+            said("c", "청구서"),  # its own label
+            said("d", "Receipt", status="proposed"),  # not taken
+            said("e", "강남점", relation="kind_of"),  # an instance, not a name of it
+        ],
+    )
+    [change] = changes
+    # "Invoice" is its own name (normalised): only 영수증 is new, said by document a.
+    assert change.kind == "concept.update" and change.synonyms == ["bill", "영수증"]
+    assert evidence == {0: ["a"]}
