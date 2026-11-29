@@ -28,7 +28,7 @@ export function EntryFrame({
       <LineField />
       <header className="entry-header">
         <span className="brand">
-          <img src="/brand-mark.svg" alt="" />
+          <KnowledgeMark drawing={false} />
           <span>Knoria</span>
         </span>
         <LanguageMenu />

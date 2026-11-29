@@ -32,6 +32,7 @@ import { DeleteConversationDialog } from './DeleteConversationDialog';
 import { DeleteConversationsDialog } from './DeleteConversationsDialog';
 import { RenameConversationDialog } from './RenameConversationDialog';
 import './conversation-sidebar.css';
+import { KnowledgeMark } from '../../components/KnowledgeMark';
 
 function LastSpoken({ iso }: { iso: string }) {
   const at = new Date(iso);
@@ -142,7 +143,7 @@ export function ConversationMenu({
     <div ref={ref} className="conversation-sidebar-content" onKeyDown={walk}>
       <div className="sidebar-brand-row">
         <Link className="brand" to="/" aria-label="Knoria" onClick={close}>
-          <img src="/brand-mark.svg" alt="" />
+          <KnowledgeMark drawing={false} />
           <span>Knoria</span>
         </Link>
         {!inDrawer && (

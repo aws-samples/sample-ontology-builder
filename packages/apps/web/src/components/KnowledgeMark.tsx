@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { LINES, MESH, NODES } from './brand-mesh';
 
@@ -12,6 +13,8 @@ const CYCLE = 2.6;
 export function KnowledgeMark({ drawing, className }: { drawing: boolean; className?: string }) {
   const still = useReducedMotion() ?? false;
   const loop = drawing && !still;
+  // Its own gradient: a mark in a hidden sidebar would leave a shared one unpainted.
+  const depth = `knowledge-mark-depth-${useId().replace(/:/g, '')}`;
   return (
     <svg
       className={className}
@@ -21,14 +24,7 @@ export function KnowledgeMark({ drawing, className }: { drawing: boolean; classN
       data-drawing={drawing || undefined}
     >
       <defs>
-        <linearGradient
-          id="knowledge-mark-depth"
-          x1="125"
-          y1="25"
-          x2="78"
-          y2="181"
-          gradientUnits="userSpaceOnUse"
-        >
+        <linearGradient id={depth} x1="125" y1="25" x2="78" y2="181" gradientUnits="userSpaceOnUse">
           <stop stopColor="var(--mark-1)" />
           <stop offset=".48" stopColor="var(--mark-2)" />
           <stop offset="1" stopColor="var(--mark-3)" />
@@ -45,7 +41,7 @@ export function KnowledgeMark({ drawing, className }: { drawing: boolean; classN
           animate={{ opacity: drawing ? 0 : 0.65 }}
           transition={{ duration: 0.5, delay: drawing ? 0 : 0.25 }}
         />
-        <g stroke="url(#knowledge-mark-depth)" strokeWidth={4}>
+        <g stroke={`url(#${depth})`} strokeWidth={4}>
           {LINES.map((l) => (
             <motion.line
               key={l.order}
