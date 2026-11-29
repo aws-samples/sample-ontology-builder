@@ -3,10 +3,11 @@
 import json
 from collections.abc import Iterable
 
-from core.documents.model import DocumentAnalysis
+from core.documents.model import DocumentAnalysis, EntityLink
 from core.documents.resolve import instance_names, own_keys
 from core.documents.resolve import link as resolve_link
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.concepts import entity_template
+from core.knowledge.model import Concept, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.project_graph.model import (
     LINKING,
@@ -66,6 +67,13 @@ def connections(
         original = origins.get(entity.id)
         concept = concepts.get(entity.concept)
         resolved = resolve_link(entity, project, catalog, document_id=document.origin_id, own=own)
+        looked_up = bool(
+            concept and resolved.by == "document" and _looked_up(entity.link, project, concept)
+        )
+        if looked_up:
+            # Found by the publish's own lookup in the data (a key no catalog lists): the
+            # identity rule that made its IRI is the concept's still, so it holds.
+            resolved = entity.link
         iri = resolved.iri
         if (
             not original
@@ -81,7 +89,7 @@ def connections(
         matches = {
             found for values in catalog.get(entity.concept, {}).values() for found, _ in values
         }
-        if iri not in matches:
+        if iri not in matches and not looked_up:
             continue
         valid_bindings = [b for b in concept.bindings if b.aligned and b.table in tables]
         if not valid_bindings:
@@ -258,3 +266,17 @@ def connections(
             ]
         ),
     )
+
+
+def _looked_up(found: EntityLink, project: str, concept: Concept) -> bool:
+    """Whether an entity's stored link is a key the publish found in the data that the
+    concept's identity rule makes now: read in the document's own words (not the model's),
+    under the IRI of one of its aligned single-column identity bindings, scope included."""
+    if found.by != "key" or found.model_read or not found.iri:
+        return False
+    prefixes = {
+        entity_template(project, concept.name, [], scope=b.identity_scope)
+        for b in concept.bindings
+        if b.identity and b.aligned and len(b.columns) == 1
+    }
+    return any(found.iri.startswith(p) and "/" not in found.iri[len(p) :] for p in prefixes)
