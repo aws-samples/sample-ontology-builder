@@ -171,14 +171,19 @@ def _search_choice(*args: str, types: str = "") -> subprocess.CompletedProcess[s
     )
 
 
-def test_the_search_index_is_asked_lancedb_first_and_an_install_keeps_its_own():
-    assert "chose lancedb" in _search_choice().stdout
+def test_the_search_index_is_asked_s3vectors_first_and_an_install_keeps_its_own():
+    assert "chose s3vectors" in _search_choice().stdout
     kept = _search_choice(types="AWS::OpenSearchServerless::Collection AWS::S3::Bucket")
     assert "chose opensearch" in kept.stdout
+    lance = _search_choice(types="AWS::S3Express::DirectoryBucket AWS::DynamoDB::GlobalTable")
+    assert "chose lancedb" in lance.stdout
+    vectors = _search_choice(types="AWS::S3Vectors::VectorBucket AWS::S3::Bucket")
+    assert "chose s3vectors" in vectors.stdout
     assert "chose opensearch" in _search_choice("opensearch").stdout
+    assert "chose lancedb" in _search_choice("lancedb").stdout
     refused = _search_choice("vectors")
     assert refused.returncode != 0
-    assert "lancedb or opensearch" in refused.stdout
+    assert "s3vectors, lancedb or opensearch" in refused.stdout
     deploy = (ROOT / "deploy.sh").read_text()
     assert deploy.index('choose_search "$SEARCH_BACKEND_FLAG"') < deploy.index(
         "start_new_build() {"

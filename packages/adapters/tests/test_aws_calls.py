@@ -25,6 +25,7 @@ SERVICES = [
     "stepfunctions",
     "sts",
     "apigatewaymanagementapi",
+    "s3vectors",
 ]
 
 
@@ -62,8 +63,12 @@ def called() -> dict[str, set[str]]:
             here = {s for s in SERVICES if re.search(rf'client\(\s*"{s}"', text)}
             if 'resource("dynamodb")' in text or "self._table" in text:
                 here.add("dynamodb")
-            names = re.findall(r"\.([a-z][a-z0-9_]+)\(", text) + re.findall(
-                r'get_paginator\("([a-z_]+)"\)', text
+            # A call (`.put_object(`), a paginator's, or a client's method handed to a
+            # runner (`client.query_vectors,`: s3vectors_search names each so).
+            names = (
+                re.findall(r"\.([a-z][a-z0-9_]+)\(", text)
+                + re.findall(r'get_paginator\("([a-z_]+)"\)', text)
+                + re.findall(r"\.client\.([a-z][a-z0-9_]+)\b", text)
             )
             for name in names:
                 for service in here:

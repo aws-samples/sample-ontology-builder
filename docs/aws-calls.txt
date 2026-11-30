@@ -34,6 +34,15 @@
 apigatewaymanagementapi DeleteConnection | execute-api:ManageConnections | realtime
 apigatewaymanagementapi PostToConnection | execute-api:ManageConnections | realtime
 aoss APIAccessAll | aoss:APIAccessAll | worker api mcp answerer operator
+# s3vectors: the S3 Vectors search index (s3vectors_search.py), one index per project and
+# kind in the install's vector bucket, made by the worker on its first write. A query that
+# returns metadata or filters by it needs s3vectors:GetVectors beside QueryVectors.
+s3vectors GetIndex | s3vectors:GetIndex | worker
+s3vectors CreateIndex | s3vectors:CreateIndex | worker
+s3vectors PutVectors | s3vectors:PutVectors | worker
+s3vectors DeleteVectors | s3vectors:DeleteVectors | worker api
+s3vectors GetVectors | s3vectors:GetVectors | worker
+s3vectors QueryVectors | s3vectors:QueryVectors s3vectors:GetVectors | worker api mcp answerer
 athena BatchGetQueryExecution | athena:BatchGetQueryExecution | worker
 athena GetDatabase | - | none
 athena GetQueryExecution | athena:GetQueryExecution | worker api customer

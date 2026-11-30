@@ -269,6 +269,9 @@ class DocumentPipeline:
     index_document: Callable[[Document, DocumentAnalysis, list[Segment]], str] | None = None
     # Deletes the vectors of the versions before the one published (DocumentSearch.retire).
     retire_index: Callable[[Document, int], int] | None = None
+    # Makes a version's search records the current ones (DocumentSearch.promote), just
+    # before it is published: on an index searching by `current` it is found from then.
+    promote_index: Callable[[Document, int], int] | None = None
     # The stage's model calls at once, shared by the documents running
     # (document_queue.ModelCalls): what width each wave of a document's pages gets.
     calls: Any = None
@@ -1196,6 +1199,10 @@ class DocumentPipeline:
         # definition; its definitions are candidates, a decision only where one
         # conflicts with the knowledge's (expansion_intake, document_definitions).
         # All pieces and their combined material are published before this run is removed.
+        if search_index and self.promote_index:
+            # Before the publish: a failure fails it (run again), never a published
+            # version no search finds.
+            self.promote_index(document, version)
         self.files.delete_prefix(_work_prefix(document, version))
         self._save(
             self._document(event).model_copy(

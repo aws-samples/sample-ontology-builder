@@ -39,6 +39,7 @@ SERVICES = [
     "stepfunctions",
     "sts",
     "apigatewaymanagementapi",
+    "s3vectors",
 ]
 # operator: code in the packages an operator's script runs with their own profile
 # (knoria_ops), no role of ours; its lines in aws-calls.txt say it, not checked.
@@ -226,6 +227,14 @@ def sites(every: dict[str, Module]) -> dict[tuple[str, str], set[str]]:
                     named = n.func.attr
                     if named == "get_paginator" and n.args and isinstance(n.args[0], ast.Constant):
                         named = n.args[0].value
+                elif (
+                    isinstance(n, ast.Attribute)
+                    and isinstance(n.value, ast.Attribute)
+                    and n.value.attr == "client"
+                ):
+                    # A client's method handed to a runner (s3vectors_search: `call(
+                    # self.service.client.query_vectors, ...)`): made where it is named.
+                    named = n.attr
                 if named is None:
                     continue
                 if named in {"converse", "converse_stream"}:

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Knoria's ports implemented on AWS: DynamoDB, S3, Neptune, Athena, Glue, STS, Bedrock, Step Functions, Lambda"
 requires-python = ">=3.14"
 dependencies = [
-    "boto3>=1.43.100",
+    "boto3>=1.44.15",
     "knoria-application",
     "knoria-core",
     # The web fetcher's (adapters.web.fetcher): already botocore's dependency.

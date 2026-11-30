@@ -167,6 +167,12 @@ class SearchIndex:
     delete: Delete = field(default_factory=lambda: _refused("delete"))
     search: Search = field(default_factory=lambda: _refused("search"))
     visible: Visible = field(default_factory=lambda: _refused("search"))
+    # The values one filter may compare on this backend (S3 Vectors takes 100 constraints;
+    # OpenSearch and LanceDB a list of any length): a caller with more says less.
+    filter_values: int = MAX_FILTER_VALUES
+    # Whether the document search keeps a `current` field on each record and searches by
+    # it, not by the list of every document's version (a backend whose filters are small).
+    marks_current: bool = False
 
 
 def check_query(query: SearchQuery, dimension: int) -> None:
@@ -197,15 +203,28 @@ class InMemorySearchIndex:
     """The index's stand-in: BM25 over the named text fields (the tokens core.query.linking
     cuts), cosine similarity over the vectors, the filter as the service applies it."""
 
-    def __init__(self, dimension: int) -> None:
+    def __init__(
+        self,
+        dimension: int,
+        *,
+        filter_values: int = MAX_FILTER_VALUES,
+        marks_current: bool = False,
+    ) -> None:
         self.dimension = dimension
+        self.filter_values = filter_values
+        self.marks_current = marks_current
         self.items: dict[str, dict[str, SearchRecord]] = {name: {} for name in INDEXES}
         self.queries: list[tuple[str, SearchQuery]] = []
         self._lock = threading.Lock()
 
     def index(self) -> SearchIndex:
         return SearchIndex(
-            put=self.put, delete=self.delete, search=self.search, visible=self.visible
+            put=self.put,
+            delete=self.delete,
+            search=self.search,
+            visible=self.visible,
+            filter_values=self.filter_values,
+            marks_current=self.marks_current,
         )
 
     def _of(self, name: str) -> dict[str, SearchRecord]:
@@ -232,6 +251,8 @@ class InMemorySearchIndex:
 
     def search(self, name: str, query: SearchQuery) -> SearchResult:
         check_query(query, self.dimension)
+        if values_in(query.filter) > self.filter_values:
+            raise ValueError("The filter compares more values than this index takes")
         with self._lock:
             self.queries.append((name, query))
             found = [r for r in self._of(name).values() if holds(query.filter, r.fields)]

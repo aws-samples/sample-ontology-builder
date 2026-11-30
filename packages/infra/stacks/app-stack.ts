@@ -126,11 +126,13 @@ export interface AppStackProps extends StackProps {
   /** Warehouses copied into our account (DataStack.copies). */
   copies: IBucket;
   /**
-   * The install's search index (main.ts KNORIA_SEARCH_BACKEND): "lancedb", the search
-   * service Lambda over DataStack.searchBucket and searchLock; or "opensearch", the
-   * collection (DataStack.searchCollection: its ARN, name and endpoint).
+   * The install's search index (main.ts KNORIA_SEARCH_BACKEND): "s3vectors", the vector
+   * bucket (DataStack.searchVectors, by its name); "lancedb", the search service Lambda
+   * over DataStack.searchBucket and searchLock; or "opensearch", the collection
+   * (DataStack.searchCollection: its ARN, name and endpoint).
    */
-  searchBackend?: 'lancedb' | 'opensearch';
+  searchBackend?: 's3vectors' | 'lancedb' | 'opensearch';
+  searchVectorBucketName?: string;
   searchCollectionArn?: string;
   searchCollectionName?: string;
   searchEndpoint?: string;
@@ -2168,6 +2170,8 @@ export class AppStack extends Stack {
       KNORIA_SEARCH_BACKEND: searchBackend,
       KNORIA_SEARCH_ENDPOINT: searchBackend === 'opensearch' ? (props.searchEndpoint ?? '') : '',
       KNORIA_SEARCH_FUNCTION_NAME: searchService?.functionName ?? '',
+      KNORIA_SEARCH_VECTOR_BUCKET:
+        searchBackend === 's3vectors' ? (props.searchVectorBucketName ?? '') : '',
       KNORIA_QUESTION_MODELS: questionModels.join(','),
       KNORIA_STOP_QUESTIONS: props.stopQuestions ? '1' : '0',
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
@@ -2607,6 +2611,7 @@ export class AppStack extends Stack {
             ...present({
               KNORIA_SEARCH_ENDPOINT: environment.KNORIA_SEARCH_ENDPOINT,
               KNORIA_SEARCH_FUNCTION_NAME: environment.KNORIA_SEARCH_FUNCTION_NAME,
+              KNORIA_SEARCH_VECTOR_BUCKET: environment.KNORIA_SEARCH_VECTOR_BUCKET,
             }),
             KNORIA_QUESTION_MODELS: environment.KNORIA_QUESTION_MODELS,
             KNORIA_STOP_QUESTIONS: environment.KNORIA_STOP_QUESTIONS,
@@ -2633,7 +2638,36 @@ export class AppStack extends Stack {
     });
 
     const searchers = [apiRole, workerRole, ...(mcp ? [mcp.role] : []), answerer.role];
-    if (searchService !== undefined) {
+    if (searchBackend === 's3vectors') {
+      // The vector bucket and its indexes: each role what its adapter class asks of them
+      // (s3vectors_search.py RUNS_AS, docs/aws-calls.txt). A query returning or filtering
+      // by metadata needs GetVectors beside QueryVectors.
+      const bucket = this.formatArn({
+        service: 's3vectors',
+        resource: 'bucket',
+        resourceName: props.searchVectorBucketName!,
+      });
+      const indexes = `${bucket}/index/*`;
+      const query = ['s3vectors:QueryVectors', 's3vectors:GetVectors'];
+      const grant = (id: string, roles: IRole[], actions: string[]) =>
+        new Policy(this, id, {
+          roles,
+          statements: [new PolicyStatement({ actions, resources: [bucket, indexes] })],
+        });
+      grant(
+        'SearchVectorsWrite',
+        [workerRole],
+        [
+          ...query,
+          's3vectors:GetIndex',
+          's3vectors:CreateIndex',
+          's3vectors:PutVectors',
+          's3vectors:DeleteVectors',
+        ],
+      );
+      grant('SearchVectorsDelete', [apiRole], [...query, 's3vectors:DeleteVectors']);
+      grant('SearchVectorsQuery', [...(mcp ? [mcp.role] : []), answerer.role], query);
+    } else if (searchService !== undefined) {
       // Every role that searches, writes or deletes reaches the index through the
       // service: what each may do there is what its adapter asks (lance_search.py RUNS_AS).
       new Policy(this, 'SearchServiceInvoke', {

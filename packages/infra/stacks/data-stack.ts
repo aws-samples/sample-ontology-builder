@@ -8,6 +8,7 @@ import {
   ObjectOwnership,
 } from 'aws-cdk-lib/aws-s3';
 import { CfnDirectoryBucket } from 'aws-cdk-lib/aws-s3express';
+import { CfnVectorBucket } from 'aws-cdk-lib/aws-s3vectors';
 import {
   CfnCollection,
   CfnCollectionGroup,
@@ -25,16 +26,19 @@ export interface DataStackProps extends StackProps {
   /** The search collection's name (install-names.ts searchCollection). */
   searchCollectionName?: string;
   /**
-   * The install's search index: LanceDB on an S3 Express One Zone directory bucket (the
-   * default) or an OpenSearch Serverless collection. `keepOpenSearch`: the collection is
-   * kept beside LanceDB while App moves off it (one release), then dropped.
+   * The install's search index: an S3 vector bucket (the default), LanceDB on an S3
+   * Express One Zone directory bucket, or an OpenSearch Serverless collection.
+   * `keepOpenSearch`: the collection is kept beside LanceDB while App moves off it (one
+   * release), then dropped.
    */
-  searchBackend?: 'lancedb' | 'opensearch';
+  searchBackend?: 's3vectors' | 'lancedb' | 'opensearch';
   keepOpenSearch?: boolean;
   /** The directory bucket's name: `<base>--<az id>--x-s3` (install-names.ts). */
   searchBucketName?: string;
   /** The Availability Zone ID the directory bucket is in (one where S3 Express is). */
   searchAzId?: string;
+  /** The S3 vector bucket's name (install-names.ts searchCollection). */
+  searchVectorBucketName?: string;
 }
 
 export class DataStack extends Stack {
@@ -72,6 +76,11 @@ export class DataStack extends Stack {
    */
   readonly searchBucket?: CfnDirectoryBucket;
   readonly searchLock?: TableV2;
+  /**
+   * S3 Vectors': the vector bucket its indexes are in (one per kind and project). As the
+   * others, a copy rebuilt from the documents bucket and the knowledge versions.
+   */
+  readonly searchVectors?: CfnVectorBucket;
 
   constructor(scope: Construct, id: string, props?: DataStackProps) {
     super(scope, id, props);
@@ -234,6 +243,17 @@ export class DataStack extends Stack {
     // LanceDB's directory bucket and commit lock, or the OpenSearch collection (both for
     // the one release App moves from the collection to LanceDB).
     const backend = props?.searchBackend ?? 'opensearch';
+    if (backend === 's3vectors') {
+      // One index of each kind per project, made by the worker on its first write
+      // (s3vectors_search.py). Encrypted with S3-managed keys (the service's default).
+      // A vector bucket is deleted only without indexes: kept with the stack's deletion,
+      // and the destroy script deletes its indexes and it (scripts/cloudshell/build-destroy.sh).
+      this.searchVectors = new CfnVectorBucket(this, 'SearchVectors', {
+        vectorBucketName:
+          props?.searchVectorBucketName ?? props?.searchCollectionName ?? 'knoria-search',
+      });
+      this.searchVectors.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    }
     if (backend === 'lancedb') {
       const bucketName = props?.searchBucketName;
       const azId = props?.searchAzId;

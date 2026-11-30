@@ -48,12 +48,14 @@ if (
   publishedGenerations.some((generation) => !signingGenerations.includes(generation))
 )
   throw new Error('Published MCP keys must be declared in the Data stack.');
-// The search index, chosen at install (KNORIA_SEARCH_BACKEND): LanceDB on an S3 Express One
-// Zone directory bucket (the default) or OpenSearch Serverless. KNORIA_SEARCH_RETIRING=
-// opensearch keeps the collection one more Data deploy while App moves to LanceDB.
-const searchBackend = (process.env.KNORIA_SEARCH_BACKEND ?? 'lancedb') as 'lancedb' | 'opensearch';
-if (!['lancedb', 'opensearch'].includes(searchBackend))
-  throw new Error('KNORIA_SEARCH_BACKEND is lancedb or opensearch');
+// The search index, chosen at install (KNORIA_SEARCH_BACKEND): an S3 vector bucket (the
+// default), LanceDB on an S3 Express One Zone directory bucket, or OpenSearch Serverless.
+// KNORIA_SEARCH_RETIRING=opensearch keeps the collection one more Data deploy while App
+// moves off it.
+const searchBackend = (process.env.KNORIA_SEARCH_BACKEND ?? 's3vectors') as
+  's3vectors' | 'lancedb' | 'opensearch';
+if (!['s3vectors', 'lancedb', 'opensearch'].includes(searchBackend))
+  throw new Error('KNORIA_SEARCH_BACKEND is s3vectors, lancedb or opensearch');
 const keepOpenSearch = process.env.KNORIA_SEARCH_RETIRING === 'opensearch';
 // The directory bucket's Availability Zone ID (deploy.sh finds one where S3 Express is).
 const searchAzId = process.env.KNORIA_SEARCH_AZ_ID;
@@ -83,6 +85,7 @@ const data = new DataStack(app, names.dataStack, {
   keepOpenSearch,
   searchBucketName,
   searchAzId,
+  searchVectorBucketName: names.searchCollection,
 });
 const graph = new GraphStack(app, names.graphStack, { env, tags });
 // Ontop (SPARQL to SQL, the path after the QuerySpec) serves every project; it is deployed
@@ -125,6 +128,7 @@ new AppStack(app, names.appStack, {
     searchBackend === 'opensearch' ? data.searchCollection?.attrCollectionEndpoint : undefined,
   searchBucketName,
   searchLock: data.searchLock,
+  searchVectorBucketName: searchBackend === 's3vectors' ? names.searchCollection : undefined,
   // An operator's ARN(s), comma separated, for knoria_ops search-backfill / search-smoke.
   searchOperators: (process.env.KNORIA_SEARCH_OPERATORS ?? '').split(',').filter(Boolean),
   names,

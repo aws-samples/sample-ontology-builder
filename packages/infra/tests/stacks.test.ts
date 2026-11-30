@@ -50,6 +50,8 @@ function lambdaNamed(name: string, template = app) {
 let lanceData: Template;
 let retiringData: Template;
 let lanceApp: Template;
+let vectorData: Template;
+let vectorApp: Template;
 
 beforeAll(() => {
   savedMembershipWrites = process.env.KNORIA_MEMBERSHIP_WRITES;
@@ -142,6 +144,27 @@ beforeAll(() => {
     searchBucketName: 'knoria-search--apne2-az3--x-s3',
     searchLock: lanceStack.searchLock,
   });
+  // The default install: an S3 vector bucket, an index per kind and project in it.
+  const vectorStack = new DataStack(cdk, 'VectorData', {
+    env,
+    searchBackend: 's3vectors',
+    searchVectorBucketName: 'knoria-apne2-search',
+  });
+  const vectorAppStack = new AppStack(cdk, 'VectorApp', {
+    ...props,
+    table: vectorStack.table,
+    mcpAuthorization: vectorStack.mcpAuthorization,
+    mcpSigningKey: vectorStack.mcpSigningKey,
+    mcpLoginKey: vectorStack.mcpLoginKey,
+    artifacts: vectorStack.artifacts,
+    datalake: vectorStack.datalake,
+    documents: vectorStack.documents,
+    copies: vectorStack.copies,
+    searchBackend: 's3vectors',
+    searchCollectionArn: undefined,
+    searchEndpoint: undefined,
+    searchVectorBucketName: 'knoria-apne2-search',
+  });
   // An install that turns its remote MCP off (KNORIA_REMOTE_MCP=0).
   const mcpOff = new AppStack(cdk, 'McpOff', {
     ...props,
@@ -156,6 +179,8 @@ beforeAll(() => {
   lanceData = Template.fromStack(lanceStack);
   retiringData = Template.fromStack(retiringStack);
   lanceApp = Template.fromStack(lanceAppStack);
+  vectorData = Template.fromStack(vectorStack);
+  vectorApp = Template.fromStack(vectorAppStack);
   graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
   configuredApp = Template.fromStack(configured);
@@ -2282,9 +2307,14 @@ describe('the worker and the API are granted every AWS call their code makes', (
     .filter((l) => l.trim() && !l.startsWith('#'))
     .map((l) => l.split('|').map((part) => part.trim()));
 
-  function granted(role: (roles: unknown[]) => boolean): string[] {
+  // Each backend's calls are checked on an install of it: the default App is OpenSearch's
+  // here (its aoss lines), the vector App S3 Vectors' (its s3vectors lines).
+  const of = (template: Template) => (line: string[]) =>
+    template === vectorApp ? !line[0].startsWith('aoss ') : !line[0].startsWith('s3vectors ');
+
+  function granted(role: (roles: unknown[]) => boolean, template: Template = app): string[] {
     const actions: string[] = [];
-    for (const resource of Object.values(app.toJSON().Resources) as {
+    for (const resource of Object.values(template.toJSON().Resources) as {
       Type: string;
       Properties: {
         Roles?: unknown[];
@@ -2305,14 +2335,24 @@ describe('the worker and the API are granted every AWS call their code makes', (
       action,
     );
 
-  test.each(['worker', 'api'] as const)('%s', (who) => {
+  test.each([
+    ['worker', 'opensearch'],
+    ['api', 'opensearch'],
+    ['worker', 's3vectors'],
+    ['api', 's3vectors'],
+  ] as const)('%s (%s)', (who, backend) => {
+    const template = backend === 's3vectors' ? vectorApp : app;
     const roles = {
       // The worker's role is imported by name (managed outside CDK); CDK adds its statements.
-      worker: granted((r) => r.includes('text2sql-api-role')),
-      api: granted((r) => r.some((x) => JSON.stringify(x).includes('ApiFunctionServiceRole'))),
+      worker: granted((r) => r.includes('text2sql-api-role'), template),
+      api: granted(
+        (r) => r.some((x) => JSON.stringify(x).includes('ApiFunctionServiceRole')),
+        template,
+      ),
     };
 
     const missing = lines
+      .filter(of(template))
       .filter(([, , by]) => by.split(/\s+/).includes(who))
       .flatMap(([call, actions]) =>
         actions
@@ -2327,12 +2367,22 @@ describe('the worker and the API are granted every AWS call their code makes', (
 
   // The other way: a granted action no listed call of that role needs is a permission
   // the role holds for nothing. CDK's own grants for its constructs are named here.
-  test.each(['worker', 'api'] as const)('%s is granted nothing its calls do not need', (who) => {
+  test.each([
+    ['worker', 'opensearch'],
+    ['api', 'opensearch'],
+    ['worker', 's3vectors'],
+    ['api', 's3vectors'],
+  ] as const)('%s (%s) is granted nothing its calls do not need', (who, backend) => {
+    const template = backend === 's3vectors' ? vectorApp : app;
     const roles = {
-      worker: granted((r) => r.includes('text2sql-api-role')),
-      api: granted((r) => r.some((x) => JSON.stringify(x).includes('ApiFunctionServiceRole'))),
+      worker: granted((r) => r.includes('text2sql-api-role'), template),
+      api: granted(
+        (r) => r.some((x) => JSON.stringify(x).includes('ApiFunctionServiceRole')),
+        template,
+      ),
     };
     const needed = lines
+      .filter(of(template))
       .filter(([, , by]) => by.split(/\s+/).includes(who))
       .flatMap(([, actions]) => actions.split(/\s+/));
     const unused = [...new Set(roles[who])]
@@ -2932,5 +2982,54 @@ describe('search on LanceDB (the default install)', () => {
     expect(
       JSON.stringify(api.Properties.Environment.Variables.KNORIA_SEARCH_FUNCTION_NAME),
     ).toContain('SearchService');
+  });
+});
+
+describe('an install searching with S3 Vectors (the default)', () => {
+  test('keeps one vector bucket, retained with the stack, and no other search store', () => {
+    vectorData.hasResource('AWS::S3Vectors::VectorBucket', {
+      DeletionPolicy: 'Retain',
+      Properties: { VectorBucketName: 'knoria-apne2-search' },
+    });
+    vectorData.resourceCountIs('AWS::OpenSearchServerless::Collection', 0);
+    vectorData.resourceCountIs('AWS::S3Express::DirectoryBucket', 0);
+  });
+
+  test('names the bucket to every searching process and runs no search service', () => {
+    const [, api] = lambdaNamed('ApiFunction', vectorApp);
+    const variables = api.Properties.Environment.Variables;
+    expect(variables.KNORIA_SEARCH_BACKEND).toBe('s3vectors');
+    expect(variables.KNORIA_SEARCH_VECTOR_BUCKET).toBe('knoria-apne2-search');
+    expect(variables.KNORIA_SEARCH_ENDPOINT ?? '').toBe('');
+    const functions = Object.keys(vectorApp.findResources('AWS::Lambda::Function'));
+    expect(functions.some((id) => id.startsWith('SearchService'))).toBe(false);
+    vectorApp.resourceCountIs('AWS::OpenSearchServerless::AccessPolicy', 0);
+  });
+
+  test('grants each role what it does there: the worker writes, the API deletes, all query', () => {
+    const actions = (id: string) =>
+      Object.entries(vectorApp.findResources('AWS::IAM::Policy'))
+        .filter(([name]) => name.startsWith(id))
+        .flatMap(([, p]) =>
+          p.Properties.PolicyDocument.Statement.flatMap((x: { Action: string | string[] }) =>
+            [x.Action].flat(),
+          ),
+        );
+    expect(actions('SearchVectorsWrite')).toEqual(
+      expect.arrayContaining([
+        's3vectors:CreateIndex',
+        's3vectors:PutVectors',
+        's3vectors:QueryVectors',
+      ]),
+    );
+    expect(actions('SearchVectorsDelete').sort()).toEqual([
+      's3vectors:DeleteVectors',
+      's3vectors:GetVectors',
+      's3vectors:QueryVectors',
+    ]);
+    expect(actions('SearchVectorsQuery').sort()).toEqual([
+      's3vectors:GetVectors',
+      's3vectors:QueryVectors',
+    ]);
   });
 });

@@ -43,8 +43,8 @@ ENV_FILE=""
 ALARM_EMAIL=""
 MCP_ALLOWED_ORIGINS=""
 WITH_ONTOP=""
-# The search index: LanceDB on S3 Express One Zone or OpenSearch Serverless; asked (lancedb
-# preselected, or a deployed install's own), or --search-backend.
+# The search index: S3 Vectors, LanceDB on S3 Express One Zone or OpenSearch Serverless;
+# asked (s3vectors preselected, or a deployed install's own), or --search-backend.
 SEARCH_BACKEND=""
 SEARCH_BACKEND_FLAG=""
 CI_SKIP="CloudShell install: no CI pipeline for this source"
@@ -78,12 +78,13 @@ Usage: ./deploy.sh [OPTIONS]
   --alarm-email EMAIL       Where alarms are emailed (default: --admin-email).
   --mcp-allowed-origins L   MCP browser origins, comma-separated (default: none).
   --with-ontop              Deploy Knoria-Ontop too (about \$100 a month more).
-  --search-backend NAME     The search index, without asking: lancedb (S3 Express One
-                              Zone, no cost while idle) or opensearch (OpenSearch
-                              Serverless; about \$0.59 an hour while awake, 2 OCU).
-                              Without it, a terminal is asked (lancedb preselected, or
-                              the install's own when it is deployed); with no terminal,
-                              that preselected one is used.
+  --search-backend NAME     The search index, without asking: s3vectors (an S3
+                              vector bucket, managed, paid by use), lancedb (S3
+                              Express One Zone, no cost while idle) or opensearch
+                              (OpenSearch Serverless; about \$0.59 an hour while
+                              awake, 2 OCU). Without it, a terminal is asked
+                              (s3vectors preselected, or the install's own when it is
+                              deployed); with no terminal, that preselected one is used.
   --skip-model-smoke WHY    Do not run scripts/model_smoke.py before deploying.
   --ci-skip-reason WHY      The reason written for not awaiting a CI pipeline
                               (default: "$CI_SKIP").
@@ -231,6 +232,7 @@ installed_search() {  # the deployed install's search index (its Data stack's), 
     --query 'StackResources[].ResourceType' --output text 2>/dev/null) || return 0
   # Both while App moves from the collection to LanceDB: the directory bucket is the one kept.
   case " $types " in
+    *AWS::S3Vectors::VectorBucket*) echo s3vectors ;;
     *AWS::S3Express::DirectoryBucket*) echo lancedb ;;
     *AWS::OpenSearchServerless::Collection*) echo opensearch ;;
   esac
@@ -248,12 +250,13 @@ deployed_search_bucket() {  # the directory bucket the install's Data stack made
 choose_search() {  # flag-value -> SEARCH_BACKEND: --search-backend, else asked (a terminal), else the default
   local flag=$1 current default answer
   if [[ -n "$flag" ]]; then
-    [[ "$flag" == lancedb || "$flag" == opensearch ]] || die "--search-backend is lancedb or opensearch"
+    [[ "$flag" == s3vectors || "$flag" == lancedb || "$flag" == opensearch ]] ||
+      die "--search-backend is s3vectors, lancedb or opensearch"
     SEARCH_BACKEND=$flag
     return 0
   fi
   current=$(installed_search)
-  default=${current:-lancedb}
+  default=${current:-s3vectors}
   if [[ ! -t 0 ]]; then
     SEARCH_BACKEND=$default
     echo "  Search: $default (--search-backend names the other)"
@@ -261,17 +264,20 @@ choose_search() {  # flag-value -> SEARCH_BACKEND: --search-backend, else asked 
   fi
   echo ""
   echo "Which search index? It holds the knowledge and document search of every project."
-  printf '  %s 1) lancedb     LanceDB on S3 Express One Zone: no cost while idle%s\n' \
+  printf '  %s 1) s3vectors   S3 Vectors: managed, paid by use, nothing to run%s\n' \
+    "$([[ "$default" == s3vectors ]] && echo '*' || echo ' ')" "$([[ "$current" == s3vectors ]] && echo " ($INSTALL_ID's now)")"
+  printf '  %s 2) lancedb     LanceDB on S3 Express One Zone: no cost while idle%s\n' \
     "$([[ "$default" == lancedb ]] && echo '*' || echo ' ')" "$([[ "$current" == lancedb ]] && echo " ($INSTALL_ID's now)")"
-  printf '  %s 2) opensearch  OpenSearch Serverless: about $0.59 an hour while awake (2 OCU)%s\n' \
+  printf '  %s 3) opensearch  OpenSearch Serverless: about $0.59 an hour while awake (2 OCU)%s\n' \
     "$([[ "$default" == opensearch ]] && echo '*' || echo ' ')" "$([[ "$current" == opensearch ]] && echo " ($INSTALL_ID's now)")"
   while true; do
     read -r -p "Search [Enter: $default]: " answer || exit 1
     answer=${answer//[[:space:]]/}
     case "${answer:-$default}" in
-      1 | lancedb) SEARCH_BACKEND=lancedb; break ;;
-      2 | opensearch) SEARCH_BACKEND=opensearch; break ;;
-      *) echo "  1, 2, lancedb or opensearch." ;;
+      1 | s3vectors) SEARCH_BACKEND=s3vectors; break ;;
+      2 | lancedb) SEARCH_BACKEND=lancedb; break ;;
+      3 | opensearch) SEARCH_BACKEND=opensearch; break ;;
+      *) echo "  1, 2, 3, s3vectors, lancedb or opensearch." ;;
     esac
   done
   if [[ -n "$current" && "$SEARCH_BACKEND" != "$current" ]]; then
@@ -464,7 +470,7 @@ case "$SEARCH_BACKEND" in
       bucket=$(deployed_search_bucket)
       [[ -n "$bucket" ]] && set_value KNORIA_SEARCH_BUCKET_NAME "$bucket"
     fi ;;
-  opensearch) ;;
+  s3vectors | opensearch) ;;
 esac
 set_value KNORIA_SEARCH_BACKEND "$SEARCH_BACKEND"
 ALARM_EMAIL="${ALARM_EMAIL:-$ADMIN_EMAIL}"

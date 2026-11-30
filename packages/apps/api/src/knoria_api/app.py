@@ -676,6 +676,7 @@ def create_app(
                 ),
                 index_document=app.state.document_search.index,
                 retire_index=app.state.document_search.retire,
+                promote_index=app.state.document_search.promote,
                 graph_loader=app.state.document_graph_loader,
                 sources=app.state.sources,
                 query_factory=source_query,

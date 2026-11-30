@@ -17,6 +17,8 @@
       "s3:DeleteObject",
       "lambda:InvokeFunction",
       "aoss:APIAccessAll",
+      "s3vectors:QueryVectors",
+      "s3vectors:GetVectors",
       "kms:GetPublicKey"
     ],
     "call_actions": {
@@ -28,6 +30,14 @@
       }
     },
     "not_made": {
+      "adapters.persistence.s3vectors_search:S3VectorsPut": [
+        "s3vectors GetIndex",
+        "s3vectors CreateIndex",
+        "s3vectors PutVectors"
+      ],
+      "adapters.persistence.s3vectors_search:S3VectorsDelete": [
+        "s3vectors DeleteVectors"
+      ],
       "adapters.persistence.repository:DynamoProjectRepository": [
         "dynamodb DeleteItem",
         "dynamodb PutItem",
@@ -239,9 +249,19 @@
       "lambda:InvokeFunction",
       "bedrock:InvokeModel",
       "bedrock:InvokeModelWithResponseStream",
-      "aoss:APIAccessAll"
+      "aoss:APIAccessAll",
+      "s3vectors:QueryVectors",
+      "s3vectors:GetVectors"
     ],
     "not_made": {
+      "adapters.persistence.s3vectors_search:S3VectorsPut": [
+        "s3vectors GetIndex",
+        "s3vectors CreateIndex",
+        "s3vectors PutVectors"
+      ],
+      "adapters.persistence.s3vectors_search:S3VectorsDelete": [
+        "s3vectors DeleteVectors"
+      ],
       "adapters.persistence.repository:DynamoProjectRepository": [
         "dynamodb DeleteItem",
         "dynamodb PutItem",

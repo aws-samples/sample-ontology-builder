@@ -241,13 +241,22 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 기존 Cognito 범위 클라이언트 정리는 이 전환 후의 별도 운영 작업이다. 새 철회 API는
 연결과 owner epoch만 바꾸며, 키·Cognito 사용자·클라이언트를 삭제하지 않는다.
 
-## 검색 인덱스 (LanceDB 또는 OpenSearch Serverless: 문서와 지식)
+## 검색 인덱스 (S3 Vectors, LanceDB 또는 OpenSearch Serverless: 문서와 지식)
 
 문서 조각과 지식 항목의 검색 기록은 설치할 때 고른 백엔드에 있다(`KNORIA_SEARCH_BACKEND`).
-둘 다 같은 `SearchIndex` 계약을 따르고(같은 필터 언어, 같은 키, "만든 적 없는 인덱스 = 결과
+셋 다 같은 `SearchIndex` 계약을 따르고(같은 필터 언어, 같은 키, "만든 적 없는 인덱스 = 결과
 없음"), 단어와 의미의 두 순서를 `core/search/fusion.py`가 합친다.
 
-- **lancedb (기본):** 검색 서비스 Lambda(`packages/search_service`, Rust, 컨테이너 이미지)가
+- **s3vectors (기본):** S3 벡터 버킷 하나(`knoria-<ID>-search`)에 종류(문서·지식)와 프로젝트마다
+  인덱스 하나(`documents-v1-<프로젝트>`, `knowledge-v1-<프로젝트>`). worker가 처음 쓸 때 만든다.
+  단어는 S3 Vectors의 전문 검색(BM25), 의미는 코사인 k-NN(점수 = 1 − 거리, LanceDB와 같음).
+  분석기는 2026-11-30 측정(`docs/local/architecture/ontology-12/perf/s3vectors`)으로 정했다:
+  문서는 한국어(+ 일본어 질문이면 일본어 사본), 지식은 한국어·표준·영어 합(+ 일본어).
+  필터는 값 100개까지라(`SearchIndex.filter_values` 80) 문서 검색은 버전 목록 대신 각 기록의
+  `current`로 거른다: 새 버전은 `current=false`로 쓰고, 공개 직전에 저장된 조각으로
+  `current=true`로 다시 쓴다(`DocumentSearch.promote`; 실패하면 공개가 실패해 다시 돈다).
+  띄워 둘 서비스·잠금·압축 없음. 분석기는 인덱스를 만들 때 정해져 바꾸려면 인덱스를 새로 만든다.
+- **lancedb:** 검색 서비스 Lambda(`packages/search_service`, Rust, 컨테이너 이미지)가
   S3 Express One Zone 디렉터리 버킷(`<이름>--<AZ ID>--x-s3`. 이름은 같은 영역의 모든 계정이 함께 쓰므로 설치 ID가 있는 설치는 `knoria-<ID>-search-<계정>`. 이미 배포된 설치는 `deploy.sh`가 Data 스택에서 읽은 이름을 `KNORIA_SEARCH_BUCKET_NAME`으로 그대로 쓴다)에 인덱스·프로젝트마다 테이블
   하나를 두고, 쓰기는 DynamoDB 잠금 테이블로 커밋한다. 한국어·일본어·영어가 섞인 글은
   글자 종류별로 나눠 Lindera(ko-dic, IPADIC)와 ICU로 자른다. 쉴 때 비용은 저장뿐이다.
@@ -264,7 +273,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
   코드로 읽은 웹 페이지의 요약을 프로젝트 언어로 `about-backfill`(건수, `--apply`; 작은 모델 한 번, 다시 색인),
   문서 개체를 지식에 잇기 `links-backfill`(건수, `--apply`; 문서 모델로 판정, 그래프 다시 적재),
   지식 색인 `knowledge-index`(건수, `--apply`). 문서 기록의 `search_index`는 백엔드를 말한다
-  (`opensearch-1`, `lancedb-1`): 다른 백엔드의 표시가 붙은 문서는 옮기기 전까지 검색 불가로
+  (`opensearch-1`, `lancedb-1`, `s3vectors-1`): 다른 백엔드의 표시가 붙은 문서는 옮기기 전까지 검색 불가로
   알려진다. 지식 원장도 백엔드를 적어 다른 백엔드의 원장은 쓰지 않는다.
 - 끄기: `KNORIA_KNOWLEDGE_SEARCH=0`. 선택은 기본 `KNORIA_KNOWLEDGE_SELECTION=all`(모든 프로젝트, 11-18부터). `large`면 카탈로그가 목표(20만 토큰)를 넘는 프로젝트만 고른다.
 - 의미 연결 쓰기: `KNORIA_MEANING_WRITES=1`(읽는 릴리스가 롤백 기준이 된 뒤).
