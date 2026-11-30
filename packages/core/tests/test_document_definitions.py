@@ -556,3 +556,39 @@ def test_a_count_of_the_rows_and_a_distinct_count_of_the_one_column_key_are_one_
     # A condition the metric lacks is still a different definition.
     held = rows.model_copy(update={"conditions": [cond("shop.po_header", "status", "4")]})
     assert compare(held, orders, keyed).outcome == "different"
+
+
+def test_a_word_two_documents_define_otherwise_is_read_with_neither():
+    """2026-12-01: "Failed" was defined by two services' pages otherwise (a snapshot not
+    made; a profile not pushed); the first listed was taken as the question's term, and a
+    question to be asked which service was answered with one of them."""
+    from core.knowledge.definition_structure import ColumnComparison
+    from core.query.definition_choice import document_terms
+
+    first = quality_held()
+    other = first.model_copy(
+        update={
+            "document_id": "doc2",
+            "document_name": "다른 기준.pdf",
+            "meaning": "입고 시 불합격 수량이 발주 수량의 10%를 넘는 구매오더 품목",
+            "structure": StructuredDefinition(
+                mapped=True,
+                table="shop.po_line",
+                aggregation="count",
+                comparisons=[
+                    ColumnComparison(
+                        table="shop.po_line", column="rejected_qty", op=">", factor=0.1,
+                        other="order_qty",
+                    )
+                ],
+            ).model_dump(mode="json"),
+        }
+    )  # fmt: skip
+    question = "품질 이슈가 있는 구매 상세 건은?"
+    for order in ([first, other], [other, first]):
+        data = with_held(snapshot([QUALITY]), *order)
+        assert document_terms(data, question) == []
+    # The same definition said in two documents is one: it is read.
+    again = first.model_copy(update={"document_id": "doc3", "meaning": "같은 기준, 다른 말"})
+    [term] = document_terms(with_held(snapshot([QUALITY]), first, again), question)
+    assert term.term == "품질 이슈 건"

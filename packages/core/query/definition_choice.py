@@ -196,13 +196,20 @@ def document_definition_notes(
 
 def _usable(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefinition]:
     """The documents' usable definitions (of no metric's word, read whole onto the
-    catalog) of the words the question says, one per word."""
+    catalog) of the words the question says, one per word. A word the documents define
+    as two different structures (Failed: a snapshot not made, in one service's pages; a
+    profile not pushed, in another's) is read with neither: which is meant is the
+    question's to say, never the first listed (2026-12-01: the first was taken, and a
+    question set to be asked which service was answered with one of them)."""
+    from core.knowledge.definition_structure import StructuredDefinition, structure_key
+
     found = []
     for _, held in _held_by_word(snapshot, question):
         # One of codes alone (its code_labels, no rows counted) is shown as value labels
         # (with_document_labels), no term.
         usable = [d for d in held if d.usable and d.structure and not _no_reading(d.structure)]
-        if usable:
+        ways = {structure_key(StructuredDefinition.model_validate(d.structure)) for d in usable}
+        if len(ways) == 1:
             found.append(usable[0])
     return found
 
