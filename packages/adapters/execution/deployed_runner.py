@@ -26,7 +26,7 @@ from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.persistence.verified_store import DynamoVerifiedRepository
 from application.analysis.analysis import QueryFactory, ScopedQuery
 from application.analysis.deadlines import Overdue, question
-from application.documents.collection_store import VisibleDocuments
+from application.documents.collection_store import RecentDocuments, VisibleDocuments
 from application.documents.source_knowledge import usable_claim_documents
 from application.knowledge.document_definitions import pending as pending_definitions
 from application.knowledge.document_definitions import usable_documents
@@ -69,6 +69,10 @@ def deployed_runner(
     )
     expansion = DynamoExpansionReader(settings.table_name)
     documents = DynamoDocumentRepository(settings.table_name)
+    # What a question's rules and its evidence read of the documents: listed once for both.
+    visible_documents = RecentDocuments(
+        VisibleDocuments(documents, DynamoCollectionReader(settings.table_name))
+    )
     return QuestionRunner(
         # Read as the API reads it: a question past its deadline is not answered.
         questions=Overdue(
@@ -110,10 +114,7 @@ def deployed_runner(
         evidence=with_evidence(
             graph_evidence(
                 settings.graph_reader_function_name,
-                VisibleDocuments(
-                    documents,
-                    DynamoCollectionReader(settings.table_name),
-                ),
+                visible_documents,
                 claims=partial(usable_claim_documents, expansion),
             )
             if settings.graph_reader_function_name
@@ -122,7 +123,7 @@ def deployed_runner(
         graph_rules=(
             graph_rules(
                 settings.graph_reader_function_name,
-                VisibleDocuments(documents, DynamoCollectionReader(settings.table_name)),
+                visible_documents,
                 claims=partial(usable_claim_documents, expansion),
             )
             if settings.graph_reader_function_name
