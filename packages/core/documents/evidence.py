@@ -205,12 +205,14 @@ def evidence_requests(
         ]
     if asked.items:
         # A document says something of a table, column or metric through an entity it
-        # names that is linked to it (core.documents.links): read where one may be.
-        requests += [
-            EvidenceRequest([named(d) for d in group], [], [], asked.items)
-            for at in range(0, len(analysed), CHUNK)
-            if possible(group := analysed[at : at + CHUNK], [], [], asked.items)
-        ]
+        # names that is linked to it (core.documents.links): read where one may be, in
+        # one read. Its links are found from the items alone (linked_sparql), whatever
+        # graphs it is given, which only keep what may be read: read in CHUNK-sized
+        # groups, 797 documents made 16 reads each finding the same links again, 21 s
+        # (2026-11-30).
+        linked = [d for d in analysed if possible([d], [], [], asked.items)]
+        if linked:
+            requests.append(EvidenceRequest([named(d) for d in linked], [], [], asked.items))
     return requests
 
 
@@ -246,18 +248,23 @@ def graph_evidence_rows(
     statements linked to the items found first (linked_sparql), those of other graphs
     than `graphs` dropped (a reader's graphs are what it may read), then read with the
     rest by their own IRIs."""
-    nodes: list[tuple[str, str]] = []
+    rows: list[dict[str, Any]] = []
+    if entities or words:
+        query = evidence_sparql(graphs, entities, words)
+        rows += select(query) if query else []
     if items and graphs:
         allowed = set(graphs)
-        nodes = list(
-            dict.fromkeys(
-                (row["node"]["value"], row["named"]["value"])
-                for row in select(linked_sparql(items))
-                if row["g"]["value"] in allowed
-            )
-        )
-    query = evidence_sparql(graphs, entities, words, nodes)
-    return select(query) if query else []
+        found = [
+            (row["g"]["value"], row["node"]["value"], row["named"]["value"])
+            for row in select(linked_sparql(items))
+            if row["g"]["value"] in allowed
+        ]
+        nodes = list(dict.fromkeys((node, named) for _, node, named in found))
+        # Read in the graphs the links were found in alone, not every graph given.
+        held = sorted({g for g, _, _ in found})
+        query = evidence_sparql(held, [], [], nodes)
+        rows += select(query) if query else []
+    return rows
 
 
 def evidence_sparql(
