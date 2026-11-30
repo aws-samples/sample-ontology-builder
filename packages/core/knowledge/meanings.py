@@ -157,7 +157,8 @@ def definition(
     A metric's figure is what it counts after its table's row rules (an excluded-user flag,
     its own or an ancestor's) and, a ratio, what its denominator counts: either changing
     changes what it means, so a meaning decided on it is reviewed again (2026-11-30
-    review: a rule changed under two linked metrics kept them one meaning)."""
+    review: a rule changed under two linked metrics kept them one meaning). A term defined
+    in words holds its structure and the digests of the definitions it is made of."""
     said: object
     if kind == "metric":
         metric = next((m for m in snapshot.metrics if m.id == item_id), None)
@@ -179,7 +180,19 @@ def definition(
         term = next((t for t in snapshot.terms if t.term == item_id), None)
         if term is None:
             return None
-        said = [term.meaning, sorted(r.model_dump_json() for r in term.refers)]
+        within = _within | {f"term:{item_id}"}
+        said = [
+            term.meaning,
+            sorted(r.model_dump_json() for r in term.refers),
+            # Defined in words, it is what its structure reads (its conditions, rows
+            # required, relations) and what the definitions it is made of are now: one
+            # of those changed (120 이상 -> 150 이상) changes it (2026-12-01 review).
+            term.structure.model_dump(mode="json") if term.structure is not None else None,
+            [
+                definition(snapshot, "term", used, within) if f"term:{used}" not in within else used
+                for used in sorted(term.structure.uses if term.structure is not None else [])
+            ],
+        ]
     elif kind == "concept":
         concept = next((c for c in snapshot.concepts if c.name == item_id), None)
         if concept is None:
