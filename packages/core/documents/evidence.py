@@ -8,7 +8,7 @@ query is fixed; only the IRIs and words it asks about are filled in.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, NamedTuple
 from urllib.parse import unquote
 
@@ -220,20 +220,23 @@ def evidence_requests(
 MOST_LINKED = MOST * 8
 
 
-def linked_sparql(items: tuple[str, ...] | list[str]) -> str:
+def linked_sparql(items: tuple[str, ...] | list[str], within: Sequence[str] = ()) -> str:
     """The statements about a document entity linked to one of `items` (a knowledge table,
     column, concept, term or metric: a link taken, as its plain kn:linkedTo triple), with
     the graph each is in: found from the items, the one selective pattern, alone. Read in
     the full query beside the statements' own patterns, 29 graphs took 3-21 s on Neptune
-    (2026-11-29), past the 3 s a question waits for them."""
-    for iri in items:
+    (2026-11-29), past the 3 s a question waits for them. `within`: only those graphs,
+    filtered after the items' pattern (graph_evidence_rows asks it only when the first
+    read was filled by graphs it may not read)."""
+    for iri in [*items, *within]:
         if not _IRI.match(iri):
             raise ValueError(f"not an IRI of ours: {iri!r}")
     linked = " ".join(f"<{i}>" for i in items)
+    kept = f"\n  FILTER(?g IN ({', '.join(f'<{g}>' for g in within)}))" if within else ""
     return f"""PREFIX kn: <urn:knoria:vocab#>
 SELECT DISTINCT ?g ?node ?named WHERE {{
   VALUES ?item {{ {linked} }}
-  GRAPH ?g {{ ?named kn:linkedTo ?item . ?node kn:about ?named . }}
+  GRAPH ?g {{ ?named kn:linkedTo ?item . ?node kn:about ?named . }}{kept}
 }} LIMIT {MOST_LINKED}"""
 
 
@@ -254,11 +257,20 @@ def graph_evidence_rows(
         rows += select(query) if query else []
     if items and graphs:
         allowed = set(graphs)
+        linked = select(linked_sparql(items))
         found = [
             (row["g"]["value"], row["node"]["value"], row["named"]["value"])
-            for row in select(linked_sparql(items))
+            for row in linked
             if row["g"]["value"] in allowed
         ]
+        if len(linked) >= MOST_LINKED and len(found) < MOST_LINKED:
+            # The LIMIT was reached with rows of graphs not read (a document's earlier
+            # analyses keep theirs): the current ones past it would go unsaid. Read again
+            # within the graphs given; the usual read, filled or not by them, stays one.
+            found = [
+                (row["g"]["value"], row["node"]["value"], row["named"]["value"])
+                for row in select(linked_sparql(items, graphs))
+            ]
         nodes = list(dict.fromkeys((node, named) for _, node, named in found))
         # Read in the graphs the links were found in alone, not every graph given.
         held = sorted({g for g, _, _ in found})

@@ -313,3 +313,55 @@ def test_a_linked_meaning_reaches_the_catalog_with_every_name_and_its_items():
     assert shown["names"] == ["Return Visit Rate", "재방문율", "청솔지표"]
     assert shown["items"] == [f"metric:{RETURN_RATE.id}"]
     assert shown["definition"].startswith("한 번")
+
+
+def test_a_rule_that_leaves_rows_out_of_the_metrics_table_changes_its_meaning():
+    """2026-11-30 review: an excluded-user flag set on the metric's table after the meaning
+    was decided changed what it counted, and the meaning still took it."""
+    mid = meanings.new_meaning_id()
+    linked = apply_changes(snapshot(), [link(mid, metrics=[RETURN_RATE.id], terms=["청솔지표"])])
+    flagged = VISITS.model_copy(
+        update={
+            "columns": [
+                *VISITS.columns,
+                ColumnKnowledge(name="test_user", type="string", excludes_rows_when="Y"),
+            ]
+        }
+    )
+    ruled = linked.model_copy(update={"tables": [flagged]})
+    assert meanings.stale(ruled) == [(mid, f"metric:{RETURN_RATE.id}")]
+    # The value it leaves out is part of it too.
+    other = flagged.model_copy(
+        update={
+            "columns": [
+                *VISITS.columns,
+                ColumnKnowledge(name="test_user", type="string", excludes_rows_when="1"),
+            ]
+        }
+    )
+    decided = apply_changes(ruled, [link(mid, metrics=[RETURN_RATE.id])])
+    assert meanings.stale(decided) == []
+    assert meanings.stale(decided.model_copy(update={"tables": [other]})) != []
+
+
+def test_a_ratio_changes_with_its_denominator():
+    visits = MetricKnowledge(
+        id="dw.visits.visits", name="visits", label="방문 수", table="dw.visits",
+        aggregation="count", target_column=None, time_column="dt",
+    )  # fmt: skip
+    ratio = RETURN_RATE.model_copy(update={"divide_by": visits.id})
+    mid = meanings.new_meaning_id()
+    linked = apply_changes(
+        snapshot(metrics=[ratio, visits]), [link(mid, metrics=[ratio.id], terms=["청솔지표"])]
+    )
+    counted = visits.model_copy(update={"aggregation": "count_distinct", "target_column": "uid"})
+    changed = linked.model_copy(
+        update={"metrics": [m if m.id != visits.id else counted for m in linked.metrics]}
+    )
+    assert meanings.stale(changed) == [(mid, f"metric:{ratio.id}")]
+    # A denominator that names the ratio back is read once, not without end.
+    loop = counted.model_copy(update={"divide_by": ratio.id})
+    looped = linked.model_copy(
+        update={"metrics": [m if m.id != visits.id else loop for m in linked.metrics]}
+    )
+    assert meanings.definition(looped, "metric", ratio.id) is not None

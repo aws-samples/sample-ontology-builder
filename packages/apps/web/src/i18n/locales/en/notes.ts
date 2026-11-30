@@ -116,6 +116,8 @@ export default {
   document: {
     route:
       "{{reference}}: read as the rule of the document '{{document}}' says (source-based, not approved).",
+    route_conflict:
+      '{{reference}}: the documents {{documents}} give rules that read it through different relations, so neither was followed. Please check which document is right.',
   },
   join: {
     selected: '{{reference}}: calculated using the {{relationship}} relationship.',

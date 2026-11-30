@@ -10,6 +10,11 @@ the rule says: the rule's column, through its relation, said as the relation use
 for it (2026-11-28: it wrote the rented copy's). A spec replayed (a person's chosen relation
 applied to it) is not read here (answer); nor is anything where the rule's relation no longer
 holds (its joins changed since it was read).
+
+Two rules of the same rows and concept that read it differently (one document: the staff's
+store, another: the rented copy's) are a conflict between the documents, not an order to
+take the first of: neither is applied, and the answer says which documents disagree
+(document.route_conflict), whatever order they were listed in.
 """
 
 from dataclasses import dataclass
@@ -74,33 +79,39 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
         if b.aligned and len(b.columns) == 1
     }
     notes: list[Note] = []
+    said: set[tuple[str, str]] = set()
 
     def read(ref: Condition | Dimension) -> Condition | Dimension:
         if not ref.table or not ref.column:
             return ref
         concept = bound.get((ref.table, ref.column))
-        rule = next(
-            (
-                r
-                for r in rules
-                if r.concept == concept
-                and r.rows in counted
-                and (r.table, r.column) != (ref.table, ref.column)
-            ),
-            None,
-        )
-        if rule is None:
+        # Each way the rules read this concept of the rows counted, once however many
+        # documents say it; the documents of each.
+        ways: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
+        for r in rules:
+            if r.concept == concept and r.rows in counted:
+                ways.setdefault((r.table, r.column, r.via), set()).add(r.document)
+        if not ways:
             return ref
-        notes.append(
-            note(
-                "document.route",
-                reference=ref.label if isinstance(ref, Dimension) and ref.label else ref.column,
-                document=rule.document,
-            )
-        )
-        return ref.model_copy(
-            update={"table": rule.table, "column": rule.column, "via": list(rule.via)}
-        )
+        reference = ref.label if isinstance(ref, Dimension) and ref.label else ref.column
+        if len(ways) > 1:
+            if (concept or "", reference) not in said:
+                said.add((concept or "", reference))
+                documents = sorted({d for named in ways.values() for d in named})
+                notes.append(
+                    note(
+                        "document.route_conflict",
+                        reference=reference,
+                        documents=", ".join(f"'{d}'" for d in documents),
+                    )
+                )
+            return ref
+        [(table, column, via)] = ways
+        if (table, column) == (ref.table, ref.column):
+            return ref
+        document = ", ".join(sorted(ways[(table, column, via)]))
+        notes.append(note("document.route", reference=reference, document=document))
+        return ref.model_copy(update={"table": table, "column": column, "via": list(via)})
 
     changed = spec.model_copy(
         update={

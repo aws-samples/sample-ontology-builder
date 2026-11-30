@@ -117,6 +117,22 @@ def test_a_person_kept_to_part_of_the_data_is_not_shown_them():
     assert part._document_rules == []
 
 
+def test_every_attempt_is_written_with_the_rules_of_its_own_tables():
+    """The widened retry as the first (2026-11-30 review: the retry was written without the
+    documents' rules the first attempt had, and computed what they ruled out)."""
+    asked = []
+
+    def rules(_project, _view, order):
+        asked.append(order)
+        return [RULE]
+
+    runner = SimpleNamespace(graph_rules=rules)
+    runner._with_rules = lambda *a: QuestionRunner._with_rules(runner, *a)
+    first = SimpleNamespace(ranked=(), tables=frozenset({"pu.vendor"}), repair=())
+    view = QuestionRunner._linked_view(runner, "p", EVERYTHING, SNAPSHOT, first)
+    assert view._document_rules == [RULE] and asked == [["pu.vendor"]]
+
+
 def test_a_projects_documents_are_listed_once_for_its_rules_and_evidence_within_the_window():
     from application.documents.collection_store import RecentDocuments
 

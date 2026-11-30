@@ -2096,14 +2096,16 @@ describe('app', () => {
     expect(web).toHaveLength(1);
     expect(web[0].Properties.CallbackURLs).toHaveLength(1);
     expect(web[0].Properties.LogoutURLs).toHaveLength(1);
-    for (const [, client] of clients) expect(JSON.stringify(client.Properties)).not.toContain('localhost');
+    for (const [, client] of clients)
+      expect(JSON.stringify(client.Properties)).not.toContain('localhost');
   });
 
   test('an install with an ID has the remote MCP by default, naming no callback', () => {
     const functions = configuredApp.findResources('AWS::Lambda::Function');
     expect(Object.keys(functions).some((id) => id.startsWith('McpFunction'))).toBe(true);
     const outputs = Object.keys(configuredApp.findOutputs('*'));
-    for (const name of ['McpUrl', 'McpClientId', 'McpIssuer', 'McpScope']) expect(outputs).toContain(name);
+    for (const name of ['McpUrl', 'McpClientId', 'McpIssuer', 'McpScope'])
+      expect(outputs).toContain(name);
     const routes = Object.values(configuredApp.findResources('AWS::ApiGatewayV2::Route'));
     expect(routes.map((r) => r.Properties.RouteKey)).toContain('ANY /api/mcp');
   });
