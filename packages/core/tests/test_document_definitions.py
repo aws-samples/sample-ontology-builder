@@ -530,3 +530,29 @@ def test_a_documents_definition_is_read_without_a_cache_write_a_persons_with_one
     structured(Client(), "m", known, ["shop.vendor"], "활성 공급업체", "활성인 공급업체")
     points = [sum("cachePoint" in block for block in r["system"]) for r in sent]
     assert points == [0, 1]
+
+
+def test_a_count_of_the_rows_and_a_distinct_count_of_the_one_column_key_are_one_definition():
+    """2026-12-01: "대여 건수는 대여 기록의 수" was held different from count_distinct(rental_id),
+    rental_id the rental table's key, and every question saying 대여 건수 was asked back."""
+    keyed = known().model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"key_columns": ["po_id"]}) if t.id == "shop.po_header" else t
+                for t in known().tables
+            ]
+        }
+    )
+    orders = metric("shop.po_header", "orders", "발주 건수", "count_distinct", "po_id")
+    rows = StructuredDefinition(mapped=True, table="shop.po_header", aggregation="count")
+    assert compare(rows, orders, keyed).outcome == "equivalent"
+    of_key = rows.model_copy(update={"column": "po_id"})
+    assert compare(of_key, orders, keyed).outcome == "equivalent"
+    # Not a key: the vendors of the orders are fewer than the orders.
+    vendors = metric("shop.po_header", "vendors", "발주 공급사 수", "count_distinct", "vendor_id")
+    assert compare(rows, vendors, keyed).outcome == "different"
+    # Without the table's key known, nothing is assumed.
+    assert compare(rows, orders, known()).outcome == "different"
+    # A condition the metric lacks is still a different definition.
+    held = rows.model_copy(update={"conditions": [cond("shop.po_header", "status", "4")]})
+    assert compare(held, orders, keyed).outcome == "different"
