@@ -1,6 +1,6 @@
 <svg width="128" height="128" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Knoria">
   <title>Knoria — connected knowledge</title>
-  <!-- The palette's mark (tokens.css --mark-*): the dark theme's, the light theme's where
+  <!-- The palette's mark (the mark tokens of tokens.css): the dark theme's, the light theme's where
        the system is light. A file read as an image or a tab's icon cannot read the page's
        tokens; KnowledgeMark draws the in-app mark from them. -->
   <style>
