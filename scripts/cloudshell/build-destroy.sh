@@ -334,12 +334,14 @@ sweep_logs() {  # region skip-regex prefix...; a group the regex matches is left
   done
 }
 # The edge stack's function logs are left here while it stands (in us-east-1), and swept
-# below once it is gone. The prefixes end in a hyphen or underscore after the ID: another
+# below once it is gone. /knoria/<App stack>/: the groups the App keeps on its deletion (the
+# MCP audit log): left, a later install of the ID could not make them again. The prefixes end in a hyphen or underscore after the ID: another
 # install's (whose ID this one begins) is not matched.
 sweep_logs "$REGION" "^/aws/lambda/$EDGE_STACK-" "Knoria-$INSTALL_ID-" "/aws/lambda/Knoria-$INSTALL_ID-" \
   "/aws/vendedlogs/states/Knoria-$INSTALL_ID-" "/aws/states/Knoria-$INSTALL_ID-" \
   "/aws/bedrock-agentcore/runtimes/$RUNTIME_PREFIX" "/aws/codebuild/knoria-$INSTALL_ID-codebuild-" \
-  "/aws/apigateway/Knoria-$INSTALL_ID-" "/ecs/Knoria-$INSTALL_ID-"
+  "/aws/apigateway/Knoria-$INSTALL_ID-" "/ecs/Knoria-$INSTALL_ID-" \
+  "/knoria/Knoria-$INSTALL_ID-"
 if [[ "$(stack_status "$EDGE_STACK" "$EDGE_REGION")" == NONE ]]; then
   sweep_logs "$EDGE_REGION" '^$' "/aws/lambda/$EDGE_STACK-"
 fi
