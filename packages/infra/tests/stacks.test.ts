@@ -2459,8 +2459,22 @@ test.each([
   'mcp_management',
 ])('the %s role is granted what it does and nothing else', (who) => {
   const spec = narrow[who] as { role: string; actions: string[]; own: string[] };
+  // The role's search actions are its backend's: the default App is OpenSearch's here.
+  expect(grantedTo(spec.role, app)).toEqual(
+    [...new Set([...spec.actions, ...spec.own])].filter((a) => !a.startsWith('s3vectors:')).sort(),
+  );
+});
+
+test.each(['answerer', 'mcp'])('the %s role searches S3 Vectors on an install of it', (who) => {
+  const spec = narrow[who] as { role: string; actions: string[]; own: string[] };
+  expect(grantedTo(spec.role, vectorApp)).toEqual(
+    [...new Set([...spec.actions, ...spec.own])].filter((a) => !a.startsWith('aoss:')).sort(),
+  );
+});
+
+function grantedTo(role: string, template: Template): string[] {
   const granted = new Set<string>();
-  for (const resource of Object.values(app.toJSON().Resources) as {
+  for (const resource of Object.values(template.toJSON().Resources) as {
     Type: string;
     Properties: {
       Roles?: unknown[];
@@ -2468,13 +2482,12 @@ test.each([
     };
   }[]) {
     if (resource.Type !== 'AWS::IAM::Policy') continue;
-    if (!(resource.Properties.Roles ?? []).some((r) => JSON.stringify(r).includes(spec.role)))
-      continue;
+    if (!(resource.Properties.Roles ?? []).some((r) => JSON.stringify(r).includes(role))) continue;
     for (const s of resource.Properties.PolicyDocument.Statement)
       for (const a of [s.Action].flat()) granted.add(a);
   }
-  expect([...granted].sort()).toEqual([...new Set([...spec.actions, ...spec.own])].sort());
-});
+  return [...granted].sort();
+}
 
 test('the CSV scoped reader reads CSV data alone, and only the worker may assume it', () => {
   const roles = app.findResources('AWS::IAM::Role');
