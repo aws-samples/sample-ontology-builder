@@ -733,4 +733,13 @@ def test_an_answer_asks_of_the_columns_it_reads_where_a_document_may_link_them()
     )
     documents = [_analysed(f"d{n}", {}) for n in range(60)]
     requests = evidence_requests("p", documents, Asked([], [], [], items))
-    assert [len(r.graphs) for r in requests] == [50, 10] and all(r.items == items for r in requests)
+    # One read: its links are found from the items, the graphs only keep what may be read.
+    assert [len(r.graphs) for r in requests] == [60] and all(r.items == items for r in requests)
+
+
+def test_the_documents_linked_to_an_item_are_read_in_one_request_however_many():
+    from core.documents.evidence import CHUNK, Asked, evidence_requests
+
+    documents = [_analysed(f"d{i:03}", {"other": 1}) for i in range(CHUNK * 3 + 7)]
+    requests = evidence_requests("p", documents, Asked([], [], [], ("urn:knoria:p:table/t",)))
+    assert len(requests) == 1 and len(requests[0].graphs) == CHUNK * 3 + 7
