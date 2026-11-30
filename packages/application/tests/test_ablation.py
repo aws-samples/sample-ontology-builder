@@ -99,3 +99,24 @@ def test_only_the_named_parts_can_be_left_out():
     assert StartEvaluation(case_ids=["c"], ablate=["documents"]).ablate == ["documents"]
     with pytest.raises(ValidationError):
         StartEvaluation(case_ids=["c"], ablate=["everything"])
+
+
+def test_an_ablated_case_is_served_to_the_agent_s_tools_a_stored_one_is_not():
+    """2026-12-01 review: with the hierarchy left out, the agent's tool lookups still read the
+    stored version's broader concepts (served only for a candidate's changes)."""
+    from application.knowledge.evaluation_runner import CaseRunner
+    from application.questions.question_runner import QuestionRunner
+
+    runner = QuestionRunner.__new__(QuestionRunner)
+    for f in __import__("dataclasses").fields(QuestionRunner):
+        if f.init:
+            setattr(runner, f.name, None)
+    runner.membership_writes = False
+    _, known = ablated(Runner(), snapshot(), ["hierarchy"])
+    pins = object()
+    plain = CaseRunner.of(runner, known, pins, changed=False)
+    assert (plain.case_changed, plain.case_served) == (False, False)
+    left_out = CaseRunner.of(runner, known, pins, changed=False, served=True)
+    # Evidence stays (the documents describe the stored knowledge); the tools read the case's.
+    assert (left_out.case_changed, left_out.case_served) == (False, True)
+    assert [c.broader for c in left_out.case_snapshot.concepts] == [[], []]

@@ -538,6 +538,16 @@ def test_a_run_leaving_documents_out_is_answered_without_them_and_kept_as_such(
         return runner, snapshot
 
     monkeypatch.setattr(evaluation_runner, "ablated", seen)
+    # The agent's tools read what its answer is computed on, not the stored version.
+    served = []
+    of = evaluation_runner.CaseRunner.of
+
+    def case_runner(*args, **kwargs):
+        made = of(*args, **kwargs)
+        served.append(made.case_served)
+        return made
+
+    monkeypatch.setattr(evaluation_runner.CaseRunner, "of", case_runner)
     monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
     monkeypatch.setattr(analysis_worker, "DynamoProjectRepository", lambda _: app.state.projects)
     monkeypatch.setattr(
@@ -559,6 +569,7 @@ def test_a_run_leaving_documents_out_is_answered_without_them_and_kept_as_such(
     assert stored.status == "completed", stored.error
     assert stored.ablate == ["documents"]
     assert left_out and all(a == ["documents"] and r is None and d == [] for a, r, d in left_out)
+    assert served and all(served)
 
 
 def test_a_runs_cases_share_one_graph_one_knowledge_read_and_bounded_question_threads(
@@ -641,8 +652,8 @@ def test_a_candidate_s_knowledge_is_read_apart_from_the_stored_version_s(app):
     agent = EvaluationAgent(app, app.state.connection_settings)
     version = SimpleNamespace(project_id="p", version=3, snapshot_key="k")
     snapshot = SimpleNamespace(model_dump_json=lambda: "{}")
-    base = SimpleNamespace(case_changed=False, case_snapshot=snapshot)
-    candidate = SimpleNamespace(case_changed=True, case_snapshot=snapshot)
+    base = SimpleNamespace(case_served=False, case_snapshot=snapshot)
+    candidate = SimpleNamespace(case_served=True, case_snapshot=snapshot)
     first = SimpleNamespace(project_id="p", id="r1")
     other = SimpleNamespace(project_id="p", id="r2")
     stored = agent._reads(base, first, version)
@@ -668,13 +679,13 @@ def test_an_invocation_s_end_lets_go_of_every_run_s_reads(app):
     snapshot = SimpleNamespace(model_dump_json=lambda: "{}")
     run = SimpleNamespace(project_id="p", id="r1")
     held = [
-        agent._reads(SimpleNamespace(case_changed=changed, case_snapshot=snapshot), run, version)
+        agent._reads(SimpleNamespace(case_served=changed, case_snapshot=snapshot), run, version)
         for changed in (False, True)
     ]
     agent.release()
     assert not agent._runs and all(reads.pool._shutdown for reads in held)
     # The next invocation reads afresh.
-    again = agent._reads(SimpleNamespace(case_changed=False, case_snapshot=snapshot), run, version)
+    again = agent._reads(SimpleNamespace(case_served=False, case_snapshot=snapshot), run, version)
     assert again is not held[0] and not again.pool._shutdown
 
 

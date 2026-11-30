@@ -112,6 +112,10 @@ class CaseRunner(QuestionRunner):
     case_pins: Pins
     # Whether the case's knowledge is not a stored version (a candidate's changes).
     case_changed: bool = False
+    # Whether the agent's tools read the case's knowledge, not the stored version's: a
+    # candidate's changes, or the parts an ablation left out (application/knowledge/
+    # ablation.py), else a tool's lookup would see what its answer was computed without.
+    case_served: bool = False
 
     @classmethod
     def of(
@@ -121,6 +125,7 @@ class CaseRunner(QuestionRunner):
         pins: Pins,
         *,
         changed: bool,
+        served: bool | None = None,
     ) -> CaseRunner:
         values = {f.name: getattr(runner, f.name) for f in fields(QuestionRunner) if f.init}
         values |= {
@@ -130,7 +135,13 @@ class CaseRunner(QuestionRunner):
             "evidence": None if changed else runner.evidence,
             "operational": False,
         }
-        return cls(**values, case_snapshot=snapshot, case_pins=pins, case_changed=changed)
+        return cls(
+            **values,
+            case_snapshot=snapshot,
+            case_pins=pins,
+            case_changed=changed,
+            case_served=changed if served is None else served,
+        )
 
     def snapshot(
         self, project_id: str, user: str | None = None, scope: DataScope | None = None
@@ -331,7 +342,9 @@ def _answer_case(
             # The case's own trace: the agent's turns keep their spans as child traces.
             with span("evaluation.agent"):
                 got = agent(
-                    CaseRunner.of(runner, snapshot, pins, changed=changed),
+                    CaseRunner.of(
+                        runner, snapshot, pins, changed=changed, served=changed or bool(run.ablate)
+                    ),
                     run,
                     case.question,
                     list(case.replies),
