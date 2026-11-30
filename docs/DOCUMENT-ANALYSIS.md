@@ -69,6 +69,46 @@ Excel 수식은 값으로 대체하지 않는다. 렌더링 중 계산된 결과
 기존 MCP `search_documents`의 기본 문자 검색은 유지한다. 원격 MCP와 첫 화면 에이전트 챗봇(answerer의 in-process MCP)이 같은 도구를 쓴다. `mode="semantic"`은 문서의
 원문 조각·제목·요약을 사용한 Nova 임베딩과 문자 점수를 결합한다.
 
+- 모델: `amazon.nova-2-multimodal-embeddings-v1:0`, 1024차원
+- 기본 리전: `us-east-1`
+- 조각은 Knoria-Data의 검색 컬렉션(OpenSearch Serverless NextGen, 인덱스 `documents-v1`)에
+  원문 글자·문맥·Nova 벡터와 함께 들어간다. 키는 `{project_id}#{document_id}#{analysis_version}#{chunk}`,
+  필터 필드는 `project_id`와 `document_version`(`{document_id}#{analysis_version}`)이다.
+- 검색은 프로젝트와 허용된 문서의 **현재** 버전으로 거른 한 질의에서 단어(BM25, nori·kuromoji
+  하위 필드)와 의미(k-NN)를 따로 받아 순위로 합친다(RRF, k=60). 점수를 더하지 않는다.
+- 버전마다 마지막 기록은 문서 카드(`segment` -1)다: 이름·요약·가장 많이 말한 개체들, 곧 문서가
+  무엇에 관한지. 같은 필터의 두 번째 질의가 카드를 의미로 찾고, 그 문서 순서를 조각 순서(문서마다
+  가장 좋은 조각 먼저)와 순위로 합친다. 영어 안내 문서도 한국어 요약으로 찾힌다(2026-11-28,
+  가장 큰 프로젝트의 문서 질문 20개 MRR 0.70→0.85, 처음 보는 조각 질문 12개 0.48→0.53). 카드 없이 색인된
+  버전은 `knoria_ops search-cards --apply`로 다시 색인한다. 카드 질의가 답하지 않으면 조각만 쓴다.
+- 코드로 읽은 웹 페이지(등급 C·D)의 요약은 공개 때 작은 모델이 프로젝트 언어로 쓴다(무엇에 관한지
+  두 문장 + 다루는 이름, `core/documents/about.py`). 영어 페이지도 카드가 한국어로 찾힌다.
+- 문서 개체 ↔ 지식 연결(`core/documents/links.py`, `application/documents/entity_links.py`): 공개 뒤 worker의
+  `link_document`가 개체마다 지식 색인이 찾은 가까운 항목(개념·용어·테이블·열·지표)을 문서 주변 말과 함께 모델에 보여
+  `same`(같은 것)·`kind_of`(그 개념의 한 종류·사례)·`related`(그 항목이 다루는 것)와 확신도를 받는다. `same`/`kind_of`
+  0.85 이상은 받아들이고 나머지는 제안으로 둔다. 결과는 분석 옆 `analysis/vNNNN.links.json`에 두고, 문서 그래프에
+  지식 항목 자신의 IRI로 쓴다(`skos:exactMatch`·`broadMatch`·`relatedMatch` + `kn:link` 노드: 확신도·이유·상태). 그래서
+  Neptune에서 문서 그래프와 ontology 그래프가 이어진다. 기존 문서는 `knoria_ops links-backfill --apply`.
+- 답의 근거 읽기: 답이 읽는 테이블·열·지표에 이어진 문서 개체에 관한 진술도 Neptune에서 읽는다(지식 항목 → 연결 →
+  진술, 두 단계). 받아들인 연결 또는 확신도 0.7 이상의 `related`만. 리더는 먼저 항목의 `kn:linkedTo`만 묻고
+  (`core/documents/evidence.py` `linked_sparql`, 받은 그래프 밖의 것은 버림) 찾은 진술을 IRI로 읽는다. 진술 패턴과
+  함께 묻던 때는 29개 그래프에 3~21초였고, 나눈 뒤 리더 안에서 0.1~0.3초다(2026-11-29).
+- 질문 전 규칙 읽기(`graph_rules`): 질문의 테이블, 그 테이블이 담은 개념과 상위 개념, 그 테이블을 가리키는 용어에
+  이어진 문서의 규칙·정의를 최대 8개 읽어 질문 작성에 보인다(3초 안, 전체 데이터를 보는 사람만).
+- 그래프 품질: 지식 버전이 Neptune에 적재될 때마다 graph loader가 프로젝트 전체 그래프(ontology + 분석된 문서 그래프)를
+  SHACL 모양(`core/knowledge/quality_shapes.py`)으로 검사하고 요약을 버전 기록의 `graph_quality`에 둔다(맞는지, 모양별
+  건수). 검사 실패는 적재에 영향이 없다. 예시까지 보려면 `knoria_ops graph-quality --project P [--save]`.
+- 새 버전은 실제 검색에 보인 뒤에만 검색 가능으로 표시한다(새로 고침 기본 5초에 기대지
+  않고 기록을 검색해 확인한다). 이전 버전의 기록은 공개 뒤에, 문서를 지우면 API가,
+  프로젝트를 지우면 worker의 eraser가 지운다.
+- 문서 기록의 `search_index`가 `opensearch-1`일 때만 검색한다. 이전 릴리스가 색인한 문서는
+  `knoria_ops search-backfill`로 조각에 저장된 벡터를 다시 임베딩하지 않고 옮긴다
+  (`docs/RUNBOOK.md` "검색 컬렉션").
+- 검색은 API 요청의 29초 안에서 끝나야 한다. 질의 임베딩과 벡터 질의는 짧은 시간
+  제한과 한 번의 재시도만 쓴다.
+- 반환 인용은 원문 해시와 위치를 다시 검사한다. 접근 범위도 모델 작업 전후 확인한다.
+- 의미 검색 결과의 `analysis_version`과 `source_revision`을 근거 조회에 함께 전달한다.
+
 ## 변환기와 설정
 
 `packages/apps/document-renderer`는 LibreOffice를 포함한 별도 이미지다.

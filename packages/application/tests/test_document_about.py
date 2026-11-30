@@ -20,7 +20,7 @@ from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
 from core.documents.about import PROMPT_VERSION, TOOL
 from core.documents.model import Document, DocumentSource
 
-SAID = "가온 계정 비밀번호를 재설정하는 방법을 설명합니다. 설정에서 차례로 누릅니다."
+SAID = "계정 비밀번호를 재설정하는 방법을 설명합니다. 설정에서 차례로 누릅니다."
 PAGE = b"# Reset your password\n\n1. Open **Settings**.\n2. Tap **Reset password**.\n"
 
 

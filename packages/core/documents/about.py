@@ -3,7 +3,9 @@
 A web page of a structured tier (core.web.structured: knowledge base articles, FAQs,
 references) is read without a model, its summary its title and first lines in the page's
 own language. A person asking in the project's language finds it only by the meaning of
-those words. Two sentences of what it is about and the names it is about, written
+those words: on the largest project's pages (2026-11-29, docs/local/architecture/ontology-12), 33 of
+79 were English summaries with no entity, and held-out questions about them found the page
+first 4 times in 12. Two sentences of what it is about and the names it is about, written
 by a small model in the project's language, are its summary: what its card and its
 passages' context are found by (application.documents.document_search), and what a person
 reads of it. Nothing it says is a statement: the page's statements stay its own lines.
