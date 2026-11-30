@@ -35,13 +35,15 @@ _DOCUMENTS_SHOWN = 2
 
 
 def _read(spec: QuerySpec) -> tuple[set[str], set[tuple[str, str]]]:
-    """The metrics the spec reads, and the columns its measures and conditions read
-    (table, column), its own and inner."""
+    """The metrics the spec reads, and the columns its measures read (table, column), its
+    own and inner: what it computes. A condition's column is no figure computed: a
+    question held to one customer (customerid = …) read as computing a count of
+    customers, and a document's definition of 캠페인 was asked of a question computing
+    an update rate (2026-11-30)."""
     queries = [spec, *([spec.over] if spec.over else [])]
     measures = [m for q in queries for m in q.measures]
     metrics = {m.metric for m in measures if m.metric}
     columns = {(m.table, m.column) for m in measures if m.table and m.column}
-    columns |= {(c.table, c.column) for q in queries for c in q.filters}
     return metrics, columns
 
 
