@@ -187,8 +187,9 @@ class EvaluationAgent:
 
     def _reads(self, runner: CaseRunner, run: EvaluationRun, version: KnowledgeVersion) -> RunReads:
         """The run's shared reads (RunReads) for the case's knowledge: the stored version,
-        or a candidate's (case_changed) served for it, each read alike by every case."""
-        key = (run.project_id, run.id, version.version, runner.case_changed)
+        or the case's own (case_served: a candidate's, or an ablation's) served for it, each
+        read alike by every case."""
+        key = (run.project_id, run.id, version.version, runner.case_served)
         with self._lock:
             found = self._runs.get(key)
             if found is not None:
@@ -197,7 +198,7 @@ class EvaluationAgent:
             base = self.base.state
             served = (
                 {version.snapshot_key: runner.case_snapshot.model_dump_json()}
-                if runner.case_changed
+                if runner.case_served
                 else {}
             )
             artifacts = KeptHere(base.artifacts, served)
