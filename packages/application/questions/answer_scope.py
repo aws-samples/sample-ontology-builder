@@ -566,6 +566,7 @@ SAID_NOTES = frozenset(
         "table.picked_by_value",
         "table.default_scope",
         "service.assumed",  # the other services that hold the concept
+        "service.by_term",  # the other services the word moved it from
         "service.only",  # the other services that lack its data
         "service.elsewhere_empty",  # the other services that hold the role
         "scope.default_filter",
