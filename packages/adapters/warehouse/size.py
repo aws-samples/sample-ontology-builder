@@ -91,7 +91,13 @@ def partition_bytes(
     pin: PartitionPin | None,
 ) -> int | None:
     """The bytes of one partition of the table (its Glue `partitions`, pinned as `pin`),
-    or None when they cannot be read."""
+    or None when they cannot be read. A table with no storage location and no partitions
+    (one of a catalog made in Athena: a JDBC data source, a connector) has no files to
+    size: None without asking Glue, which does not hold it (each ask was an access denied
+    in the customer's trail, 28 in one analysis of 14 tables, 2026-12-01)."""
+    if not table.location and not table.partition_keys and not partitions:
+        log.warning("partition bytes of %s not measured (no location)", table.qualified_name)
+        return None
     try:
         if table.partition_keys and not partitions:
             raise Unsized("no partitions")

@@ -348,3 +348,25 @@ def test_a_connector_table_has_no_partition_keys_and_its_profile_asks_glue_nothi
     assert (payment.description, payment.location) == ("", "")
     assert glue_partitions(Session(), payment) == []
     assert pin_partition(Session(), payment) is None
+
+
+def test_a_connector_table_is_not_sized_by_asking_glue():
+    """Its size was asked of Glue (get_table), which does not hold it: an access denied in
+    the customer's trail for every table of every analysis."""
+    from adapters.warehouse.size import partition_bytes
+
+    class Pages:
+        def paginate(self, **_):
+            return [{"TableMetadataList": [CONNECTOR_PAYMENT]}]
+
+    class Athena:
+        def get_paginator(self, operation):
+            return Pages()
+
+    class Session:
+        def client(self, service):
+            assert service == "athena", f"{service} asked of a connector's table"
+            return Athena()
+
+    [payment] = capture_catalog_metadata(Session(), "knoria_pg_test", ["public"]).tables
+    assert partition_bytes(Session(), payment, [], None) is None
