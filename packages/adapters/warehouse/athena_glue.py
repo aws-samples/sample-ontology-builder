@@ -170,6 +170,13 @@ def list_catalog_databases(session: boto3.Session, catalog: str) -> list[str]:
 
 
 def _metadata_table(database: str, raw: dict[str, Any]) -> Table:
+    """A table of a catalog made in Athena (a JDBC data source, a federated connector), as
+    its metadata API says it, with no partition keys: no Glue partition of it is there to
+    read (the profile, the size and the probe ask Glue for them, and the table is not in
+    Glue). An Athena connector reports two virtual keys on every table
+    (partition_schema_name, partition_name: how it splits a read, no column of the data);
+    they are left out, not kept as columns: no question or reference reads them, and a
+    connector's real partition key is no Glue partition either."""
     parameters = raw.get("Parameters", {})
     return Table(
         database=database,
@@ -178,7 +185,6 @@ def _metadata_table(database: str, raw: dict[str, Any]) -> Table:
         table_type=raw.get("TableType", ""),
         location=parameters.get("location", ""),
         columns=_columns(raw.get("Columns", [])),
-        partition_keys=_columns(raw.get("PartitionKeys", [])),
     )
 
 

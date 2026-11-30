@@ -297,3 +297,54 @@ def test_a_catalog_made_in_athena_is_read_through_athenas_metadata():
 def test_a_catalog_is_one_well_formed_name(extra):
     with pytest.raises(ValidationError):
         AthenaGlueAccess(role_arn=ROLE, region="ap-northeast-2", **extra)
+
+
+# What an Athena connector (the PostgreSQL one, AWS SAR 2026.43.1) answered for a table of
+# its catalog on 2026-11-30: no Parameters, and two virtual partition keys on every table.
+CONNECTOR_PAYMENT = {
+    "Name": "payment",
+    "TableType": "EXTERNAL",
+    "Columns": [
+        {"Name": "payment_id", "Type": "int"},
+        {"Name": "customer_id", "Type": "int"},
+        {"Name": "staff_id", "Type": "int"},
+        {"Name": "rental_id", "Type": "int"},
+        {"Name": "amount", "Type": "decimal(5,2)"},
+        {"Name": "payment_date", "Type": "timestamp"},
+    ],
+    "PartitionKeys": [
+        {"Name": "partition_schema_name", "Type": "varchar"},
+        {"Name": "partition_name", "Type": "varchar"},
+    ],
+}
+
+
+def test_a_connector_table_has_no_partition_keys_and_its_profile_asks_glue_nothing():
+    """2026-11-30: every table of a Postgres data source failed its profile with access
+    denied on glue:GetPartitions, the profile asking Glue for the partitions of the
+    connector's virtual keys; the table is not in Glue, so no grant would have helped."""
+    from adapters.warehouse.profile import glue_partitions, pin_partition
+
+    class Pages:
+        def paginate(self, **_):
+            return [{"TableMetadataList": [CONNECTOR_PAYMENT]}]
+
+    class Athena:
+        def get_paginator(self, operation):
+            assert operation == "list_table_metadata"
+            return Pages()
+
+    class Session:
+        def client(self, service):
+            assert service == "athena", f"{service} asked of a connector's table"
+            return Athena()
+
+    [payment] = capture_catalog_metadata(Session(), "knoria_pg_test", ["public"]).tables
+    assert payment.partition_keys == []
+    # The virtual keys are no columns either: only the data's own.
+    assert [c.name for c in payment.columns] == [
+        "payment_id", "customer_id", "staff_id", "rental_id", "amount", "payment_date",
+    ]  # fmt: skip
+    assert (payment.description, payment.location) == ("", "")
+    assert glue_partitions(Session(), payment) == []
+    assert pin_partition(Session(), payment) is None
