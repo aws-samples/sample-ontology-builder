@@ -303,6 +303,8 @@ export default {
     each: '질문이 서비스를 말하지 않아 {{services}} 각각의 값을 나란히 보였습니다(합치지 않았습니다).',
     elsewhere_empty:
       '{{service}}의 {{table}}에서는 해당하는 행이 없었습니다. {{concept}}은(는) {{others}}에도 있습니다. 다른 서비스로 보려면 질문에 그 서비스를 넣어 주세요.',
+    by_term:
+      "'{{term}}'은(는) {{service}}의 말이라 {{service}} 기준으로 셌습니다. {{others}}로 보려면 질문에 그 서비스를 넣어 주세요.",
     assumed:
       '질문이 서비스를 말하지 않았는데 {{service}} 기준으로 셌습니다. {{others}}에도 {{concept}}이(가) 따로 있습니다.',
   },

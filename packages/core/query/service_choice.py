@@ -924,6 +924,8 @@ def _decide(
         # A registry is an answer, not an option beside one service's own table.
         services = [s for s in services if s.name not in hubs or s is mine]
         if picked == [mine]:
+            if (worded := _by_word(snapshot, services, mine, question, person, used)) is not None:
+                said.append(worded)
             continue
         if picked:
             # The ones the question named: each a button, whatever it holds; never one
@@ -975,6 +977,8 @@ def _decide(
                     )
                 )
         if picked == [mine]:
+            if (worded := _by_word(snapshot, services, mine, question, person, used)) is not None:
+                said.append(worded)
             continue
         if picked:
             options = picked if len(picked) > 1 else [*picked, mine]
@@ -1000,6 +1004,44 @@ def _decide(
         return Unpicked(table_id, able, able, False, role=True)
     # Every table read decided before anything is said.
     return said[0] if said else None
+
+
+def _by_word(
+    snapshot: KnowledgeSnapshot,
+    services: list[Service],
+    mine: Service,
+    question: str,
+    person: str | None,
+    used: Sequence[str],
+) -> Note | None:
+    """service.by_term when the service read was picked by a word the question says (a
+    term referring to its tables alone), the question naming no service: a word a service
+    uses in its own sense ("Failed", its state) moved the question to it unsaid."""
+    words = [w for w in (question, person) if w]
+    termed = [replace(s, words=s.termed) for s in services if s.termed]
+    if any(
+        _named_services(services, w.lower(), w) or _named_services(termed, w.lower(), w)
+        for w in words
+    ):
+        return None
+    scopes = {t.term for t in _scope_terms(snapshot)}
+    for term in snapshot.terms:
+        if term.default_scope or term.default_filter or term.term in scopes:
+            continue
+        said = term.term in used or any(
+            n.strip() and _mentioned(n.lower(), w.lower(), w)
+            for n in [term.term, *term.synonyms]
+            for w in words
+        )
+        tables = {r.table for r in term.refers if r.table}
+        if said and tables and tables <= mine.tables:
+            return note(
+                "service.by_term",
+                term=term.term,
+                service=mine.name,
+                others=", ".join(s.name for s in services if s is not mine),
+            )
+    return None
 
 
 def _role_read_apart(snapshot: KnowledgeSnapshot, concept: Concept, tables: set[str]) -> bool:

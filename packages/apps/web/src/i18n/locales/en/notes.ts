@@ -305,6 +305,8 @@ export default {
     each: 'The question named no service, so the values of {{services}} are shown side by side, not summed.',
     elsewhere_empty:
       '{{service}}’s {{table}} had no matching rows. {{others}} hold {{concept}} too: name one of them in the question to see it.',
+    by_term:
+      "'{{term}}' is {{service}}'s word, so this was counted from {{service}}. To see {{others}}, name that service in the question.",
     assumed:
       'The question named no service, yet this was counted from {{service}}. {{others}} hold {{concept}} apart too.',
   },

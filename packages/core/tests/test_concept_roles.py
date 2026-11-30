@@ -516,3 +516,21 @@ def test_a_count_of_one_services_key_is_its_rows_another_service_counts_by_its_o
     asked, said = service_choice(snapshot, spec, "9월 오류 코드 상위 5개")[1:]
     assert said is None and asked is not None
     assert [o.label for o in asked.options] == ["Alpha", "Bravo", "Charlie"]
+
+
+def test_a_word_one_service_uses_alone_picks_it_and_the_answer_says_so():
+    """The question names no service but a word Bravo's alone ("에이전트 오류"): read from
+    Bravo, and said, the others named for the question to be asked of them (2026-11-30:
+    a document's 'Failed', one service's state, moved a question to it unsaid)."""
+    word = TermKnowledge(
+        term="에이전트 오류", meaning="Bravo 에이전트가 보고한 오류",
+        refers=[TermRef(table="dw.bravo_log")], source="document:d", added_by="t",
+        added_at=datetime.now(UTC),
+    )  # fmt: skip
+    snapshot = knowing(word)
+    spec = top_codes("dw.bravo_log", "agent_error")
+    asked, said = service_choice(snapshot, spec, "에이전트 오류 코드 상위 5개")[1:]
+    assert asked is None and said is not None and said.code == "service.by_term"
+    assert said.params == {"term": "에이전트 오류", "service": "Bravo", "others": "Alpha, Charlie"}
+    # Named, the service is the person's pick: nothing said.
+    assert service_choice(snapshot, spec, "BRV 에이전트 오류 코드 상위 5개")[1:] == (None, None)

@@ -294,6 +294,8 @@ export default {
     each: '質問がサービスを言っていないため、{{services}} それぞれの値を並べて示しました(合計していません)。',
     elsewhere_empty:
       '{{service}} の {{table}} には該当する行がありませんでした。{{concept}} は {{others}} にもあります。ほかのサービスで見るには質問にそのサービスを入れてください。',
+    by_term:
+      '「{{term}}」は{{service}}の用語なので、{{service}}で数えました。{{others}}で見るには、質問にそのサービスを入れてください。',
     assumed:
       '質問がサービスを言っていませんが、{{service}} で数えました。{{others}} にも {{concept}} が別にあります。',
   },
