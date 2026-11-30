@@ -146,10 +146,18 @@ def members(snapshot: KnowledgeSnapshot, meaning_id: str) -> list[Named]:
     return linked
 
 
-def definition(snapshot: KnowledgeSnapshot, kind: str, item_id: str) -> str | None:
+def definition(
+    snapshot: KnowledgeSnapshot, kind: str, item_id: str, _within: frozenset[str] = frozenset()
+) -> str | None:
     """What an item means, as a digest: a metric's computation (its table, aggregation,
-    columns, conditions, denominator), a term's meaning and what it refers to, a concept's
-    identifiers. Its names are not in it: renaming an item keeps its meaning."""
+    columns, conditions, the rows its table's rules leave out of every figure, and its
+    denominator's own digest), a term's meaning and what it refers to, a concept's
+    identifiers. Its names are not in it: renaming an item keeps its meaning.
+
+    A metric's figure is what it counts after its table's row rules (an excluded-user flag,
+    its own or an ancestor's) and, a ratio, what its denominator counts: either changing
+    changes what it means, so a meaning decided on it is reviewed again (2026-11-30
+    review: a rule changed under two linked metrics kept them one meaning)."""
     said: object
     if kind == "metric":
         metric = next((m for m in snapshot.metrics if m.id == item_id), None)
@@ -162,6 +170,10 @@ def definition(snapshot: KnowledgeSnapshot, kind: str, item_id: str) -> str | No
             metric.time_column,
             metric.divide_by,
             sorted(f.model_dump_json() for f in metric.filters),
+            _row_rules(snapshot, metric.table),
+            definition(snapshot, "metric", metric.divide_by, _within | {metric.id})
+            if metric.divide_by and metric.divide_by not in _within | {metric.id}
+            else None,
         ]
     elif kind == "term":
         term = next((t for t in snapshot.terms if t.term == item_id), None)
@@ -176,6 +188,34 @@ def definition(snapshot: KnowledgeSnapshot, kind: str, item_id: str) -> str | No
     else:
         return None
     return hashlib.sha256(json.dumps(said, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def _row_rules(snapshot: KnowledgeSnapshot, table_id: str) -> object:
+    """The rows no figure of the table counts, as what decides them: its own marking
+    columns (the value, and whom it is about) and the ancestors' it inherits (the joins it
+    reaches them along, and their marking columns)."""
+    from core.knowledge.sql import row_rules, rule_scope
+
+    table = next((t for t in snapshot.tables if t.id == table_id), None)
+    if table is None:
+        return None
+    rules = row_rules(snapshot, table)
+    return [
+        sorted((c.name, c.excludes_rows_when, rule_scope(table, c)) for c, _ in rules.own),
+        sorted(
+            (
+                [j.id for j in rule.joins],
+                sorted(j.id for j in rule.partners),
+                sorted(
+                    (t.id, c.name, c.excludes_rows_when)
+                    for t in rule.marks
+                    for c in t.columns
+                    if c.excludes_rows_when is not None
+                ),
+            )
+            for rule in rules.inherited
+        ),
+    ]
 
 
 def stale(snapshot: KnowledgeSnapshot) -> list[tuple[str, str]]:

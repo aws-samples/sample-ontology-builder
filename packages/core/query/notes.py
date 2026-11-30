@@ -131,6 +131,10 @@ KO = {
     "rows.inherited_row_day": "{table}은(는) 각 행의 날짜의 상태로 읽었습니다.",
     "join.newest_day": "{table}의 조건·기준은 최신일({day}) 기준의 상태로 읽었습니다.",
     "document.route": "{reference}: 문서 '{document}'의 규칙대로 읽었습니다(자료 기준, 미승인).",
+    "document.route_conflict": (
+        "{reference}: 문서 {documents}의 규칙이 서로 다른 관계를 말해 어느 규칙도 따르지 "
+        "않았습니다. 어느 문서가 맞는지 확인해 주세요."
+    ),
     "join.selected": "{reference}: {relationship} 관계로 계산했습니다.",
     "join.parent_repeats": (
         "{table}에는 같은 키의 행이 둘인 키가 {keys}개 있어, 그 키를 가리키는 행은 두 번 "

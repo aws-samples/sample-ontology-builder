@@ -114,6 +114,8 @@ export default {
   },
   document: {
     route: '{{reference}}: 文書「{{document}}」の規則どおりに読みました（資料基準、未承認）。',
+    route_conflict:
+      '{{reference}}: 文書 {{documents}} の規則が異なる関係を示しているため、どちらの規則にも従いませんでした。どの文書が正しいか確認してください。',
   },
   join: {
     selected: '{{reference}}: {{relationship}} の関係で計算しました。',

@@ -1073,6 +1073,14 @@ class QuestionRunner(TermLearning, NewestData):
             )
         return snapshot
 
+    def _linked_view(
+        self, project_id: str, scope: DataScope, snapshot: KnowledgeSnapshot, tables: Any
+    ) -> KnowledgeSnapshot:
+        """The knowledge an attempt over the linked `tables` is written with: those tables,
+        and what the documents state about them. Every attempt is made through it, the
+        widened retry as the first: a retry without the rules computed what they ruled out."""
+        return self._with_rules(project_id, scope, linking.linked(snapshot, tables), tables)
+
     def _with_rules(
         self, project_id: str, scope: DataScope, view: KnowledgeSnapshot, tables: Any
     ) -> KnowledgeSnapshot:
@@ -1357,7 +1365,7 @@ class QuestionRunner(TermLearning, NewestData):
                 lean=self.lean_linking,
                 pick=past_target,
             )
-        found = asked(self._with_rules(project_id, scope, linking.linked(snapshot, tables), tables))
+        found = asked(self._linked_view(project_id, scope, snapshot, tables))
         # What the question cost is every call it made: the tables picked, each answer.
         spent = [tables.tokens, found.tokens]
         # A new authoring episode would forget this relationship, even if the first
@@ -1444,7 +1452,7 @@ class QuestionRunner(TermLearning, NewestData):
                 # A repeated selection gives the same model the same input and no new
                 # evidence. Keep the first result and all its timings instead.
                 if wider.tables != tables.tables or wider.repair:
-                    found = asked(linking.linked(snapshot, wider))
+                    found = asked(self._linked_view(project_id, scope, snapshot, wider))
                     spent.append(found.tokens)
                 if found.status in _LINKING_MISSES:
                     found = _retry_missed(first, found, wider, picked, left_out)

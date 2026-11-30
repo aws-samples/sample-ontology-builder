@@ -113,3 +113,40 @@ def test_no_rule_or_a_rule_whose_relation_is_gone_reads_nothing_otherwise():
     assert routed(knowledge(rule=False), by_store()) == (by_store(), [])
     gone = knowledge(joins=[join("dw.rental", "dw.inventory", ("inventory_id", "inventory_id"))])
     assert routed(gone, by_store()) == (by_store(), [])
+
+
+def test_rules_that_disagree_are_neither_taken_whatever_their_order():
+    """2026-11-30 review: with the staff's store and the rented copy's both said, the first
+    document listed decided the relation."""
+    other = {
+        "rows": "dw.rental", "table": "dw.inventory", "column": "store_id", "name": "대여의 지점",
+        "via": ["dw.rental->dw.inventory"], "concept": "store",
+    }  # fmt: skip
+    for order in (1, -1):
+        known = knowledge()
+        known._document_definitions = [
+            *known._document_definitions,
+            SimpleNamespace(
+                usable=True,
+                structure={"mapped": True, "reads": [other]},
+                document_name="재고 운영 규정",
+                document_id="doc2",
+            ),
+        ][::order]
+        spec, notes = routed(known, by_store())
+        assert spec.filters == by_store().filters
+        [said] = notes
+        assert said.code == "document.route_conflict"
+        assert said.params["documents"] == "'운영 지표 정의서', '재고 운영 규정'"
+
+
+def test_two_documents_saying_the_same_rule_are_one_rule():
+    known = knowledge()
+    [first] = known._document_definitions
+    known._document_definitions = [
+        first,
+        SimpleNamespace(**{**vars(first), "document_name": "지점 운영 안내", "document_id": "d3"}),
+    ]
+    spec, notes = routed(known, by_store())
+    assert (spec.filters[0].table, spec.filters[0].column) == ("dw.staff", "store_id")
+    assert [n.params["document"] for n in notes] == ["운영 지표 정의서, 지점 운영 안내"]

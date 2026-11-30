@@ -743,3 +743,42 @@ def test_the_documents_linked_to_an_item_are_read_in_one_request_however_many():
     documents = [_analysed(f"d{i:03}", {"other": 1}) for i in range(CHUNK * 3 + 7)]
     requests = evidence_requests("p", documents, Asked([], [], [], ("urn:knoria:p:table/t",)))
     assert len(requests) == 1 and len(requests[0].graphs) == CHUNK * 3 + 7
+
+
+def test_a_current_link_is_read_when_earlier_analyses_fill_the_first_read():
+    """2026-11-30 review: the links were read across every graph to LIMIT 64, and those of
+    graphs the reader may not read (a document's earlier analyses) dropped after, so the
+    current one could go unsaid. The read is made again within the graphs given then; a
+    read the LIMIT did not fill is the one read it was."""
+    from rdflib import Dataset, Namespace
+
+    from core.documents.evidence import MOST_LINKED, document_graph_name, graph_evidence_rows
+
+    kn = Namespace("urn:knoria:vocab#")
+    item = URIRef("urn:knoria:p:item/table/dw.sales")
+
+    def held(earlier: int) -> Dataset:
+        graphs = Dataset()
+        for n in range(earlier + 1):
+            # d0's current analysis is v0002; earlier analyses of d1..dn are kept.
+            name = document_graph_name("p", f"d{n}", 2 if n == 0 else 1)
+            entity = URIRef(f"urn:knoria:p:document/d{n}/entity/e")
+            graphs.graph(URIRef(name)).add((entity, kn.linkedTo, item))
+            graphs.graph(URIRef(name)).add((URIRef(f"{entity}/s"), kn.about, entity))
+        return graphs
+
+    current = document_graph_name("p", "d0", 2)
+    for earlier, reads in ((MOST_LINKED + 6, 3), (3, 2)):
+        graphs, asked = held(earlier), []
+
+        def select(query, graphs=graphs, asked=asked):
+            asked.append(query)
+            return [
+                {k: {"value": str(v)} for k, v in row.asdict().items()}
+                for row in graphs.query(query)
+            ]
+
+        graph_evidence_rows(select, [current], [], [], [str(item)])
+        assert len(asked) == reads
+        # The statement the current analysis links is what is read at the end.
+        assert "urn:knoria:p:document/d0/entity/e/s" in asked[-1]
