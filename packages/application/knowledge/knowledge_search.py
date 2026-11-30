@@ -34,7 +34,6 @@ from typing import Any
 from application.artifacts import ArtifactNotFound, ArtifactStore
 from application.search.search_index import (
     KNOWLEDGE,
-    MAX_FILTER_VALUES,
     All,
     Eq,
     Filter,
@@ -433,9 +432,12 @@ class KnowledgeSearch:
         wanted = tuple(sorted(set(kinds)))
         parts: list[Filter] = [Eq("project_id", view.project_id), In("kind", wanted)]
         tables, columns = sorted(set(hidden_tables)), sorted(set(hidden_columns))
-        if tables and len(tables) + len(columns) < MAX_FILTER_VALUES:
+        # What the filter may still compare beside the project and the kinds; past it the
+        # post-check alone keeps the hidden ones out (as `find`).
+        room = self.index_records.filter_values - len(wanted) - 1
+        if tables and len(tables) + len(columns) < room:
             parts.append(Not(In("required_tables", tuple(tables))))
-        if columns and len(tables) + len(columns) < MAX_FILTER_VALUES:
+        if columns and len(tables) + len(columns) < room:
             parts.append(Not(In("required_columns", tuple(columns))))
         try:
             vector: list[float] | None = self.embed(text, "TEXT_RETRIEVAL")
@@ -480,7 +482,7 @@ class KnowledgeSearch:
         kind, best first; nothing when the search fails (the question is linked without)."""
         parts: list[Filter] = [Eq("project_id", view.project_id)]
         tables, columns = sorted(set(hidden_tables)), sorted(set(hidden_columns))
-        if len(tables) + len(columns) < MAX_FILTER_VALUES:
+        if len(tables) + len(columns) < self.index_records.filter_values:
             if tables:
                 parts.append(Not(In("required_tables", tuple(tables))))
             if columns:

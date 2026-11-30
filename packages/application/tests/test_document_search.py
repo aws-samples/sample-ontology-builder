@@ -731,3 +731,72 @@ def test_a_document_has_a_card_a_language_its_summary_is_said_in_now():
     cards = [r for r in search.items.values() if r.fields["segment"] == module.CARD]
     assert sorted(r.fields["text"] for r in cards) == ["guide.txt\nA guide", "guide.txt\nguide"]
     assert search.cards_current(document)
+
+
+def marked():
+    """The search on an index whose filters are small and searched by `current` (S3 Vectors:
+    SearchIndex.marks_current, at most 80 values compared)."""
+    search = service()
+    memory = InMemorySearchIndex(2, filter_values=80, marks_current=True)
+    search.index_records = memory.index()
+    search.memory = memory
+    search.items = memory.items[DOCUMENTS]
+    return search
+
+
+def test_on_an_index_searched_by_current_a_new_version_is_found_once_promoted_and_published():
+    search = marked()
+    first = indexed(search, "project", "policy", "Old policy text.")
+    assert search.items["project#policy#1#0"].fields["current"] is True
+    # Version 2 is indexed while the record still publishes version 1: not current yet.
+    pending = first.model_copy(update={"processing_version": 2})
+    segment = Segment(index=0, kind="section", title="policy", text="New policy text.")
+    save_segment(search.files, "project", "policy", segment, 2)
+    analysis = DocumentAnalysis(
+        project_id="project", document_id="policy", version=2, created_at=datetime.now(UTC),
+        model="test", prompt_version="test", summary="policy", content_version=2,
+    )  # fmt: skip
+    save_analysis(search.files, analysis)
+    search.index(pending, analysis, [segment])
+    assert search.items["project#policy#2#0"].fields["current"] is False
+
+    def quotes():
+        return [m["evidence"]["quote"] for m in search.search("project", "policy")["matches"]]
+
+    assert quotes() == ["Old policy text."]
+    # Promoted just before the publish: both current a moment, the record's version read.
+    assert search.promote(pending, 2) == 2
+    assert search.items["project#policy#2#0"].fields["current"] is True
+    assert quotes() == ["Old policy text."]
+    published = pending.model_copy(
+        update={"analysis_version": 2, "content_version": 2, "search_indexed": True,
+                "search_index": INDEXED},
+    )  # fmt: skip
+    search.documents.put(published)
+    assert quotes() == ["New policy text."]
+    assert search.retire(published, 2) == 2
+    # The searches named no version list: the project, `current` and the segment.
+    for _, query in search.memory.queries:
+        assert "document_version" not in repr(query.filter)
+
+
+def test_on_an_index_searched_by_current_many_documents_are_one_small_filter():
+    search = marked()
+    for n in range(120):
+        indexed(search, "project", f"doc{n:03d}", f"Policy number {n}.")
+    found = search.search("project", "policy number", limit=5)["matches"]
+    assert len(found) == 5
+    # One document and one collection are held by their own field, not a list.
+    assert (
+        search.search("project", "policy", document_id="doc007")["matches"][0]["document_id"]
+        == "doc007"
+    )
+
+
+def test_on_a_listed_index_promote_writes_nothing():
+    search = service()
+    document = indexed(search, "project", "policy", "Policy text.")
+    before = dict(search.items)
+    assert search.promote(document, 1) == 0
+    assert search.items == before
+    assert "current" not in search.items["project#policy#1#0"].fields

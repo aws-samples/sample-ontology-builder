@@ -975,6 +975,46 @@ def test_a_document_analysed_again_is_searched_at_its_new_version_alone(
     assert found["matches"] and {m["analysis_version"] for m in found["matches"]} == {2}
 
 
+def test_on_an_index_searched_by_current_a_document_analysed_again_is_found_at_its_new_version(
+    app, client, project_id, as_user
+):
+    """On an index whose filters are small (S3 Vectors), each version is promoted just
+    before it is published: found by `current`, its predecessor's records deleted after."""
+    from application.search.search_index import InMemorySearchIndex
+
+    memory = InMemorySearchIndex(2, filter_values=80, marks_current=True)
+    search = app.state.document_search
+    search.dimensions, search.index_records, search.embed = 2, memory.index(), lambda *_: [1.0, 0.0]
+    pipeline = app.state.document_starter._pipeline
+    promoted = []
+
+    def promote(document, version):
+        # Before the publish: the record still says the version before.
+        promoted.append(
+            (version, app.state.documents.get(project_id, document.id).analysis_version)
+        )
+        return search.promote(document, version)
+
+    pipeline.index_document, pipeline.retire_index = search.index, search.retire
+    pipeline.promote_index = promote
+    document_id = upload(app, client, project_id, as_user)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    client.post(f"{base}/complete", headers=as_user("alice"))
+    again = client.post(f"{base}/reanalyze", headers=as_user("alice")).json()
+    assert again["analysis_version"] == 2
+    assert promoted == [(1, None), (2, 1)]
+    held = memory.items["documents-v1"]
+    assert {k.split("#")[2] for k in held} == {"2"} and all(
+        r.fields["current"] for r in held.values()
+    )
+    found = client.get(
+        f"/projects/{project_id}/documents/search/meaning",
+        params={"query": "운영"},
+        headers=as_user("alice"),
+    ).json()
+    assert found["matches"] and {m["analysis_version"] for m in found["matches"]} == {2}
+
+
 def test_graph_index_failure_does_not_skip_observation_retirement_or_publication_followups(
     app, client, project_id, as_user, monkeypatch
 ):

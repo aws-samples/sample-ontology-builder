@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Knoria knowledge model, source analysis and query compilation"
 requires-python = ">=3.14"
 dependencies = [
-    "boto3>=1.43.100",
+    "boto3>=1.44.15",
     "cramjam>=2.13.0",
     "ijson>=3.4",
     # HTML as a tree (a web page's content, its menu): already python-docx's dependency.

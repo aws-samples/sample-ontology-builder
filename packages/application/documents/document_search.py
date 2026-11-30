@@ -20,6 +20,11 @@ its citation against the source as it is now.
 A collection's documents (DocumentSource) are searched with the project's: the filter
 names each searchable document at its current version, so a document a newer import
 replaced or excluded keeps its records (its evidence stays readable) but is never returned.
+An index whose filters are small (S3 Vectors: 100 values, SearchIndex.marks_current) is not
+sent that list (801 versions on a 797-page import): each record keeps `current`, true once
+its version is the published one (written so, or made so by promote just before the
+publish), and the search filters by it; every hit is still checked against its document's
+published version (_placed), so a record left current a moment too long is never returned.
 
 Before the records are put, the version's ledger (`…/search/vectors.json`) says how many
 there are: what deleting a document, a project, or the versions a newer one replaced
@@ -60,6 +65,7 @@ from application.search.search_index import (
     MAX_SIZE,
     All,
     Eq,
+    Filter,
     In,
     Not,
     SearchHit,
@@ -351,6 +357,8 @@ class DocumentSearch:
             return self._vector(entry["context"] + "\n" + entry["text"], "GENERIC_INDEX")
 
         sample: list[str] = []
+        # A version analyzed again is current as it is written; a new one, once promoted.
+        current = self._current(version == document.analysis_version)
         with ThreadPoolExecutor(max_workers=8) as pool:
             for offset in range(0, len(entries), WRITE_BLOCK):
                 block = entries[offset : offset + WRITE_BLOCK]
@@ -358,7 +366,7 @@ class DocumentSearch:
                 self.index_records.put(
                     DOCUMENTS,
                     [
-                        self._record(document, version, offset + n, entry, vector)
+                        self._record(document, version, offset + n, entry, vector, current)
                         for n, (entry, vector) in enumerate(zip(block, vectors, strict=True))
                     ],
                 )
@@ -393,12 +401,15 @@ class DocumentSearch:
                 }
             ),
         )
-        self._ready(document, version, sample)
+        self._ready(document, version, sample, current=current)
         return self.indexed_as
 
-    def _ready(self, document: Document, version: int, keys: list[str]) -> None:
+    def _ready(
+        self, document: Document, version: int, keys: list[str], *, current: bool | None = None
+    ) -> None:
         """Waits until a search under the version's own filter finds its chunks: a version
-        is never said searchable on the strength of a write alone."""
+        is never said searchable on the strength of a write alone. `current`: as the
+        records were put (an index that searches by it finds them so)."""
         keys = list(dict.fromkeys(keys))[:READY_SAMPLE]
         if not keys:
             return
@@ -406,6 +417,7 @@ class DocumentSearch:
             (
                 Eq("project_id", document.project_id),
                 Eq("document_version", _version(document.id, version)),
+                *((Eq("current", current),) if current is not None else ()),
             )
         )
         deadline = time.monotonic() + self.ready_wait_s
@@ -454,6 +466,10 @@ class DocumentSearch:
         analysis = load_analysis(self.files, document.project_id, document.id, version)
         return bool(stored) and stored == _cards(document, analysis)
 
+    def _current(self, current: bool) -> bool | None:
+        """What a record says of `current`: on an index that searches by it, else nothing."""
+        return current if self.index_records.marks_current else None
+
     @staticmethod
     def _record(
         document: Document,
@@ -461,6 +477,7 @@ class DocumentSearch:
         chunk: int,
         entry: dict[str, Any],
         vector: list[float],
+        current: bool | None = None,
     ) -> SearchRecord:
         project = document.project_id
         collection = {"collection_id": document.source.collection_id} if document.source else {}
@@ -479,6 +496,7 @@ class DocumentSearch:
                 **({"source_sha256": entry["source_sha256"]} if "source_sha256" in entry else {}),
                 "text": entry["text"],
                 "context": entry["context"],
+                **({"current": current} if current is not None else {}),
             },
         )
 
@@ -511,7 +529,20 @@ class DocumentSearch:
             or document.search_index == self.indexed_as
         ):
             return None
-        project, version = document.project_id, document.analysis_version
+        return self._load(document, document.analysis_version, current=True)
+
+    def promote(self, document: Document, version: int) -> int:
+        """Makes `version`'s records current, just before it is published: put again from
+        its shards (no model reads it again) with `current` true, and found so. Nothing on
+        an index that searches by the published versions' list. A failure fails the
+        publish, which is run again: a version is never published unfound."""
+        if not self.index_records.marks_current:
+            return 0
+        return self._load(document, version, current=True)
+
+    def _load(self, document: Document, version: int, *, current: bool) -> int:
+        """Puts the version's records from its shards, as they were embedded: how many."""
+        project = document.project_id
         prefix = _prefix(project, document.id, version)
         manifest = json.loads(self.files.get_json(f"{prefix}/manifest.json"))
         expected = {
@@ -548,6 +579,7 @@ class DocumentSearch:
                         at * SHARD_SIZE + n,
                         entry,
                         _unpack(entry["vector"], self.dimensions),
+                        self._current(current),
                     )
                     for n, entry in enumerate(entries)
                 ],
@@ -560,7 +592,7 @@ class DocumentSearch:
             loaded += len(entries)
         if loaded != chunks:
             raise ValueError("The shards hold another count than their manifest")
-        self._ready(document, version, sample)
+        self._ready(document, version, sample, current=self._current(current))
         return loaded
 
     # Deleting: the worker after a publish and erasing a project, the API deleting one.
@@ -610,6 +642,33 @@ class DocumentSearch:
         )
 
     # Searching: the API and MCP.
+
+    def _versions(
+        self, searchable: list[Document], document_id: str | None, collection_id: str
+    ) -> tuple[Filter, ...]:
+        """What holds a search to the searchable documents at their published versions: the
+        list of them, or, on an index searching by `current`, that and the one document or
+        collection asked for (the hits are checked against the list all the same)."""
+        if not self.index_records.marks_current:
+            return (
+                In(
+                    "document_version",
+                    tuple(_version(d.id, d.analysis_version or 0) for d in searchable),
+                ),
+            )
+        return (
+            Eq("current", True),
+            *((Eq("document_id", document_id),) if document_id else ()),
+            *((Eq("collection_id", collection_id),) if collection_id else ()),
+        )
+
+    def _dropped(self) -> None:
+        if self.index_records.marks_current:
+            # A record still current a moment past its publish, or of a document not
+            # searchable now: the filter is wider than the list, the check is the list.
+            log.info("document search: a hit not of a searchable version was dropped")
+        else:
+            log.error("document search: a hit outside its query's filter was dropped")
 
     def search(
         self,
@@ -684,13 +743,10 @@ class DocumentSearch:
         # The page asked for and the ones before it: a cursor re-runs the same search.
         wanted = offset + limit
         size = min(MAX_SIZE, wanted * POOL)
-        versions = In(
-            "document_version",
-            tuple(_version(d.id, d.analysis_version or 0) for d in searchable),
-        )
+        versions = self._versions(searchable, document_id, collection_id)
         vector = self._query_vector(project, query)
         passages = SearchQuery(
-            filter=All((Eq("project_id", project), versions, Not(Eq("segment", CARD)))),
+            filter=All((Eq("project_id", project), *versions, Not(Eq("segment", CARD)))),
             text=query,
             text_fields=("text", "context"),
             vector=vector,
@@ -698,7 +754,7 @@ class DocumentSearch:
         )
         # The documents by what each is about (its card, by meaning): one order more.
         cards = SearchQuery(
-            filter=All((Eq("project_id", project), versions, Eq("segment", CARD))),
+            filter=All((Eq("project_id", project), *versions, Eq("segment", CARD))),
             vector=vector,
             size=min(MAX_SIZE, wanted * CARD_POOL),
         )
@@ -716,7 +772,7 @@ class DocumentSearch:
             for hit in hits:
                 placed = _placed(project, allowed, hit)
                 if placed is None:
-                    log.error("document search: a hit outside its query's filter was dropped")
+                    self._dropped()
                     continue
                 candidates[hit.key] = placed
                 orders[retrieval].append(hit.key)
@@ -735,7 +791,7 @@ class DocumentSearch:
         for hit in carded:
             carded_document = _carded(project, allowed, hit)
             if carded_document is None:
-                log.error("document search: a hit outside its query's filter was dropped")
+                self._dropped()
                 continue
             if (stands := best.get(carded_document.id)) is not None:
                 about.append(stands)

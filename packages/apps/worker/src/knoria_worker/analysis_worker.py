@@ -539,6 +539,7 @@ def _documents() -> DocumentPipeline:
         ),
         index_document=_document_search().index,
         retire_index=_document_search().retire,
+        promote_index=_document_search().promote,
         graph_loader=lambda_graph_loader(settings.graph_loader_function_name),
         sources=DynamoSourceRepository(settings.table_name),
         ocr_fn=lambda_ocr(settings.ocr_function_name),

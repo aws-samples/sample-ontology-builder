@@ -1,8 +1,8 @@
 """The install's search index, of the backend it was installed with (KNORIA_SEARCH_BACKEND):
-LanceDB on S3 Express One Zone through the search service Lambda (the default:
-lance_search.py), or an OpenSearch Serverless collection (search_index.py). Each process
-is handed only the capabilities its role is granted (application.search.search_index.
-SearchIndex), whichever the backend.
+an S3 vector bucket (the default: s3vectors_search.py), LanceDB on S3 Express One Zone
+through the search service Lambda (lance_search.py), or an OpenSearch Serverless collection
+(search_index.py). Each process is handed only the capabilities its role is granted
+(application.search.search_index.SearchIndex), whichever the backend.
 """
 
 from typing import Any
@@ -13,6 +13,8 @@ from application.settings import Settings
 
 def backend(settings: Settings) -> str:
     """The backend this install searches with; "" when it has none (local runs)."""
+    if settings.search_backend == "s3vectors":
+        return "s3vectors" if settings.search_vector_bucket else ""
     if settings.search_backend == "lancedb":
         return "lancedb" if settings.search_function_name else ""
     if settings.search_backend == "opensearch":
@@ -27,7 +29,7 @@ def marker(settings: Settings) -> str:
     search-backfill loads them)."""
     from application.documents.document_search import INDEXED
 
-    return "lancedb-1" if backend(settings) == "lancedb" else INDEXED
+    return {"lancedb": "lancedb-1", "s3vectors": "s3vectors-1"}.get(backend(settings), INDEXED)
 
 
 def search_index(
@@ -45,6 +47,19 @@ def search_index(
     if not chosen:
         return None
     parts: dict[str, Any] = {}
+    if chosen == "s3vectors":
+        from adapters.persistence import s3vectors_search as s3v
+
+        bucket = settings.search_vector_bucket
+        if put:
+            parts["put"] = s3v.S3VectorsPut(bucket)
+        if delete:
+            parts["delete"] = s3v.S3VectorsDelete(bucket, interactive=interactive)
+        if search:
+            parts["search"] = s3v.S3VectorsQuery(bucket)
+        if visible:
+            parts["visible"] = s3v.S3VectorsVisible(bucket)
+        return SearchIndex(**parts, filter_values=s3v.FILTER_VALUES, marks_current=True)
     if chosen == "lancedb":
         from adapters.persistence import lance_search as lance
 

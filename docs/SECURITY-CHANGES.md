@@ -123,6 +123,13 @@
 
 - **보안 diff:** IAM 변경 없음. 질문 worker는 이미 분석 worker를 호출할 수 있고(`AnswerQuestionParts`), 컬렉션 접근·Nova 임베딩 권한은 46782e52에서 받았다. 환경 변수 `KNORIA_MEANING_WRITES=0`, `KNORIA_KNOWLEDGE_SEARCH=1`, `KNORIA_KNOWLEDGE_SELECTION=large` 추가. Nova는 지식 항목과 질문 문장에 쓴다(사용자 승인 2026-11-16).
 
+### 2026-11-30 — 검색 인덱스에 S3 Vectors를 더하고 기본으로 한다
+
+- **보안 diff (s3vectors 설치):**
+  - Data: `AWS::S3Vectors::VectorBucket` 1개(`knoria-<ID>-search`, S3 관리형 암호화, Retain). 인덱스는 CloudFormation이 아니라 worker가 만든다(프로젝트마다).
+  - App: `SearchVectorsWrite`(worker: GetIndex·CreateIndex·PutVectors·DeleteVectors·GetVectors·QueryVectors), `SearchVectorsDelete`(API: DeleteVectors·GetVectors·QueryVectors), `SearchVectorsQuery`(MCP·answerer: QueryVectors·GetVectors). 모두 그 버킷과 그 버킷의 `index/*`만. 검색 서비스 Lambda, 디렉터리 버킷, 잠금 테이블, 컬렉션 정책은 만들지 않는다. 환경 변수 `KNORIA_SEARCH_BACKEND=s3vectors`, `KNORIA_SEARCH_VECTOR_BUCKET`.
+  - 변경점: 네트워크는 S3 Vectors의 공개 API(SigV4 IAM). 고객 역할 신뢰, STS·Glue·Athena·Bedrock 권한 변화 없음. 이미 배포된 설치는 `deploy.sh`가 지금 백엔드를 기본으로 고르므로 바꾸지 않으면 그대로다.
+
 ### 2026-11-17 — 검색 인덱스를 설치 때 고른다: LanceDB(기본) 또는 OpenSearch Serverless
 
 - **보안 diff (lancedb 설치):**
