@@ -108,7 +108,6 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
 |---|---|---|
 | `--admin-email`, `--admin-username` | 묻는다, 메일의 `@` 앞 | 첫 로그인. 빌드가 만들고 Cognito가 초대 메일(앱 주소, 임시 비밀번호 `TempPass123!`)을 보낸다. 첫 로그인에서 바꾼다. 이미 있으면 그대로 둔다 |
 | `--env-file FILE` | 없음 | `KNORIA_NAME=value` 줄로 기본 설정을 덮는다(local.env 형식, `KNORIA_INITIAL_*`는 무시) |
-| `--mcp-callback-urls` | 없음 | MCP OAuth callback([MCP.md](MCP.md)). 없으면 원격 MCP 엔드포인트를 만들지 않는다(아래 "원격 MCP") |
 | `--mcp-allowed-origins` | 빈 값 | MCP 브라우저 origin. 빈 값은 모두 거절 |
 | `--alarm-email` | `--admin-email` | 알람 메일 |
 | `--with-ontop` | 끔 | `Knoria-Ontop`도 배포(`KNORIA_ONTOP=1`) |
@@ -137,7 +136,6 @@ KNORIA_SOURCE_MANIFEST_WRITES=1
 KNORIA_MEMBERSHIP_WRITES=1
 KNORIA_MEANING_WRITES=1
 KNORIA_JOIN_WRITES=1
-KNORIA_MCP_CALLBACK_URLS=
 KNORIA_MCP_ALLOWED_ORIGINS=
 ```
 
@@ -151,19 +149,18 @@ KNORIA_MCP_ALLOWED_ORIGINS=
 
 ### 원격 MCP
 
-원격 MCP(`/api/mcp`)의 OAuth client에는 로그인 뒤 돌아갈 callback이 하나 이상 필요하다.
-callback은 연결하는 에이전트가 받는 주소이고, Knoria 앱에는 그 code를 받을 화면이 없다.
-그래서 기본값은 비어 있고, 비어 있으면 원격 MCP 엔드포인트(함수, 라우트, OAuth client,
-`McpUrl` 등 출력)를 만들지 않는다. 웹의 질문(같은 MCP를 서버 안에서 부른다)과 stdio
-`knoria-mcp`는 그대로 쓴다. 켜려면 에이전트의 callback을 `--env-file`에 적고 다시 배포한다.
+원격 MCP(`/api/mcp`)는 기본으로 켜진다. 토큰은 Knoria가 직접 발급하고, 에이전트(Claude,
+Codex 등)는 동적 등록(DCR)이나 client 문서(CIMD)로 자기 callback을 알리므로 설치에서 정할
+callback은 없다. Knoria 로그인 뒤 돌아오는 주소는 앱 URL의 `/mcp/callback`이다.
+끄려면 `--env-file`에 다음을 적고 다시 배포한다. 끄면 원격 엔드포인트(함수, 라우트, OAuth
+client, `McpUrl` 등 출력)를 만들지 않고, 웹의 질문(같은 MCP를 서버 안에서 부른다)과 stdio
+`knoria-mcp`는 그대로 쓴다.
 
 ```
-KNORIA_MCP_CALLBACK_URLS=https://agent.example/oauth/callback
-KNORIA_MCP_ALLOWED_ORIGINS=
+KNORIA_REMOTE_MCP=0
 ```
 
-`--mcp-callback-urls`로 줘도 같다. `bash deploy.sh --info`가 켜져 있으면 MCP URL과 client
-ID를, 아니면 꺼져 있다고 출력한다.
+`bash deploy.sh --info`가 켜져 있으면 MCP URL과 client ID를, 아니면 꺼져 있다고 출력한다.
 
 ### 건너뛰는 게이트
 

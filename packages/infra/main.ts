@@ -169,14 +169,15 @@ new AppStack(app, names.appStack, {
   // The local dev server signs in through the production install's web client; an install
   // with an ID (CloudShell's) admits its own URL alone.
   localOrigins: names.id ? [] : ['http://localhost:4400'],
-  mcpCallbackUrls: explicitList('KNORIA_MCP_CALLBACK_URLS'),
+  // On by default; an install turns it off with KNORIA_REMOTE_MCP=0.
+  remoteMcp: process.env.KNORIA_REMOTE_MCP !== '0',
   mcpAllowedOrigins: explicitList('KNORIA_MCP_ALLOWED_ORIGINS'),
 });
 
 function explicitList(name: string): string[] {
   const value = process.env[name];
   if (value === undefined)
-    throw new Error(`${name} must be set explicitly for MCP (no default callback or CORS origin)`);
+    throw new Error(`${name} must be set explicitly for MCP (no default CORS origin)`);
   return value.trim() ? value.split(',').map((entry) => entry.trim()) : [];
 }
 
