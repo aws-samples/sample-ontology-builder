@@ -158,6 +158,40 @@ class InMemoryCollectionRepository:
         return self._put(self.imports, value, expected)
 
 
+class RecentDocuments:
+    """A project's documents as `documents` lists them, kept SECONDS for the next read of
+    the same project: a question reads them for its rules and again for its evidence, and
+    a project of 801 documents took 0.6 s each (2026-11-30). A document published within
+    the window is read by the next question past it."""
+
+    SECONDS = 30.0
+
+    def __init__(self, documents: Any, seconds: float = SECONDS, clock: Any = None) -> None:
+        import threading
+        import time
+
+        self.documents, self.seconds = documents, seconds
+        self.clock = clock or time.monotonic
+        self._kept: dict[str, tuple[float, builtins.list[Document]]] = {}
+        self._lock = threading.Lock()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.documents, name)
+
+    def list(self, project_id: str, **kwargs: Any) -> builtins.list[Document]:
+        if kwargs:
+            return self.documents.list(project_id, **kwargs)
+        now = self.clock()
+        with self._lock:
+            kept = self._kept.get(project_id)
+        if kept is not None and now - kept[0] < self.seconds:
+            return builtins.list(kept[1])
+        found = self.documents.list(project_id)
+        with self._lock:
+            self._kept[project_id] = (now, found)
+        return builtins.list(found)
+
+
 class VisibleDocuments:
     """Read facade; raw repositories remain available to deletion and import workers."""
 

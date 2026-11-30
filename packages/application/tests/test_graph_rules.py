@@ -115,3 +115,21 @@ def test_a_person_kept_to_part_of_the_data_is_not_shown_them():
     assert whole._document_rules == [RULE]
     part = QuestionRunner._with_rules(runner, "p", object(), SNAPSHOT.model_copy(), tables)
     assert part._document_rules == []
+
+
+def test_a_projects_documents_are_listed_once_for_its_rules_and_evidence_within_the_window():
+    from application.documents.collection_store import RecentDocuments
+
+    listed = []
+    now = [0.0]
+    inner = SimpleNamespace(
+        list=lambda project, **kw: listed.append((project, kw)) or ["d"], get=lambda *_: "x"
+    )
+    recent = RecentDocuments(inner, seconds=30, clock=lambda: now[0])
+    assert recent.list("p") == ["d"] and recent.list("p") == ["d"]
+    assert listed == [("p", {})]
+    now[0] = 31.0  # past the window: read again
+    recent.list("p")
+    recent.list("p", standalone=True)  # another listing is never kept
+    assert listed == [("p", {}), ("p", {}), ("p", {"standalone": True})]
+    assert recent.get("p", "d") == "x"
