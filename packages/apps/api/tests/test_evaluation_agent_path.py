@@ -504,6 +504,63 @@ def test_the_evaluation_worker_answers_an_agent_path_run_with_its_agent(
     assert operational_writes(app, project) == ([], [], [], [])
 
 
+def test_a_run_leaving_documents_out_is_answered_without_them_and_kept_as_such(
+    client, as_user, app, project, document, agent_chat, monkeypatch
+):
+    from adapters.persistence import evaluation_store
+    from application.knowledge import evaluation_runner
+    from knoria_api.evaluation_agent import EvaluationAgent
+    from knoria_worker import analysis_worker
+
+    settings = app.state.connection_settings
+    routed = Routed(app.state.evaluation_model_client(), text("No document says."))
+    app.state.evaluation_model_client = lambda: routed
+    app.state.evaluation_start = lambda *_: None
+    run = start(
+        client,
+        as_user,
+        project,
+        [
+            case(
+                "What do the documents give as the precondition?",
+                [{"kind": "contains", "value": "license"}],
+            )
+        ],
+        ablate=["documents"],
+    )
+    assert run["runtime"]["ablate"] == "documents"
+    left_out = []
+    real = evaluation_runner.ablated
+
+    def seen(runner, snapshot, ablate):
+        runner, snapshot = real(runner, snapshot, ablate)
+        left_out.append((list(ablate), runner.graph_rules, snapshot._document_definitions))
+        return runner, snapshot
+
+    monkeypatch.setattr(evaluation_runner, "ablated", seen)
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
+    monkeypatch.setattr(analysis_worker, "DynamoProjectRepository", lambda _: app.state.projects)
+    monkeypatch.setattr(
+        analysis_worker,
+        "get_settings",
+        lambda: settings.model_copy(update={"table_name": "test", "question_function_name": ""}),
+    )
+    monkeypatch.setattr(
+        evaluation_store, "DynamoEvaluationRepository", lambda *_: app.state.evaluations
+    )
+    monkeypatch.setattr(
+        "adapters.models.evaluation.evaluation_client", lambda: routed, raising=True
+    )
+    monkeypatch.setattr(analysis_worker, "_AGENT", EvaluationAgent(app, settings))
+    # Its fingerprint holds what it leaves out: the worker answers it, as recorded.
+    done = analysis_worker._evaluate_registered({"project_id": project, "run_id": run["id"]})
+    assert done == {"run_id": run["id"]}
+    stored = app.state.evaluations.get_run(project, run["id"])
+    assert stored.status == "completed", stored.error
+    assert stored.ablate == ["documents"]
+    assert left_out and all(a == ["documents"] and r is None and d == [] for a, r, d in left_out)
+
+
 def test_a_runs_cases_share_one_graph_one_knowledge_read_and_bounded_question_threads(
     client, as_user, app, project, agent_chat, monkeypatch, caplog
 ):

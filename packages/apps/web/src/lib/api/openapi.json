@@ -35320,6 +35320,20 @@
       "pattern": "^([0-9a-f]{64})?$",
       "title": "Prompt Set",
       "default": ""
+     },
+     "ablate": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "documents",
+        "hierarchy",
+        "knowledge_search"
+       ]
+      },
+      "type": "array",
+      "maxItems": 3,
+      "title": "Ablate",
+      "default": []
      }
     },
     "additionalProperties": false,

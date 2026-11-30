@@ -13489,6 +13489,11 @@ export interface components {
              * @default
              */
             prompt_set: string;
+            /**
+             * Ablate
+             * @default []
+             */
+            ablate: ("documents" | "hierarchy" | "knowledge_search")[];
         };
         /** Step */
         Step: {

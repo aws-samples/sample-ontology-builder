@@ -12,6 +12,7 @@ from typing import Any, Literal, Protocol
 
 from application import process_memory
 from application.documents.counted_client import Counted
+from application.knowledge.ablation import ablated
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.knowledge.evaluation_capture import capture_case, observed_answer, record_actual
 from application.knowledge.evaluation_checks import (
@@ -290,6 +291,9 @@ def answer_case(
             for kind, value in tokens_of(response.get("usage", {})).items():
                 kept[kind] = kept.get(kind, 0) + value
 
+    # The parts of the ontology's use the run leaves out (ablation): its answers alone; the
+    # reference it is graded against is read on the whole knowledge (ReferenceCache).
+    runner, snapshot = ablated(runner, snapshot, run.ablate)
     factory = runner.model_client
     runner = replace(runner, model_client=lambda: Counted(factory(), count))
     try:

@@ -701,7 +701,7 @@ def _evaluate_registered(
     path: AnswerPath = (
         "agent" if _AGENT is not None and _AGENT.enabled(project_id, run.requested_by) else "engine"
     )
-    if run.fingerprint != execution_config(runner, settings, path, run.prompt_set)[0]:
+    if run.fingerprint != execution_config(runner, settings, path, run.prompt_set, run.ablate)[0]:
         message = "평가 도중 코드나 실행 설정이 변경되었습니다. 현재 조건에서 새 평가를 시작하세요."
         store.fail_queued(project_id, run_id, message)
         return {"failed": message}

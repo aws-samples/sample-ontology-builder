@@ -18,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from application.knowledge.ablation import Ablation
 from application.questions.pins import Pins
 from core.knowledge.edit import Change
 from core.query.column_schema import ColumnSchema, read_schema
@@ -304,6 +305,9 @@ class EvaluationRun(BaseModel):
     reserved_bytes: int = 0
     unknown_bytes: int = 0
     max_model_micros: int | None = Field(default=None, ge=1, exclude_if=lambda v: v is None)
+    # The parts of the ontology's use its answers leave out (application/knowledge/
+    # ablation.py), held in its fingerprint. Additive: a run without it left out none.
+    ablate: list[Ablation] = Field(default_factory=list, exclude_if=lambda v: not v)
     model_spent_micros: int = 0
     model_reserved_micros: int = 0
     model_unknown_micros: int = 0
