@@ -108,9 +108,8 @@ narrow-roles의 `kept_one_release`, 그 infra 검사를 지웠다. 배포 뒤 an
 
 ## MCP의 질문 상한·전용 역할 배포
 
-- `KNORIA_MCP_CALLBACK_URLS`와 `KNORIA_MCP_ALLOWED_ORIGINS`를 각각 명시한다.
-  callback은 한 개 이상이고, CORS는 브라우저가 직접 호출하지 않으면 빈 문자열로 설정한다.
-  변수가 없으면 합성이 실패한다. localhost와 Knoria origin은 자동 허용하지 않는다.
+- `KNORIA_MCP_ALLOWED_ORIGINS`를 명시한다. 브라우저가 직접 호출하지 않으면 빈 문자열로
+  설정하고, 변수가 없으면 합성이 실패한다. 원격 MCP는 기본으로 켜지며 `KNORIA_REMOTE_MCP=0`이 끈다. localhost와 Knoria origin은 자동 허용하지 않는다.
   실제 URL은 배포 기기의 설정에만 둔다(`docs/MCP.md`).
 - 이 변경은 MCP의 API 역할 공유를 제거하고 전용 역할, 질문 전용 Lambda, 오류·throttle 알람을
   추가한다. MCP 역할은 일반 분석 worker 대신 질문 ID와 `ask`만 받는 진입점을 호출한다.

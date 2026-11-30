@@ -227,11 +227,13 @@ export interface AppStackProps extends StackProps {
   /** Extra OAuth callback origins, e.g. the local dev server. */
   localOrigins: string[];
   /**
-   * Explicit callback and browser-origin allowlists; no implicit local or app origins. An
-   * install with an ID and no callback has no remote MCP endpoint (its in-process MCP, the
-   * web chat's, stays); the legacy install must name at least one.
+   * The remote MCP endpoint (/api/mcp) and its OAuth authority. On unless an install turns
+   * it off (KNORIA_REMOTE_MCP=0): Knoria issues the tokens itself and agents register their
+   * own callbacks, so an install needs nothing named to have it. Off, the web chat's
+   * in-process MCP stays.
    */
-  mcpCallbackUrls: string[];
+  remoteMcp: boolean;
+  /** Browser origins allowed to call the remote MCP directly; none is assumed. */
   mcpAllowedOrigins: string[];
 }
 
@@ -2538,10 +2540,8 @@ export class AppStack extends Stack {
       }),
     );
     // The remote surface has its own role: no Glue, Step Functions, direct model call,
-    // customer-role assumption, or writes to document/knowledge objects. Its OAuth client
-    // needs a callback the agent receives the sign-in at; an install made without one
-    // (CloudShell's deploy.sh, by default) has no remote endpoint until one is configured.
-    const remoteMcp = !names.id || props.mcpCallbackUrls.length > 0;
+    // customer-role assumption, or writes to document/knowledge objects.
+    const remoteMcp = props.remoteMcp;
     const mcpAuthorization = remoteMcp
       ? new McpAuthorization(this, 'McpAuthorization', {
           repoRoot: props.repoRoot,

@@ -41,9 +41,6 @@ ADMIN_EMAIL=""
 ADMIN_USERNAME=""
 ENV_FILE=""
 ALARM_EMAIL=""
-# None: the install has no remote MCP endpoint until its agents' callbacks are named
-# (docs/MCP.md); the web chat's MCP needs none.
-MCP_CALLBACK_URLS=""
 MCP_ALLOWED_ORIGINS=""
 WITH_ONTOP=""
 # The search index: LanceDB on S3 Express One Zone or OpenSearch Serverless; asked (lancedb
@@ -79,8 +76,6 @@ Usage: ./deploy.sh [OPTIONS]
   --admin-username NAME     Its username (default: the email's local part).
   --env-file FILE           KNORIA_NAME=value lines over the defaults (see below).
   --alarm-email EMAIL       Where alarms are emailed (default: --admin-email).
-  --mcp-callback-urls LIST  MCP OAuth callbacks, comma-separated (default: none, and
-                              so no remote MCP endpoint; the web chat works without).
   --mcp-allowed-origins L   MCP browser origins, comma-separated (default: none).
   --with-ontop              Deploy Knoria-Ontop too (about \$100 a month more).
   --search-backend NAME     The search index, without asking: lancedb (S3 Express One
@@ -138,7 +133,6 @@ while [[ $# -gt 0 ]]; do
     --admin-username) ADMIN_USERNAME="${2:?}"; shift 2 ;;
     --env-file) ENV_FILE="${2:?}"; shift 2 ;;
     --alarm-email) ALARM_EMAIL="${2:?}"; shift 2 ;;
-    --mcp-callback-urls) MCP_CALLBACK_URLS="${2:?}"; shift 2 ;;
     --mcp-allowed-origins) MCP_ALLOWED_ORIGINS="${2?}"; shift 2 ;;
     --with-ontop) WITH_ONTOP=1; shift ;;
     --search-backend) SEARCH_BACKEND_FLAG="${2:?}"; shift 2 ;;
@@ -183,7 +177,7 @@ if [[ -n "$SHOW_INFO" ]]; then
     echo "MCP URL:       $mcp"
     echo "MCP client ID: $(app_output McpClientId)"
   else
-    echo "Remote MCP:    off (no OAuth callback; KNORIA_MCP_CALLBACK_URLS, docs/MCP.md)"
+    echo "Remote MCP:    off (KNORIA_REMOTE_MCP=0; docs/MCP.md)"
   fi
   exit 0
 fi
@@ -456,8 +450,7 @@ if [[ -n "$ENV_FILE" ]]; then
     set_value "$name" "$value"
   done <"$ENV_FILE"
 fi
-# Synthesis refuses without both MCP lists (packages/infra/main.ts): always written.
-[[ -v "VALUES[KNORIA_MCP_CALLBACK_URLS]" ]] || set_value KNORIA_MCP_CALLBACK_URLS "$MCP_CALLBACK_URLS"
+# Synthesis refuses without the MCP origin list (packages/infra/main.ts): always written.
 [[ -v "VALUES[KNORIA_MCP_ALLOWED_ORIGINS]" ]] || set_value KNORIA_MCP_ALLOWED_ORIGINS "$MCP_ALLOWED_ORIGINS"
 [[ -n "$WITH_ONTOP" ]] && set_value KNORIA_ONTOP 1
 case "$SEARCH_BACKEND" in

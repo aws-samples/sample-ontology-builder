@@ -273,11 +273,9 @@ def test_an_installs_search_bucket_carries_its_account_and_a_deployed_one_keeps_
 
 def test_an_install_names_no_development_host_and_no_git_host_of_ours():
     """A CloudShell install fetches nothing from our GitLab (its sources: a zip, S3, a public
-    Git URL), and registers no localhost callback: its MCP has none by default."""
+    Git URL), and registers no localhost callback."""
     for name in (*CLOUDSHELL_FILES, "docs/DEPLOY-CLOUDSHELL.md"):
         assert "gitlab" not in (ROOT / name).read_text().lower(), name
-    deploy = (ROOT / "deploy.sh").read_text()
-    assert 'MCP_CALLBACK_URLS=""' in deploy
     assert "localhost" not in "\n".join(_code_lines("deploy.sh"))
 
 
