@@ -1814,6 +1814,13 @@ class AgentLoop:
                     # once in the transcript, compacted there: found_values is kept).
                     result = settled_against(result, set(turn.found_values))
                     turn.found_values = sorted({*turn.found_values, *found_values([result])})
+                if call.name in DATA_TOOLS and person_asked(result) is None:
+                    gathered = [answered_text(result)] + [
+                        answered_text(part)
+                        for part in result.get("part_results") or []
+                        if isinstance(part, dict)
+                    ]
+                    turn.answered_texts += [text for text in gathered if text]
                 asked = person_asked(result)
                 if asked is not None:
                     # The engine's choice card is the person's to answer, as the engine
@@ -1855,7 +1862,12 @@ class AgentLoop:
                 await self.checkpoint(turn)
             if call.result and call.result.get("status") == "needs_clarification":
                 asking = str((call.result.get("clarification") or {}).get("question", ""))
-                turn.text = "\n\n".join([*call.result.get("answered_parts", []), asking])
+                # What the turn answered before it asked: kept beside the ask, never
+                # dropped (two regions' figures were read, then a third data question
+                # asked which region, and its ask alone was the answer: 2026-11-30).
+                turn.text = "\n\n".join(
+                    [*turn.answered_texts, *call.result.get("answered_parts", []), asking]
+                )
                 return False
             if call.result and call.result.get("status") == "cancelled":
                 raise StopTurn()

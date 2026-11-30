@@ -328,3 +328,31 @@ def test_a_repair_call_that_fails_answers_with_the_composed_answer():
     loop, turn = reader_turn(FailsAtOnce())
     asyncio.run(loop._run(turn))
     assert turn.status == "failed"
+
+
+def test_what_the_turn_answered_before_a_later_ask_is_shown_with_it():
+    """Two regions' figures read, then a third data question asked which region: the ask
+    alone was the turn's answer, the two figures lost (2026-11-30). Both stay beside it."""
+
+    class AsksTwice:
+        def __init__(self):
+            self.calls = 0
+
+        async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+            self.calls += 1
+            return ModelReply(content=[tool_use("ask", f"data{self.calls}", {"question": "q"})])
+
+    loop, turn = reader_turn(AsksTwice())
+    eu = {"status": "answered", "message": "EU: 잔여 236개", "columns": [], "rows": []}
+    us = {"status": "answered", "message": "US: 잔여 1,428개", "columns": [], "rows": []}
+    which = "어느 리전에서 볼까요?"
+    asking = {"status": "needs_clarification", "message": "", "clarification": {"question": which}}
+    results = iter([{"status": "split", "message": "", "part_results": [eu, us]}, asking])
+
+    async def execute(turn, call):
+        return next(results)
+
+    loop.tools.execute = execute
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert turn.text == "EU: 잔여 236개\n\nUS: 잔여 1,428개\n\n어느 리전에서 볼까요?"
