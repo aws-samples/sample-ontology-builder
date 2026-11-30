@@ -4,14 +4,14 @@ writes one. Each capability of application.search.search_index.SearchIndex is a 
 its own, as for OpenSearch and LanceDB, so each role runs and is granted only what it does.
 
 Words are found by S3 Vectors' own full-text search (BM25) over the text fields, with the
-analyzers measured best on our questions (docs/local/architecture/ontology-12/perf/
-s3vectors, 2026-11-30): a document's text and context by the Korean analyzer (45 questions,
-MRR 0.852 against LanceDB's 0.759); a knowledge item's labels and text by the Korean, the
-standard and the English ones summed (38 cases, recall 0.925 / complete 0.789 against
-0.931 / 0.789). A Japanese copy of each is kept and searched when the question is written
-in Japanese. Meaning is the cosine k-NN of the record's vector, its score 1 - the
-distance, as LanceDB's. Words, meaning and exact values come back as three orders, asked
-at once; core.search.fusion ranks them together, as for the others.
+analyzers measured best on our questions (the S3 Vectors comparison of 2026-11-30, the
+same records and vectors as LanceDB's): a document's text and context by the Korean
+analyzer (45 questions, MRR 0.852 against LanceDB's 0.759); a knowledge item's labels and
+text by the Korean, the standard and the English ones summed (38 cases, recall 0.925 /
+complete 0.789 against 0.931 / 0.789). A Japanese copy of each is kept and searched when
+the question is written in Japanese. Meaning is the cosine k-NN of the record's vector,
+its score 1 - the distance, as LanceDB's. Words, meaning and exact values come back as
+three orders, asked at once; core.search.fusion ranks them together, as for the others.
 
 A filter may compare at most FILTER_VALUES values (the service takes 100 constraints): a
 search of many documents at their versions is a filter on `current`, which the document
