@@ -23,7 +23,7 @@ try:
 finally:
     sys.path.pop(0)
 
-SAID = "삼성 계정 비밀번호를 재설정하는 방법을 설명합니다. 설정에서 누릅니다."
+SAID = "계정 비밀번호를 재설정하는 방법을 설명합니다. 설정에서 누릅니다."
 
 
 def converse(**_request):

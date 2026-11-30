@@ -20,7 +20,7 @@ from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
 from core.documents.about import PROMPT_VERSION, TOOL
 from core.documents.model import Document, DocumentSource
 
-SAID = "삼성 계정 비밀번호를 재설정하는 방법을 설명합니다. 설정에서 차례로 누릅니다."
+SAID = "계정 비밀번호를 재설정하는 방법을 설명합니다. 설정에서 차례로 누릅니다."
 PAGE = b"# Reset your password\n\n1. Open **Settings**.\n2. Tap **Reset password**.\n"
 
 
@@ -84,7 +84,7 @@ def test_a_page_read_by_code_is_about_what_the_model_says_in_the_project_languag
         {
             "summary": SAID,
             # A name the page does not write is not one it is about.
-            "names": ["Reset password", "Settings", "Samsung account"],
+            "names": ["Reset password", "Settings", "Example account"],
         }
     )
     analysis = published(client)
