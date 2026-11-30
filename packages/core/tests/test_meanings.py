@@ -365,3 +365,41 @@ def test_a_ratio_changes_with_its_denominator():
         update={"metrics": [m if m.id != visits.id else loop for m in linked.metrics]}
     )
     assert meanings.definition(looped, "metric", ratio.id) is not None
+
+
+def test_a_defined_term_changes_its_meaning_with_its_structure_and_the_definitions_it_uses():
+    """2026-12-01 review: a base definition changed from 120 이상 to 150 이상 kept the
+    digest of a term made of it, and the meaning still took the term."""
+    from core.knowledge.model import DefinitionCondition, DefinitionStructure
+
+    def defined(name, *, value="120", uses=()):
+        return term(name, f"{name} 정의").model_copy(
+            update={
+                "structure": DefinitionStructure(
+                    table="dw.visits",
+                    conditions=[
+                        DefinitionCondition(table="dw.visits", column="dt", op=">=", value=value)
+                    ],
+                    uses=list(uses),
+                )
+            }
+        )
+
+    base, made = defined("장시간 방문"), defined("충성 방문", uses=["장시간 방문"])
+    mid = meanings.new_meaning_id()
+    linked = apply_changes(snapshot(terms=[base, made]), [link(mid, terms=["충성 방문"])])
+    assert meanings.stale(linked) == []
+    # The definition it is made of changed: so has it.
+    moved = linked.model_copy(
+        update={"terms": [defined("장시간 방문", value="150"), *linked.terms[1:]]}
+    )
+    assert meanings.stale(moved) == [(mid, "term:충성 방문")]
+    # Its own structure changed: so has it.
+    changed = linked.terms[1].model_copy(
+        update={"structure": defined("충성 방문", value="200", uses=["장시간 방문"]).structure}
+    )
+    own = linked.model_copy(update={"terms": [linked.terms[0], changed]})
+    assert meanings.stale(own) == [(mid, "term:충성 방문")]
+    # Definitions made of each other are read once each, not without end.
+    looped = snapshot(terms=[defined("가", uses=["나"]), defined("나", uses=["가"])])
+    assert meanings.definition(looped, "term", "가") is not None
