@@ -122,6 +122,18 @@
         "s3 PutObject",
         "s3 DeleteObject"
       ],
+      "adapters.persistence.document_store:DynamoDocumentRepository": [
+        "dynamodb BatchGetItem",
+        "dynamodb DeleteItem",
+        "dynamodb TransactWriteItems",
+        "dynamodb UpdateItem"
+      ],
+      "adapters.persistence.repository:DynamoProjectRepository": [
+        "dynamodb BatchGetItem",
+        "dynamodb DeleteItem",
+        "dynamodb TransactWriteItems",
+        "dynamodb UpdateItem"
+      ],
       "adapters.persistence.knowledge_store:DynamoKnowledgeRepository": [
         "dynamodb DeleteItem",
         "dynamodb TransactWriteItems"

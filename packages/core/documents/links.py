@@ -12,8 +12,7 @@ it (`kind_of`, a concept), or is spoken of by it (`related`), with a confidence.
 of `same`/`kind_of` at ACCEPT or above is taken as the document's link to the knowledge
 (an ABox fact about this document's words, said with its evidence); the rest are kept as
 proposals. Nothing here changes the knowledge itself: a name that is one of an item's
-other names is proposed to it, a person's to approve (docs/local/architecture/
-ontology-12/GRAPH-LINKING-DESIGN.md).
+other names is proposed to it, a person's to approve.
 """
 
 import json
