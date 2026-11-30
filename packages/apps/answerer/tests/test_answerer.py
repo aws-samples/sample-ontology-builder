@@ -329,6 +329,8 @@ def test_deployed_answerer_only_dispatches_stored_questions_and_cannot_run_model
         "KNORIA_TABLE_NAME": "knoria",
         "KNORIA_ARTIFACT_BUCKET": "artifacts",
         "KNORIA_DOCUMENT_BUCKET": "documents",
+        # The backend named with it: a deploy worktree's local.env names its own.
+        "KNORIA_SEARCH_BACKEND": "opensearch",
         "KNORIA_SEARCH_ENDPOINT": "https://abc123example.ap-northeast-2.aoss.amazonaws.com",
         "KNORIA_QUESTION_FUNCTION_NAME": "knoria-chat-question-worker",
         "AWS_DEFAULT_REGION": "ap-northeast-2",

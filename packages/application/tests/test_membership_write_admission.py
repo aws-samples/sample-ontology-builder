@@ -278,7 +278,9 @@ def test_settings_reject_other_boolean_spellings_for_the_write_protocol(bad):
         Settings(auth_mode="dev", membership_writes=bad)
 
 
-def test_membership_model_writer_requires_explicit_write_activation():
+def test_membership_model_writer_requires_explicit_write_activation(monkeypatch):
+    # Not activated by a developer's own environment (a deploy worktree's local.env sets it).
+    monkeypatch.delenv("KNORIA_MEMBERSHIP_WRITES", raising=False)
     with pytest.raises(ValidationError, match="requires KNORIA_MEMBERSHIP_WRITES"):
         Settings(auth_mode="dev", spec_engine="llm_membership")
     assert Settings(
