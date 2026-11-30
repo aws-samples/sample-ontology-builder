@@ -200,7 +200,10 @@ def _usable(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefiniti
     as two different structures (Failed: a snapshot not made, in one service's pages; a
     profile not pushed, in another's) is read with neither: which is meant is the
     question's to say, never the first listed (2026-12-01: the first was taken, and a
-    question set to be asked which service was answered with one of them)."""
+    question set to be asked which service was answered with one of them). A code list
+    of the word is a meaning too: one naming another column's code (Failed as a diagnostic
+    log's state, beside Failed as a device's) is a second one, and the word is read with
+    neither (2026-12-01: the code list was not counted, and the device's was taken)."""
     from core.knowledge.definition_structure import StructuredDefinition, structure_key
 
     found = []
@@ -209,9 +212,29 @@ def _usable(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefiniti
         # (with_document_labels), no term.
         usable = [d for d in held if d.usable and d.structure and not _no_reading(d.structure)]
         ways = {structure_key(StructuredDefinition.model_validate(d.structure)) for d in usable}
-        if len(ways) == 1:
+        codes = [
+            d.structure for d in held if d.usable and d.structure and _codes_alone(d.structure)
+        ]
+        if len(ways) == 1 and all(_codes_within(c, usable[0].structure) for c in codes):
             found.append(usable[0])
     return found
+
+
+def _codes_within(codes: dict[str, Any], reading: dict[str, Any] | None) -> bool:
+    """Whether each code a code list labels is one the reading counts by or labels (the
+    same table, column and value): the same meaning, said as a code."""
+
+    def at(items: list[dict[str, Any]]) -> set[tuple[str, str, str]]:
+        # A condition's list (in) holds each of its values.
+        return {
+            (i["table"], i["column"], str(v).casefold())
+            for i in items
+            for v in (i["value"] if isinstance(i["value"], list) else [i["value"]])
+        }
+
+    reading = reading or {}
+    held = at(reading.get("conditions") or []) | at(reading.get("code_labels") or [])
+    return at(codes.get("code_labels") or []) <= held
 
 
 def _no_reading(structure: dict[str, Any]) -> bool:

@@ -592,3 +592,42 @@ def test_a_word_two_documents_define_otherwise_is_read_with_neither():
     again = first.model_copy(update={"document_id": "doc3", "meaning": "같은 기준, 다른 말"})
     [term] = document_terms(with_held(snapshot([QUALITY]), first, again), question)
     assert term.term == "품질 이슈 건"
+
+
+def test_a_code_list_naming_another_column_is_a_second_meaning_of_the_word():
+    """2026-12-01: "Failed" was a device's state counted (one service's pages) and a
+    diagnostic log's state labelled (another's code list); the code list was not counted
+    as a meaning, and the device's was taken as the question's term."""
+    from core.knowledge.definition_structure import CodeLabel
+    from core.query.definition_choice import document_terms
+
+    def held_as(document: str, structure: StructuredDefinition) -> DocumentDefinition:
+        return DocumentDefinition(
+            word="보류",
+            meaning="보류 상태",
+            document_id=document,
+            document_name=f"{document}.md",
+            usable=True,
+            structure=structure.model_dump(mode="json"),
+        )
+
+    counted = held_as(
+        "lines",
+        StructuredDefinition(
+            mapped=True,
+            table="shop.po_line",
+            aggregation="count",
+            conditions=[cond("shop.po_line", "status", "HOLD")],
+        ),
+    )
+
+    def labelled(table_id: str, value: str = "HOLD") -> DocumentDefinition:
+        label = CodeLabel(table=table_id, column="status", value=value, label="보류")
+        return held_as("codes", StructuredDefinition(mapped=True, code_labels=[label]))
+
+    question = "보류 상태인 구매 상세는 몇 건이야?"
+    data = snapshot([QUALITY])
+    assert document_terms(with_held(data, counted, labelled("shop.po_header")), question) == []
+    # The same code labelled ("hold" as the catalog writes it otherwise) is the same meaning.
+    [term] = document_terms(with_held(data, counted, labelled("shop.po_line", "hold")), question)
+    assert term.term == "보류"
