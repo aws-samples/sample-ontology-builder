@@ -556,6 +556,16 @@ def compare(
         if dropped:
             said.append(f"지표에만 있는 조건: {_said(dropped)}")
         return Comparison(metric=metric.id, outcome="different", reason=" / ".join(said))
+    if (
+        snapshot is not None
+        and definition.table == metric.table
+        and _counts_rows(snapshot, definition.table, definition.aggregation, definition.column)
+        and _counts_rows(snapshot, metric.table, metric.aggregation, metric.target_column)
+    ):
+        # Both count the table's rows under the same conditions: its rows, or the values
+        # of a key naming one row each (2026-12-01: 대여 건수, "대여 기록의 수", was held
+        # different from count_distinct(rental_id), rental_id the rental table's key).
+        return Comparison(metric=metric.id, outcome="equivalent", reason="같은 행 수를 셉니다")
     if definition.aggregation != metric.aggregation:
         return Comparison(
             metric=metric.id,
@@ -572,6 +582,23 @@ def compare(
             f"지표 {metric.table}.{metric.target_column}"
         ),
     )
+
+
+def _counts_rows(
+    snapshot: KnowledgeSnapshot, table_id: str, aggregation: str, column: str | None
+) -> bool:
+    """Whether the aggregation counts one per row of the table: a count of its rows (no
+    column, or its key's), or a count of the distinct values of a one-column key (each
+    row's own). A key of several columns, or another column, counts something else."""
+    from core.knowledge.sql import own_keys
+
+    table = next((t for t in snapshot.tables if t.id == table_id), None)
+    if table is None:
+        return False
+    keys = {next(iter(k)) for k in own_keys(table) if len(k) == 1}
+    if aggregation == "count":
+        return column is None or column in keys
+    return aggregation == "count_distinct" and column in keys
 
 
 def rivals(
