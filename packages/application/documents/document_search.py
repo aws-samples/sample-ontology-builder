@@ -166,8 +166,7 @@ def _cards(document: Document, analysis: DocumentAnalysis) -> list[str]:
     (core.documents.texts: written when it is published, or filled later). Found by meaning
     as the document's own records (CARD), they rank the documents for a question beside
     the passages: a page whose words are English is found by what it is about in the
-    language the question is asked in (2026-11-28: R set MRR 0.70 -> 0.87,
-    docs/local/architecture/ontology-12)."""
+    language the question is asked in (2026-11-28: R set MRR 0.70 -> 0.87)."""
     from core.knowledge.forms import basis
 
     named = sorted(analysis.entities, key=lambda e: -len(e.mentions))[:CARD_ENTITIES]
