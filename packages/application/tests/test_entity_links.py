@@ -303,36 +303,32 @@ def test_a_thing_two_documents_name_and_the_data_is_about_is_proposed_as_a_term(
             ],
         )
 
-    changes, evidence = proposed_terms(
-        SNAPSHOT,
-        [
-            said(
-                "a",
-                [
-                    ("e1", "Knox E-FOTA", []),
-                    ("e2", "deviceInfo.fotaVersion", []),
-                    ("e3", "Knox Guard", []),
-                ],
-                [
-                    ("e1", "table", "kai.devices", "related", 0.5),
-                    ("e2", "table", "kai.devices", "related", 0.9),
-                    ("e3", "column", COLUMN.id, "same", 0.9),
-                ],
-            ),
-            said(
-                "b",
-                [
-                    ("e1", "E-FOTA", ["Knox E-FOTA"]),
-                    ("e2", "deviceInfo.fotaVersion", []),
-                    ("e3", "Knox Guard", []),
-                ],
-                [("e1", "column", COLUMN.id, "related", 0.6)],
-            ),
-            said(
-                "c", [("e1", "Knox Manage", [])], [("e1", "table", "kai.devices", "related", 0.9)]
-            ),
-        ],
-    )
+    read = [
+        said(
+            "a",
+            [
+                ("e1", "Knox E-FOTA", []),
+                ("e2", "deviceInfo.fotaVersion", []),
+                ("e3", "Knox Guard", []),
+            ],
+            [
+                ("e1", "table", "kai.devices", "related", 0.5),
+                ("e2", "table", "kai.devices", "related", 0.9),
+                ("e3", "column", COLUMN.id, "same", 0.9),
+            ],
+        ),
+        said(
+            "b",
+            [
+                ("e1", "E-FOTA", ["Knox E-FOTA"]),
+                ("e2", "deviceInfo.fotaVersion", []),
+                ("e3", "Knox Guard", []),
+            ],
+            [("e1", "column", COLUMN.id, "related", 0.6)],
+        ),
+        said("c", [("e1", "Knox Manage", [])], [("e1", "table", "kai.devices", "related", 0.9)]),
+    ]
+    changes, evidence = proposed_terms(SNAPSHOT, read)
     [change] = changes
     assert change.term.term in {"Knox E-FOTA", "E-FOTA"}
     assert {change.term.term, *change.term.synonyms} == {"Knox E-FOTA", "E-FOTA"}
@@ -344,6 +340,26 @@ def test_a_thing_two_documents_name_and_the_data_is_about_is_proposed_as_a_term(
 
     applied = SNAPSHOT.model_copy(update={"terms": [*SNAPSHOT.terms, change.term]})
     assert change.term.term not in {t.term for t in scope_terms(applied)}
+    # A name the data holds as a column's value (a status, a product code) is the value's,
+    # its label the column's: never a term of its own.
+    valued = SNAPSHOT.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "columns": [
+                            *t.columns,
+                            ColumnKnowledge(
+                                name="service", type="string", role="code", values=["E-FOTA"]
+                            ),
+                        ]
+                    }
+                )
+                for t in SNAPSHOT.tables
+            ]
+        }
+    )
+    assert proposed_terms(valued, read)[0] == []
 
 
 def test_an_entity_judged_one_of_a_concept_is_the_row_its_name_finds():

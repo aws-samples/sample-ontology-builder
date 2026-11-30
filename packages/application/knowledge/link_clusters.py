@@ -31,6 +31,8 @@ DOCUMENTS = 2
 # not a thing of its own (its synonyms are proposed to the column, link_synonyms).
 FIELD = re.compile(r"^[a-z][A-Za-z0-9]*[A-Z_.][A-Za-z0-9_.]*$|^[a-z0-9]+(?:[._][a-z0-9]+)+$")
 MOST_TABLES = 5
+# The column roles whose values are categories a document may name (a status, a type).
+CATEGORY_ROLES = frozenset({"code", "dimension"})
 MOST_SYNONYMS = 8
 
 
@@ -123,11 +125,27 @@ def proposed_terms(
 
 
 def _known_names(snapshot: KnowledgeSnapshot) -> set[str]:
-    """Every name the knowledge already gives an item (normalised)."""
+    """Every name the knowledge already gives an item (normalised): a concept's, term's,
+    table's or metric's, and a column's or one of its values' (a status a document names,
+    "Good", "Normal", is a value of the data; a screen's "MODEL" a column's word: their
+    words are the column's synonyms and value labels, never a term of their own, which
+    a question saying "good" would be read by)."""
     found = [
         *(n for c in snapshot.concepts for n in (c.name, c.label, *c.synonyms)),
         *(n for t in snapshot.terms for n in (t.term, *t.synonyms)),
         *(n for t in snapshot.tables for n in (t.name, t.label)),
         *(n for m in snapshot.metrics for n in (m.name, m.label, *m.synonyms)),
+        *(
+            n
+            for t in snapshot.tables
+            for c in t.columns
+            for n in (
+                c.name,
+                c.label,
+                *c.synonyms,
+                *(c.values if c.role in CATEGORY_ROLES else ()),
+                *c.value_labels,
+            )
+        ),
     ]
     return {normalised(n) for n in found if n}
