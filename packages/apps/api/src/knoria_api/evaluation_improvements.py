@@ -486,6 +486,7 @@ def verification(
             request.app.state.connection_settings,
             current_path(request, project_id, run.requested_by),
             run.prompt_set,
+            run.ablate,
         )[0]
     ):
         blockers.append("execution_config_changed")

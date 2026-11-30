@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import cache
 from pathlib import Path
 
@@ -38,11 +38,15 @@ def execution_config(
     settings: Settings,
     answer_path: AnswerPath = "engine",
     prompt_set: str = "",
+    ablate: Sequence[str] = (),
 ) -> tuple[str, dict[str, str | int | bool]]:
     """The run's fingerprint and what it is of. `answer_path`: how its cases are answered,
     as the deployment answers the project's questions (the agent, or the engine): a run
     is never resumed on the other. `prompt_set`: the prompts it runs (core/prompts), the
-    live ones by default; a run is never resumed on others."""
+    live ones by default; a run is never resumed on others. `ablate`: the parts of the
+    ontology's use its answers leave out (application/knowledge/ablation.py): a run is
+    never resumed or compared with other parts left out; none, the fingerprint is as it
+    was before ablations were."""
     from core.prompts import live_id
 
     values: dict[str, str | int | bool] = {
@@ -60,6 +64,8 @@ def execution_config(
         "model_attempts": 1,
         "evidence": bool(settings.graph_reader_function_name or runner.evidence),
     }
+    if ablate:
+        values["ablate"] = ",".join(sorted(set(ablate)))
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest(), values
 
 

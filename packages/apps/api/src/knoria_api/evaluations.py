@@ -9,6 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from adapters.execution.evaluations import execution_config
+from application.knowledge.ablation import Ablation
 from application.knowledge.change_review import conflicting_writes
 from application.knowledge.evaluation_models import (
     DEFAULT_SCAN_BUDGET,
@@ -89,6 +90,9 @@ class StartEvaluation(BaseModel):
     max_model_usd: float | None = Field(default=None, gt=0, le=250, allow_inf_nan=False)
     # A stored prompt set to run instead of the deployed one (scripts/ops/prompts.py).
     prompt_set: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    # Parts of the ontology's use its answers leave out, to measure their share
+    # (application/knowledge/ablation.py). None by default.
+    ablate: list[Ablation] = Field(default=[], max_length=3)
 
     @model_validator(mode="after")
     def bounded(self) -> Self:
@@ -374,6 +378,7 @@ def resume_run(
             request.app.state.connection_settings,
             current_path(request, project_id, principal.sub),
             run.prompt_set,
+            run.ablate,
         )[0]
     ):
         raise HTTPException(409, "코드나 실행 설정이 바뀌었습니다. 새 평가를 시작하세요.")
@@ -495,8 +500,9 @@ def start_run(
         available(prompt_set)
     except PromptSetError as error:
         raise HTTPException(422, "저장된 프롬프트 세트를 찾을 수 없습니다.") from error
+    ablate = sorted(set(body.ablate))
     fingerprint, runtime = execution_config(
-        runner, settings, current_path(request, project_id, principal.sub), prompt_set
+        runner, settings, current_path(request, project_id, principal.sub), prompt_set, ablate
     )
     if getattr(request.state, "improvement_live", False):
         runtime["improvement_data_unfixed"] = True
@@ -521,6 +527,7 @@ def start_run(
         runtime=runtime,
         max_scan_bytes=body.max_scan_bytes,
         max_model_micros=int(body.max_model_usd * 1_000_000) if body.max_model_usd else None,
+        ablate=ablate,
     )
     try:
         store.create_run(run)
