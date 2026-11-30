@@ -221,6 +221,21 @@ def test_a_confirmed_conflict_is_asked_and_the_choice_is_learned():
     assert definition_choice(taught, counted(ACTIVE.id), "활성 공급사는 몇 곳이야?") is None
 
 
+def test_a_question_held_to_one_of_what_a_figure_counts_is_no_computing_of_that_figure():
+    """Held to one vendor (vendor_id = …), a question computing another figure is no count
+    of vendors: the definition of 활성 공급사 is not asked of it (2026-11-30: one customer's
+    update rate was asked which definition of 캠페인, a count of customers)."""
+    from core.query.spec import Condition
+
+    data = with_held(known(), held())
+    other = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=PREFERRED.id, label="값")],
+        filters=[Condition(table="shop.vendor", column="vendor_id", op="=", value="V1")],
+    )
+    assert definition_choice(data, other, "V1 활성 공급사의 우선 공급업체 수는?") is None
+
+
 @pytest.mark.parametrize(
     ("language", "label"), [("en", "Document definition"), ("ja", "文書の定義")]
 )
