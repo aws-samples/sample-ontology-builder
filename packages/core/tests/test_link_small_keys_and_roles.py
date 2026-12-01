@@ -286,3 +286,60 @@ def test_a_declared_reference_of_attribute_columns_beside_a_key_join_is_kept():
     undeclared = email.model_copy(update={"declared": False})
     owner = [r for r in measured.relationships if r.pairs[0].child == "owner_id"]
     assert [r.why for r in beside_keys([*owner, undeclared], read)][-1] == BESIDE_KEY
+
+
+def test_a_column_named_as_another_tables_key_proposes_it_whatever_it_was_read_as():
+    """A rental's staff_id holds 1 and 2 (two employees): read as a code, no description
+    naming the staff, and no join left from it (2026-12-02: the staff's store a document
+    named as a rental's branch had no relation to be read through)."""
+    staff_table = table(
+        "dvd.staff",
+        [column("staff_id", "bigint", "identifier"), column("store_id", "bigint", "identifier")],
+        role="dimension",
+        key_columns=["staff_id"],
+        key_verified=True,
+    )
+    store = table(
+        "dvd.store",
+        [column("store_id", "bigint", "identifier")],
+        role="dimension",
+        key_columns=["store_id"],
+        key_verified=True,
+    )
+    rental = table(
+        "dvd.rental",
+        [
+            column("rental_id", "bigint", "identifier"),
+            column("staff_id", "bigint", "code"),
+            column("store_id", "bigint", "dimension"),
+            column("amount", "decimal", "measure"),
+        ],
+        key_columns=["rental_id"],
+        key_verified=True,
+    )
+    known = snapshot([staff_table, store, rental])
+    proposed = {
+        (r.child_table, r.pairs[0].child, r.parent_table) for r in described_candidates(known)
+    }
+    assert proposed == {
+        ("dvd.rental", "staff_id", "dvd.staff"),
+        ("dvd.rental", "store_id", "dvd.store"),
+        ("dvd.staff", "store_id", "dvd.store"),
+    }
+
+
+def test_a_code_named_as_a_dictionarys_key_is_read_through_its_code_domain_not_joined():
+    codes = table(
+        "dw.status_code",
+        [column("status_cd", "string", "code")],
+        role="dictionary",
+        key_columns=["status_cd"],
+        key_verified=True,
+    )
+    orders = table(
+        "dw.orders",
+        [column("order_id", "bigint", "identifier"), column("status_cd", "string", "code")],
+        key_columns=["order_id"],
+        key_verified=True,
+    )
+    assert described_candidates(snapshot([codes, orders])) == []

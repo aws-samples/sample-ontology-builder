@@ -7,7 +7,9 @@ reports_to) has neither: every column of 1 to n holds its values, and its name n
 table. What names the parent is the analysis's reading of the column (interpret): "the
 support employee in charge", "the employee_id of the manager this employee reports to".
 
-So an identifier column no join leaves from, whose description names exactly one table
+So a column no join leaves from named as another table's verified key of one column
+(staff_id, the staff table's), whatever it was read as, proposes a join onto it; else an
+identifier column whose description names exactly one table
 (its label or its name, as words) holding a verified key of one column, proposes a join
 onto that key; one naming its own table's key column by name proposes the join onto its
 own table (a manager's row in the same employee table). Each is measured as the link
@@ -37,6 +39,8 @@ from core.sources.json_files import SYSTEM
 DESCRIBED_FOUND = 0.9
 # A label shorter than this names nothing in a sentence.
 MIN_LABEL = 2
+# What a column named after another table's key may be read as and still refer to it.
+NAMED_ROLES = frozenset({"identifier", "code", "dimension"})
 # A key's name naming its own table's row in a sentence: one of a table's own (an
 # employee_id), not a word every description holds (id, no, seq).
 MIN_KEY_NAME = 4
@@ -75,23 +79,37 @@ def described_candidates(snapshot: KnowledgeSnapshot) -> list[Relationship]:
         for column in table.columns:
             text = column.description
             if (
-                column.role != "identifier"
-                or not text
-                or column.name in SYSTEM
+                column.name in SYSTEM
                 or (table.id, column.name) in leaving
                 or (own is not None and column.name == own.name)
             ):
                 continue
+            # Its name another table's key (staff_id: the staff table's): a reference to
+            # a small key read as a code or a breakdown (a rental's staff_id, of two
+            # values) has values the link stage cannot tell from a code's, and a name
+            # that says whose they are; whatever it was read as.
             named = [
                 t.id
                 for t in snapshot.tables
                 if t.id != table.id
-                and t.id in keys
                 and not t.temporal_partition_keys
-                and (_says(text, t.label) or _says(text, t.name))
+                and (key := keys.get(t.id)) is not None
+                and key.name == column.name
+                and column.role in NAMED_ROLES
+                # A code dictionary's codes are read through its code domain, not a join.
+                and t.role != "dictionary"
             ]
-            if own is not None and len(own.name) >= MIN_KEY_NAME and _says(text, own.name):
-                named.append(table.id)
+            if not named and column.role == "identifier" and text:
+                named = [
+                    t.id
+                    for t in snapshot.tables
+                    if t.id != table.id
+                    and t.id in keys
+                    and not t.temporal_partition_keys
+                    and (_says(text, t.label) or _says(text, t.name))
+                ]
+                if own is not None and len(own.name) >= MIN_KEY_NAME and _says(text, own.name):
+                    named.append(table.id)
             if len(set(named)) != 1:
                 continue
             [parent_id] = set(named)

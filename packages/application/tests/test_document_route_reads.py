@@ -75,3 +75,21 @@ def test_a_rule_keeps_the_reads_it_resolves_and_leaves_the_others_out():
     )
     kept = _of_reads(knowledge(rule=False), RULE, both)
     assert [r["name"] for r in kept.structure["reads"]] == ["대여의 지점"]
+
+
+def test_a_relation_the_rows_words_also_rank_is_no_rival_of_the_one_the_rule_names():
+    """The rule's own rows (대여) rank the rented copy's table too: the staff table, named
+    by 처리한 직원, is well ahead of it, and taken."""
+    known = knowledge(rule=False)
+    described = {"dw.staff": "대여를 처리한 직원, 직원의 소속 매장", "dw.inventory": "대여 재고"}
+    named = known.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"description": described[t.id]}) if t.id in described else t
+                for t in known.tables
+            ]
+        }
+    )
+    kept = _of_reads(named, RULE, structure(table="dw.store"))
+    [read] = kept.structure["reads"]
+    assert read["via"] == [TO_STAFF.id, "dw.staff->dw.store"]
