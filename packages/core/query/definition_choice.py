@@ -267,11 +267,61 @@ def _codes_alone(structure: dict[str, Any]) -> bool:
     )
 
 
+def _listings(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefinition]:
+    """The documents' definitions of a list of figures (members) whose words the question
+    says, one per word: a word two documents list otherwise is read with neither."""
+    found = []
+    for _, held in _held_by_word(snapshot, question):
+        listing = [d for d in held if d.usable and d.members]
+        if listing and all(d.members == listing[0].members for d in listing):
+            found.append(listing[0])
+    return found
+
+
+def _listing_term(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> TermKnowledge:
+    """A list of figures as a question's term: each figure the metric it names, or the
+    document's own definition of it read onto the catalog."""
+    metrics = {m.id: m for m in snapshot.metrics}
+    own = {
+        canonical(snapshot)(x.word): x
+        for x in snapshot._document_definitions
+        if x.usable and x.structure
+    }
+    said, refers = [], []
+    for member in d.members:
+        if (m := metrics.get(member.get("metric", ""))) is not None:
+            said.append(f"{member['word']} = 지표 {m.id}({m.label or m.name})")
+            refers.append(TermRef(table=m.table))
+        elif (x := own.get(canonical(snapshot)(member.get("definition", "")))) is not None:
+            structure = StructuredDefinition.model_validate(x.structure)
+            said.append(
+                f"{member['word']} = 문서 정의: {x.meaning} "
+                f"[카탈로그로: {described(snapshot, structure)}]"
+            )
+            refers += [
+                TermRef(table=structure.table, column=c.column) for c in structure.conditions
+            ]
+            refers += [TermRef(table=structure.table)] if not structure.conditions else []
+    name = d.document_name or d.document_id
+    return TermKnowledge(
+        term=d.word,
+        meaning=(
+            f"자료 기준(미승인), 문서 '{name}'의 정의: {d.meaning} "
+            f"[이 말이 고르는 수치 {len(said)}개, 각각 하나의 측정으로: {'; '.join(said)}]"
+        ),
+        refers=list({(r.table, r.column): r for r in refers}.values()),
+        source=f"document:{d.document_id}",
+        added_by="document",
+        added_at=datetime.now(UTC),
+    )
+
+
 def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowledge]:
     """The documents' definitions a question saying their words is read with, as terms
     of that question only: source-based, not approved (자료 기준, 미승인), each its
-    document's words and the structure it was read as (what the paths count by)."""
-    terms = []
+    document's words and the structure it was read as (what the paths count by); a list
+    of figures, each figure it names (_listing_term)."""
+    terms = [_listing_term(snapshot, d) for d in _listings(snapshot, question)]
     for d in _usable(snapshot, question):
         structure = StructuredDefinition.model_validate(d.structure)
         name = d.document_name or d.document_id
@@ -315,7 +365,7 @@ def used_definition_notes(snapshot: KnowledgeSnapshot, question: str) -> list[No
             document=d.document_name or d.document_id,
             definition=d.meaning[:200],
         )
-        for d in _usable(snapshot, question)
+        for d in [*_usable(snapshot, question), *_listings(snapshot, question)]
     ]
 
 

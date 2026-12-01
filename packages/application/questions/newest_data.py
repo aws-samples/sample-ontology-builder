@@ -563,13 +563,22 @@ class NewestData(ScopedSql):
                 )
                 return {"too_large": size, "profiled_bytes": size}
             day = as_day(table, column, col(None, column))
-            latest = exp.cast(exp.Max(this=day), "VARCHAR", dialect="trino")
+            by_then = exp.If(
+                this=exp.LTE(this=day.copy(), expression=cast(string(today.isoformat()), "DATE")),
+                true=day.copy(),
+            )
+            latest = exp.cast(exp.Max(this=by_then), "VARCHAR", dialect="trino")
             # Its oldest in the same read: where the data's cover begins (§2.3).
-            oldest = exp.cast(exp.Min(this=day.copy()), "VARCHAR", dialect="trino")
+            oldest = exp.cast(exp.Min(this=by_then.copy()), "VARCHAR", dialect="trino")
+            # Its rows read as a day at all, whenever: none is a column no day is read from
+            # (a year written as 2016), not a table empty by then.
+            dated = exp.Count(this=day.copy())
             sql = render(
-                exp.select(exp.alias_(latest, "newest"), exp.alias_(oldest, "earliest"))
-                .from_(table_ref(table.database, table.name))
-                .where(exp.LTE(this=day.copy(), expression=cast(string(today.isoformat()), "DATE")))
+                exp.select(
+                    exp.alias_(latest, "newest"),
+                    exp.alias_(oldest, "earliest"),
+                    exp.alias_(dated, "dated"),
+                ).from_(table_ref(table.database, table.name))
             )
             try:
                 result = run(table.id, sql, measure_data_clock=True)
@@ -580,6 +589,11 @@ class NewestData(ScopedSql):
             row = result.rows[0] if result.rows else []
             found = row[0] if row else None
             first = row[1] if len(row) > 1 else None
+            if len(row) > 2 and str(row[2]) == "0":
+                log.info(
+                    "newest day of %s not measured: no row of %s reads as a day", table.id, column
+                )
+                return {}
             return {
                 "scanned_bytes": result.scanned_bytes,
                 "profiled_bytes": size,

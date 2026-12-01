@@ -1226,6 +1226,46 @@ def test_a_table_with_no_dated_partition_is_read_with_its_newest_day_measured_on
     assert source_queries.sql == []
 
 
+def test_a_time_column_no_row_of_which_reads_as_a_day_leaves_the_table_unmeasured(
+    app, client, project_id, as_user, model, source_queries
+):
+    """A year written as 2016 reads as no day: measured by it, a film table was said empty
+    on every evaluation day, and every question joining it refused."""
+    from datetime import date
+
+    from application.questions.newest_data import _measured_as_of
+    from core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    table = sales(snapshot)
+    yearly = table.model_copy(
+        update={
+            "latest_partition": {},
+            "temporal_partition_keys": [],
+            "columns": [
+                *table.columns,
+                type(table.columns[0])(name="release_year", type="bigint", role="time"),
+            ],
+        }
+    )
+    runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [yearly]})
+    source_queries.result = QueryResult(["newest", "earliest", "dated"], [[None, None, 0]], 10)
+    source_queries.sql.clear()
+    measured = runner._measure_newest(project_id, {yearly.id}, {yearly.id: 10})
+    assert measured[yearly.id] == {}
+    [sql] = [s.lower() for s in source_queries.sql if "max(" in s.lower()]
+    assert "count(" in sql and "where" not in sql
+    seen = _measured_as_of(runner.snapshot(project_id), measured, date(2026, 11, 15))
+    assert seen._data_availability[yearly.id]["state"] == "known"
+    # Rows read as days, none by then: empty by then, as before.
+    source_queries.result = QueryResult(["newest", "earliest", "dated"], [[None, None, 812]], 10)
+    measured = runner._measure_newest(project_id, {yearly.id}, {yearly.id: 10})
+    seen = _measured_as_of(runner.snapshot(project_id), measured, date(2026, 11, 15))
+    assert seen._data_availability[yearly.id]["state"] == "empty"
+
+
 def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
     app, client, project_id, as_user, model, source_queries
 ):

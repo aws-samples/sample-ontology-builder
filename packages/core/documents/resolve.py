@@ -62,13 +62,27 @@ def _pairs(text: str) -> list[str]:
     return [bare[i : i + 2] for i in range(len(bare) - 1)]
 
 
+def _same_words(a: str, b: str) -> bool:
+    """Two quotes of the same words: one, spaces and marks aside, holds the other whole
+    (a rendered page's quote can stop at a line's end), and the shorter is no fragment."""
+    x, y = sorted((normalized(a), normalized(b)), key=len)
+    return len(x) >= 8 and x in y and len(x) * 2 >= len(y)
+
+
 def _one_saying(a: DocumentStatement, b: DocumentStatement) -> bool:
     """One saying of an Office document read twice, from its own text and from its rendered
     page: the same kind and word, the same numbers, and nine in ten of their letter pairs
-    shared (a word ending apart). A document that says a thing in two places keeps both."""
-    if (a.evidence.origin == "rendered") == (b.evidence.origin == "rendered"):
-        return False
+    shared (a word ending apart). A document that says a thing in two places keeps both.
+    Either way, the same words quoted (but for spaces and marks: a rendered page breaks a
+    line, spaces "1 호점") from one place, or from the text and its page, are one saying
+    however the two readings worded it."""
     if a.kind != b.kind or a.term != b.term:
+        return False
+    rendered = (a.evidence.origin == "rendered", b.evidence.origin == "rendered")
+    one_place = rendered[0] != rendered[1] or a.evidence.segment == b.evidence.segment
+    if one_place and _same_words(a.evidence.quote, b.evidence.quote):
+        return True
+    if rendered[0] == rendered[1]:
         return False
     numbers = lambda t: {n.replace(",", "") for n in _NUMBER.findall(t)}  # noqa: E731
     if numbers(a.text) != numbers(b.text):
@@ -91,8 +105,85 @@ def _one_saying(a: DocumentStatement, b: DocumentStatement) -> bool:
     return 2 * shared / (len(x) + len(y)) >= 0.9
 
 
+def _one_concept_per_name(parts: list[Validated]) -> dict[str, str]:
+    """proposed class -> the concept it is folded into: one thing the document names once
+    as a kind the ontology has ("강남점" a store) and in another batch as a kind proposed
+    for it (a "branch") is that one thing, of the ontology's kind; named under two proposed
+    kinds, of the first. Two kinds the ontology has are never folded: a genre and a team
+    may share a name ("Family")."""
+    entities = [e for part in parts for e in part.entities]
+    known: dict[str, str] = {}
+    proposed: dict[str, str] = {}
+    for entity in entities:
+        held = proposed if entity.proposed_concept else known
+        for name in _names(entity):
+            held.setdefault(name, entity.concept)
+    votes: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for entity in (e for e in entities if e.proposed_concept):
+        for name in _names(entity):
+            target = known.get(name) or proposed[name]
+            if target != entity.concept:
+                votes[entity.concept][target] += 1
+    folded: dict[str, str] = {}
+    for kind, targets in votes.items():
+        # A proposed kind is folded only when every one of its things is another kind's
+        # too: a kind with one thing of its own ("branch": 강남점, and a third branch only
+        # it holds) is a kind of its own.
+        target = max(targets, key=lambda t: targets[t])
+        own = [
+            e
+            for e in entities
+            if e.concept == kind and all((known.get(n) or proposed[n]) == kind for n in _names(e))
+        ]
+        if not own:
+            folded[kind] = target
+    # A fold into a kind folded in turn ends where that one ends.
+    for kind in list(folded):
+        seen = {kind}
+        while folded[kind] in folded and folded[kind] not in seen:
+            seen.add(folded[kind])
+            folded[kind] = folded[folded[kind]]
+    return {kind: target for kind, target in folded.items() if kind != target}
+
+
+def _folding(part: Validated, folded: dict[str, str], known: set[str]) -> Validated:
+    """A batch with each folded kind's things of the kind it is folded into (`known`: the
+    kinds the ontology has, as the document's batches named them)."""
+    return part.model_copy(
+        update={
+            "entities": [
+                e.model_copy(
+                    update={
+                        "concept": folded[e.concept],
+                        "proposed_concept": folded[e.concept] not in known,
+                    }
+                )
+                if e.concept in folded
+                else e
+                for e in part.entities
+            ],
+            "class_proposals": [c for c in part.class_proposals if c.name not in folded],
+            "relation_proposals": [
+                r.model_copy(
+                    update={
+                        "domain": folded.get(r.domain, r.domain),
+                        "range": folded.get(r.range, r.range),
+                    }
+                )
+                for r in part.relation_proposals
+            ],
+        }
+    )
+
+
 def merge_within(parts: list[Validated]) -> Validated:
-    """Batches of one document as one: entities sharing a concept and a name are one."""
+    """Batches of one document as one: entities sharing a concept and a name are one (a
+    kind proposed for a thing the ontology already has a kind of folded into that kind,
+    _one_concept_per_name)."""
+    folded = _one_concept_per_name(parts)
+    if folded:
+        known = {e.concept for part in parts for e in part.entities if not e.proposed_concept}
+        parts = [_folding(part, folded, known) for part in parts]
     groups: list[DocumentEntity] = []
     renamed: dict[str, str] = {}
     # (concept, name) -> the first group holding it: an entity joins the first group in

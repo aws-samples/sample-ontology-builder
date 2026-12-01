@@ -28,6 +28,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from core.analysis.interpret import Aggregation, Filter, FilterOp
 from core.bedrock import SHORT_ANSWER_TOKENS
@@ -80,6 +81,10 @@ class CodeLabel(BaseModel):
     column: str
     value: str = Field(description="the code as the catalog writes it")
     label: str = Field(description="what the document says it means, its words")
+    # The other names the document calls it by (강남점: 1호점, 본점): read beside the label
+    # by a question's model, never shown as it. Set from the document's entity, not asked
+    # of the model (no part of the structuring tool's schema).
+    aliases: SkipJsonSchema[list[str]] = Field(default=[], exclude_if=lambda v: not v)
 
 
 class RelatedRows(BaseModel):

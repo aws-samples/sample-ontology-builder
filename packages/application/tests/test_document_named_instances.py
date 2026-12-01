@@ -158,7 +158,13 @@ def test_a_documents_name_for_a_store_labels_its_number_and_reads_as_the_documen
     [d] = found
     assert d.usable and d.concepts == ["store"]
     assert d.structure["code_labels"] == [
-        {"table": IDS["store"], "column": "store_id", "value": "1", "label": "강남점"}
+        {
+            "table": IDS["store"],
+            "column": "store_id",
+            "value": "1",
+            "label": "강남점",
+            "aliases": ["1호점", "본점"],
+        }
     ]
     # The key value itself is no other name of it.
     assert "1호점" in d.meaning and "본점" in d.meaning and "(1," not in d.meaning
@@ -173,7 +179,10 @@ def test_a_documents_name_for_a_store_labels_its_number_and_reads_as_the_documen
         for c in t.columns
         if c.name == "store_id"
     )
-    assert column.value_labels["1"].meaning == "강남점"
+    # Read with the other names the document calls it by (a question saying 본점 finds
+    # it), shown by its name.
+    assert column.value_labels["1"].meaning == "강남점 (1호점, 본점)"
+    assert column.value_labels["1"].display == "강남점"
 
 
 def test_an_instance_the_data_names_so_or_by_no_key_is_no_definition():
