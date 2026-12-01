@@ -17,6 +17,13 @@ MEMBERSHIP CLASSIFICATION v1:
 - A fact can belong to multiple categories. Group counts must not be summed into an
   overall distinct count. SUM, AVG, ratios, additional axes, offset, windows and
   derived measures are not supported by this operation.
+- To count only some categories (a set the question names, or one a definition names),
+  put conditions on C's own columns (its key, or its name column) in the top-level
+  filters, with no via and no code_set. Write this same membership dimension when the
+  question asks for one total over those categories: the answer shows each kept
+  category's count and says both totals, each fact once across the kept categories and
+  the categories' counts added. A condition on B, or on C inside a measure, is not
+  supported.
 - For an unsupported membership operation, set answerable=false and
   unsupported="membership.unsupported". Do not omit the declaration and substitute
   an ordinary join or a different aggregate.

@@ -171,6 +171,8 @@ export default {
       'An item can belong to several groups, so the sum of group distinct counts can differ from the overall distinct count.',
     unclassified:
       'There are {{count}} unclassified items in the current view. Unclassified items are included in a separate group.',
+    subset_totals:
+      'Across the chosen groups there are {{distinct}} distinct items. The group counts add up to {{summed}}, because an item in several chosen groups is counted once in each.',
     has: 'Counted only {{subject}} with rows in {{other}}{{later}}.',
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
   },

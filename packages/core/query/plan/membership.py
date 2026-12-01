@@ -18,6 +18,8 @@ from core.query.plan.bound import (
 )
 from core.query.plan.errors import ResolveError, Unsupported
 from core.query.plan.nodes import (
+    MEMBERSHIP_DISTINCT,
+    MEMBERSHIP_PAIRS,
     MEMBERSHIP_UNCLASSIFIED,
     NOT_SNAPSHOT,
     Aggregate,
@@ -39,6 +41,7 @@ from core.query.plan.resolve_tables import (
     table_rules,
     with_scope_orphans,
 )
+from core.query.plan.resolve_tables import predicate as kept_category
 from core.query.plan.single import grain_keys, ordered, part, sql_type
 from core.query.spec import QuerySpec
 
@@ -215,11 +218,25 @@ def bind(
         _unsupported("measure modifiers")
     if measure.metric is None and measure.aggregation != "count_distinct":
         _unsupported("only a distinct canonical fact count is supported")
-    if any(c.table in {dim.table, member.bridge.table} for c in (*spec.filters, *measure.filters)):
+    # A condition on the category's own columns keeps those categories (one a document
+    # names: 주요 장르 = four genres); any other on the classification's tables is not read.
+    kept = [c for c in spec.filters if c.table == dim.table]
+    if any(c.via or c.code_set for c in kept):
+        _unsupported("category conditions read through a join or a code set")
+    if any(c.table == member.bridge.table for c in (*spec.filters, *measure.filters)) or any(
+        c.table == dim.table for c in measure.filters
+    ):
         _unsupported("membership table conditions")
     base = resolve(
         snapshot,
-        spec.model_copy(update={"dimensions": [], "top": None, "offset": 0}),
+        spec.model_copy(
+            update={
+                "dimensions": [],
+                "top": None,
+                "offset": 0,
+                "filters": [c for c in spec.filters if c.table != dim.table],
+            }
+        ),
         today=today,
         question=question,
     )
@@ -294,6 +311,11 @@ def bind(
         null_policy=member.null_policy,
         source="dimensions[0].membership",
         category_name=label,
+        categories=tuple(
+            (f"filters[{i}]", kept_category(bound_column(category, c.column), c.op, c.value))
+            for i, c in enumerate(spec.filters)
+            if c.table == dim.table
+        ),
     )
     lookup_tables = {
         table.id: table
@@ -364,12 +386,15 @@ def plan(spec: BoundSpec) -> Plan:
         own: Plan = Scan(table=table, days=NOT_SNAPSHOT)
         for rule in spec.rules_of(table.id):
             own = Filter(input=own, predicate=rule, scope="rule", hidden=rule.hidden)
+        if table.id == binding.category.table.id:
+            for path, kept in binding.categories:
+                own = Filter(input=own, predicate=kept, scope="row", source=frozenset({path}))
         lookups.append(own)
     expanded = MembershipRows(
         input=rows,
         lookups=tuple(lookups),
         binding=binding,
-        source=frozenset({binding.source}),
+        source=frozenset({binding.source, *(path for path, _ in binding.categories)}),
     )
     keys = grain_keys(spec)
     from core.query.plan.nodes import Output
@@ -400,6 +425,8 @@ def plan(spec: BoundSpec) -> Plan:
         input=replace(counted, input=expanded, grain=tuple(keys)),
         outputs=tuple(outputs),
     )
-    totals = MembershipTotals(input=grouped)
-    shown = Project(input=totals, outputs=tuple(outputs), carried=(MEMBERSHIP_UNCLASSIFIED,))
+    subset = bool(binding.categories)
+    totals = MembershipTotals(input=grouped, subset=subset)
+    carried = (MEMBERSHIP_DISTINCT, MEMBERSHIP_PAIRS) if subset else (MEMBERSHIP_UNCLASSIFIED,)
+    shown = Project(input=totals, outputs=tuple(outputs), carried=carried)
     return ordered(spec, shown, keys)

@@ -485,6 +485,10 @@ class BoundMembership:
     null_policy: Literal["keep"]
     source: SpecPath
     category_name: BoundColumn | None = None
+    # The person's conditions on the category's own columns, each by its spec path: the
+    # categories kept (주요 장르: four of them). Facts in none of them are left out, not
+    # unclassified.
+    categories: tuple[tuple[SpecPath, BoundPredicate], ...] = ()
 
 
 @dataclass(frozen=True)

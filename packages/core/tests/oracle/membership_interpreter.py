@@ -68,6 +68,8 @@ class MembershipResult:
     membership: frozenset[tuple[Any, Any]]
     classified: frozenset[tuple[Any, Any]]
     unclassified: frozenset[Any]
+    # Over kept categories: (the facts in any of them, each once; the groups' counts added).
+    subset_totals: tuple[int, int] | None = None
 
 
 def _unsupported(spec: QuerySpec) -> None:
@@ -239,6 +241,12 @@ def evaluate(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]
 ) -> MembershipResult:
     _unsupported(spec)
+    # The question's conditions on C's own columns keep those categories (set apart: the
+    # fact rows are not read by them); any other on the membership side is not read.
+    chosen = [c for c in spec.filters if c.table == spec.dimensions[0].table]
+    if any(c.via or c.code_set for c in chosen):
+        raise Undefined("membership.unsupported", "kept categories read through another table")
+    spec = spec.model_copy(update={"filters": [c for c in spec.filters if c not in chosen]})
     data = MembershipData(snapshot, rows)
     dimension = spec.dimensions[0]
     membership = dimension.membership
@@ -321,6 +329,11 @@ def evaluate(
             continue
         owner = data.follow(row, [entity_join])
         group = data.follow(row, [category_join])
+        if group is not None and not all(
+            holds(c.op, data.column(category.id, c.column), group.get(c.column), c.value)
+            for c in chosen
+        ):
+            group = None
         if owner is not None and group is not None:
             memberships.add((owner[entity_key], group[category_key]))
     classified = {
@@ -334,7 +347,7 @@ def evaluate(
     groups: dict[Any, set[Any]] = defaultdict(set)
     for key, group in classified:
         groups[group].add(key)
-    if unclassified:
+    if unclassified and not chosen:
         groups[None] = unclassified
     lowest = bool(spec.top and spec.top.lowest)
     ordered = sorted(
@@ -367,7 +380,8 @@ def evaluate(
         frozenset(population),
         frozenset(memberships),
         frozenset(classified),
-        frozenset(unclassified),
+        frozenset(unclassified) if not chosen else frozenset(),
+        (len({key for key, _ in classified}), len(classified)) if chosen else None,
     )
 
 

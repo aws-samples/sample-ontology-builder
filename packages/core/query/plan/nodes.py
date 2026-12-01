@@ -490,12 +490,18 @@ class MembershipRows(Part):
         }
         actual = []
         for lookup in self.lookups:
-            node = lookup
+            node, rows = lookup, []
             while isinstance(node, Filter):
+                if node.scope != "rule":
+                    rows.append(node.predicate)
                 node = node.input
             if not isinstance(node, Scan):
                 _refuse(self, "a membership lookup is its table filtered by rules")
             actual.append(node.table.id)
+            # The person's conditions: on the category lookup, exactly the kept categories.
+            wanted = [p for _, p in b.categories] if node.table.id == b.category.table.id else []
+            if sorted(map(repr, rows)) != sorted(map(repr, wanted)):
+                _refuse(self, "a membership lookup's own conditions are its kept categories")
         if len(actual) != len(set(actual)) or set(actual) != expected:
             _refuse(self, "membership has exactly its independent lookup scopes")
 
@@ -651,15 +657,22 @@ def is_part(node: object) -> bool:
 
 
 MEMBERSHIP_UNCLASSIFIED = "__membership_unclassified"
+# Over kept categories (BoundMembership.categories): the facts in any of them, each once,
+# and the sum of the categories' counts (a fact in two is in it twice).
+MEMBERSHIP_DISTINCT = "__membership_distinct"
+MEMBERSHIP_PAIRS = "__membership_pairs"
 
 
 @dataclass(frozen=True, kw_only=True)
 class MembershipTotals(Part):
-    """Carry the unclassified count before output ordering and truncation."""
+    """Carry the unclassified count before output ordering and truncation; over kept
+    categories (`subset`), the facts in any of them each once (the same measure over
+    every kept row, no grain) and the sum of the categories' counts, instead."""
 
     input: Project
     category: str = "d0"
     measure: str = "m0"
+    subset: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.input.input, Aggregate) or not isinstance(
@@ -669,6 +682,8 @@ class MembershipTotals(Part):
         names = {o.name for o in self.input.outputs}
         if self.category not in names or self.measure not in names:
             _refuse(self, "membership totals refer to their displayed key and count")
+        if self.subset != bool(self.input.input.input.binding.categories):
+            _refuse(self, "subset totals stand over kept categories, and only there")
 
 
 @dataclass(frozen=True)

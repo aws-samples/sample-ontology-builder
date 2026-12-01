@@ -6,6 +6,8 @@ because they recurse into one another: a condition reads another plan's rows, an
 query's rows are a relation.
 """
 
+from dataclasses import replace
+
 from sqlglot import exp
 
 from core.query.plan.bound import BoundColumn, BoundPredicate, OwnRule, ParentRule
@@ -66,6 +68,8 @@ from core.query.plan.lower_values import (
     typed,
 )
 from core.query.plan.nodes import (
+    MEMBERSHIP_DISTINCT,
+    MEMBERSHIP_PAIRS,
     MEMBERSHIP_UNCLASSIFIED,
     AggMeasure,
     Aggregate,
@@ -512,6 +516,22 @@ def _part(ctx: _Lowering, shown: Project) -> _Rel:
     return _Rel(select, tuple(o.name for o in shown.outputs))
 
 
+def _subset_totals(ctx: _Lowering, node: MembershipTotals) -> list[tuple[str, exp.Expr]]:
+    """Over kept categories: the same measure over every kept row with no grain (each
+    fact once, its own conditions and period as the groups read them), and the sum of
+    the groups' counts (a fact in two kept categories twice)."""
+    grouped = node.input.input
+    assert isinstance(grouped, Aggregate)
+    [measure] = [o for o in node.input.outputs if o.name == node.measure]
+    whole = Project(input=replace(grouped, grain=()), outputs=(measure,))
+    distinct = exp.Subquery(this=_part(ctx, whole).query)
+    rows = grouped.input
+    assert isinstance(rows, MembershipRows)
+    distinct.meta["membership_totals"] = rows.binding.source
+    pairs = exp.Window(this=exp.Sum(this=col(None, node.measure)), over="OVER")
+    return [(MEMBERSHIP_DISTINCT, distinct), (MEMBERSHIP_PAIRS, pairs)]
+
+
 def _relation(ctx: _Lowering, node: Relation) -> _Rel:
     if isinstance(node, MembershipTotals):
         below = _part(ctx, node.input)
@@ -524,6 +544,8 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
             ],
             default=number(0),
         )
+        if node.subset:
+            return _extended(ctx, below, _subset_totals(ctx, node))
         counted = exp.Window(this=exp.Max(this=unclassified), over="OVER")
         return _extended(ctx, below, [(MEMBERSHIP_UNCLASSIFIED, counted)])
     if isinstance(node, Project):

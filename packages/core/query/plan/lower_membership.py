@@ -92,6 +92,8 @@ def membership_rows(q: _Query, node: MembershipRows, read_rows: Rows) -> exp.Exp
 
     # P is fully filtered before classification. Independent, filtered parent
     # lookups are LEFT joins: losing q(f) must not remove an otherwise retained f.
+    # Over kept categories, a fact in none of them is not asked of: the attachment is
+    # INNER (no unclassified group).
     own, found = q.names("p"), q.names("m")
     population = projected(node.input, needed[b.fact.table.id])
     result = exp.select().from_(subquery(population, own))
@@ -108,7 +110,7 @@ def membership_rows(q: _Query, node: MembershipRows, read_rows: Rows) -> exp.Exp
         result.join(
             subquery(member, found),
             on=exp.EQ(this=col(current, b.entity.name), expression=col(found, "e")),
-            join_type="LEFT",
+            join_type="INNER" if b.categories else "LEFT",
         )
         .select(
             aliased(col(own, b.fact.name), FACT),

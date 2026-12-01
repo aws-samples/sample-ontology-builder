@@ -601,7 +601,8 @@ def test_only_one_membership_axis_and_one_measure_are_supported():
     [
         {"offset": 1},
         {"filters": [Condition(table=B, column="excluded", op="=", value="N")]},
-        {"filters": [Condition(table=C, column="family", op="=", value="current")]},
+        # A kept category read through another table, or by a code set, is not read.
+        {"filters": [Condition(table=C, column="name", op="=", value="Alpha", via=[J_BC])]},
     ],
 )
 def test_unsupported_membership_combinations_are_not_silently_ignored(changes):
@@ -673,3 +674,64 @@ def test_a_category_named_by_its_key_s_label_column_is_classified_by_its_key():
     with pytest.raises(PlanRefusal) as caught:
         ran(world(labels=False), by_name)
     assert_unverified(caught, C)
+
+
+def kept(*names):
+    """Categories kept by name (a document's 주요 장르: four genres of all)."""
+    value = list(names) if len(names) > 1 else names[0]
+    return [Condition(table=C, column="name", op="in" if len(names) > 1 else "=", value=value)]
+
+
+def subset_totals(notes):
+    [said] = [n for n in notes if n.code == "membership.subset_totals"]
+    return int(said.params["distinct"]), int(said.params["summed"])
+
+
+@pytest.mark.parametrize(
+    ("names", "groups", "totals"),
+    [
+        # f1, f2 are in Alpha and Beta; f3 in Alpha alone.
+        (("Alpha", "Beta"), {"a": 3, "b": 2}, (3, 5)),
+        (("Alpha",), {"a": 3}, (3, 3)),
+        (("Beta",), {"b": 2}, (2, 2)),
+    ],
+)
+def test_kept_categories_count_each_and_say_both_totals(names, groups, totals):
+    """2026-12-01: "주요 장르 대여 건수" (four genres of sixteen, a film in two or three)
+    was refused; the kept genres are counted each, and the answer says the rentals in any
+    of them once (375) beside the genres' counts added (432)."""
+    data = rows()
+    # A fact in no category, and one whose entity has no membership: neither is asked of.
+    data[F] += [("f4", "missing-item", date(2026, 7, 4), "Y", "N")]
+    planned, actual, notes = ran(spec=asked(filters=kept(*names)), data=data, with_notes=True)
+    assert counts(actual) == groups
+    assert subset_totals(notes) == totals
+    codes = {n.code for n in notes}
+    assert "membership.unclassified" not in codes
+    assert planned.reads == frozenset({F, ITEMS, E, B, C})
+
+
+def test_kept_categories_totals_read_the_measures_own_period():
+    """The once-each total is the figure the groups are of: a fact outside the period is
+    in no group and not in the total."""
+    spec = asked(
+        filters=kept("Alpha", "Beta"),
+        period=Period(start=date(2026, 7, 2), end=date(2026, 7, 2)),
+    )
+    _, actual, notes = ran(spec=spec, with_notes=True)
+    assert counts(actual) == {"a": 1, "b": 1}
+    assert subset_totals(notes) == (1, 2)
+
+
+def test_no_kept_category_is_no_row_and_both_totals_zero():
+    _, actual, notes = ran(spec=asked(filters=kept("Nothing")), with_notes=True)
+    assert actual == []
+    assert subset_totals(notes) == (0, 0)
+
+
+def test_a_measure_condition_on_the_category_is_still_not_read():
+    spec = asked()
+    measure = spec.measures[0].model_copy(update={"filters": kept("Alpha")})
+    with pytest.raises(PlanRefusal) as caught:
+        ran(spec=spec.model_copy(update={"measures": [measure]}))
+    assert_unsupported(caught)

@@ -1023,9 +1023,19 @@ def describe(node: Part) -> dict[str, Any]:
             distinct_pairs=True,
             additivity="non_additive",
             lookups=[describe(lookup) for lookup in node.lookups],
+            **(
+                {"kept_categories": [_predicate(p) for _, p in b.categories]}
+                if b.categories
+                else {}
+            ),
         )
     elif isinstance(node, MembershipTotals):
-        out.update(category=node.category, measure=node.measure, carries="unclassified count")
+        carries = (
+            "distinct and summed counts of the kept categories"
+            if node.subset
+            else "unclassified count"
+        )
+        out.update(category=node.category, measure=node.measure, carries=carries)
     elif isinstance(node, Filter):
         out.update(scope=node.scope, predicate=_predicate(node.predicate))
         if node.hidden:

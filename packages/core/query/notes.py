@@ -67,6 +67,10 @@ KO = {
     "membership.unclassified": (
         "현재 조회 범위의 미분류 건수는 {count}건입니다. 미분류 건은 별도 그룹에 포함합니다."
     ),
+    "membership.subset_totals": (
+        "고른 소속 전체로는 중복 없이 {distinct}건입니다. 소속별 건수를 더하면 {summed}건으로, "
+        "여러 소속에 함께 든 건은 소속마다 셌습니다."
+    ),
     "ratio.defined_rows": "{measure}: 분모는 {columns} 값이 있는 행만 셌습니다(값이 없는 행은 "
     "비교할 수 없어 분자에도 들지 않습니다).",
     "metric.read_as": "{metric}: {sense} 기준으로 셌습니다. {others} 기준 지표도 있습니다.",
