@@ -1348,11 +1348,23 @@ class DocumentPipeline:
                 current, after, self._read_on(current.project_id, after.knowledge_version)
             )
             mark(self.files, after, "graph")
+        projected = bool(self.source_knowledge) and due(self.files, after, "project_graph")
+        if projected and self.source_knowledge is not None:
+            # The source graph and the project's graph say its words in each language: the
+            # nodes' forms are of the analysis, read again (a language added after it was
+            # published was otherwise shown in the base words until it was analysed again).
+            segments = [
+                load_segment(self.files, project_id, document_id, i, current.content_version)
+                for i in range(current.segments)
+            ]
+            self.source_knowledge.publish(current, after, segments)
+            mark(self.files, after, "project_graph")
         return {
             "document": document_id,
             "written": len(said.forms) if after != before else 0,
             "failed": said.failed,
             "graph": graph,
+            "projected": projected,
             "reindexed": reindexed,
             "texts": _texts(after),
         }

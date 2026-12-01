@@ -230,9 +230,12 @@ def test_its_overview_relations_attributes_and_pages_are_prepared_too_and_mean_t
         page_words=page_words([(0, page), (1, None)]),
     )
     texts = {i.id: i.description for i in items(read) if i.kind == "document_text"}
-    # Each one text; an attribute's name once however many entities have it; a value,
-    # a name and an empty line are not words to prepare.
+    # Each one text; an attribute's name once however many entities have it; a named
+    # thing's name to show beside it (its own name is never changed); a value and an empty
+    # line are not words to prepare.
     assert texts == {
+        "entity/e1/name": "Amazon CloudWatch",
+        "entity/e2/name": "Amazon CloudWatch",
         "overview/type": "AWS 청구서",
         "overview/purpose": "요금 청구",
         "overview/topic/0": "청구 기간",
@@ -282,3 +285,37 @@ def test_a_label_written_for_a_statement_of_no_term_is_left_out_not_refused():
     )  # fmt: skip
     forms, taken = taking(rule, {}, [said], "ko")
     assert taken == 1 and forms["en"].label == "" and forms["en"].description == sentence
+
+
+def test_a_heading_over_defined_items_defines_its_word_as_them():
+    """2026-12-01: "3. 핵심 지표" over 매출, 대여 건수, 미반납 건수 was read as three metrics
+    and no word for them; asked "핵심지표로 정리해줘", the engine chose four of its own."""
+    from core.documents.extract import heading_definitions
+    from core.documents.model import DocumentStatement, Evidence, Segment
+
+    text = (
+        "# 3. 핵심 지표\n\n매출: 결제 금액의 합계입니다.\n\n대여 건수: 대여 기록의 수입니다.\n\n"
+        "미반납 건수: 반납일이 비어 있는 대여의 수입니다."
+    )
+    section = Segment(index=5, kind="section", title="3. 핵심 지표", text=text)
+    topic = Segment(
+        index=3, kind="section", title="1. 목적", text="# 1. 목적\n\n맞춥니다: 이름과 기준을."
+    )
+
+    def said(term, segment=5):
+        return DocumentStatement(
+            id=f"s-{term}", kind="metric", term=term, text=f"{term}은 …",
+            evidence=Evidence(segment=segment, quote=term, start=0, end=len(term)),
+        )  # fmt: skip
+
+    read = [said("매출"), said("대여 건수", 0), said("미반납 건수")]
+    [made] = heading_definitions([section, topic], read, "p-")
+    assert (made.kind, made.term) == ("definition", "핵심 지표")
+    assert made.text == "핵심 지표는 매출, 대여 건수, 미반납 건수이다."
+    assert (
+        made.evidence.segment == 5
+        and section.text[made.evidence.start : made.evidence.end] == "3. 핵심 지표"
+    )
+    # Already defined by the reading: not made again; one item alone is no group.
+    assert heading_definitions([section], [*read, said("핵심 지표")], "p-") == []
+    assert heading_definitions([section], [said("매출")], "p-") == []

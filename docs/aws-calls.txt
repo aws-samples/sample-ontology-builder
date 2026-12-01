@@ -142,7 +142,7 @@ iam DeleteRole | iam:DeleteRole | provisioner
 secretsmanager CreateSecret | secretsmanager:CreateSecret secretsmanager:TagResource | provisioner
 secretsmanager PutSecretValue | secretsmanager:PutSecretValue | provisioner
 secretsmanager DeleteSecret | secretsmanager:DeleteSecret | provisioner
-glue CreateConnection | glue:CreateConnection glue:TagResource | provisioner
+glue CreateConnection | glue:CreateConnection glue:TagResource s3:GetBucketLocation s3:ListBucket | provisioner
 glue DeleteConnection | glue:DeleteConnection | provisioner
 athena CreateDataCatalog | athena:CreateDataCatalog athena:TagResource | provisioner
 athena GetDataCatalog | athena:GetDataCatalog | provisioner

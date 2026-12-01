@@ -28,17 +28,36 @@ export function shownForms(
   return Object.keys(forms).length ? forms : undefined;
 }
 
+/** A named thing's forms with its own name beside each ("Revenue (매출)"): its name is the
+ * document's, never replaced (what it is found and matched by), its words in the screen's
+ * language only read with it. */
+export function besideOwn(
+  forms: Record<string, TextForm> | undefined,
+  own: string,
+): Record<string, TextForm> | undefined {
+  if (!forms) return forms;
+  return Object.fromEntries(
+    Object.entries(forms).map(([lang, form]) => [
+      lang,
+      form.label && form.label !== own ? { ...form, label: `${form.label} (${own})` } : form,
+    ]),
+  );
+}
+
 /** A graph node's words as the reader reads them: its form in the screen's language, as
- * its analysis prepared it (shownForms), else its own words. */
+ * its analysis prepared it (shownForms), else its own words; a named thing's beside its
+ * own name (besideOwn). */
 export function nodeText(node: {
+  kind?: string;
   label: string;
   description?: string;
   properties?: Record<string, unknown>;
 }): { label: string; description: string } {
+  const forms = shownForms(node.properties);
   const { label, description } = shown({
     label: node.label,
     description: node.description ?? '',
-    i18n: shownForms(node.properties),
+    i18n: node.kind === 'entity' ? besideOwn(forms, node.label) : forms,
   });
   return { label, description };
 }
@@ -68,7 +87,10 @@ export function unifiedConceptGraph(
         name: node.id,
         label: node.label,
         description: node.description,
-        i18n: shownForms(node.properties),
+        i18n:
+          node.kind === 'entity'
+            ? besideOwn(shownForms(node.properties), node.label)
+            : shownForms(node.properties),
         synonyms: [],
         identifiers: [],
         bindings: [],

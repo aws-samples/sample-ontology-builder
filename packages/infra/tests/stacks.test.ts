@@ -2493,7 +2493,9 @@ test('a role the provisioner makes carries the boundary, and it passes only its 
   });
   const create = policies.find((s) => [s.Action].flat().includes('lambda:CreateFunction'));
   expect(create.Condition).toEqual({
-    'ForAnyValue:StringEquals': { 'aws:CalledVia': 'cloudformation.amazonaws.com' },
+    'ForAnyValue:StringEquals': {
+      'aws:CalledVia': ['athena.amazonaws.com', 'cloudformation.amazonaws.com'],
+    },
   });
   expect(policies.some((s) => [s.Action].flat().includes('lambda:UpdateFunctionCode'))).toBe(false);
   const deleteGroup = policies.find((s) => [s.Action].flat().includes('ec2:DeleteSecurityGroup'));
