@@ -204,20 +204,35 @@ def _usable(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefiniti
     of the word is a meaning too: one naming another column's code (Failed as a diagnostic
     log's state, beside Failed as a device's) is a second one, and the word is read with
     neither (2026-12-01: the code list was not counted, and the device's was taken)."""
-    from core.knowledge.definition_structure import StructuredDefinition, structure_key
+    from core.knowledge.definition_structure import StructuredDefinition
 
     found = []
     for _, held in _held_by_word(snapshot, question):
         # One of codes alone (its code_labels, no rows counted) is shown as value labels
         # (with_document_labels), no term.
         usable = [d for d in held if d.usable and d.structure and not _no_reading(d.structure)]
-        ways = {structure_key(StructuredDefinition.model_validate(d.structure)) for d in usable}
+        ways = {_way(snapshot, StructuredDefinition.model_validate(d.structure)) for d in usable}
         codes = [
             d.structure for d in held if d.usable and d.structure and _codes_alone(d.structure)
         ]
         if len(ways) == 1 and all(_codes_within(c, usable[0].structure) for c in codes):
             found.append(usable[0])
     return found
+
+
+def _way(snapshot: KnowledgeSnapshot, structure: StructuredDefinition) -> str:
+    """The structure as it reads, one per row counted written either way (a count of the
+    rows, a distinct count of its one-column key: compare's same row count): 2026-12-01, a
+    document's 주요 장르 written both ways was read as two definitions and dropped."""
+    from core.knowledge.definition_structure import _counts_rows, structure_key
+
+    if (
+        structure.table
+        and structure.aggregation
+        and _counts_rows(snapshot, structure.table, structure.aggregation, structure.column)
+    ):
+        structure = structure.model_copy(update={"aggregation": "count", "column": None})
+    return structure_key(structure)
 
 
 def _codes_within(codes: dict[str, Any], reading: dict[str, Any] | None) -> bool:
