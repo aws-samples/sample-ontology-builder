@@ -631,3 +631,39 @@ def test_a_code_list_naming_another_column_is_a_second_meaning_of_the_word():
     # The same code labelled ("hold" as the catalog writes it otherwise) is the same meaning.
     [term] = document_terms(with_held(data, counted, labelled("shop.po_line", "hold")), question)
     assert term.term == "보류"
+
+
+def test_one_definition_counted_either_way_is_one_meaning():
+    """2026-12-01: 주요 장르 was written by one document as a count of the genre rows and by
+    another as a distinct count of the genre key; read as two definitions, the word was
+    read with neither, and the question asked back what the documents had said."""
+    from core.query.definition_choice import document_terms
+
+    genres = table(
+        "shop.genre",
+        [column("genre_id", "string", "identifier"), column("name", "string", "attribute")],
+        key_columns=["genre_id"],
+        key_verified=True,
+    )
+    kept = [cond("shop.genre", "name", ["Action", "Drama"], op="in")]
+
+    def held_as(document: str, **counted) -> DocumentDefinition:
+        return DocumentDefinition(
+            word="주요 장르",
+            meaning="주요 장르는 Action, Drama이다.",
+            document_id=document,
+            document_name=f"{document}.docx",
+            usable=True,
+            structure=StructuredDefinition(
+                mapped=True, table="shop.genre", conditions=kept, **counted
+            ).model_dump(mode="json"),
+        )
+
+    rows = held_as("rows", aggregation="count")
+    keys = held_as("keys", aggregation="count_distinct", column="genre_id")
+    question = "주요 장르 대여 건수는?"
+    [term] = document_terms(with_held(snapshot([genres]), rows, keys), question)
+    assert term.term == "주요 장르"
+    # A distinct count of another column counts something else: two meanings, neither read.
+    names = held_as("names", aggregation="count_distinct", column="name")
+    assert document_terms(with_held(snapshot([genres]), rows, names), question) == []
