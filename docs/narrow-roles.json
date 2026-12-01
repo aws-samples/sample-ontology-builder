@@ -575,7 +575,8 @@
       "ecr:BatchGetImage",
       "ecr:GetDownloadUrlForLayer",
       "s3:GetBucketLocation",
-      "s3:ListBucket"
+      "s3:ListBucket",
+      "glue:UpdateConnection"
     ],
     "not_made": {},
     "own": [

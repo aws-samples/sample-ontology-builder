@@ -144,6 +144,6 @@ secretsmanager PutSecretValue | secretsmanager:PutSecretValue | provisioner
 secretsmanager DeleteSecret | secretsmanager:DeleteSecret | provisioner
 glue CreateConnection | glue:CreateConnection glue:TagResource s3:GetBucketLocation s3:ListBucket | provisioner
 glue DeleteConnection | glue:DeleteConnection | provisioner
-athena CreateDataCatalog | athena:CreateDataCatalog athena:TagResource | provisioner
+athena CreateDataCatalog | athena:CreateDataCatalog athena:TagResource glue:GetConnection glue:UpdateConnection lambda:GetFunction | provisioner
 athena GetDataCatalog | athena:GetDataCatalog | provisioner
 athena DeleteDataCatalog | athena:DeleteDataCatalog | provisioner

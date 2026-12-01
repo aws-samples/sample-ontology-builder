@@ -328,10 +328,13 @@ export class ManagedConnections extends Construct {
       // The Glue connection and the FEDERATED catalog, and what Athena makes for it as the
       // caller: its stack, the connector Lambda (Athena's published image).
       new PolicyStatement({
+        // UpdateConnection: Athena writes its connector into the connection as the caller
+        // when it makes the catalog (found 2026-12-01: no stack without it).
         actions: [
           'glue:CreateConnection',
           'glue:DeleteConnection',
           'glue:GetConnection',
+          'glue:UpdateConnection',
           'glue:TagResource',
         ],
         resources: [
