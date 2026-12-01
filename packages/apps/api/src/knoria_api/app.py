@@ -106,6 +106,7 @@ from application.knowledge.translation import (
 from application.mcp_oauth.connections import Connections
 from application.mcp_oauth.state import MemoryStateStore
 from application.projects import current_account
+from application.projects.connection_service import ConnectionService
 from application.projects.csv_import import (
     CsvImportPipeline,
     InlineCsvImportStarter,
@@ -142,6 +143,7 @@ from knoria_api import (
     answer_fix,
     chat,
     collection_setup,
+    connections,
     context_setup,
     csp_reports,
     csv_sources,
@@ -191,6 +193,26 @@ def _prompt_store(settings: Settings) -> Any:
     return store
 
 
+def _connections(settings: Settings) -> ConnectionService | None:
+    """The managed connections (way B) of a deployed install: discovery and the provisioner
+    are its functions; none without them (locally, or an install that does not offer it)."""
+    if not (
+        settings.connection_discovery_function_name
+        and settings.connection_provisioner_function_name
+        and settings.install_id
+    ):
+        return None
+    from adapters.execution.connection_calls import LambdaDiscovery, LambdaProvisioner
+    from adapters.persistence.managed_connections import DynamoManagedConnections
+
+    return ConnectionService(
+        settings.install_id,
+        DynamoManagedConnections(settings.table_name),
+        LambdaDiscovery(settings.connection_discovery_function_name),
+        LambdaProvisioner(settings.connection_provisioner_function_name),
+    )
+
+
 def create_app(
     settings: Settings | None = None,
     authenticator: Authenticator | None = None,
@@ -202,6 +224,7 @@ def create_app(
     csv_warehouse: CsvWarehouse | None = None,
     model_client: Callable[[], Any] | None = None,
     translate_fn: TranslateFn | None = None,
+    managed_connections: ConnectionService | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Knoria API")
@@ -398,6 +421,8 @@ def create_app(
         )
     )
     app.state.analysis_budget_bytes = settings.analysis_budget_bytes
+    # Managed JDBC connections (way B), in their own functions and roles; none without them.
+    app.state.connections = managed_connections or _connections(settings)
     graph_loader = lambda_starters.graph_loader(settings.graph_loader_function_name)
     # The knowledge's words in the project's other languages, after each version that
     # changes it: in the worker when there is one; else here, the model in a thread of its
@@ -818,6 +843,7 @@ def create_app(
     app.include_router(mcp_connections.router)
     app.include_router(sources.router)
     app.include_router(source_deletion.router)
+    app.include_router(connections.router)
     app.include_router(analyses.router)
     app.include_router(analysis_progress.router)
     app.include_router(csv_sources.router)

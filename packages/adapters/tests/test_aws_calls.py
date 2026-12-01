@@ -26,6 +26,11 @@ SERVICES = [
     "sts",
     "apigatewaymanagementapi",
     "s3vectors",
+    "ec2",
+    "iam",
+    "rds",
+    "redshift",
+    "redshift-serverless",
 ]
 
 

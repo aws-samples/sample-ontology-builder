@@ -236,6 +236,17 @@ def delete_project(
     )
     if busy:
         raise HTTPException(409, f"{busy} 끝난 뒤에 지워 주세요.")
+    # What Knoria made in the account for the project's connections (way B) is removed
+    # first, from their records: erased with the project, a record would leave them made.
+    managed = getattr(state, "connections", None)
+    left = [c for c in managed.list(project_id) if c.status != "deleted"] if managed else []
+    if left:
+        for connection in left:
+            if connection.status not in ("deleting", "provisioning"):
+                managed.remove(project_id, connection.id, by_source=True)
+        raise HTTPException(
+            409, "Knoria가 만든 DB 연결을 지우는 중입니다. 몇 분 뒤 다시 지워 주세요."
+        )
     members = repo.members(project_id)
     repo.close(project_id)
     try:

@@ -4,7 +4,10 @@ knowledge (a version of its own), then what Knoria made of it, then its record.
 Only what Knoria made is deleted: the tables and files of a CSV or file upload (the Glue
 tables of its database, its imported data, its uploaded originals) and the source's own
 folder of artifacts (catalogs, analyses with the values they read, its explanation
-materials). A customer's catalog or database is never touched: its connection goes.
+materials). A customer's catalog or database is never touched: its connection goes. A
+connection Knoria made for the source (way B, connections.py) is what Knoria made too:
+what its record says was made is removed (the rule it added to the DB's group, never the
+group), after the source's record.
 Each step can run again: a deletion stopped part way is finished by deleting again.
 """
 
@@ -89,3 +92,9 @@ def delete_source(
         erase_uploaded(warehouse, source)
     request.app.state.artifact_folders(f"projects/{project_id}/sources/{source_id}/")
     sources.delete(project_id, source_id)
+    managed = getattr(request.app.state, "connections", None)
+    if managed is not None:
+        made = managed.of_source(project_id, source_id)
+        if made is not None:
+            # Without waiting: its record says how far removing it got.
+            managed.remove(project_id, made.id, by_source=True)

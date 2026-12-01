@@ -305,6 +305,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/connections/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discover */
+        get: operations["discover_projects__project_id__connections_discover_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/connections/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Plan Connection */
+        post: operations["plan_connection_projects__project_id__connections_plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Connections */
+        get: operations["list_connections_projects__project_id__connections_get"];
+        put?: never;
+        /** Start Connection */
+        post: operations["start_connection_projects__project_id__connections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/connections/{connection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Connection */
+        get: operations["get_connection_projects__project_id__connections__connection_id__get"];
+        put?: never;
+        post?: never;
+        /** Remove Connection */
+        delete: operations["remove_connection_projects__project_id__connections__connection_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/sources/{source_id}/analyses": {
         parameters: {
             query?: never;
@@ -4639,6 +4709,33 @@ export interface components {
             /** Tables */
             tables: components["schemas"]["Table"][];
         };
+        /**
+         * Change
+         * @description A change Knoria makes in the account only after the person agrees to it.
+         */
+        Change: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "db_rule" | "endpoint" | "endpoint_rule" | "secret_read";
+            /** Target */
+            target: string;
+            /**
+             * Service
+             * @default
+             */
+            service: string;
+            /** Port */
+            port?: number | null;
+            /**
+             * Detail
+             * @default {}
+             */
+            detail: {
+                [key: string]: unknown;
+            };
+        };
         /** ChangeInput */
         ChangeInput: {
             /** Evaluation Id */
@@ -4799,7 +4896,7 @@ export interface components {
              * Checks
              * @default []
              */
-            checks: components["schemas"]["Check"][];
+            checks: components["schemas"]["core__knowledge__steward__Check"][];
             proposal?: components["schemas"]["ChatProposal"] | null;
             /**
              * Questions
@@ -4852,34 +4949,6 @@ export interface components {
             base_version: number;
             /** Impact Token */
             impact_token: string;
-        };
-        /**
-         * Check
-         * @description A measurement the steward made, for the person to see.
-         */
-        Check: {
-            /** Label */
-            label: string;
-            /**
-             * Sql
-             * @default
-             */
-            sql: string;
-            /**
-             * Columns
-             * @default []
-             */
-            columns: string[];
-            /**
-             * Rows
-             * @default []
-             */
-            rows: (string | null)[][];
-            /**
-             * Error
-             * @default
-             */
-            error: string;
         };
         /** CheckResult */
         CheckResult: {
@@ -5814,12 +5883,49 @@ export interface components {
              */
             reading?: ("entries" | "holders") | null;
         };
+        /** ConnectedDatabase */
+        ConnectedDatabase: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "aurora" | "rds" | "redshift" | "redshift-serverless";
+            /** Identifier */
+            identifier: string;
+            /** Host */
+            host: string;
+            /** Port */
+            port: number;
+            /** Database */
+            database: string;
+            /** Vpc */
+            vpc: string;
+            /**
+             * Security Groups
+             * @default []
+             */
+            security_groups: string[];
+        };
         /** ConnectionProject */
         ConnectionProject: {
             /** Id */
             id: string;
             /** Name */
             name: string | null;
+        };
+        /**
+         * Consent
+         * @description A change the person agreed to, as it was shown to them.
+         */
+        Consent: {
+            change: components["schemas"]["Change"];
+            /** Agreed By */
+            agreed_by: string;
+            /**
+             * Agreed At
+             * Format: date-time
+             */
+            agreed_at: string;
         };
         /** ContextReview */
         ContextReview: {
@@ -6125,17 +6231,58 @@ export interface components {
              */
             period: string;
         };
-        /** DatabaseList */
-        DatabaseList: {
-            /** Databases */
-            databases: string[];
-            /** Workgroup */
-            workgroup?: string | null;
-            /** Output Location */
-            output_location?: string | null;
-            analysis_budget: components["schemas"]["AnalysisBudget"];
-            /** Can Manage Budget */
-            can_manage_budget: boolean;
+        /**
+         * Database
+         * @description A DB found in the account: what a person picks, and what connecting it needs.
+         */
+        Database: {
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "postgresql" | "mysql" | "sqlserver" | "redshift";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "aurora" | "rds" | "redshift" | "redshift-serverless";
+            /** Identifier */
+            identifier: string;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
+            /**
+             * Status
+             * @default
+             */
+            status: string;
+            /** Host */
+            host: string;
+            /** Port */
+            port: number;
+            /**
+             * Database
+             * @default
+             */
+            database: string;
+            /**
+             * Security Groups
+             * @default []
+             */
+            security_groups: string[];
+            network: components["schemas"]["Network"];
+            /**
+             * Secrets
+             * @default []
+             */
+            secrets: components["schemas"]["SecretCandidate"][];
         };
         /** Dataset */
         Dataset: {
@@ -7742,6 +7889,38 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** Endpoint */
+        Endpoint: {
+            /** Service */
+            service: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "Interface" | "Gateway";
+            /** Id */
+            id: string;
+            /**
+             * Private Dns
+             * @default false
+             */
+            private_dns: boolean;
+            /**
+             * Route Tables
+             * @default []
+             */
+            route_tables: string[];
+            /**
+             * Security Groups
+             * @default []
+             */
+            security_groups: string[];
+            /**
+             * Subnets
+             * @default []
+             */
+            subnets: string[];
+        };
         /**
          * EntityLink
          * @description Which instance of the ontology this is, and why that one.
@@ -8652,7 +8831,7 @@ export interface components {
              */
             time: string;
             /** Steps */
-            steps: components["schemas"]["Step"][];
+            steps: components["schemas"]["core__query__spec__Step"][];
         };
         /** GapQueue */
         GapQueue: {
@@ -9722,6 +9901,120 @@ export interface components {
             /** Queue Position */
             queue_position?: number | null;
         };
+        /**
+         * Made
+         * @description One thing Knoria made in the account: deleted with the connection, and nothing else
+         *     is. A DB group rule is the rule alone (its id), never the customer's group.
+         */
+        Made: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "security_group" | "db_rule" | "endpoint" | "endpoint_rule" | "secret" | "connector_role" | "glue_connection" | "catalog" | "reader_role";
+            /** Id */
+            id: string;
+            /**
+             * Detail
+             * @default {}
+             */
+            detail: {
+                [key: string]: string;
+            };
+        };
+        /** ManagedConnection */
+        ManagedConnection: {
+            /**
+             * Format Version
+             * @default 1
+             * @constant
+             */
+            format_version: 1;
+            /** Id */
+            id: string;
+            /** Project Id */
+            project_id: string;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at?: string;
+            /**
+             * Status
+             * @default provisioning
+             * @enum {string}
+             */
+            status: "provisioning" | "ready" | "failed" | "deleting" | "deleted";
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "postgresql" | "mysql" | "sqlserver" | "redshift";
+            db: components["schemas"]["ConnectedDatabase"];
+            /**
+             * Secret Arn
+             * @default
+             */
+            secret_arn: string;
+            /**
+             * Secret Kms Key
+             * @default
+             */
+            secret_kms_key: string;
+            /** Subnet */
+            subnet: string;
+            /** Availability Zone */
+            availability_zone: string;
+            /**
+             * Consents
+             * @default []
+             */
+            consents: components["schemas"]["Consent"][];
+            /**
+             * Made
+             * @default []
+             */
+            made: components["schemas"]["Made"][];
+            /** Steps */
+            steps?: components["schemas"]["application__projects__managed_connections__Step"][];
+            /**
+             * Databases
+             * @default []
+             */
+            databases: string[];
+            /**
+             * Catalog
+             * @default
+             */
+            catalog: string;
+            /**
+             * Reader Role Arn
+             * @default
+             */
+            reader_role_arn: string;
+            /**
+             * Workgroup
+             * @default
+             */
+            workgroup: string;
+            /**
+             * Output Location
+             * @default
+             */
+            output_location: string;
+            /**
+             * Source Id
+             * @default
+             */
+            source_id: string;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
         /** Mapping */
         Mapping: {
             /** Document Id */
@@ -10438,6 +10731,40 @@ export interface components {
             /** At */
             at?: string | null;
         };
+        /** Network */
+        Network: {
+            /** Vpc */
+            vpc: string;
+            /**
+             * Vpc Cidrs
+             * @default []
+             */
+            vpc_cidrs: string[];
+            /**
+             * Subnets
+             * @default []
+             */
+            subnets: components["schemas"]["Subnet"][];
+            /**
+             * Endpoints
+             * @default []
+             */
+            endpoints: components["schemas"]["Endpoint"][];
+            /**
+             * Group Rules
+             * @default {}
+             */
+            group_rules: {
+                [key: string]: components["schemas"]["Rule"][];
+            };
+        };
+        /** NewSecret */
+        NewSecret: {
+            /** Username */
+            username: string;
+            /** Password */
+            password: string;
+        };
         /** Note */
         Note: {
             /** Code */
@@ -10897,6 +11224,33 @@ export interface components {
             quote?: string | null;
         };
         /**
+         * Picked
+         * @description What the person chose: a DB by its identifier, the secret (one found, or a new DB
+         *     user's), and the changes they agreed to.
+         */
+        Picked: {
+            /** Kind */
+            kind: string;
+            /** Identifier */
+            identifier: string;
+            /**
+             * Database
+             * @default
+             */
+            database: string;
+            /**
+             * Secret Arn
+             * @default
+             */
+            secret_arn: string;
+            new_secret?: components["schemas"]["NewSecret"] | null;
+            /**
+             * Consents
+             * @default []
+             */
+            consents: components["schemas"]["Change"][];
+        };
+        /**
          * PickedFile
          * @description A file of the picked folder: its path in the folder and its size in bytes.
          */
@@ -10922,6 +11276,18 @@ export interface components {
              * @default []
              */
             frames: string[];
+        };
+        /** PlanOut */
+        PlanOut: {
+            database: components["schemas"]["Database"];
+            /** Subnet */
+            subnet: string;
+            /** Availability Zone */
+            availability_zone: string;
+            /** Checks */
+            checks: components["schemas"]["core__sources__managed_connection__Check"][];
+            /** Changes */
+            changes: components["schemas"]["Change"][];
         };
         /**
          * PlannedCalculation
@@ -12721,6 +13087,22 @@ export interface components {
             failure?: string[];
         };
         /**
+         * Route
+         * @description One route of a subnet's route table: its destination and its target.
+         */
+        Route: {
+            /**
+             * Destination
+             * @default
+             */
+            destination: string;
+            /**
+             * Target
+             * @default
+             */
+            target: string;
+        };
+        /**
          * RowIdentity
          * @description Who a row of the table is: `column`, except on the rows where it holds its no-value
          *     `marker`, where `instead` (another identifier of the same thing) says it: measured
@@ -12893,6 +13275,25 @@ export interface components {
             /** @description 대상마다 그 테이블 행(filters와 기간이 남긴 행)을 집계한 값의 조건: 그 값이 조건을 만족하는 대상만 (기간 중 구매액 합계 >= 100, 그날 보유량 합계 >= 500). 그 테이블에 행이 없는 대상은 들지 않는다. 세는 행 자신의 컬럼(그 행이 가진 누적액 >= N)은 having이 아니라 filters */
             having?: components["schemas"]["RowsHaving"] | null;
         };
+        /**
+         * Rule
+         * @description One inbound rule of a security group, as it admits traffic.
+         */
+        Rule: {
+            /**
+             * Protocol
+             * @default tcp
+             */
+            protocol: string;
+            /** From Port */
+            from_port?: number | null;
+            /** To Port */
+            to_port?: number | null;
+            /** Cidr */
+            cidr?: string | null;
+            /** Group */
+            group?: string | null;
+        };
         /** RunAutomation */
         RunAutomation: {
             /**
@@ -13030,6 +13431,20 @@ export interface components {
             margin: number;
             /** Entities */
             entities: number;
+        };
+        /** SecretCandidate */
+        SecretCandidate: {
+            /** Arn */
+            arn: string;
+            /** Name */
+            name: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "managed" | "found";
+            /** Kms Key Id */
+            kms_key_id?: string | null;
         };
         /** Segment */
         Segment: {
@@ -13277,6 +13692,8 @@ export interface components {
             analysis_budget_bytes?: number | null;
             /** Context Draft Id */
             context_draft_id?: string | null;
+            /** Managed Connection */
+            managed_connection?: string | null;
         };
         /** SourceList */
         SourceList: {
@@ -13495,39 +13912,29 @@ export interface components {
              */
             ablate: ("documents" | "hierarchy" | "knowledge_search")[];
         };
-        /** Step */
-        Step: {
-            /**
-             * Label
-             * @description 단계 이름 (예: 가입, 첫 로그인, 첫 결제)
-             */
-            label: string;
-            /**
-             * Filters
-             * @description 이 단계의 행을 가리키는 조건 (그 단계 테이블 컬럼). 비우면 그 테이블의 모든 행
-             * @default []
-             */
-            filters: components["schemas"]["Condition"][];
-            /**
-             * Table
-             * @description 이 단계의 행이 다른 테이블에 있을 때 그 테이블. 비우면 퍼널 테이블
-             */
-            table?: string | null;
-            /**
-             * Time
-             * @description 그 테이블의 시간 컬럼 (table과 함께)
-             */
-            time?: string | null;
-            /**
-             * Subject
-             * @description 그 테이블에서 대상을 가리키는 컬럼. 비우면 퍼널의 subject와 같은 이름
-             */
-            subject?: string | null;
-        };
         /** Stored */
         Stored: {
             /** Id */
             id: string;
+        };
+        /** Subnet */
+        Subnet: {
+            /** Id */
+            id: string;
+            /** Cidr */
+            cidr: string;
+            /** Availability Zone */
+            availability_zone: string;
+            /**
+             * Routes
+             * @default []
+             */
+            routes: components["schemas"]["Route"][];
+            /**
+             * Route Table
+             * @default
+             */
+            route_table: string;
         };
         /**
          * SummaryMatch
@@ -15011,6 +15418,27 @@ export interface components {
         WordingRequest: {
             language: components["schemas"]["ResponseLanguage"];
         };
+        /** Step */
+        application__projects__managed_connections__Step: {
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "security_group" | "db_rule" | "endpoints" | "secret" | "connector_role" | "glue_connection" | "catalog" | "reader_role" | "verify";
+            /**
+             * Status
+             * @default pending
+             * @enum {string}
+             */
+            status: "pending" | "running" | "done" | "skipped" | "failed" | "undone";
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /** At */
+            at?: string | null;
+        };
         /** Gap */
         application__questions__gap_queue__Gap: {
             /** Key */
@@ -15169,6 +15597,34 @@ export interface components {
             readonly revision: number;
         };
         /**
+         * Check
+         * @description A measurement the steward made, for the person to see.
+         */
+        core__knowledge__steward__Check: {
+            /** Label */
+            label: string;
+            /**
+             * Sql
+             * @default
+             */
+            sql: string;
+            /**
+             * Columns
+             * @default []
+             */
+            columns: string[];
+            /**
+             * Rows
+             * @default []
+             */
+            rows: (string | null)[][];
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /**
          * Question
          * @description Something the person decides: options to pick, or their own words.
          */
@@ -15216,6 +15672,56 @@ export interface components {
              */
             unit: "day" | "hour" | "minute";
         };
+        /** Step */
+        core__query__spec__Step: {
+            /**
+             * Label
+             * @description 단계 이름 (예: 가입, 첫 로그인, 첫 결제)
+             */
+            label: string;
+            /**
+             * Filters
+             * @description 이 단계의 행을 가리키는 조건 (그 단계 테이블 컬럼). 비우면 그 테이블의 모든 행
+             * @default []
+             */
+            filters: components["schemas"]["Condition"][];
+            /**
+             * Table
+             * @description 이 단계의 행이 다른 테이블에 있을 때 그 테이블. 비우면 퍼널 테이블
+             */
+            table?: string | null;
+            /**
+             * Time
+             * @description 그 테이블의 시간 컬럼 (table과 함께)
+             */
+            time?: string | null;
+            /**
+             * Subject
+             * @description 그 테이블에서 대상을 가리키는 컬럼. 비우면 퍼널의 subject와 같은 이름
+             */
+            subject?: string | null;
+        };
+        /** Check */
+        core__sources__managed_connection__Check: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "db_port" | "reach.secretsmanager" | "reach.s3" | "reach.glue" | "secret";
+            /** Ok */
+            ok: boolean;
+            change?: components["schemas"]["Change"] | null;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** DatabaseList */
+        knoria_api__connections__DatabaseList: {
+            /** Databases */
+            databases: components["schemas"]["Database"][];
+        };
         /** Create */
         knoria_api__document_collections__Create: {
             /** Name */
@@ -15250,6 +15756,18 @@ export interface components {
             set_id: string;
             /** Revision */
             revision: number;
+        };
+        /** DatabaseList */
+        knoria_api__sources__DatabaseList: {
+            /** Databases */
+            databases: string[];
+            /** Workgroup */
+            workgroup?: string | null;
+            /** Output Location */
+            output_location?: string | null;
+            analysis_budget: components["schemas"]["AnalysisBudget"];
+            /** Can Manage Budget */
+            can_manage_budget: boolean;
         };
         /** Create */
         knoria_api__web_sources__Create: {
@@ -15627,7 +16145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DatabaseList"];
+                    "application/json": components["schemas"]["knoria_api__sources__DatabaseList"];
                 };
             };
             /** @description Validation Error */
@@ -15892,6 +16410,202 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discover_projects__project_id__connections_discover_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["knoria_api__connections__DatabaseList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plan_connection_projects__project_id__connections_plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Picked"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_connections_projects__project_id__connections_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedConnection"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_connection_projects__project_id__connections_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Picked"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedConnection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_connection_projects__project_id__connections__connection_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedConnection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_connection_projects__project_id__connections__connection_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

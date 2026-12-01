@@ -40,6 +40,11 @@ SERVICES = [
     "sts",
     "apigatewaymanagementapi",
     "s3vectors",
+    "ec2",
+    "iam",
+    "rds",
+    "redshift",
+    "redshift-serverless",
 ]
 # operator: code in the packages an operator's script runs with their own profile
 # (knoria_ops), no role of ours; its lines in aws-calls.txt say it, not checked.
@@ -56,6 +61,8 @@ ROLES = {
     "mcp",
     "realtime",
     "customer",
+    "provisioner",
+    "discovery",
     "operator",
     "none",
 }
@@ -82,6 +89,8 @@ ENTRY = {
     "evaluator": ("knoria_evaluator/main.py",),
     "mcp": ("knoria_mcp/lambda_handler.py",),
     "realtime": ("knoria_worker/realtime_worker.py",),
+    "provisioner": ("knoria_worker/connection_provisioner.py",),
+    "discovery": ("knoria_worker/connection_discovery.py",),
 }
 MODULE = "<module>"
 # boto3's S3 transfers: several operations each (a large upload in parts), listed by name.
