@@ -356,6 +356,7 @@ COMPUTED_NOTES = frozenset(
         "membership.current",
         "membership.overlap",
         "membership.unclassified",
+        "membership.subset_totals",
         # Phrases said inside other notes.
         "unit.day",
         "unit.hour",

@@ -172,6 +172,8 @@ export default {
       '한 건이 여러 소속에 포함될 수 있어 소속별 고유 건수의 합은 전체 고유 건수와 다를 수 있습니다.',
     unclassified:
       '현재 조회 범위의 미분류 건수는 {{count}}건입니다. 미분류 건은 별도 그룹에 포함합니다.',
+    subset_totals:
+      '고른 소속 전체로는 중복 없이 {{distinct}}건입니다. 소속별 건수를 더하면 {{summed}}건으로, 여러 소속에 함께 든 건은 소속마다 셌습니다.',
     has: '{{other}}에{{later}} 행이 있는 {{subject}}만 셌습니다.',
     lacks: '{{other}}에{{later}} 행이 없는 {{subject}}만 셌습니다.',
   },

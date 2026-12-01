@@ -35,7 +35,13 @@ from sqlglot import exp
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.contradiction import contradiction
 from core.query.firewall import Refused, guard_sql, source_columns
-from core.query.plan.bound import BoundColumn, BoundPredicate, BoundSpec
+from core.query.plan.bound import (
+    BoundColumn,
+    BoundJoin,
+    BoundMembership,
+    BoundPredicate,
+    BoundSpec,
+)
 from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.lower import Lowered
 from core.query.plan.nodes import (
@@ -590,10 +596,6 @@ def check_membership_sql(plan: Part, lowered: Lowered) -> None:
     Tags locate an edge, not its expected SQL: expected predicates come independently
     from the immutable binding. A removed tag, changed role or altered ON fails closed.
     """
-    from core.query.plan.lower_membership import CATEGORY, FACT, NAME
-    from core.query.plan.lower_values import typed
-    from core.sqltree import all_of, column
-
     expected = {}
     bindings = {}
     for node in walk(plan):
@@ -609,9 +611,47 @@ def check_membership_sql(plan: Part, lowered: Lowered) -> None:
             )
     if not expected:
         return
+    # Over kept categories the totals' subquery reads the same membership rows again (its
+    # figure with no grain): each copy is checked as the one, never edges of both mixed.
+    totals = [
+        sub for sub in lowered.tree.find_all(exp.Subquery) if sub.meta.get("membership_totals")
+    ]
+    subset = {source for source, b in bindings.items() if b.categories}
+    if {t.meta["membership_totals"] for t in totals} != subset or len(totals) != len(subset):
+        raise PlanBug("bug.node", node="MembershipTotals", detail="SQL lost a subset total")
+    _check_membership_copy(lowered.tree, expected, bindings, apart=tuple(totals))
+    for total in totals:
+        _check_membership_copy(total.this, expected, bindings)
+
+
+def _under(node: exp.Expr, apart: tuple[exp.Expr, ...]) -> bool:
+    parent = node.parent
+    while parent is not None:
+        if any(parent is a for a in apart):
+            return True
+        parent = parent.parent
+    return False
+
+
+def _check_membership_copy(
+    tree: exp.Expr,
+    expected: dict[tuple[str, str], BoundJoin],
+    bindings: dict[str, BoundMembership],
+    *,
+    apart: tuple[exp.Expr, ...] = (),
+) -> None:
+    """One copy of the membership rows in `tree`, the copies under `apart` left out."""
+
+    def own(kind: type[exp.Expr]) -> list[exp.Expr]:
+        return [n for n in tree.find_all(kind) if not _under(n, apart)]
+
+    from core.query.plan.lower_membership import CATEGORY, FACT, NAME
+    from core.query.plan.lower_values import typed
+    from core.sqltree import all_of, column
+
     found = set()
     tagged = {}
-    for joined in lowered.tree.find_all(exp.Join):
+    for joined in own(exp.Join):
         on = joined.args.get("on")
         tag = on.meta.get("membership_edge") if isinstance(on, exp.Expr) else None
         if tag is None:
@@ -680,20 +720,10 @@ def check_membership_sql(plan: Part, lowered: Lowered) -> None:
             "bug.node", node="MembershipRows", detail="SQL lost a membership relationship"
         )
     for source, binding in bindings.items():
-        pairs = [
-            node
-            for node in lowered.tree.find_all(exp.Select)
-            if node.meta.get("membership_pairs") == source
-        ]
-        rows = [
-            node
-            for node in lowered.tree.find_all(exp.Select)
-            if node.meta.get("membership_rows") == source
-        ]
+        pairs = [node for node in own(exp.Select) if node.meta.get("membership_pairs") == source]
+        rows = [node for node in own(exp.Select) if node.meta.get("membership_rows") == source]
         attachments = [
-            node
-            for node in lowered.tree.find_all(exp.Join)
-            if node.meta.get("membership_attachment") == source
+            node for node in own(exp.Join) if node.meta.get("membership_attachment") == source
         ]
         if len(pairs) != 1 or len(rows) != 1 or len(attachments) != 1:
             raise PlanBug(
@@ -743,7 +773,9 @@ def check_membership_sql(plan: Part, lowered: Lowered) -> None:
             raise PlanBug(
                 "bug.node", node="MembershipRows", detail="SQL attached a different membership"
             )
-        if (attachment.args.get("side") or "").upper() != "LEFT":
+        # Kept categories: a fact in none of them is not asked of (INNER); else kept apart.
+        kept = "INNER" if binding.categories else "LEFT"
+        if (attachment.args.get("side") or attachment.args.get("kind") or "").upper() != kept:
             raise PlanBug(
                 "bug.node", node="MembershipRows", detail="SQL dropped unclassified facts"
             )

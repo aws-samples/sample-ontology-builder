@@ -273,6 +273,16 @@ def membership_example(chooser: Chooser) -> Example:
             }
         )
         example.features.add("membership.metric_filter")
+    if chooser.chance(0.4):
+        # Kept categories, by name (a key no knowledge confirms is a guessed code, refused
+        # before any SQL): a fact in none of them is not asked of.
+        kept = (
+            Condition(table=CATEGORIES, column="name", op="=", value="same")
+            if chooser.chance(0.5)
+            else Condition(table=CATEGORIES, column="name", op="in", value=["same", "other"])
+        )
+        example.spec.filters = [*example.spec.filters, kept]
+        example.features.add("membership.kept_categories")
     if chooser.chance(0.5):
         example.spec.period = Period(start=date(2026, 7, 2), end=date(2026, 7, 3))
         example.features.add("membership.fact_period")

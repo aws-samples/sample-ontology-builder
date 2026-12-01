@@ -15,6 +15,7 @@ from core.query.spec import Condition, InnerQuery, Measure, Top
 from oracle.engine import _ran, compare, differ
 from oracle.membership_generator import (
     BRIDGE,
+    BRIDGE_CATEGORY,
     CATEGORIES,
     ENTITIES,
     FACTS,
@@ -169,7 +170,10 @@ def test_unsupported_or_unverified_memberships_are_refused_by_both_sides(change)
     elif change == "offset":
         spec.offset = 1
     elif change == "category_filter":
-        spec.filters = [Condition(table=CATEGORIES, column="id", op="=", value="100")]
+        # Kept categories are read on C's own columns; through a join, by neither.
+        spec.filters = [
+            Condition(table=CATEGORIES, column="id", op="=", value="100", via=[BRIDGE_CATEGORY])
+        ]
     elif change == "over":
         spec.over = InnerQuery(measures=spec.measures, dimensions=spec.dimensions)
         spec.measures = [Measure(table="over", column="m0", aggregation="sum", label="regrouped")]
@@ -261,3 +265,24 @@ def test_generated_memberships_all_match_the_independent_set_interpreter():
             failures.append((current, result.kind, result.detail[:300], result.sql))
     assert not failures, failures[:5]
     assert features["membership.current"] == n
+
+
+def test_kept_categories_rows_and_both_totals_match_the_independent_sets():
+    """Over drawn worlds with kept categories (by name, by key): the groups, and the facts
+    in any kept category once and the groups' counts added, as the sets count them."""
+    seen = 0
+    for seed, example in membership_draws(120, seed=7):
+        if "membership.kept_categories" not in example.features:
+            continue
+        try:
+            expected = evaluate(example.world.snapshot, example.spec, example.world.rows)
+        except Exception:
+            continue  # refused or not covered by the sets: differ() holds those to agree
+        _, rows, notes = compiled(example)
+        assert compare(expected.answer, rows) is None, (seed, rows)
+        [said] = [n for n in notes if n.code == "membership.subset_totals"]
+        totals = (int(said.params["distinct"]), int(said.params["summed"]))
+        assert totals == expected.subset_totals, (seed, totals, expected.subset_totals)
+        assert not [n for n in notes if n.code == "membership.unclassified"]
+        seen += 1
+    assert seen >= 10

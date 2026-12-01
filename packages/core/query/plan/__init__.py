@@ -39,6 +39,8 @@ from core.query.plan.funnel import plan_funnel
 from core.query.plan.lower import lower, point_check
 from core.query.plan.lower_relations import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from core.query.plan.nodes import (
+    MEMBERSHIP_DISTINCT,
+    MEMBERSHIP_PAIRS,
     MEMBERSHIP_UNCLASSIFIED,
     Filter,
     Part,
@@ -446,29 +448,30 @@ def answer_rows(
         unknown = side[COMPARED_UNKNOWN] if side is not None else None
         said += compared_unknown(list(compiled.compared), unknown)
     if MEMBERSHIP_UNCLASSIFIED in compiled.carried:
-        value = side[MEMBERSHIP_UNCLASSIFIED] if side is not None else 0
-        if isinstance(value, bool) or not isinstance(value, int | str):
-            raise PlanBug(
-                "bug.output_type",
-                output=MEMBERSHIP_UNCLASSIFIED,
-                declared="BIGINT",
-                lowered=type(value).__name__,
-            )
-        try:
-            count = int(value)
-        except ValueError as error:
-            raise PlanBug(
-                "bug.output_type",
-                output=MEMBERSHIP_UNCLASSIFIED,
-                declared="BIGINT",
-                lowered="invalid integer",
-            ) from error
-        if count < 0:
-            raise PlanBug(
-                "bug.output_type",
-                output=MEMBERSHIP_UNCLASSIFIED,
-                declared="BIGINT",
-                lowered="negative count",
-            )
+        count = _carried_count(side, MEMBERSHIP_UNCLASSIFIED)
         said.append(note("membership.unclassified", count=str(count)))
+    if MEMBERSHIP_DISTINCT in compiled.carried:
+        # No kept category's row at all: no fact is in any of them.
+        each = _carried_count(side, MEMBERSHIP_DISTINCT)
+        summed = _carried_count(side, MEMBERSHIP_PAIRS)
+        said.append(note("membership.subset_totals", distinct=str(each), summed=str(summed)))
     return own, said
+
+
+def _carried_count(side: dict[str, Any] | None, output: str) -> int:
+    """A count a membership plan carried beside its rows: a non-negative integer (0 with
+    no row), never another type read as one."""
+    value = side[output] if side is not None else 0
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        raise PlanBug(
+            "bug.output_type", output=output, declared="BIGINT", lowered=type(value).__name__
+        )
+    try:
+        count = int(value)
+    except ValueError as error:
+        raise PlanBug(
+            "bug.output_type", output=output, declared="BIGINT", lowered="invalid integer"
+        ) from error
+    if count < 0:
+        raise PlanBug("bug.output_type", output=output, declared="BIGINT", lowered="negative count")
+    return count
