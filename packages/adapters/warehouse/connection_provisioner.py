@@ -486,6 +486,8 @@ class Provisioner:
                 # Just made, it is not found for a moment (2026-12-01: at once, then made).
                 if not _absent(error) or time.monotonic() - started > CATALOG_SEEN:
                     raise
+                if self._stack_failed(names.stack):
+                    raise StepFailed("catalog", "stack_failed") from error
                 self._sleep(5)
                 continue
             status = got.get("Status", "")
@@ -494,10 +496,35 @@ class Provisioner:
             if status.endswith("FAILED"):
                 log.warning("provision.catalog_failed %s", (got.get("Error") or "")[:300])
                 raise StepFailed("catalog", "catalog_failed")
+            if self._stack_failed(names.stack):
+                raise StepFailed("catalog", "stack_failed")
             if time.monotonic() - started > CATALOG_WAIT:
                 raise StepFailed("catalog", "catalog_timeout")
             self._sleep(10)
         c.catalog = names.catalog
+        return True
+
+    def _stack_failed(self, stack: str) -> bool:
+        """Whether Athena's stack for the catalog rolled back (the catalog then waits on,
+        unmade): its first failure's reason logged, a permission it named among them."""
+        cfn = self._session.client("cloudformation")
+        try:
+            status = cfn.describe_stacks(StackName=stack)["Stacks"][0]["StackStatus"]
+        except ClientError:
+            return False  # not made yet
+        if not (status.endswith("FAILED") or "ROLLBACK" in status):
+            return False
+        events = cfn.describe_stack_events(StackName=stack)["StackEvents"]
+        reason = next(
+            (
+                e.get("ResourceStatusReason", "")
+                for e in reversed(events)
+                if "FAILED" in e["ResourceStatus"]
+                or "not authorized" in e.get("ResourceStatusReason", "")
+            ),
+            status,
+        )
+        log.warning("provision.stack_failed status=%s reason=%s", status, reason[:400])
         return True
 
     def _reader_role(self, c: ManagedConnection) -> bool:

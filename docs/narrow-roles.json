@@ -576,7 +576,8 @@
       "ecr:GetDownloadUrlForLayer",
       "s3:GetBucketLocation",
       "s3:ListBucket",
-      "glue:UpdateConnection"
+      "glue:UpdateConnection",
+      "cloudformation:CreateChangeSet"
     ],
     "not_made": {},
     "own": [

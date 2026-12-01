@@ -368,6 +368,12 @@ export class ManagedConnections extends Construct {
         ],
         resources: [`arn:aws:cloudformation:${region}:${account}:stack/${stacks}/*`],
       }),
+      // Athena's template is a SAM one: its stack is made through the Serverless transform's
+      // change set, which IAM authorizes on the transform itself (found 2026-12-01).
+      new PolicyStatement({
+        actions: ['cloudformation:CreateChangeSet'],
+        resources: [`arn:aws:cloudformation:${region}:aws:transform/Serverless-2016-10-31`],
+      }),
       // Only through Athena and its stack: the provisioner may not make or change a function of
       // its own code under the prefix (one that would read any secret the boundary lets a
       // connector role read).

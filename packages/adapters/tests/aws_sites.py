@@ -45,6 +45,7 @@ SERVICES = [
     "rds",
     "redshift",
     "redshift-serverless",
+    "cloudformation",
 ]
 # operator: code in the packages an operator's script runs with their own profile
 # (knoria_ops), no role of ours; its lines in aws-calls.txt say it, not checked.
