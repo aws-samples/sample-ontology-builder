@@ -2465,6 +2465,42 @@ test.each([
   );
 });
 
+// JDBC connections Knoria makes (way B): an install's only, in two roles of their own.
+test.each(['discovery', 'provisioner'])(
+  'the managed connections %s role is granted what it does and nothing else',
+  (who) => {
+    const spec = narrow[who] as { role: string; actions: string[]; own: string[] };
+    expect(grantedTo(spec.role, configuredApp)).toEqual(
+      [...new Set([...spec.actions, ...spec.own])].sort(),
+    );
+    expect(grantedTo(spec.role, app)).toEqual([]); // no install id: not made
+  },
+);
+
+test('a role the provisioner makes carries the boundary, and it passes only its connectors', () => {
+  const policies = Object.values(configuredApp.findResources('AWS::IAM::Policy'))
+    .filter((p) =>
+      JSON.stringify(p.Properties.Roles).includes('ManagedConnectionsProvisionerServiceRole'),
+    )
+    .flatMap((p) => p.Properties.PolicyDocument.Statement);
+  const create = policies.find((s) => [s.Action].flat().includes('iam:CreateRole'));
+  expect(JSON.stringify(create.Resource)).toContain(':role/knoria-apne2-conn-*');
+  expect(JSON.stringify(create.Condition)).toContain('iam:PermissionsBoundary');
+  const pass = policies.find((s) => [s.Action].flat().includes('iam:PassRole'));
+  expect(JSON.stringify(pass.Resource)).toContain(':role/knoria-apne2-conn-*-connector');
+  expect(pass.Condition).toEqual({
+    StringEquals: { 'iam:PassedToService': 'lambda.amazonaws.com' },
+  });
+  const deleteGroup = policies.find((s) => [s.Action].flat().includes('ec2:DeleteSecurityGroup'));
+  expect(deleteGroup.Condition).toEqual({
+    StringEquals: { 'aws:ResourceTag/knoria:install': 'apne2' },
+  });
+  configuredApp.hasResourceProperties('AWS::IAM::ManagedPolicy', {
+    ManagedPolicyName: 'knoria-apne2-conn-boundary',
+  });
+  configuredApp.hasResourceProperties('AWS::Athena::WorkGroup', { Name: 'knoria-apne2-conn' });
+});
+
 test.each(['answerer', 'mcp'])('the %s role searches S3 Vectors on an install of it', (who) => {
   const spec = narrow[who] as { role: string; actions: string[]; own: string[] };
   expect(grantedTo(spec.role, vectorApp)).toEqual(

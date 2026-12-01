@@ -62,8 +62,12 @@
         "s3 DeleteObjects",
         "s3 ListObjectVersions"
       ],
-      "core.query.context:converse_within": ["bedrock-runtime Converse"],
-      "core.query.review:review": ["bedrock-runtime Converse"],
+      "core.query.context:converse_within": [
+        "bedrock-runtime Converse"
+      ],
+      "core.query.review:review": [
+        "bedrock-runtime Converse"
+      ],
       "adapters.persistence.project_graph:DynamoGraphRepository": [
         "dynamodb TransactWriteItems"
       ],
@@ -149,7 +153,10 @@
         "dynamodb TransactWriteItems"
       ]
     },
-    "own": ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
+    "own": [
+      "xray:PutTraceSegments",
+      "xray:PutTelemetryRecords"
+    ]
   },
   "steward": {
     "role": "StewardExecutionRole",
@@ -175,7 +182,9 @@
       "adapters.persistence.change_store:DynamoChangeRepository": [
         "dynamodb TransactWriteItems"
       ],
-      "adapters.persistence.artifacts:S3ArtifactStore": ["s3 DeleteObject"],
+      "adapters.persistence.artifacts:S3ArtifactStore": [
+        "s3 DeleteObject"
+      ],
       "adapters.persistence.document_store:DynamoDocumentRepository": [
         "dynamodb UpdateItem",
         "dynamodb DeleteItem",
@@ -191,10 +200,18 @@
       "adapters.persistence.repository:DynamoProjectRepository": [
         "dynamodb TransactWriteItems"
       ],
-      "adapters.warehouse.source_access:_as_csv_reader": ["sts AssumeRole"],
-      "adapters.warehouse.source_access:_as_copy_reader": ["sts AssumeRole"],
-      "adapters.warehouse.source_access:_as_current_reader": ["sts AssumeRole"],
-      "adapters.warehouse.athena_glue:assume": ["sts AssumeRole"],
+      "adapters.warehouse.source_access:_as_csv_reader": [
+        "sts AssumeRole"
+      ],
+      "adapters.warehouse.source_access:_as_copy_reader": [
+        "sts AssumeRole"
+      ],
+      "adapters.warehouse.source_access:_as_current_reader": [
+        "sts AssumeRole"
+      ],
+      "adapters.warehouse.athena_glue:assume": [
+        "sts AssumeRole"
+      ],
       "adapters.warehouse.athena:run_query": [
         "athena GetQueryExecution",
         "athena GetQueryResults",
@@ -286,8 +303,12 @@
         "s3 DeleteObjects",
         "s3 ListObjectVersions"
       ],
-      "core.query.context:converse_within": ["bedrock-runtime Converse"],
-      "core.query.review:review": ["bedrock-runtime Converse"],
+      "core.query.context:converse_within": [
+        "bedrock-runtime Converse"
+      ],
+      "core.query.review:review": [
+        "bedrock-runtime Converse"
+      ],
       "adapters.persistence.change_store:DynamoChangeRepository": [
         "dynamodb TransactWriteItems"
       ],
@@ -343,8 +364,12 @@
       "bedrock:InvokeModelWithResponseStream"
     ],
     "not_made": {
-      "adapters.persistence.artifacts:S3ArtifactStore": ["s3 DeleteObject"],
-      "adapters.persistence.document_store:S3DocumentFiles": ["s3 PutObject"],
+      "adapters.persistence.artifacts:S3ArtifactStore": [
+        "s3 DeleteObject"
+      ],
+      "adapters.persistence.document_store:S3DocumentFiles": [
+        "s3 PutObject"
+      ],
       "adapters.persistence.project_deletion:S3Prefixes": [
         "s3 DeleteObjects",
         "s3 ListObjectVersions"
@@ -405,7 +430,10 @@
         "dynamodb TransactWriteItems"
       ]
     },
-    "own": ["logs:CreateLogStream", "logs:PutLogEvents"]
+    "own": [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
   },
   "mcp_identity_sync": {
     "_": "Cognito status only, revoking through owner epochs.",
@@ -421,7 +449,10 @@
       "cognito-idp:AdminGetUser"
     ],
     "not_made": {},
-    "own": ["logs:CreateLogStream", "logs:PutLogEvents"]
+    "own": [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
   },
   "mcp_audit": {
     "_": "Stream delivery into the dedicated audit log; no signing or state writes.",
@@ -445,13 +476,109 @@
     "_": "Private list/revoke commands only, isolated from HTTP OAuth. These paths only GetItem and conditional Put transactions (owner epoch, connection status, audit); no Delete, Update or standalone ConditionCheck operations.",
     "role": "ManagementRole",
     "entry": "knoria_mcp/oauth_management.py",
-    "actions": ["dynamodb:GetItem", "dynamodb:PutItem"],
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:PutItem"
+    ],
     "call_actions": {
       "adapters.persistence.mcp_oauth:DynamoOAuthState": {
-        "dynamodb TransactWriteItems": ["dynamodb:PutItem"]
+        "dynamodb TransactWriteItems": [
+          "dynamodb:PutItem"
+        ]
       }
     },
     "not_made": {},
-    "own": ["logs:CreateLogStream", "logs:PutLogEvents"]
+    "own": [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+  },
+  "discovery": {
+    "role": "ManagedConnectionsDiscoveryServiceRole",
+    "entry": "knoria_worker/connection_discovery.py",
+    "actions": [
+      "rds:DescribeDBClusters",
+      "rds:DescribeDBInstances",
+      "rds:DescribeDBSubnetGroups",
+      "redshift:DescribeClusters",
+      "redshift:DescribeClusterSubnetGroups",
+      "redshift-serverless:ListWorkgroups",
+      "redshift-serverless:GetNamespace",
+      "ec2:DescribeVpcs",
+      "ec2:DescribeSubnets",
+      "ec2:DescribeRouteTables",
+      "ec2:DescribeVpcEndpoints",
+      "ec2:DescribeSecurityGroupRules",
+      "secretsmanager:ListSecrets"
+    ],
+    "not_made": {},
+    "own": [
+      "xray:PutTraceSegments",
+      "xray:PutTelemetryRecords"
+    ]
+  },
+  "provisioner": {
+    "role": "ManagedConnectionsProvisionerServiceRole",
+    "entry": "knoria_worker/connection_provisioner.py",
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:DeleteItem",
+      "dynamodb:Query",
+      "ec2:DescribeSecurityGroups",
+      "ec2:DescribeSecurityGroupRules",
+      "ec2:DescribeVpcEndpoints",
+      "ec2:CreateSecurityGroup",
+      "ec2:CreateTags",
+      "ec2:RevokeSecurityGroupEgress",
+      "ec2:AuthorizeSecurityGroupEgress",
+      "ec2:DeleteSecurityGroup",
+      "ec2:AuthorizeSecurityGroupIngress",
+      "ec2:RevokeSecurityGroupIngress",
+      "ec2:CreateVpcEndpoint",
+      "ec2:DeleteVpcEndpoints",
+      "ec2:DescribeSubnets",
+      "ec2:DescribeVpcs",
+      "iam:CreateRole",
+      "iam:PutRolePolicy",
+      "iam:GetRole",
+      "iam:TagRole",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:ListRolePolicies",
+      "iam:DeleteRolePolicy",
+      "iam:DeleteRole",
+      "iam:PassRole",
+      "secretsmanager:CreateSecret",
+      "secretsmanager:PutSecretValue",
+      "secretsmanager:DeleteSecret",
+      "secretsmanager:TagResource",
+      "glue:CreateConnection",
+      "glue:DeleteConnection",
+      "glue:GetConnection",
+      "glue:TagResource",
+      "athena:CreateDataCatalog",
+      "athena:DeleteDataCatalog",
+      "athena:GetDataCatalog",
+      "athena:ListDatabases",
+      "athena:TagResource",
+      "cloudformation:CreateStack",
+      "cloudformation:DeleteStack",
+      "cloudformation:DescribeStacks",
+      "cloudformation:DescribeStackEvents",
+      "cloudformation:GetTemplate",
+      "cloudformation:TagResource",
+      "lambda:CreateFunction",
+      "lambda:DeleteFunction",
+      "lambda:GetFunction",
+      "lambda:GetFunctionConfiguration",
+      "lambda:TagResource",
+      "ecr:BatchGetImage",
+      "ecr:GetDownloadUrlForLayer"
+    ],
+    "not_made": {},
+    "own": [
+      "xray:PutTraceSegments",
+      "xray:PutTelemetryRecords"
+    ]
   }
 }
