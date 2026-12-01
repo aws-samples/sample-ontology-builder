@@ -227,11 +227,6 @@ class Settings(BaseSettings):
     # The worker that reaches customer sources through their roles; the API holds no such
     # access itself. Empty means this process reaches them (local development and tests).
     source_function_name: str = ""
-    # Managed JDBC connections (way B): the functions that find the account's DBs and make
-    # a connection, and the install's id their names are under. Empty: not offered.
-    connection_discovery_function_name: str = ""
-    connection_provisioner_function_name: str = ""
-    install_id: str = ""
     # Customer roles admitted although their trust does not check the External ID
     # (connected before the check existed), each for the one project it serves:
     # `role-arn=project-id`, comma-separated.

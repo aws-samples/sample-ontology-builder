@@ -153,7 +153,10 @@ export class ManagedConnections extends Construct {
     });
 
     // Discovery: read-only, the account's DBs, networks and secrets' names (no value).
+    // Named by the install: the API finds them by its id, read from the metric namespace it
+    // already has (Knoria/<id>): its environment is at Lambda's 4 KB.
     this.discovery = new PythonFunction(this, 'Discovery', {
+      functionName: `${prefix}-discovery`,
       tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-worker',
@@ -189,6 +192,7 @@ export class ManagedConnections extends Construct {
 
     // The provisioner: makes and removes a connection's resources, from its record.
     this.provisioner = new PythonFunction(this, 'Provisioner', {
+      functionName: `${prefix}-provisioner`,
       tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-worker',
@@ -397,14 +401,5 @@ export class ManagedConnections extends Construct {
     // The API calls them; nothing else does.
     this.discovery.grantInvoke(props.api);
     this.provisioner.grantInvoke(props.api);
-    props.api.addEnvironment('KNORIA_INSTALL_ID', install);
-    props.api.addEnvironment(
-      'KNORIA_CONNECTION_DISCOVERY_FUNCTION_NAME',
-      this.discovery.functionName,
-    );
-    props.api.addEnvironment(
-      'KNORIA_CONNECTION_PROVISIONER_FUNCTION_NAME',
-      this.provisioner.functionName,
-    );
   }
 }
