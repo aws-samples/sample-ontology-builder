@@ -481,7 +481,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/DatabaseList"
+         "$ref": "#/components/schemas/knoria_api__sources__DatabaseList"
         }
        }
       }
@@ -897,6 +897,294 @@
         "schema": {
          "$ref": "#/components/schemas/SourceOut"
         }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/connections/discover": {
+   "get": {
+    "tags": [
+     "connections"
+    ],
+    "summary": "Discover",
+    "operationId": "discover_projects__project_id__connections_discover_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/knoria_api__connections__DatabaseList"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/connections/plan": {
+   "post": {
+    "tags": [
+     "connections"
+    ],
+    "summary": "Plan Connection",
+    "operationId": "plan_connection_projects__project_id__connections_plan_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Picked"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlanOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/connections": {
+   "post": {
+    "tags": [
+     "connections"
+    ],
+    "summary": "Start Connection",
+    "operationId": "start_connection_projects__project_id__connections_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Picked"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ManagedConnection"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "connections"
+    ],
+    "summary": "List Connections",
+    "operationId": "list_connections_projects__project_id__connections_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/ManagedConnection"
+         },
+         "title": "Response List Connections Projects  Project Id  Connections Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/connections/{connection_id}": {
+   "get": {
+    "tags": [
+     "connections"
+    ],
+    "summary": "Get Connection",
+    "operationId": "get_connection_projects__project_id__connections__connection_id__get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "connection_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Connection Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ManagedConnection"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "connections"
+    ],
+    "summary": "Remove Connection",
+    "operationId": "remove_connection_projects__project_id__connections__connection_id__delete",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "connection_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Connection Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
        }
       }
      },
@@ -15359,6 +15647,53 @@
     ],
     "title": "Catalog"
    },
+   "Change": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "db_rule",
+       "endpoint",
+       "endpoint_rule",
+       "secret_read"
+      ],
+      "title": "Kind"
+     },
+     "target": {
+      "type": "string",
+      "title": "Target"
+     },
+     "service": {
+      "type": "string",
+      "title": "Service",
+      "default": ""
+     },
+     "port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Port"
+     },
+     "detail": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Detail",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "target"
+    ],
+    "title": "Change",
+    "description": "A change Knoria makes in the account only after the person agrees to it."
+   },
    "ChangeInput": {
     "properties": {
      "evaluation_id": {
@@ -16003,7 +16338,7 @@
      },
      "checks": {
       "items": {
-       "$ref": "#/components/schemas/Check"
+       "$ref": "#/components/schemas/core__knowledge__steward__Check"
       },
       "type": "array",
       "title": "Checks",
@@ -16303,56 +16638,6 @@
      "impact_token"
     ],
     "title": "ChatReview"
-   },
-   "Check": {
-    "properties": {
-     "label": {
-      "type": "string",
-      "title": "Label"
-     },
-     "sql": {
-      "type": "string",
-      "title": "Sql",
-      "default": ""
-     },
-     "columns": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array",
-      "title": "Columns",
-      "default": []
-     },
-     "rows": {
-      "items": {
-       "items": {
-        "anyOf": [
-         {
-          "type": "string"
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "type": "array"
-      },
-      "type": "array",
-      "title": "Rows",
-      "default": []
-     },
-     "error": {
-      "type": "string",
-      "title": "Error",
-      "default": ""
-     }
-    },
-    "type": "object",
-    "required": [
-     "label"
-    ],
-    "title": "Check",
-    "description": "A measurement the steward made, for the person to see."
    },
    "CheckResult": {
     "properties": {
@@ -18430,6 +18715,58 @@
     ],
     "title": "Condition"
    },
+   "ConnectedDatabase": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "aurora",
+       "rds",
+       "redshift",
+       "redshift-serverless"
+      ],
+      "title": "Kind"
+     },
+     "identifier": {
+      "type": "string",
+      "title": "Identifier"
+     },
+     "host": {
+      "type": "string",
+      "title": "Host"
+     },
+     "port": {
+      "type": "integer",
+      "title": "Port"
+     },
+     "database": {
+      "type": "string",
+      "title": "Database"
+     },
+     "vpc": {
+      "type": "string",
+      "title": "Vpc"
+     },
+     "security_groups": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Security Groups",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "identifier",
+     "host",
+     "port",
+     "database",
+     "vpc"
+    ],
+    "title": "ConnectedDatabase"
+   },
    "ConnectionProject": {
     "properties": {
      "id": {
@@ -18454,6 +18791,30 @@
      "name"
     ],
     "title": "ConnectionProject"
+   },
+   "Consent": {
+    "properties": {
+     "change": {
+      "$ref": "#/components/schemas/Change"
+     },
+     "agreed_by": {
+      "type": "string",
+      "title": "Agreed By"
+     },
+     "agreed_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Agreed At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "change",
+     "agreed_by",
+     "agreed_at"
+    ],
+    "title": "Consent",
+    "description": "A change the person agreed to, as it was shown to them."
    },
    "ContextReview": {
     "properties": {
@@ -19037,52 +19398,91 @@
     "title": "CurrentPlan",
     "description": "A running calculation's latest public plan, replaced rather than narrated."
    },
-   "DatabaseList": {
+   "Database": {
     "properties": {
-     "databases": {
+     "engine": {
+      "type": "string",
+      "enum": [
+       "postgresql",
+       "mysql",
+       "sqlserver",
+       "redshift"
+      ],
+      "title": "Engine"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "aurora",
+       "rds",
+       "redshift",
+       "redshift-serverless"
+      ],
+      "title": "Kind"
+     },
+     "identifier": {
+      "type": "string",
+      "title": "Identifier"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label",
+      "default": ""
+     },
+     "version": {
+      "type": "string",
+      "title": "Version",
+      "default": ""
+     },
+     "status": {
+      "type": "string",
+      "title": "Status",
+      "default": ""
+     },
+     "host": {
+      "type": "string",
+      "title": "Host"
+     },
+     "port": {
+      "type": "integer",
+      "title": "Port"
+     },
+     "database": {
+      "type": "string",
+      "title": "Database",
+      "default": ""
+     },
+     "security_groups": {
       "items": {
        "type": "string"
       },
       "type": "array",
-      "title": "Databases"
+      "title": "Security Groups",
+      "default": []
      },
-     "workgroup": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Workgroup"
+     "network": {
+      "$ref": "#/components/schemas/Network"
      },
-     "output_location": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Output Location"
-     },
-     "analysis_budget": {
-      "$ref": "#/components/schemas/AnalysisBudget"
-     },
-     "can_manage_budget": {
-      "type": "boolean",
-      "title": "Can Manage Budget"
+     "secrets": {
+      "items": {
+       "$ref": "#/components/schemas/SecretCandidate"
+      },
+      "type": "array",
+      "title": "Secrets",
+      "default": []
      }
     },
     "type": "object",
     "required": [
-     "databases",
-     "analysis_budget",
-     "can_manage_budget"
+     "engine",
+     "kind",
+     "identifier",
+     "host",
+     "port",
+     "network"
     ],
-    "title": "DatabaseList"
+    "title": "Database",
+    "description": "A DB found in the account: what a person picks, and what connecting it needs."
    },
    "Dataset": {
     "properties": {
@@ -22288,6 +22688,62 @@
     ],
     "title": "Edit"
    },
+   "Endpoint": {
+    "properties": {
+     "service": {
+      "type": "string",
+      "title": "Service"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "Interface",
+       "Gateway"
+      ],
+      "title": "Kind"
+     },
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "private_dns": {
+      "type": "boolean",
+      "title": "Private Dns",
+      "default": false
+     },
+     "route_tables": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Route Tables",
+      "default": []
+     },
+     "security_groups": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Security Groups",
+      "default": []
+     },
+     "subnets": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Subnets",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "service",
+     "kind",
+     "id"
+    ],
+    "title": "Endpoint"
+   },
    "EntityLink": {
     "properties": {
      "iri": {
@@ -24349,7 +24805,7 @@
      },
      "steps": {
       "items": {
-       "$ref": "#/components/schemas/Step"
+       "$ref": "#/components/schemas/core__query__spec__Step"
       },
       "type": "array",
       "maxItems": 10,
@@ -26869,6 +27325,186 @@
     ],
     "title": "ListedDocument"
    },
+   "Made": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "security_group",
+       "db_rule",
+       "endpoint",
+       "endpoint_rule",
+       "secret",
+       "connector_role",
+       "glue_connection",
+       "catalog",
+       "reader_role"
+      ],
+      "title": "Kind"
+     },
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "detail": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Detail",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "id"
+    ],
+    "title": "Made",
+    "description": "One thing Knoria made in the account: deleted with the connection, and nothing else\nis. A DB group rule is the rule alone (its id), never the customer's group."
+   },
+   "ManagedConnection": {
+    "properties": {
+     "format_version": {
+      "type": "integer",
+      "const": 1,
+      "title": "Format Version",
+      "default": 1
+     },
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "project_id": {
+      "type": "string",
+      "title": "Project Id"
+     },
+     "created_by": {
+      "type": "string",
+      "title": "Created By"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "provisioning",
+       "ready",
+       "failed",
+       "deleting",
+       "deleted"
+      ],
+      "title": "Status",
+      "default": "provisioning"
+     },
+     "engine": {
+      "type": "string",
+      "enum": [
+       "postgresql",
+       "mysql",
+       "sqlserver",
+       "redshift"
+      ],
+      "title": "Engine"
+     },
+     "db": {
+      "$ref": "#/components/schemas/ConnectedDatabase"
+     },
+     "secret_arn": {
+      "type": "string",
+      "title": "Secret Arn",
+      "default": ""
+     },
+     "secret_kms_key": {
+      "type": "string",
+      "title": "Secret Kms Key",
+      "default": ""
+     },
+     "subnet": {
+      "type": "string",
+      "title": "Subnet"
+     },
+     "availability_zone": {
+      "type": "string",
+      "title": "Availability Zone"
+     },
+     "consents": {
+      "items": {
+       "$ref": "#/components/schemas/Consent"
+      },
+      "type": "array",
+      "title": "Consents",
+      "default": []
+     },
+     "made": {
+      "items": {
+       "$ref": "#/components/schemas/Made"
+      },
+      "type": "array",
+      "title": "Made",
+      "default": []
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/application__projects__managed_connections__Step"
+      },
+      "type": "array",
+      "title": "Steps"
+     },
+     "databases": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Databases",
+      "default": []
+     },
+     "catalog": {
+      "type": "string",
+      "title": "Catalog",
+      "default": ""
+     },
+     "reader_role_arn": {
+      "type": "string",
+      "title": "Reader Role Arn",
+      "default": ""
+     },
+     "workgroup": {
+      "type": "string",
+      "title": "Workgroup",
+      "default": ""
+     },
+     "output_location": {
+      "type": "string",
+      "title": "Output Location",
+      "default": ""
+     },
+     "source_id": {
+      "type": "string",
+      "title": "Source Id",
+      "default": ""
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "project_id",
+     "created_by",
+     "engine",
+     "db",
+     "subnet",
+     "availability_zone"
+    ],
+    "title": "ManagedConnection"
+   },
    "Mapping": {
     "properties": {
      "document_id": {
@@ -28589,6 +29225,76 @@
     "title": "NarrationView",
     "description": "A narration line as served with its turn (docs/AGENT-PROGRESS-EVENTS.md): its\nsentence in the turn's language, as the stream's `narration` event said it."
    },
+   "Network": {
+    "properties": {
+     "vpc": {
+      "type": "string",
+      "title": "Vpc"
+     },
+     "vpc_cidrs": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Vpc Cidrs",
+      "default": []
+     },
+     "subnets": {
+      "items": {
+       "$ref": "#/components/schemas/Subnet"
+      },
+      "type": "array",
+      "title": "Subnets",
+      "default": []
+     },
+     "endpoints": {
+      "items": {
+       "$ref": "#/components/schemas/Endpoint"
+      },
+      "type": "array",
+      "title": "Endpoints",
+      "default": []
+     },
+     "group_rules": {
+      "additionalProperties": {
+       "items": {
+        "$ref": "#/components/schemas/Rule"
+       },
+       "type": "array"
+      },
+      "type": "object",
+      "title": "Group Rules",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "vpc"
+    ],
+    "title": "Network"
+   },
+   "NewSecret": {
+    "properties": {
+     "username": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Username"
+     },
+     "password": {
+      "type": "string",
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Password"
+     }
+    },
+    "type": "object",
+    "required": [
+     "username",
+     "password"
+    ],
+    "title": "NewSecret"
+   },
    "Note": {
     "properties": {
      "code": {
@@ -29502,6 +30208,57 @@
     ],
     "title": "Period"
    },
+   "Picked": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "identifier": {
+      "type": "string",
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "Identifier"
+     },
+     "database": {
+      "type": "string",
+      "maxLength": 128,
+      "title": "Database",
+      "default": ""
+     },
+     "secret_arn": {
+      "type": "string",
+      "maxLength": 2048,
+      "title": "Secret Arn",
+      "default": ""
+     },
+     "new_secret": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/NewSecret"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "consents": {
+      "items": {
+       "$ref": "#/components/schemas/Change"
+      },
+      "type": "array",
+      "title": "Consents",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "identifier"
+    ],
+    "title": "Picked",
+    "description": "What the person chose: a DB by its identifier, the secret (one found, or a new DB\nuser's), and the changes they agreed to."
+   },
    "PickedFile": {
     "properties": {
      "path": {
@@ -29554,6 +30311,44 @@
     ],
     "title": "PlanCrash",
     "description": "A plan.crash of one spec: what was compiled, the exception's type and words, and the\nframes of the plan compiler it passed through (file:function:line), to reproduce it."
+   },
+   "PlanOut": {
+    "properties": {
+     "database": {
+      "$ref": "#/components/schemas/Database"
+     },
+     "subnet": {
+      "type": "string",
+      "title": "Subnet"
+     },
+     "availability_zone": {
+      "type": "string",
+      "title": "Availability Zone"
+     },
+     "checks": {
+      "items": {
+       "$ref": "#/components/schemas/core__sources__managed_connection__Check"
+      },
+      "type": "array",
+      "title": "Checks"
+     },
+     "changes": {
+      "items": {
+       "$ref": "#/components/schemas/Change"
+      },
+      "type": "array",
+      "title": "Changes"
+     }
+    },
+    "type": "object",
+    "required": [
+     "database",
+     "subnet",
+     "availability_zone",
+     "checks",
+     "changes"
+    ],
+    "title": "PlanOut"
    },
    "PlannedCalculation": {
     "properties": {
@@ -33498,6 +34293,23 @@
     "title": "RoleBinding",
     "description": "A column holding what a concept is in one service's table, by role, not by\nidentity: an error code of each service's error log, each service's result of\napplying a configuration (knowledge/concept_roles.py). Values of two role bindings may\ndiffer (one service's 502 is not another's 502), so a role binding is no reference:\nno instance IRI, no join. Derived again at every publish."
    },
+   "Route": {
+    "properties": {
+     "destination": {
+      "type": "string",
+      "title": "Destination",
+      "default": ""
+     },
+     "target": {
+      "type": "string",
+      "title": "Target",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "Route",
+    "description": "One route of a subnet's route table: its destination and its target."
+   },
    "RowIdentity": {
     "properties": {
      "column": {
@@ -33829,6 +34641,62 @@
     "title": "RowsIn",
     "description": "Whether the counted row's subject has rows in a table (another, or the same one a\nperiod later): one shape wherever it is used. On the question it keeps the rows\n(players with a purchase), on a dimension it breaks them into those with and those\nwithout, on a measure it keeps that measure's rows (of this month's players, those\nback the next). With a period of its own and a condition on what the subject's rows\nthere come to, it is a population picked first and measured elsewhere (정의 표\n`rows_in.period`, `rows_in.having`)."
    },
+   "Rule": {
+    "properties": {
+     "protocol": {
+      "type": "string",
+      "title": "Protocol",
+      "default": "tcp"
+     },
+     "from_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "From Port"
+     },
+     "to_port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "To Port"
+     },
+     "cidr": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cidr"
+     },
+     "group": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Group"
+     }
+    },
+    "type": "object",
+    "title": "Rule",
+    "description": "One inbound rule of a security group, as it admits traffic."
+   },
    "RunAutomation": {
     "properties": {
      "dry_run": {
@@ -34130,6 +34998,44 @@
     ],
     "title": "ScopeValue",
     "description": "What a table's rows are of, measured: a value of another table's code column whose\nentities it holds (a game's user master and the game code its users' payments\ncarry), its containment (the share of that value's entities this table holds), the\nmargin over the next table of its family, and the entities it was measured on\n(knowledge/discriminator.py)."
+   },
+   "SecretCandidate": {
+    "properties": {
+     "arn": {
+      "type": "string",
+      "title": "Arn"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "origin": {
+      "type": "string",
+      "enum": [
+       "managed",
+       "found"
+      ],
+      "title": "Origin"
+     },
+     "kms_key_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kms Key Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "arn",
+     "name",
+     "origin"
+    ],
+    "title": "SecretCandidate"
    },
    "Segment": {
     "properties": {
@@ -34699,6 +35605,18 @@
        }
       ],
       "title": "Context Draft Id"
+     },
+     "managed_connection": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Managed Connection"
      }
     },
     "type": "object",
@@ -35343,65 +36261,6 @@
     ],
     "title": "StartEvaluation"
    },
-   "Step": {
-    "properties": {
-     "label": {
-      "type": "string",
-      "title": "Label",
-      "description": "단계 이름 (예: 가입, 첫 로그인, 첫 결제)"
-     },
-     "filters": {
-      "items": {
-       "$ref": "#/components/schemas/Condition"
-      },
-      "type": "array",
-      "title": "Filters",
-      "description": "이 단계의 행을 가리키는 조건 (그 단계 테이블 컬럼). 비우면 그 테이블의 모든 행",
-      "default": []
-     },
-     "table": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Table",
-      "description": "이 단계의 행이 다른 테이블에 있을 때 그 테이블. 비우면 퍼널 테이블"
-     },
-     "time": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Time",
-      "description": "그 테이블의 시간 컬럼 (table과 함께)"
-     },
-     "subject": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Subject",
-      "description": "그 테이블에서 대상을 가리키는 컬럼. 비우면 퍼널의 subject와 같은 이름"
-     }
-    },
-    "type": "object",
-    "required": [
-     "label"
-    ],
-    "title": "Step"
-   },
    "Stored": {
     "properties": {
      "id": {
@@ -35414,6 +36273,42 @@
      "id"
     ],
     "title": "Stored"
+   },
+   "Subnet": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "cidr": {
+      "type": "string",
+      "title": "Cidr"
+     },
+     "availability_zone": {
+      "type": "string",
+      "title": "Availability Zone"
+     },
+     "routes": {
+      "items": {
+       "$ref": "#/components/schemas/Route"
+      },
+      "type": "array",
+      "title": "Routes",
+      "default": []
+     },
+     "route_table": {
+      "type": "string",
+      "title": "Route Table",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "cidr",
+     "availability_zone"
+    ],
+    "title": "Subnet"
    },
    "SummaryMatch": {
     "properties": {
@@ -38538,6 +39433,60 @@
     ],
     "title": "WordingRequest"
    },
+   "application__projects__managed_connections__Step": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "enum": [
+       "security_group",
+       "db_rule",
+       "endpoints",
+       "secret",
+       "connector_role",
+       "glue_connection",
+       "catalog",
+       "reader_role",
+       "verify"
+      ],
+      "title": "Name"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "running",
+       "done",
+       "skipped",
+       "failed",
+       "undone"
+      ],
+      "title": "Status",
+      "default": "pending"
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     },
+     "at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "Step"
+   },
    "application__questions__gap_queue__Gap": {
     "properties": {
      "key": {
@@ -38908,6 +39857,56 @@
     ],
     "title": "Question"
    },
+   "core__knowledge__steward__Check": {
+    "properties": {
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "sql": {
+      "type": "string",
+      "title": "Sql",
+      "default": ""
+     },
+     "columns": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Columns",
+      "default": []
+     },
+     "rows": {
+      "items": {
+       "items": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "title": "Rows",
+      "default": []
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "label"
+    ],
+    "title": "Check",
+    "description": "A measurement the steward made, for the person to see."
+   },
    "core__knowledge__steward__Question": {
     "properties": {
      "question": {
@@ -38975,6 +39974,121 @@
     ],
     "title": "Gap",
     "description": "The time from each row to the one before it of the same subject (days between a\nplayer's purchases), on the measure's own table."
+   },
+   "core__query__spec__Step": {
+    "properties": {
+     "label": {
+      "type": "string",
+      "title": "Label",
+      "description": "단계 이름 (예: 가입, 첫 로그인, 첫 결제)"
+     },
+     "filters": {
+      "items": {
+       "$ref": "#/components/schemas/Condition"
+      },
+      "type": "array",
+      "title": "Filters",
+      "description": "이 단계의 행을 가리키는 조건 (그 단계 테이블 컬럼). 비우면 그 테이블의 모든 행",
+      "default": []
+     },
+     "table": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Table",
+      "description": "이 단계의 행이 다른 테이블에 있을 때 그 테이블. 비우면 퍼널 테이블"
+     },
+     "time": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Time",
+      "description": "그 테이블의 시간 컬럼 (table과 함께)"
+     },
+     "subject": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subject",
+      "description": "그 테이블에서 대상을 가리키는 컬럼. 비우면 퍼널의 subject와 같은 이름"
+     }
+    },
+    "type": "object",
+    "required": [
+     "label"
+    ],
+    "title": "Step"
+   },
+   "core__sources__managed_connection__Check": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "enum": [
+       "db_port",
+       "reach.secretsmanager",
+       "reach.s3",
+       "reach.glue",
+       "secret"
+      ],
+      "title": "Code"
+     },
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "change": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Change"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "code",
+     "ok"
+    ],
+    "title": "Check"
+   },
+   "knoria_api__connections__DatabaseList": {
+    "properties": {
+     "databases": {
+      "items": {
+       "$ref": "#/components/schemas/Database"
+      },
+      "type": "array",
+      "title": "Databases"
+     }
+    },
+    "type": "object",
+    "required": [
+     "databases"
+    ],
+    "title": "DatabaseList"
    },
    "knoria_api__document_collections__Create": {
     "properties": {
@@ -39076,6 +40190,53 @@
      "revision"
     ],
     "title": "Apply"
+   },
+   "knoria_api__sources__DatabaseList": {
+    "properties": {
+     "databases": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Databases"
+     },
+     "workgroup": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Workgroup"
+     },
+     "output_location": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Output Location"
+     },
+     "analysis_budget": {
+      "$ref": "#/components/schemas/AnalysisBudget"
+     },
+     "can_manage_budget": {
+      "type": "boolean",
+      "title": "Can Manage Budget"
+     }
+    },
+    "type": "object",
+    "required": [
+     "databases",
+     "analysis_budget",
+     "can_manage_budget"
+    ],
+    "title": "DatabaseList"
    },
    "knoria_api__web_sources__Create": {
     "properties": {

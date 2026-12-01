@@ -1,0 +1,49 @@
+"""Making and removing a managed JDBC connection (way B), with the provisioner role: the
+only code that may create the connector, its roles and the network changes the person
+agreed to (adapters.warehouse.connection_provisioner). The API calls it: `secret` at once
+(a new DB user's secret, its value in this event only), `provision` and `remove` without
+waiting (minutes: the screen follows the connection's record)."""
+
+import logging
+import os
+from typing import Any
+
+from adapters.execution import logs
+from adapters.persistence.managed_connections import DynamoManagedConnections
+from adapters.warehouse.connection_provisioner import Install, Provisioner
+from application.settings import get_settings
+
+logs.configure()
+log = logging.getLogger(__name__)
+
+
+def install() -> Install:
+    env = os.environ
+    return Install(
+        install=env["KNORIA_INSTALL_ID"],
+        region=env["AWS_REGION"],
+        account=env["KNORIA_ACCOUNT_ID"],
+        worker_role_arn=env["KNORIA_WORKER_ROLE_ARN"],
+        boundary_arn=env["KNORIA_CONNECTION_BOUNDARY_ARN"],
+        bucket=env["KNORIA_CONNECTION_BUCKET"],
+        workgroup=env["KNORIA_CONNECTION_WORKGROUP"],
+    )
+
+
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    connections = DynamoManagedConnections(get_settings().table_name)
+    found = connections.get(event["project_id"], event["connection_id"])
+    if found is None:
+        return {"status": "missing"}
+    provisioner = Provisioner(install(), connections)
+    op = event["op"]
+    if op == "secret":
+        done = provisioner.make_secret(found, event["username"], event["password"])
+    elif op == "provision":
+        done = provisioner.provision(found)
+    elif op == "remove":
+        done = provisioner.remove(found)
+    else:
+        raise ValueError(f"unknown op {op!r}")
+    log.info("connection.%s id=%s status=%s", op, done.id, done.status)
+    return {"status": done.status, "error": done.error}

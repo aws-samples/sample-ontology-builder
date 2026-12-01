@@ -47,7 +47,7 @@ athena BatchGetQueryExecution | athena:BatchGetQueryExecution | worker
 athena GetDatabase | - | none
 athena GetQueryExecution | athena:GetQueryExecution | worker api customer
 athena GetQueryResults | athena:GetQueryResults | worker api customer
-athena ListDatabases | athena:ListDatabases | customer
+athena ListDatabases | athena:ListDatabases | customer provisioner
 athena ListQueryExecutions | athena:ListQueryExecutions | worker
 athena ListTableMetadata | athena:ListTableMetadata | customer worker
 athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue:GetDatabase glue:GetTable glue:GetPartition glue:GetPartitions glue:CreateTable glue:BatchCreatePartition s3:GetBucketLocation | worker api customer
@@ -57,12 +57,12 @@ bedrock-runtime ConverseStream | bedrock:InvokeModelWithResponseStream | answere
 bedrock-runtime InvokeModel | bedrock:InvokeModel | api worker mcp answerer
 dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward answerer evaluator mcp mcp_auth
 dynamodb BatchWriteItem | dynamodb:BatchWriteItem | worker api
-dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator mcp realtime mcp_auth
+dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward answerer evaluator mcp realtime mcp_auth provisioner
 dynamodb DeleteTable | - | none
-dynamodb GetItem | dynamodb:GetItem | worker api steward answerer evaluator mcp realtime mcp_auth mcp_identity_sync mcp_management
+dynamodb GetItem | dynamodb:GetItem | worker api steward answerer evaluator mcp realtime mcp_auth mcp_identity_sync mcp_management provisioner
 dynamodb ImportTable | - | none
-dynamodb PutItem | dynamodb:PutItem | worker api steward answerer evaluator mcp realtime mcp_auth
-dynamodb Query | dynamodb:Query | worker api steward answerer operator evaluator mcp realtime mcp_auth mcp_identity_sync
+dynamodb PutItem | dynamodb:PutItem | worker api steward answerer evaluator mcp realtime mcp_auth provisioner
+dynamodb Query | dynamodb:Query | worker api steward answerer operator evaluator mcp realtime mcp_auth mcp_identity_sync provisioner
 dynamodb Scan | dynamodb:Scan | worker operator
 dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward answerer evaluator mcp realtime mcp_auth mcp_identity_sync mcp_management
 dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward answerer operator evaluator mcp mcp_auth
@@ -108,3 +108,42 @@ kms Encrypt | kms:Encrypt | mcp_auth
 kms Decrypt | kms:Decrypt | mcp_auth
 secretsmanager GetSecretValue | secretsmanager:GetSecretValue | mcp_auth
 cognito-idp AdminGetUser | cognito-idp:AdminGetUser | mcp_auth mcp_identity_sync
+# Managed JDBC connections (way B): discovery (read-only) and the provisioner (makes the
+# connection's resources under the install's prefix; docs/narrow-roles.json, docs/SECURITY-CHANGES.md).
+rds DescribeDBClusters | rds:DescribeDBClusters | discovery
+rds DescribeDBInstances | rds:DescribeDBInstances | discovery
+rds DescribeDBSubnetGroups | rds:DescribeDBSubnetGroups | discovery
+redshift DescribeClusters | redshift:DescribeClusters | discovery
+redshift DescribeClusterSubnetGroups | redshift:DescribeClusterSubnetGroups | discovery
+redshift-serverless ListWorkgroups | redshift-serverless:ListWorkgroups | discovery
+redshift-serverless GetNamespace | redshift-serverless:GetNamespace | discovery
+ec2 DescribeVpcs | ec2:DescribeVpcs | discovery
+ec2 DescribeSubnets | ec2:DescribeSubnets | discovery
+ec2 DescribeRouteTables | ec2:DescribeRouteTables | discovery
+secretsmanager ListSecrets | secretsmanager:ListSecrets | discovery
+ec2 DescribeSecurityGroups | ec2:DescribeSecurityGroups | provisioner
+ec2 CreateSecurityGroup | ec2:CreateSecurityGroup ec2:CreateTags | provisioner
+ec2 RevokeSecurityGroupEgress | ec2:RevokeSecurityGroupEgress | provisioner
+ec2 AuthorizeSecurityGroupEgress | ec2:AuthorizeSecurityGroupEgress | provisioner
+ec2 AuthorizeSecurityGroupIngress | ec2:AuthorizeSecurityGroupIngress ec2:CreateTags | provisioner
+ec2 RevokeSecurityGroupIngress | ec2:RevokeSecurityGroupIngress | provisioner
+ec2 DeleteSecurityGroup | ec2:DeleteSecurityGroup | provisioner
+ec2 DescribeSecurityGroupRules | ec2:DescribeSecurityGroupRules | discovery provisioner
+ec2 DescribeVpcEndpoints | ec2:DescribeVpcEndpoints | discovery provisioner
+ec2 CreateVpcEndpoint | ec2:CreateVpcEndpoint ec2:CreateTags | provisioner
+ec2 DeleteVpcEndpoints | ec2:DeleteVpcEndpoints | provisioner
+iam CreateRole | iam:CreateRole iam:TagRole | provisioner
+iam GetRole | iam:GetRole | provisioner
+iam UpdateAssumeRolePolicy | iam:UpdateAssumeRolePolicy | provisioner
+iam PutRolePolicy | iam:PutRolePolicy | provisioner
+iam ListRolePolicies | iam:ListRolePolicies | provisioner
+iam DeleteRolePolicy | iam:DeleteRolePolicy | provisioner
+iam DeleteRole | iam:DeleteRole | provisioner
+secretsmanager CreateSecret | secretsmanager:CreateSecret secretsmanager:TagResource | provisioner
+secretsmanager PutSecretValue | secretsmanager:PutSecretValue | provisioner
+secretsmanager DeleteSecret | secretsmanager:DeleteSecret | provisioner
+glue CreateConnection | glue:CreateConnection glue:TagResource | provisioner
+glue DeleteConnection | glue:DeleteConnection | provisioner
+athena CreateDataCatalog | athena:CreateDataCatalog athena:TagResource | provisioner
+athena GetDataCatalog | athena:GetDataCatalog | provisioner
+athena DeleteDataCatalog | athena:DeleteDataCatalog | provisioner

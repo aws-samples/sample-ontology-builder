@@ -57,6 +57,9 @@ class SourceInput(BaseModel):
     # Omitted or null: use the deployment default, including for the initial analysis.
     analysis_budget_bytes: AnalysisBudgetBytes | None = None
     context_draft_id: str | None = Field(default=None, max_length=160)
+    # A connection Knoria made (connections.py), ready: saved as this source, its reader
+    # role, catalog, workgroup and results taken from its record, never from the request.
+    managed_connection: str | None = Field(default=None, max_length=64)
 
 
 class AnalysisBudget(BaseModel):
@@ -236,6 +239,8 @@ def create_source(
     if body.analysis_budget_bytes is not None:
         require(projects, project_id, principal.sub, Role.OWNER)
     source_id = f"source-{uuid.uuid4().hex[:12]}"
+    if body.managed_connection:
+        body = _managed(request, projects, principal.sub, project_id, body)
     if body.context_draft_id:
         require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
         source_context.enabled(request)
@@ -294,6 +299,8 @@ def create_source(
         sources.put_new(source)
     except SourceExists:
         source = source_or_404(sources, project_id, source_id)
+    if body.managed_connection:
+        request.app.state.connections.attach(project_id, body.managed_connection, source.id)
     if request.app.state.source_context.capture_ready(source):
         return SourceOut.of(source, default_budget)
     # The initial analysis starts on its own; a failure to start is recorded on the run
@@ -307,6 +314,42 @@ def create_source(
             pin_context=request.app.state.source_context.pin,
         )
     return SourceOut.of(source, default_budget)
+
+
+def _managed(
+    request: Request, projects: ProjectRepository, sub: str, project_id: str, body: SourceInput
+) -> SourceInput:
+    """The source's config of a ready managed connection: how it is reached is the
+    record's (external mode through its reader role, its catalog, the install's workgroup
+    and the project's results), the databases the person picked of those it lists."""
+    from application.projects.managed_connections import ConnectionNotFound
+
+    require_whole_data(projects, project_id, sub, Role.OWNER)
+    service = getattr(request.app.state, "connections", None)
+    if service is None:
+        raise HTTPException(404, "이 설치에서는 Knoria가 연결을 만들지 않습니다.")
+    try:
+        found = service.get(project_id, body.managed_connection)
+    except ConnectionNotFound as error:
+        raise HTTPException(404, "연결을 찾을 수 없습니다.") from error
+    if found.status != "ready":
+        raise HTTPException(409, "연결이 아직 준비되지 않았습니다.")
+    if found.source_id:
+        raise HTTPException(409, "이 연결은 이미 다른 소스로 저장되었습니다.")
+    unknown = sorted(set(body.config.databases) - set(found.databases))
+    if unknown:
+        raise HTTPException(400, f"이 연결에 없는 스키마입니다: {', '.join(unknown)}")
+    config = AthenaGlueConfig(
+        account_mode="external",
+        role_arn=found.reader_role_arn,
+        region=own_region(),
+        catalog=found.catalog,
+        connection="jdbc",
+        databases=body.config.databases,
+        workgroup=found.workgroup,
+        output_location=found.output_location,
+    )
+    return body.model_copy(update={"config": config})
 
 
 def _seen_tables(request: Request, project_id: str, scope: DataScope) -> set[str] | None:
