@@ -7514,6 +7514,11 @@ export interface components {
              * @default false
              */
             more: boolean;
+            /**
+             * Last
+             * @default
+             */
+            last: string;
         };
         /**
          * DocumentTranslations

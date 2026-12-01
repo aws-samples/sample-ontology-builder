@@ -21913,6 +21913,11 @@
       "type": "boolean",
       "title": "More",
       "default": false
+     },
+     "last": {
+      "type": "string",
+      "title": "Last",
+      "default": ""
      }
     },
     "type": "object",
