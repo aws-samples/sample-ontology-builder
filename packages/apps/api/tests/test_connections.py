@@ -290,3 +290,21 @@ def test_a_plan_needs_no_password_and_a_start_without_one_is_refused(
     )
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "no_secret"
     assert service.calls == []
+
+
+def test_a_connection_making_with_no_step_moved_is_said_failed(
+    client, app, project_id, as_user, service
+):
+    from datetime import UTC, datetime, timedelta
+
+    service.provision = lambda project, connection: None  # its function died at start
+    made = start(client, project_id, as_user)
+    assert made["status"] == "provisioning"
+    store = app.state.connections._connections
+    record = store.get(project_id, made["id"])
+    record.created_at = datetime.now(UTC) - timedelta(minutes=21)
+    store.put(record)
+    got = client.get(
+        f"/projects/{project_id}/connections/{made['id']}", headers=as_user("alice")
+    ).json()
+    assert got["status"] == "failed" and got["error"] == "stalled"
