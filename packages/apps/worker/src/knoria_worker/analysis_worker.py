@@ -320,12 +320,17 @@ def _translate_documents(event: dict[str, Any], remaining: Callable[[], float]) 
     """One round of the project's documents' missing words, the next started when time ran
     out with some left (application/documents/document_translation.py)."""
     project_id, round_ = event["project_id"], int(event.get("round", 0))
-    record = _document_translation().run(project_id, round_, remaining)
+    every = bool(event.get("every"))
+    record = _document_translation().run(
+        project_id, round_, remaining, every=every, after=str(event.get("after", ""))
+    )
     if record.more and round_ + 1 < DOCUMENT_TRANSLATION_ROUNDS:
         function = get_settings().question_function_name or os.environ.get(
             "AWS_LAMBDA_FUNCTION_NAME", ""
         )
-        document_translation_starter(function)(project_id, round_ + 1)
+        document_translation_starter(function)(
+            project_id, round_ + 1, every=every, after=record.last
+        )
     return record.model_dump(mode="json")
 
 

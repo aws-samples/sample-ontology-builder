@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from application.artifacts import ArtifactStore
 from core.documents.model import Document
@@ -50,6 +50,8 @@ class DocumentTranslationRecord(BaseModel):
     missing: dict[str, int]
     error: str = ""
     more: bool = False
+    # The last document the round looked at (a retry of every document goes on after it).
+    last: str = Field(default="", exclude_if=lambda value: not value)
 
 
 def others(languages: Sequence[str]) -> list[str]:
@@ -98,10 +100,32 @@ class DocumentTranslation:
     prepare: Callable[[str, str], dict[str, Any]]
 
     def run(
-        self, project_id: str, round_: int = 0, remaining_s: Callable[[], float] = lambda: math.inf
+        self,
+        project_id: str,
+        round_: int = 0,
+        remaining_s: Callable[[], float] = lambda: math.inf,
+        *,
+        every: bool = False,
+        after: str = "",
     ) -> DocumentTranslationRecord:
+        """One round: the documents not ready in a language; `every` (a person's retry),
+        each analyzed one after `after` by id, in order (a document whose record says ready
+        may miss words a release added since: its preparation writes only those, and none
+        when none is missing). Where the round stopped is `last`, the next one's `after`."""
         languages = self.languages(project_id)
-        todo = [d for d in self.documents.list(project_id) if unready(d, languages)]
+        listed = self.documents.list(project_id)
+        if every:
+            todo = sorted(
+                (
+                    d
+                    for d in listed
+                    if d.status == "analyzed" and d.analysis_version and d.id > after
+                ),
+                key=lambda d: d.id,
+            )
+        else:
+            todo = [d for d in listed if unready(d, languages)]
+        last = after
         prepared = failed = 0
         errors: list[str] = []
         more = False
@@ -120,9 +144,10 @@ class DocumentTranslation:
                 failed += 1
                 errors.append(type(error).__name__)
                 continue
+            last = document.id
             if said.get("failed"):
                 failed += 1
-            else:
+            elif said.get("written") or not every:
                 prepared += 1
         left = counts(self.documents.list(project_id), languages)
         record = DocumentTranslationRecord(
@@ -133,6 +158,7 @@ class DocumentTranslation:
             missing={lang: c["missing"] for lang, c in left.items()},
             error="; ".join(dict.fromkeys(errors))[:500],
             more=more,
+            last=last,
         )
         self.artifacts.put_json(record_key(project_id), record.model_dump_json())
         return record
@@ -144,7 +170,10 @@ class InlineDocumentTranslationStarter:
     def __init__(self, translation: DocumentTranslation) -> None:
         self._translation = translation
 
-    def __call__(self, project_id: str) -> None:
+    def __call__(self, project_id: str, *, every: bool = False) -> None:
+        after = ""
         for round_ in range(ROUNDS):
-            if not self._translation.run(project_id, round_).more:
+            record = self._translation.run(project_id, round_, every=every, after=after)
+            if not record.more:
                 return
+            after = record.last
