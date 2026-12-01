@@ -393,6 +393,13 @@ export class ManagedConnections extends Construct {
           },
         },
       }),
+      // Its check of a connection made (ListDatabases): Athena invokes the connector as the
+      // caller, not through a forwarded session (no aws:CalledVia), so the invoke is the
+      // provisioner's own, on the install's connectors alone (found 2026-12-01).
+      new PolicyStatement({
+        actions: ['lambda:InvokeFunction'],
+        resources: [`arn:aws:lambda:${region}:${account}:function:${functions}`],
+      }),
       new PolicyStatement({
         actions: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer'],
         resources: [`arn:aws:ecr:${region}:*:repository/athena-federation-repository`],

@@ -577,7 +577,8 @@
       "s3:GetBucketLocation",
       "s3:ListBucket",
       "glue:UpdateConnection",
-      "cloudformation:CreateChangeSet"
+      "cloudformation:CreateChangeSet",
+      "lambda:InvokeFunction"
     ],
     "not_made": {},
     "own": [
