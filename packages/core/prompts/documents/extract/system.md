@@ -20,6 +20,14 @@ Rules:
   word or a grouping means ("주요 국가는 한국·일본·대만", "NPU는 …") is a definition (or
   a metric) and names that word, as the document writes it, in `term`. Other
   statements leave `term` empty: never make up a name for a rule or a fact.
+- A document also says what a word means by its layout. When each item under a heading,
+  or in a list or table with a title, is one of what the heading names (under "3. [묶음
+  이름]", items "[A]: …", "[B]: …", "[C]: …", each a [묶음 이름]), the heading's word is
+  defined as those items, even when no sentence says so: a definition (term: the
+  heading's words without its number; text: "[묶음 이름]은 [A], [B], [C]이다", each item
+  as written; quote: the heading). Record it beside the items' own statements. A heading
+  that names no group its items belong to, only the part's subject ("1. 목적", "개요",
+  "부록"), defines nothing.
 - Separate reusable definitions from occurrences: a store's sales on one date, a
   customer's purchase, and a particular review decision are facts, not definitions
   of sales, customers or approval. Preserve their dates and applicable population.
