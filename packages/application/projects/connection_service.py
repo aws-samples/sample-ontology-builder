@@ -11,7 +11,7 @@ removing that source removes the connection.
 
 import secrets
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from pydantic import BaseModel, Field
@@ -38,9 +38,15 @@ class ProvisionerCall(Protocol):
     def remove(self, project_id: str, connection_id: str) -> None: ...
 
 
+# A connection making with no step moved for this long is no longer being made: Athena's
+# stack takes 2-4 minutes, the slowest step.
+STALLED = timedelta(minutes=20)
+
+
 class NewSecret(BaseModel):
     username: str = Field(min_length=1, max_length=128)
-    password: str = Field(min_length=1, max_length=512, repr=False)
+    # Asked only to start: a plan needs to know a new user is made, never its password.
+    password: str = Field(default="", max_length=512, repr=False)
 
 
 class Picked(BaseModel):
@@ -120,7 +126,7 @@ class ConnectionService:
         one, and the provisioner started."""
         db, found = self.plan(picked)
         secret = self._secret(db, picked)
-        if secret is None:
+        if secret is None or (picked.new_secret is not None and not picked.new_secret.password):
             raise ConnectionRefused("no_secret")
         missing = [c for c in found.changes if not any(_same(c, a) for a in picked.consents)]
         if missing:
@@ -158,9 +164,16 @@ class ConnectionService:
         return self.get(project_id, connection.id)
 
     def get(self, project_id: str, connection_id: str) -> ManagedConnection:
+        """The connection as it stands; one making that has not moved for STALLED (its
+        function failed before it wrote a step, or was cut off) is said failed, so the
+        screen stops waiting and offers to remove it."""
         found = self._connections.get(project_id, connection_id)
         if found is None:
             raise ConnectionNotFound(connection_id)
+        if found.status == "provisioning":
+            moved = max([found.created_at, *(s.at for s in found.steps if s.at)])
+            if datetime.now(UTC) - moved > STALLED:
+                found.status, found.error = "failed", found.error or "stalled"
         return found
 
     def list(self, project_id: str) -> list[ManagedConnection]:
