@@ -162,3 +162,30 @@
 - **보안 diff:** 배포된 `Knoria-App`(945125518)과 `cdk diff Knoria-App --exclusively`로 fadbb6741을 비교했다(`docs/local/review/security-diff-connections-2026-11-22.log`). API 역할(DbAccessRole)에 `transcribe:StartTranscriptionJob`·`GetTranscriptionJob`·`DeleteTranscriptionJob`이 더해지며, 리소스는 이 계정·리전의 `transcription-job/knoria-*`뿐이다. Office 렌더러 역할은 문서 버킷의 `s3:GetObject`·`GetObjectVersion`(원본)과 `s3:PutObject`(변환본·렌더 PDF)를 잃고, 미리 서명된 URL로만 읽고 쓴다. 대신 VPC에 붙기 위한 관리형 정책 `AWSLambdaVPCAccessExecutionRole`을 받는다. 렌더러 전용 보안 그룹을 새로 만들며 송신은 전체를 허용하지만, 그래프 VPC의 격리 서브넷(인터넷·NAT 경로 없음, S3 게이트웨이 엔드포인트만)에 두므로 실제로 나갈 수 있는 곳은 S3뿐이다. 다른 역할·액션·고객 역할 신뢰는 그대로다. 사용자가 2026-11-22 배포를 지시했다. 롤백하면 IAM과 보안 그룹은 CDK 커밋과 함께 되돌아간다.
 - **모델과 데이터:** 녹음·영상의 말소리를 글로 옮기는 데만 AWS Transcribe를 쓴다(2026-11-21 승인 범위, 프로젝트 설정으로 끌 수 있음). 분석은 계속 Claude만 쓴다. 문서 연결 화면의 "뜻 비교"는 사람이 누를 때만 Claude(Sonnet 5.5)에 두 문서의 정의 문장과 용어를 보내고, 결과는 artifacts 버킷 `projects/<id>/knowledge/term-meanings/`에 둔다.
 - **새 API:** `GET …/knowledge/project-graph/documents`(문서 지도), `GET …/project-graph/documents/{id}`(문서 연결, 문서 읽기 권한), `POST …/project-graph/documents/{id}/meanings`(두 문서 모두 읽기 권한, Claude 호출 1회, 화면이 보여 준 정의만 비교), `GET …/project-graph/data?table|metric`(보는 사람의 범위 안 테이블·지표만). 모두 보는 사람의 권한이 적용된 프로젝트 그래프에서 읽는다. MCP와 에이전트는 GET 두 경로(`get_related_knowledge`)만 쓴다.
+
+### 2026-12-01 — Knoria가 만드는 JDBC 연결 (방식 B)
+
+- **새 역할 두 개.** 설치 ID가 있는 설치에만 생긴다(`ManagedConnections` construct). worker와 API의 역할은 넓히지 않는다.
+  - **Discovery**: 읽기 전용이다.
+    - 허용: `rds:DescribeDBClusters/DBInstances/DBSubnetGroups`, `redshift:DescribeClusters/ClusterSubnetGroups`, `redshift-serverless:ListWorkgroups/GetNamespace`, `ec2:DescribeVpcs/Subnets/RouteTables/VpcEndpoints/SecurityGroupRules`, `secretsmanager:ListSecrets`.
+    - 모두 `*`다. describe·list 호출은 계정보다 좁은 리소스를 받지 않는다.
+    - 비밀의 값(GetSecretValue)은 읽지 않는다.
+  - **Provisioner**: 연결의 리소스를 만들고 지운다. 모든 이름은 설치 접두어 안에 있다.
+    - 접두어: `knoria-<id>-conn-*`. 카탈로그는 `knoria_<id>_*`, Athena가 만드는 스택·Lambda는 `athenafederatedcatalog[-_]knoria[-_]<id>[-_]*`.
+    - 역할: `iam:CreateRole`·`PutRolePolicy`는 `iam:PermissionsBoundary`가 설치의 boundary일 때만 된다. `iam:PassRole`은 `…-connector` 역할만, `lambda.amazonaws.com`에게만 넘긴다.
+    - SG: `ec2:CreateSecurityGroup`·`CreateVpcEndpoint`·`CreateTags`에는 요청 태그 `knoria:install` 조건이 붙는다. 자기 SG의 egress 변경·삭제와 엔드포인트 삭제에는 리소스 태그 조건이 붙는다.
+    - **고객 SG(DB, 엔드포인트)의 inbound 규칙**은 `ec2:AuthorizeSecurityGroupIngress`·`RevokeSecurityGroupIngress`로 다룬다. 고객 그룹에는 우리 태그가 없어서 조건으로 좁힐 수 없다.
+      대신 코드가 세 가지를 지킨다: 사람이 화면에서 동의한 규칙 하나만(출발지 = 커넥터 SG, 그 포트), 규칙 ID로 기록하고, 지울 때 그 ID만 지운다.
+    - 그 밖: Glue 연결, Athena 카탈로그, CloudFormation 스택, Lambda(Athena 이미지 `athena-federation-repository` 읽기), 새 DB 사용자의 비밀. 모두 접두어 안이다.
+- **Boundary**(`knoria-<id>-conn-boundary`): 연결 역할이 할 수 있는 최대 범위다.
+  - 커넥터: 비밀 읽기, 자기 로그, ENI, spill, 자기 Glue 연결.
+  - 읽기 역할: 자기 카탈로그 메타데이터, 설치 워크그룹 질의, 커넥터 호출, results·spill.
+  - 사람이 고른 고객 비밀은 우리 접두어가 아니다. 그래서 boundary는 `secretsmanager:GetSecretValue`와 `kms:Decrypt`(`kms:ViaService=secretsmanager`)만 `*`로 둔다. 실제 대상은 역할마다 인라인 정책이 ARN 하나로 정한다.
+- **프로젝트 읽기 역할**: 수동으로 만들던 것과 같은 신뢰다. `Knoria-<id>-Worker`, ExternalId `knoria-<project>`, 세션 `text2sql-knoria-*`. worker 권한은 바뀌지 않는다(기존 `sts:AssumeRole`의 세션 이름 조건).
+- **새 버킷과 워크그룹**: `ManagedConnectionsBucket`(results/와 spill/ 하루 뒤 만료, 공개 차단, SSL 강제)과 워크그룹 `knoria-<id>-conn`.
+- **API**: 두 함수의 `lambda:InvokeFunction`만 더해진다.
+  - 시작·삭제·DB 목록은 프로젝트 Owner이면서 데이터 범위 전체인 사람만 한다. 진행 조회는 Editor도 한다.
+  - 소스를 지우면 연결도 지운다. 프로젝트는 연결이 모두 지워진 뒤에만 지워진다.
+- **고객 소유물**: DB, DB의 SG, 기존 비밀은 바꾸거나 지우지 않는다. 예외는 동의한 규칙 하나와, 동의를 받고 읽는 비밀이다.
+  동의마다 문구와 대상을 연결 기록(`MANAGED_CONNECTION#`)에 남긴다.
+- **시험**: §2 시험(`docs/local/jdbc-provision/SPIKE.md`). rollback-check 44/44(배포된 c9ee88e78이 이 트리가 쓴 managed 소스와 연결 기록을 읽음). CDK 테스트가 두 역할의 권한을 `docs/narrow-roles.json`과 같게 묶는다.
