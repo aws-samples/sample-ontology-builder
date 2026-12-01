@@ -93,6 +93,8 @@ class ManagedConnection(BaseModel):
     project_id: str
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # When its making or removing last saved it (None: saved before this was kept).
+    updated_at: datetime | None = None
     status: Status = "provisioning"
     engine: Engine
     db: ConnectedDatabase
@@ -117,6 +119,13 @@ class ManagedConnection(BaseModel):
 
     def made_of(self, kind: MadeKind) -> list[Made]:
         return [m for m in self.made if m.kind == kind]
+
+    def moved(self) -> datetime:
+        """When it last moved: made, a step done, or saved by its making or removing."""
+        return max(
+            [self.created_at, *(s.at for s in self.steps if s.at)]
+            + ([self.updated_at] if self.updated_at else [])
+        )
 
 
 class ConnectionNotFound(Exception):

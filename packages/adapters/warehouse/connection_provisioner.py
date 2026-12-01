@@ -143,6 +143,7 @@ class Provisioner:
         return self._names(c).tags(c.project_id)
 
     def _save(self, c: ManagedConnection) -> None:
+        c.updated_at = datetime.now(UTC)
         self._connections.put(c)
 
     def _mark(self, c: ManagedConnection, step: StepName, status: Any, error: str = "") -> None:

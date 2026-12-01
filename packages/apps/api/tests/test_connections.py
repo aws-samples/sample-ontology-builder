@@ -308,3 +308,45 @@ def test_a_connection_making_with_no_step_moved_is_said_failed(
         f"/projects/{project_id}/connections/{made['id']}", headers=as_user("alice")
     ).json()
     assert got["status"] == "failed" and got["error"] == "stalled"
+
+
+def test_a_removal_that_stopped_with_something_left_is_started_again_with_the_project(
+    client, app, project_id, as_user, service
+):
+    from datetime import UTC, datetime, timedelta
+
+    made = start(client, project_id, as_user)
+    store = app.state.connections._connections
+    record = store.get(project_id, made["id"])
+    # Its removal gave up on the connector's group (an ENI still held it): left deleting.
+    record.status, record.error = "deleting", "remove:security_group:in_use"
+    record.updated_at = datetime.now(UTC)
+    store.put(record)
+    service.remove = lambda project, connection: service.calls.append(("remove", connection))
+    client.request(
+        "DELETE", f"/projects/{project_id}", json={"confirm": "p"}, headers=as_user("alice")
+    )
+    assert ("remove", made["id"]) not in service.calls  # a removal may be running still
+    record.created_at = record.updated_at = datetime.now(UTC) - timedelta(minutes=21)
+    store.put(record)
+    again = client.request(
+        "DELETE", f"/projects/{project_id}", json={"confirm": "p"}, headers=as_user("alice")
+    )
+    assert again.status_code == 409
+    assert ("remove", made["id"]) in service.calls
+
+
+def test_a_listed_connection_making_with_no_step_moved_is_said_failed_as_one_got(
+    client, app, project_id, as_user, service
+):
+    from datetime import UTC, datetime, timedelta
+
+    service.provision = lambda project, connection: None
+    made = start(client, project_id, as_user)
+    store = app.state.connections._connections
+    record = store.get(project_id, made["id"])
+    record.created_at = datetime.now(UTC) - timedelta(minutes=21)
+    store.put(record)
+    listed = app.state.connections.list(project_id)
+    assert [(c.status, c.error) for c in listed] == [("failed", "stalled")]
+    assert app.state.connections.removable(listed[0])
