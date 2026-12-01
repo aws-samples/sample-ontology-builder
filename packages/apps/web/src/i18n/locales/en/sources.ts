@@ -563,7 +563,7 @@ export default {
       },
       jdbc: {
         title: 'JDBC',
-        caption: 'PostgreSQL, MySQL and more, as an Athena data source',
+        caption: 'PostgreSQL, MySQL, Redshift and other databases in the account',
       },
       connector: {
         title: 'Custom connector',

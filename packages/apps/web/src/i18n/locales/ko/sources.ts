@@ -536,7 +536,7 @@ export default {
       },
       jdbc: {
         title: 'JDBC',
-        caption: 'PostgreSQL·MySQL 등, Athena 데이터 소스로',
+        caption: 'PostgreSQL·MySQL·Redshift 등 계정의 DB',
       },
       connector: {
         title: '커스텀 커넥터',

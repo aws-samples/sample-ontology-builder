@@ -53,6 +53,12 @@ export const keys = {
   sources: (projectId: string) => [...project(projectId), 'sources'] as const,
   source,
   sourceTrust: (projectId: string) => [...project(projectId), 'source-trust'] as const,
+  /** The DBs of the account Knoria can make a connection to, and the connections it made. */
+  connectionDiscovery: (projectId: string) =>
+    [...project(projectId), 'connection-discovery'] as const,
+  connections: (projectId: string) => [...project(projectId), 'connections'] as const,
+  connection: (projectId: string, connectionId: string) =>
+    [...project(projectId), 'connections', connectionId] as const,
   catalog: (projectId: string, sourceId: string, at: string | undefined) =>
     [...source(projectId, sourceId), 'catalog', at] as const,
   analyses: (projectId: string, sourceId: string) =>
