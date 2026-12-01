@@ -230,9 +230,12 @@ def test_its_overview_relations_attributes_and_pages_are_prepared_too_and_mean_t
         page_words=page_words([(0, page), (1, None)]),
     )
     texts = {i.id: i.description for i in items(read) if i.kind == "document_text"}
-    # Each one text; an attribute's name once however many entities have it; a value,
-    # a name and an empty line are not words to prepare.
+    # Each one text; an attribute's name once however many entities have it; a named
+    # thing's name to show beside it (its own name is never changed); a value and an empty
+    # line are not words to prepare.
     assert texts == {
+        "entity/e1/name": "Amazon CloudWatch",
+        "entity/e2/name": "Amazon CloudWatch",
         "overview/type": "AWS 청구서",
         "overview/purpose": "요금 청구",
         "overview/topic/0": "청구 기간",

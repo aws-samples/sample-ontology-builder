@@ -126,6 +126,7 @@ def build(
             mapping_basis=entity.link.reason if mapped else "",
             evidence=evidence,
             origin_id=entity.id,
+            i18n=_entity_forms(analysis, entity.id),
         )
         if entity.concept not in concepts:
             concept_id = node_id(f"{document.project_id}:{document.id}", "concept", entity.concept)
@@ -260,3 +261,14 @@ def build(
             "failed_batches": len(document.failed_batches),
         },
     )
+
+
+def _entity_forms(analysis: DocumentAnalysis, entity_id: str) -> dict[str, TextForm]:
+    """A named thing's name in the project's other languages (core.documents.texts:
+    `entity/<id>/name`), as label forms: shown beside its name as the document wrote it."""
+    forms = analysis.document_texts.get(f"entity/{entity_id}/name", {})
+    return {
+        lang: form.model_copy(update={"label": form.description or form.label, "description": ""})
+        for lang, form in forms.items()
+        if (form.description or form.label)
+    }

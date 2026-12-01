@@ -14,7 +14,9 @@ Its other words are prepared the same way, each one text (kind `document_text`, 
 finding), each relation's label, each attribute's name (once, however many entities have
 it), and its pages' readings (each page's type, purpose, summary, key information and
 uncertainties), whose words the segments hold and the analysis keeps beside (`page_words`,
-written when it is published: page_words). A name, a value, a quote stays as written.
+written when it is published: page_words). A value, a quote stays as written; a named
+thing's name stays the analysis's own, its words in another language (`entity/<id>/name`)
+shown beside it, never in its place.
 
 A form is taken only for the words it was written for (forms.taking: a late answer for
 words changed since is dropped). A language some item still misses a form in is
@@ -65,6 +67,16 @@ def document_words(analysis: DocumentAnalysis) -> dict[str, tuple[str, str]]:
         if r.label.strip():
             found[f"relation/{r.id}"] = (r.label.strip(), "a relation between two named things")
     for e in analysis.entities:
+        # Its name as a reader in another language reads it, shown beside the name as the
+        # document wrote it (the name itself is never changed: what it is matched and found
+        # by). A code, a number, a person's or a place's own name comes back as written.
+        if e.name.strip():
+            found[f"entity/{e.id}/name"] = (
+                e.name.strip(),
+                "the name of a thing the document names, for a reader in another language "
+                "(a business word translated; a code, a number, a person's, a place's or an "
+                "organization's own name kept exactly as written)",
+            )
         for a in e.attributes:
             if a.name.strip():
                 found.setdefault(
