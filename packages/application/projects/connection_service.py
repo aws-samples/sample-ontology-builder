@@ -11,7 +11,7 @@ removing that source removes the connection.
 
 import secrets
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from pydantic import BaseModel, Field
@@ -36,6 +36,11 @@ class ProvisionerCall(Protocol):
     def provision(self, project_id: str, connection_id: str) -> None: ...
 
     def remove(self, project_id: str, connection_id: str) -> None: ...
+
+
+# A connection making with no step moved for this long is no longer being made: Athena's
+# stack takes 2-4 minutes, the slowest step.
+STALLED = timedelta(minutes=20)
 
 
 class NewSecret(BaseModel):
@@ -159,9 +164,16 @@ class ConnectionService:
         return self.get(project_id, connection.id)
 
     def get(self, project_id: str, connection_id: str) -> ManagedConnection:
+        """The connection as it stands; one making that has not moved for STALLED (its
+        function failed before it wrote a step, or was cut off) is said failed, so the
+        screen stops waiting and offers to remove it."""
         found = self._connections.get(project_id, connection_id)
         if found is None:
             raise ConnectionNotFound(connection_id)
+        if found.status == "provisioning":
+            moved = max([found.created_at, *(s.at for s in found.steps if s.at)])
+            if datetime.now(UTC) - moved > STALLED:
+                found.status, found.error = "failed", found.error or "stalled"
         return found
 
     def list(self, project_id: str) -> list[ManagedConnection]:
