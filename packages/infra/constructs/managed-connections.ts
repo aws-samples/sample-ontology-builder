@@ -339,6 +339,11 @@ export class ManagedConnections extends Construct {
           `arn:aws:glue:${region}:${account}:connection/${prefix}-*`,
         ],
       }),
+      // Glue checks the connection's spill bucket as the caller when it is made.
+      new PolicyStatement({
+        actions: ['s3:GetBucketLocation', 's3:ListBucket'],
+        resources: [bucketArn],
+      }),
       new PolicyStatement({
         actions: [
           'athena:CreateDataCatalog',

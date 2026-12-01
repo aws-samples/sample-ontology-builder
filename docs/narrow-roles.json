@@ -573,7 +573,9 @@
       "lambda:GetFunctionConfiguration",
       "lambda:TagResource",
       "ecr:BatchGetImage",
-      "ecr:GetDownloadUrlForLayer"
+      "ecr:GetDownloadUrlForLayer",
+      "s3:GetBucketLocation",
+      "s3:ListBucket"
     ],
     "not_made": {},
     "own": [
