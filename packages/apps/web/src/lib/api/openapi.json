@@ -27393,6 +27393,18 @@
       "format": "date-time",
       "title": "Created At"
      },
+     "updated_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Updated At"
+     },
      "status": {
       "type": "string",
       "enum": [

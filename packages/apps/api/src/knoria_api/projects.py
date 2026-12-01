@@ -242,7 +242,7 @@ def delete_project(
     left = [c for c in managed.list(project_id) if c.status != "deleted"] if managed else []
     if managed is not None and left:
         for connection in left:
-            if connection.status not in ("deleting", "provisioning"):
+            if managed.removable(connection):
                 managed.remove(project_id, connection.id, by_source=True)
         raise HTTPException(
             409, "Knoria가 만든 DB 연결을 지우는 중입니다. 몇 분 뒤 다시 지워 주세요."

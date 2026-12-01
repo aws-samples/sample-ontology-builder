@@ -164,20 +164,25 @@ class ConnectionService:
         return self.get(project_id, connection.id)
 
     def get(self, project_id: str, connection_id: str) -> ManagedConnection:
-        """The connection as it stands; one making that has not moved for STALLED (its
-        function failed before it wrote a step, or was cut off) is said failed, so the
-        screen stops waiting and offers to remove it."""
+        """The connection as it stands (_as_it_stands)."""
         found = self._connections.get(project_id, connection_id)
         if found is None:
             raise ConnectionNotFound(connection_id)
-        if found.status == "provisioning":
-            moved = max([found.created_at, *(s.at for s in found.steps if s.at)])
-            if datetime.now(UTC) - moved > STALLED:
-                found.status, found.error = "failed", found.error or "stalled"
-        return found
+        return _as_it_stands(found)
 
     def list(self, project_id: str) -> list[ManagedConnection]:
-        return self._connections.list(project_id)
+        return [_as_it_stands(c) for c in self._connections.list(project_id)]
+
+    def removable(self, connection: ManagedConnection) -> bool:
+        """Whether its removal may start now: it is not gone, and nothing is making or
+        removing it. A removal that stopped with something left (the connector's group,
+        held by an ENI the deleted Lambda leaves for an hour or more) has not moved for
+        STALLED, and is started again: it takes up from what the record still holds."""
+        if connection.status == "deleted":
+            return False
+        if connection.status in ("provisioning", "deleting"):
+            return datetime.now(UTC) - connection.moved() > STALLED
+        return True
 
     def attach(self, project_id: str, connection_id: str, source_id: str) -> ManagedConnection:
         """The ready connection saved as `source_id`: removed with that source."""
@@ -202,3 +207,12 @@ class ConnectionService:
 
     def of_source(self, project_id: str, source_id: str) -> ManagedConnection | None:
         return next((c for c in self.list(project_id) if c.source_id == source_id), None)
+
+
+def _as_it_stands(found: ManagedConnection) -> ManagedConnection:
+    """One making that has not moved for STALLED (its function failed before it wrote a
+    step, or was cut off) is said failed, so the screen stops waiting and offers to
+    remove it."""
+    if found.status == "provisioning" and datetime.now(UTC) - found.moved() > STALLED:
+        found.status, found.error = "failed", found.error or "stalled"
+    return found

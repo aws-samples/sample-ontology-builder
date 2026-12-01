@@ -438,6 +438,8 @@ def test_a_removal_cut_short_is_left_on_the_record_and_taken_up_again():
     w.fail = "glue.delete_connection"
     left = provisioner.remove(store.get("p1", c.id))
     assert left.status == "deleting" and left.error.startswith("remove:glue_connection")
+    # When it stopped is kept: a removal not moved for long is started again.
+    assert store.get("p1", c.id).updated_at is not None
     # What does not hang on it went on being removed; it alone is left.
     assert [m.kind for m in left.made] == ["glue_connection"]
     w.fail = ""

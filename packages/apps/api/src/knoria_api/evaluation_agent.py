@@ -163,7 +163,7 @@ class EvaluationAgent:
 
     def __init__(self, base: FastAPI, settings: Settings) -> None:
         self.base, self.settings = base, settings
-        self._runs: OrderedDict[tuple[str, str, int, bool], RunReads] = OrderedDict()
+        self._runs: OrderedDict[tuple[str, str, int, bool, bool], RunReads] = OrderedDict()
         self._lock = threading.Lock()
 
     def enabled(self, project_id: str, user: str) -> bool:
@@ -196,7 +196,7 @@ class EvaluationAgent:
             run.id,
             version.version,
             runner.case_served,
-            getattr(runner, "case_changed", False),
+            bool(getattr(runner, "case_changed", False)),
         )
         with self._lock:
             found = self._runs.get(key)

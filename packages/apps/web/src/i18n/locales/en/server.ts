@@ -1547,4 +1547,13 @@ export default {
     'Deleting uploaded files needs the data lake to be configured.',
   '이 소스를 분석하는 중입니다. 끝난 뒤 다시 시도해 주세요.':
     'This source is being analyzed. Please try again when it finishes.',
+  '이 설치에서는 Knoria가 연결을 만들지 않습니다.':
+    'This installation does not make connections itself.',
+  '연결을 찾을 수 없습니다.': 'The connection was not found.',
+  'Knoria가 만든 DB 연결을 지우는 중입니다. 몇 분 뒤 다시 지워 주세요.':
+    'Removing the DB connections Knoria made. Please delete again in a few minutes.',
+  '연결이 아직 준비되지 않았습니다.': 'The connection is not ready yet.',
+  '이 연결은 이미 다른 소스로 저장되었습니다.':
+    'This connection is already saved as another source.',
+  '이 연결에 없는 스키마입니다: {{value0}}': 'Schemas this connection does not have: {{value0}}',
 } satisfies Record<keyof typeof ko, string>;
