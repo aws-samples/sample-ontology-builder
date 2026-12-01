@@ -98,6 +98,7 @@ def test_behind_a_nat_only_the_db_port_and_the_secret_ask_consent():
         database(subnets=[subnet("s", "10.0.2.0/24", routes=[NAT])]),
         MANAGED,
         connector_group="knoria-g",
+        own_prefix="knoria-apne2-conn",
     )
     checks = by_code(found)
     assert [checks[f"reach.{s}"].ok for s in ("secretsmanager", "s3", "glue")] == [True, True, True]
@@ -125,7 +126,9 @@ def test_behind_a_nat_only_the_db_port_and_the_secret_ask_consent():
 )
 def test_the_db_port_holds_only_for_a_rule_admitting_the_connectors_subnet(rule, admitted):
     db = database(subnets=[subnet("s", "10.0.2.0/24", routes=[NAT])], rules={"sg-db": [rule]})
-    check = by_code(plan(db, MANAGED, connector_group="g"))["db_port"]
+    check = by_code(plan(db, MANAGED, connector_group="g", own_prefix="knoria-apne2-conn"))[
+        "db_port"
+    ]
     assert check.ok is admitted and (check.change is None) is admitted
 
 
@@ -154,6 +157,7 @@ def test_without_a_nat_each_service_needs_an_endpoint_that_admits_the_subnet():
             database(subnets=[isolated], endpoints=endpoints, rules=rules),
             MANAGED,
             connector_group="g",
+            own_prefix="knoria-apne2-conn",
         )
     )
     assert checks["reach.s3"].ok and checks["reach.secretsmanager"].ok
@@ -165,7 +169,14 @@ def test_without_a_nat_each_service_needs_an_endpoint_that_admits_the_subnet():
         and glue.change.target == "sg-closed"
     )
     # None at all: each one is a change to make.
-    bare = by_code(plan(database(subnets=[isolated]), MANAGED, connector_group="g"))
+    bare = by_code(
+        plan(
+            database(subnets=[isolated]),
+            MANAGED,
+            connector_group="g",
+            own_prefix="knoria-apne2-conn",
+        )
+    )
     assert {bare[f"reach.{s}"].change.service for s in ("secretsmanager", "s3", "glue")} == {
         "secretsmanager",
         "s3",
@@ -175,20 +186,39 @@ def test_without_a_nat_each_service_needs_an_endpoint_that_admits_the_subnet():
     # A gateway of another route table does not reach this subnet.
     other = [Endpoint(service="s3", kind="Gateway", id="vpce-s3", route_tables=["rtb-1"])]
     assert not by_code(
-        plan(database(subnets=[isolated], endpoints=other), MANAGED, connector_group="g")
+        plan(
+            database(subnets=[isolated], endpoints=other),
+            MANAGED,
+            connector_group="g",
+            own_prefix="knoria-apne2-conn",
+        )
     )["reach.s3"].ok
 
 
 def test_a_secret_of_knorias_own_needs_no_consent_and_none_is_no_connection():
     nat = [subnet("s", "10.0.2.0/24", routes=[NAT])]
     own = SecretCandidate(arn="arn:x", name="knoria-apne2-conn-c0ffee12", origin="found")
-    assert by_code(plan(database(subnets=nat), own, connector_group="g"))["secret"].ok
-    missing = by_code(plan(database(subnets=nat), None, connector_group="g"))["secret"]
+    assert by_code(
+        plan(database(subnets=nat), own, connector_group="g", own_prefix="knoria-apne2-conn")
+    )["secret"].ok
+    # Another secret named knoria-… (a person's, another install's) is read only with consent.
+    theirs = SecretCandidate(arn="arn:y", name="knoria-jdbc-test-reader", origin="found")
+    assert (
+        by_code(
+            plan(database(subnets=nat), theirs, connector_group="g", own_prefix="knoria-apne2-conn")
+        )["secret"].change
+        is not None
+    )
+    missing = by_code(
+        plan(database(subnets=nat), None, connector_group="g", own_prefix="knoria-apne2-conn")
+    )["secret"]
     assert not missing.ok and missing.change is None and missing.reason == "none"
     keyed = SecretCandidate(
         arn="arn:s", name="db-reader", origin="found", kms_key_id="arn:aws:kms:r:1:key/k"
     )
-    change = by_code(plan(database(subnets=nat), keyed, connector_group="g"))["secret"].change
+    change = by_code(
+        plan(database(subnets=nat), keyed, connector_group="g", own_prefix="knoria-apne2-conn")
+    )["secret"].change
     assert change is not None and change.detail == {"kms_key_id": "arn:aws:kms:r:1:key/k"}
 
 

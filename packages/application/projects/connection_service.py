@@ -99,7 +99,8 @@ class ConnectionService:
     def _secret(self, db: Database, picked: Picked) -> SecretCandidate | None:
         if picked.new_secret is not None:
             # Knoria's own, made with the connection: nothing of the customer's is read.
-            return SecretCandidate(arn="", name=f"knoria-{self._install}-conn", origin="found")
+            prefix = Names(install=self._install, connection="0" * 8).prefix
+            return SecretCandidate(arn="", name=f"{prefix}-new", origin="found")
         if not picked.secret_arn:
             return None
         listed = next((s for s in db.secrets if s.arn == picked.secret_arn), None)
@@ -109,8 +110,9 @@ class ConnectionService:
 
     def plan(self, picked: Picked) -> tuple[Database, Plan]:
         db = self._found(picked)
-        group = Names(install=self._install, connection="0" * 8).prefix + "-…"
-        return db, plan(db, self._secret(db, picked), connector_group=group)
+        prefix = Names(install=self._install, connection="0" * 8).prefix
+        found = plan(db, self._secret(db, picked), connector_group=f"{prefix}-…", own_prefix=prefix)
+        return db, found
 
     def start(self, project_id: str, user: str, picked: Picked) -> ManagedConnection:
         """The connection begun: refused while a change it needs is not agreed to (the
