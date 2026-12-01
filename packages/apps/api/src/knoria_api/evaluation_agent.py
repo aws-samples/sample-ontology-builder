@@ -188,8 +188,16 @@ class EvaluationAgent:
     def _reads(self, runner: CaseRunner, run: EvaluationRun, version: KnowledgeVersion) -> RunReads:
         """The run's shared reads (RunReads) for the case's knowledge: the stored version,
         or the case's own (case_served: a candidate's, or an ablation's) served for it, each
-        read alike by every case."""
-        key = (run.project_id, run.id, version.version, runner.case_served)
+        read alike by every case. An ablation with a candidate serves both sides (the base's
+        ablated, the candidate's ablated and changed): the candidate's (case_changed) are
+        read apart, or its tools would read the base's definitions."""
+        key = (
+            run.project_id,
+            run.id,
+            version.version,
+            runner.case_served,
+            getattr(runner, "case_changed", False),
+        )
         with self._lock:
             found = self._runs.get(key)
             if found is not None:
