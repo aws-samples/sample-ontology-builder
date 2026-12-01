@@ -1221,14 +1221,45 @@ def _write() -> dict[str, Any]:
             project_id=PROJECT,
             kind="athena_glue",
             name="game",
+            # As a managed connection (way B) saves it: its reader role, its FEDERATED
+            # catalog, the install's workgroup; an older release reads it as any external
+            # JDBC source.
             config=AthenaGlueConfig(
-                role_arn="arn:aws:iam::000000000000:role/reader",
+                role_arn="arn:aws:iam::000000000000:role/knoria-apne2-conn-c0ffee12-reader",
                 region="ap-northeast-2",
+                catalog="knoria_apne2_c0ffee12",
+                connection="jdbc",
                 databases=["game"],
+                workgroup="knoria-apne2-conn",
                 output_location="s3://results/",
             ),
             created_at=AT,
             updated_at=AT,
+        )
+    )
+    # Its record, an item of its own beside the sources (MANAGED_CONNECTION#): never listed
+    # as a source by any release (the read-back's source list holds the sources alone).
+    from adapters.persistence.managed_connections import DynamoManagedConnections
+    from application.projects.managed_connections import ConnectedDatabase, ManagedConnection
+
+    DynamoManagedConnections(TABLE).put(
+        ManagedConnection(
+            id="c0ffee1234567890",
+            project_id=PROJECT,
+            created_by=USER,
+            engine="postgresql",
+            db=ConnectedDatabase(
+                kind="aurora",
+                identifier="game",
+                host="game.example",
+                port=5432,
+                database="game",
+                vpc="vpc-0",
+            ),
+            subnet="subnet-0",
+            availability_zone="ap-northeast-2a",
+            status="ready",
+            source_id=SOURCE,
         )
     )
     # Legacy CSVs must remain readable. New file records are written by this gate
