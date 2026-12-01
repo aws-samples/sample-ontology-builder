@@ -195,21 +195,21 @@ def _prompt_store(settings: Settings) -> Any:
 
 def _connections(settings: Settings) -> ConnectionService | None:
     """The managed connections (way B) of a deployed install: discovery and the provisioner
-    are its functions; none without them (locally, or an install that does not offer it)."""
-    if not (
-        settings.connection_discovery_function_name
-        and settings.connection_provisioner_function_name
-        and settings.install_id
-    ):
+    are its functions, named by its id; none without one (locally, or the legacy install)."""
+    from application.install_names import install_names
+
+    install = install_names().install_id
+    if not settings.table_name or not install:
         return None
     from adapters.execution.connection_calls import LambdaDiscovery, LambdaProvisioner
     from adapters.persistence.managed_connections import DynamoManagedConnections
 
+    prefix = f"knoria-{install}-conn"
     return ConnectionService(
-        settings.install_id,
+        install,
         DynamoManagedConnections(settings.table_name),
-        LambdaDiscovery(settings.connection_discovery_function_name),
-        LambdaProvisioner(settings.connection_provisioner_function_name),
+        LambdaDiscovery(f"{prefix}-discovery"),
+        LambdaProvisioner(f"{prefix}-provisioner"),
     )
 
 

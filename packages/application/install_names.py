@@ -33,6 +33,14 @@ class InstallNames(BaseSettings):
             raise ValueError(f"a Glue database prefix is lowercase, ending in _: {value!r}")
         return value
 
+    @property
+    def install_id(self) -> str:
+        """The install's id, "" for the legacy install: its stack names its metrics'
+        namespace Knoria/<id> (install-names.ts), read here rather than given again (the
+        API's environment is at Lambda's 4 KB)."""
+        found = re.fullmatch(r"Knoria/([a-z][a-z0-9]{1,11})", self.metric_namespace)
+        return found.group(1) if found else ""
+
 
 @lru_cache
 def install_names() -> InstallNames:
