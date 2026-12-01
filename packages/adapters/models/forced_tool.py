@@ -204,9 +204,28 @@ def asked_as(request: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
         strict = strict_schema(spec["inputSchema"]["json"])
     except NoStrictForm:
         return as_chosen_call(request, spec)
-    if not fits(strict):
+    if not fits(strict) or _digest(strict) in _GRAMMAR_REFUSED:
         return as_chosen_call(request, spec)
     return as_structured_output(request, spec, strict)
+
+
+# The strict schemas Bedrock refused as a grammar too large though within fits' explicit
+# limits (record_definition's, read with a concept's name: 2026-12-01, every draft of a
+# concept a 500): asked as a chosen call from then on, in this process.
+_GRAMMAR_REFUSED: set[str] = set()
+
+
+def _digest(strict: dict[str, Any]) -> str:
+    import hashlib
+
+    return hashlib.sha256(json.dumps(strict, sort_keys=True).encode()).hexdigest()
+
+
+def grammar_too_large(error: Exception) -> bool:
+    """Whether Bedrock refused a structured output's schema as a grammar too large."""
+    response = getattr(error, "response", None)
+    code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
+    return code == "ValidationException" and "grammar is too large" in str(error)
 
 
 def as_chosen_call(request: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
@@ -325,7 +344,17 @@ class ForcedToolAsOutput:
         spec = forced_tool(request)
         if spec is None:
             return self._client.converse(**request)
-        response = self._client.converse(**asked_as(request, spec))
+        asked = asked_as(request, spec)
+        try:
+            response = self._client.converse(**asked)
+        except Exception as error:
+            if "outputConfig" not in asked or not grammar_too_large(error):
+                raise
+            # Its strict form is within fits' limits but not Bedrock's grammar: asked as a
+            # chosen call, as record_query is, and so from then on.
+            _GRAMMAR_REFUSED.add(_digest(strict_schema(spec["inputSchema"]["json"])))
+            log.warning("structured.grammar_too_large tool=%s", spec["name"])
+            response = self._client.converse(**as_chosen_call(request, spec))
         if response.get("stopReason") == "max_tokens":
             cut(spec["name"], request, response)
         return as_tool_use(response, spec["name"])

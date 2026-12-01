@@ -286,3 +286,50 @@ def test_the_client_asks_only_a_forced_call_otherwise():
     client.converse(**chosen)
     assert inner.sent[2] == chosen
     assert client.meta == "meta"  # the rest of the client as it is
+
+
+def test_a_grammar_bedrock_refuses_is_asked_again_as_a_chosen_call_and_from_then_on():
+    """2026-12-01: record_definition read with a concept's name is within fits' limits, but
+    Bedrock refused its grammar as too large; every draft of a concept was a 500."""
+    from botocore.exceptions import ClientError
+
+    from adapters.models import forced_tool
+    from core.knowledge.definition_structure import tool_spec
+
+    spec = tool_spec(named=True)["toolSpec"]
+    called = {"toolUse": {"toolUseId": "t", "name": spec["name"], "input": {"mapped": False}}}
+
+    class Refusing(Recorded):
+        def converse(self, **request):
+            self.sent.append(request)
+            if "outputConfig" in request:
+                raise ClientError(
+                    {
+                        "Error": {
+                            "Code": "ValidationException",
+                            "Message": "The compiled "
+                            "grammar is too large, which would cause performance issues.",
+                        }
+                    },
+                    "Converse",
+                )
+            return self.response
+
+    forced_tool._GRAMMAR_REFUSED.clear()
+    inner = Refusing(answered(called))
+    client = ForcedToolAsOutput(inner)
+    got = client.converse(**request(spec))
+    assert got["output"]["message"]["content"][0]["toolUse"]["input"] == {"mapped": False}
+    first, again = inner.sent
+    assert "outputConfig" in first and again["toolConfig"]["toolChoice"] == {"auto": {}}
+    # The next is asked as a chosen call at once; another refusal is not taken for this one.
+    client.converse(**request(spec))
+    assert len(inner.sent) == 3 and "outputConfig" not in inner.sent[2]
+    forced_tool._GRAMMAR_REFUSED.clear()
+
+    class Other(Recorded):
+        def converse(self, **request):
+            raise ClientError({"Error": {"Code": "ValidationException", "Message": "x"}}, "C")
+
+    with pytest.raises(ClientError):
+        ForcedToolAsOutput(Other(None)).converse(**request(spec))
