@@ -44,7 +44,7 @@ import { definitionAdd, kindOfChange, words as wordsOf } from './knowledge-edits
 
 /** How a definition is said, as a frame of its parts in the picture's marks ("개념 이름은(는)
  * 무엇의 한 종류 중 조건인 것"), the language's own order (define.composer.frame). */
-function DefinitionFrame() {
+function DefinitionFrame({ shown }: { shown: boolean }) {
   const { t } = useTranslation('knowledge');
   // Each slot said as a mark the frame is split at, its words and its part beside.
   const parts = t('define.composer.frame', {
@@ -58,7 +58,7 @@ function DefinitionFrame() {
     condition: [t('define.composer.slotCondition'), 'applied'],
   };
   return (
-    <div className="define-frame" aria-hidden="true">
+    <div className="define-frame" aria-hidden="true" data-hidden={!shown || undefined}>
       {parts.map((part, i) =>
         slots[part] ? (
           <span key={i} className="define-frame-slot" data-state={slots[part][1]}>
@@ -495,9 +495,10 @@ export function ConceptDefineButton({
                   {t('define.composer.concept')}
                   <span className="define-composer-eq">≡</span>
                 </span>
-                {/* Nothing written yet: how a definition is said, faint, where it is written
-                    (it goes as one writes; the line keeps its height). */}
-                {!text && <DefinitionFrame />}
+                {/* Nothing written yet: how a definition is said, faint, on its own line under
+                    the one written on (hidden, never taken away, as one writes: the window
+                    keeps its height; on the line itself a two-line placeholder ran into it). */}
+                <DefinitionFrame shown={!text} />
                 <textarea
                   className="define-sentence define-composer-input"
                   value={text}
