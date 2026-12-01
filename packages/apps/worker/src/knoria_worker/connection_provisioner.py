@@ -11,7 +11,6 @@ from typing import Any
 from adapters.execution import logs
 from adapters.persistence.managed_connections import DynamoManagedConnections
 from adapters.warehouse.connection_provisioner import Install, Provisioner
-from application.settings import get_settings
 
 logs.configure()
 log = logging.getLogger(__name__)
@@ -31,7 +30,8 @@ def install() -> Install:
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
-    connections = DynamoManagedConnections(get_settings().table_name)
+    # Its own environment only: the app's settings ask for what it has not (Cognito's).
+    connections = DynamoManagedConnections(os.environ["KNORIA_TABLE_NAME"])
     found = connections.get(event["project_id"], event["connection_id"])
     if found is None:
         return {"status": "missing"}
