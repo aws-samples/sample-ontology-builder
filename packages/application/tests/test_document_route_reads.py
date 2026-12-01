@@ -40,3 +40,38 @@ def test_a_read_of_several_relations_or_of_no_concept_is_not_kept():
     )
     assert _of_reads(two, RULE, structure()) == RULE
     assert _of_reads(knowledge(rule=False), RULE, structure(table="dw.rental")) == RULE
+
+
+def test_of_several_relations_the_one_through_the_table_the_rule_names_is_kept():
+    """The rented copy's store and the staff's store both reach the store table: the rule
+    says the staff's (처리한 직원), and the staff table is the one its words name."""
+    known = knowledge(rule=False)
+    named = known.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"description": "대여를 처리한 직원"})
+                if t.id == "dw.staff"
+                else t
+                for t in known.tables
+            ]
+        }
+    )
+    kept = _of_reads(named, RULE, structure(table="dw.store"))
+    [read] = kept.structure["reads"]
+    assert read["via"] == [TO_STAFF.id, "dw.staff->dw.store"] and read["concept"] == "store"
+    # Words that name neither relation's table keep it unread.
+    vague = RULE.model_copy(update={"meaning": "대여의 지점은 매장으로 본다."})
+    assert _of_reads(known, vague, structure(table="dw.store")) == vague
+
+
+def test_a_rule_keeps_the_reads_it_resolves_and_leaves_the_others_out():
+    both = structure().model_copy(
+        update={
+            "reads": [
+                *structure().reads,
+                ReadThrough(rows="dw.rental", table="dw.rental", column="store_id", name="x"),
+            ]
+        }
+    )
+    kept = _of_reads(knowledge(rule=False), RULE, both)
+    assert [r["name"] for r in kept.structure["reads"]] == ["대여의 지점"]

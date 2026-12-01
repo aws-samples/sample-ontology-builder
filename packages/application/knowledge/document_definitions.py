@@ -23,6 +23,7 @@ case, and the context's need as any analysis decision's.
 
 import json
 import logging
+import re
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -56,6 +57,7 @@ from core.knowledge.document_definitions import (
     canonical,
     metrics_named,
     rebased,
+    said_at,
     shares_head,
     still_held,
     terms_against,
@@ -198,6 +200,126 @@ def by_instances(
     )
 
 
+# What separates the figures a definition lists: a comma, a middle dot, 및/와/과, and.
+_LISTED = re.compile(r"\s*(?:[,\uff0c、·ㆍ]|\s및\s|(?<=[가-힣])(?:와|과)\s|\sand\s)\s*")
+# Where the list ends: the sentence's verb or its stop.
+_LIST_END = re.compile(r"(?:이다|입니다|이며|이고|으로|로\s|[.。;]|$)")
+# Before the list: the particle or mark that says the word is defined as it.
+_LIST_START = re.compile(r"^\s*(?:은|는|이란|란|이라|:|=|이|가)\s*")
+
+
+def _listed(defined: str, meaning: str) -> list[str]:
+    """The items a definition lists after its word (핵심 지표는 매출, 대여 건수, 미반납
+    건수이다: 매출, 대여 건수, 미반납 건수), as the document writes them."""
+    text = " ".join(meaning.split())
+    at = text.find(defined)
+    if at < 0:
+        return []
+    rest = _LIST_START.sub("", text[at + len(defined) :], count=1)
+    rest = _LIST_END.split(rest, maxsplit=1)[0]
+    return [p.strip(" '\"\u2018\u2019“”「」『』") for p in _LISTED.split(rest) if p.strip()]
+
+
+def by_members(
+    snapshot: KnowledgeSnapshot,
+    definition: DocumentDefinition,
+    siblings: Sequence[DocumentDefinition],
+) -> DocumentDefinition:
+    """`definition` read as the figures it lists, where nothing read it whole: a word the
+    document defines by naming two or more figures (핵심 지표는 매출, 대여 건수, 미반납
+    건수이다), each the one valid metric of its name or a definition of it the document
+    reads whole (`siblings`: 미반납 건수, the rentals whose return date is empty). A question
+    saying the word asks for each. One that turns around (제외), or lists a word naming
+    no figure or several, is left as it was."""
+    if (
+        definition.structure
+        or definition.metrics
+        or definition.terms
+        or definition.usable
+        or not definition.word
+        or any(t in definition.meaning.casefold() for t in _TURNED)
+    ):
+        return definition
+    items = _listed(" ".join(definition.word.split()), definition.meaning)
+    if len(items) < 2:
+        return definition
+    canon = canonical(snapshot)
+    defined = {
+        canon(d.word): d
+        for d in siblings
+        if d.word and d.usable and d.structure and d is not definition
+    }
+    members = []
+    for item in items:
+        named = [m for m in metrics_named(snapshot, item) if m.status == "valid"]
+        if len(named) == 1:
+            members.append({"word": item, "metric": named[0].id})
+        elif not named and (own := defined.get(canon(item))) is not None:
+            members.append({"word": item, "definition": own.word})
+        else:
+            return definition
+    return definition.model_copy(update={"usable": True, "members": members})
+
+
+# Words that say a definition is the rest of another: 주요 장르를 제외한 나머지 장르.
+_THE_REST = ("제외", "나머지", "외의", "이외", "빼고", "except", "other than", "the rest")
+_OPPOSITE = {"in": "not in", "=": "!=", "not in": "in", "!=": "="}
+
+
+def by_complement(
+    snapshot: KnowledgeSnapshot,
+    definition: DocumentDefinition,
+    siblings: Sequence[DocumentDefinition],
+) -> DocumentDefinition:
+    """`definition` read as the rest of another of the document's definitions, where
+    nothing read it whole: a word saying it is all but one the document reads as one
+    condition (기타 장르: 주요 장르를 제외한 나머지 장르; 주요 장르 the categories IN
+    Action, Comedy, Drama, Family), of the same kind of thing (the last word both end
+    with: 장르), read as that condition turned (NOT IN). One naming no such definition, or
+    several, is left as it was."""
+    if (
+        definition.structure
+        or definition.metrics
+        or definition.terms
+        or definition.usable
+        or not definition.word
+        or not any(t in definition.meaning.casefold() for t in _THE_REST)
+    ):
+        return definition
+    head = definition.word.split()[-1]
+    named = [
+        d
+        for d in siblings
+        if d is not definition
+        and d.word
+        and d.usable
+        and d.structure
+        and d.word.split()[-1] == head
+        and said_at(snapshot, d.word, definition.meaning) is not None
+    ]
+    if len(named) != 1:
+        return definition
+    structure = StructuredDefinition.model_validate(named[0].structure)
+    if (
+        structure.table is None
+        or len(structure.conditions) != 1
+        or structure.comparisons
+        or structure.related_rows
+        or structure.conditions[0].op not in _OPPOSITE
+    ):
+        return definition
+    [condition] = structure.conditions
+    turned = condition.model_copy(update={"op": _OPPOSITE[condition.op]})
+    return definition.model_copy(
+        update={
+            "usable": True,
+            "structure": structure.model_copy(update={"conditions": [turned]}).model_dump(
+                mode="json"
+            ),
+        }
+    )
+
+
 def named_instances(
     snapshot: KnowledgeSnapshot, document: Document, analysis: DocumentAnalysis
 ) -> list[DocumentDefinition]:
@@ -230,7 +352,13 @@ def named_instances(
         key = word(name)
         if key in found:
             continue
-        aliases = [a for a in entity.aliases if normalized(a) not in {normalized(value), ""}]
+        aliases = list(
+            {
+                normalized(a): " ".join(a.split())
+                for a in entity.aliases
+                if normalized(a) not in {normalized(value), normalized(name), ""}
+            }.values()
+        )
         said = f"{name}({', '.join(aliases)})" if aliases else name
         found[key] = DocumentDefinition(
             word=name,
@@ -248,7 +376,9 @@ def named_instances(
             usable=True,
             structure=StructuredDefinition(
                 mapped=True,
-                code_labels=[CodeLabel(table=table, column=column, value=value, label=name)],
+                code_labels=[
+                    CodeLabel(table=table, column=column, value=value, label=name, aliases=aliases)
+                ],
             ).model_dump(mode="json"),
         )
     return list(found.values())
@@ -417,8 +547,12 @@ def _of_reads(
 ) -> DocumentDefinition:
     """A rule saying through which relation an attribute of some rows is read (대여의 지점은
     처리한 직원의 소속 매장): each read with the one relation from its rows to the column's
-    table, and the concept that column is of (route_rules applies them). A read with no
-    such relation, or several, or a column of no concept, leaves the rule unkept."""
+    table, and the concept that column is of (route_rules applies them). Of several
+    relations, the one the rule names: each table it passes through a table the rule's
+    words name (처리한 직원: the staff table, not the inventory's). A read with no such
+    relation, or several still, or a column of no concept, is left out; a rule of no read
+    left is unkept."""
+    from core.query.linking import index_for
     from core.query.plan.resolve_tables import candidate_paths
 
     bound = {
@@ -427,12 +561,20 @@ def _of_reads(
         for b in c.bindings
         if b.aligned and len(b.columns) == 1
     }
+    named = {t for t, score in index_for(snapshot).rank(definition.meaning) if score > 0}
+    joins = {j.id: j for j in snapshot.joins}
     reads = []
     for read in structure.reads:
         concept = bound.get((read.table, read.column))
         paths = candidate_paths(snapshot, read.rows, read.table)
+        if len(paths) > 1:
+            paths = tuple(
+                p
+                for p in paths
+                if (through := _through(joins, p, read.rows, read.table)) and through <= named
+            )
         if concept is None or len(paths) != 1:
-            return definition
+            continue
         reads.append({**read.model_dump(mode="json"), "via": list(paths[0]), "concept": concept})
     names = list(dict.fromkeys(" ".join(r["name"].split()) for r in reads if r["name"].strip()))
     if not reads or not names:
@@ -442,6 +584,14 @@ def _of_reads(
     return definition.model_copy(
         update={"word": ", ".join(names), "usable": True, "structure": body}
     )
+
+
+def _through(joins: dict[str, Any], path: Sequence[str], start: str, goal: str) -> set[str]:
+    """The tables a relation passes through between its rows and the column's table."""
+    tables = {
+        t for j in path if (join := joins.get(j)) for t in (join.child_table, join.parent_table)
+    }
+    return tables - {start, goal}
 
 
 def one_per_structure(
@@ -671,6 +821,10 @@ def register(
         found = one_per_structure(current, read)
         # A definition read by no structure, read by the instances it lists.
         found = [by_instances(current, analysis, d) for d in found]
+        # One read by neither, read as the figures it lists (the document's own beside).
+        found = [by_members(current, d, found) for d in found]
+        # One saying it is the rest of another (기타 장르), read as that one turned.
+        found = [by_complement(current, d, found) for d in found]
         # The instances it names (by no definition of their own): their values labelled.
         canon = canonical(current)
         said = {canon(d.word) for d in found if d.word}

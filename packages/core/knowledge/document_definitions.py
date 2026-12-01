@@ -11,7 +11,7 @@ the catalog whole: said beside an answer, never asked).
 """
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Literal
 
@@ -64,6 +64,11 @@ class DocumentDefinition(BaseModel):
     # Of no metric's word, read whole onto the catalog: a question saying it may use it as
     # the document's definition (source-based, not approved), said so.
     usable: bool = False
+    # A word the document defines as a list of figures (핵심 지표는 매출, 대여 건수, 미반납
+    # 건수): each listed word with the metric it names, or the document's own definition of
+    # it ({"word", "metric"} or {"word", "definition"}). Read by no structure: a question
+    # saying the word asks for each figure. Additive: absent, none.
+    members: list[dict[str, str]] = Field(default=[], exclude_if=lambda v: not v)
     # Why, by metric id, in the person's words (the card's and the note's).
     reasons: dict[str, str] = {}
     # The definition as a structure of the catalog (definition_structure), when read.
@@ -317,6 +322,10 @@ def _language_of(labels: Iterable[str]) -> str | None:
     return found.most_common(1)[0][0] if found else None
 
 
+def _with_aliases(label: str, aliases: list[str]) -> str:
+    return f"{label} ({', '.join(aliases)})" if aliases else label
+
+
 def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> KnowledgeSnapshot:
     """The snapshot with the code labels the documents' definitions give (a structure's
     code_labels), what an answer shows beside each code, said as the document's
@@ -333,6 +342,9 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
     # (A runner's knowledge may be none: a question it cannot answer.)
     held: list[DocumentDefinition] = getattr(snapshot, "_document_definitions", None) or []
     given: dict[tuple[str, str], tuple[str, dict[str, str]]] = {}
+    # code -> the other names the documents call it by: read beside its label (meaning),
+    # so a question saying 본점 finds 강남점's code; shown as the label alone.
+    called: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for d in held:
         if not d.structure:
             continue
@@ -341,6 +353,8 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
                 (c.table, c.column), (d.document_name or d.document_id, {})
             )
             labels.setdefault(c.value, c.label)
+            others = called[(c.table, c.column, c.value)]
+            others += [a for a in c.aliases if a not in others and a != labels[c.value]]
     if not given:
         return snapshot
     asked = question_language(question, snapshot.base_language) if question.strip() else None
@@ -356,7 +370,10 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
             document, named = found
             own = col.value_labels
             if not own:
-                labels = {v: ValueLabel(meaning=m, display=m) for v, m in named.items()}
+                labels = {
+                    v: ValueLabel(meaning=_with_aliases(m, called[(t.id, col.name, v)]), display=m)
+                    for v, m in named.items()
+                }
                 col = col.model_copy(update={"value_labels": labels})
                 said[key], changed = document, True
             elif (
