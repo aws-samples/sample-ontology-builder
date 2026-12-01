@@ -548,8 +548,9 @@ def _of_reads(
     """A rule saying through which relation an attribute of some rows is read (대여의 지점은
     처리한 직원의 소속 매장): each read with the one relation from its rows to the column's
     table, and the concept that column is of (route_rules applies them). Of several
-    relations, the one the rule names: each table it passes through a table the rule's
-    words name (처리한 직원: the staff table, not the inventory's). A read with no such
+    relations, the one the rule names: the table it passes through ranked by the rule's
+    words well ahead of the others' (처리한 직원: the staff table, not the inventory's;
+    _named_path). A read with no such
     relation, or several still, or a column of no concept, is left out; a rule of no read
     left is unkept."""
     from core.query.linking import index_for
@@ -561,18 +562,14 @@ def _of_reads(
         for b in c.bindings
         if b.aligned and len(b.columns) == 1
     }
-    named = {t for t, score in index_for(snapshot).rank(definition.meaning) if score > 0}
+    named = {t: score for t, score in index_for(snapshot).rank(definition.meaning) if score > 0}
     joins = {j.id: j for j in snapshot.joins}
     reads = []
     for read in structure.reads:
         concept = bound.get((read.table, read.column))
         paths = candidate_paths(snapshot, read.rows, read.table)
         if len(paths) > 1:
-            paths = tuple(
-                p
-                for p in paths
-                if (through := _through(joins, p, read.rows, read.table)) and through <= named
-            )
+            paths = _named_path(paths, joins, named, read.rows, read.table)
         if concept is None or len(paths) != 1:
             continue
         reads.append({**read.model_dump(mode="json"), "via": list(paths[0]), "concept": concept})
@@ -584,6 +581,34 @@ def _of_reads(
     return definition.model_copy(
         update={"word": ", ".join(names), "usable": True, "structure": body}
     )
+
+
+# How far ahead of the next the relation a rule's words name must be to be the one it means.
+NAMED_AHEAD = 1.5
+
+
+def _named_path(
+    paths: Sequence[tuple[str, ...]],
+    joins: dict[str, Any],
+    named: dict[str, float],
+    start: str,
+    goal: str,
+) -> tuple[tuple[str, ...], ...]:
+    """Of several relations, the one the rule's words name: each scored by the least its
+    words rank a table it passes through (`named`), kept when NAMED_AHEAD of the next."""
+    scored = sorted(
+        (
+            (min((named.get(t, 0.0) for t in through), default=0.0), p)
+            for p in paths
+            if (through := _through(joins, p, start, goal))
+        ),
+        key=lambda x: -x[0],
+    )
+    if not scored or scored[0][0] <= 0:
+        return ()
+    if len(scored) > 1 and scored[0][0] < NAMED_AHEAD * scored[1][0]:
+        return ()
+    return (scored[0][1],)
 
 
 def _through(joins: dict[str, Any], path: Sequence[str], start: str, goal: str) -> set[str]:
