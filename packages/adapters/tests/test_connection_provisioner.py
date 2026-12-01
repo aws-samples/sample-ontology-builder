@@ -44,6 +44,7 @@ class World:
         self.secrets: dict[str, str] = {}
         self.calls: list[str] = []
         self.fail: str = ""  # an operation that raises AccessDenied
+        self.unseen = 0  # looks at a catalog just made that do not find it yet
         self.n = 0
 
     def id(self, prefix: str) -> str:
@@ -212,6 +213,17 @@ class Athena:
         }
 
     def get_data_catalog(self, Name):
+        if self.w.unseen:  # just made: not found for a moment
+            self.w.unseen -= 1
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "InvalidRequestException",
+                        "Message": f"DataCatalog {Name} was not found.",
+                    }
+                },
+                "op",
+            )
         if Name not in self.w.catalogs:
             raise ClientError(
                 {"Error": {"Code": "InvalidRequestException", "Message": "Catalog not found"}}, "op"
@@ -420,3 +432,11 @@ def test_each_engine_is_read_through_its_glue_connection_type(engine, glue_type)
     store.put(c)
     assert provisioner.provision(c).status == "ready"
     assert w.connections["knoria-apne2-conn-c0ffee12"]["ConnectionType"] == glue_type
+
+
+def test_a_catalog_not_found_at_once_after_it_is_made_is_waited_for():
+    w, store, provisioner = made()
+    w.unseen = 2
+    c = connection()
+    store.put(c)
+    assert provisioner.provision(c).status == "ready"

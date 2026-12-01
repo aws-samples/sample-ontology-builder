@@ -68,6 +68,7 @@ SYSTEM_SCHEMAS = frozenset(
     }
 )
 CATALOG_WAIT = 600  # s: Athena's stack took 131-201 s (2026-12-01)
+CATALOG_SEEN = 120  # s: a catalog just made is not found by its name for a moment
 ROLE_SETTLE = 10  # s: a new role is seen by Lambda and Athena after a few seconds
 
 
@@ -479,7 +480,14 @@ class Provisioner:
         self._made(c, Made(kind="catalog", id=names.catalog, detail={"stack": names.stack}))
         started = time.monotonic()
         while True:
-            got = self._athena.get_data_catalog(Name=names.catalog)["DataCatalog"]
+            try:
+                got = self._athena.get_data_catalog(Name=names.catalog)["DataCatalog"]
+            except ClientError as error:
+                # Just made, it is not found for a moment (2026-12-01: at once, then made).
+                if not _absent(error) or time.monotonic() - started > CATALOG_SEEN:
+                    raise
+                self._sleep(5)
+                continue
             status = got.get("Status", "")
             if status == "CREATE_COMPLETE" or (not status and got.get("Type") == "FEDERATED"):
                 break
