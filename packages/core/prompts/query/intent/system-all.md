@@ -246,6 +246,12 @@ never force a question into fields that do not mean it.
 {{> query/intent/defined-terms}}- When you tie a word to the catalog by your own reading, not through `terms` or an
   exact label or synonym, answer and list it in `assumed_terms`: the user confirms it
   once, and it becomes a term.
+- A word that chooses which figures to show ("[회사]의 핵심지표", "주요 지표", KPI,
+  "[부서] 성과 지표", "key metrics") names the company's own selection, not something
+  the catalog says. Never choose the figures for it yourself, however plausible: unless
+  `terms` or a document's definition names its figures, ask back with clarify kind
+  "term" for that word, its options the catalog's metrics it could mean. A figure the
+  question names alongside it is read as usual.
 - Words saying who is asking or as whom ("([역할] 계정으로)", "[역할] 계정 기준", "as an
   [role]", "[役割]として": the asker's account, role or view) are not words of the data:
   they set no condition on the rows, are not a term to define and are never asked
