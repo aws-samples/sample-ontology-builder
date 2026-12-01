@@ -38,7 +38,7 @@ PLAIN = snapshot(
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
 # test_intent_join_catalog; it has no live-model prompt-ab comparison.
 BEFORE = {
-    intent: "a48924e7aa0a39a43cd75800c73c2e50a723869178dfa2ed55bbfc553f80bf72",
+    intent: "cfbfc69e868df6d039e3eb67ba7961f5d8f32e5c0c89df27bee0efbb2fa17d3d",
     sparql: "b277a47d04d6ccdf36907b2a2212505efaff76c0f10d1ead2b6167ca37695fd7",
     direct: "2b0eb8a03917df7bc35ccbd48babd09857e84a7aa2ab1a381ac95ddbfce811ab",
 }
