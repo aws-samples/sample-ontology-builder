@@ -502,6 +502,10 @@ class ProjectGraph:
                             "analysis_version",
                             "content_version",
                             "source",
+                            # Its words' languages (ready, preparing): a fragment made before
+                            # its forms were written is made again once they are (a language
+                            # added is translated after the knowledge's versions publish).
+                            "texts",
                         },
                     ),
                     active.version if active else None,
