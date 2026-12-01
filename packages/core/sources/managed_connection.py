@@ -266,11 +266,14 @@ def choose_subnet(db: Database) -> Subnet:
     return next((s for s in pool if _nat(s)), pool[0])
 
 
-def plan(db: Database, secret: SecretCandidate | None, *, connector_group: str) -> Plan:
+def plan(
+    db: Database, secret: SecretCandidate | None, *, connector_group: str, own_prefix: str
+) -> Plan:
     """The checklist of connecting `db` from a connector in `choose_subnet`: the DB's port
     from it, each service it reaches, and the secret it reads, each with the change that
     makes it hold, for the person to agree to. `connector_group` is the name the change
-    says (the group is made with the connection)."""
+    says (the group is made with the connection); a secret is Knoria's own (read with no
+    consent) only under `own_prefix`, the install's connections' (Names.prefix)."""
     subnet = choose_subnet(db)
     net = db.network
     checks: list[Check] = []
@@ -358,7 +361,7 @@ def plan(db: Database, secret: SecretCandidate | None, *, connector_group: str) 
             )
     if secret is None:
         checks.append(Check(code="secret", ok=False, reason="none"))
-    elif secret.origin == "managed" or not secret.name.startswith("knoria-"):
+    elif secret.origin == "managed" or not secret.name.startswith(f"{own_prefix}-"):
         checks.append(
             Check(
                 code="secret",
