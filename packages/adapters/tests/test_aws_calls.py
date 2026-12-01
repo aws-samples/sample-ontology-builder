@@ -31,6 +31,7 @@ SERVICES = [
     "rds",
     "redshift",
     "redshift-serverless",
+    "cloudformation",
 ]
 
 

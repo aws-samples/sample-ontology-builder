@@ -45,6 +45,7 @@ class World:
         self.calls: list[str] = []
         self.fail: str = ""  # an operation that raises AccessDenied
         self.unseen = 0  # looks at a catalog just made that do not find it yet
+        self.rolled = False  # Athena's stack rolled back (the catalog never made)
         self.n = 0
 
     def id(self, prefix: str) -> str:
@@ -259,6 +260,26 @@ class Secrets:
         del self.w.secrets[SecretId]
 
 
+class Cfn:
+    """Athena's stack, as CloudFormation says it: not made, or rolled back (w.rolled)."""
+
+    def __init__(self, w: World) -> None:
+        self.w = w
+
+    def describe_stacks(self, StackName):
+        if not self.w.rolled:
+            raise error("ValidationError")
+        return {"Stacks": [{"StackStatus": "ROLLBACK_COMPLETE"}]}
+
+    def describe_stack_events(self, StackName):
+        reason = "User: x is not authorized to perform: cloudformation:CreateChangeSet"
+        return {
+            "StackEvents": [
+                {"ResourceStatus": "CREATE_IN_PROGRESS", "ResourceStatusReason": reason}
+            ]
+        }
+
+
 class Session:
     def __init__(self, w: World) -> None:
         self.clients = {
@@ -267,6 +288,7 @@ class Session:
             "glue": Glue(w),
             "athena": Athena(w),
             "secretsmanager": Secrets(w),
+            "cloudformation": Cfn(w),
         }
 
     def client(self, name: str) -> Any:
@@ -440,3 +462,13 @@ def test_a_catalog_not_found_at_once_after_it_is_made_is_waited_for():
     c = connection()
     store.put(c)
     assert provisioner.provision(c).status == "ready"
+
+
+def test_a_stack_athena_rolled_back_fails_the_catalog_at_once_and_says_so(caplog):
+    w, store, provisioner = made()
+    w.unseen, w.rolled = 100, True  # the catalog never shows; its stack rolled back
+    c = connection()
+    store.put(c)
+    done = provisioner.provision(c)
+    assert done.status == "failed" and done.error == "catalog:stack_failed"
+    assert "CreateChangeSet" in caplog.text
