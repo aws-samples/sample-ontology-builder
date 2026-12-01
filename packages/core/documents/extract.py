@@ -549,6 +549,7 @@ def validate(
                 evidence=found,
             )
         )
+    statements += heading_definitions(segments, statements, prefix)
     return Validated(
         summary=extraction.summary,
         entities=list(entities.values()),
@@ -558,3 +559,58 @@ def validate(
         relation_proposals=list(proposals.values()),
         rejected=rejected,
     )
+
+
+# A heading's number ("3.", "3.1", "III.", "가.") before its words.
+_HEADING_NUMBER = re.compile(r"^\s*(?:#+\s*)?(?:[0-9]+(?:\.[0-9]+)*\.?|[IVXivx]+\.|[가-힣]\.)\s*")
+# An item's own word before its definition: "[A]: …" at a line's start (a bullet's mark aside).
+_ITEM = re.compile(r"^\s*(?:[-*•\uf0b7]\s*)?([^:\uff1a\n]{1,40}?)\s*[:\uff1a]\s*\S")
+
+
+def heading_definitions(
+    segments: list[Segment], statements: list[DocumentStatement], prefix: str
+) -> list[DocumentStatement]:
+    """What a document's layout defines, the reading aside: a section whose heading is over
+    two or more items each written "[A]: …", each a word the reading defined (a definition
+    or a metric of that word, anywhere in the document: its pages and its sections say the
+    same words), defines the heading's word as those items ("3. 핵심 지표" over 매출, 대여
+    건수, 미반납 건수). Its quote is the heading. Not made when the reading already defines
+    the heading's word; a heading over items no statement defines (a topic's, "1. 목적")
+    defines nothing."""
+    terms = {s.term.strip() for s in statements if s.kind in ("definition", "metric") and s.term}
+    made: list[DocumentStatement] = []
+    for segment in segments:
+        title = (segment.title or "").strip()
+        if segment.kind != "section" or not title:
+            continue
+        word = _HEADING_NUMBER.sub("", title).strip()
+        if not word or word in terms:
+            continue
+        items = []
+        for line in segment.text.splitlines():
+            found = _ITEM.match(line)
+            if found and found.group(1).strip() in terms:
+                items.append(found.group(1).strip())
+        items = list(dict.fromkeys(items))
+        quote = locate(segment, title)
+        if len(items) < 2 or quote is None:
+            continue
+        made.append(
+            DocumentStatement(
+                id=f"{prefix}h{segment.index}",
+                kind="definition",
+                term=word,
+                text=f"{word}{_topic(word)} {', '.join(items)}이다.",
+                evidence=quote,
+            )
+        )
+        terms.add(word)
+    return made
+
+
+def _topic(word: str) -> str:
+    """The topic particle a Korean word takes: 은 after a final consonant, else 는."""
+    last = word.strip()[-1:] or "a"
+    if "가" <= last <= "힣":
+        return "은" if (ord(last) - 0xAC00) % 28 else "는"
+    return "은(는)"
