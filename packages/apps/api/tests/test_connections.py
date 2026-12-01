@@ -273,3 +273,20 @@ def test_an_install_without_the_functions_offers_no_connection(client, app, proj
         ).status_code
         == 404
     )
+
+
+def test_a_plan_needs_no_password_and_a_start_without_one_is_refused(
+    client, project_id, as_user, service
+):
+    planned = {"kind": "aurora", "identifier": "dvd", "new_secret": {"username": "reader"}}
+    plan = client.post(
+        f"/projects/{project_id}/connections/plan", json=planned, headers=as_user("alice")
+    )
+    assert plan.status_code == 200 and [c["kind"] for c in plan.json()["changes"]] == ["db_rule"]
+    refused = client.post(
+        f"/projects/{project_id}/connections",
+        json={**planned, "consents": plan.json()["changes"]},
+        headers=as_user("alice"),
+    )
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "no_secret"
+    assert service.calls == []

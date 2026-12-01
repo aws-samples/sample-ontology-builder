@@ -10762,7 +10762,10 @@ export interface components {
         NewSecret: {
             /** Username */
             username: string;
-            /** Password */
+            /**
+             * Password
+             * @default
+             */
             password: string;
         };
         /** Note */

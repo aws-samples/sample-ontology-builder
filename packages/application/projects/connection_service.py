@@ -40,7 +40,8 @@ class ProvisionerCall(Protocol):
 
 class NewSecret(BaseModel):
     username: str = Field(min_length=1, max_length=128)
-    password: str = Field(min_length=1, max_length=512, repr=False)
+    # Asked only to start: a plan needs to know a new user is made, never its password.
+    password: str = Field(default="", max_length=512, repr=False)
 
 
 class Picked(BaseModel):
@@ -120,7 +121,7 @@ class ConnectionService:
         one, and the provisioner started."""
         db, found = self.plan(picked)
         secret = self._secret(db, picked)
-        if secret is None:
+        if secret is None or (picked.new_secret is not None and not picked.new_secret.password):
             raise ConnectionRefused("no_secret")
         missing = [c for c in found.changes if not any(_same(c, a) for a in picked.consents)]
         if missing:
