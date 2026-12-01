@@ -2483,14 +2483,19 @@ test('a role the provisioner makes carries the boundary, and it passes only its 
       JSON.stringify(p.Properties.Roles).includes('ManagedConnectionsProvisionerServiceRole'),
     )
     .flatMap((p) => p.Properties.PolicyDocument.Statement);
-  const create = policies.find((s) => [s.Action].flat().includes('iam:CreateRole'));
-  expect(JSON.stringify(create.Resource)).toContain(':role/knoria-apne2-conn-*');
-  expect(JSON.stringify(create.Condition)).toContain('iam:PermissionsBoundary');
+  const role = policies.find((s) => [s.Action].flat().includes('iam:CreateRole'));
+  expect(JSON.stringify(role.Resource)).toContain(':role/knoria-apne2-conn-*');
+  expect(JSON.stringify(role.Condition)).toContain('iam:PermissionsBoundary');
   const pass = policies.find((s) => [s.Action].flat().includes('iam:PassRole'));
   expect(JSON.stringify(pass.Resource)).toContain(':role/knoria-apne2-conn-*-connector');
   expect(pass.Condition).toEqual({
     StringEquals: { 'iam:PassedToService': 'lambda.amazonaws.com' },
   });
+  const create = policies.find((s) => [s.Action].flat().includes('lambda:CreateFunction'));
+  expect(create.Condition).toEqual({
+    'ForAnyValue:StringEquals': { 'aws:CalledVia': 'cloudformation.amazonaws.com' },
+  });
+  expect(policies.some((s) => [s.Action].flat().includes('lambda:UpdateFunctionCode'))).toBe(false);
   const deleteGroup = policies.find((s) => [s.Action].flat().includes('ec2:DeleteSecurityGroup'));
   expect(deleteGroup.Condition).toEqual({
     StringEquals: { 'aws:ResourceTag/knoria:install': 'apne2' },

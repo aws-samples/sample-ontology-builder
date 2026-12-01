@@ -356,6 +356,9 @@ export class ManagedConnections extends Construct {
         ],
         resources: [`arn:aws:cloudformation:${region}:${account}:stack/${stacks}/*`],
       }),
+      // Only through Athena's stack: the provisioner may not make or change a function of
+      // its own code under the prefix (one that would read any secret the boundary lets a
+      // connector role read).
       new PolicyStatement({
         actions: [
           'lambda:CreateFunction',
@@ -365,6 +368,9 @@ export class ManagedConnections extends Construct {
           'lambda:TagResource',
         ],
         resources: [`arn:aws:lambda:${region}:${account}:function:${functions}`],
+        conditions: {
+          'ForAnyValue:StringEquals': { 'aws:CalledVia': 'cloudformation.amazonaws.com' },
+        },
       }),
       new PolicyStatement({
         actions: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer'],
