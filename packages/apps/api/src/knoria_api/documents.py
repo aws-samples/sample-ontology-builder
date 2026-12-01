@@ -496,7 +496,9 @@ def start_document_translations(
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     if len(knowledge_languages(projects, project_id)) < 2:
         raise HTTPException(409, "기본 언어 말고는 만들 언어가 없어 번역할 것이 없습니다.")
-    request.app.state.document_translations(project_id)
+    # Every analyzed document looked at: words a release added since are missing on
+    # documents their records say ready.
+    request.app.state.document_translations(project_id, every=True)
 
 
 @router.get("/{document_id}")

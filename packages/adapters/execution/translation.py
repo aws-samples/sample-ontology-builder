@@ -23,11 +23,18 @@ def document_translation_starter(function_name: str) -> Callable[..., None]:
     """Start round `round_` (0: a new job) of `project_id`'s document translation in the
     worker named (application.documents.document_translation); none named starts nothing."""
 
-    def start(project_id: str, round_: int = 0) -> None:
+    def start(project_id: str, round_: int = 0, *, every: bool = False, after: str = "") -> None:
+        # `every`: a person's retry, every analyzed document looked at (words a release
+        # added since are missing on documents their records say ready), from `after` on.
         if function_name:
             lambdas.start(
                 function_name,
-                {"action": "translate_documents", "project_id": project_id, "round": round_},
+                {
+                    "action": "translate_documents",
+                    "project_id": project_id,
+                    "round": round_,
+                    **({"every": True, "after": after} if every else {}),
+                },
             )
 
     return start

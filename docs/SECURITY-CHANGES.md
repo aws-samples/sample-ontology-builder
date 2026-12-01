@@ -189,7 +189,7 @@
 - **고객 소유물**: DB, DB의 SG, 기존 비밀은 바꾸거나 지우지 않는다. 예외는 동의한 규칙 하나와, 동의를 받고 읽는 비밀이다.
   동의마다 문구와 대상을 연결 기록(`MANAGED_CONNECTION#`)에 남긴다.
 - **남는 위험(provisioner가 뚫렸을 때)**: boundary가 비밀 읽기를 `*`로 허용하므로, provisioner가 접두어 역할에 아무 비밀의 ARN을 적은 정책을 붙일 수 있다.
-  - 그 역할로 코드를 돌리는 길은 막았다. `lambda:CreateFunction` 등은 `aws:CalledVia = cloudformation.amazonaws.com`일 때만 되므로, provisioner가 직접 만들지 못하고 Athena의 스택만 함수를 만든다. 이미지는 Athena의 것이고, `UpdateFunctionCode`는 주지 않는다.
+  - 그 역할로 코드를 돌리는 길은 막았다. `lambda:CreateFunction` 등은 `aws:CalledVia`가 Athena 또는 CloudFormation일 때만 되므로(Athena가 먼저 호출자로 함수를 확인한다: 2026-12-01 시험), provisioner가 직접 만들지 못하고 Athena의 스택만 함수를 만든다. 이미지는 Athena의 것이고, `UpdateFunctionCode`는 주지 않는다.
   - 인라인 정책에는 비밀 ARN 하나만 적는다. 이것은 코드(`connector_policy`)와 그 테스트가 지킨다. IAM으로는 강제할 수 없다.
   - provisioner는 Owner가 시작한 API 호출로만 불린다.
 - **시험**: §2 시험(`docs/local/jdbc-provision/SPIKE.md`). rollback-check 44/44(배포된 c9ee88e78이 이 트리가 쓴 managed 소스와 연결 기록을 읽음). CDK 테스트가 두 역할의 권한을 `docs/narrow-roles.json`과 같게 묶는다.

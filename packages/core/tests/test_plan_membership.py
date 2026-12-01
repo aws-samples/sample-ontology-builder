@@ -735,3 +735,33 @@ def test_a_measure_condition_on_the_category_is_still_not_read():
     with pytest.raises(PlanRefusal) as caught:
         ran(spec=spec.model_copy(update={"measures": [measure]}))
     assert_unsupported(caught)
+
+
+def _nodes(tree, kind):
+    """Every node of a described plan of `kind`, through inputs, parts and lookups."""
+    found, stack = [], [tree]
+    while stack:
+        node = stack.pop()
+        if node.get("node") == kind:
+            found.append(node)
+        stack.extend(n for k in ("input",) if isinstance(node.get(k), dict) for n in [node[k]])
+        stack.extend(node.get("parts", []))
+        stack.extend(node.get("lookups", []))
+    return found
+
+
+def test_the_described_plan_says_its_kept_categories_and_what_its_totals_carry():
+    """The plan as the web draws it: the kept categories' conditions on the membership, and
+    what its totals carry (the subset's two totals, else the unclassified count)."""
+    kept_plan = ran(spec=asked(filters=kept("Alpha", "Beta")))[0].explain_json
+    [rows] = _nodes(kept_plan, "MembershipRows")
+    [totals] = _nodes(kept_plan, "MembershipTotals")
+    [said] = rows["kept_categories"]
+    assert C in said and "name in" in said and "Alpha" in said and "Beta" in said
+    assert totals["carries"] == "distinct and summed counts of the kept categories"
+    plain = ran()[0].explain_json
+    [rows] = _nodes(plain, "MembershipRows")
+    [totals] = _nodes(plain, "MembershipTotals")
+    assert "kept_categories" not in rows
+    assert totals["carries"] == "unclassified count"
+    assert (totals["category"], totals["measure"]) == ("d0", "m0")

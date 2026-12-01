@@ -351,3 +351,25 @@ def test_cursor_rejects_changed_selected_publication_but_not_counter_updates(sto
     store.publish(doc, analysis, segments)
     with pytest.raises(ExpansionConflict, match="publication changed"):
         store.page("p", first["next"])
+
+
+def test_a_named_things_name_in_another_language_is_its_nodes_form_beside_its_own():
+    """2026-12-01, a choice of the user's: 매출 on an English screen reads "Revenue (매출)";
+    the name the document wrote stays the node's own."""
+    from core.knowledge.model import TextForm
+
+    doc, analysis, segments = data()
+    analysis = analysis.model_copy(
+        update={
+            "document_texts": {
+                "entity/a/name": {
+                    "en": TextForm(description="Product Alpha", basis="b", origin="generated")
+                },
+            }
+        }
+    )
+    nodes = {n.label: n for n in build(doc, analysis, segments).nodes}
+    assert nodes["Product A"].i18n["en"].label == "Product Alpha"
+    assert nodes["Feature B"].i18n == {}
+    # A type keeps its own forms as before.
+    assert nodes["Concept 0"].kind == "concept"

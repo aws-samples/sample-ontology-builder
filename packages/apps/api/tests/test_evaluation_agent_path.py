@@ -652,8 +652,8 @@ def test_a_candidate_s_knowledge_is_read_apart_from_the_stored_version_s(app):
     agent = EvaluationAgent(app, app.state.connection_settings)
     version = SimpleNamespace(project_id="p", version=3, snapshot_key="k")
     snapshot = SimpleNamespace(model_dump_json=lambda: "{}")
-    base = SimpleNamespace(case_served=False, case_snapshot=snapshot)
-    candidate = SimpleNamespace(case_served=True, case_snapshot=snapshot)
+    base = SimpleNamespace(case_served=False, case_changed=False, case_snapshot=snapshot)
+    candidate = SimpleNamespace(case_served=True, case_changed=True, case_snapshot=snapshot)
     first = SimpleNamespace(project_id="p", id="r1")
     other = SimpleNamespace(project_id="p", id="r2")
     stored = agent._reads(base, first, version)
@@ -861,3 +861,33 @@ def test_a_turn_answering_past_a_part_s_settled_card_is_graded_answered(
     before = run["results"][0]["before"]
     assert before["status"] == "answered", before
     assert "236" in before["message"] and "어느 범위" not in before["message"]
+
+
+def test_an_ablation_with_a_candidate_reads_the_candidates_knowledge_apart(app):
+    """Both sides of an ablated candidate run serve their own snapshot: the base's ablated
+    (a definition of 120 or more), the candidate's ablated and changed (150 or more). The
+    candidate's tools read the base's under one key before (synthetic, reported)."""
+    from types import SimpleNamespace
+
+    from knoria_api.evaluation_agent import EvaluationAgent
+
+    agent = EvaluationAgent(app, app.state.connection_settings)
+    version = SimpleNamespace(project_id="p", version=3, snapshot_key="k")
+    run = SimpleNamespace(project_id="p", id="r1")
+    base = SimpleNamespace(
+        case_served=True,
+        case_changed=False,
+        case_snapshot=SimpleNamespace(model_dump_json=lambda: '{"threshold": 120}'),
+    )
+    candidate = SimpleNamespace(
+        case_served=True,
+        case_changed=True,
+        case_snapshot=SimpleNamespace(model_dump_json=lambda: '{"threshold": 150}'),
+    )
+    read_base = agent._reads(base, run, version)
+    read_candidate = agent._reads(candidate, run, version)
+    assert read_candidate is not read_base
+    assert read_base.artifacts.get_json("k") == '{"threshold": 120}'
+    assert read_candidate.artifacts.get_json("k") == '{"threshold": 150}'
+    # Each side keeps its own reads across its cases.
+    assert agent._reads(candidate, run, version) is read_candidate
