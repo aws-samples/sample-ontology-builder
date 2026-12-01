@@ -7,6 +7,7 @@ import {
 } from 'aws-cdk-lib/aws-lambda';
 import { createHash } from 'node:crypto';
 import { connectionSettings } from '../constructs/connection-settings.js';
+import { ManagedConnections } from '../constructs/managed-connections.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -2213,6 +2214,17 @@ export class AppStack extends Stack {
     // Connection tests, catalog captures and measured edits reach customer accounts
     // through the worker.
     apiFunction.addEnvironment('KNORIA_SOURCE_FUNCTION_NAME', worker.functionName);
+    // JDBC connections Knoria makes in this account (way B): their own functions and roles,
+    // an install's only (their names are under its id).
+    if (names.id !== undefined) {
+      new ManagedConnections(this, 'ManagedConnections', {
+        installId: names.id,
+        repoRoot: props.repoRoot,
+        table: props.table,
+        workerRole,
+        api: apiFunction,
+      });
+    }
     worker.addEnvironment(
       'KNORIA_TRUSTED_ROLES',
       Object.entries(props.trustedRoles ?? {})

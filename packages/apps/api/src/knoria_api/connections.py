@@ -7,7 +7,7 @@ consent); following one, any editor. A connection is a source once saved (source
 `managed_connection`); removing the source removes it (source_deletion.py).
 """
 
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/projects/{project_id}/connections", tags=["connectio
 
 
 def _service(request: Request) -> ConnectionService:
-    found: Any = getattr(request.app.state, "connections", None)
+    found: ConnectionService | None = getattr(request.app.state, "connections", None)
     if found is None:
         raise HTTPException(404, "이 설치에서는 Knoria가 연결을 만들지 않습니다.")
     return found

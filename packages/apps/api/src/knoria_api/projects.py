@@ -240,7 +240,7 @@ def delete_project(
     # first, from their records: erased with the project, a record would leave them made.
     managed = getattr(state, "connections", None)
     left = [c for c in managed.list(project_id) if c.status != "deleted"] if managed else []
-    if left:
+    if managed is not None and left:
         for connection in left:
             if connection.status not in ("deleting", "provisioning"):
                 managed.remove(project_id, connection.id, by_source=True)
