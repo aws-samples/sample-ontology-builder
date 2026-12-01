@@ -365,7 +365,7 @@ export class ManagedConnections extends Construct {
         ],
         resources: [`arn:aws:cloudformation:${region}:${account}:stack/${stacks}/*`],
       }),
-      // Only through Athena's stack: the provisioner may not make or change a function of
+      // Only through Athena and its stack: the provisioner may not make or change a function of
       // its own code under the prefix (one that would read any secret the boundary lets a
       // connector role read).
       new PolicyStatement({
@@ -378,7 +378,10 @@ export class ManagedConnections extends Construct {
         ],
         resources: [`arn:aws:lambda:${region}:${account}:function:${functions}`],
         conditions: {
-          'ForAnyValue:StringEquals': { 'aws:CalledVia': 'cloudformation.amazonaws.com' },
+          // Athena looks at the function as the caller first, then its stack makes it.
+          'ForAnyValue:StringEquals': {
+            'aws:CalledVia': ['athena.amazonaws.com', 'cloudformation.amazonaws.com'],
+          },
         },
       }),
       new PolicyStatement({
