@@ -348,6 +348,64 @@ def for_questions(
     return [*still_held(snapshot, held), *adopted(snapshot)]
 
 
+def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> bool:
+    """Whether everything the definition reads is in `snapshot`, a person's view of the
+    knowledge (firewall.visible: the tables and columns their scope lets them read): its
+    structure's table and column, each condition, comparison, related row, code label and
+    route (its rows, its column and every join of its relation), and the metrics it lists.
+    One reading anything else is not theirs to read with: its conditions would count by a
+    column they cannot read, its labels name values of one (2026-12-02, A4)."""
+    columns = {t.id: {c.name for c in t.columns} for t in snapshot.tables}
+    joins = {j.id for j in snapshot.joins}
+    metrics = {m.id for m in snapshot.metrics}
+
+    def seen(table: Any, *names: Any) -> bool:
+        return table in columns and all(n in columns[table] for n in names if n)
+
+    s: dict[str, Any] = definition.structure or {}
+    if s.get("table") and not seen(s["table"], s.get("column")):
+        return False
+    if not all(seen(c.get("table"), c.get("column")) for c in s.get("conditions") or []):
+        return False
+    if not all(
+        seen(c.get("table"), c.get("column"), c.get("other")) for c in s.get("comparisons") or []
+    ):
+        return False
+    for r in s.get("related_rows") or []:
+        if not seen(r.get("table"), r.get("time_column")) or not all(
+            seen(c.get("table"), c.get("column")) for c in r.get("conditions") or []
+        ):
+            return False
+    if not all(seen(c.get("table"), c.get("column")) for c in s.get("code_labels") or []):
+        return False
+    for read in s.get("reads") or []:
+        if not (
+            seen(read.get("rows"))
+            and seen(read.get("table"), read.get("column"))
+            and all(j in joins for j in read.get("via") or [])
+        ):
+            return False
+    return all(m["metric"] in metrics for m in definition.members if m.get("metric"))
+
+
+def scoped(
+    snapshot: KnowledgeSnapshot, held: Sequence[DocumentDefinition]
+) -> tuple[KnowledgeSnapshot, list[DocumentDefinition]]:
+    """A person's view and the documents' definitions they are read with (for_questions),
+    of what the view holds only (within_view); the terms adopted from one it does not hold
+    are taken out of the view too, their words naming what it reads."""
+    kept = [d for d in for_questions(snapshot, held) if within_view(snapshot, d)]
+    terms = [
+        t
+        for t in snapshot.terms
+        if t.document_definition is None
+        or within_view(snapshot, DocumentDefinition.model_validate(t.document_definition))
+    ]
+    if len(terms) != len(snapshot.terms):
+        snapshot = snapshot.model_copy(update={"terms": terms})
+    return snapshot, kept
+
+
 def _language_of(labels: Iterable[str]) -> str | None:
     """The language most of the labels are written in, none when it is not told."""
     found = Counter(lang for lang in map(label_language, labels) if lang)
