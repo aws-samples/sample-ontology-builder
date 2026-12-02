@@ -71,7 +71,8 @@ def test_a_document_finds_the_units_sharing_a_name_a_term_or_the_data_by_their_k
         name: keys({"fragments": connection_fragments(fragments), "links": None})
         for name, fragments in units().items()
     }
-    assert ("namesake", "team", "라이브운영팀") in keyed["a"]
+    # By its name, of whatever kind (a namesake joined may be of a kind folded into its).
+    assert ("namesake", "라이브운영팀") in keyed["a"]
     assert ("term", "활성사용자") in keyed["b"]  # normalized
     assert ("data", ROW.id) in keyed["b"]
     # b shares the row and the term with a, c the team's name and the term; d nothing.

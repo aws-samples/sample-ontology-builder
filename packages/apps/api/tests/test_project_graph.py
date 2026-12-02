@@ -303,6 +303,93 @@ def test_one_team_named_in_two_documents_is_a_candidate_until_an_editor_decides(
     assert identity() == [("candidate", "same-concept-and-name")]
 
 
+def test_two_documents_saying_the_same_of_a_team_are_shown_one_team_until_an_editor_says_two(
+    app, client, as_user
+):
+    from core.documents.model import Attribute, DocumentEntity
+
+    project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+
+    def seed_said(id, text, attributes):
+        seed(app, project, id=id, text=text)
+        quote = "라이브운영팀"
+        start = text.index(quote)
+
+        def at(words):
+            begin = text.index(words)
+            return Evidence(segment=0, start=begin, end=begin + len(words), quote=words)
+
+        save_analysis(
+            app.state.document_files,
+            DocumentAnalysis(
+                project_id=project,
+                document_id=id,
+                version=1,
+                content_version=1,
+                created_at=datetime.now(UTC),
+                model="already-stored",
+                prompt_version="already-stored",
+                entities=[
+                    DocumentEntity(
+                        id="e1",
+                        name=quote,
+                        concept="team",
+                        mentions=[
+                            Evidence(segment=0, start=start, end=start + len(quote), quote=quote)
+                        ],
+                        attributes=[
+                            Attribute(name=name, value=value, evidence=at(value))
+                            for name, value in attributes
+                        ],
+                    )
+                ],
+            ),
+        )
+
+    seed_said("memo", "라이브운영팀 담당: 결제 서비스.", [("담당", "결제 서비스")])
+    seed_said("plan", "라이브운영팀은 결제 서비스를 맡는다.", [("담당", "결제 서비스")])
+    seed_said("note", "라이브운영팀 담당: 정산 서비스.", [("담당", "정산 서비스")])
+    root = f"/projects/{project}/knowledge/project-graph"
+    client.post(root + "/refresh", json={}, headers=as_user("alice")).raise_for_status()
+    teams = client.get(root, params={"kind": "entity"}, headers=as_user("alice")).json()["nodes"]
+    ids = sorted(n["id"] for n in teams if n["label"] == "라이브운영팀")
+    assert len(ids) == 3
+
+    def identities(node):
+        links = client.get(root, params={"node": node}, headers=as_user("alice")).json()["links"]
+        return {
+            (frozenset((e["subject"], e["object"])), e["judgment"], e["basis"])
+            for e in links
+            if e["kind"] == "entity_identity"
+        }
+
+    def document_of(node):
+        found = client.get(root, params={"node": node}, headers=as_user("alice")).json()
+        [shown] = [n for n in found["nodes"] if n["id"] == node]
+        return shown["provenance"][0]["document_id"]
+
+    by = {document_of(id): id for id in ids}
+    memo, plan, note = by["memo"], by["plan"], by["note"]
+    # The two saying the same of it are one, read from either; the one saying otherwise
+    # (an attribute of the same name) stays a candidate, never joined.
+    joined = (frozenset((memo, plan)), "confirmed", "same-name-and-attribute")
+    candidate = (frozenset((memo, note)), "candidate", "same-concept-and-name")
+    assert identities(memo) == {joined, candidate}
+    assert joined in identities(plan)
+    entities = client.get(root, params={"node": memo}, headers=as_user("alice")).json()
+    assert any(set(members) == {memo, plan} for members in entities["representatives"].values())
+    # An editor's word undoes the join.
+    body = {"subject": memo, "object": plan, "judgment": "distinct"}
+    decided = client.post(root + "/identities", json=body, headers=as_user("alice"))
+    assert decided.status_code == 200, decided.text
+    assert identities(memo) == {
+        (frozenset((memo, plan)), "distinct", "person-decision"),
+        candidate,
+    }
+
+
 def test_every_namesake_is_shown_however_many_documents_name_it(app, client, as_user):
     project = client.post("/projects", json={"name": "Graph"}, headers=as_user("alice")).json()[
         "id"
