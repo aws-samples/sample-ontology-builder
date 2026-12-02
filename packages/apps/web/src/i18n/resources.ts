@@ -13,6 +13,7 @@ import koSourceContext from './locales/ko/sourceContext';
 import koServer from './locales/ko/server';
 import koRefusals from './locales/ko/refusals';
 import koPrompts from './locales/ko/prompts';
+import koConnections from './locales/ko/connections';
 
 export const ko = {
   refusals: koRefusals,
@@ -30,6 +31,7 @@ export const ko = {
   review: koReview,
   evaluation: koEvaluation,
   prompts: koPrompts,
+  connections: koConnections,
 };
 
 /** Korean, always here (it is also what every other language's keys are typed by); the

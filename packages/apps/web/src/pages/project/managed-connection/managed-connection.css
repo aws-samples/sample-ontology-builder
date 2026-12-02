@@ -1,0 +1,461 @@
+/* Knoria makes the JDBC connection: DB cards, the account, the checklist, the progress. */
+.managed-connect {
+  gap: 14px;
+}
+
+.managed-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.managed-progress {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.managed-progress li {
+  width: 22px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: rgb(var(--shine-rgb) / 12%);
+  transition: background var(--dur-base) var(--ease-out);
+}
+
+.managed-progress li.is-past {
+  background: rgb(var(--shine-rgb) / 32%);
+}
+
+.managed-progress li.is-current {
+  background: var(--brand);
+}
+
+.managed-step {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.managed-heading {
+  display: grid;
+  gap: 4px;
+}
+
+.managed-heading h3,
+.managed-resume h4 {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.managed-resume h4 {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.managed-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.managed-empty,
+.managed-notice {
+  padding: 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.managed-notice {
+  border-style: solid;
+  border-color: var(--info-border);
+  background: var(--info-soft);
+  color: var(--info-ink);
+}
+
+/* The DBs found: glass cards, one per DB. */
+.managed-databases {
+  display: grid;
+  gap: 8px;
+  max-height: 360px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.managed-database,
+.managed-resume-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid rgb(var(--shine-rgb) / 10%);
+  border-radius: var(--radius-md);
+  background: linear-gradient(145deg, rgb(var(--sheen-rgb) / 6%), rgb(var(--sheen-rgb) / 2%));
+  box-shadow: inset 0 1px 0 rgb(var(--sheen-rgb) / 8%);
+  backdrop-filter: blur(var(--glass-blur));
+  transition:
+    border-color var(--dur-quick) var(--ease-out),
+    background var(--dur-quick) var(--ease-out);
+}
+
+.managed-database:hover {
+  border-color: var(--brand);
+}
+
+.managed-resume {
+  display: grid;
+  gap: 6px;
+}
+
+.managed-resume-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.managed-resume-row > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.managed-database-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.managed-database-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.managed-database-text strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.managed-database-text > span,
+.managed-database-id {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.managed-database-id {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.managed-pill {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.managed-pill-ready {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.managed-pill-provisioning {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.managed-pill-failed {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.managed-manual {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.managed-manual .button {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+/* The DB account. */
+.managed-accounts {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.managed-accounts legend {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.managed-account {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.managed-account input {
+  accent-color: var(--brand);
+}
+
+.managed-account svg {
+  color: var(--brand);
+}
+
+.managed-account > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.managed-account strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.managed-account > span > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.managed-account:has(input:checked) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.managed-field,
+.managed-new-user {
+  display: grid;
+  gap: 6px;
+}
+
+.managed-credentials {
+  grid-template-columns: 1fr 1fr;
+}
+
+.managed-sql {
+  display: grid;
+  gap: 6px;
+}
+
+.managed-sql-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.managed-sql pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgb(var(--surface-rgb) / 0.6);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The checklist. */
+.managed-checks {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.managed-check {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+.managed-check > svg {
+  margin-top: 2px;
+}
+
+.managed-check.is-ok > svg {
+  color: var(--success-ink);
+}
+
+.managed-check.is-needed {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+}
+
+.managed-check.is-needed > svg {
+  color: var(--warning-ink);
+}
+
+.managed-check-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.managed-change {
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  background: rgb(var(--surface-rgb) / 0.6);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.managed-consent {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.managed-consent input {
+  accent-color: var(--brand);
+}
+
+.managed-consent-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.managed-consent-summary .button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.managed-facts {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  list-style: none;
+}
+
+/* The progress. */
+.managed-steps {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+
+.managed-step-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: var(--radius-xs);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.managed-step-state {
+  font-size: 11px;
+}
+
+.managed-step-row.is-running {
+  background: var(--brand-soft);
+  color: var(--ink);
+}
+
+.managed-step-row.is-running > svg {
+  color: var(--brand);
+}
+
+.managed-step-row.is-done {
+  color: var(--ink);
+}
+
+.managed-step-row.is-done > svg {
+  color: var(--success-ink);
+}
+
+.managed-step-row.is-failed {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.managed-failure {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+}
+
+@media (max-width: 680px) {
+  .managed-database {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .managed-credentials {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .managed-progress li,
+  .managed-database {
+    transition: none;
+  }
+}
