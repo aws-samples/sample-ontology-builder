@@ -316,6 +316,38 @@ def still_held(
     return kept
 
 
+def adopted(snapshot: KnowledgeSnapshot | None) -> list[DocumentDefinition]:
+    """The documents' definitions people adopted as terms (TermKnowledge.document_definition),
+    read as they were before: usable, conflicting and pending of nothing. A question reads
+    their code labels and route rules from them (with_document_labels, route_rules) as it did
+    from the candidate; the term itself, a person's now, defines the word (no question back,
+    no second reading of it as the document's)."""
+    if snapshot is None:
+        return []
+    found = []
+    for t in snapshot.terms:
+        if t.document_definition is None:
+            continue
+        try:
+            d = DocumentDefinition.model_validate(t.document_definition)
+        except ValueError:
+            continue
+        found.append(
+            d.model_copy(
+                update={"word": t.term, "usable": True, "metrics": [], "pending": [], "terms": []}
+            )
+        )
+    return found
+
+
+def for_questions(
+    snapshot: KnowledgeSnapshot | None, held: Sequence[DocumentDefinition]
+) -> list[DocumentDefinition]:
+    """The documents' definitions a question is read with: those still undecided, as the
+    knowledge now holds their metrics (still_held), and those adopted as terms (adopted)."""
+    return [*still_held(snapshot, held), *adopted(snapshot)]
+
+
 def _language_of(labels: Iterable[str]) -> str | None:
     """The language most of the labels are written in, none when it is not told."""
     found = Counter(lang for lang in map(label_language, labels) if lang)
