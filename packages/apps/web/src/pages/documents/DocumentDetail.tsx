@@ -239,7 +239,7 @@ export function DocumentDetail({
           {analysis.data &&
             t('detail.metaAnalysis', {
               version: analysis.data.version,
-              knowledge: analysis.data.knowledge_version ?? '—',
+              knowledge: analysis.data.knowledge_version ?? '-',
               model: analysis.data.model,
             })}
         </p>

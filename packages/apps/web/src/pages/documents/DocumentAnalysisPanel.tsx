@@ -285,7 +285,7 @@ export function DocumentAnalysisPanel({
                     {t('analysis.readWith', {
                       model: analysis.model,
                       prompt: analysis.prompt_version,
-                      knowledge: analysis.knowledge_version ?? '—',
+                      knowledge: analysis.knowledge_version ?? '-',
                     })}
                   </span>
                 </dd>

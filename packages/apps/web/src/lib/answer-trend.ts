@@ -26,7 +26,7 @@ export function answerTrend(
   );
   const groups = new Map<string, Map<string, number | null>>();
   for (const row of answer.rows) {
-    const name = groupAt.map((index) => row[index] ?? '—').join(' · ');
+    const name = groupAt.map((index) => row[index] ?? '-').join(' · ');
     if (!groups.has(name)) groups.set(name, new Map());
     groups.get(name)!.set(String(row[timeAt]), figure(row[measureAt], formats[measureAt]));
   }

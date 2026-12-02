@@ -65,7 +65,7 @@ export function AnswerSingleResult({
           <div>
             <small>{t('explorer.board.requestedPeriod')}</small>
             <span>
-              {String(absent.params.start)} — {String(absent.params.end)}
+              {String(absent.params.start)} ~ {String(absent.params.end)}
             </span>
           </div>
           <strong>{t('explorer.board.noData')}</strong>

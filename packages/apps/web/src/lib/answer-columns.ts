@@ -100,7 +100,7 @@ export const noValueText = (language?: string) =>
 export const isNoValue = (value: string) => value === noValueText('ko');
 
 export function cellText(value: string | null, format: ColumnFormat, full = false): string {
-  if (value === null) return '—';
+  if (value === null) return '-';
   if (isNoValue(value)) return noValueText();
   if (format.kind === 'time') return timeText(value, format.grain);
   const number = figure(value, format);

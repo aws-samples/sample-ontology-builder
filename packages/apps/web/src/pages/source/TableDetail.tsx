@@ -501,7 +501,7 @@ function MetricItem({
 }) {
   const { t } = useTranslation('sources');
   const ref = useRevealed<HTMLLIElement>(open);
-  const column = (name: string | null) => (name ? columnName(table, name) : '—');
+  const column = (name: string | null) => (name ? columnName(table, name) : '-');
   return (
     <li ref={ref} className="item" data-status={metric.status} data-open={open}>
       <button type="button" className="item-head" aria-expanded={open} onClick={onToggle}>

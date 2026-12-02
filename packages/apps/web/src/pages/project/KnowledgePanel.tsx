@@ -89,7 +89,7 @@ function Figure({ value, label }: { value: number | undefined; label: string }) 
 }
 
 export function displayValue(value: SourceSummary['value']) {
-  return value === undefined ? '···' : value === null ? '—' : value.toLocaleString(locale());
+  return value === undefined ? '···' : value === null ? '-' : value.toLocaleString(locale());
 }
 
 /**
