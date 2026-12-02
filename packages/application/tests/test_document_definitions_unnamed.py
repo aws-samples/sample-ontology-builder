@@ -123,31 +123,15 @@ def test_the_same_structure_under_another_name_is_equivalent_and_no_card():
     assert STORE.id not in held.reasons and TAX.id not in held.reasons
 
 
-def test_one_condition_apart_under_another_name_is_a_conflict():
-    # A value of the same column changed.
-    held = read("결제 총액", REFUNDS_TOO)
-    assert held.metrics == [PAID.id] and held.equivalent == []
-    assert "문서에만 있는 조건" in held.reasons[PAID.id]
-    # A condition added.
-    held = read("결제 총액", NOT_DISPUTED)
-    assert held.metrics == [PAID.id]
-    assert "disputed" in held.reasons[PAID.id]
-    # A condition dropped.
-    held = read("결제 총액", ANY_STATUS)
-    assert held.metrics == [PAID.id]
-    assert "지표에만 있는 조건" in held.reasons[PAID.id]
-    # Each still read with as the document's definition while it is decided.
-    assert held.usable and held.structure
-
-
-def test_two_conditions_apart_is_another_figure_and_no_card():
-    held = read("온라인 1호점 결제", STORE_WEB)
-    # 1호 매장 결제 금액 is one apart (channel added): the same figure defined otherwise.
-    assert held.metrics == [STORE.id]
-    # Without that metric, 총 결제 금액 is two apart: no reading of it.
-    held = read("온라인 1호점 결제", STORE_WEB, knowledge(PAID, TAX))
-    assert held.metrics == [] and held.equivalent == [] and held.reasons == {}
-    assert held.usable
+def test_a_figure_a_condition_apart_under_another_name_is_another_figure_and_no_card():
+    """Two names and two structures say nothing of one meaning: 미반납 건수 is a figure of
+    the rentals 대여 건수 counts, not a reading of it. Held as a conflict, a question saying
+    the metric's own name was asked back (2026-12-02)."""
+    for structure in (REFUNDS_TOO, NOT_DISPUTED, ANY_STATUS, STORE_WEB):
+        held = read("결제 총액", structure)
+        assert held.metrics == [] and held.equivalent == [], structure
+        # Still read with as the document's definition of its own word.
+        assert held.usable and held.structure
 
 
 def test_another_column_or_a_divided_figure_is_never_paired():
@@ -166,7 +150,7 @@ def test_row_counts_written_either_way_are_compared():
     assert held.equivalent == [PAID_COUNT.id] and held.metrics == []
     open_rows = metric("open_rows", "미완료 수", "count", None, ("status", "=", "open"))
     held = read("결제 건수", COUNTED, knowledge(open_rows))
-    assert held.metrics == [open_rows.id]
+    assert held.metrics == [] and held.equivalent == []
 
 
 def test_words_alone_pair_nothing():
@@ -210,14 +194,18 @@ def cards(registry: ExpansionRegistry) -> dict[str, dict]:
     return {r.data["definition"]["word"]: r.data for r in rows if "definition" in r.data}
 
 
-def test_a_conflict_under_another_name_is_a_decision_card_with_both_definitions():
+def test_a_figure_under_another_name_makes_no_card_and_asks_nothing_of_the_metric():
+    from core.query.definition_choice import definition_choice
+    from core.query.spec import Measure, QuerySpec
+
     registry = registered(REFUNDS_TOO)
-    card = cards(registry)["결제 총액"]
-    assert f"definition:metric:{PAID.id}" in card["need"]["affected"]
-    said = " ".join(card["need"]["alternatives"])
-    assert REFUNDS_TOO in said and "총 결제 금액" in said
+    assert "결제 총액" not in cards(registry)
     [held] = pending(registry.records, "p")
-    assert held.metrics == [PAID.id] and held.usable
+    assert held.metrics == [] and held.usable
+    known = knowledge()
+    known._document_definitions = [held]
+    asked = QuerySpec(answerable=True, measures=[Measure(metric=PAID.id, label="총 결제 금액")])
+    assert definition_choice(known, asked, "지난달 총 결제 금액은?") is None
 
 
 def test_an_equivalent_under_another_name_is_no_card_and_stays_usable():
