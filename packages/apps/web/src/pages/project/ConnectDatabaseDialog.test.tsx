@@ -166,7 +166,7 @@ test('changing the role discards databases found with the old one', async () => 
 test('offers the ways to connect: a catalog opens its form, CSV its own dialog', async () => {
   const { csv, closed } = renderDialog(null);
 
-  for (const name of ['AWS Glue Data Catalog', 'S3 Tables', 'JDBC', '커스텀 커넥터']) {
+  for (const name of ['AWS Glue Data Catalog', 'S3 Tables', '관계형 DB', '기타 Athena 커넥터']) {
     expect(screen.getByRole('button', { name: new RegExp(name) })).toBeEnabled();
   }
   await pick('CSV 파일');
@@ -178,7 +178,7 @@ test('a JDBC database is connected through the Athena catalog made for it', asyn
   const calls = serve({
     '/projects/p1/sources/athena-glue/databases': () => [200, { databases: ['public'] }],
   });
-  await renderDialog('JDBC').chosen;
+  await renderDialog('관계형 DB').chosen;
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
   expect(screen.getByRole('button', { name: '목록 가져오기' })).toBeDisabled();
@@ -211,8 +211,8 @@ test('an S3 table bucket is connected through its namespaces', async () => {
 test.each([
   ['AWS Glue Data Catalog', undefined, undefined],
   ['S3 Tables', 'S3 테이블 버킷', 'game-lake'],
-  ['JDBC', 'Athena 카탈로그', 'postgres'],
-  ['커스텀 커넥터', 'Athena 카탈로그', 'custom'],
+  ['관계형 DB', 'Athena 카탈로그', 'postgres'],
+  ['기타 Athena 커넥터', 'Athena 카탈로그', 'custom'],
 ])('connects %s in the current account without an IAM role', async (method, field, value) => {
   const calls = serve({
     '/projects/p1/sources/athena-glue/databases': () => [

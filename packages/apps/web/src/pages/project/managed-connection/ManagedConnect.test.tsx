@@ -178,7 +178,7 @@ async function openJdbc(user = userEvent.setup()) {
       />
     </QueryClientProvider>,
   );
-  await user.click(screen.getByRole('button', { name: /JDBC/ }));
+  await user.click(screen.getByRole('button', { name: /관계형 DB/ }));
   return { saved, closed, user };
 }
 

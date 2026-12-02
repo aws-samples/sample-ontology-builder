@@ -41,7 +41,8 @@ export default {
     next: {
       connect: {
         title: 'Connect data',
-        caption: 'Connect Glue, S3 Tables, JDBC or CSV; its tables are analysed into knowledge',
+        caption:
+          'Connect Glue, S3 Tables, a relational database or CSV; its tables are analysed into knowledge',
       },
       documents: {
         title: 'Upload documents',
@@ -93,7 +94,7 @@ export default {
         'Connections and analyses, uploaded CSV and imported tables, documents and their analyses',
       questions: 'Questions and answers, and conversations with Knoria AI',
     },
-    kept: 'Data in the connected databases (Glue, S3 Tables, JDBC) was only read and stays as it is.',
+    kept: 'Data in the connected databases (Glue, S3 Tables, relational databases) was only read and stays as it is.',
     type: "Type the project name '{{name}}' to delete it",
     submit: 'Delete for good',
     deleting: 'Deleting',

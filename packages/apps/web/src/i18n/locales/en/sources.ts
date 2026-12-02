@@ -562,12 +562,12 @@ export default {
         caption: 'Namespaces of an S3 table bucket (Iceberg)',
       },
       jdbc: {
-        title: 'JDBC',
+        title: 'Relational database',
         caption: 'PostgreSQL, MySQL, Redshift and other databases in the account',
       },
       connector: {
-        title: 'Custom connector',
-        caption: 'Databricks and more, through an Athena federated connector',
+        title: 'Other Athena connectors',
+        caption: 'Snowflake, Databricks and more, through an Athena federated connector',
       },
       file: {
         title: 'Upload files',
@@ -586,9 +586,9 @@ export default {
       glue: 'Connects databases queried with the AWS Glue Data Catalog and Athena.',
       s3tables:
         'Queries an S3 table bucket with Athena. The bucket must be integrated with AWS analytics services (s3tablescatalog in Glue), and the role needs permission to read that catalog.',
-      jdbc: 'Queries PostgreSQL, MySQL, Redshift, SQL Server, Oracle or Snowflake as an Athena data source. Create the data source in Athena in your account (a Glue connection with a managed connector), then enter its catalog name.',
+      jdbc: 'Reads a relational database of the account, such as PostgreSQL or Redshift, with Athena federated query; the Athena connector connects to the database. To enter one yourself, create the data source in Athena in your account (a Glue connection with a managed connector), then enter its catalog name.',
       connector:
-        'Queries a catalog made with an Athena federated connector (Databricks and more, on Lambda). The role needs permission to invoke that connector Lambda.',
+        'Queries a catalog made with another Athena federated connector (Snowflake, Databricks and more, on Lambda). The role needs permission to invoke that connector Lambda.',
     },
     introCommon:
       'Knoria connects with an IAM role in your account and copies no data: only table and column information.',
