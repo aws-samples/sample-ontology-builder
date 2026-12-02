@@ -38,7 +38,7 @@ export default {
     next: {
       connect: {
         title: '데이터 연결',
-        caption: 'Glue·S3 Tables·JDBC·CSV를 연결하면 테이블을 분석해 지식을 만듭니다',
+        caption: 'Glue·S3 Tables·관계형 DB·CSV를 연결하면 테이블을 분석해 지식을 만듭니다',
       },
       documents: {
         title: '문서 올리기',
@@ -88,7 +88,7 @@ export default {
       sources: '연결 정보와 분석 결과, 올린 CSV와 가져온 테이블, 문서와 그 분석',
       questions: '질문과 답, Knoria AI와의 대화',
     },
-    kept: '연결한 데이터베이스(Glue·S3 Tables·JDBC)의 데이터는 읽기만 했으므로 그대로 남습니다.',
+    kept: '연결한 데이터베이스(Glue·S3 Tables·관계형 DB)의 데이터는 읽기만 했으므로 그대로 남습니다.',
     type: "지우려면 프로젝트 이름 '{{name}}'을(를) 입력하세요",
     submit: '영구 삭제',
     deleting: '지우는 중',

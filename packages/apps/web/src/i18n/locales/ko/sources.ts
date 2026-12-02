@@ -535,12 +535,12 @@ export default {
         caption: 'S3 테이블 버킷(Iceberg)의 네임스페이스',
       },
       jdbc: {
-        title: 'JDBC',
-        caption: 'PostgreSQL·MySQL 등, Athena 데이터 소스로',
+        title: '관계형 DB',
+        caption: 'PostgreSQL · Redshift — Athena 연합 쿼리로 읽습니다',
       },
       connector: {
-        title: '커스텀 커넥터',
-        caption: 'Databricks 등, Athena 연합 커넥터로',
+        title: '기타 Athena 커넥터',
+        caption: 'Snowflake·Databricks 등, Athena 연합 커넥터로',
       },
       file: {
         title: '파일 업로드',
@@ -559,9 +559,9 @@ export default {
       glue: 'AWS Glue Data Catalog와 Athena로 조회하는 데이터베이스를 연결합니다.',
       s3tables:
         'S3 테이블 버킷을 Athena로 조회합니다. 버킷이 AWS 분석 서비스와 통합돼 있어야 하고(Glue의 s3tablescatalog), 역할에 그 카탈로그를 읽을 권한이 필요합니다.',
-      jdbc: 'PostgreSQL·MySQL·Redshift·SQL Server·Oracle·Snowflake를 Athena 데이터 소스로 조회합니다. 고객 계정의 Athena에서 데이터 소스를 만든 뒤(Glue 연결, 관리형 커넥터) 그 카탈로그 이름을 입력하세요.',
+      jdbc: 'PostgreSQL · Redshift 같은 계정의 관계형 DB를 Athena 연합 쿼리로 읽습니다. DB에는 Athena 커넥터가 접속합니다. 직접 입력할 때는 고객 계정의 Athena에서 데이터 소스를 만든 뒤(Glue 연결, 관리형 커넥터) 그 카탈로그 이름을 입력하세요.',
       connector:
-        'Athena 연합 커넥터(Databricks 등, Lambda)로 만든 카탈로그를 조회합니다. 역할에 그 커넥터 Lambda를 호출할 권한이 필요합니다.',
+        'Snowflake·Databricks 등 기타 Athena 연합 커넥터(Lambda)로 만든 카탈로그를 조회합니다. 역할에 그 커넥터 Lambda를 호출할 권한이 필요합니다.',
     },
     introCommon:
       '고객 계정의 IAM 역할로 접속하며, 데이터는 복사하지 않고 테이블·컬럼 정보만 가져옵니다.',
