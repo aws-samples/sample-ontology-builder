@@ -385,9 +385,9 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
             labels.setdefault(c.value, c.label)
             others = called[(c.table, c.column, c.value)]
             others += [a for a in c.aliases if a not in others and a != labels[c.value]]
-    _labels_of_the_concept(snapshot, given, called)
     if not given:
         return snapshot
+    _labels_of_the_concept(snapshot, given, called)
     asked = question_language(question, snapshot.base_language) if question.strip() else None
     tables, said, beside = [], {}, set()
     for t in snapshot.tables:
