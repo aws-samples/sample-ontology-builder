@@ -491,9 +491,78 @@ def _of_no_metric(
         or (structure.table is None and not structure.code_labels)
     ):
         return definition.model_copy(update={"terms": terms})
-    return definition.model_copy(
-        update={"terms": terms, "usable": True, "structure": structure.model_dump(mode="json")}
+    outcomes = {m.id: compare(structure, m, snapshot) for m in _same_figure(snapshot, structure)}
+    equivalent = [i for i, c in outcomes.items() if c.outcome == "equivalent"]
+    # Equivalent to one, the others are other figures of it (another store's, another
+    # status's): nothing to decide. Else one a condition apart is the same figure defined
+    # otherwise under another name (결제 총액, 총 결제 금액): a card.
+    different = (
+        []
+        if equivalent
+        else [
+            i
+            for i, c in outcomes.items()
+            if c.outcome == "different" and _one_condition_apart(structure, i, snapshot)
+        ]
     )
+    shown = {*equivalent, *different}
+    return definition.model_copy(
+        update={
+            "terms": terms,
+            "usable": True,
+            "structure": structure.model_dump(mode="json"),
+            "metrics": different,
+            "equivalent": equivalent,
+            "reasons": {i: c.reason for i, c in outcomes.items() if i in shown},
+        }
+    )
+
+
+def _same_figure(
+    snapshot: KnowledgeSnapshot, structure: StructuredDefinition
+) -> list[MetricKnowledge]:
+    """The valid metrics counting or adding up what the definition does, whatever their
+    name: its table, function and column (or both counting its rows: compare's same row
+    count), none divided by another. Their conditions are compared, never their words."""
+    from core.knowledge.definition_structure import _counts_rows
+
+    if (
+        structure.table is None
+        or structure.aggregation is None
+        or structure.related_rows
+        or structure.comparisons
+    ):
+        return []
+    rows = _counts_rows(snapshot, structure.table, structure.aggregation, structure.column)
+    return [
+        m
+        for m in snapshot.metrics
+        if m.status == "valid"
+        and m.table == structure.table
+        and m.divide_by is None
+        and (
+            _counts_rows(snapshot, m.table, m.aggregation, m.target_column)
+            if rows
+            else (m.aggregation, m.target_column) == (structure.aggregation, structure.column)
+        )
+    ]
+
+
+def _one_condition_apart(
+    structure: StructuredDefinition, metric_id: str, snapshot: KnowledgeSnapshot
+) -> bool:
+    """Whether the definition and the metric differ by one condition: one added, one
+    dropped, or one column's held to another value. Two or more apart, it is another
+    figure of the same rows (강남점 매출 of 매출), no reading of the metric."""
+    from core.knowledge.definition_structure import _conditions_of, _metric_conditions
+
+    metric = next(m for m in snapshot.metrics if m.id == metric_id)
+    ours, theirs = _conditions_of(structure), _metric_conditions(metric)
+    added, dropped = ours - theirs, theirs - ours
+    if len(added) + len(dropped) == 1:
+        return True
+    # One column held to another value (status = 2, status in (2, 3)).
+    return len(added) == len(dropped) == 1 and next(iter(added))[:2] == next(iter(dropped))[:2]
 
 
 def _of_rule(
