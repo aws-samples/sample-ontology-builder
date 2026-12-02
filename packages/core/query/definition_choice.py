@@ -99,7 +99,15 @@ def _held_by_word(
         named = [valid[i] for d in held for i in [*d.metrics, *d.pending] if i in valid]
         # Said as a word of the question (said_at: at its edges, a particle after it), or
         # as a name of a metric it is held against.
-        own = said_at(snapshot, held[0].word, question)
+        # By any form a text says it by ("Confirmation Confidence Score (CCS)": "CCS").
+        own = next(
+            (
+                at
+                for f in word_forms(held[0].word)
+                if (at := said_at(snapshot, f, question)) is not None
+            ),
+            None,
+        )
         by_name = [
             at
             for n in (n for m in named for n in names_of(m))
@@ -316,16 +324,83 @@ def _listing_term(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> TermKno
     )
 
 
+# How deep a formula is read through the formulas its words name (CCS of SNQI of ...).
+_FORMULA_DEPTH = 3
+
+
+def _formulas(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefinition]:
+    """The documents' formulas (DocumentDefinition.named) of the words the question says,
+    one per word (a word two documents write otherwise is read with neither), and those
+    their own words name in turn, _FORMULA_DEPTH deep: a figure the document builds of
+    another ("CCS = ... x SNQI weight") is read with that one's formula too."""
+    held: list[DocumentDefinition] = snapshot._document_definitions
+    every = [d for d in held if d.named and not d.usable and not d.structure]
+    if not every:
+        return []
+    found: list[DocumentDefinition] = []
+    words: set[str] = set()
+    for word, defined in _held_by_word(snapshot, question):
+        mine = [d for d in defined if d in every]
+        if mine and all(prose_of(d) == prose_of(mine[0]) for d in mine):
+            found.append(mine[0])
+            words.add(word)
+    canon = canonical(snapshot)
+    for _ in range(_FORMULA_DEPTH):
+        said = " ".join(d.meaning for d in found)
+        more = [
+            d
+            for d in every
+            if canon(d.word) not in words
+            and any(said_at(snapshot, f, said) is not None for f in word_forms(d.word))
+        ]
+        if not more:
+            break
+        for d in more:
+            if canon(d.word) not in words:
+                words.add(canon(d.word))
+                found.append(d)
+    return found
+
+
+def prose_of(d: DocumentDefinition) -> str:
+    return " ".join(d.meaning.casefold().split())
+
+
+def word_forms(word: str) -> list[str]:
+    """A word and the forms a text says it by: "Confirmation Confidence Score (CCS)" by
+    itself, "Confirmation Confidence Score" and "CCS"."""
+    found = [word]
+    head, _, rest = word.partition("(")
+    inner = rest.split(")", 1)[0].strip() if rest else ""
+    if head.strip() and inner:
+        found += [head.strip(), inner]
+    return [f for f in dict.fromkeys(found) if len(f) >= 2]
+
+
 def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowledge]:
     """The documents' definitions a question saying their words is read with, as terms
     of that question only: source-based, not approved (자료 기준, 미승인), each its
     document's words and the structure it was read as (what the paths count by); a list
-    of figures, each figure it names (_listing_term)."""
+    of figures, each figure it names (_listing_term); a formula, its words and the columns
+    it names (_formulas)."""
     terms = [_listing_term(snapshot, d) for d in _listings(snapshot, question)]
     for d in _usable(snapshot, question):
         terms.append(
             document_term(
                 snapshot, d, added_by="document", at=datetime.now(UTC), said="자료 기준(미승인)"
+            )
+        )
+    for d in _formulas(snapshot, question):
+        name = d.document_name or d.document_id
+        terms.append(
+            TermKnowledge(
+                term=d.word,
+                synonyms=[f for f in word_forms(d.word) if f != d.word],
+                meaning=f"자료 기준(미승인), 문서 '{name}'의 정의(식): {d.meaning}",
+                refers=[TermRef(table=t, column=c) for t, c in d.named],
+                source=f"document:{d.document_id}",
+                added_by="document",
+                added_at=datetime.now(UTC),
             )
         )
     return terms
@@ -369,7 +444,7 @@ def needs_another_path(snapshot: KnowledgeSnapshot, question: str) -> bool:
     """Whether a document definition the question is read with compares a column with
     another of its row (a share of it): no QuerySpec condition says that, so the spec
     path does not answer with one of its own; a later path writing SQL does."""
-    return any(
+    return bool(_formulas(snapshot, question)) or any(
         StructuredDefinition.model_validate(d.structure).comparisons
         for d in _usable(snapshot, question)
     )
@@ -385,7 +460,11 @@ def used_definition_notes(snapshot: KnowledgeSnapshot, question: str) -> list[No
             document=d.document_name or d.document_id,
             definition=d.meaning[:200],
         )
-        for d in [*_usable(snapshot, question), *_listings(snapshot, question)]
+        for d in [
+            *_usable(snapshot, question),
+            *_listings(snapshot, question),
+            *_formulas(snapshot, question),
+        ]
     ]
 
 
