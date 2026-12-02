@@ -482,7 +482,14 @@ def _unwrapped(found: Any, depth: int = 0) -> Any:
 
 # The names the question is sent to the model with (question_payload): the model may write
 # them in its reason, and the reason shown says them in words (shown_reason).
-PAYLOAD_KEYS = ("today", "question", "data_until", "answered", "requested_services")
+PAYLOAD_KEYS = (
+    "today",
+    "question",
+    "reader_language",
+    "data_until",
+    "answered",
+    "requested_services",
+)
 
 
 def question_payload(
@@ -494,12 +501,14 @@ def question_payload(
 ) -> dict[str, Any]:
     """The question as the model reads it, with the day and the data's last day."""
     from core.query.alike_tables import selection_payload
+    from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
     from core.query.requested_service import requested_service
 
     payload: dict[str, Any] = {
         "today": today.isoformat(),
         "question": question,
+        **reader_payload(),
         **selection_payload(snapshot),
         **partitioned_payload(snapshot),
     }

@@ -373,6 +373,7 @@ def to_sparql(
     SPARQL written before and what its SQL was found to miss (the default filter the
     path requires: application/questions/paths.py), told as the turn it answers."""
     from core.query.alike_tables import selection_payload
+    from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
 
     shown = fitted or fitted_vocabulary(snapshot)
@@ -385,6 +386,7 @@ def to_sparql(
                         {
                             "today": today.isoformat(),
                             "question": question,
+                            **reader_payload(),
                             **selection_payload(snapshot),
                             **partitioned_payload(snapshot),
                             **({"periods": [p.payload() for p in periods]} if periods else {}),

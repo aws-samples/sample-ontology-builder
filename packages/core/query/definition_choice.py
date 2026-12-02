@@ -440,6 +440,12 @@ def document_term(
     )
 
 
+def says_a_formula(snapshot: KnowledgeSnapshot, question: str) -> bool:
+    """Whether the question says a word a document defines as a formula over the
+    catalog's columns (_formulas): a figure of a row's columns at once no spec computes."""
+    return bool(_formulas(snapshot, question))
+
+
 def needs_another_path(snapshot: KnowledgeSnapshot, question: str) -> bool:
     """Whether a document definition the question is read with compares a column with
     another of its row (a share of it): no QuerySpec condition says that, so the spec
