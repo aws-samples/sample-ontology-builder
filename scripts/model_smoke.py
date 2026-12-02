@@ -860,10 +860,24 @@ def au_read() -> list[dict[str, Any]]:
         "status": "success",
         "content": [{"text": untrusted(AU_METRICS)}],
     }
+    # The documents searched for the word first (the system prompt's definition rule),
+    # none defining it: what is left is to ask which of the close metrics is meant.
+    search = {
+        "toolUseId": "search-1",
+        "name": "search_documents",
+        "input": {"query": "AU", "commentary": "문서에서 AU의 정의를 찾아봅니다."},
+    }
+    found = {
+        "toolUseId": "search-1",
+        "status": "success",
+        "content": [{"text": untrusted({"documents": [], "next_cursor": None})}],
+    }
     return [
         {"role": "user", "content": [{"text": "AU 정의가 뭐야?"}]},
         {"role": "assistant", "content": [{"toolUse": read}]},
         {"role": "user", "content": [{"toolResult": result}]},
+        {"role": "assistant", "content": [{"toolUse": search}]},
+        {"role": "user", "content": [{"toolResult": found}]},
     ]
 
 
