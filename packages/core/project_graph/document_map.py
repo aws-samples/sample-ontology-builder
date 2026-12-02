@@ -9,7 +9,12 @@ from itertools import combinations
 from typing import Any
 
 from core.project_graph.document_links import OWNS, SHARED_KINDS, _brief, is_data, wording
-from core.project_graph.namesakes import candidate_pairs, namesake_of, term_of
+from core.project_graph.namesakes import (
+    candidate_pairs,
+    joined_pairs,
+    namesake_of,
+    term_of,
+)
 from core.project_graph.view import GraphView
 
 # A map a person can read: the data named by the most documents, at most this many, and
@@ -53,11 +58,13 @@ def document_map(view: GraphView) -> dict[str, Any]:
             for a, b in combinations(sorted(by), 2):
                 connect(a, b, "shared_data")
     # Every pair of namesakes, not the graph's one link of each group (candidate_pairs).
-    said = [
-        (edge.subject, edge.object)
+    # A joined group's members are each linked to its representative: every pair of it.
+    ones = {
+        frozenset((edge.subject, edge.object))
         for edge in view.links
         if edge.kind == "entity_identity" and edge.judgment == "confirmed"
-    ]
+    } | joined_pairs(view.links)
+    said = [tuple(sorted(one)) for one in sorted(ones, key=sorted)]
     said += [(a.id, b.id) for a, b in candidate_pairs(view.nodes, view.links)]
     for one, two in said:
         a, b = owner.get(one), owner.get(two)

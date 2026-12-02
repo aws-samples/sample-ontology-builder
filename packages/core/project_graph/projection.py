@@ -4,9 +4,10 @@ Source IDs agree with the existing source graph. Extra typed relations restore
 information already present in DocumentAnalysis/RDF; no extraction call is made.
 """
 
+import json
 from typing import Literal
 
-from core.documents.model import Document, DocumentAnalysis, Evidence, Segment
+from core.documents.model import Document, DocumentAnalysis, DocumentEntity, Evidence, Segment
 from core.documents.source_knowledge import PAGE_SIZE, build, node_id
 from core.knowledge.model import KnowledgeSnapshot, TextForm
 from core.knowledge.proposal_identity import fingerprint
@@ -99,6 +100,7 @@ def source_projection(
             sorted(source.nodes, key=lambda node: (node.kind != "entity", node.label, node.id))
         )
     }
+    said = {entity.id: entity for entity in analysis.entities}
     for node in source.nodes:
         quotes = [entry.quote.casefold() for entry in node.evidence]
         independently_worded = any(node.label.casefold() in quote for quote in quotes) and (
@@ -123,6 +125,9 @@ def source_projection(
                         analysis.knowledge_version is not None and not independently_worded
                     ),
                     **shown_properties(node.i18n),
+                    **_entity_properties(
+                        said.get(node.origin_id) if node.kind == "entity" else None
+                    ),
                 },
             )
         )
@@ -251,6 +256,19 @@ def source_projection(
         links=tuple({e.id: e for e in links}.values()),
         issues=tuple(source.issues),
     )
+
+
+def _entity_properties(entity: DocumentEntity | None) -> dict[str, str | bool]:
+    """What a document's entity is matched with another document's by (namesakes): the
+    other names its document calls it by (found by them too), and whether its kind is
+    one its document proposed."""
+    if entity is None:
+        return {}
+    found: dict[str, str | bool] = {"source_proposed": entity.proposed_concept}
+    if entity.aliases:
+        found["aliases"] = json.dumps(entity.aliases, ensure_ascii=False)
+        found["search_text"] = " ".join(entity.aliases)
+    return found
 
 
 def shown_properties(forms: dict[str, TextForm]) -> dict[str, str]:

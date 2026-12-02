@@ -61,9 +61,59 @@ def test_the_map_of_the_kept_connections_is_the_map_of_the_whole_graph():
         for f in decode(encode(connection_fragments(fragments)))
     ]
     assert document_map(view(kept)) == document_map(view(whole))
-    # Of a document's attributes, nothing is kept: they connect no document.
-    assert not [n for f in kept for n in f.nodes if n.kind == "attribute"]
+    # Its things' attributes are kept: they join namesakes (namesakes.joins).
+    assert [n.id for f in kept for n in f.nodes if n.kind == "attribute"] == [
+        f"{name}:attr" for name in "abcd"
+    ]
     assert any(n.id == ROW.id for f in kept for n in f.nodes)
+
+
+def test_the_map_of_the_kept_connections_joins_namesakes_by_their_attributes():
+    """A store named by another name in one document and its code in both: joined by the
+    code alone, as the whole graph joins it, so the map read off the kept connections
+    shows the two documents connected."""
+    import json
+
+    from test_document_links import source
+
+    def store(document, name, aliases=()):
+        node = entity(document, name, "store")
+        properties = {**node.properties, "source_proposed": False}
+        if aliases:
+            properties["aliases"] = json.dumps(list(aliases), ensure_ascii=False)
+        return node.model_copy(update={"properties": properties})
+
+    def coded(document, node):
+        code = NodeObservation(
+            id=f"{document}:code",
+            kind="attribute",
+            label="매장 코드",
+            description="GN-01",
+            properties={"value": "GN-01"},
+            provenance=(source(document),),
+        )
+        return [
+            GraphFragment(
+                project_id="p", unit=document, input_fingerprint="f",
+                nodes=(doc(document), node, code),
+                links=(
+                    *owned(document, node),
+                    link("p", node.id, code.id, "attribute", node.provenance, basis="b"),
+                ),
+            )
+        ]  # fmt: skip
+
+    whole = [*coded("a", store("a", "1호점", ["강남점"])), *coded("b", store("b", "강남점"))]
+    kept = [
+        GraphFragment.model_validate(f)
+        for fragments in (whole[:1], whole[1:])
+        for f in decode(encode(connection_fragments(fragments)))
+    ]
+    shown = document_map(view(kept))
+    assert shown == document_map(view(whole))
+    assert [(link["a"], link["b"], link["kinds"]) for link in shown["links"]] == [
+        ("a", "b", {"namesake": 1})
+    ]
 
 
 def test_a_document_finds_the_units_sharing_a_name_a_term_or_the_data_by_their_keys():
@@ -71,7 +121,8 @@ def test_a_document_finds_the_units_sharing_a_name_a_term_or_the_data_by_their_k
         name: keys({"fragments": connection_fragments(fragments), "links": None})
         for name, fragments in units().items()
     }
-    assert ("namesake", "team", "라이브운영팀") in keyed["a"]
+    # By its name, of whatever kind (a namesake joined may be of a kind folded into its).
+    assert ("namesake", "라이브운영팀") in keyed["a"]
     assert ("term", "활성사용자") in keyed["b"]  # normalized
     assert ("data", ROW.id) in keyed["b"]
     # b shares the row and the term with a, c the team's name and the term; d nothing.

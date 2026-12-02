@@ -19,7 +19,7 @@ from typing import Any
 from core.project_graph.document_links import OWNS, is_data
 from core.project_graph.index import _proofs
 from core.project_graph.model import GraphFragment, LinkObservation, NodeObservation
-from core.project_graph.namesakes import namesake_of, term_of
+from core.project_graph.namesakes import names_of, namesake_of, term_of
 
 # Kept inline beside a unit's head up to this (the rest an artifact of its own).
 INLINE_BYTES = 48_000
@@ -54,6 +54,10 @@ def connection_fragments(
 
     def kept(edge: LinkObservation) -> bool:
         if edge.subject in documents and edge.kind in OWNS:
+            return True
+        if edge.kind == "attribute" and edge.subject in own:
+            # What joins one of its things to another document's (namesakes.joins): the
+            # map read off these joins what the whole graph joins.
             return True
         for mine, theirs in ((edge.subject, edge.object), (edge.object, edge.subject)):
             if mine in own:
@@ -121,8 +125,10 @@ def keys(unit: Mapping[str, Any]) -> set[tuple[str, ...]]:
         node = nodes.get(id)
         if node is None:
             continue
-        if (named := namesake_of(node)) is not None:
-            found.add(("namesake", *named))
+        if namesake_of(node) is not None:
+            # Each of its names, of whatever kind: a namesake may be named by another name
+            # or be of a kind folded into its (namesakes.joins).
+            found |= {("namesake", name) for name in names_of(node)}
         if (term := term_of(node)) is not None:
             found.add(("term", term))
     for edge in (e for f in fragments for e in f.links):
