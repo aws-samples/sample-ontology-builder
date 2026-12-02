@@ -317,6 +317,17 @@ export default {
       api_service: 'API',
     },
   },
+  digest: {
+    made: 'この文書から{{list}}ができました。',
+    separator: '、',
+    definitions: '定義{{count}}件',
+    otherNames: '別名{{count}}件',
+    formulas: '計算式{{count}}件',
+    rules: 'ルール{{count}}件',
+    toReview: '確認が必要なものは{{count}}件です。',
+    nothingToReview: '確認が必要なものはありません。',
+    inFlow: '質問のときに確認するものは{{count}}件です。',
+  },
   analysis: {
     documentType: '文書の種類',
     topics: '主なテーマ',
