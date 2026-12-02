@@ -51,6 +51,7 @@ from core.query.definition_choice import (
     definition_choice,
     document_definition_notes,
     needs_another_path,
+    says_a_formula,
     used_definition_notes,
 )
 from core.query.definition_notes import definition_notes
@@ -1646,6 +1647,14 @@ def _what_it_asks(
             result.model_copy(update={"status": "chat", "message": plain(spec.chat)}),
             None,
         )
+    if says_a_formula(snapshot, question):
+        # A word a document defines as a formula over a row's columns (CCS = (1 -
+        # FalsePosProb) x DecodeConf ...): no spec computes it, so the spec neither asks
+        # what it is nor refuses it; a later path, writing SQL with the formula, answers
+        # (2026-12-03: BIRD-Interact lite turns refused "a spec aggregates one column").
+        said = asked_sentence("refused_shape", options="")
+        refused = result.model_copy(update={"status": "not_answerable", "message": said})
+        return spec, (refused, _fell("shape", said, shape="definition.formula"))
     if not spec.answerable and len(spec.parts) >= 2:
         from core.query.service_choice import service_split
 

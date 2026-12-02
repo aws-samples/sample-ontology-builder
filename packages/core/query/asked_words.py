@@ -7,6 +7,7 @@ question's language when none was selected (`READER`, answer.answer).
 """
 
 from contextvars import ContextVar
+from typing import Any
 
 READER: ContextVar[str] = ContextVar("question_reader", default="ko")
 
@@ -358,3 +359,27 @@ def asked(
     return said.get(language or READER.get(), said["ko"]).format(
         word=word, options=options, **parts
     )
+
+
+_LANGUAGE_NAMES = {"en": "English", "ja": "Japanese", "ko": "Korean"}
+
+
+def reader_payload() -> dict[str, Any]:
+    """What a model request says of the reader's language, beside the question: nothing
+    for a Korean question (the prompts' examples are Korean); for another, the language
+    every word to the reader is written in. A prompt's rule alone was followed now and then
+    (2026-12-03: English questions asked back in Korean)."""
+    language = READER.get()
+    if language == "ko" or language not in _LANGUAGE_NAMES:
+        return {}
+    name = _LANGUAGE_NAMES[language]
+    return {
+        "reader_language": {
+            "language": name,
+            "rule": (
+                f"The question is asked in {name}. Write every word meant for the reader in "
+                f"{name}: reasons, questions back and their options, labels and output column "
+                "names. Values the data or the documents hold stay as they are written."
+            ),
+        }
+    }

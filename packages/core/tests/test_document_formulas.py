@@ -118,3 +118,37 @@ def test_the_forms_a_word_is_said_by():
     ]
     assert word_forms("매출") == ["매출"]
     assert word_forms("x") == []
+
+
+def _through_the_answer(spec):
+    from datetime import date
+
+    from test_query import FakeModel
+
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+
+    return answer(
+        "Average CCS by signal?", _asked(CCS, SNQI),
+        client=FakeModel(spec), model_id="m",
+        run_sql=lambda *a: QueryResult(["m0"], [["1"]], 0), today=date(2026, 12, 3),
+    )  # fmt: skip
+
+
+def test_the_spec_path_neither_asks_nor_refuses_a_formula_a_later_path_writes():
+    asked = {
+        "answerable": False,
+        "clarify": {"kind": "term", "term": "CCS", "question": "What is CCS?", "options": []},
+    }
+    refused = {"answerable": False, "reason": "A spec aggregates one column."}
+    counted = {
+        "answerable": True,
+        "measures": [
+            {"table": "lab.signals", "column": "DecodeConf", "aggregation": "avg", "label": "c"}
+        ],
+    }
+    for spec in (asked, refused, counted):
+        found = _through_the_answer(spec)
+        assert found.status != "needs_clarification"
+        assert found.sql == ""  # never the spec's approximation
+        assert any(f.shape == "definition.formula" for f in found.fallthrough)

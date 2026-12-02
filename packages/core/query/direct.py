@@ -397,12 +397,14 @@ def write_sql(
         *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
     from core.query.alike_tables import selection_payload
+    from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
     from core.query.record_source import population_payload
 
     payload: dict[str, Any] = {
         "today": today.isoformat(),
         "question": question,
+        **reader_payload(),
         **selection_payload(snapshot),
         **partitioned_payload(snapshot),
         **population_payload(snapshot),
