@@ -250,7 +250,7 @@ export default {
   },
   documentAnswer: {
     citedTitle: 'Cited excerpts',
-    openReference: '[{{number}}] {{name}} — view cited excerpts',
+    openReference: '[{{number}}] {{name}}: view cited excerpts',
     passageNumber: 'Excerpt {{number}}',
     modified: 'Modified {{date}}',
     excerptsOnly: 'Excerpts cited in this answer. Open the original for the full document.',

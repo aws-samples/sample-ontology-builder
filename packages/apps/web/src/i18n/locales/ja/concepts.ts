@@ -311,7 +311,7 @@ export default {
     tagRecord: '記録',
     meta: '{{role}} · カラム {{count}}',
     open: '{{table}} を展開',
-    openTitle: '{{table}} — クリックしてこの表のカラムと接続を見ます',
+    openTitle: '{{table}}: クリックしてこの表のカラムと接続を見ます',
   },
   conceptFocus: {
     label: '{{concept}}: 含まれるテーブルとカラム',
@@ -327,7 +327,7 @@ export default {
     concept: '概念 {{label}}',
     table: 'テーブル {{title}}',
     document: 'ドキュメント {{name}}',
-    documentTitle: '{{name}} — クリックで概要、もう一度クリックで原文と分析',
+    documentTitle: '{{name}}: クリックで概要、もう一度クリックで原文と分析',
     term: '定義した概念 {{term}}',
   },
   knowledgeMap: {
