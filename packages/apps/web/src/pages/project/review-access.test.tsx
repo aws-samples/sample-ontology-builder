@@ -238,7 +238,7 @@ test('a scope change removes prefilled groups instead of restoring their initial
   await userEvent.click(
     await screen.findByRole('button', { name: /^Restricted second decision ·/ }),
   );
-  const groupKey = keys.decisions('p', 'group-members', 'prefilled', 'open', '');
+  const groupKey = keys.decisions('p', 'group-members', 'prefilled', 'now', '');
   expect(client.getQueryData(groupKey)).toBeDefined();
   deny(403);
   await act(async () => realtime!.sockets[0].receive({ type: 'access_changed', project_id: 'p' }));
