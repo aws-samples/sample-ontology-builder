@@ -72,6 +72,7 @@ from application.refusals import Refused
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     for_questions,
+    scoped,
 )
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
@@ -1068,6 +1069,11 @@ class QuestionRunner(TermLearning, NewestData):
             # Held against the knowledge as it is now (a metric since changed asks nothing),
             # and those adopted as terms: their code labels and route rules still read.
             snapshot._document_definitions = for_questions(snapshot, self._definitions(project_id))
+        elif self.definitions is not None:
+            # A person of a scope reads those of what their view holds alone (scoped): one
+            # reading a table or column kept from them is no definition of theirs.
+            snapshot, held = scoped(snapshot, self._definitions(project_id))
+            snapshot._document_definitions = held
         if snapshot.source_context:
             snapshot._source_context = runtime_view(
                 snapshot, load_revisions(self.artifacts, snapshot), whole=within == EVERYTHING
