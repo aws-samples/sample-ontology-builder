@@ -547,12 +547,12 @@ export default {
         caption: 'S3 テーブルバケット（Iceberg）の名前空間',
       },
       jdbc: {
-        title: 'JDBC',
-        caption: 'PostgreSQL・MySQL など、Athena データソースとして',
+        title: 'リレーショナルDB',
+        caption: 'PostgreSQL・MySQL・Redshift などアカウントのDB',
       },
       connector: {
-        title: 'カスタムコネクタ',
-        caption: 'Databricks など、Athena フェデレーテッドコネクタで',
+        title: 'その他の Athena コネクタ',
+        caption: 'Snowflake・Databricks など、Athena フェデレーテッドコネクタで',
       },
       file: {
         title: 'ファイルをアップロード',
@@ -571,9 +571,9 @@ export default {
       glue: 'AWS Glue Data Catalog と Athena で照会するデータベースを接続します。',
       s3tables:
         'S3 テーブルバケットを Athena で照会します。バケットが AWS 分析サービスと統合されている必要があり（Glue の s3tablescatalog）、ロールにそのカタログを読む権限が必要です。',
-      jdbc: 'PostgreSQL・MySQL・Redshift・SQL Server・Oracle・Snowflake を Athena データソースとして照会します。お客様アカウントの Athena でデータソースを作成したうえで（Glue 接続、マネージドコネクタ）、そのカタログ名を入力してください。',
+      jdbc: 'PostgreSQL・Redshift などアカウントのリレーショナルDBを Athena フェデレーテッドクエリで読みます。DB には Athena コネクタが接続します。直接入力するときは、お客様アカウントの Athena でデータソースを作成したうえで（Glue 接続、マネージドコネクタ）、そのカタログ名を入力してください。',
       connector:
-        'Athena フェデレーテッドコネクタ（Databricks など、Lambda）で作成したカタログを照会します。ロールにそのコネクタ Lambda を呼び出す権限が必要です。',
+        'Snowflake・Databricks など、その他の Athena フェデレーテッドコネクタ（Lambda）で作成したカタログを照会します。ロールにそのコネクタ Lambda を呼び出す権限が必要です。',
     },
     introCommon:
       'お客様アカウントの IAM ロールで接続し、データはコピーせず、テーブル・列の情報だけを取得します。',

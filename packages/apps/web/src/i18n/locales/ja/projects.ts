@@ -41,7 +41,8 @@ export default {
     next: {
       connect: {
         title: 'データを接続',
-        caption: 'Glue・S3 Tables・JDBC・CSV を接続すると、テーブルを分析してナレッジを作ります',
+        caption:
+          'Glue・S3 Tables・リレーショナルDB・CSV を接続すると、テーブルを分析してナレッジを作ります',
       },
       documents: {
         title: '文書をアップロード',
@@ -91,7 +92,7 @@ export default {
       sources: '接続情報と分析結果、アップロードしたCSVと取り込んだテーブル、文書とその分析',
       questions: '質問と回答、Knoria AI との会話',
     },
-    kept: '接続したデータベース（Glue・S3 Tables・JDBC）のデータは読み取っただけなので、そのまま残ります。',
+    kept: '接続したデータベース（Glue・S3 Tables・リレーショナルDB）のデータは読み取っただけなので、そのまま残ります。',
     type: '削除するにはプロジェクト名「{{name}}」を入力してください',
     submit: '完全に削除',
     deleting: '削除しています',
