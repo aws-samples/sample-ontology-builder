@@ -1,9 +1,11 @@
 MEMBERSHIP CLASSIFICATION v1:
 - To group distinct fact keys through F -> ... -> E <- B -> C, use the explicit
   dimension.membership operation, not a backwards via.
-- Only one COUNT DISTINCT of the fact table's entire verified single-column key,
-  grouped by C's verified canonical key, is supported. Use the supplied key metadata.
-  All participating tables must be unpartitioned and on the same source.
+- Only one count of the fact table's facts, grouped by C's verified canonical key, is
+  supported: a supplied metric that counts the fact table's rows or its key, written as
+  that metric (its date is the facts' period date), or else COUNT DISTINCT of the fact
+  table's entire verified single-column key. Use the supplied key metadata. All
+  participating tables must be unpartitioned and on the same source.
 - entity is E's canonical key and the ordered F-to-E join IDs. bridge.table is B;
   bridge.entity_join and bridge.category_join are the exact B-to-E and B-to-C IDs.
   Never guess IDs or choose a role by coverage. Ask back when the role is ambiguous.
