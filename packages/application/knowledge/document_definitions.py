@@ -55,6 +55,7 @@ from core.knowledge.definitions import WHOLE_ROWS
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     canonical,
+    formulas,
     metrics_named,
     rebased,
     said_at,
@@ -898,6 +899,8 @@ def register(
         found = [by_members(current, d, found) for d in found]
         # One saying it is the rest of another (기타 장르), read as that one turned.
         found = [by_complement(current, d, found) for d in found]
+        # One read by none of them, naming the catalog's columns: the document's words.
+        found = [formulas(current, d) for d in found]
         # The instances it names (by no definition of their own): their values labelled.
         canon = canonical(current)
         said = {canon(d.word) for d in found if d.word}
@@ -944,7 +947,7 @@ def register(
         )
         if current is None or not (metrics or terms):
             _classify(registry.records, document.project_id, candidate.case_id, "source")
-            if held.pending or held.usable:
+            if held.pending or held.usable or held.named:
                 _keep_pending(registry.records, document.project_id, held)
                 kept.add(candidate.id)
             continue
