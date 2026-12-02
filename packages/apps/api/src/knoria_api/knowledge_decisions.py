@@ -17,6 +17,7 @@ from application.knowledge.document_definitions import (
 from application.knowledge.expansion_basis import canonical_snapshot
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import Row
+from application.knowledge.held_edits import shown as held_shown
 from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
 from application.knowledge.registration_review import case_view
 from application.projects.access import Role, require_whole_data
@@ -83,6 +84,10 @@ def all_decisions(
             # A document's definition against the data's: both, cited (additive); settled
             # once a term of its word is kept for everyone (the knowledge-edit flow).
             if decided_by_term(snapshot, row.data):
+                return None
+            # A person's edit the source changed under: shown while the knowledge still
+            # shows it (decided again, or its values back, it is settled).
+            if not held_shown(snapshot, row.data):
                 return None
             definitions = card_view(snapshot, row.data, languages)
             if "definition" in row.data and definitions is None:

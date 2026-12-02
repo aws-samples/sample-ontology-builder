@@ -20,6 +20,7 @@ from application.knowledge.expansion_models import (
 )
 from application.knowledge.expansion_registry import ExpansionRegistry, body
 from application.knowledge.expansion_store import ExpansionConflict
+from application.knowledge.held_edits import HELD
 from application.knowledge.registration_review import candidate_view, reopen_basis
 from application.knowledge.review_applicability import CandidateNotApplicable, require_applicable
 from core.knowledge.edit import (
@@ -173,8 +174,12 @@ class ExpansionDecisions:
                 self.registry.artifacts.get_json(candidate.payload_key),
                 context=STORED,
             )
-            if action == "adopt" and not isinstance(
-                definition, TermAdd | ConceptAdd | RelationTypeAdd | MetricAdd
+            if (
+                action == "adopt"
+                and not isinstance(definition, TermAdd | ConceptAdd | RelationTypeAdd | MetricAdd)
+                # A person's own edit the source changed under, restated (held_edits): a
+                # partial edit adopted as the change it is.
+                and case.scope.get("edit") != HELD
             ):
                 raise ValueError("부분 편집은 기존 변경 검토에서 함께 반영하세요.")
             bases[candidate.id] = review_basis(definition, canonical)
