@@ -23,6 +23,7 @@ from application.knowledge.registration_review import case_view
 from application.projects.access import Role, require_whole_data
 from application.projects.repository import knowledge_languages
 from core.knowledge.document_definitions import canonical, still_held, terms_named
+from core.knowledge.held_edits import HeldCards
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.registration import snapshot_decisions
@@ -64,6 +65,8 @@ def all_decisions(
             represented.update(item["id"] for item in snapshot_decisions(normalized))
         records = records_read.result()
     registry = ExpansionRegistry(records, artifacts)
+    # What the held edits' cards are read against, once for the whole list.
+    held_cards = HeldCards(snapshot) if snapshot is not None else None
     after = ""
     while True:
         contexts, after_next = records.page(project_id, "DECISION_CONTEXT#", 100, after)
@@ -87,7 +90,7 @@ def all_decisions(
                 return None
             # A person's edit the source changed under: shown while the knowledge still
             # shows it (decided again, or its values back, it is settled).
-            if not held_shown(snapshot, row.data):
+            if not held_shown(snapshot, row.data, held_cards):
                 return None
             definitions = card_view(snapshot, row.data, languages)
             if "definition" in row.data and definitions is None:
