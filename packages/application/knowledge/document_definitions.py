@@ -492,19 +492,14 @@ def _of_no_metric(
     ):
         return definition.model_copy(update={"terms": terms})
     outcomes = {m.id: compare(structure, m, snapshot) for m in _same_figure(snapshot, structure)}
+    # The same figure under another name (결제 총액 read as 총 결제 금액 is) is said so.
+    # One a condition apart is another figure by default (미반납 건수 of 대여 건수, 주요 장르
+    # 대여 건수): two names and two structures say nothing of one meaning, and held as a
+    # conflict, a question saying the metric's own name was asked back (2026-12-02, the
+    # dev box's e52090780 before this). A conflict under another name needs the words said
+    # to be one first (a synonym, an alias the document states): metrics_named reads them.
     equivalent = [i for i, c in outcomes.items() if c.outcome == "equivalent"]
-    # Equivalent to one, the others are other figures of it (another store's, another
-    # status's): nothing to decide. Else one a condition apart is the same figure defined
-    # otherwise under another name (결제 총액, 총 결제 금액): a card.
-    different = (
-        []
-        if equivalent
-        else [
-            i
-            for i, c in outcomes.items()
-            if c.outcome == "different" and _one_condition_apart(structure, i, snapshot)
-        ]
-    )
+    different: list[str] = []
     shown = {*equivalent, *different}
     return definition.model_copy(
         update={
@@ -546,23 +541,6 @@ def _same_figure(
             else (m.aggregation, m.target_column) == (structure.aggregation, structure.column)
         )
     ]
-
-
-def _one_condition_apart(
-    structure: StructuredDefinition, metric_id: str, snapshot: KnowledgeSnapshot
-) -> bool:
-    """Whether the definition and the metric differ by one condition: one added, one
-    dropped, or one column's held to another value. Two or more apart, it is another
-    figure of the same rows (강남점 매출 of 매출), no reading of the metric."""
-    from core.knowledge.definition_structure import _conditions_of, _metric_conditions
-
-    metric = next(m for m in snapshot.metrics if m.id == metric_id)
-    ours, theirs = _conditions_of(structure), _metric_conditions(metric)
-    added, dropped = ours - theirs, theirs - ours
-    if len(added) + len(dropped) == 1:
-        return True
-    # One column held to another value (status = 2, status in (2, 3)).
-    return len(added) == len(dropped) == 1 and next(iter(added))[:2] == next(iter(dropped))[:2]
 
 
 def _of_rule(
