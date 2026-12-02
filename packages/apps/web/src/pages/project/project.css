@@ -504,16 +504,6 @@
   color: var(--muted);
 }
 
-.sources-category-documents .sources-symbol {
-  background: rgb(var(--pearl-rgb) / 9%);
-  color: var(--violet-ink);
-}
-
-.sources-category-apis .sources-symbol {
-  background: rgb(var(--blue-rgb) / 9%);
-  color: var(--info-ink);
-}
-
 .sources-category-text {
   display: grid;
   gap: 3px;

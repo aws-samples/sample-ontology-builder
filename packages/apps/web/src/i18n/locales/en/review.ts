@@ -119,7 +119,7 @@ export default {
     conflictShort: 'Source meaning needs review',
     sameScopeShort: 'Matches current behavior',
     open: 'Review missing-value groups · {{groups}} groups / {{count}} columns',
-    title: 'Missing-value markers — review by evidence',
+    title: 'Missing-value markers: review by evidence',
     group: 'Evidence group',
     columns: '{{count}} columns',
     note: 'Groups follow an approved convention and its explicit scope. Review each column’s source evidence and select only the columns to include.',

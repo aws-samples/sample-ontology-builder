@@ -549,7 +549,7 @@ export default {
       jdbc: {
         title: 'リレーショナルDB',
         caption:
-          'PostgreSQL・MySQL・SQL Server・Redshift — Athena フェデレーテッドクエリで読みます',
+          'PostgreSQL・MySQL・SQL Server・Redshift を Athena フェデレーテッドクエリで読みます',
       },
       connector: {
         title: 'その他の Athena コネクタ',

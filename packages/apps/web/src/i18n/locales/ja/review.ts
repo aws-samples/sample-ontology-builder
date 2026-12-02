@@ -116,7 +116,7 @@ export default {
     conflictShort: '原文の意味を確認',
     sameScopeShort: '現在の動作と同じ',
     open: '欠損表記をまとめて確認 · {{groups}}組 / {{count}}列',
-    title: '欠損表記 — 根拠ごとの確認',
+    title: '欠損表記: 根拠ごとの確認',
     group: '確認する根拠の組',
     columns: '{{count}}列',
     note: '承認済みの規約と明示的な適用範囲でまとめています。各列の原文の根拠を確認し、適用する列だけを選択してください。',
