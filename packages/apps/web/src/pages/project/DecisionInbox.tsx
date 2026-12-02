@@ -37,6 +37,7 @@ import {
 } from '../../lib/knowledge';
 import './decision-inbox.css';
 import { DecisionGroup, individualDecision } from './DecisionGroup';
+import { DecisionConsequence } from './DecisionConsequence';
 
 import { decisionDisplay, type Decision } from '../../lib/decision-display';
 import { pickKept } from '../../lib/display-text';
@@ -88,7 +89,9 @@ function DecisionInboxSession({
   const [offset, setOffset] = useState(0);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
-  const [reviewState, setReviewState] = useState<'open' | 'blocked' | 'deferred' | 'all'>('open');
+  const [reviewState, setReviewState] = useState<'now' | 'in_flow' | 'quiet' | 'deferred' | 'all'>(
+    'now',
+  );
   const listElement = useRef<HTMLElement>(null);
   const [filterTarget, setFilterTarget] = useState(target);
   const [selected, setSelected] = useState<Decision | null>(null);
@@ -116,7 +119,10 @@ function DecisionInboxSession({
         budget_exceeded: boolean;
         grouped?: boolean;
         decision_total?: number;
-        counts?: Record<'all' | 'open' | 'blocked' | 'deferred', number>;
+        counts?: Partial<
+          Record<'all' | 'open' | 'blocked' | 'deferred' | 'now' | 'in_flow' | 'quiet', number>
+        >;
+        sections_by_origin?: Record<string, Record<'now' | 'in_flow' | 'quiet', number>>;
       }>(
         `/projects/${encodeURIComponent(projectId)}/knowledge/decisions?limit=20&offset=${offset}&include_deferred=true&target=${encodeURIComponent(filterTarget)}&grouped=${!filterTarget}&review_state=${filterTarget ? 'all' : reviewState}&search=${encodeURIComponent(search)}`,
         { signal },
@@ -141,6 +147,7 @@ function DecisionInboxSession({
     data && (data.pageScope !== pageScope || data.pageOffset !== offset),
   );
   const counts = inaccessible ? undefined : list.data?.counts;
+  const byOrigin = inaccessible ? undefined : list.data?.sections_by_origin;
   const pageOffset = data?.pageOffset ?? 0;
   useLayoutEffect(() => {
     if (listElement.current) listElement.current.scrollTop = 0;
@@ -241,13 +248,15 @@ function DecisionInboxSession({
       title:
         decision.group && decision.group.count > 1 && groupSubject ? groupSubject : shown.title,
       subject:
-        decision.group && decision.group.count > 1 && scopeTable
-          ? groupSubject
-          : pair && names.length
-            ? decision.group && decision.group.count > 1
-              ? groupSubject
-              : names.join(' · ')
-            : shown.title,
+        decision.group?.kind === 'unchanged' && decision.group.count > 1
+          ? t('worklist.unchangedGroup', { count: decision.group.count })
+          : decision.group && decision.group.count > 1 && scopeTable
+            ? groupSubject
+            : pair && names.length
+              ? decision.group && decision.group.count > 1
+                ? groupSubject
+                : names.join(' · ')
+              : shown.title,
       category:
         decision.group?.kind === 'calculations'
           ? t('worklist.calculationChanges')
@@ -336,7 +345,7 @@ function DecisionInboxSession({
             role="group"
             aria-label={t('worklist.filterLabel')}
           >
-            {(['open', 'blocked', 'deferred', 'all'] as const).map((state) => (
+            {(['now', 'in_flow', 'quiet', 'deferred', 'all'] as const).map((state) => (
               <button
                 key={state}
                 type="button"
@@ -351,6 +360,18 @@ function DecisionInboxSession({
               </button>
             ))}
           </div>
+        )}
+        {!filterTarget && byOrigin && Object.keys(byOrigin).length > 0 && (
+          <ul className="decision-inbox-origins" aria-label={t('worklist.sectionsLabel')}>
+            {(['document', 'analysis', 'person'] as const)
+              .filter((origin) => byOrigin[origin])
+              .map((origin) => (
+                <li key={origin}>
+                  <strong>{t(`worklist.origins.${origin}`)}</strong>{' '}
+                  {t('worklist.sectionsSummary', byOrigin[origin])}
+                </li>
+              ))}
+          </ul>
         )}
         {!filterTarget && (
           <label className="decision-inbox-search">
@@ -378,9 +399,11 @@ function DecisionInboxSession({
             {t(
               search
                 ? 'worklist.noMatches'
-                : reviewState === 'blocked'
-                  ? 'worklist.noBlocked'
-                  : 'worklist.empty',
+                : reviewState === 'in_flow'
+                  ? 'worklist.noInFlow'
+                  : reviewState === 'quiet'
+                    ? 'worklist.noQuiet'
+                    : 'worklist.empty',
             )}
           </p>
         )}
@@ -514,6 +537,7 @@ function DecisionInboxSession({
                       </ul>
                     </details>
                   )}
+                  {current.definitions && <DecisionConsequence decision={current} />}
                   {current.definitions && (
                     <div className="decision-definition-evidence">
                       {display.metrics.length > 0 && (

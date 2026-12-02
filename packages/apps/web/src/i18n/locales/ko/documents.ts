@@ -316,6 +316,17 @@ export default {
       api_service: 'API',
     },
   },
+  digest: {
+    made: '이 문서로 {{list}}가 생겼어요.',
+    separator: ', ',
+    definitions: '정의 {{count}}개',
+    otherNames: '다른 이름 {{count}}개',
+    formulas: '계산식 {{count}}개',
+    rules: '규칙 {{count}}개',
+    toReview: '확인이 필요한 건 {{count}}개예요.',
+    nothingToReview: '확인이 필요한 건 없어요.',
+    inFlow: '질문할 때 물어볼 건 {{count}}개예요.',
+  },
   analysis: {
     documentType: '문서 종류',
     topics: '주요 주제',

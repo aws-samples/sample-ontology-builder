@@ -20,6 +20,7 @@ import { DraftProvider } from '../source/DraftContext';
 import { PendingChanges } from '../source/PendingChanges';
 import { SegmentReading } from './PageReading';
 import { DocumentConnections } from './DocumentConnections';
+import { DocumentDigest } from './DocumentDigest';
 import type { Chosen, Tab } from './document-marks';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 
@@ -150,6 +151,7 @@ export function DocumentAnalysisPanel({
           ))}
         {tab === 'summary' && (
           <>
+            {canEdit && <DocumentDigest projectId={projectId} documentId={documentId} />}
             <p className="inspector-lead">
               {legacySchema
                 ? t('analysis.schemaLegacySummary')
