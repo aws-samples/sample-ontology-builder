@@ -172,7 +172,7 @@ export function TableExplorer({
                       </small>
                     </span>
                     <span className="explorer-rows">
-                      {known?.rows != null ? compactKo(known.rows) : '—'}
+                      {known?.rows != null ? compactKo(known.rows) : '-'}
                     </span>
                     {/* Its rows on the scale of the largest table here. */}
                     <span className="explorer-scale" aria-hidden="true">

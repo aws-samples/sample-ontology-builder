@@ -179,7 +179,7 @@ export function DocumentMap({
             return (
               <g key={`${l.a}:${l.b}`} className={`document-map-link${lit ? '' : ' dim'}`}>
                 <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} data-differs={l.differs || undefined} />
-                <title>{`${names.get(l.a)} — ${names.get(l.b)}: ${describe(l.kinds)}`}</title>
+                <title>{`${names.get(l.a)} ↔ ${names.get(l.b)}: ${describe(l.kinds)}`}</title>
               </g>
             );
           })}

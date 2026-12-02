@@ -151,7 +151,7 @@ export function TableSample({ sample }: { sample: TableSampleState }) {
               <span>{(result.elapsed_ms / 1000).toFixed(1)}s</span>
               <span>
                 {t('sample.scanned', {
-                  bytes: result.billing_known ? formatBytes(result.scanned_bytes) : '—',
+                  bytes: result.billing_known ? formatBytes(result.scanned_bytes) : '-',
                 })}
               </span>
               {result.truncated && <span>{t('sample.truncated')}</span>}

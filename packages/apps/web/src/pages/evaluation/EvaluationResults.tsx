@@ -81,7 +81,7 @@ export function EvaluationResults({
   const modelName = (id?: string) =>
     models.find((m) => m.id === id)?.label || id || t('defaultModel');
   const ms = (value?: number | null) =>
-    value == null ? '—' : t('elapsed', { ms: value.toLocaleString(locale()) });
+    value == null ? '-' : t('elapsed', { ms: value.toLocaleString(locale()) });
   const stats = [
     ['improved', sum?.improved ?? results.filter((r) => r.change === 'improved').length],
     ['regressed', sum?.regressed ?? results.filter((r) => r.change === 'regressed').length],
