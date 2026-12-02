@@ -308,7 +308,7 @@ export default {
     tagRecord: '기록',
     meta: '{{role}} · 컬럼 {{count}}',
     open: '{{table}} 펼쳐 보기',
-    openTitle: '{{table}} — 눌러서 이 표의 컬럼과 연결을 봅니다',
+    openTitle: '{{table}}: 눌러서 이 표의 컬럼과 연결을 봅니다',
   },
   conceptFocus: {
     label: '{{concept}}: 있는 테이블과 컬럼',
@@ -324,7 +324,7 @@ export default {
     concept: '개념 {{label}}',
     table: '테이블 {{title}}',
     document: '문서 {{name}}',
-    documentTitle: '{{name}} — 누르면 요약, 한 번 더 누르면 원문과 분석',
+    documentTitle: '{{name}}: 누르면 요약, 한 번 더 누르면 원문과 분석',
     term: '정의한 개념 {{term}}',
   },
   knowledgeMap: {

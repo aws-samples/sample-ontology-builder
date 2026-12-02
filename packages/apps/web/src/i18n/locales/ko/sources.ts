@@ -536,7 +536,7 @@ export default {
       },
       jdbc: {
         title: '관계형 DB',
-        caption: 'PostgreSQL · MySQL · SQL Server · Redshift — Athena 연합 쿼리로 읽습니다',
+        caption: 'PostgreSQL · MySQL · SQL Server · Redshift를 Athena 연합 쿼리로 읽습니다',
       },
       connector: {
         title: '기타 Athena 커넥터',

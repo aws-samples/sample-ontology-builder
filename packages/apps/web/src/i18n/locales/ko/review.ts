@@ -113,7 +113,7 @@ export default {
     conflictShort: '원천 의미 확인 필요',
     sameScopeShort: '현재 동작과 같음',
     open: '값 없음 표기 묶음 검토 · {{groups}}묶음 / {{count}}컬럼',
-    title: '값 없음 표기 — 근거별 검토',
+    title: '값 없음 표기: 근거별 검토',
     group: '검토할 근거 묶음',
     columns: '{{count}}개 컬럼',
     note: '승인한 규약과 적용 범위를 기준으로 묶었습니다. 각 컬럼의 원천 근거를 확인하고 적용할 컬럼만 선택하세요.',

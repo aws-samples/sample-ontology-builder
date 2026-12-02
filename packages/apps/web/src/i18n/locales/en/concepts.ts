@@ -337,7 +337,7 @@ export default {
     tagRecord: 'Record',
     meta: '{{role}} · {{count}} columns',
     open: 'Unfold {{table}}',
-    openTitle: '{{table}} — click to see this table’s columns and links',
+    openTitle: '{{table}}: click to see this table’s columns and links',
   },
   conceptFocus: {
     label: '{{concept}}: the tables and columns that hold it',
@@ -353,7 +353,7 @@ export default {
     concept: 'Concept {{label}}',
     table: 'Table {{title}}',
     document: 'Document {{name}}',
-    documentTitle: '{{name}} — click for a summary, again for the original and its analysis',
+    documentTitle: '{{name}}: click for a summary, again for the original and its analysis',
     term: 'Defined concept {{term}}',
   },
   knowledgeMap: {
