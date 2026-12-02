@@ -326,3 +326,9 @@ def test_a_documents_name_for_a_store_is_the_stores_on_every_column_of_its_key()
         assert labels["1"].display == "강남점" and labels["1"].meaning == "강남점 (본점)"
         assert labels["2"].display == "판교점"
     assert not by[("dw.rental", "staff_id")].value_labels
+
+
+def test_a_question_with_no_knowledge_reads_no_document_labels():
+    """A runner's knowledge may be none (a project not analysed yet): no labels, no error
+    (2026-12-02: the concept's columns were read before, and every such question failed)."""
+    assert with_document_labels(None, "지점별 매출") is None
