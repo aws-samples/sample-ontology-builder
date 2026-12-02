@@ -3650,3 +3650,12 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.document-digest {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgb(var(--teal-rgb) / 6%);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}

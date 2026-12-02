@@ -1237,6 +1237,7 @@ def card_view(
     which are still preparing (candidate_texts.view), and each metric's of the data as the
     active knowledge defines it now; None for a card of another kind."""
     from application.knowledge import candidate_texts
+    from application.knowledge.review_sections import terms_shown
 
     # A card is of a conflict: one whose conflicting metrics and terms are gone (deleted,
     # edited to the document's) is shown no more, whatever it is pending of.
@@ -1270,6 +1271,8 @@ def card_view(
             for i in ids
             if i in metrics
         ],
+        # The terms it conflicts with, and whose words they are (review_sections).
+        "terms": terms_shown(snapshot, held),
     }
 
 

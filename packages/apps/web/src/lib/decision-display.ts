@@ -3,13 +3,30 @@ import type { KeptTexts } from './display-text';
 import ko from '../i18n/locales/ko/review';
 import { shownLabel, tableTitle, type Change, type KnowledgeSnapshot } from './knowledge';
 
+/** What a card is, in the reader's words (review_sections.category). */
+export type DecisionCategory =
+  | 'document_vs_metric'
+  | 'document_vs_term'
+  | 'calculation'
+  | 'same_name'
+  | 'exclusion'
+  | 'identity'
+  | 'no_value'
+  | 'prepared_change'
+  | 'other';
+/** Where a card waits: now, asked when a question needs it, or answers unchanged. */
+export type DecisionSection = 'now' | 'in_flow' | 'quiet';
+
 export type Decision = {
   blocked?: boolean;
+  category?: DecisionCategory;
+  origin?: 'document' | 'person' | 'analysis';
+  section?: DecisionSection;
   group?: {
     id: string;
     count: number;
     members: string[];
-    kind?: 'comparisons' | 'calculations' | 'single';
+    kind?: 'comparisons' | 'calculations' | 'single' | 'unchanged';
     subjects?: string[];
     preview?: { items: Decision[]; total: number; next: number | null };
     titles?: string[];
@@ -41,6 +58,8 @@ export type Decision = {
       texts?: KeptTexts;
     }[];
     data: { metric: string; label: string; conditions: string }[];
+    /** The terms it conflicts with, and whose words they are. */
+    terms?: { term: string; meaning: string; from: 'source' | 'links' | 'document' | 'person' }[];
   };
 };
 
@@ -69,7 +88,12 @@ export function decisionDisplay(decision: Decision, snapshot?: KnowledgeSnapshot
     title = metricNames
       ? i18n.t('review:decisionText.definitionTitle', { name: metricNames })
       : i18n.t('review:decisionText.definitionGeneric');
-    reason = i18n.t('review:decisionText.definitionReason');
+    // A word a term defines is read by the term: no question asks it back.
+    reason = i18n.t(
+      decision.definitions.data.length
+        ? 'review:decisionText.definitionReason'
+        : 'review:decisionText.definitionTermReason',
+    );
   } else if (decision.kind === 'proposals') {
     const kind = decision.id.split(':')[0];
     const name = decision.members.map(column).find((c) => c !== undefined);
