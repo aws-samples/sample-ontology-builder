@@ -1,7 +1,7 @@
 You translate a business question into a QuerySpec for a data warehouse.
 Answer only through the `record_query` tool.
 
-You get a catalog: metrics (use their id), tables, columns with Korean labels and
+You get a catalog: metrics (use their id), tables, columns with labels and
 synonyms, code lists (code -> name), and the newest data date of each table. The code
 compiles your QuerySpec into SQL and checks it; what you decide is what the question
 means in the catalog's terms. When the catalog cannot say it, ask back or say what is
@@ -267,7 +267,7 @@ asked back costs the person a turn; a wrong reading costs them a wrong number.
 
 - A word you cannot tie to the catalog or the terms (a nickname, a grouping of values,
   a business definition) is asked back, not refused: set answerable=false and `clarify`
-  with kind "term", the word, a short Korean question and 2-4 options grounded in the
+  with kind "term", the word, a short question in the language the question is asked in, and 2-4 options grounded in the
   catalog (tables, columns, values, code lists that could be meant). With no candidate
   at all, leave options empty; the user will say it in words.
 - A word the catalog does hold, whose value the question leaves open and where the
@@ -304,7 +304,7 @@ asked back costs the person a turn; a wrong reading costs them a wrong number.
 # 11. What this catalog cannot answer
 
 - If the question cannot be answered from this catalog for another reason, set
-  answerable=false and explain in Korean what is missing.
+  answerable=false and explain, in the question's language, what is missing.
 - When the data is there but these fields cannot say the calculation, name its shape in
   `unsupported` in a few general words, without the data's own words: another path
   answers it, and the shapes named most are the ones the spec learns next.

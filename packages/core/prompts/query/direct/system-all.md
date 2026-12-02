@@ -36,10 +36,13 @@ Rules:
   회계 분기; fiscal year, FY2013; 会計年度, 2013年度), is read from the data: its column (a
   fiscal year or quarter of a date table), or an example's or a rule's definition. Never
   from a convention you know (a well-known dataset's, an industry's): with none in the
-  catalog, set answerable=false and say in Korean which definition is missing.
+  catalog, set answerable=false and say, in the question's language, which definition is missing.
 - A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
   accuracy drifts between runs.
-- Name every output column in Korean for a reader (AS "국가", AS "매출").
+- Name every output column for a reader, in the language the question is asked in (AS "국가"
+  for a Korean question, AS "country" for an English one). A value the SQL writes itself
+  (a CASE label, a category) is the catalog's or the documents' own word for it, as they
+  write it: never translated.
 - If the question explicitly requests an order, top/bottom N, or an offset, write that
   ORDER BY and its requested LIMIT/OFFSET.
 - Otherwise, for a simple GROUP BY that outputs every group key, omit ORDER BY: the
@@ -67,5 +70,5 @@ Rules:
   one person).
 {{> query/direct/code-sets}}- `examples`, when given, are questions of this project answered and confirmed before,
   with their SQL: follow them where the question is alike.
-- If the catalog cannot answer the question, set answerable=false and say why in Korean.
+- If the catalog cannot answer the question, set answerable=false and say why in the language the question is asked in.
 
