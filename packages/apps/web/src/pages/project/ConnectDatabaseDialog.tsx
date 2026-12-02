@@ -7,6 +7,9 @@ import { CopyButton } from '../../components/CopyButton';
 import { AnalysisBudgetFields } from '../../components/AnalysisBudgetFields';
 import { Dialog } from '../../components/Dialog';
 import { sourcesApi, type AthenaGlueAccess } from '../../lib/sources';
+import { ApiError } from '../../lib/api';
+import { discoveryOffered, useDiscoveredDatabases } from '../../lib/connections';
+import { ManagedConnect } from './managed-connection/ManagedConnect';
 import { CONNECTION_ICON } from './connection-icon';
 import { fileUploadsEnabled } from '../../lib/sources';
 import { keys } from '../../lib/query-keys';
@@ -81,7 +84,9 @@ const METHODS = (['glue', 's3tables', 'jdbc', 'connector', 'csv'] as const).map(
 
 /**
  * First how to connect and which account; then prove access and list granted databases,
- * then choose what to capture. Nothing is saved until the capture succeeds.
+ * then choose what to capture. Nothing is saved until the capture succeeds. A JDBC DB in
+ * the account Knoria runs in is connected by Knoria itself (ManagedConnect) when the
+ * install offers it; the catalog made by hand stays one click away.
  */
 export function ConnectDatabaseDialog({
   projectId,
@@ -99,8 +104,11 @@ export function ConnectDatabaseDialog({
   onChooseCsv: () => void;
 }) {
   const { t } = useTranslation('sources');
+  const { t: tc } = useTranslation('connections');
   const queryClient = useQueryClient();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
+  // JDBC by a catalog made by hand, instead of the one Knoria makes.
+  const [manual, setManual] = useState(false);
   const [name, setName] = useState('');
   const [account, setAccount] = useState<'current' | 'external' | null>(null);
   const [access, setAccess] = useState(EMPTY_ACCESS);
@@ -111,6 +119,13 @@ export function ConnectDatabaseDialog({
   const [attachment, setAttachment] = useState(NO_ATTACHMENT);
   const connectionContext = useConnectionContext(projectId);
   const budgetHint = useId();
+  const discovery = useDiscoveredDatabases(projectId, open && catalog === 'jdbc');
+  // Asked and refused (the install does not make connections, or this person may not
+  // have them made): only the hand-made path.
+  const managedOffered = discoveryOffered(discovery.error);
+  const managed = catalog === 'jdbc' && !manual && managedOffered;
+  const ownerOnly =
+    catalog === 'jdbc' && discovery.error instanceof ApiError && discovery.error.status === 403;
 
   // The External ID this project's sessions carry: Knoria makes it, the customer's role
   // trust names it, so only this project reaches that role.
@@ -176,6 +191,7 @@ export function ConnectDatabaseDialog({
   function close() {
     reset();
     setCatalog(null);
+    setManual(false);
     onClose();
   }
 
@@ -185,6 +201,7 @@ export function ConnectDatabaseDialog({
       onChooseCsv();
     } else {
       reset();
+      setManual(false);
       setCatalog(id);
     }
   }
@@ -277,6 +294,16 @@ export function ConnectDatabaseDialog({
             ))}
           </div>
         </div>
+      ) : managed ? (
+        <ManagedConnect
+          projectId={projectId}
+          onBack={() => setCatalog(null)}
+          onManual={() => setManual(true)}
+          onSaved={(sourceId) => {
+            close();
+            onSaved(sourceId);
+          }}
+        />
       ) : (
         <div className="connect-db">
           <button
@@ -284,7 +311,11 @@ export function ConnectDatabaseDialog({
             className="connect-back"
             disabled={test.isPending || create.isPending}
             onClick={() => {
-              if (account === null) setCatalog(null);
+              if (account === null) {
+                // Back from the hand-made JDBC path to the DBs Knoria found.
+                if (catalog === 'jdbc' && manual && managedOffered) setManual(false);
+                else setCatalog(null);
+              }
               reset();
             }}
           >
@@ -293,6 +324,7 @@ export function ConnectDatabaseDialog({
           </button>
           {account === null ? (
             <>
+              {ownerOnly && <p className="field-hint">{tc('pick.ownerOnly')}</p>}
               <p className="connect-intro">{t('connect.chooseAccount')}</p>
               <div className="connect-methods">
                 {(['current', 'external'] as const).map((mode) => (

@@ -226,6 +226,9 @@ export const sourcesApi = {
     config: AthenaGlueConfig,
     analysisBudgetBytes?: number | null,
     contextDraftId?: string,
+    /** A ready connection Knoria made (connections.ts): the server reads how it is
+     * reached from its record, and keeps of `config` the databases picked. */
+    managedConnection?: string,
   ) =>
     request<SourceView>(base(projectId), {
       method: 'POST',
@@ -234,6 +237,7 @@ export const sourcesApi = {
         config,
         analysis_budget_bytes: analysisBudgetBytes,
         context_draft_id: contextDraftId,
+        managed_connection: managedConnection,
       }),
     }),
   recapture: (projectId: string, sourceId: string) =>

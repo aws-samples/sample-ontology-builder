@@ -34,6 +34,10 @@ function serve(routes: Record<string, Handler>) {
       if (path.endsWith('/source-context/capabilities')) {
         return new Response(JSON.stringify({ enabled: false, can_review: false }), { status: 200 });
       }
+      if (!routes[path] && path.endsWith('/connections/discover')) {
+        // This install does not make JDBC connections (managed-connection tests do).
+        return new Response(JSON.stringify({ detail: 'not offered' }), { status: 404 });
+      }
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ path, body });
       const [status, payload] = routes[path](body);
