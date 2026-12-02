@@ -808,5 +808,8 @@ def test_a_row_count_metric_is_counted_as_its_facts_one_verified_key():
 def test_a_row_count_over_facts_of_no_one_verified_key_stays_refused(keyless):
     known, metric = _row_count_metric(changed_table(world(), F, **keyless))
     spec = asked(measures=[Measure(metric=metric.id, label="n")])
-    with pytest.raises(PlanRefusal):
+    # Refused as before: a count of rows it is not (unsupported), not a key it doubts.
+    with pytest.raises(PlanRefusal) as caught:
         ran(known, spec)
+    assert_unsupported(caught)
+    assert caught.value.params["detail"] == "only the distinct canonical fact key is counted"
