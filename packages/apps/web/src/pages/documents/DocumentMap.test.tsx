@@ -34,7 +34,7 @@ test('the map draws the documents and data; conflicts only keeps those worded ot
   const card = await screen.findByRole('button', { name: 'a.pdf' });
   expect(screen.getByRole('button', { name: 'c.pdf' })).toBeInTheDocument();
   expect(screen.getByText('계정 123')).toBeInTheDocument();
-  expect(screen.getByText('a.pdf — b.pdf: 다르게 적힌 정의 1')).toBeInTheDocument();
+  expect(screen.getByText('a.pdf ↔ b.pdf: 다르게 적힌 정의 1')).toBeInTheDocument();
   // Once to light what it connects to, again to open it.
   await userEvent.click(card);
   expect(open).not.toHaveBeenCalled();

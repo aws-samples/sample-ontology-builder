@@ -90,7 +90,7 @@ test('a measure that is no number is written as it came, never as 0', () => {
     answer({ spec: specOf([['store_code', null]], ['total']), columns: ['store_code', 'total'] }),
   );
   expect(cellText('n/a', figure)).toBe('n/a');
-  expect(cellText(null, figure)).toBe('—');
+  expect(cellText(null, figure)).toBe('-');
   expect(cellText('0.0042', figure)).toBe('0.0042');
 });
 

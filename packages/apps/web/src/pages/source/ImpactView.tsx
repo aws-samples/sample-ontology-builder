@@ -28,7 +28,7 @@ function Compared({ reading }: { reading: Reread }) {
   if (!compared) return null;
   if (compared.error) return <small className="impact-error">{jobError(compared.error)}</small>;
   if (compared.same) return <small className="impact-same">{t('impact.sameResult')}</small>;
-  const first = (rows: (string | null)[][]) => rows[0]?.map((v) => v ?? '—').join(' · ') ?? '—';
+  const first = (rows: (string | null)[][]) => rows[0]?.map((v) => v ?? '-').join(' · ') ?? '-';
   return (
     <small className="impact-diff">
       {first(compared.before)} <span aria-hidden="true">→</span> {first(compared.after)}
@@ -36,7 +36,7 @@ function Compared({ reading }: { reading: Reread }) {
   );
 }
 
-const firstRow = (rows: (string | null)[][]) => rows[0]?.map((v) => v ?? '—').join(' · ') ?? '—';
+const firstRow = (rows: (string | null)[][]) => rows[0]?.map((v) => v ?? '-').join(' · ') ?? '-';
 
 /** How much a one-figure answer moves, as a share of what it was ("−3.6%"). */
 function delta(before: (string | null)[][], after: (string | null)[][]): string {

@@ -525,7 +525,7 @@ function describe(value: unknown): string {
       .map(describe)
       .join(' · ');
   }
-  return value == null ? '—' : String(value);
+  return value == null ? '-' : String(value);
 }
 
 function CandidateFields({ value }: { value: Record<string, unknown> }) {

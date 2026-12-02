@@ -44,7 +44,7 @@ export function EvaluationAnswerView({
       {answer.message && <p>{jobError(answer.message)}</p>}
       {scalar && (
         <div className="evaluation-scalar">
-          <strong>{answer.rows?.[0]?.[0] ?? '—'}</strong>
+          <strong>{answer.rows?.[0]?.[0] ?? '-'}</strong>
           <span>{answer.columns?.[0]}</span>
         </div>
       )}
