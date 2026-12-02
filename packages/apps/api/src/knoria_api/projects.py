@@ -3,7 +3,7 @@
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,6 +21,7 @@ from application.projects.repository import (
 from core.knowledge.identifiers import column_parts
 from core.knowledge.model import Language
 from core.query.firewall import DataScope
+from core.query.row_scope import RowScope, rows_stored
 from knoria_api.auth import CurrentPrincipal
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
@@ -75,11 +76,26 @@ TableName = Annotated[str, StringConstraints(pattern=r"^[\w-]+(?:\.[\w-]+)?$")]
 ColumnName = Annotated[str, StringConstraints(pattern=r"^[\w-]+(?:\.[\w-]+)+$")]
 
 
+class RowScopeInput(BaseModel):
+    """The rows a member may read: of a concept's key ("store" 3: every table holding the
+    store's key alike), or of one table by its own column. Held by the queries Knoria
+    writes and runs, not by the engine's session policy."""
+
+    concept: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    table: TableName | None = None
+    column: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+    values: Annotated[
+        list[Annotated[str, StringConstraints(max_length=200)]], Field(min_length=1, max_length=200)
+    ]
+
+
 class ScopeInput(BaseModel):
-    """What of the data a member may read. `tables` None: every table; else only these."""
+    """What of the data a member may read. `tables` None: every table; else only these.
+    `rows`: the rows they may read of them (none: every row)."""
 
     tables: list[TableName] | None = None
     denied_columns: list[ColumnName] = []
+    rows: list[RowScopeInput] = Field(default=[], max_length=20)
 
 
 class MemberOut(BaseModel):
@@ -87,6 +103,8 @@ class MemberOut(BaseModel):
     role: Role
     tables: list[str] | None
     denied_columns: list[str]
+    # The rows they may read (none: every row), as set (RowScopeInput).
+    rows: list[dict[str, Any]] = []
     # Source -> whether the engine holds the scope there (held; firewall_only; a refusal's
     # code, scope.policy_too_large: the scope is too fine for it, and questions are refused).
     engine: dict[str, str] = {}
@@ -99,6 +117,7 @@ class MemberOut(BaseModel):
             role=member.role,
             tables=sorted(tables) if tables is not None else None,
             denied_columns=sorted(member.scope.denied_columns),
+            rows=rows_stored(member.scope.rows),
         )
 
 
@@ -287,10 +306,11 @@ def _checked_scope(request: Request, project_id: str, body: ScopeInput) -> DataS
     names = [*(body.tables or []), *body.denied_columns]
     version = request.app.state.knowledge.active(project_id)
     if version is None:
-        if names:
+        if names or body.rows:
             raise HTTPException(409, "지식이 적용된 뒤에 테이블과 컬럼을 골라 정합니다.")
         return DataScope(tables=frozenset() if body.tables is not None else None)
     snapshot = load_snapshot(request.app.state.artifacts, version)
+    rows = _checked_rows(snapshot, body.rows)
     tables = {t.id.lower(): t for t in snapshot.tables}
     unknown = [n for n in body.tables or [] if n.lower() not in tables]
     denied: set[str] = set()
@@ -320,7 +340,40 @@ def _checked_scope(request: Request, project_id: str, body: ScopeInput) -> DataS
             else None
         ),
         denied_columns=frozenset(denied),
+        rows=rows,
     )
+
+
+def _checked_rows(snapshot: Any, asked: list[RowScopeInput]) -> tuple[RowScope, ...]:
+    """The row rules as the knowledge names them: a concept it holds a key of, or a table
+    and one of its columns; values as given. One naming nothing it holds is refused."""
+    concepts = {c.name.lower(): c for c in snapshot.concepts}
+    tables = {t.id.lower(): t for t in snapshot.tables}
+    found = []
+    for rule in asked:
+        values = frozenset(v.strip() for v in rule.values if v.strip())
+        if not values:
+            raise HTTPException(422, "행 범위에는 볼 수 있는 값이 하나 이상 있어야 합니다.")
+        if bool(rule.concept) == bool(rule.table):
+            raise HTTPException(422, "행 범위는 개념이나 테이블 중 하나로 정합니다.")
+        if rule.concept:
+            concept = concepts.get(rule.concept.lower())
+            if concept is None or not any(
+                b.aligned and len(b.columns) == 1 for b in concept.bindings
+            ):
+                raise HTTPException(422, f"지식에 키가 없는 개념입니다: {rule.concept}")
+            found.append(RowScope(values=values, concept=concept.name))
+            continue
+        table = tables.get((rule.table or "").lower())
+        column = (
+            next((c for c in table.columns if c.name.lower() == rule.column.lower()), None)
+            if table
+            else None
+        )
+        if table is None or column is None:
+            raise HTTPException(422, f"지식에 없는 이름입니다: {rule.table}.{rule.column}")
+        found.append(RowScope(values=values, table=table.id, column=column.name))
+    return tuple(found)
 
 
 @router.put("/{project_id}/members/{sub}/scope")

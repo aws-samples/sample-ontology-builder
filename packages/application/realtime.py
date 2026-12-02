@@ -21,6 +21,7 @@ from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
 from application.refusals import Refused
 from core.query.firewall import EVERYTHING, DataScope
+from core.query.row_scope import rows_stored
 
 log = logging.getLogger(__name__)
 
@@ -200,6 +201,7 @@ class Authority:
                     sorted(scope.tables) if scope.tables is not None else None,
                     sorted(scope.denied_columns),
                     sorted(scope.no_star),
+                    *([rows_stored(scope.rows)] if scope.rows else []),
                     self.grant_revision(project_id),
                 ],
                 separators=(",", ":"),

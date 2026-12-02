@@ -40,6 +40,7 @@ from core.query.column_schema import read_schema
 from core.query.execution_trace import fingerprint
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
+from core.query.row_scope import rows_stored
 
 # Why an answer is not shown: its reader's scope no longer covers what it read.
 NARROWED = "access.narrowed"
@@ -139,6 +140,16 @@ def _covers(now: DataScope, then: DataScope) -> bool:
         table = column_parts(column.lower())[0]
         if column.lower() not in denied_then and (readable_then is None or table in readable_then):
             return False
+    # Each of `now`'s row rules held by one of `then`'s over the same thing with values
+    # it keeps (core.query.row_scope): an answer made over store 3's rows is no reader of
+    # store 4's, nor one made over every row a reader of store 3's.
+    for rule in now.rows:
+        target = (rule.concept, rule.table.lower(), rule.column.lower())
+        if not any(
+            (r.concept, r.table.lower(), r.column.lower()) == target and r.values <= rule.values
+            for r in then.rows
+        ):
+            return False
     return True
 
 
@@ -167,6 +178,10 @@ def _readable(question: Question, scope: DataScope, names: Relations) -> bool:
     one answered before that was kept has nothing to hold it to, and is withheld."""
     said = _sql_said(question)
     if not all(_reads_within(sql, scope, names) for sql in said):
+        return False
+    # A reader kept to some rows (scope.rows) is shown rows made within rules theirs
+    # holds: which rows an SQL read is not told by the tables it names.
+    if said and scope.rows and not _made_within(question, scope):
         return False
     if said or not _says(question):
         return True
@@ -666,6 +681,7 @@ def _projected(question: Question, scope: DataScope, update: dict[str, object]) 
             "tables": None if scope.tables is None else sorted({t.lower() for t in scope.tables}),
             "denied_columns": sorted({c.lower() for c in scope.denied_columns}),
             "no_star": sorted({t.lower() for t in scope.no_star}),
+            **({"rows": rows_stored(scope.rows)} if scope.rows else {}),
         }
         update = {**update, "projection_scope": fingerprint(canonical)}
     return as_served(question, update)

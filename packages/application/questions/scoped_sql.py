@@ -34,6 +34,7 @@ from core.query.firewall import EVERYTHING, DataScope, Refused, guard_sql, sourc
 from core.query.retry_policy import SelectionMismatch
 from core.query.row_cap import at_most
 from core.query.row_policy import has_row_policies, require_row_policies
+from core.query.row_scope import fenced_tables, restricted_sql, restrictions
 from core.query.spec import ROWS_SHOWN
 from core.sources import scope_policy
 from core.sources.athena_glue import AthenaGlueConfig
@@ -102,6 +103,7 @@ def _with_rules(
         tables=None if scope.tables is None else scope.tables | set(reads),
         denied_columns=frozenset(c for c in scope.denied_columns if c not in allowed),
         no_star=frozenset(reads),
+        rows=scope.rows,
     )
 
 
@@ -190,6 +192,10 @@ class ScopedSql:
                 raise LookupError(f"{table}의 소스 {source_id}가 없습니다.")
             columns = source_columns(snapshot, source_id)
             read = guard_sql(checked or sql, columns, scope, plan=plan)
+            if scope.rows and set(read) & fenced_tables(snapshot, scope.rows):
+                # A row scope: a table it cannot say whose rows are is out of the
+                # person's view (row_scope.restrictions), whoever wrote the SQL.
+                raise Refused("볼 수 있는 행이 정해지지 않은 테이블이라 읽지 않습니다.")
             if not plan:
                 ensure_sql_available(snapshot, sql, source_id)
             if selection is not None and selection[1]:
@@ -213,6 +219,10 @@ class ScopedSql:
                 guard_sql(sql, *_with_rules(snapshot, source_id, columns, scope), plan=plan)
             elif not plan and not measure_data_clock:
                 require_row_policies(snapshot, sql, source_id)
+            if scope.rows and not plan:
+                # Checked as written; run with each ruled table read as the rows its rules
+                # keep (row_scope.restricted_sql). A plan shows no rows.
+                sql = restricted_sql(sql, columns.locations, restrictions(snapshot, scope.rows)[0])
 
             def execute() -> QueryResult:
                 if self.scoped_query is not None:

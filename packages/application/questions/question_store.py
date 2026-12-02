@@ -26,6 +26,7 @@ from core.query.column_schema import ColumnSchema, read_schema
 from core.query.firewall import DataScope
 from core.query.notes import Note
 from core.query.path import parallel_types
+from core.query.row_scope import rows_read, rows_stored
 from core.query.spec import QuerySpec
 from core.response_language import ResponseLanguage
 
@@ -121,6 +122,8 @@ class AnsweredScope(BaseModel):
     tables: builtins.list[str] | None = None  # None: every table
     denied_columns: builtins.list[str] = []
     no_star: builtins.list[str] = []
+    # The rows it could read (core.query.row_scope.rows_stored); none: every row.
+    rows: builtins.list[dict[str, Any]] = Field(default=[], exclude_if=lambda v: not v)
 
     @classmethod
     def of(cls, scope: DataScope) -> Self:
@@ -128,6 +131,7 @@ class AnsweredScope(BaseModel):
             tables=None if scope.tables is None else sorted(scope.tables),
             denied_columns=sorted(scope.denied_columns),
             no_star=sorted(scope.no_star),
+            rows=rows_stored(scope.rows),
         )
 
     def as_scope(self) -> DataScope:
@@ -135,6 +139,7 @@ class AnsweredScope(BaseModel):
             tables=None if self.tables is None else frozenset(self.tables),
             denied_columns=frozenset(self.denied_columns),
             no_star=frozenset(self.no_star),
+            rows=rows_read(self.rows),
         )
 
 

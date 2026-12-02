@@ -49,6 +49,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.value_semantics import annotated
 from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.row_scope import rows_stored
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.errors import coded
 from knoria_api.evaluation_review import ApplyReading, checked_evaluation
@@ -193,6 +194,7 @@ def knowledge_pages(
             None if scope.tables is None else sorted(scope.tables),
             sorted(scope.denied_columns),
             sorted(scope.no_star),
+            *([rows_stored(scope.rows)] if scope.rows else []),
         ]
     )
 
@@ -581,6 +583,7 @@ def recent_knowledge(
             None if scope.tables is None else sorted(scope.tables),
             sorted(scope.denied_columns),
             sorted(scope.no_star),
+            *([rows_stored(scope.rows)] if scope.rows else []),
         ]
     )
     cache: KnowledgeReadCache = request.app.state.knowledge_read_cache

@@ -68,6 +68,7 @@ from core.project_graph.projection import document_unit, snapshot_projection, so
 from core.project_graph.structure import structured
 from core.project_graph.view import authorized, neighbors, ranked, search
 from core.query.firewall import EVERYTHING, visible
+from core.query.row_scope import rows_stored
 from core.source_context.model import Material
 from core.source_context.project import located_context
 
@@ -854,6 +855,7 @@ class ProjectGraph:
                 None if scope.tables is None else sorted(scope.tables),
                 sorted(scope.denied_columns),
                 sorted(scope.no_star),
+                *([rows_stored(scope.rows)] if scope.rows else []),
                 sorted(key for key, grant in grants.items() if user in grant.readers),
             ]
         )
@@ -1368,6 +1370,9 @@ class ProjectGraph:
             if not proof.tables:
                 return scope == EVERYTHING
             if not set(proof.tables) <= allowed_tables:
+                return False
+            if scope.rows:
+                # Kept to some rows: which rows a proof read its tables do not say.
                 return False
             return reads_within(
                 scope,

@@ -26,6 +26,7 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
+from core.query.row_scope import RowScope, fenced_tables, kept_values
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 
 # Statements that change something, wherever they appear in the tree.
@@ -54,6 +55,8 @@ class DataScope:
     denied_columns: frozenset[str] = field(default_factory=frozenset)  # database.table.column
     # Tables read by name, never by *: known here only in part (what a rule reads).
     no_star: frozenset[str] = field(default_factory=frozenset)
+    # The rows they may read (core.query.row_scope): none, every row of what they read.
+    rows: tuple[RowScope, ...] = ()
 
     def allows(self, table: str) -> bool:
         return self.tables is None or table in self.tables
@@ -80,6 +83,9 @@ class DataScope:
             else frozenset(aliases.get(t, t) for t in self.tables),
             denied_columns=frozenset(denied),
             no_star=frozenset(aliases.get(t, t) for t in self.no_star),
+            rows=tuple(
+                replace(r, table=aliases.get(r.table, r.table)) if r.table else r for r in self.rows
+            ),
         )
 
 
@@ -615,6 +621,8 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         and not scope.denied_in(t.id)
         & {*t.temporal_partition_keys, *(c.name for c in t.columns if c.partition_key)}
     }
+    # Of a row scope: a table it cannot say whose rows are is out (row_scope.restrictions).
+    shown -= fenced_tables(snapshot, scope.rows)
 
     def ok(table: str | None, *columns: str | None) -> bool:
         if table is None:
@@ -814,11 +822,39 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     # A field a newer release wrote is kept for those who read everything; here it is
     # not decided, so it is not shown.
     seen = _known_only(seen)
+    if scope.rows:
+        seen = _rows_kept(seen, kept_values(snapshot, scope.rows))
     seen._source_context = None
     seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})
     # One person's view: nothing measured on it is shared (value_probe's kept answers).
     seen._scoped = True
     return seen
+
+
+def _rows_kept(
+    seen: KnowledgeSnapshot, kept: dict[tuple[str, str], frozenset[str]]
+) -> KnowledgeSnapshot:
+    """The view with each ruled column's sampled values and value names of the rows the
+    person may read only: another store's code or name is no value of theirs."""
+    if not kept:
+        return seen
+    tables = []
+    for t in seen.tables:
+        columns = [
+            c.model_copy(
+                update={
+                    "values": [v for v in c.values if v in kept[(t.id, c.name)]],
+                    "value_labels": {
+                        v: label for v, label in c.value_labels.items() if v in kept[(t.id, c.name)]
+                    },
+                }
+            )
+            if (t.id, c.name) in kept
+            else c
+            for c in t.columns
+        ]
+        tables.append(t.model_copy(update={"columns": columns}))
+    return seen.model_copy(update={"tables": tables})
 
 
 def _known_only(value):

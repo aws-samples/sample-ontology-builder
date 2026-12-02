@@ -14699,6 +14699,15 @@
       "type": "array",
       "title": "No Star",
       "default": []
+     },
+     "rows": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Rows",
+      "default": []
      }
     },
     "type": "object",
@@ -28401,6 +28410,15 @@
       "type": "array",
       "title": "Denied Columns"
      },
+     "rows": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Rows",
+      "default": []
+     },
      "engine": {
       "additionalProperties": {
        "type": "string"
@@ -34492,6 +34510,50 @@
     ],
     "title": "RowIdentityRemove"
    },
+   "RowScopeInput": {
+    "properties": {
+     "concept": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Concept",
+      "default": ""
+     },
+     "table": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[\\w-]+(?:\\.[\\w-]+)?$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "Column",
+      "default": ""
+     },
+     "values": {
+      "items": {
+       "type": "string",
+       "maxLength": 200
+      },
+      "type": "array",
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Values"
+     }
+    },
+    "type": "object",
+    "required": [
+     "values"
+    ],
+    "title": "RowScopeInput",
+    "description": "The rows a member may read: of a concept's key (\"store\" 3: every table holding the\nstore's key alike), or of one table by its own column. Held by the queries Knoria\nwrites and runs, not by the engine's session policy."
+   },
    "RowsHaving": {
     "properties": {
      "aggregation": {
@@ -34835,11 +34897,20 @@
       "type": "array",
       "title": "Denied Columns",
       "default": []
+     },
+     "rows": {
+      "items": {
+       "$ref": "#/components/schemas/RowScopeInput"
+      },
+      "type": "array",
+      "maxItems": 20,
+      "title": "Rows",
+      "default": []
      }
     },
     "type": "object",
     "title": "ScopeInput",
-    "description": "What of the data a member may read. `tables` None: every table; else only these."
+    "description": "What of the data a member may read. `tables` None: every table; else only these.\n`rows`: the rows they may read of them (none: every row)."
    },
    "ScopePart": {
     "properties": {
