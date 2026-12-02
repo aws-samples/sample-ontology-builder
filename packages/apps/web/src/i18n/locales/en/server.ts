@@ -1566,4 +1566,10 @@ export default {
     'The knowledge holds no key for this concept: {{value0}}',
   '지식에 없는 이름입니다: {{value0}}.{{value1}}':
     'Not a name the knowledge holds: {{value0}}.{{value1}}',
+  '이 카드를 만든 뒤 대상 항목이 바뀌었습니다. 다시 분석해 카드를 새로 받거나, 지식 편집에서 직접 고치세요.':
+    'The item changed after this card was made. Analyze again for a new card, or fix it in the knowledge editor.',
+  '이 결정은 이미 지금 원천에 적용되었거나 다시 결정되었습니다.':
+    'This decision already applies to the current source, or was decided again.',
+  '사라졌던 값이 다시 있거나 이 항목이 더 이상 그 값을 가리키지 않습니다.':
+    'The values that were gone are back, or this item no longer points at them.',
 } satisfies Record<keyof typeof ko, string>;
