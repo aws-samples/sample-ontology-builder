@@ -57,9 +57,9 @@ from core.project_graph.model import (
     graph_id,
 )
 from core.project_graph.namesakes import (
-    CANDIDATE_BASIS,
-    DECISION_BASIS,
+    NAMESAKE_BASES,
     IdentityDecision,
+    names_of,
     namesake_of,
     pair,
     term_of,
@@ -298,7 +298,8 @@ class ProjectGraph:
         shown = self.read(project, user, node=subject, limit=100)
         if not any(
             e["kind"] == "entity_identity"
-            and e.get("basis") in {CANDIDATE_BASIS, DECISION_BASIS}
+            # A pair joined by what its documents say is undone by a person's word too.
+            and e.get("basis") in NAMESAKE_BASES
             and {e["subject"], e["object"]} == {subject, other}
             for e in shown["links"]
         ):
@@ -318,11 +319,12 @@ class ProjectGraph:
 
     def _namesakes(self, project, nodes, outputs, others, content, *, terms=False, words=()):
         """Every unit of `others` (readable manifest entries not read yet) holding an entity
-        of the concept and name of one of `nodes` that is a document's entity (core.
+        named by a name of one of `nodes` that is a document's entity (core.
         project_graph.namesakes), and with `terms` a statement of the term of one that is a
-        document's statement: each as its search content cut to those and its documents
-        (one search artifact holds a refresh batch's units), or, a unit without one, as its
-        whole artifact. None is left out for being many. `words` (normalized) are what
+        document's statement: each as its search content cut to those, their attributes and
+        its documents (one search artifact holds a refresh batch's units), or, a unit
+        without one, as its whole artifact. None is left out for being many. `words`
+        (normalized) are what
         other terms sought begin with: a metric's names (name_stems), any statement of a
         term holding one of them kept, for its reader to say which name it."""
         ids = set(nodes)
@@ -333,12 +335,13 @@ class ProjectGraph:
             for item in value["nodes"]
             if item["id"] in ids
         ]
-        wanted = {key for node in focus if (key := namesake_of(node))}
+        # Its names and other names, of any kind: the namesakes joined by what their
+        # documents say may be named by another name or of a kind folded into its.
+        names = {name for node in focus if namesake_of(node) for name in names_of(node)}
         worded = {key for node in focus if (key := term_of(node))} if terms else set()
         stems = set(words)
-        if not wanted and not worded and not stems:
+        if not names and not worded and not stems:
             return []
-        names = {name for _, name in wanted}
         refs = sorted({e["search_ref"] for e in others if e.get("search_ref")})
         indexes = {ref: self._search_index(project, ref) for ref in refs}
 
@@ -367,7 +370,7 @@ class ProjectGraph:
             node = NodeObservation.model_validate(item)
             term = term_of(node)
             return (
-                namesake_of(node) in wanted
+                (namesake_of(node) is not None and bool(names_of(node) & names))
                 or (term is not None and term in worded)
                 or (term is not None and any(stem in term for stem in stems))
             )
@@ -379,12 +382,18 @@ class ProjectGraph:
                 if n["kind"] == "document" or (n["kind"] in {"entity", "statement"} and alike(n))
             ]
             kept = {n["id"] for n in nodes}
-            # The links tying one to the data's identity: what keeps it from being a candidate.
+            # The links tying one to the data's identity: what keeps it from being a
+            # candidate; and its attributes: what joins it to a namesake (namesakes.joins).
             links = [
                 e
                 for e in value["links"]
-                if e["kind"] == "entity_identity" and (e["subject"] in kept or e["object"] in kept)
+                if (
+                    e["kind"] == "entity_identity" and (e["subject"] in kept or e["object"] in kept)
+                )
+                or (e["kind"] == "attribute" and e["subject"] in kept)
             ]
+            said = {e["object"] for e in links if e["kind"] == "attribute"}
+            nodes += [n for n in value["nodes"] if n["kind"] == "attribute" and n["id"] in said]
             return {**value, "nodes": nodes, "links": links}
 
         result = []
@@ -1078,7 +1087,8 @@ class ProjectGraph:
             view_key = fingerprint(
                 [
                     # -2: a scoped reader's nodes keep no withheld words in search_text.
-                    f"{_cache_as}-2" if _whole else "overview-2",
+                    # -3: namesakes joined by what their documents say (namesakes.joins).
+                    f"{_cache_as}-3" if _whole else "overview-3",
                     sorted((d.key, d.revision, d.judgment) for d in decisions.values()),
                     basis.model_dump(mode="json"),
                     permission,

@@ -16,7 +16,12 @@ from typing import Any
 
 from core.documents.resolve import normalized
 from core.project_graph.model import LinkObservation, NodeObservation
-from core.project_graph.namesakes import candidate_pairs, namesake_of, term_of
+from core.project_graph.namesakes import (
+    candidate_pairs,
+    joined_pairs,
+    namesake_of,
+    term_of,
+)
 from core.project_graph.view import GraphView
 
 # The links from a document to what is its own in the graph.
@@ -161,10 +166,15 @@ def document_connections(view: GraphView, document_node: str, document_id: str) 
     # Namesakes: the graph's candidates of one identity, and those a person said are one
     # (said two, they are not connected).
     # Every pair, not the graph's one link of each group to one of it (candidate_pairs).
-    said: list[tuple[str, str, str]] = [
-        (edge.subject, edge.object, edge.judgment)
+    # A joined group's members are each linked to its representative: every pair of it.
+    ones = {
+        frozenset((edge.subject, edge.object))
         for edge in view.links
         if edge.kind == "entity_identity" and edge.judgment == "confirmed"
+    } | joined_pairs(view.links)
+    said: list[tuple[str, str, str]] = [
+        (*sorted(one), "confirmed")  # type: ignore[misc]
+        for one in sorted(ones, key=sorted)
     ]
     said += [(a.id, b.id, "candidate") for a, b in candidate_pairs(view.nodes, view.links)]
     for subject, object_, judgment in said:

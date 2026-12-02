@@ -10,7 +10,9 @@ instance of the ontology, deterministically:
 - term: a term of the project names it, and the term points at that value.
 - document: nothing matched. The publishing pipeline supplies the document ID, so
   the normalized name identifies an instance only within that document. The optional
-  legacy name helper is retained for old readers, never for new global name merging.
+  legacy name helper is retained for old readers, never for new global name merging:
+  two documents' instances of one name are joined only as a link of the project graph,
+  by what both say of it beyond the name (core.project_graph.namesakes.joins).
 
 Two or more matches are not guessed between: they are candidates, left unlinked.
 """

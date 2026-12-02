@@ -14,11 +14,13 @@ from application.knowledge.expansion_basis import (
     review_basis,
 )
 from application.knowledge.expansion_registry import ExpansionRegistry
+from application.knowledge.held_edits import hold_edit
 from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from application.knowledge.metric_readings import MetricReadings, locators
 from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.edit import ConceptAdd, MetricAdd, MetricDefinition, RelationTypeAdd, TermAdd
+from core.knowledge.held_edits import HeldEdit, held_edits, may_hold
 from core.knowledge.identifier_references import remap_references
 from core.knowledge.proposal_identity import fingerprint, source_family
 from core.knowledge.registration import DecisionNeed, Said, classify
@@ -251,6 +253,7 @@ class ExpansionIntake:
         not decisions: those not written before `remaining_s` (what is left of the
         invocation) falls under RECEIPT_RESERVE_S are left, said in the log."""
         expected_version = None
+        held: list[HeldEdit] = []
         if self.knowledge is not None:
             stored = self.knowledge.get(snapshot.project_id, snapshot.version)
             active = self.knowledge.active(snapshot.project_id)
@@ -265,7 +268,20 @@ class ExpansionIntake:
             # Register what was published, including its confirmed proposals. A caller's
             # in-memory candidate is not evidence of what the active version contains.
             snapshot = load_snapshot(self.registry.artifacts, stored)
+            # People's edits the source changed under, read against the version the
+            # analysis was made over (core.knowledge.held_edits), as stored. That version
+            # is read only where an edit may be held, and let go before the active one is.
+            if may_hold(snapshot, source_id):
+                base = (
+                    self.knowledge.get(snapshot.project_id, stored.base_version)
+                    if stored.base_version
+                    else None
+                )
+                before = load_snapshot(self.registry.artifacts, base) if base else None
+                held = held_edits(snapshot, before, source_id)
+                del before
         current = self._current_snapshot(snapshot.project_id)
+        mapping = None
         if snapshot.identifier_format == "legacy" and self.identifiers is not None:
             from core.knowledge.identifier_references import remap_references
 
@@ -419,6 +435,22 @@ class ExpansionIntake:
             registered.append(self._registered(candidate, change, current).id)
             if isinstance(change, MetricAdd | ConceptAdd):
                 worded.append((candidate.id, change.model_dump(mode="json")))
+        for item in held:
+            if remaining_s() < DECISION_RESERVE_S:
+                left += 1
+                continue
+            held_id = hold_edit(
+                self.registry,
+                snapshot.project_id,
+                item,
+                run_id=run_id,
+                source_id=source_id,
+                knowledge_version=snapshot.version,
+                expected_version=expected_version,
+                mapping=mapping,
+            )
+            if held_id:
+                registered.append(held_id)
         self._prepare_texts(snapshot.project_id, worded, current, remaining_s)
         if left:
             log.warning(

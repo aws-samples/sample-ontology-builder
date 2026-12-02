@@ -13,7 +13,12 @@ from core.project_graph.model import (
     NodeObservation,
     Provenance,
 )
-from core.project_graph.namesakes import DECISION_BASIS, IdentityDecision, namesake_links
+from core.project_graph.namesakes import (
+    DECISION_BASIS,
+    JOINED_BASES,
+    IdentityDecision,
+    namesake_links,
+)
 
 STARTS = frozenset({"concept", "declared_table", "table", "api_service", "code_set"})
 STRUCTURES = frozenset({"table", "declared_table", "api_service"})
@@ -124,8 +129,11 @@ def authorized(
             continue
         # Empty scope does not demonstrate shared identity scope. Explicit
         # correspondence still remains a visible link, but is not a physical merge.
-        # A person's decision on two of one scope is that demonstration (namesakes).
-        decided = edge.basis == DECISION_BASIS and bool(edge.decision_id)
+        # A person's decision on two of one scope is that demonstration (namesakes), and
+        # so is what two documents say alike of two namesakes of one scope (their join).
+        decided = (edge.basis == DECISION_BASIS and bool(edge.decision_id)) or (
+            edge.basis in JOINED_BASES
+        )
         if not decided and (edge.scope == GraphScope() or edge.scope != a.scope):
             continue
         left, right = root(a.id), root(b.id)

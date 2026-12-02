@@ -20,6 +20,7 @@ from application.knowledge.expansion_models import (
 )
 from application.knowledge.expansion_registry import ExpansionRegistry, body
 from application.knowledge.expansion_store import ExpansionConflict
+from application.knowledge.held_edits import HELD, adopted_change
 from application.knowledge.registration_review import candidate_view, reopen_basis
 from application.knowledge.review_applicability import CandidateNotApplicable, require_applicable
 from core.knowledge.edit import (
@@ -173,8 +174,12 @@ class ExpansionDecisions:
                 self.registry.artifacts.get_json(candidate.payload_key),
                 context=STORED,
             )
-            if action == "adopt" and not isinstance(
-                definition, TermAdd | ConceptAdd | RelationTypeAdd | MetricAdd
+            if (
+                action == "adopt"
+                and not isinstance(definition, TermAdd | ConceptAdd | RelationTypeAdd | MetricAdd)
+                # A person's own edit the source changed under, restated (held_edits): a
+                # partial edit adopted as the change it is.
+                and case.scope.get("edit") != HELD
             ):
                 raise ValueError("부분 편집은 기존 변경 검토에서 함께 반영하세요.")
             bases[candidate.id] = review_basis(definition, canonical)
@@ -183,6 +188,15 @@ class ExpansionDecisions:
                 from core.knowledge.identifier_references import remap_references
 
                 definitions[candidate.id] = remap_references(definitions[candidate.id], reverse)
+            if action == "adopt" and case.scope.get("edit") == HELD:
+                # A held edit's change made again from the knowledge it is adopted on (as
+                # stored), never the copy made when it was found: refused where its item
+                # changed since (held_edits.adopted_change).
+                again = adopted_change(
+                    self.registry, project, candidate.case_id, candidate.id, snapshot
+                )
+                if again is not None:
+                    definitions[candidate.id] = again
             if candidate.case_id != case_id:
                 other_key = "CASE#" + candidate.case_id
                 other = self.registry.records.get(project, other_key)
