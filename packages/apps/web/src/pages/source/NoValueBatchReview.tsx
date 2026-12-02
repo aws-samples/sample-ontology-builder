@@ -199,7 +199,7 @@ export function NoValueBatchReview({
                     <span>
                       {typeof column.proposed_no_value_share === 'number'
                         ? percent(column.proposed_no_value_share)
-                        : '—'}
+                        : '-'}
                     </span>
                   </label>
                   {column.description && (

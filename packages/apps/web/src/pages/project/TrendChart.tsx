@@ -208,7 +208,7 @@ export function TrendChart({
               {readout.map(({ s, i, v }) => (
                 <span key={i} className="trend-tooltip-row">
                   <i style={{ background: `rgb(${hueOf(i, series.length)})` }} />
-                  <strong>{v === null ? '—' : say(v)}</strong>
+                  <strong>{v === null ? '-' : say(v)}</strong>
                   <small>{series.length > 1 ? s.name : label}</small>
                 </span>
               ))}

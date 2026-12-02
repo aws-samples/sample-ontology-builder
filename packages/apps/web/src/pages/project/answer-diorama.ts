@@ -417,7 +417,7 @@ const hash = (n: number) => {
 /** A value as a reader takes it in at a glance: 182000000 as 1.8억 (182M). */
 function compact(v: string | null | undefined): string {
   const n = toNumber(v);
-  if (n === null) return v ?? '—';
+  if (n === null) return v ?? '-';
   return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(
     n,
   );

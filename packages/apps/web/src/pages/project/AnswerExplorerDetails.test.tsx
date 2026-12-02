@@ -185,7 +185,7 @@ test('the desk writes keys as they came, sorts them as words, and exports what n
   expect(cells()).toEqual([
     ['202607', '=cmd()', '-5'],
     ['202606', '001', '1,234,567'],
-    ['202610', '10', '—'],
+    ['202610', '10', '-'],
   ]);
   const byMonth = screen.getByRole('button', { name: '월로 정렬' });
   await userEvent.click(byMonth);
@@ -194,9 +194,9 @@ test('the desk writes keys as they came, sorts them as words, and exports what n
   expect(byMonth.closest('th')).toHaveAttribute('aria-sort', 'ascending');
   // An empty figure stays last whichever way it is sorted.
   await userEvent.click(screen.getByRole('button', { name: '매출로 정렬' }));
-  expect(cells().map((r) => r[2])).toEqual(['1,234,567', '-5', '—']);
+  expect(cells().map((r) => r[2])).toEqual(['1,234,567', '-5', '-']);
   await userEvent.click(screen.getByRole('button', { name: '매출로 정렬' }));
-  expect(cells().map((r) => r[2])).toEqual(['-5', '1,234,567', '—']);
+  expect(cells().map((r) => r[2])).toEqual(['-5', '1,234,567', '-']);
 
   await userEvent.click(screen.getByRole('button', { name: 'CSV 받기 (Excel)' }));
   await waitUntil(() => expect(exported).not.toBe(''));
@@ -366,7 +366,7 @@ test('one record keeps identifiers and timestamps intact in compact labeled rows
     within(record!)
       .getAllByRole('definition')
       .map((value) => value.textContent),
-  ).toEqual(values.map((value) => value ?? '—'));
+  ).toEqual(values.map((value) => value ?? '-'));
   expect(screen.getByRole('button', { name: 'CSV 받기 (Excel)' })).toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: 'SQL' })).toBeNull();
   expect(screen.getByRole('button', { name: 'SQL 보기' })).toBeInTheDocument();

@@ -347,7 +347,7 @@ function DecisionInboxSession({
                   setOffset(0);
                 }}
               >
-                {t(`worklist.filters.${state}`)} <span>{counts?.[state] ?? '—'}</span>
+                {t(`worklist.filters.${state}`)} <span>{counts?.[state] ?? '-'}</span>
               </button>
             ))}
           </div>
