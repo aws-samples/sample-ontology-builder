@@ -6,6 +6,7 @@ from application.projects.access import Role
 from application.realtime import Authority
 from application.refusals import Refused
 from core.query.firewall import DataScope
+from core.query.row_scope import rows_read
 
 RUNS_AS = {"DynamoAuthority": ("realtime",)}
 
@@ -33,7 +34,7 @@ class DynamoAuthority(Authority):
             raise Refused(404, "프로젝트를 찾을 수 없습니다.")
         member = self._table.get_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": f"MEMBER#{user}"},
-            ProjectionExpression="#role, scope_tables, scope_denied_columns",
+            ProjectionExpression="#role, scope_tables, scope_denied_columns, scope_rows",
             ExpressionAttributeNames={"#role": "role"},
             ConsistentRead=True,
         ).get("Item")
@@ -43,4 +44,5 @@ class DynamoAuthority(Authority):
         return Role(member["role"]), DataScope(
             tables=frozenset(tables) if tables is not None else None,
             denied_columns=frozenset(member.get("scope_denied_columns", [])),
+            rows=rows_read(member.get("scope_rows")),
         )

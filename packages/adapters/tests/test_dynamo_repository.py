@@ -109,6 +109,30 @@ def test_a_members_scope_is_kept_on_their_membership(repo):
 
 
 @pytest.mark.parametrize("storage", ["memory", "dynamo"])
+def test_a_members_rows_are_kept_audited_and_cleared(repo, storage):
+    from application.projects.repository import InMemoryProjectRepository
+    from core.query.firewall import EVERYTHING, DataScope
+    from core.query.row_scope import RowScope
+
+    projects = InMemoryProjectRepository() if storage == "memory" else repo
+    projects.create(project(1), owner_sub="alice")
+    projects.add_member("project-001", "vera", Role.VIEWER)
+    rows = (
+        RowScope(values=frozenset({"3", "4"}), concept="store"),
+        RowScope(values=frozenset({"1"}), table="dw.sales", column="staff_id"),
+    )
+    kept = DataScope(tables=frozenset({"dw.sales"}), rows=rows)
+    assert projects.set_scope("project-001", "vera", kept, actor="alice")
+    assert projects.scope_of("project-001", "vera") == kept
+    assert projects.set_scope("project-001", "vera", EVERYTHING, actor="alice")
+    assert projects.scope_of("project-001", "vera") == EVERYTHING
+    assert [(c.before, c.after) for c in projects.scope_changes("project-001", "vera")] == [
+        (EVERYTHING, kept),
+        (kept, EVERYTHING),
+    ]
+
+
+@pytest.mark.parametrize("storage", ["memory", "dynamo"])
 def test_scope_decisions_keep_actor_time_and_restorable_before_and_after(repo, storage):
     from application.projects.repository import InMemoryProjectRepository
     from core.query.firewall import EVERYTHING, DataScope

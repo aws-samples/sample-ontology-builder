@@ -13,6 +13,7 @@ from application.projects.access import Role
 from application.projects.repository import STORED_LANGUAGES, Member, Project, ScopeChange
 from application.refusals import Refused
 from core.query.firewall import EVERYTHING, DataScope
+from core.query.row_scope import rows_read, rows_stored
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
@@ -54,6 +55,8 @@ def _member_item(
         item["scope_denied_columns"] = sorted(scope.denied_columns)
         if scope.tables is not None:
             item["scope_tables"] = sorted(scope.tables)
+        if scope.rows:
+            item["scope_rows"] = rows_stored(scope.rows)
     return item
 
 
@@ -62,6 +65,7 @@ def _to_scope(item: dict[str, Any]) -> DataScope:
     return DataScope(
         tables=frozenset(tables) if tables is not None else None,
         denied_columns=frozenset(item.get("scope_denied_columns", [])),
+        rows=rows_read(item.get("scope_rows")),
     )
 
 
@@ -69,6 +73,7 @@ def _scope_value(scope: DataScope) -> dict[str, Any]:
     return {
         "scope_tables": sorted(scope.tables) if scope.tables is not None else None,
         "scope_denied_columns": sorted(scope.denied_columns),
+        "scope_rows": rows_stored(scope.rows),
     }
 
 
@@ -290,11 +295,19 @@ class DynamoProjectRepository:
                 ":role": item["role"],
             }
             expression = "SET scope_denied_columns = :denied, scope_revision = :next"
+            removed = []
+            if scope.rows:
+                expression += ", scope_rows = :rows"
+                values[":rows"] = rows_stored(scope.rows)
+            else:
+                removed.append("scope_rows")
             if scope.tables is None:
-                expression += " REMOVE scope_tables"
+                removed.append("scope_tables")
             else:
                 expression += ", scope_tables = :tables"
                 values[":tables"] = sorted(scope.tables)
+            if removed:
+                expression += " REMOVE " + ", ".join(removed)
             condition = "attribute_exists(PK) AND #role = :role AND "
             if revision is None:
                 condition += "attribute_not_exists(scope_revision)"

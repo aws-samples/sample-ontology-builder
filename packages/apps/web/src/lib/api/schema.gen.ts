@@ -4278,6 +4278,13 @@ export interface components {
              * @default []
              */
             no_star: string[];
+            /**
+             * Rows
+             * @default []
+             */
+            rows: {
+                [key: string]: unknown;
+            }[];
         };
         /** Application */
         Application: {
@@ -10408,6 +10415,13 @@ export interface components {
             /** Denied Columns */
             denied_columns: string[];
             /**
+             * Rows
+             * @default []
+             */
+            rows: {
+                [key: string]: unknown;
+            }[];
+            /**
              * Engine
              * @default {}
              */
@@ -13197,6 +13211,28 @@ export interface components {
             column: string;
         };
         /**
+         * RowScopeInput
+         * @description The rows a member may read: of a concept's key ("store" 3: every table holding the
+         *     store's key alike), or of one table by its own column. Held by the queries Knoria
+         *     writes and runs, not by the engine's session policy.
+         */
+        RowScopeInput: {
+            /**
+             * Concept
+             * @default
+             */
+            concept: string;
+            /** Table */
+            table?: string | null;
+            /**
+             * Column
+             * @default
+             */
+            column: string;
+            /** Values */
+            values: string[];
+        };
+        /**
          * RowsHaving
          * @description What a subject's rows in the other table come to, compared with a number (bought
          *     100 or more over a period, held 500 or more on a day): whom a population keeps
@@ -13356,6 +13392,7 @@ export interface components {
         /**
          * ScopeInput
          * @description What of the data a member may read. `tables` None: every table; else only these.
+         *     `rows`: the rows they may read of them (none: every row).
          */
         ScopeInput: {
             /** Tables */
@@ -13365,6 +13402,11 @@ export interface components {
              * @default []
              */
             denied_columns: string[];
+            /**
+             * Rows
+             * @default []
+             */
+            rows: components["schemas"]["RowScopeInput"][];
         };
         /** ScopePart */
         ScopePart: {

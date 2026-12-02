@@ -1556,4 +1556,14 @@ export default {
   '이 연결은 이미 다른 소스로 저장되었습니다.':
     'This connection is already saved as another source.',
   '이 연결에 없는 스키마입니다: {{value0}}': 'Schemas this connection does not have: {{value0}}',
+  '볼 수 있는 행이 정해지지 않은 테이블이라 읽지 않습니다.':
+    'This table is not read: which of its rows you may see is not set.',
+  '행 범위에는 볼 수 있는 값이 하나 이상 있어야 합니다.':
+    'A row scope needs at least one value that may be seen.',
+  '행 범위는 개념이나 테이블 중 하나로 정합니다.':
+    'Set a row scope by either a concept or a table, not both.',
+  '지식에 키가 없는 개념입니다: {{value0}}':
+    'The knowledge holds no key for this concept: {{value0}}',
+  '지식에 없는 이름입니다: {{value0}}.{{value1}}':
+    'Not a name the knowledge holds: {{value0}}.{{value1}}',
 } satisfies Record<keyof typeof ko, string>;
