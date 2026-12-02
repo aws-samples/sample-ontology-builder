@@ -82,6 +82,16 @@ def _readable(table: TableKnowledge, source: str) -> None:
         _unverified(table.id, "substituted row identity")
 
 
+def _one_key(table: TableKnowledge) -> bool:
+    """Whether the table holds one current canonical key of one column (what _key binds)."""
+    return (
+        table.key_verified
+        and len(table.key_columns) == 1
+        and "key" not in table.unverified
+        and table.key_columns not in table.counted_not_unique
+    )
+
+
 def _key(table: TableKnowledge, column: str | None) -> BoundColumn:
     if (
         not table.key_verified
@@ -216,7 +226,8 @@ def bind(
     allowed = {"metric", "aggregation", "table", "column", "label", "filters"}
     if set(measure.model_dump(exclude_defaults=True)) - allowed:
         _unsupported("measure modifiers")
-    if measure.metric is None and measure.aggregation != "count_distinct":
+    rows_counted = measure.aggregation == "count" and measure.column is None
+    if measure.metric is None and measure.aggregation != "count_distinct" and not rows_counted:
         _unsupported("only a distinct canonical fact count is supported")
     # A condition on the category's own columns keeps those categories (one a document
     # names: 주요 장르 = four genres); any other on the classification's tables is not read.
@@ -243,6 +254,16 @@ def bind(
     if len(base.measures) != 1 or base.parts or base.inner:
         _unsupported("combined measure")
     counted = base.measures[0]
+    if (
+        counted.agg == "count"
+        and counted.target is None
+        and counted.divided_by is None
+        and _one_key(counted.table.knowledge)
+    ):
+        # A count of the fact's rows is the count of its one verified key, the same figure:
+        # a row-count metric (대여 건수, its own date beside) is counted as that key.
+        facts = counted.table.knowledge
+        counted = replace(counted, agg="count_distinct", target=_key(facts, facts.key_columns[0]))
     if counted.agg != "count_distinct" or counted.target is None or counted.divided_by is not None:
         _unsupported("only the distinct canonical fact key is counted")
     if counted.rows_in or counted.gap or counted.between or counted.window:

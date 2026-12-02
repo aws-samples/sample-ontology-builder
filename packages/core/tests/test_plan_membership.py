@@ -765,3 +765,48 @@ def test_the_described_plan_says_its_kept_categories_and_what_its_totals_carry()
     assert "kept_categories" not in rows
     assert totals["carries"] == "unclassified count"
     assert (totals["category"], totals["measure"]) == ("d0", "m0")
+
+
+def _row_count_metric(known):
+    metric = MetricKnowledge(
+        id="m.facts.rows",
+        name="rows",
+        label="facts",
+        table=F,
+        aggregation="count",
+        target_column=None,
+        time_column="occurred",
+    )
+    return known.model_copy(update={"metrics": [metric]}), metric
+
+
+def test_a_row_count_metric_is_counted_as_its_facts_one_verified_key():
+    """A row-count metric (대여 건수: COUNT(*) on rentals, its own date) by a current
+    membership is the count of the facts' one verified key, the same figure, read in the
+    metric's own period (2026-12-02: refused, and the distinct count the writer took
+    instead had no date of its own)."""
+    known, metric = _row_count_metric(world())
+    spec = asked(measures=[Measure(metric=metric.id, label="n")])
+    assert counts(ran(known, spec)[1]) == counts(ran()[1]) == {"a": 3, "b": 2}
+    within = spec.model_copy(
+        update={"period": Period(start=date(2026, 7, 2), end=date(2026, 7, 2))}
+    )
+    assert counts(ran(known, within)[1]) == {"a": 1, "b": 1}
+    rows_alone = asked(measures=[Measure(table=F, aggregation="count", label="n")])
+    assert counts(ran(spec=rows_alone)[1]) == {"a": 3, "b": 2}
+
+
+@pytest.mark.parametrize(
+    "keyless",
+    [
+        {"key_verified": False},
+        {"key_columns": ["fact_id", "item_id"]},
+        {"unverified": ["key"]},
+        {"counted_not_unique": [["fact_id"]]},
+    ],
+)
+def test_a_row_count_over_facts_of_no_one_verified_key_stays_refused(keyless):
+    known, metric = _row_count_metric(changed_table(world(), F, **keyless))
+    spec = asked(measures=[Measure(metric=metric.id, label="n")])
+    with pytest.raises(PlanRefusal):
+        ran(known, spec)
