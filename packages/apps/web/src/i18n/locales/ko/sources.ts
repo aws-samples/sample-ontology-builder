@@ -536,7 +536,7 @@ export default {
       },
       jdbc: {
         title: '관계형 DB',
-        caption: 'PostgreSQL · Redshift — Athena 연합 쿼리로 읽습니다',
+        caption: 'PostgreSQL · MySQL · SQL Server · Redshift — Athena 연합 쿼리로 읽습니다',
       },
       connector: {
         title: '기타 Athena 커넥터',
@@ -559,7 +559,7 @@ export default {
       glue: 'AWS Glue Data Catalog와 Athena로 조회하는 데이터베이스를 연결합니다.',
       s3tables:
         'S3 테이블 버킷을 Athena로 조회합니다. 버킷이 AWS 분석 서비스와 통합돼 있어야 하고(Glue의 s3tablescatalog), 역할에 그 카탈로그를 읽을 권한이 필요합니다.',
-      jdbc: 'PostgreSQL · Redshift 같은 계정의 관계형 DB를 Athena 연합 쿼리로 읽습니다. DB에는 Athena 커넥터가 접속합니다. 직접 입력할 때는 고객 계정의 Athena에서 데이터 소스를 만든 뒤(Glue 연결, 관리형 커넥터) 그 카탈로그 이름을 입력하세요.',
+      jdbc: 'PostgreSQL · MySQL · SQL Server · Redshift 같은 계정의 관계형 DB를 Athena 연합 쿼리로 읽습니다. DB에는 Athena 커넥터가 접속합니다. 직접 입력할 때는 고객 계정의 Athena에서 데이터 소스를 만든 뒤(Glue 연결, 관리형 커넥터) 그 카탈로그 이름을 입력하세요.',
       connector:
         'Snowflake·Databricks 등 기타 Athena 연합 커넥터(Lambda)로 만든 카탈로그를 조회합니다. 역할에 그 커넥터 Lambda를 호출할 권한이 필요합니다.',
     },

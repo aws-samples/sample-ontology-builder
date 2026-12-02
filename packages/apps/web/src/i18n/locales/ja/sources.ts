@@ -548,7 +548,8 @@ export default {
       },
       jdbc: {
         title: 'リレーショナルDB',
-        caption: 'PostgreSQL・MySQL・Redshift などアカウントのDB',
+        caption:
+          'PostgreSQL・MySQL・SQL Server・Redshift — Athena フェデレーテッドクエリで読みます',
       },
       connector: {
         title: 'その他の Athena コネクタ',
@@ -571,7 +572,7 @@ export default {
       glue: 'AWS Glue Data Catalog と Athena で照会するデータベースを接続します。',
       s3tables:
         'S3 テーブルバケットを Athena で照会します。バケットが AWS 分析サービスと統合されている必要があり（Glue の s3tablescatalog）、ロールにそのカタログを読む権限が必要です。',
-      jdbc: 'PostgreSQL・Redshift などアカウントのリレーショナルDBを Athena フェデレーテッドクエリで読みます。DB には Athena コネクタが接続します。直接入力するときは、お客様アカウントの Athena でデータソースを作成したうえで（Glue 接続、マネージドコネクタ）、そのカタログ名を入力してください。',
+      jdbc: 'PostgreSQL・MySQL・SQL Server・Redshift などアカウントのリレーショナルDBを Athena フェデレーテッドクエリで読みます。DB には Athena コネクタが接続します。直接入力するときは、お客様アカウントの Athena でデータソースを作成したうえで（Glue 接続、マネージドコネクタ）、そのカタログ名を入力してください。',
       connector:
         'Snowflake・Databricks など、その他の Athena フェデレーテッドコネクタ（Lambda）で作成したカタログを照会します。ロールにそのコネクタ Lambda を呼び出す権限が必要です。',
     },
