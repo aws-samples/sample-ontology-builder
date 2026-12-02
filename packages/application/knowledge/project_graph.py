@@ -1085,7 +1085,8 @@ class ProjectGraph:
             view_key = fingerprint(
                 [
                     # -2: a scoped reader's nodes keep no withheld words in search_text.
-                    f"{_cache_as}-2" if _whole else "overview-2",
+                    # -3: namesakes joined by what their documents say (namesakes.joins).
+                    f"{_cache_as}-3" if _whole else "overview-3",
                     sorted((d.key, d.revision, d.judgment) for d in decisions.values()),
                     basis.model_dump(mode="json"),
                     permission,
