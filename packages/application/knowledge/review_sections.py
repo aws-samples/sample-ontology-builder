@@ -140,6 +140,6 @@ def document_digest(
         "rules": rules,
         "other_names": sum(bool(d.equivalent) for d in kept),
         "lists": sum(bool(d.members) for d in kept),
-        "formulas": sum(bool(getattr(d, "named", None)) for d in kept),
+        "formulas": sum(bool(d.named) for d in kept),
         **{s: sum((c.get("section") or section(c)) == s for c in placed_cards) for s in SECTIONS},
     }
