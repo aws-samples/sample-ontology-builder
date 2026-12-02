@@ -277,11 +277,12 @@ def by_complement(
     Action, Comedy, Drama, Family), of the same kind of thing (the last word both end
     with: 장르), read as that condition turned (NOT IN). One naming no such definition, or
     several, is left as it was."""
+    # Read so before any structure the model gave it: the words say which definition it
+    # is the rest of, and the model's reading of it differs between analyses (2026-12-02:
+    # one analysis kept no 기타 장르, and the question counted a category named 기타).
     if (
-        definition.structure
-        or definition.metrics
+        definition.metrics
         or definition.terms
-        or definition.usable
         or not definition.word
         or not any(t in definition.meaning.casefold() for t in _THE_REST)
     ):

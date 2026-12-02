@@ -156,3 +156,16 @@ def test_the_rest_of_another_definition_is_read_as_its_condition_turned():
     assert by_complement(known, other, [MAIN, other]) == other
     plain = rest.model_copy(update={"meaning": "기타 장르는 주요 장르와 함께 본다."})
     assert by_complement(known, plain, [MAIN, plain]) == plain
+
+
+def test_the_rest_of_another_definition_is_read_so_whatever_structure_the_model_gave():
+    from application.knowledge.document_definitions import by_complement
+
+    misread = DocumentDefinition(
+        word="기타 장르", meaning="주요 장르 외의 나머지 장르는 '기타 장르'로 묶어 보고한다.",
+        document_id="doc", usable=True,
+        structure=StructuredDefinition(mapped=True, table="dw.category").model_dump(mode="json"),
+    )  # fmt: skip
+    read = by_complement(snapshot([GENRE]), misread, [MAIN, misread])
+    [condition] = read.structure["conditions"]
+    assert condition["op"] == "not in" and read.usable
