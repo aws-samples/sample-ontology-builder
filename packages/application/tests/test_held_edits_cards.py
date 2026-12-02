@@ -5,6 +5,8 @@ rejecting it."""
 
 from datetime import UTC, datetime
 
+import pytest
+
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.expansion_decisions import ExpansionDecisions
 from application.knowledge.expansion_intake import ExpansionIntake
@@ -39,6 +41,7 @@ def snapshot(version, description="코드", values=("_", "NA", "A")):
                 database="d",
                 name="branch",
                 label="지점",
+                rows=12,  # fewer than one sample: read whole
                 columns=[
                     ColumnKnowledge(
                         name="code",
@@ -208,3 +211,27 @@ def test_adopting_the_term_cards_change_drops_the_values_gone():
         c for c in contexts(registry).values() if c["held_edits"][0]["code"] == "values.gone"
     )
     assert shown(second, card) and not shown(dropped, card)
+
+
+def test_a_card_adopted_after_its_term_was_edited_is_refused_not_written_back():
+    """The card's copy of the term was made at analysis; a person edited the term since.
+    Adopting the card must not put back what they changed: refused, said in Korean."""
+    from core.knowledge.edit import TermUpdate
+
+    registry, intake, second = published()
+    registered, _ = intake.register_analysis(second, "run", "s")
+    [term_id] = [c for c in registered if registry.candidate("p", c).kind == "term"]
+    candidate = registry.candidate("p", term_id)
+    edited = recorded(second, [TermUpdate(term="운영 지점", synonyms=["영업 지점"])])
+    case = ReviewCase.model_validate(registry.records.get("p", "CASE#" + candidate.case_id).data)
+    chosen = ReviewedCandidate(
+        id=candidate.id,
+        semantic_revision=candidate.semantic_revision,
+        support_revision=candidate.support_revision,
+    )
+    decisions = ExpansionDecisions(registry, intake.identifiers)
+    with pytest.raises(ValueError, match="대상 항목이 바뀌었습니다"):
+        decisions.prepare(
+            "p", candidate.case_id, case.revision, [chosen], "adopt", "값이 사라짐", "alice",
+            "adopt-late", edited, 0,
+        )  # fmt: skip

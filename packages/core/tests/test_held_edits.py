@@ -4,15 +4,18 @@ naming values the column no longer holds."""
 
 from datetime import UTC, datetime
 
+import pytest
 from pydantic import TypeAdapter
 
 from core.analysis.interpret import Filter
 from core.knowledge.edit import (
     Change,
     ColumnUpdate,
+    EditError,
     MetricAdd,
     MetricDefinition,
     TermAdd,
+    TermUpdate,
     recorded,
     replay,
 )
@@ -20,6 +23,7 @@ from core.knowledge.held_edits import (
     basis_held,
     held_edits,
     may_hold,
+    rebuilt,
     still_held,
     values_held,
 )
@@ -35,7 +39,9 @@ from core.knowledge.value_semantics import column_basis
 from core.sources.value_semantics import ValueDecision
 
 
-def snapshot(values=("_", "NA", "A"), description="", columns=("code",)):
+def snapshot(values=("_", "NA", "A"), description="", columns=("code",), rows=12, partition=None):
+    """A branch table of `rows` rows (fewer than one sample: read whole), unpartitioned
+    unless `partition` names its pinned one."""
     return KnowledgeSnapshot(
         project_id="p",
         version=1,
@@ -48,6 +54,9 @@ def snapshot(values=("_", "NA", "A"), description="", columns=("code",)):
                 database="d",
                 name="branch",
                 label="지점",
+                rows=rows,
+                temporal_partition_keys=["dt"] if partition else [],
+                latest_partition={"dt": partition} if partition else {},
                 columns=[
                     ColumnKnowledge(
                         name=name,
@@ -145,11 +154,18 @@ def test_a_decision_on_the_same_evidence_is_held_by_nothing():
     assert held_edits(published, saved) == []
     # Nothing that could be held: the version before is not worth reading.
     assert not may_hold(published, "s")
+    # An edit naming values the data holds: nothing to read it for either.
     worded = recorded(
         published,
         [TermAdd(term=term("주요", [TermRef(table="d.branch", column="code", values=["A"])]))],
     )
-    assert may_hold(worded, "s") and not may_hold(worded, "other")
+    assert not may_hold(worded, "s")
+    # One naming a value the data does not hold now: of its source alone.
+    missing = recorded(
+        published,
+        [TermAdd(term=term("폐점", [TermRef(table="d.branch", column="code", values=["Z"])]))],
+    )
+    assert may_hold(missing, "s") and not may_hold(missing, "other")
 
 
 def test_a_terms_value_gone_from_its_column_is_said_and_dropped_on_adoption():
@@ -174,10 +190,15 @@ def test_a_terms_value_gone_from_its_column_is_said_and_dropped_on_adoption():
     dropped = recorded(published, [change(held["운영 지점"])])
     [ref] = next(t for t in dropped.terms if t.term == "운영 지점").refers
     assert ref.values == ["A"]
-    # A refer left no value is dropped: with none it would mean the whole column.
-    gone = recorded(published, [change(held["폐점"])])
-    assert next(t for t in gone.terms if t.term == "폐점").refers == []
     assert not still_held(dropped, held["운영 지점"])
+    # A refer that would be left no value is not emptied: with none it would mean the
+    # whole column. The card says the term names nothing now; its change keeps it as is.
+    assert held["폐점"].empties and not held["운영 지점"].empties
+    assert "아무것도 가리키지 않습니다" in held["폐점"].question
+    assert any("바꾸지 않음" in a for a in held["폐점"].alternatives)
+    kept = recorded(published, [change(held["폐점"])])
+    [ref] = next(t for t in kept.terms if t.term == "폐점").refers
+    assert ref.values == ["NA"]
 
 
 def test_a_value_not_known_before_or_a_column_of_values_not_all_known_is_not_said():
@@ -190,6 +211,78 @@ def test_a_value_not_known_before_or_a_column_of_values_not_all_known_is_not_sai
     listed = recorded(snapshot(values=("Z", "A")), with_term)
     # Now too many values to list: none is known gone.
     assert values_held(analysed(listed, snapshot(values=())), listed) == []
+
+
+def test_a_value_missing_from_a_sample_or_a_partition_is_not_said_gone():
+    """The profile lists one pinned partition's sample: a code absent from today's
+    partition (R, returns made on other days), or from a sample of a larger table, is no
+    code gone from the data."""
+    with_term = [
+        TermAdd(term=term("반품", [TermRef(table="d.branch", column="code", values=["R"])]))
+    ]
+    for read in ({"partition": "2026-12-01"}, {"rows": 1_000_000}, {"rows": None}):
+        saved = recorded(snapshot(values=("R", "A"), **read), with_term)
+        published = analysed(saved, snapshot(values=("A",), **read))
+        assert values_held(published, saved) == []
+        assert not may_hold(published, "s")
+    # Read whole (no partition, fewer rows than one sample): R is gone.
+    saved = recorded(snapshot(values=("R", "A")), with_term)
+    [held] = values_held(analysed(saved, snapshot(values=("A",))), saved)
+    assert held.values == ["R"]
+
+
+def test_a_metric_filter_left_no_value_is_never_widened_to_every_row():
+    """환불 건수 counts the rows of code R: its only value gone, dropping it would count
+    every row. The card asks a person, its change keeps the filter."""
+    added = MetricAdd(
+        table="d.branch",
+        name="refunds",
+        definition=MetricDefinition(
+            label="환불 건수",
+            aggregation="count",
+            filters=[Filter(column="code", op="=", value="R")],
+        ),
+    )
+    saved = recorded(snapshot(values=("R", "A")), [added])
+    published = analysed(saved, snapshot(values=("A",)))
+    [held] = values_held(published, saved)
+    assert held.empties and "아무것도 가리키지 않습니다" in held.question
+    fixed = recorded(published, [change(held)])
+    [f] = next(m for m in fixed.metrics if m.name == "refunds").filters
+    assert (f.op, f.value) == ("=", "R")
+    assert rebuilt(published, held) == change(held)
+
+
+def test_a_cards_change_adopted_after_its_item_changed_is_refused():
+    """The term was edited by a person after the card: adopting the card's copy would put
+    back what they changed."""
+    saved = recorded(
+        snapshot(),
+        [
+            TermAdd(
+                term=term(
+                    "운영 지점", [TermRef(table="d.branch", column="code", values=["NA", "A"])]
+                )
+            )
+        ],
+    )
+    published = analysed(saved, snapshot(values=("_", "A")))
+    [held] = values_held(published, saved)
+    assert rebuilt(published, held) == change(held)
+    edited = recorded(published, [TermUpdate(term="운영 지점", synonyms=["영업 지점"])])
+    with pytest.raises(EditError, match="대상 항목이 바뀌었습니다"):
+        rebuilt(edited, held)
+    # The decision card alike: its column decided on by a person since.
+    decided = recorded(
+        snapshot(description="코드"),
+        [ColumnUpdate(table="d.branch", column="code", no_value_marker="_")],
+    )
+    moved = analysed(decided, snapshot(description="새 설명"))
+    [basis] = basis_held(moved, decided)
+    relabelled = recorded(moved, [ColumnUpdate(table="d.branch", column="code", label="지점 코드")])
+    with pytest.raises(EditError, match="대상 항목이 바뀌었습니다"):
+        rebuilt(relabelled, basis)
+    assert rebuilt(moved, basis) == change(basis)
 
 
 def test_a_column_gone_from_a_table_still_read_is_said():

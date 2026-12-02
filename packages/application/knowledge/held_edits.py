@@ -18,8 +18,8 @@ from pydantic import TypeAdapter
 
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import ExpansionConflict
-from core.knowledge.edit import Change
-from core.knowledge.held_edits import HeldEdit, still_held
+from core.knowledge.edit import Change, EditError
+from core.knowledge.held_edits import HeldCards, HeldEdit, rebuilt
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.registration import DecisionNeed, classify
@@ -92,12 +92,18 @@ def hold_edit(
         ]
         together = [*kept, held]
         need = _need(together, [f"{table}.{held.column}"])
+        candidates = {
+            **((previous.data if previous else {}).get("held_candidates") or {}),
+            candidate.id: held.key,
+        }
         context = {
             **classify(grounded=True, need=need).model_dump(mode="json"),
             "decision_key": fingerprint(
                 [project, "held-edit", candidate.case_id, sorted(h.key for h in together)]
             ),
             "held_edits": [h.model_dump(mode="json") for h in together],
+            # Which held edit each candidate is the change of (adopted: made again, rebuilt).
+            "held_candidates": candidates,
         }
         try:
             registry.records.transact(
@@ -113,10 +119,31 @@ def hold_edit(
     raise ExpansionConflict("The held edit's card is being written; retry")
 
 
-def shown(snapshot: KnowledgeSnapshot | None, context: dict[str, Any]) -> bool:
+def shown(
+    snapshot: KnowledgeSnapshot | None, context: dict[str, Any], cards: HeldCards | None = None
+) -> bool:
     """Whether a card's context is shown: one of no held edit, or one some of whose held
-    edits the knowledge still shows."""
+    edits the knowledge still shows. `cards`: of `snapshot`, kept over a list's cards."""
     held = context.get("held_edits")
     if not held or snapshot is None:
         return True
-    return any(still_held(snapshot, HeldEdit.model_validate(h)) for h in held)
+    cards = cards if cards is not None and cards.snapshot is snapshot else HeldCards(snapshot)
+    return any(cards.still_held(HeldEdit.model_validate(h)) for h in held)
+
+
+def adopted_change(
+    registry: ExpansionRegistry, project: str, case_id: str, candidate_id: str, snapshot
+) -> Change | None:
+    """The change a held edit's candidate is adopted as, made again from `snapshot` (as
+    stored): None for a candidate of no held edit. Refused (ValueError, said in Korean)
+    where its item changed since the card was made, or its finding no longer holds."""
+    row = registry.records.get(project, CONTEXT + case_id)
+    data = row.data if row else {}
+    key = (data.get("held_candidates") or {}).get(candidate_id)
+    held = next((h for h in data.get("held_edits") or [] if h.get("key") == key), None)
+    if held is None:
+        return None
+    try:
+        return rebuilt(snapshot, HeldEdit.model_validate(held))
+    except EditError as error:
+        raise ValueError(str(error)) from error
