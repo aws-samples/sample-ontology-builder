@@ -245,6 +245,14 @@ class ExpansionDecisions:
                     if approved is None:
                         raise ValueError("Support-only publication requires an approved term")
                     change = TermAdd(term=approved)
+                elif isinstance(change, TermAdd) and change.term.source.startswith("document:"):
+                    # A document's definition adopted keeps what its candidate was read as
+                    # (its structure, code labels and route rules), not only its words.
+                    from application.knowledge.document_definitions import adopted_term, held_of
+
+                    held = held_of(self.registry.records, project, candidate)
+                    if held is not None:
+                        change = TermAdd(term=adopted_term(snapshot, held, change.term))
                 if isinstance(change, TermAdd) and change.term.source.startswith("asset:"):
                     local = next(
                         (

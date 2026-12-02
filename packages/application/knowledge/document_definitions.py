@@ -1136,6 +1136,56 @@ def pending(
     return found
 
 
+def held_of(
+    records: ExpansionRepository, project: str, candidate: Candidate
+) -> DocumentDefinition | None:
+    """The document's definition a candidate is held as (its card's alternative, or kept
+    apart: PENDING), with the structure it was read as; None when neither holds it."""
+    row = records.get(project, CONTEXT + candidate.case_id)
+    for d in _held(row.data if row else None):
+        if d.candidate_id == candidate.id:
+            return d
+    after = ""
+    while True:
+        rows, following = records.page(project, PENDING, 100, after)
+        for r in rows:
+            if r.key.endswith("#" + candidate.id):
+                return DocumentDefinition.model_validate(r.data["definition"], context=STORED)
+        if following is None:
+            return None
+        after = following
+
+
+def adopted_term(
+    snapshot: KnowledgeSnapshot, held: DocumentDefinition, term: TermKnowledge
+) -> TermKnowledge:
+    """The term a person adopts a document's definition as: its meaning and refers as a
+    question read it before (definition_choice.document_term), said as adopted, and the
+    definition kept with it (document_definition) so its code labels and route rules hold
+    as they did. Who and when stay the candidate's. One read by no structure is the term
+    as it was observed (its words)."""
+    from core.query.definition_choice import document_term
+
+    if not held.structure or not held.structure.get("mapped"):
+        return term
+    read = document_term(snapshot, held, added_by=term.added_by, at=term.added_at, said="채택")
+    kept = held.model_dump(
+        mode="json",
+        include={
+            "word",
+            "meaning",
+            "kind",
+            "document_id",
+            "document_name",
+            "citations",
+            "structure",
+        },
+    )
+    return term.model_copy(
+        update={"meaning": read.meaning, "refers": read.refers, "document_definition": kept}
+    )
+
+
 def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[str, Any]]:
     """The document's definitions as its published analysis registered them, each with
     what it was found against the data then (metrics defined otherwise, equivalent, or

@@ -79,12 +79,12 @@ def _held_by_word(
     if not definitions or not question:
         return []
     canon = canonical(snapshot)
-    # A person's word defines it; a document's read in as a term (document_terms) does not
-    # stand for one.
+    # A person's word defines it, and a document's a person adopted; one read in as a term
+    # of this question (document_terms) does not stand for one.
     defined = {
         canon(w)
         for t in snapshot.terms
-        if not t.source.startswith("document:")
+        if not t.source.startswith("document:") or t.document_definition is not None
         for w in [t.term, *t.synonyms]
         if w.strip()
     }
@@ -323,26 +323,46 @@ def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowl
     of figures, each figure it names (_listing_term)."""
     terms = [_listing_term(snapshot, d) for d in _listings(snapshot, question)]
     for d in _usable(snapshot, question):
-        structure = StructuredDefinition.model_validate(d.structure)
-        name = d.document_name or d.document_id
-        columns = {c.column for c in structure.conditions} | {
-            x for c in structure.comparisons for x in (c.column, c.other)
-        }
         terms.append(
-            TermKnowledge(
-                term=d.word,
-                meaning=(
-                    f"자료 기준(미승인), 문서 '{name}'의 정의: {d.meaning} "
-                    f"[카탈로그로: {described(snapshot, structure)}]"
-                ),
-                refers=[TermRef(table=structure.table, column=c) for c in sorted(columns)]
-                or [TermRef(table=structure.table)],
-                source=f"document:{d.document_id}",
-                added_by="document",
-                added_at=datetime.now(UTC),
+            document_term(
+                snapshot, d, added_by="document", at=datetime.now(UTC), said="자료 기준(미승인)"
             )
         )
     return terms
+
+
+def document_term(
+    snapshot: KnowledgeSnapshot, d: DocumentDefinition, *, added_by: str, at: datetime, said: str
+) -> TermKnowledge:
+    """A document's definition as a term: its words and the structure it was read as (what
+    the paths count by), its refers that structure's columns. `said`: how it stands (자료
+    기준(미승인) while a candidate, 채택 once adopted). One of no rows counted (a code list,
+    a route rule) refers to nothing: its labels and reads are applied from the definition."""
+    name = d.document_name or d.document_id
+    structure = StructuredDefinition.model_validate(d.structure) if d.structure else None
+    if structure is None or structure.table is None:
+        return TermKnowledge(
+            term=d.word,
+            meaning=f"{said}, 문서 '{name}'의 정의: {d.meaning}",
+            source=f"document:{d.document_id}",
+            added_by=added_by,
+            added_at=at,
+        )
+    columns = {c.column for c in structure.conditions} | {
+        x for c in structure.comparisons for x in (c.column, c.other)
+    }
+    return TermKnowledge(
+        term=d.word,
+        meaning=(
+            f"{said}, 문서 '{name}'의 정의: {d.meaning} "
+            f"[카탈로그로: {described(snapshot, structure)}]"
+        ),
+        refers=[TermRef(table=structure.table, column=c) for c in sorted(columns)]
+        or [TermRef(table=structure.table)],
+        source=f"document:{d.document_id}",
+        added_by=added_by,
+        added_at=at,
+    )
 
 
 def needs_another_path(snapshot: KnowledgeSnapshot, question: str) -> bool:

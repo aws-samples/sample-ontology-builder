@@ -1,0 +1,241 @@
+"""A document's definition a person adopts is read by a question as it was read while a
+candidate (application/knowledge/document_definitions.adopted_term, core/knowledge/
+document_definitions.adopted): a definition of rows counted keeps its conditions as the
+term's refers and catalog reading, a code list keeps labelling the column, a route rule
+keeps reading the attribute through its relation. Before, an adopted definition kept its
+words alone: its conditions, labels and route went with the candidate.
+
+Three synthetic definitions over a rental world: 주요 장르 (a list of genres), 강남점
+(a store's code), and the store of a rental read through the staff who handled it."""
+
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from application.artifacts import InMemoryArtifactStore
+from application.knowledge.document_definitions import Comparer, pending
+from application.knowledge.expansion_decisions import ExpansionDecisions
+from application.knowledge.expansion_intake import ExpansionIntake
+from application.knowledge.expansion_models import ReviewCase, ReviewedCandidate
+from application.knowledge.expansion_registry import ExpansionRegistry
+from application.knowledge.expansion_store import InMemoryExpansionRepository
+from application.knowledge.identifier_store import InMemoryIdentifierRepository
+from application.knowledge.knowledge_store import (
+    InMemoryKnowledgeRepository,
+    load_snapshot,
+    publish_version,
+)
+from application.questions.conversation_state import with_documents
+from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+from core.knowledge.definition_structure import (
+    CodeLabel,
+    DefinedCondition,
+    ReadThrough,
+    StructuredDefinition,
+)
+from core.knowledge.document_definitions import for_questions
+from core.knowledge.edit import apply_changes
+from core.knowledge.model import Concept, KnowledgeSnapshot, MetricKnowledge
+from core.query.definition_choice import definition_choice, document_terms
+from core.query.plan import compile_plan
+from core.query.route_rules import routed
+from core.query.spec import Condition, Dimension, Measure, QuerySpec
+
+sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
+from test_query_semantics import column, join, snapshot, table
+
+NOW = datetime(2026, 12, 2, tzinfo=UTC)
+FILM, RENTAL, INVENTORY, STAFF, STORE = (
+    "dw.film", "dw.rental", "dw.inventory", "dw.staff", "dw.store",
+)  # fmt: skip
+TO_STAFF = join(RENTAL, STAFF, ("staff_id", "staff_id"))
+RENTALS = MetricKnowledge(
+    id="rentals", name="rentals", label="대여 건수", table=RENTAL, aggregation="count",
+    target_column=None, time_column=None,
+)  # fmt: skip
+GENRES = "영화 장르 중 Action, Drama, Comedy를 주요 장르로 본다"
+STORES = "매장 지점 코드 1은 강남점이다"
+ROUTE = "대여의 지점은 대여를 처리한 직원의 소속 매장으로 본다"
+STRUCTURES = {
+    GENRES: StructuredDefinition(
+        mapped=True,
+        table=FILM,
+        aggregation="count",
+        conditions=[
+            DefinedCondition(
+                table=FILM, column="genre", op="in", value=["Action", "Drama", "Comedy"]
+            )
+        ],
+    ),
+    STORES: StructuredDefinition(
+        mapped=True,
+        code_labels=[CodeLabel(table=STORE, column="store_id", value="1", label="강남점")],
+    ),
+    ROUTE: StructuredDefinition(
+        mapped=True,
+        reads=[ReadThrough(rows=RENTAL, table=STAFF, column="store_id", name="대여의 지점")],
+    ),
+}
+COMPARER = Comparer(structure=lambda _snapshot, _tables, _word, meaning: STRUCTURES.get(meaning))
+
+
+def knowledge() -> KnowledgeSnapshot:
+    ids = column("store_id", "bigint", "identifier")
+    tables = [
+        table(
+            FILM,
+            [column("film_id", "bigint", "identifier"), column("genre", "string", "attribute")],
+            role="dimension", label="영화", description="영화와 장르",
+        ),
+        table(
+            RENTAL,
+            [
+                column("rental_id", "bigint", "identifier"),
+                column("inventory_id", "bigint", "identifier"),
+                column("staff_id", "bigint", "identifier"),
+            ],
+            label="대여", description="대여 기록",
+        ),
+        table(
+            INVENTORY,
+            [column("inventory_id", "bigint", "identifier"), ids,
+             column("film_id", "bigint", "identifier")],
+            role="dimension", label="재고",
+        ),
+        table(
+            STAFF, [column("staff_id", "bigint", "identifier"), ids], role="dimension",
+            label="직원", description="대여를 처리한 직원과 소속 매장",
+        ),
+        table(
+            STORE, [ids], role="dimension", label="매장", description="매장 지점",
+            unique_sets=[["store_id"]],
+        ),
+    ]  # fmt: skip
+    joins = [
+        join(RENTAL, INVENTORY, ("inventory_id", "inventory_id")),
+        TO_STAFF,
+        join(INVENTORY, STORE, ("store_id", "store_id")),
+        join(STAFF, STORE, ("store_id", "store_id")),
+        join(INVENTORY, FILM, ("film_id", "film_id")),
+    ]
+    # The store's key: where it appears (each store_id joined to it) follows on publishing.
+    store = Concept(name="store", label="매장", identifiers=[f"{STORE}.store_id"])
+    return snapshot(tables, joins=joins, metrics=[RENTALS]).model_copy(update={"concepts": [store]})
+
+
+def registered() -> tuple[ExpansionRegistry, KnowledgeSnapshot]:
+    data = knowledge()
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(artifacts, versions, data, origin="t", applied="automatic", replaces=None)
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    document = Document(
+        id="guide", project_id="p", name="운영 지표 정의서.pdf", media_type="application/pdf",
+        uploaded_by="alice", uploaded_at=NOW, status="analyzed", analysis_version=1,
+        sha256="g" * 64,
+    )  # fmt: skip
+    said = [
+        ("definition", "주요 장르", GENRES),
+        ("definition", "강남점", STORES),
+        ("rule", "", ROUTE),
+    ]
+    analysis = DocumentAnalysis(
+        project_id="p", document_id="guide", version=1, created_at=NOW, model="synthetic",
+        prompt_version="1", knowledge_version=1,
+        statements=[
+            DocumentStatement(
+                id=f"s{i}", kind=kind, term=term, text=text,
+                evidence=Evidence(segment=i, quote=text, start=0, end=len(text)),
+            )
+            for i, (kind, term, text) in enumerate(said)
+        ],
+    )  # fmt: skip
+    ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions).document(
+        document, analysis, comparer=COMPARER
+    )
+    # The knowledge as published (where each concept appears follows from its key).
+    return registry, load_snapshot(artifacts, versions.active("p"))
+
+
+def before_and_after() -> tuple[KnowledgeSnapshot, KnowledgeSnapshot]:
+    """The knowledge a question is read with while the definitions are candidates, and
+    after a person adopts each (as question_runner assembles it: for_questions)."""
+    registry, data = registered()
+    held = pending(registry.records, "p")
+    assert {d.word for d in held} == {"주요 장르", "강남점", "대여의 지점"}
+    before = data.model_copy(deep=True)
+    before._document_definitions = for_questions(before, held)
+    decisions = ExpansionDecisions(registry)
+    after = data
+    for d in held:
+        row = registry.records.get("p", "CASE#" + d.case_id)
+        assert row is not None
+        case = ReviewCase.model_validate(row.data)
+        decision = decisions.prepare(
+            "p", d.case_id, case.revision,
+            [ReviewedCandidate(id=d.candidate_id, semantic_revision=1, support_revision=1)],
+            "adopt", "문서 정의를 채택", "bob", f"adopt-{d.candidate_id}", after, 0,
+        )  # fmt: skip
+        [prepared] = decisions.changes("p", decision.id)
+        after = apply_changes(after, prepared.changes)
+    # Adopted, no candidate is open: nothing is pending any more.
+    after._document_definitions = for_questions(after, [])
+    return before, after
+
+
+@pytest.fixture(scope="module")
+def read() -> tuple[KnowledgeSnapshot, KnowledgeSnapshot]:
+    return before_and_after()
+
+
+def test_a_list_of_values_is_the_same_reading_after_it_is_adopted(read):
+    before, after = read
+    question = "주요 장르의 대여 건수"
+    [candidate] = [t for t in with_documents(before, question).terms if t.term == "주요 장르"]
+    [term] = [t for t in with_documents(after, question).terms if t.term == "주요 장르"]
+    assert term.refers == candidate.refers and [(r.table, r.column) for r in term.refers] == [
+        (FILM, "genre")
+    ]
+    reading = candidate.meaning.split(", ", 1)[1]
+    assert term.meaning == "채택, " + reading and "genre in Action, Drama, Comedy" in reading
+    assert candidate.meaning.startswith("자료 기준(미승인)")
+    # A person's term now: not read in a second time, nor asked about.
+    assert all(t.term != "주요 장르" for t in document_terms(after, question))
+    spec = QuerySpec(answerable=True, measures=[Measure(metric="rentals", label="대여 건수")])
+    assert definition_choice(after, spec, question) is None
+
+
+def labels(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, str]]:
+    return {
+        f"{t.id}.{c.name}": {
+            v: label.display or label.meaning for v, label in c.value_labels.items()
+        }
+        for t in snapshot.tables
+        for c in t.columns
+        if c.value_labels
+    }
+
+
+def test_a_code_list_labels_the_column_the_same_after_it_is_adopted(read):
+    before, after = read
+    question = "강남점 대여 건수"
+    shown = labels(with_documents(before, question))
+    assert shown[f"{STORE}.store_id"] == {"1": "강남점"}
+    assert labels(with_documents(after, question)) == shown
+
+
+def test_a_route_rule_reads_the_attribute_the_same_after_it_is_adopted(read):
+    before, after = read
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="rentals", label="대여 건수")],
+        dimensions=[Dimension(table=INVENTORY, column="store_id", label="지점")],
+        filters=[Condition(table=INVENTORY, column="store_id", op="=", value="1")],
+    )
+    question = "지점별 대여 건수"
+    then, said = routed(with_documents(before, question), spec)
+    now, told = routed(with_documents(after, question), spec)
+    assert (then.dimensions[0].table, then.dimensions[0].via) == (STAFF, [TO_STAFF.id])
+    assert now == then and [n.code for n in told] == [n.code for n in said]
+    assert compile_plan(after, now).sql == compile_plan(before, then).sql

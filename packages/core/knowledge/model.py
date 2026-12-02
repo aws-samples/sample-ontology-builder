@@ -904,6 +904,14 @@ class TermKnowledge(Persisted):
     # tables it is about, and it is no scope of them (concept_roles.scope_terms). Additive:
     # a release that does not know it reads the term as before.
     describes_tables: bool = Field(default=False, exclude_if=lambda value: not value)
+    # The document's definition it was adopted from (core.knowledge.document_definitions.
+    # DocumentDefinition, as stored: its structure, document and citations): what a question
+    # reads its code labels and route rules from once it is no candidate, as it read them
+    # before (document_definitions.adopted). Additive: a release that does not know it
+    # reads the term by its meaning and refers.
+    document_definition: dict[str, Any] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class MeaningDecision(Persisted):

@@ -37368,6 +37368,18 @@
       "type": "boolean",
       "title": "Describes Tables",
       "default": false
+     },
+     "document_definition": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Definition"
      }
     },
     "additionalProperties": false,

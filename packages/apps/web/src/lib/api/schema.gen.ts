@@ -14437,6 +14437,10 @@ export interface components {
              * @default false
              */
             describes_tables: boolean;
+            /** Document Definition */
+            document_definition?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * TermRef
