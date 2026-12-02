@@ -348,9 +348,9 @@ def test_two_documents_saying_the_same_of_a_team_are_shown_one_team_until_an_edi
             ),
         )
 
-    seed_said("memo", "라이브운영팀 담당: 결제 서비스.", [("담당", "결제 서비스")])
-    seed_said("plan", "라이브운영팀은 결제 서비스를 맡는다.", [("담당", "결제 서비스")])
-    seed_said("note", "라이브운영팀 담당: 정산 서비스.", [("담당", "정산 서비스")])
+    seed_said("memo", "라이브운영팀 팀 코드: LV-1.", [("팀 코드", "LV-1")])
+    seed_said("plan", "라이브운영팀(LV-1)이 맡는다.", [("팀 코드", "LV-1")])
+    seed_said("note", "라이브운영팀 팀 코드: LV-2.", [("팀 코드", "LV-2")])
     root = f"/projects/{project}/knowledge/project-graph"
     client.post(root + "/refresh", json={}, headers=as_user("alice")).raise_for_status()
     teams = client.get(root, params={"kind": "entity"}, headers=as_user("alice")).json()["nodes"]
@@ -372,9 +372,9 @@ def test_two_documents_saying_the_same_of_a_team_are_shown_one_team_until_an_edi
 
     by = {document_of(id): id for id in ids}
     memo, plan, note = by["memo"], by["plan"], by["note"]
-    # The two saying the same of it are one, read from either; the one saying otherwise
+    # The two giving it one code are one, read from either; the one giving another code
     # (an attribute of the same name) stays a candidate, never joined.
-    joined = (frozenset((memo, plan)), "confirmed", "same-name-and-attribute")
+    joined = (frozenset((memo, plan)), "confirmed", "same-name-and-identifier")
     candidate = (frozenset((memo, note)), "candidate", "same-concept-and-name")
     assert identities(memo) == {joined, candidate}
     assert joined in identities(plan)

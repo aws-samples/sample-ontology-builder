@@ -12,16 +12,20 @@ same; of one concept, or one of a kind the ontology has and the other of a kind 
 document proposed, folded into it as one document's kinds fold:
 resolve._one_concept_per_name) is joined without a person (JOINED_BASES) when what each
 document says of it agrees: both are judged the same knowledge item (a taken `same` link,
-core.documents.links), or an attribute of one name holds the same values in both; and no
-attribute of one name holds other values in the two. A join is a link of the graph, never
-a rewritten IRI: a person's decision (distinct) undoes it. A group joined through a third
-whose two ends say otherwise is joined nowhere.
+core.documents.links); or an attribute that identifies a thing of its kind (an id, an
+e-mail, a code: `identifying`) holds the same values in both, or two attributes do; and
+no attribute of one name holds other values in the two. A value things of other names
+hold alike (직급 대리 of many people) is no evidence. A join is a link of the graph, never
+a rewritten IRI: each member of a joined group is linked to its representative, and a
+person's decision (distinct) undoes it. A group joined through a third whose two ends
+say otherwise is joined nowhere.
 
 Candidates and joins are found among the nodes a reader may see, as the graph is read:
 nothing is stored but the decisions.
 """
 
 import json
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -41,10 +45,11 @@ from core.project_graph.model import (
 CANDIDATE_BASIS = "same-concept-and-name"
 DECISION_BASIS = "person-decision"
 # A pair joined without a person, by what its documents say beyond the name (module doc):
-# both judged the same knowledge item, or an attribute holding the same values in both.
+# both judged the same knowledge item, an identifying attribute, or two attributes alike.
 JOINED_BY_ITEM = "same-name-and-knowledge-item"
-JOINED_BY_ATTRIBUTE = "same-name-and-attribute"
-JOINED_BASES = frozenset({JOINED_BY_ITEM, JOINED_BY_ATTRIBUTE})
+JOINED_BY_IDENTIFIER = "same-name-and-identifier"
+JOINED_BY_ATTRIBUTE = "same-name-and-attributes"
+JOINED_BASES = frozenset({JOINED_BY_ITEM, JOINED_BY_IDENTIFIER, JOINED_BY_ATTRIBUTE})
 # Every basis of a link between documents' namesakes: none of them ties one to the data.
 NAMESAKE_BASES = frozenset({CANDIDATE_BASIS, DECISION_BASIS, *JOINED_BASES})
 # A judged link saying a document's entity is the knowledge item itself
@@ -155,15 +160,29 @@ def _alike_pairs(
     return found
 
 
+# An attribute naming what tells one thing of its kind from another (its id, e-mail, code,
+# number): words of its name, as written (core.documents attributes are named in the
+# document's words).
+_IDENTIFYING_WORDS = frozenset({"id", "email", "mail", "code", "no", "number", "key", "uuid"})
+_IDENTIFYING_PARTS = ("아이디", "이메일", "메일주소", "코드", "번호", "사번", "식별")
+
+
+def identifying(name: str) -> bool:
+    """Whether an attribute's name says it identifies one thing of its kind."""
+    words = [w for w in re.split(r"[^0-9a-z]+", name.casefold()) if w]
+    return bool(_IDENTIFYING_WORDS & set(words)) or any(p in name for p in _IDENTIFYING_PARTS)
+
+
 @dataclass
 class _Said:
     """What a document says of its entity beyond its name: the knowledge items it is
     judged to be (each with its link's provenance), and its attributes, by name, as the
-    values it holds (normalized), with their provenance."""
+    values it holds (normalized), with their provenance; the names that identify."""
 
     items: dict[str, tuple[Provenance, ...]] = field(default_factory=dict)
     attributes: dict[str, set[str]] = field(default_factory=dict)
     proofs: dict[str, tuple[Provenance, ...]] = field(default_factory=dict)
+    identifying: set[str] = field(default_factory=set)
 
 
 def _said(
@@ -187,7 +206,26 @@ def _said(
                 of = said[edge.subject]
                 of.attributes.setdefault(name, set()).add(value)
                 of.proofs[name] = (*of.proofs.get(name, ()), *attribute.provenance)
+                if identifying(attribute.label):
+                    of.identifying.add(name)
     return said
+
+
+def _common(
+    entities: list[NodeObservation], said: Mapping[str, _Said]
+) -> set[tuple[str, frozenset[str]]]:
+    """The attributes (a name and its values) things of no name in common hold alike: a
+    value many things share (직급 대리), no evidence of which one a thing is."""
+    holders: dict[tuple[str, frozenset[str]], list[frozenset[str]]] = defaultdict(list)
+    for node in entities:
+        of = said.get(node.id)
+        for name, values in (of.attributes if of else {}).items():
+            holders[(name, frozenset(values))].append(names_of(node))
+    return {
+        key
+        for key, names in holders.items()
+        if len(names) > 1 and not frozenset.intersection(*names)
+    }
 
 
 def _contradicts(a: _Said, b: _Said) -> bool:
@@ -197,37 +235,31 @@ def _contradicts(a: _Said, b: _Said) -> bool:
     )
 
 
-def _joined(a: _Said, b: _Said) -> tuple[str, tuple[Provenance, ...]] | None:
+def _joined(
+    a: _Said, b: _Said, common: set[tuple[str, frozenset[str]]]
+) -> tuple[str, tuple[Provenance, ...]] | None:
     """Why two namesakes are one (their basis, and the provenance of what agrees), or None:
-    the same knowledge item, or an attribute agreeing, and none contradicting."""
+    the same knowledge item; or an identifying attribute agreeing, or two attributes; and
+    none contradicting. An attribute things of other names hold alike agrees nothing."""
     if _contradicts(a, b):
         return None
     if items := sorted(a.items.keys() & b.items.keys()):
         return JOINED_BY_ITEM, tuple(p for i in items for p in (*a.items[i], *b.items[i]))
-    if agreed := sorted(a.attributes.keys() & b.attributes.keys()):
-        return JOINED_BY_ATTRIBUTE, tuple(p for n in agreed for p in (*a.proofs[n], *b.proofs[n]))
+    agreed = sorted(
+        n
+        for n in a.attributes.keys() & b.attributes.keys()
+        if (n, frozenset(a.attributes[n])) not in common
+    )
+    proof = tuple(p for n in agreed for p in (*a.proofs[n], *b.proofs[n]))
+    if any(n in a.identifying or n in b.identifying for n in agreed):
+        return JOINED_BY_IDENTIFIER, proof
+    if len(agreed) >= 2:
+        return JOINED_BY_ATTRIBUTE, proof
     return None
 
 
-def joins(
-    nodes: Mapping[str, NodeObservation],
-    links: Iterable[LinkObservation],
-    entities: list[NodeObservation] | None = None,
-) -> dict[frozenset[str], tuple[str, tuple[Provenance, ...]]]:
-    """The pairs of namesakes among `nodes` joined by what their documents say (module
-    doc), of one scope: pair -> (basis, provenance of the agreement). A group joined
-    through a third whose two ends contradict each other is joined nowhere."""
-    links = tuple(links)
-    if entities is None:
-        entities = _eligible(nodes, _tied(links))
-    said = _said(nodes, links)
-    none = _Said()
-    found = {
-        key: why
-        for key, (a, b) in _alike_pairs(entities).items()
-        if a.scope == b.scope
-        and (why := _joined(said.get(a.id, none), said.get(b.id, none))) is not None
-    }
+def _components(pairs: Iterable[frozenset[str]]) -> dict[str, str]:
+    """Each node of `pairs` -> its group's representative (the least id)."""
     parents: dict[str, str] = {}
 
     def root(id: str) -> str:
@@ -235,19 +267,79 @@ def joins(
             id = parents[id]
         return id
 
-    for key in found:
+    for key in pairs:
         a, b = sorted(key)
-        parents[root(b)] = root(a)
+        x, y = root(a), root(b)
+        if x != y:
+            parents[max(x, y)] = min(x, y)
+    return {id: root(id) for id in parents}
+
+
+Joined = dict[str, tuple[str, str, tuple[Provenance, ...]]]
+
+
+def joins(
+    nodes: Mapping[str, NodeObservation],
+    links: Iterable[LinkObservation],
+    entities: list[NodeObservation] | None = None,
+    decisions: Mapping[frozenset[str], IdentityDecision] | None = None,
+) -> Joined:
+    """The namesakes among `nodes` joined by what their documents say (module doc), of one
+    scope, a group at a time: each member but its representative (the least id) -> (the
+    representative, the basis, the provenance of what agrees). A pair a person decided is
+    their decision, never a join; a group holding two whose documents contradict each
+    other, or a pair a person said are two, is joined nowhere."""
+    links = tuple(links)
+    decisions = decisions or {}
+    if entities is None:
+        entities = _eligible(nodes, _tied(links))
+    said = _said(nodes, links)
+    common = _common(entities, said)
+    none = _Said()
+    found = {
+        key: why
+        for key, (a, b) in _alike_pairs(entities).items()
+        if a.scope == b.scope
+        and key not in decisions
+        and (why := _joined(said.get(a.id, none), said.get(b.id, none), common)) is not None
+    }
+    roots = _components(found)
     groups: dict[str, list[str]] = defaultdict(list)
-    for id in parents:
-        groups[root(id)].append(id)
-    split = set()
-    for members in groups.values():
-        if len(members) > 2 and any(
-            _contradicts(said.get(a, none), said.get(b, none)) for a, b in combinations(members, 2)
+    for id, root in roots.items():
+        groups[root].append(id)
+    distinct = {key for key, d in decisions.items() if d.judgment == "distinct"}
+    result: Joined = {}
+    for root, members in groups.items():
+        if any(
+            _contradicts(said.get(a, none), said.get(b, none)) or pair(a, b) in distinct
+            for a, b in combinations(members, 2)
         ):
-            split |= set(members)
-    return {key: why for key, why in found.items() if not key & split}
+            continue
+        for member in members:
+            if member == root:
+                continue
+            # Its own pair with the representative's, else the pairs it was joined by.
+            touching = [why for key, why in found.items() if member in key]
+            direct = found.get(pair(root, member))
+            basis = (direct or touching[0])[0]
+            proof = tuple(dict.fromkeys(p for _, ps in touching for p in ps))
+            result[member] = (root, basis, proof)
+    return result
+
+
+def joined_pairs(links: Iterable[LinkObservation]) -> set[frozenset[str]]:
+    """Every pair of one group the graph's links join (each member is linked to its
+    group's representative alone): what a reader of every pair (the documents map, a
+    document's connections) reads as one."""
+    roots = _components(
+        pair(e.subject, e.object)
+        for e in links
+        if e.kind == "entity_identity" and e.basis in JOINED_BASES and e.judgment == "confirmed"
+    )
+    groups: dict[str, list[str]] = defaultdict(list)
+    for id, root in roots.items():
+        groups[root].append(id)
+    return {pair(a, b) for members in groups.values() for a, b in combinations(members, 2)}
 
 
 def candidate_pairs(
@@ -261,8 +353,8 @@ def candidate_pairs(
     decided = {
         pair(e.subject, e.object)
         for e in links
-        if e.kind == "entity_identity" and e.basis in {DECISION_BASIS, *JOINED_BASES}
-    }
+        if e.kind == "entity_identity" and e.basis == DECISION_BASIS
+    } | joined_pairs(links)
     groups: dict[tuple[str, str], list[NodeObservation]] = defaultdict(list)
     for node in _eligible(nodes, _tied(links)):
         groups[namesake_of(node)].append(node)  # type: ignore[index]
@@ -281,7 +373,7 @@ def _edge(
     a: NodeObservation,
     b: NodeObservation,
     decided: IdentityDecision | None,
-    joined: tuple[str, tuple[Provenance, ...]] | None,
+    joined: tuple[str, tuple[Provenance, ...]] | None = None,
 ) -> LinkObservation:
     """The link of two namesakes: a person's decision, else their join, else a candidate."""
     scope = a.scope if a.scope == b.scope else GraphScope()
@@ -318,15 +410,18 @@ def namesake_links(
     focus: str = "",
 ) -> list[LinkObservation]:
     """The candidates among `nodes` (each pair of documents' entities of one concept and
-    one name, neither tied to the data's identity), the pairs joined by what their
-    documents say (joins), and the decisions on them. A decided pair is its decision, a
-    joined one its join, not a candidate; a decision whose nodes are no longer namesakes
-    (a document read again names it otherwise) is left out. Undecided and not joined,
-    each of a group is linked to one of it: the node read (`focus`), so it is shown every
-    namesake, else the group's first. Namesakes by another name or a folded kind are
-    shown only joined or decided."""
+    one name, neither tied to the data's identity), the groups joined by what their
+    documents say (joins: each member linked to its representative), and the decisions on
+    them. A decided pair is its decision, two of one joined group are one, not a
+    candidate; a decision whose nodes are no longer namesakes (a document read again
+    names it otherwise) is left out. Undecided and not joined, each of a group is linked
+    to one of it: the node read (`focus`), so it is shown every namesake, else the
+    group's first. Namesakes by another name or a folded kind are shown only joined or
+    decided."""
     entities = _eligible(nodes, _tied(links))
-    joined = joins(nodes, links, entities)
+    joined = joins(nodes, links, entities, decisions)
+    group = {member: root for member, (root, _, _) in joined.items()}
+    group |= {root: root for root, _, _ in joined.values()}
     groups: dict[tuple[str, str], list[NodeObservation]] = defaultdict(list)
     for node in entities:
         groups[namesake_of(node)].append(node)  # type: ignore[index]
@@ -340,15 +435,18 @@ def namesake_links(
                 if _documents(a) & _documents(b):
                     continue  # one document's own two: merged within it, if one
                 key = pair(a.id, b.id)
-                decided, join = decisions.get(key), joined.get(key)
-                # Undecided, one candidate per thing (to the centre) is enough to show the
-                # group; every decided or joined pair is shown as it is.
-                if decided is None and join is None and i != 0:
+                decided = decisions.get(key)
+                if decided is None and (
+                    i != 0 or (a.id in group and group.get(b.id) == group[a.id])
+                ):
+                    # Undecided, one candidate per thing (to the centre) is enough to
+                    # show the group; two of one joined group are one, no candidate.
                     continue
                 shown.add(key)
-                found.append(_edge(project, a, b, decided, join))
+                found.append(_edge(project, a, b, decided))
     for key, (a, b) in _alike_pairs(entities).items():
-        decided, join = decisions.get(key), joined.get(key)
-        if key not in shown and (decided is not None or join is not None):
-            found.append(_edge(project, a, b, decided, join))
+        if key not in shown and (decided := decisions.get(key)) is not None:
+            found.append(_edge(project, a, b, decided))
+    for member, (root, basis, proof) in sorted(joined.items()):
+        found.append(_edge(project, nodes[root], nodes[member], None, (basis, proof)))
     return found

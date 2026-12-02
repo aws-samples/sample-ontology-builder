@@ -55,6 +55,10 @@ def connection_fragments(
     def kept(edge: LinkObservation) -> bool:
         if edge.subject in documents and edge.kind in OWNS:
             return True
+        if edge.kind == "attribute" and edge.subject in own:
+            # What joins one of its things to another document's (namesakes.joins): the
+            # map read off these joins what the whole graph joins.
+            return True
         for mine, theirs in ((edge.subject, edge.object), (edge.object, edge.subject)):
             if mine in own:
                 other = nodes.get(theirs)

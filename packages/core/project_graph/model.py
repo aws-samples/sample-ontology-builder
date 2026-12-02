@@ -13,7 +13,9 @@ from core.knowledge.proposal_identity import fingerprint
 
 FORMAT = "project-graph-1"
 CLASSIFICATION = "structure-4"
-LINKING = "explicit-links-3"
+# -4: documents' namesakes joined by what both say (namesakes.joins): entity nodes carry
+# their other names and proposed kinds, connections their attributes.
+LINKING = "explicit-links-4"
 RANKING = "independent-structure-1"
 NodeKind = Literal[
     "concept",
