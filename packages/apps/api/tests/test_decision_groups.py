@@ -49,7 +49,15 @@ def test_grouped_navigation_paginates_members_and_preserves_filters_and_access(
     ).json()
     assert result["total"] == 2
     assert result["decision_total"] == 26
-    assert result["counts"] == {"all": 27, "open": 26, "deferred": 1, "blocked": 1}
+    assert result["counts"] == {
+        "all": 27,
+        "open": 26,
+        "deferred": 1,
+        "blocked": 1,
+        "now": 0,
+        "in_flow": 0,
+        "quiet": 0,
+    }  # fmt: skip  (cards all_decisions has not placed: no section)
     group = result["items"][0]["group"]
     assert group["count"] == 25
     assert group["preview"] == {"items": items[:20], "total": 25, "next": 20}

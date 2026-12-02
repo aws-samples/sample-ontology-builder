@@ -307,8 +307,8 @@ test('expands groups in place, keeps the selected detail when collapsed, and loa
     vi.fn(async (url: string) => {
       calls.push(url);
       const params = new URL(url, 'http://localhost').searchParams;
-      const counts = { all: 26, open: 25, deferred: 1, blocked: 0 };
-      if (params.get('review_state') === 'blocked')
+      const counts = { all: 26, open: 25, deferred: 1, blocked: 0, now: 25, in_flow: 0, quiet: 0 };
+      if (params.get('review_state') === 'in_flow')
         return Response.json({
           items: [],
           total: 0,
@@ -370,9 +370,9 @@ test('expands groups in place, keeps the selected detail when collapsed, and loa
   expect(open).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole('button', { name: '변경 내용과 영향 검토' }));
   expect(open).toHaveBeenCalledWith('proposals', 'item-25');
-  await userEvent.click(screen.getByRole('button', { name: '질문 관련 0' }));
+  await userEvent.click(screen.getByRole('button', { name: '질문할 때 0' }));
   await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
-  expect(calls.at(-1)).toContain('review_state=blocked');
+  expect(calls.at(-1)).toContain('review_state=in_flow');
 });
 
 test('expands prefetched groups instantly and keeps the selected content while a filter loads', async () => {
@@ -389,7 +389,7 @@ test('expands prefetched groups instantly and keeps the selected content while a
   let finish: ((value: Response) => void) | undefined;
   const fetcher = vi.fn(async (url: string) => {
     const params = new URL(url, 'http://localhost').searchParams;
-    if (params.get('review_state') === 'blocked')
+    if (params.get('review_state') === 'in_flow')
       return new Promise<Response>((resolve) => {
         finish = resolve;
       });
@@ -399,7 +399,7 @@ test('expands prefetched groups instantly and keeps the selected content while a
       next: null,
       grouped: true,
       decision_total: 2,
-      counts: { all: 2, open: 2, deferred: 0, blocked: 0 },
+      counts: { all: 2, open: 2, deferred: 0, blocked: 0, now: 2, in_flow: 0, quiet: 0 },
     });
   });
   vi.stubGlobal('fetch', fetcher);
@@ -417,7 +417,7 @@ test('expands prefetched groups instantly and keeps the selected content while a
   await userEvent.click(toggle);
   await userEvent.click(toggle);
   expect(fetcher).toHaveBeenCalledTimes(1);
-  await userEvent.click(screen.getByRole('button', { name: '질문 관련 0' }));
+  await userEvent.click(screen.getByRole('button', { name: '질문할 때 0' }));
   await waitFor(() => expect(finish).toBeDefined());
   expect(screen.getByRole('article')).toBe(detail);
   expect(within(detail).getByRole('heading')).toHaveTextContent('Decision ready-two');
@@ -431,9 +431,85 @@ test('expands prefetched groups instantly and keeps the selected content while a
         total: 0,
         next: null,
         grouped: true,
-        counts: { all: 2, open: 2, deferred: 0, blocked: 0 },
+        counts: { all: 2, open: 2, deferred: 0, blocked: 0, now: 2, in_flow: 0, quiet: 0 },
       }),
     ),
   );
   await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
+});
+
+test('says where reviews came from and what each choice changes in answers', async () => {
+  const card = {
+    ...decision('case-1'),
+    kind: 'registry',
+    category: 'document_vs_metric',
+    origin: 'document',
+    section: 'in_flow',
+    definitions: {
+      word: 'Active vendor',
+      documents: [
+        { document_id: 'd1', document_name: 'Policy.pdf', meaning: 'Ordered in 90 days' },
+      ],
+      data: [{ metric: 'm1', label: 'Active vendors', conditions: 'active_flag = Y' }],
+      terms: [],
+    },
+  };
+  const calls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      calls.push(url);
+      return Response.json({
+        items: [card],
+        total: 1,
+        next: null,
+        counts: { all: 1, now: 0, in_flow: 1, quiet: 0, deferred: 0 },
+        sections_by_origin: { document: { now: 0, in_flow: 1, quiet: 0 } },
+      });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DecisionInbox projectId="p" onClose={() => {}} onOpen={() => {}} />
+    </QueryClientProvider>,
+  );
+  const origins = await screen.findByRole('list', { name: '어디서 생긴 검토인지' });
+  expect(origins).toHaveTextContent('문서에서 확인 0 · 질문할 때 1 · 답은 그대로 0');
+  expect(calls[0]).toContain('review_state=now');
+  const shown = await screen.findByRole('region', { name: '고르면 달라지는 것' });
+  expect(shown).toHaveTextContent('지금: 이 말로 묻는 질문은 어느 정의로 셀지 되묻습니다.');
+  expect(shown).toHaveTextContent("문서 'Policy.pdf'대로 고르면: Ordered in 90 days");
+  expect(shown).toHaveTextContent("지표 'Active vendors'대로 고르면: active_flag = Y");
+  expect(shown).toHaveTextContent('질문이 이 말을 쓰면 그때 묻습니다.');
+});
+
+test('a document read otherwise than a project term says answers keep the term', async () => {
+  const card = {
+    ...decision('case-2'),
+    kind: 'registry',
+    category: 'document_vs_term',
+    origin: 'document',
+    section: 'quiet',
+    definitions: {
+      word: 'END DATE',
+      documents: [{ document_id: 'd2', document_name: 'Spec.md', meaning: 'Last service day' }],
+      data: [],
+      terms: [{ term: 'endDate', meaning: '계약 종료일', from: 'source' }],
+    },
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ items: [card], total: 1, next: null })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DecisionInbox projectId="p" onClose={() => {}} onOpen={() => {}} />
+    </QueryClientProvider>,
+  );
+  const shown = await screen.findByRole('region', { name: '고르면 달라지는 것' });
+  expect(shown).toHaveTextContent("지금: 답은 프로젝트 용어 'endDate'의 뜻으로 읽습니다.");
+  expect(shown).toHaveTextContent('어느 쪽이든 답은 그대로입니다.');
+  expect(screen.getByRole('article')).toHaveTextContent(
+    '질문은 지금처럼 프로젝트 용어의 뜻으로 읽습니다.',
+  );
 });

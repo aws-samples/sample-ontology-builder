@@ -20,6 +20,7 @@ from application.knowledge.expansion_store import Row
 from application.knowledge.held_edits import shown as held_shown
 from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
 from application.knowledge.registration_review import case_view
+from application.knowledge.review_sections import SECTIONS, placed, section_counts
 from application.projects.access import Role, require_whole_data
 from application.projects.repository import knowledge_languages
 from core.knowledge.document_definitions import canonical, still_held, terms_named
@@ -139,6 +140,7 @@ def all_decisions(
     for item in items:
         word = (item.get("definitions") or {}).get("word")
         item["blocked"] = bool(word and _canon(snapshot)(word) in blocked)
+    items = placed(items)
     items.sort(key=_order)
 
     def with_state(item: dict[str, Any]) -> dict[str, Any]:
@@ -201,7 +203,7 @@ def decisions(
     search: str = Query("", max_length=200),
     grouped: bool = False,
     group: str = Query("", max_length=500),
-    review_state: Literal["all", "open", "deferred", "blocked"] = "all",
+    review_state: Literal["all", "open", "deferred", "blocked", "now", "in_flow", "quiet"] = "all",
 ) -> dict[str, Any]:
     require_whole_data(projects, project_id, principal.sub)
     all_items, active = all_decisions(request.app.state, project_id)
@@ -214,13 +216,17 @@ def decisions(
         items = [
             item for item in items if target == item["id"] or target in item.get("aliases", [])
         ]
-    counts = {
+    counts: dict[str, int] = {
         "all": len(all_items),
         "open": sum(item["state"] != "deferred" for item in all_items),
         "deferred": sum(item["state"] == "deferred" for item in all_items),
         "blocked": sum(
             bool(item.get("blocked")) and item["state"] != "deferred" for item in all_items
         ),
+        **{
+            s: sum(item.get("section") == s and item["state"] != "deferred" for item in all_items)
+            for s in SECTIONS
+        },
     }
     # Form stable navigation groups before filtering; never merge their state or basis.
     groups = related_groups(items) if grouped or group else []
@@ -235,6 +241,7 @@ def decisions(
                 if review_state == "deferred"
                 else item["state"] != "deferred"
                 and (review_state != "blocked" or item.get("blocked"))
+                and (review_state not in SECTIONS or item.get("section") == review_state)
             )
         ]
     if search.strip():
@@ -293,6 +300,8 @@ def decisions(
     return {
         "items": items[offset : offset + limit],
         "counts": counts,
+        # The summary line: by where the cards came from, how many wait where.
+        "sections_by_origin": section_counts(all_items),
         "grouped": grouped,
         "decision_total": decision_total,
         "total": len(items),
@@ -394,3 +403,47 @@ def pending_definitions(
         and (not words or words in f"{d.word} {d.meaning}".casefold())
     ]
     return {"items": items[:50], "total": len(items)}
+
+
+@router.get("/digest")
+def document_digest_of(
+    project_id: str,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    document: str = Query(..., min_length=1, max_length=200),
+) -> dict[str, int]:
+    """What one document's published analysis made of knowledge, as its summary says it
+    ("이 문서로 정의 5개, 다른 이름 3개, 규칙 1개가 생겼어요. 확인이 필요한 건 1개예요."): its
+    definitions and rules, the other names, lists and formulas kept for questions, and its
+    cards by where they wait (review_sections)."""
+    from application.documents.document_store import load_analysis
+    from application.knowledge.document_definitions import definitions_of
+    from application.knowledge.review_sections import document_digest
+
+    require_whole_data(projects, project_id, principal.sub)
+    state = request.app.state
+    found = state.documents.get(project_id, document)
+    if found is None:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+    if found.analysis_version is None:
+        raise HTTPException(404, "아직 분석 결과가 없습니다.")
+    analysis = load_analysis(state.document_files, project_id, document, found.analysis_version)
+    stated = [d for d in definitions_of(found, analysis) if d.word]
+    rules = sum(s.kind == "rule" and not s.term.strip() for s in analysis.statements)
+    records = getattr(state, "expansion_records", None)
+    kept = (
+        [d for d in pending(records, project_id) if d.document_id == document]
+        if records is not None
+        else []
+    )
+    items, _ = all_decisions(state, project_id) if records is not None else ([], None)
+    cards = [
+        item
+        for item in items
+        if any(
+            d.get("document_id") == document
+            for d in (item.get("definitions") or {}).get("documents", [])
+        )
+    ]
+    return document_digest(stated, rules, kept, cards)

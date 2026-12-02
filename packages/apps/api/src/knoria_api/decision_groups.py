@@ -22,6 +22,14 @@ def related_groups(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     groups: dict[str, dict[str, Any]] = {}
     for item in items:
+        if item.get("section") == "quiet":
+            # Answers the same either way: one line of them, by what they are.
+            key = "unchanged:" + item.get("category", "other")
+            group = groups.setdefault(
+                key, {"id": key, "kind": "unchanged", "members": [], "items": []}
+            )
+            group["items"].append(item)
+            continue
         pair = item["id"].startswith("definition_pair:") and bool(item["members"])
         calculation = len(item["members"]) == 1 and (
             item["id"].startswith("metric:")

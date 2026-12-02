@@ -325,6 +325,17 @@ export default {
       api_service: 'API',
     },
   },
+  digest: {
+    made: 'This document added {{list}}.',
+    separator: ', ',
+    definitions: 'definitions: {{count}}',
+    otherNames: 'other names: {{count}}',
+    formulas: 'formulas: {{count}}',
+    rules: 'rules: {{count}}',
+    toReview: 'To review: {{count}}.',
+    nothingToReview: 'Nothing to review.',
+    inFlow: 'To ask when a question needs it: {{count}}.',
+  },
   analysis: {
     documentType: 'Document type',
     topics: 'Main topics',

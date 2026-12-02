@@ -2102,6 +2102,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/decisions/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Document Digest Of
+         * @description What one document's published analysis made of knowledge, as its summary says it
+         *     ("이 문서로 정의 5개, 다른 이름 3개, 규칙 1개가 생겼어요. 확인이 필요한 건 1개예요."): its
+         *     definitions and rules, the other names, lists and formulas kept for questions, and its
+         *     cards by where they wait (review_sections).
+         */
+        get: operations["document_digest_of_projects__project_id__knowledge_decisions_digest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/review/settings": {
         parameters: {
             query?: never;
@@ -19977,7 +20000,7 @@ export interface operations {
                 search?: string;
                 grouped?: boolean;
                 group?: string;
-                review_state?: "all" | "open" | "deferred" | "blocked";
+                review_state?: "all" | "open" | "deferred" | "blocked" | "now" | "in_flow" | "quiet";
             };
             header?: never;
             path: {
@@ -20100,6 +20123,41 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    document_digest_of_projects__project_id__knowledge_decisions_digest_get: {
+        parameters: {
+            query: {
+                document: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
                     };
                 };
             };
