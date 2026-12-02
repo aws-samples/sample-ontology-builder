@@ -563,7 +563,7 @@ export default {
       },
       jdbc: {
         title: 'Relational database',
-        caption: 'PostgreSQL, MySQL, Redshift and other databases in the account',
+        caption: 'PostgreSQL · MySQL · SQL Server · Redshift, read with Athena federated query',
       },
       connector: {
         title: 'Other Athena connectors',
@@ -586,7 +586,7 @@ export default {
       glue: 'Connects databases queried with the AWS Glue Data Catalog and Athena.',
       s3tables:
         'Queries an S3 table bucket with Athena. The bucket must be integrated with AWS analytics services (s3tablescatalog in Glue), and the role needs permission to read that catalog.',
-      jdbc: 'Reads a relational database of the account, such as PostgreSQL or Redshift, with Athena federated query; the Athena connector connects to the database. To enter one yourself, create the data source in Athena in your account (a Glue connection with a managed connector), then enter its catalog name.',
+      jdbc: 'Reads a relational database of the account, such as PostgreSQL, MySQL, SQL Server or Redshift, with Athena federated query; the Athena connector connects to the database. To enter one yourself, create the data source in Athena in your account (a Glue connection with a managed connector), then enter its catalog name.',
       connector:
         'Queries a catalog made with another Athena federated connector (Snowflake, Databricks and more, on Lambda). The role needs permission to invoke that connector Lambda.',
     },
