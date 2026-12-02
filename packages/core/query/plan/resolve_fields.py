@@ -348,34 +348,6 @@ def time_of(
     return None, dates
 
 
-def _same_count_time(
-    snapshot: KnowledgeSnapshot, table: TableKnowledge, agg: str, column: str | None
-) -> str | None:
-    """The date the table's valid metrics counting the same figure as `agg(column)` read
-    it along: a count of its rows (COUNT(*), or COUNT(DISTINCT) of its one verified key)
-    is the figure 대여 건수 is, and its date (rental_date, not return_date) the one the
-    metric reads it by. None when no such metric holds one date, or two hold two."""
-    rows = (agg == "count" and column is None) or (
-        agg == "count_distinct" and _key_target(table, column)
-    )
-    if not rows:
-        return None
-    dates = {
-        m.time_column
-        for m in snapshot.metrics
-        if m.table == table.id
-        and m.status == "valid"
-        and not m.filters
-        and m.time_column
-        and not audit_time(m.time_column)
-        and (
-            (m.aggregation == "count" and m.target_column is None)
-            or (m.aggregation == "count_distinct" and _key_target(table, m.target_column))
-        )
-    }
-    return next(iter(dates)) if len(dates) == 1 else None
-
-
 def _key_target(table: TableKnowledge, column: str | None) -> bool:
     if column is None or not table.key_verified:
         return False
@@ -534,12 +506,6 @@ def _measure(
                 divided, defined_on=tuple(bound_column(table, c.column) for c in defined)
             )
     time, candidates = time_of(spec, table, metric_time)
-    if time is None and candidates and metric is None:
-        # Of its table's dates, none chosen: a count that is a metric's own figure (its
-        # rows, or its one key's distinct values) is read along that metric's date.
-        same = _same_count_time(snapshot, table, agg, column)
-        if same in candidates:
-            time, candidates = same, []
     common: dict[str, Any] = dict(
         index=index,
         name=name,
