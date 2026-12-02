@@ -379,8 +379,10 @@ def pending_definitions(
     items = [
         d.model_dump(exclude={"candidate_id"})
         for d in still_held(snapshot, found)
-        # A word a term kept for everyone defines is decided (decided_by_term).
+        # A word a term kept for everyone defines is decided (decided_by_term); a formula
+        # (named) conflicts with nothing: given the questions saying it, no decision.
         if not (snapshot and not d.terms and terms_named(snapshot, d.word))
+        and not (d.named and not (d.metrics or d.pending or d.terms or d.usable))
         and (not words or words in f"{d.word} {d.meaning}".casefold())
     ]
     return {"items": items[:50], "total": len(items)}

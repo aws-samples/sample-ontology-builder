@@ -73,6 +73,11 @@ class DocumentDefinition(BaseModel):
     reasons: dict[str, str] = {}
     # The definition as a structure of the catalog (definition_structure), when read.
     structure: dict[str, Any] | None = None
+    # Read by no structure, of no metric or term of the data, naming the catalog's columns
+    # (a formula: "CCS = (1 - FalsePosProb) x DecodeConf"): (table, column) of each it
+    # names. A question saying its word is given the document's words (formulas). Additive:
+    # absent, none.
+    named: list[tuple[str, str]] = Field(default=[], exclude_if=lambda v: not v)
     # Its word (label) and meaning (description) in the project's other languages, from
     # the statement it was read from (prepared with the document's analysis: core.
     # documents.texts), for the words it holds now (their basis). Display only: no
@@ -307,7 +312,7 @@ def still_held(
             ]
             metrics = list(dict.fromkeys([*metrics, *now]))
             equivalent = [i for i in equivalent if i not in now]
-        if metrics or pending or d.terms or d.usable:
+        if metrics or pending or d.terms or d.usable or d.named:
             kept.append(
                 d.model_copy(
                     update={"metrics": metrics, "pending": pending, "equivalent": equivalent}
@@ -338,6 +343,41 @@ def adopted(snapshot: KnowledgeSnapshot | None) -> list[DocumentDefinition]:
             )
         )
     return found
+
+
+# A column name a formula is read as naming: as a word of its own, of letters and digits
+# and underscores, three long at least (an "ID" or "x" names nothing).
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+
+
+def formulas(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefinition:
+    """`d` with the catalog's columns its words name (named), where nothing read it (no
+    structure, no metric or term of the data it is held against, no figures it lists): a
+    formula or a rule over columns the document writes out ("CCS equals (1 minus
+    FalsePosProb) times DecodeConf"), given a question saying its word as the document's
+    own words. A column named in more than three tables names none of them: a common name
+    (id, name, status) says which column nobody can tell."""
+    if (
+        d.structure
+        or d.metrics
+        or d.terms
+        or d.pending
+        or d.usable
+        or d.members
+        or not d.word
+        or d.named
+    ):
+        return d
+    by_name: dict[str, list[tuple[str, str]]] = {}
+    for t in snapshot.tables:
+        for c in t.columns:
+            by_name.setdefault(c.name.casefold(), []).append((t.id, c.name))
+    named: list[tuple[str, str]] = []
+    for said in dict.fromkeys(m.casefold() for m in _NAME.findall(d.meaning)):
+        places = by_name.get(said, [])
+        if 0 < len(places) <= 3:
+            named += [p for p in places if p not in named]
+    return d.model_copy(update={"named": named}) if named else d
 
 
 def for_questions(
@@ -385,6 +425,8 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
             and all(j in joins for j in read.get("via") or [])
         ):
             return False
+    if not all(seen(table, column) for table, column in definition.named):
+        return False
     return all(m["metric"] in metrics for m in definition.members if m.get("metric"))
 
 
