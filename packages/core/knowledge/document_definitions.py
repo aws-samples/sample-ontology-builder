@@ -322,6 +322,36 @@ def _language_of(labels: Iterable[str]) -> str | None:
     return found.most_common(1)[0][0] if found else None
 
 
+def _labels_of_the_concept(
+    snapshot: KnowledgeSnapshot,
+    given: dict[tuple[str, str], tuple[str, dict[str, str]]],
+    called: dict[tuple[str, str, str], list[str]],
+) -> None:
+    """The names a document gives a concept's instances (강남점: the store whose store_id
+    is 1) on every column holding that concept's key alike (a staff member's store_id, a
+    rental's copy's): named for the store, not for one column of it, so a breakdown read
+    through another relation (route_rules) shows them too. A column labelled already
+    keeps its own."""
+    columns: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    of: dict[tuple[str, str], str] = {}
+    for concept in snapshot.concepts:
+        for b in concept.bindings:
+            if b.aligned and len(b.columns) == 1:
+                key = f"{concept.name}\x00{b.identity_scope}"
+                columns[key].append((b.table, b.columns[0]))
+                of[(b.table, b.columns[0])] = key
+    for place, (document, labels) in list(given.items()):
+        held = of.get(place)
+        if held is None:
+            continue
+        for other in columns[held]:
+            if other in given:
+                continue
+            given[other] = (document, dict(labels))
+            for value in labels:
+                called[(*other, value)] = list(called.get((*place, value), []))
+
+
 def _with_aliases(label: str, aliases: list[str]) -> str:
     return f"{label} ({', '.join(aliases)})" if aliases else label
 
@@ -355,6 +385,7 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
             labels.setdefault(c.value, c.label)
             others = called[(c.table, c.column, c.value)]
             others += [a for a in c.aliases if a not in others and a != labels[c.value]]
+    _labels_of_the_concept(snapshot, given, called)
     if not given:
         return snapshot
     asked = question_language(question, snapshot.base_language) if question.strip() else None

@@ -292,3 +292,37 @@ def test_an_instance_tied_by_another_key_space_leaves_the_definition_as_it_was()
     )
     read = read.model_copy(update={"entities": [read.entities[0], moved]})
     assert held_as(read).structure is None
+
+
+def test_a_documents_name_for_a_store_is_the_stores_on_every_column_of_its_key():
+    """A breakdown read through the staff's store (a document's route rule) shows the
+    names the document gives the stores, not 매장 1 and 매장 2 (2026-12-02)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    from types import SimpleNamespace
+
+    _sys.path.insert(0, str(_Path(__file__).parents[2] / "core" / "tests"))
+    from test_route_rules import knowledge as route_knowledge
+
+    held = route_knowledge(rule=False)
+    held._document_definitions = [
+        SimpleNamespace(
+            structure={
+                "mapped": True,
+                "code_labels": [
+                    {"table": "dw.store", "column": "store_id", "value": "1", "label": "강남점",
+                     "aliases": ["본점"]},
+                    {"table": "dw.store", "column": "store_id", "value": "2", "label": "판교점"},
+                ],
+            },
+            document_name="운영 지표 정의서",
+            document_id="doc",
+        )
+    ]  # fmt: skip
+    labelled = with_document_labels(held, "지점별 매출")
+    by = {(t.id, c.name): c for t in labelled.tables for c in t.columns}
+    for place in (("dw.store", "store_id"), ("dw.staff", "store_id"), ("dw.inventory", "store_id")):
+        labels = by[place].value_labels
+        assert labels["1"].display == "강남점" and labels["1"].meaning == "강남점 (본점)"
+        assert labels["2"].display == "판교점"
+    assert not by[("dw.rental", "staff_id")].value_labels
