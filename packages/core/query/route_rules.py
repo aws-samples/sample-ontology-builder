@@ -107,9 +107,17 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
                 )
             return ref
         [(table, column, via)] = ways
+        document = ", ".join(sorted(ways[(table, column, via)]))
+        if (table, column) == (ref.table, ref.column) and tuple(ref.via or ()) == via:
+            # Written as the rule reads it already: still the document's rule that it is
+            # read so, said, so the answer's review reads why this relation (2026-12-02:
+            # unsaid, the review doubted the staff's store and the answer was refused).
+            if (concept or "", reference) not in said:
+                said.add((concept or "", reference))
+                notes.append(note("document.route", reference=reference, document=document))
+            return ref
         if (table, column) == (ref.table, ref.column):
             return ref
-        document = ", ".join(sorted(ways[(table, column, via)]))
         notes.append(note("document.route", reference=reference, document=document))
         return ref.model_copy(update={"table": table, "column": column, "via": list(via)})
 

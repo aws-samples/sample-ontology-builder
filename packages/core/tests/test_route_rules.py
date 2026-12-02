@@ -150,3 +150,18 @@ def test_two_documents_saying_the_same_rule_are_one_rule():
     spec, notes = routed(known, by_store())
     assert (spec.filters[0].table, spec.filters[0].column) == ("dw.staff", "store_id")
     assert [n.params["document"] for n in notes] == ["운영 지표 정의서, 지점 운영 안내"]
+
+
+def test_a_spec_written_as_the_rule_reads_it_still_says_the_documents_rule():
+    """The writer read the document and wrote the staff's store itself: nothing to move,
+    but the answer's review is told the relation is the document's (2026-12-02: unsaid,
+    the review doubted it and the answer was refused)."""
+    written = Condition(table="dw.staff", column="store_id", op="=", value="2", via=[TO_STAFF.id])
+    spec, notes = routed(knowledge(), by_store(filters=[written]))
+    assert spec.filters == [written]
+    assert [(n.code, n.params["document"]) for n in notes] == [
+        ("document.route", "운영 지표 정의서")
+    ]
+    # Another relation to the same column is no reading of the rule: unsaid.
+    other = written.model_copy(update={"via": ["dw.rental->dw.inventory"]})
+    assert routed(knowledge(), by_store(filters=[other]))[1] == []
