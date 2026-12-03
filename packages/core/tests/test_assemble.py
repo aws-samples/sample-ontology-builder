@@ -26,11 +26,34 @@ COUNTRY = TableProfile(
 )
 
 
+def said(profile):
+    """Every column of `profile`, as an analysis saying each names the key's entity: what
+    the measurement keeps of them is the name."""
+    return frozenset(c.name for c in profile.columns)
+
+
 def test_a_keys_name_is_the_text_as_varied_as_the_keys_whatever_it_is_called():
     # Not the grouping (continents: fewer), not free text (more varied than the codes).
-    assert name_column(COUNTRY, "cd", set()) == "country_title"
+    assert name_column(COUNTRY, "cd", set(), said(COUNTRY)) == "country_title"
     only_groups = COUNTRY.model_copy(update={"columns": COUNTRY.columns[:2]})
-    assert name_column(only_groups, "cd", set()) is None
+    assert name_column(only_groups, "cd", set(), said(only_groups)) is None
+
+
+def test_a_column_the_analysis_said_names_another_entity_is_no_keys_name():
+    # A customer's employer is text as varied as the customers, one a row: measured
+    # alike, it is told from the customer's name only by what the analysis said it names.
+    customers = TableProfile(
+        database="d",
+        table="customer",
+        status="profiled",
+        columns=[
+            column("customer_ref", [f"c{i}" for i in range(6)]),
+            column("employer", ["Acme Works", "Blue Mill", "Cedar Co", "Dune", "Elm", "Fir"]),
+            column("full_title", ["가람", "나래", "다솜", "라온", "마루", "바다"]),
+        ],
+    )
+    assert name_column(customers, "customer_ref", set(), frozenset()) is None
+    assert name_column(customers, "customer_ref", set(), frozenset({"full_title"})) == "full_title"
 
 
 def test_a_key_within_a_composite_one_is_named_as_varied_as_the_whole():
@@ -45,8 +68,8 @@ def test_a_key_within_a_composite_one_is_named_as_varied_as_the_whole():
         ],
     )
     # Six servers over three codes and two games: the name of the pair, not of the code.
-    assert name_column(servers, "server_cd", {"game_id"}) == "server_nm"
-    assert name_column(servers, "server_cd", set()) is None
+    assert name_column(servers, "server_cd", {"game_id"}, said(servers)) == "server_nm"
+    assert name_column(servers, "server_cd", set(), said(servers)) is None
 
 
 def _members(*extra):
@@ -58,32 +81,37 @@ def _members(*extra):
     )
 
 
+def named(profile):
+    """A member's name, the analysis saying every column names the member."""
+    return name_column(profile, "member_id", set(), said(profile))
+
+
 def test_a_system_column_is_never_a_display_name():
     record = column("_record_id", [f"r-{i}" for i in range(6)])
-    assert name_column(_members(record), "member_id", set()) is None
+    assert named(_members(record)) is None
     title = column("member_title", ["가람", "나래", "다솜", "라온", "마루", "바다"])
-    assert name_column(_members(record, title), "member_id", set()) == "member_title"
+    assert named(_members(record, title)) == "member_title"
 
 
 def test_a_column_of_opaque_tokens_is_never_a_display_name():
     uuids = column("ref", [f"{i:08x}-1a2b-4c3d-8e9f-0a1b2c3d4e5{i}" for i in range(6)])
     digests = column("sig", [f"{i}f3a9c0b7e1d2a4c6b8{i}" for i in range(6)])
-    assert name_column(_members(uuids), "member_id", set()) is None
-    assert name_column(_members(digests), "member_id", set()) is None
+    assert named(_members(uuids)) is None
+    assert named(_members(digests)) is None
 
 
 def test_a_column_of_short_upper_case_codes_is_never_a_display_name():
     codes = column("buyer", ["BX7", "QA1", "ZZ9", "KR", "MX2", "TT"])
-    assert name_column(_members(codes), "member_id", set()) is None
+    assert named(_members(codes)) is None
     mixed = column("member_label", ["Blue Fox", "Quiet Ash", "Zed", "Kiro", "Max", "Tao"])
-    assert name_column(_members(codes, mixed), "member_id", set()) == "member_label"
+    assert named(_members(codes, mixed)) == "member_label"
 
 
 def test_a_join_key_is_never_a_display_name():
     other_key = column("team_key", ["가", "나", "다", "라", "마", "바"])
     profile = _members(other_key)
-    assert name_column(profile, "member_id", set()) == "team_key"
-    assert name_column(profile, "member_id", set(), frozenset({"team_key"})) is None
+    assert named(profile) == "team_key"
+    assert name_column(profile, "member_id", set(), said(profile), frozenset({"team_key"})) is None
 
 
 def test_a_column_called_a_name_is_preferred_among_those_as_varied():
@@ -91,7 +119,7 @@ def test_a_column_called_a_name_is_preferred_among_those_as_varied():
 
     note = column("memo_text", ["가 하나", "나 둘", "다 셋", "라 넷", "마 다섯", "바 여섯"])
     name = column("display_nm", ["가람", "나래", "다솜", "라온", "마루", "바다"])
-    assert name_column(_members(note, name), "member_id", set()) == "display_nm"
+    assert named(_members(note, name)) == "display_nm"
     # A name grouping the keys (fewer values) is no name of each.
     grouping = column("group_name", ["가", "나"])
     assert label_column(_members(note, grouping), "member_id", set()) == "memo_text"
@@ -100,6 +128,7 @@ def test_a_column_called_a_name_is_preferred_among_those_as_varied():
 def test_assembled_names_skip_the_keys_other_tables_join_on():
     from datetime import UTC, datetime
 
+    from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
     from core.analysis.link_relationships import Pair, Relationship
     from core.knowledge.assemble import assemble
     from core.sources.catalog import Catalog, Column, Table
@@ -122,7 +151,22 @@ def test_assembled_names_skip_the_keys_other_tables_join_on():
             status="join",
         )
 
-    def names(relationships):
+    def names(relationships, interpreted=True):
+        meaning = TableInterpretation(
+            description="",
+            role="dimension",
+            grain="회원 한 명",
+            grain_columns=["member_id"],
+            concepts=[],
+            columns=[
+                ColumnMeaning(
+                    column="team_key", label="", description="", role="other", name_of="member_id"
+                )
+            ],
+        )
+        read = InterpretationResult(
+            database="d", table="member", status="interpreted", interpretation=meaning
+        )
         snapshot = assemble(
             project_id="p",
             version=1,
@@ -133,15 +177,93 @@ def test_assembled_names_skip_the_keys_other_tables_join_on():
             ),
             profiles={"d.member": profile},
             relationships=relationships,
-            interpretations={},
+            interpretations={"d.member": read} if interpreted else {},
         )
         return next(t for t in snapshot.tables if t.id == "d.member").names
 
-    # Orders join to a member: its key is named, by the text as varied as it is...
+    # Orders join to a member: its key is named, by the text the analysis said names a
+    # member, as varied as it is...
     assert names([joined("d.orders", "d.member", "member_id")]) == {"member_id": "team_key"}
+    # ...never by a column of a table the analysis did not read: nothing said it names one.
+    assert names([joined("d.orders", "d.member", "member_id")], interpreted=False) == {}
     # ...unless that text is itself a key a join is on: then no name, never a key.
     both = [joined("d.orders", "d.member", "member_id"), joined("d.member", "d.team", "team_key")]
     assert names(both) == {}
+
+
+def test_a_joined_key_is_named_only_by_the_name_of_its_own_entity():
+    """Assets join a customer's row of employment: its employer's name is text as varied
+    as the customers, one a row, yet no customer's name (BIRD-Interact credit_1 showed
+    employers as "Customer ID 이름"). The analysis says which entity each name names."""
+    from datetime import UTC, datetime
+
+    from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
+    from core.analysis.link_relationships import Pair, Relationship
+    from core.knowledge.assemble import assemble
+    from core.sources.catalog import Catalog, Column, Table
+
+    profile = TableProfile(
+        database="d",
+        table="employment",
+        status="profiled",
+        columns=[
+            column("person_ref", [f"p{i}" for i in range(6)]),
+            column("employer_ref", [f"e{i}" for i in range(6)]),
+            column("employer", ["Acme Works", "Blue Mill", "Cedar Co", "Dune", "Elm", "Fir"]),
+        ],
+    )
+    employment = Table(
+        database="d",
+        name="employment",
+        columns=[Column(name=c.name, type="string") for c in profile.columns],
+    )
+    assets = Table(database="d", name="assets", columns=[Column(name="owner", type="string")])
+    joins = [
+        Relationship(
+            child_table=f"d.{child}",
+            parent_table="d.employment",
+            pairs=[Pair(child=on, parent=key)],
+            evidence=[],
+            status="join",
+        )
+        for child, on, key in [("assets", "owner", "person_ref"), ("firms", "id", "employer_ref")]
+    ]
+
+    def names(name_of):
+        meaning = TableInterpretation(
+            description="",
+            role="dimension",
+            grain="고객 한 명의 고용 정보",
+            grain_columns=["person_ref"],
+            concepts=[],
+            columns=[
+                ColumnMeaning(
+                    column="employer", label="", description="", role="attribute", name_of=name_of
+                )
+            ],
+        )
+        snapshot = assemble(
+            project_id="p",
+            version=1,
+            source_id="s",
+            run_id="r",
+            catalog=Catalog(
+                captured_at=datetime.now(UTC), databases=["d"], tables=[employment, assets]
+            ),
+            profiles={"d.employment": profile},
+            relationships=joins,
+            interpretations={
+                "d.employment": InterpretationResult(
+                    database="d", table="employment", status="interpreted", interpretation=meaning
+                )
+            },
+        )
+        return next(t for t in snapshot.tables if t.id == "d.employment").names
+
+    # Said to name nothing here: no key is named by it.
+    assert names(None) == {}
+    # Said to name the employer: the employer's key is named, never the customer's.
+    assert names("employer_ref") == {"employer_ref": "employer"}
 
 
 def assembled(profile, columns, partition_keys=()):
@@ -435,8 +557,10 @@ def test_a_time_an_identifier_or_a_measure_is_never_a_keys_name():
             grain="회원 한 명",
             grain_columns=["member_id"],
             concepts=[],
+            # Each said to name a member: what it is read as decides it is none.
             columns=[
-                ColumnMeaning(column=c, label=c, description="", role=r) for c, r in roles.items()
+                ColumnMeaning(column=c, label=c, description="", role=r, name_of="member_id")
+                for c, r in roles.items()
             ],
         )
         snapshot = assemble(
@@ -460,6 +584,5 @@ def test_a_time_an_identifier_or_a_measure_is_never_a_keys_name():
     assert names(weight, roles={"weight": "measure"}) == {}
     assert names(clock, roles={"seen_at": "other"}) == {}
     # A text label beside them is the name.
-    assert names(stamps, receipt, title, roles={"touched": "time", "txn_ref": "identifier"}) == {
-        "member_id": "member_title"
-    }
+    shown = {"touched": "time", "txn_ref": "identifier", "member_title": "attribute"}
+    assert names(stamps, receipt, title, roles=shown) == {"member_id": "member_title"}

@@ -131,7 +131,10 @@ def test_unknown_columns_non_numeric_sums_and_unseen_values_are_reported():
         metric(name="b", target_column="guid"),
         metric(name="c", time_column="memo"),
         metric(name="d", filters=[Filter(column="excl_user_yn", op="=", value="1")]),
-        columns=[ColumnMeaning(column="ghost", label="", description="", role="other")],
+        columns=[
+            ColumnMeaning(column="ghost", label="", description="", role="other"),
+            ColumnMeaning(column="memo", label="", description="", role="other", name_of="nobody"),
+        ],
     )
 
     problems = {(i.where, i.problem) for i in check(result, TABLE, PROFILE)}
@@ -141,6 +144,8 @@ def test_unknown_columns_non_numeric_sums_and_unseen_values_are_reported():
     assert ("metric c", "시간 컬럼이 아님: memo") in problems
     assert ("metric d", "excl_user_yn에 없는 값 '1'") in problems
     assert ("columns", "없는 컬럼 'ghost'") in problems
+    # A name of the entity an identifier this table does not hold points at.
+    assert ("column memo", "없는 컬럼 'nobody'") in problems
 
 
 def test_answers_nested_under_one_key_are_unwrapped_and_noted():
