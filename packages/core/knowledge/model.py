@@ -11,6 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
 
 from core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
+from core.analysis.json_text import JsonField
 from core.analysis.time_character import TimeCharacter
 from core.knowledge.identifiers import IdentifierFormat
 from core.knowledge.reference_reviews import ReferenceCase, ReferenceReview
@@ -192,6 +193,9 @@ class ColumnKnowledge(Persisted):
     lifecycle: bool | None = None
     # Its words in the knowledge's other languages (TextForm), by language.
     i18n: dict[str, TextForm] = {}
+    # A text column holding JSON objects: their fields, as the profile sample showed them
+    # (core.analysis.json_text), each read in SQL by json_text.field_expr over the column.
+    json_fields: list[JsonField] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 # A column's scope proposal, settled: what a decision on its exclusion clears.

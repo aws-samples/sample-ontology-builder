@@ -23,6 +23,7 @@ from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.documents.evidence import DocumentEvidence
 from core.knowledge.forms import asked_in
 from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
+from core.knowledge.json_columns import with_field_columns
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import plan as plan_compiler
@@ -668,7 +669,9 @@ def _by_spec(
     conversation, for a question that names none (alike_tables.family_choice).
     `fresh`: the knowledge with each table's newest data as measured now, while the model
     reads `hinted` (the newest data as kept): the spec's days, its compile and its answer
-    read the fresh one, so the days are code's whatever the model was shown."""
+    read the fresh one, so the days are code's whatever the model was shown. A JSON
+    column's fields are columns of their table on this path (knowledge/json_columns.py)."""
+    hinted = with_field_columns(hinted)
     result = Answer(
         question=question,
         status="failed",
