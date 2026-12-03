@@ -113,3 +113,12 @@ def test_both_writers_can_say_the_words_they_lack_and_default_to_none():
         assert model(answerable=False).undefined == []
     # Nothing said, nothing kept on the path's answer.
     assert "undefined" not in PathAnswer(status="not_answerable").model_dump()
+
+
+def test_refused_after_a_shape_it_says_why_the_last_path_that_read_the_data_refused():
+    found = _through(
+        PathAnswer(status="failed", message="Ontop 502: mapping preparation was not confirmed"),
+        PathAnswer(status="not_answerable", message="The plants table holds no installation date."),
+    )
+    assert found.status == "not_answerable"
+    assert found.message == "The plants table holds no installation date."
