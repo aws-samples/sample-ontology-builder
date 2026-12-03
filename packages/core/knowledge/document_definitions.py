@@ -69,6 +69,13 @@ class DocumentDefinition(BaseModel):
     # it ({"word", "metric"} or {"word", "definition"}). Read by no structure: a question
     # saying the word asks for each figure. Additive: absent, none.
     members: list[dict[str, str]] = Field(default=[], exclude_if=lambda v: not v)
+    # Its shape as the reading model said it (core.documents.model.StatementShape): it
+    # turns around what it lists (negated: None when no reading said its shape, an analysis
+    # before 2026-12-03, read as its words only), the items it lists, and the other word of
+    # the document it is the rest of. Additive: absent, unknown.
+    negated: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+    items: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    complement_of: str = Field(default="", exclude_if=lambda v: not v)
     # Why, by metric id, in the person's words (the card's and the note's).
     reasons: dict[str, str] = {}
     # The definition as a structure of the catalog (definition_structure), when read.
