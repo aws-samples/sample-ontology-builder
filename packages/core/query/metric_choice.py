@@ -623,31 +623,28 @@ class Quantity:
     denominator: bool = False
 
 
-def _plain(text: str) -> str:
-    return re.sub(r"\s+", "", text).casefold()
-
-
 def _written(value: float) -> list[str]:
     """How a number may be written: 15.0 as "15" and "15.0"."""
     whole = f"{value:g}"
     return list(dict.fromkeys([whole, str(value)]))
 
 
-def said_quantities(question: str, measure: Measure) -> list[Quantity]:
+def said_quantities(question: str, spec: QuerySpec, measure: Measure) -> list[Quantity]:
     """The numbers the question says as the measure's quantity, each with the comparison it
     says with it ("15분 이상": >=, "15분 넘게": >, "at least 15 minutes": >=; None when it
-    says none): those the intent read (Measure.quantities) whose quote the question holds,
-    its spacing aside, and whose number the quote holds. A number of a date, a period's
-    length or a count of rows is none the model writes; one it wrote from other words is
-    none of this question's."""
-    from core.query.service_choice import person_words
+    says none): the stated numbers at the measure's places (Measure.stated) whose quote is
+    the question's (condition_coverage.numbers) and whose number the quote writes. A number
+    of a date, a period's length or a count of rows is none the model writes; one it wrote
+    from other words is none of this question's."""
+    from core.query.condition_coverage import numbers
 
-    said = [_plain(w) for w in (question, person_words()) if w]
+    said = numbers(question, spec)
     found: list[Quantity] = []
-    for q in measure.quantities:
-        quote = _plain(q.quote)
-        if not any(quote in w for w in said):
+    for place in measure.stated:
+        q = said.get(place)
+        if q is None or q.value is None:
             continue
+        quote = re.sub(r"\s+", "", q.quote)
         if not any(
             re.search(rf"(?<![\d.]){re.escape(n)}(?!\.?\d)", quote) for n in _written(q.value)
         ):
@@ -775,14 +772,14 @@ def threshold_choice(
             ):
                 return _both_sides(
                     snapshot, spec, index, measure, chosen, members, tables, at, denominators,
-                    said_quantities(question, measure),
+                    said_quantities(question, spec, measure),
                     reader,
                 )  # fmt: skip
             if slot == "metric" and any(
                 c.column == name and c.table == chosen.table for c in measure.filters
             ):
                 continue  # the spec states its own comparison of the column
-            quantities = said_quantities(question, measure)
+            quantities = said_quantities(question, spec, measure)
             # A quantity is the side's it qualifies, never the other's ("15분 초과 … 를 0분
             # 초과 … 로 나눈" read as 15 on both gives 1 for 1/3).
             if measure.divide_by:

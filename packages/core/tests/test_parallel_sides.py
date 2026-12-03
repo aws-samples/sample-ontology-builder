@@ -15,7 +15,7 @@ from core.analysis.interpret import Filter
 from core.knowledge.model import MetricKnowledge
 from core.knowledge.thresholds import parallel, with_parallel_readings, with_threshold_readings
 from core.query.metric_choice import threshold_choice
-from core.query.spec import Measure, QuerySpec, StatedQuantity
+from core.query.spec import Measure, QuerySpec, Stated
 
 TRIPS = table(
     "d.trips",
@@ -77,14 +77,17 @@ def spec():
 
 def said(written: QuerySpec, value: float, op: str, quote: str) -> QuerySpec:
     """`written` with the number the intent read the question comparing each metric's
-    column with (Measure.quantities)."""
-    quantity = StatedQuantity(value=value, op=op, quote=quote)
+    column with: listed once (QuerySpec.stated), each such measure holding its place
+    (Measure.stated)."""
+    number = Stated(kind="number", value=value, op=op, quote=quote)
+    place = len(written.stated)
     return written.model_copy(
         update={
+            "stated": [*written.stated, number],
             "measures": [
-                m.model_copy(update={"quantities": [quantity]}) if m.metric else m
+                m.model_copy(update={"stated": [*m.stated, place]}) if m.metric else m
                 for m in written.measures
-            ]
+            ],
         }
     )
 
