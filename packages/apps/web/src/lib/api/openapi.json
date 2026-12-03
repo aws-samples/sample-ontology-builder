@@ -17862,6 +17862,13 @@
       "type": "object",
       "title": "I18N",
       "default": {}
+     },
+     "json_fields": {
+      "items": {
+       "$ref": "#/components/schemas/JsonField"
+      },
+      "type": "array",
+      "title": "Json Fields"
      }
     },
     "additionalProperties": false,
@@ -17915,6 +17922,14 @@
       },
       "type": "array",
       "title": "Rare",
+      "default": []
+     },
+     "json_fields": {
+      "items": {
+       "$ref": "#/components/schemas/JsonField"
+      },
+      "type": "array",
+      "title": "Json Fields",
       "default": []
      }
     },
@@ -26521,6 +26536,47 @@
      "measured_at"
     ],
     "title": "JoinVerification"
+   },
+   "JsonField": {
+    "properties": {
+     "path": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Path"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "text",
+       "number",
+       "boolean",
+       "array"
+      ],
+      "title": "Kind"
+     },
+     "seen": {
+      "type": "integer",
+      "title": "Seen"
+     },
+     "values": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Values",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "path",
+     "kind",
+     "seen"
+    ],
+    "title": "JsonField",
+    "description": "One field of the JSON objects a text column holds."
    },
    "JsonImport": {
     "properties": {

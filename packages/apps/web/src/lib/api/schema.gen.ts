@@ -5511,6 +5511,8 @@ export interface components {
             i18n: {
                 [key: string]: components["schemas"]["TextForm"];
             };
+            /** Json Fields */
+            json_fields?: components["schemas"]["JsonField"][];
         };
         /** ColumnProfile */
         ColumnProfile: {
@@ -5536,6 +5538,11 @@ export interface components {
              * @default []
              */
             rare: components["schemas"]["ValueCount"][];
+            /**
+             * Json Fields
+             * @default []
+             */
+            json_fields: components["schemas"]["JsonField"][];
         };
         /** ColumnRef */
         ColumnRef: {
@@ -9503,6 +9510,26 @@ export interface components {
             };
             /** Aligned Days */
             aligned_days?: string[];
+        };
+        /**
+         * JsonField
+         * @description One field of the JSON objects a text column holds.
+         */
+        JsonField: {
+            /** Path */
+            path: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "text" | "number" | "boolean" | "array";
+            /** Seen */
+            seen: number;
+            /**
+             * Values
+             * @default []
+             */
+            values: string[];
         };
         /** JsonImport */
         JsonImport: {

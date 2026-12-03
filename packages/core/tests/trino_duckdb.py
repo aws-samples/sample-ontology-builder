@@ -22,6 +22,10 @@ test_trino_conformance.py):
   extension, not loaded here, answers ST_Distance_Sphere on another radius). A point is a
   struct of its two numbers; a NULL one makes the distance NULL. Not yet pinned by a recorded
   Athena answer (conformance/trino.json).
+- JSON_EXTRACT_SCALAR of text that is no JSON, or of a field holding an object or a list,
+  is NULL on Trino: DuckDB's ->> fails on the first and answers the JSON of the second.
+  A key Trino brackets in a path ($["a b"]) DuckDB quotes ($."a b"). Not yet pinned by a
+  recorded Athena answer.
 
 Differences our SQL does not reach (integer division: every division has a DOUBLE
 operand; a month SEQUENCE from a month's end: calendars start on a bucket's first day;
@@ -83,7 +87,39 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         count = f"COUNT({value})"
         rank = f"LEAST(CAST(FLOOR({quantile} * {count}) AS BIGINT), {count} - 1) + 1"
         return sqlglot.parse_one(f"LIST_EXTRACT({kept}, {rank})", read="duckdb")
+    if isinstance(node, exp.JSONExtractScalar | exp.JSONExtract):
+        text = (
+            f"(CASE WHEN json_valid({node.this.sql('duckdb')}) THEN {node.this.sql('duckdb')} END)"
+        )
+        path = exp.Literal.string(_json_path(node.expression)).sql("duckdb")
+        if isinstance(node, exp.JSONExtract):
+            return sqlglot.parse_one(f"json_extract({text}, {path})", read="duckdb")
+        return sqlglot.parse_one(
+            f"CASE WHEN json_type({text}, {path}) IN ('OBJECT', 'ARRAY') THEN NULL "
+            f"ELSE json_extract_string({text}, {path}) END",
+            read="duckdb",
+        )
     return node
+
+
+def _json_path(path: exp.Expression) -> str:
+    """A JSONPath as DuckDB reads it: a key not a plain name quoted (`$."a b"`), where
+    Trino brackets it (`$["a b"]`)."""
+    if not isinstance(path, exp.JSONPath):
+        return path.name
+    written = ""
+    for part in path.expressions:
+        if isinstance(part, exp.JSONPathRoot):
+            written += "$"
+        elif isinstance(part, exp.JSONPathKey):
+            key = str(part.this)
+            plain = key.isidentifier() and key.isascii()
+            written += f".{key}" if plain else '."' + key.replace('"', '\\"') + '"'
+        elif isinstance(part, exp.JSONPathSubscript):
+            written += f"[{part.this}]"
+        else:
+            raise ValueError(f"JSONPath part not translated: {part!r}")
+    return written
 
 
 def _great_circle(a: exp.Expression, b: exp.Expression) -> str:
