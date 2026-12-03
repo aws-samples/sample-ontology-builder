@@ -143,7 +143,7 @@ def test_prepare_rejects_unmatched_or_malformed_readiness(monkeypatch, body):
     [
         (404, "ontop.prepare_unavailable"),
         (502, "ontop.prepare_unavailable"),
-        (503, "ontop.prepare_unavailable"),
+        (503, "ontop.prepare_busy"),
         (504, "ontop.prepare_timeout"),
     ],
 )
@@ -259,10 +259,37 @@ def test_phase_log_contains_only_fixed_labels_and_numeric_measurements(monkeypat
     assert isinstance(record.elapsed_ms, int) and record.elapsed_ms >= 0
     assert "private" not in caplog.text
     serialized = json.loads(JsonLines().format(record))
-    assert {key: serialized[key] for key in ("phase", "budget_ms", "elapsed_ms", "protocol")} == {
+    fields = ("phase", "budget_ms", "elapsed_ms", "protocol", "outcome")
+    assert {key: serialized[key] for key in fields} == {
         "phase": "prepare",
         "budget_ms": 85_000,
         "elapsed_ms": record.elapsed_ms,
         "protocol": 1,
+        # The preparation's fixed code: why it failed, said where its time is logged.
+        "outcome": "ontop.prepare_busy",
     }
     assert "private" not in json.dumps(serialized)
+
+
+@pytest.mark.parametrize(
+    ("event", "outcome"),
+    [
+        (preparing(), "ready"),
+        ({"project_id": "p", "sparql": "S"}, "sql"),
+        ({"project_id": "p", "sparql": "private"}, "error"),
+    ],
+)
+def test_the_operation_log_says_the_outcome_without_a_body(monkeypatch, caplog, event, outcome):
+    router(monkeypatch)
+
+    def opened(request, timeout):
+        if b"private" in request.data:
+            raise ontop_translator.URLError("private mapping body")
+        return io.BytesIO(f"{HEAD}\n{SQL}\n".encode())
+
+    monkeypatch.setattr(ontop_translator, "urlopen", opened)
+    with caplog.at_level(logging.INFO, logger=ontop_translator.__name__):
+        ontop_translator.handler(event, None)
+    [record] = caplog.records
+    assert record.outcome == outcome
+    assert "private" not in JsonLines().format(record)

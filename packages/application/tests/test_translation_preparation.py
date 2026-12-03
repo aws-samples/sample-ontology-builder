@@ -126,6 +126,45 @@ def test_readiness_is_for_the_exact_project_version_and_protocol(update):
     assert operation.failure() == "Ontop 502: mapping preparation was not confirmed"
 
 
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        # The translator's fixed codes (ontop_translator._prepare_error). 2026-12-03 an
+        # overloaded router's timeouts and busy refusals all read "not confirmed".
+        ({"code": "ontop.prepare_timeout"}, "Ontop 504: mapping preparation timed out"),
+        ({"code": "ontop.prepare_busy"}, "Ontop 503: every Ontop engine was busy"),
+        (
+            {"code": "ontop.prepare_unavailable"},
+            "Ontop 502: mapping preparation was not confirmed",
+        ),
+        ({"error": "Ontop 503: private body"}, "Ontop 503: mapping preparation was not confirmed"),
+        ({}, "Ontop 502: mapping preparation was not confirmed"),
+    ],
+)
+@pytest.mark.parametrize("through_guard", [False, True])
+def test_a_preparation_failure_says_the_translators_reason_and_no_body(answer, said, through_guard):
+    def prepare(_project, _version):
+        code = answer.get("code")
+        return {"ready": False, "error": code, **answer} if code else dict(answer)
+
+    backend = Translation(translated, prepare)
+    if through_guard:
+        backend = guarded(backend)
+    assert backend.prepare is not None
+    with ontop_turn(ordering.WHOLE.project_id, f"reason-{said}-{through_guard}"):
+        future = Future()
+        future.set_result(
+            preparing.Prepared(
+                backend.prepare(ordering.WHOLE.project_id, ordering.WHOLE.version), 0.0
+            )
+        )
+        operation = preparing.Preparation(
+            future, ordering.WHOLE.project_id, ordering.WHOLE.version, float("inf")
+        )
+        assert operation.failure() == said
+        assert tripped() is through_guard
+
+
 @pytest.mark.parametrize("completed_at", [99.0, 101.0])
 def test_slow_authoring_cannot_make_a_late_preparation_look_timely(monkeypatch, completed_at):
     monkeypatch.setattr(preparing, "time", SimpleNamespace(monotonic=lambda: 120.0))
