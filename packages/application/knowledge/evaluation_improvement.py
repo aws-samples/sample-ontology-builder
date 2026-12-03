@@ -1,7 +1,5 @@
 """Improvement policy: frozen partitions, independent candidates, exact verification inputs."""
 
-import re
-import unicodedata
 from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
@@ -95,24 +93,12 @@ def draft(
     if not candidate.changes:
         raise ValueError("독립된 원천의 변경 정의가 필요합니다.")
     exposed = holdout_exposed(store, run.project_id, diagnosis)
-    if any(
-        c.kind in {"term.add", "term.update"}
-        and any(
-            requester_term(text)
-            for text in (
-                [
-                    c.term.term,
-                    c.term.meaning,
-                    *c.term.synonyms,
-                    *(form.label for form in c.term.i18n.values()),
-                ]
-                if c.kind == "term.add"
-                else [c.term, c.meaning or "", *(c.synonyms or [])]
-            )
-        )
-        for c in candidate.changes
-    ):
+    terms = any(c.kind in {"term.add", "term.update"} for c in candidate.changes)
+    if terms and candidate.requester_relative:
         raise ValueError("질문자 소속은 프로젝트 공통 용어로 만들 수 없습니다.")
+    if terms and candidate.requester_relative is None:
+        # Whether its word is the reader's own organization is the reading's to say.
+        raise ValueError("문서를 다시 분석한 뒤 이 정의를 후보로 쓸 수 있습니다.")
     apply_changes(snapshot, candidate.changes)
     digest = fingerprint([meaning(c) for c in candidate.changes])
     # Not keyed on score, run ID, wording or a measurement timestamp.
@@ -141,26 +127,6 @@ def draft(
     store.put(run.project_id, f"PROPOSAL:{id}", found.model_dump(mode="json"), None)
     expose(store, run.project_id, diagnosis, case_ids, "generation")
     return found
-
-
-def requester_term(value: str) -> bool:
-    text = "".join(
-        c
-        for c in unicodedata.normalize("NFKC", value).casefold()
-        if unicodedata.category(c) != "Cf"
-    )
-    text = re.sub(r"[-_()]", " ", text)
-    return bool(
-        re.search(
-            r"(?<!\w)우리\s*(?:회사|기업|조직|고객|계정)"
-            r"|(?<!\w)(?:당사|자사)(?=$|\W|소속|고객|계정|조직|기업|시스템"
-            r"|(?:의|는|가|를|에서|에|와|도|만|로|에게)(?=$|\W))"
-            r"|弊社|自社|当社"
-            r"|\b(?:my|our|your|(?:the\s+)?(?:requester|user)['\u2019]s)\s*"
-            r"(?:company|organization|organisation|business|tenant|account|customer)\b",
-            text,
-        )
-    )
 
 
 def exposure_keys(report: ImprovementReport, cases: list[str]) -> set[str]:

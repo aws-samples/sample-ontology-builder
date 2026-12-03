@@ -7517,6 +7517,7 @@ export interface components {
              */
             entities: string[];
             evidence: components["schemas"]["Evidence"];
+            shape?: components["schemas"]["StatementShape"] | null;
             /** I18N */
             i18n?: {
                 [key: string]: components["schemas"]["TextForm"];
@@ -9169,6 +9170,8 @@ export interface components {
              * @default []
              */
             evidence_refs: string[];
+            /** Requester Relative */
+            requester_relative?: boolean | null;
         };
         /**
          * Individual
@@ -14123,6 +14126,39 @@ export interface components {
              * @default []
              */
             ablate: ("documents" | "hierarchy" | "knowledge_search")[];
+        };
+        /**
+         * StatementShape
+         * @description What the reading model said of a statement's shape, beside its words (extract:
+         *     ExtractedStatement), each word kept only where the statement holds it (extract.
+         *     shape_of). Code reads a definition by these, never by the words of its text.
+         */
+        StatementShape: {
+            /**
+             * Negated
+             * @default false
+             */
+            negated: boolean;
+            /**
+             * Complement Of
+             * @default
+             */
+            complement_of: string;
+            /**
+             * Items
+             * @default []
+             */
+            items: string[];
+            /**
+             * Synonyms
+             * @default []
+             */
+            synonyms: string[];
+            /**
+             * Requester Relative
+             * @default false
+             */
+            requester_relative: boolean;
         };
         /** Stored */
         Stored: {
