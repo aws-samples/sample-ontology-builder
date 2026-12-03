@@ -565,6 +565,8 @@ def _defined_seen(
         conditions = [
             *structure.conditions,
             *(c for r in structure.related_rows for c in r.conditions),
+            # A relation's target said by conditions on its table (defined_near).
+            *(c for r in structure.relations for c in r.conditions),
         ]
         seen_concepts, every_concept = concepts
         return (
@@ -682,9 +684,14 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                     "partition_lag": {
                         k: lag for k, lag in table.partition_lag.items() if k not in denied
                     },
+                    # Its coordinates, while both columns are theirs to read.
+                    "geo": table.geo
+                    if table.geo and not denied & {table.geo.lat, table.geo.lng}
+                    else None,
                 }
             )
         )
+    located = {t.id for t in tables if t.geo is not None}
     joins = [
         j
         for j in snapshot.joins
@@ -777,7 +784,14 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             "concept_relations": relations,
             # An end not said ("") is any concept (edit.py RelationTypeAdd).
             "relation_types": [
-                r
+                # Realized between tables they read, each of coordinates they read.
+                r.model_copy(
+                    update={
+                        "realizations": [
+                            z for z in r.realizations if {z.domain_table, z.range_table} <= located
+                        ]
+                    }
+                )
                 for r in snapshot.relation_types
                 if r.domain in {*names, ""} and r.range in {*names, ""}
             ],

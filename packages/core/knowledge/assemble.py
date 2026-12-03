@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from datetime import UTC, datetime
 
+from core.analysis.geo import geo_columns
 from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DATE_SHARE, dated_share, no_value
@@ -553,6 +554,7 @@ def assemble(
                 column_bytes=profile.column_bytes if profile else {},
                 file_layout=profile.file_layout if profile else None,
                 columns=columns,
+                geo=geo_columns(columns, profile),
                 names=_names(
                     profile,
                     keyed.get(table_id, {}),

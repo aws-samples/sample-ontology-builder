@@ -94,6 +94,7 @@ from test_plan_entered import USERS, _with_metrics, churned, metric_spec
 from test_plan_entered import spec as sticky_spec
 from test_plan_join_snapshot_day import DAY_BY_DAY as JOINED_STATE_ASKED
 from test_plan_join_snapshot_day import UNALIGNED as JOINED_NOT_BY_DAY
+from test_plan_near import near_refused
 from test_plan_population import KNOWN as POPULATION
 from test_plan_population import QUESTION as POPULATION_ASKED
 from test_plan_population import REFUSED as POPULATION_REFUSED
@@ -1407,6 +1408,8 @@ def plan_refusals() -> set[str]:
         # The only chain through a join measured to meet no row counted
         # (test_dead_join_paths.py).
         *(_refusal(s, k) for s, k in unmet_refused()),
+        # Rows near another table's (test_plan_near.py).
+        *(_refusal(s, k) for s, k in near_refused()),
     }
 
 

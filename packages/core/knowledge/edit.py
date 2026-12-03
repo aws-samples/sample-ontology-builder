@@ -35,6 +35,7 @@ from core.knowledge.model import (
     MeaningDecision,
     MetricComputation,
     MetricKnowledge,
+    RelationRealization,
     RelationType,
     RowIdentity,
     TableKnowledge,
@@ -237,6 +238,22 @@ class RelationTypeRemove(BaseModel):
     name: str
 
 
+class RelationRealize(BaseModel):
+    """A relation realized by the data between two tables (RelationRealization), reviewed
+    like a join: the definitions using it between them are counted from then on."""
+
+    kind: Literal["relation.realize"] = "relation.realize"
+    relation: str
+    realization: RelationRealization
+
+
+class RelationUnrealize(BaseModel):
+    kind: Literal["relation.unrealize"] = "relation.unrealize"
+    relation: str
+    domain_table: str
+    range_table: str
+
+
 class IndividualAdd(BaseModel):
     """A named thing a definition speaks of, kept as an item of its own (Individual)."""
 
@@ -422,6 +439,8 @@ Change = Annotated[
     | ConceptUnbind
     | RelationTypeAdd
     | RelationTypeRemove
+    | RelationRealize
+    | RelationUnrealize
     | IndividualAdd
     | IndividualRemove
     | CodeSetAttach
@@ -896,6 +915,10 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
                 r.model_copy(update={"conditions": [normalized(c) for c in r.conditions]})
                 for r in term.structure.related_rows
             ],
+            "relations": [
+                r.model_copy(update={"conditions": [normalized(c) for c in r.conditions]})
+                for r in term.structure.relations
+            ],
         }
     )
     term = term.model_copy(update={"structure": structure})
@@ -908,6 +931,7 @@ def _defined(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> TermKnowledge:
         *((c.table, c.column) for c in structure.conditions),
         *((c.table, c.column) for r in structure.related_rows for c in r.conditions),
         *((r.table, r.time_column) for r in structure.related_rows if r.time_column),
+        *((c.table, c.column) for r in structure.relations for c in r.conditions),
     ]:
         _column(snapshot, _table(snapshot, table).id, column)
     if structure.table is not None:
@@ -1418,6 +1442,8 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
             return snapshot.model_copy(
                 update={"relation_types": [*snapshot.relation_types, relation]}
             )
+        case RelationRealize() | RelationUnrealize():
+            return _realized(snapshot, change)
         case IndividualAdd():
             return _individual_added(snapshot, change.individual)
         case IndividualRemove():
@@ -1457,6 +1483,55 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 }
             )
     raise EditError(f"알 수 없는 변경 {change}")
+
+
+def _realized(
+    snapshot: KnowledgeSnapshot, change: RelationRealize | RelationUnrealize
+) -> KnowledgeSnapshot:
+    """A relation's realization between two tables added, or taken away. One is added only
+    between two tables of one source (one query reads both) that each have coordinates."""
+    relation = next((r for r in snapshot.relation_types if r.name == change.relation), None)
+    if relation is None:
+        raise EditError(f"없는 관계 {change.relation}")
+    if isinstance(change, RelationUnrealize):
+        kept = [
+            r
+            for r in relation.realizations
+            if (r.domain_table, r.range_table) != (change.domain_table, change.range_table)
+        ]
+        if len(kept) == len(relation.realizations):
+            raise EditError(
+                f"{relation.name}: {change.domain_table}와(과) {change.range_table} 사이의 "
+                "실현이 없습니다"
+            )
+    else:
+        found = change.realization
+        ends = [_table(snapshot, found.domain_table), _table(snapshot, found.range_table)]
+        for table in ends:
+            if table.geo is None:
+                raise EditError(f"{table.id}: 좌표 컬럼(위도·경도)이 없어 거리를 잴 수 없습니다")
+        if ends[0].source_id != ends[1].source_id:
+            raise EditError(
+                f"{relation.name}: {found.domain_table}와(과) {found.range_table}은(는) 서로 "
+                "다른 소스의 테이블이라 한 질의로 거리를 잴 수 없습니다"
+            )
+        if any(
+            (r.domain_table, r.range_table) == (found.domain_table, found.range_table)
+            for r in relation.realizations
+        ):
+            raise EditError(
+                f"{relation.name}: {found.domain_table}와(과) {found.range_table} 사이의 "
+                "실현이 이미 있습니다"
+            )
+        kept = [*relation.realizations, found]
+    realized = relation.model_copy(update={"realizations": kept})
+    return snapshot.model_copy(
+        update={
+            "relation_types": [
+                realized if r.name == relation.name else r for r in snapshot.relation_types
+            ]
+        }
+    )
 
 
 def _individual_added(snapshot: KnowledgeSnapshot, individual: Individual) -> KnowledgeSnapshot:

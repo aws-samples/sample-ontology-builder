@@ -117,6 +117,9 @@ def _as_counted(snapshot: KnowledgeSnapshot, base: Measure, name: str) -> object
 def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
     if spec.during and (spec.over or spec.funnel or spec.windows):
         raise Unsupported("plan.unplanned", field="during")
+    if spec.near and (spec.over or spec.funnel):
+        # Rows near another table's are planned on a question's own rows (plan/near.py).
+        raise Unsupported("plan.unplanned", field="near")
     for i, m in enumerate(spec.measures):
         if m.derive is not None:
             # The base's own fields written again on its derivation are the same words
@@ -226,6 +229,9 @@ def _resolved(
             raise ResolveError("shift.period")
     placed = _placed(snapshot, spec, counted_ids)
     if len(placed) > 1:
+        if spec.near:
+            # Figures of several tables or dates, each a part: not yet planned near another's.
+            raise Unsupported("plan.unplanned", field="near")
         return _met(snapshot, spec, placed, counted_ids, today, question)
     shift = next((key[2] for key in placed), None)
     if shift is not None:

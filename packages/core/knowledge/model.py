@@ -276,6 +276,16 @@ class RowIdentity(Persisted):
     groups: dict[str, list[str]] = {}
 
 
+class GeoColumns(Persisted):
+    """A table's one pair of coordinate columns, degrees of WGS 84 (SRID 4326): where each
+    row is, for a relation realized as a distance (RelationRealization). Found by the
+    analysis (analysis/geo.py) from the columns' names and their values' ranges, only when
+    the table holds exactly one such pair."""
+
+    lat: str
+    lng: str
+
+
 class TableKnowledge(Persisted):
     id: str  # database.table
     source_id: str
@@ -364,6 +374,9 @@ class TableKnowledge(Persisted):
     unverified: dict[str, str] = {}
     # Its words in the knowledge's other languages (TextForm), by language.
     i18n: dict[str, TextForm] = {}
+    # Where each row is (GeoColumns): its one pair of coordinate columns. Additive: a
+    # release that does not know it reads the table without it.
+    geo: GeoColumns | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class SharedAxis(Persisted):
@@ -606,6 +619,19 @@ class RelationParameter(Persisted):
     default: float | None = None
 
 
+class RelationRealization(Persisted):
+    """How the data says a relation holds (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4, §7),
+    reviewed like a join: `distance_within`, a row of `domain_table` is in the relation
+    with a row of `range_table` when the straight-line distance on the sphere between their
+    coordinates (each table's TableKnowledge.geo) is within the value a use of the relation
+    holds, in metres. One relation may be realized between several pairs of tables (근처:
+    apartments to stations, apartments to stores); a use reads the pair of its own."""
+
+    kind: Literal["distance_within"] = "distance_within"
+    domain_table: str
+    range_table: str
+
+
 class RelationType(Persisted):
     """A kind of relation documents state between instances (담당한다, 출시했다), or one a
     concept's definition is made of (근처: within a distance of).
@@ -625,6 +651,11 @@ class RelationType(Persisted):
     # Its words in the knowledge's other languages (TextForm), by language.
     i18n: dict[str, TextForm] = {}
     parameter: RelationParameter | None = Field(default=None, exclude_if=lambda v: v is None)
+    # How the data realizes it, each a person reviewed (edit.RelationRealize). None: the
+    # relation is words only, and a definition using it is not counted. Additive.
+    realizations: list[RelationRealization] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
 
 
 class Individual(Persisted):
@@ -806,6 +837,8 @@ def structure_problems(structure: DefinitionStructure) -> list[str]:
         days = related.within_days
         if days is not None and not 1 <= days <= MOST_DAYS:
             found.append(f"{related.table} {days}일: 1~{MOST_DAYS}일")
+    for relation in structure.relations:
+        found += [p for c in relation.conditions if (p := condition_problem(c))]
     return found
 
 
@@ -834,6 +867,10 @@ class DefinitionRelation(Persisted):
     # How the value bounds the relation: at most it ("500m 이내", <=), at least it ("1km 이상",
     # >=), or exactly it (=). None: not said (the value alone).
     op: Literal["<=", ">=", "="] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # What it relates to, said as conditions on the rows of the target's table: a named thing
+    # read as a concept with a condition ("별마트": 매장 of brand = 별마트), not an individual
+    # of its own. Additive.
+    conditions: list[DefinitionCondition] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class DefinitionStructure(Persisted):

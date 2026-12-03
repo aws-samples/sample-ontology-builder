@@ -4783,7 +4783,7 @@ export interface components {
              */
             title: string;
             /** Changes */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["RelationRealize"] | components["schemas"]["RelationUnrealize"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
             /**
              * Apply
              * @default false
@@ -4810,7 +4810,7 @@ export interface components {
             /** Title */
             title: string;
             /** Changes */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["RelationRealize"] | components["schemas"]["RelationUnrealize"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
             /**
              * Status
              * @enum {string}
@@ -4946,7 +4946,7 @@ export interface components {
              * Changes
              * @default []
              */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["RelationRealize"] | components["schemas"]["RelationUnrealize"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
             /**
              * Applies
              * @default []
@@ -6668,6 +6668,8 @@ export interface components {
             value?: number | null;
             /** Op */
             op?: ("<=" | ">=" | "=") | null;
+            /** Conditions */
+            conditions?: components["schemas"]["DefinitionCondition"][];
         };
         /**
          * DefinitionStructure
@@ -8758,7 +8760,7 @@ export interface components {
              * Changes
              * @default []
              */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["RelationRealize"] | components["schemas"]["RelationUnrealize"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
             /**
              * Said
              * @default
@@ -8913,6 +8915,19 @@ export interface components {
             origin: "native" | "ocr" | "vision" | "rendered";
             box?: components["schemas"]["Box"] | null;
         };
+        /**
+         * GeoColumns
+         * @description A table's one pair of coordinate columns, degrees of WGS 84 (SRID 4326): where each
+         *     row is, for a relation realized as a distance (RelationRealization). Found by the
+         *     analysis (analysis/geo.py) from the columns' names and their values' ranges, only when
+         *     the table holds exactly one such pair.
+         */
+        GeoColumns: {
+            /** Lat */
+            lat: string;
+            /** Lng */
+            lng: string;
+        };
         /** Group */
         Group: {
             /** Name */
@@ -9012,7 +9027,7 @@ export interface components {
              * Changes
              * @default []
              */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["RelationRealize"] | components["schemas"]["RelationUnrealize"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
             /**
              * Applies
              * @default []
@@ -9127,7 +9142,7 @@ export interface components {
             /** Source Digest */
             source_digest: string;
             /** Changes */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["RelationRealize"] | components["schemas"]["RelationUnrealize"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
             /** Title */
             title: string;
             /**
@@ -10775,6 +10790,47 @@ export interface components {
             /** At */
             at?: string | null;
         };
+        /**
+         * Near
+         * @description The counted rows of `table` near a row of `target`: one its `filters` keep within
+         *     `within_m` metres of the counted row, the straight-line distance on the sphere between
+         *     their coordinates (each table's TableKnowledge.geo); with `present` false, those with
+         *     none so near. `inclusive`: a target exactly that far is near (a distance at most it);
+         *     false, only nearer (the complement of "at least so far"). A row of no coordinates is
+         *     neither near nor not. A relation a person defined a concept by, realized by the data
+         *     (RelationRealization), placed by the code for that concept (query/defined_concepts.py),
+         *     never by the model: its schema leaves it out.
+         */
+        Near: {
+            /** Table */
+            table: string;
+            /** Target */
+            target: string;
+            /**
+             * Filters
+             * @default []
+             */
+            filters: components["schemas"]["Condition"][];
+            /** Within M */
+            within_m: number;
+            /**
+             * Inclusive
+             * @default true
+             */
+            inclusive: boolean;
+            /**
+             * Present
+             * @default true
+             */
+            present: boolean;
+            /** Defined */
+            defined?: string | null;
+            /**
+             * Answered
+             * @default false
+             */
+            answered: boolean;
+        };
         /** Network */
         Network: {
             /** Vpc */
@@ -11637,7 +11693,7 @@ export interface components {
              * Changes
              * @default []
              */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["RelationRealize"] | components["schemas"]["RelationUnrealize"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
             /**
              * Applies
              * @default []
@@ -12821,6 +12877,42 @@ export interface components {
             };
         };
         /**
+         * RelationRealization
+         * @description How the data says a relation holds (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4, §7),
+         *     reviewed like a join: `distance_within`, a row of `domain_table` is in the relation
+         *     with a row of `range_table` when the straight-line distance on the sphere between their
+         *     coordinates (each table's TableKnowledge.geo) is within the value a use of the relation
+         *     holds, in metres. One relation may be realized between several pairs of tables (근처:
+         *     apartments to stations, apartments to stores); a use reads the pair of its own.
+         */
+        RelationRealization: {
+            /**
+             * Kind
+             * @default distance_within
+             * @constant
+             */
+            kind: "distance_within";
+            /** Domain Table */
+            domain_table: string;
+            /** Range Table */
+            range_table: string;
+        };
+        /**
+         * RelationRealize
+         * @description A relation realized by the data between two tables (RelationRealization), reviewed
+         *     like a join: the definitions using it between them are counted from then on.
+         */
+        RelationRealize: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "relation.realize";
+            /** Relation */
+            relation: string;
+            realization: components["schemas"]["RelationRealization"];
+        };
+        /**
          * RelationType
          * @description A kind of relation documents state between instances (담당한다, 출시했다), or one a
          *     concept's definition is made of (근처: within a distance of).
@@ -12855,6 +12947,8 @@ export interface components {
                 [key: string]: components["schemas"]["TextForm"];
             };
             parameter?: components["schemas"]["RelationParameter"] | null;
+            /** Realizations */
+            realizations?: components["schemas"]["RelationRealization"][];
         };
         /** RelationTypeAdd */
         RelationTypeAdd: {
@@ -12874,6 +12968,20 @@ export interface components {
             kind: "relation_type.remove";
             /** Name */
             name: string;
+        };
+        /** RelationUnrealize */
+        RelationUnrealize: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "relation.unrealize";
+            /** Relation */
+            relation: string;
+            /** Domain Table */
+            domain_table: string;
+            /** Range Table */
+            range_table: string;
         };
         /**
          * RelativePeriod
@@ -13950,7 +14058,7 @@ export interface components {
              * Changes
              * @default []
              */
-            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
+            changes: (components["schemas"]["TableUpdate"] | components["schemas"]["ColumnUpdate"] | components["schemas"]["ExclusionSet"] | components["schemas"]["ExclusionReject"] | components["schemas"]["MetricUpdate"] | components["schemas"]["MetricAdd"] | components["schemas"]["MetricRemove"] | components["schemas"]["ProposalAccept"] | components["schemas"]["ProposalReject"] | components["schemas"]["TermAdd"] | components["schemas"]["TermUpdate"] | components["schemas"]["TermRemove"] | components["schemas"]["JoinRemove"] | components["schemas"]["JoinAdd"] | components["schemas"]["ConceptUpdate"] | components["schemas"]["ConceptAdd"] | components["schemas"]["ConceptRemove"] | components["schemas"]["ConceptMerge"] | components["schemas"]["ConceptBind"] | components["schemas"]["ConceptUnbind"] | components["schemas"]["RelationTypeAdd"] | components["schemas"]["RelationTypeRemove"] | components["schemas"]["RelationRealize"] | components["schemas"]["RelationUnrealize"] | components["schemas"]["IndividualAdd"] | components["schemas"]["IndividualRemove"] | components["schemas"]["CodeSetAttach"] | components["schemas"]["CodeSetDetach"] | components["schemas"]["RowIdentityAdd"] | components["schemas"]["RowIdentityRemove"] | components["schemas"]["DefinitionDecide"] | components["schemas"]["DefinitionUndecide"] | components["schemas"]["FamilyPartitioned"] | components["schemas"]["FormSet"] | components["schemas"]["MeaningLink"] | components["schemas"]["MeaningUnlink"])[];
             /**
              * Applies
              * @default []
@@ -14214,6 +14322,7 @@ export interface components {
             i18n: {
                 [key: string]: components["schemas"]["TextForm"];
             };
+            geo?: components["schemas"]["GeoColumns"] | null;
         };
         /** TableProfile */
         TableProfile: {

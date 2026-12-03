@@ -419,7 +419,46 @@ class Elapsed(Part):
     unit: Literal["day", "hour", "minute"]
 
 
-Predicate = _Predicates | SemiJoin | InWindow
+@dataclass(frozen=True, kw_only=True)
+class Nearby(Part):
+    """Whether a counted row is near a row of another table (spec Near): its coordinates
+    (`mine`: latitude, longitude) within `within_m` metres of an `other` row's (`theirs`),
+    the straight-line distance on the sphere; at most it (`inclusive`) or less. The `other`
+    plan is the other table's rows as it counts them: its rules (I10) and the conditions.
+    A row of no coordinates, or of coordinates no place has, is neither near nor not.
+    `present`: those near one, else those near none."""
+
+    other: Plan
+    table: BoundTable
+    mine: tuple[BoundColumn, BoundColumn]
+    theirs: tuple[BoundColumn, BoundColumn]
+    within_m: float
+    inclusive: bool
+    present: bool
+
+    def __post_init__(self) -> None:
+        if not 0 < self.within_m < NEAR_MOST_M:
+            _refuse(self, "a distance is more than none and less than a quarter of the earth")
+        if self.mine[0].via or self.mine[1].via:
+            _refuse(self, "the counted row's coordinates are its own columns")
+        if self.theirs[0].table.id != self.table.id or self.theirs[1].table.id != self.table.id:
+            _refuse(self, "the other row's coordinates are the other table's")
+        node: Any = self.other
+        while not isinstance(node, Scan):
+            if not isinstance(node, Filter):
+                _refuse(self, "the other rows are a table's rows, kept")
+            node = node.input
+        if node.table.id != self.table.id:
+            _refuse(self, "the other rows are the other table's")
+
+
+# A distance a relation is realized within, at most (metres): a quarter of the earth's
+# circumference, past which "within" holds of nearly everything and the bounding box of
+# its rows (plan/near.py) no longer bounds them.
+NEAR_MOST_M = 10_000_000.0
+
+
+Predicate = _Predicates | SemiJoin | InWindow | Nearby
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1191,7 +1230,7 @@ def walk_own(node: Part) -> Iterator[Part]:
     if isinstance(node, MembershipRows):
         yield from walk_own(node.input)
         return
-    if isinstance(node, SemiJoin | InnerRows | Pick):
+    if isinstance(node, SemiJoin | InnerRows | Pick | Nearby):
         return
     for child in children(node):
         yield from walk_own(child)

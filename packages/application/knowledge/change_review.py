@@ -78,6 +78,13 @@ def _write(change: Change, snapshot: KnowledgeSnapshot) -> tuple[str, dict[str, 
         }
     elif kind == "relation_type.remove":
         target = f"relation_type:{data.pop('name')}"
+    elif kind in {"relation.realize", "relation.unrealize"}:
+        # One relation between one pair of tables: realized by one set, taken away by another.
+        ends = data.pop("realization", data)
+        target = (
+            f"relation_realization:{data['relation']}:{ends['domain_table']}:{ends['range_table']}"
+        )
+        return target, {"realized": kind == "relation.realize"}
     elif kind == "individual.add":
         individual = data["individual"]
         return f"individual:{individual['name'].casefold()}", {

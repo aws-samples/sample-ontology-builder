@@ -38,6 +38,7 @@ from core.query.plan.bound import (
     TimedMeasure,
 )
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
+from core.query.plan.near import nearby
 from core.query.plan.nodes import (
     NOT_SNAPSHOT,
     AggMeasure,
@@ -866,6 +867,9 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
     for r in spec.rows_in:
         found = semi_join(spec, r, "rows", "", keys)
         plan = Filter(input=plan, predicate=found, scope="row", source=frozenset({r.source}))
+    for n in spec.near:
+        near = nearby(spec, n, elsewhere_rows)
+        plan = Filter(input=plan, predicate=near, scope="row", source=frozenset({n.source}))
     for w in spec.windows:
         plan = Filter(
             input=plan, predicate=in_window(spec, w), scope="row", source=frozenset({w.source})

@@ -16,6 +16,12 @@ test_trino_conformance.py):
   DuckDB's GENERATE_SERIES has no such bound: past it, the query fails here too.
 - APPROX_PERCENTILE on the few values a test holds is the value at rank floor(p * n) of
   the sorted values (what Athena answers on them); DuckDB's approx_quantile interpolates.
+- ST_Distance of two to_spherical_geography(ST_Point(lng, lat)) is the great-circle distance in
+  metres on Trino's sphere (6,371.01 km), by its formula (SphericalGeoFunctions.ST_Distance:
+  GeoFunctions.greatCircleDistance * 1000): DuckDB has no spherical geography (its spatial
+  extension, not loaded here, answers ST_Distance_Sphere on another radius). A point is a
+  struct of its two numbers; a NULL one makes the distance NULL. Not yet pinned by a recorded
+  Athena answer (conformance/trino.json).
 
 Differences our SQL does not reach (integer division: every division has a DOUBLE
 operand; a month SEQUENCE from a month's end: calendars start on a bucket's first day;
@@ -28,6 +34,7 @@ import sqlglot
 from sqlglot import exp
 
 SEQUENCE_MOST = 10_000  # Trino's (lower_calendar.SEQUENCE_MOST)
+EARTH_RADIUS_M = 6_371_010.0  # Trino's (GeoFunctions.EARTH_RADIUS_KM * 1000)
 _COMPLETE_UNITS = {"DAY", "HOUR", "MINUTE", "SECOND"}
 _COMPUTED = (exp.AggFunc, exp.Binary, exp.Case, exp.If, exp.Paren, exp.Neg)
 
@@ -59,6 +66,16 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
             f"function must not have more than {SEQUENCE_MOST} entries') ELSE {series} END",
             read="duckdb",
         )
+    if (
+        isinstance(node, exp.Anonymous)
+        and node.name.upper() == "TO_SPHERICAL_GEOGRAPHY"
+        and isinstance(node.expressions[0], exp.StPoint)
+    ):
+        point = node.expressions[0]
+        lng, lat = point.this.sql("duckdb"), point.expression.sql("duckdb")
+        return sqlglot.parse_one(f"struct_pack(lng := {lng}, lat := {lat})", read="duckdb")
+    if isinstance(node, exp.StDistance):
+        return sqlglot.parse_one(_great_circle(node.this, node.expression), read="duckdb")
     if isinstance(node, exp.ApproxQuantile):
         value, quantile = node.this.sql("duckdb"), node.args["quantile"].sql("duckdb")
         # The value at 0-based rank floor(p * n), never past the last.
@@ -67,6 +84,21 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         rank = f"LEAST(CAST(FLOOR({quantile} * {count}) AS BIGINT), {count} - 1) + 1"
         return sqlglot.parse_one(f"LIST_EXTRACT({kept}, {rank})", read="duckdb")
     return node
+
+
+def _great_circle(a: exp.Expression, b: exp.Expression) -> str:
+    """Trino's great-circle distance (GeoFunctions.greatCircleDistance) of two points made
+    above (struct_pack), in metres."""
+
+    def part(point: exp.Expression, name: str) -> str:
+        return f"radians(struct_extract({point.sql('duckdb')}, '{name}'))"
+
+    lat1, lng1, lat2, lng2 = part(a, "lat"), part(a, "lng"), part(b, "lat"), part(b, "lng")
+    delta = f"({lng1} - {lng2})"
+    t1 = f"(cos({lat2}) * sin({delta}))"
+    t2 = f"(cos({lat1}) * sin({lat2}) - sin({lat1}) * cos({lat2}) * cos({delta}))"
+    t3 = f"(sin({lat1}) * sin({lat2}) + cos({lat1}) * cos({lat2}) * cos({delta}))"
+    return f"(atan2(sqrt({t1} * {t1} + {t2} * {t2}), {t3}) * {EARTH_RADIUS_M!r})"
 
 
 def to_duckdb(sql: str) -> str:

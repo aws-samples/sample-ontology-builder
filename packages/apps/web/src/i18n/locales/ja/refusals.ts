@@ -148,6 +148,12 @@ export default {
   'metric.rule_only':
     "指標{{metric}}はルール({{column}} = '{{value}}'の行をすべての数値から除外)で除かれる行だけを数えるため、そのルールの下では常に0になります。この行を数えるには、ナレッジでルールの適用範囲を変更する必要があります。",
   'metric.unknown': '存在しない指標です：{{metric}}',
+  'near.distance':
+    '距離{{distance}}mは測れる距離（0より大きく地球の周の4分の1未満）ではありません。',
+  'near.filter_table': '近い行の条件はそのテーブル（{{other}}）の列にだけかけます：{{table}}。',
+  'near.no_coordinates': '{{table}}には座標の列（緯度・経度）がないため距離を測れません。',
+  'near.table':
+    '近いかどうかは数えるテーブル（{{counted}}）の行でだけ見ます：{{table}}の行で定義した関係です。',
   'over.aggregation':
     '{{measure}}: 段階ごとの結果を再び集める方法を決められず、計算しませんでした。',
   'over.measures': '内側のクエリには、派生値を含めず、集計する測定値を指定してください。',

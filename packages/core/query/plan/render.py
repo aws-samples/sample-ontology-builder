@@ -51,6 +51,7 @@ from core.query.plan.nodes import (
     Meet,
     MembershipRows,
     MembershipTotals,
+    Nearby,
     Part,
     PartitionWindow,
     Pick,
@@ -403,6 +404,35 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
             said.noted.add(id(n))
 
 
+def _near_notes(said: Said, node: Part, p: Nearby) -> None:
+    """What a Nearby says (plan/near.py): the rows near (none of) which other rows, within
+    how far in a straight line; the other table's newest partition read; the rows of no
+    place left out. Its other rows' reading is said by it."""
+    other = p.table.label or p.table.name
+    # In the order they were written: the plan holds the first nearest its rows.
+    conditions = [
+        f"{_column_label(n.predicate.column)} {n.predicate.op} {_value(n.predicate.values)}"
+        for n in reversed(list(walk(p.other)))
+        if isinstance(n, Filter) and isinstance(n.predicate, BoundPredicate)
+    ]
+    named = f"{other}({', '.join(conditions)})" if conditions else other
+    code = "near.has" if p.present else "near.lacks"
+    bound = "near.at_most" if p.inclusive else "near.less_than"
+    found = [note(code, other=named, within=note(bound, metres=f"{p.within_m:g}"))]
+    pins = [
+        n.predicate for n in walk(p.other) if isinstance(n, Filter) and isinstance(n.predicate, Pin)
+    ]
+    if pins:
+        latest = ", ".join(f"{c.name}={v}" for c, v in pins[0].values)
+        found.append(note("rows_in.latest", other=other, latest=latest))
+    lat, lng = p.mine
+    rows = lat.table.label or lat.table.name
+    found.append(note("near.no_place", rows=rows, lat=_column_label(lat), lng=_column_label(lng)))
+    for told in found:
+        said.add(node, told)
+    _quiet(said, p.other)
+
+
 def _during_notes(
     said: Said, node: Part, inside: BoundInside, whose: BoundTable, code: str
 ) -> None:
@@ -482,7 +512,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     elsewhere = {
         id(n)
         for s in walk(plan)
-        if isinstance(s, SemiJoin | Pick | JoinPeriods)
+        if isinstance(s, SemiJoin | Pick | JoinPeriods | Nearby)
         for n in walk(s.other)
         if isinstance(n, Filter)
         and n.scope in ("partition", "row")
@@ -541,6 +571,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 said.add(n, note(code, by=subjects, measures=measures))
             if n.shares is not None:
                 _share_notes(said, n, n.shares, spec, inner)
+            continue
+        if isinstance(n, Filter) and isinstance(n.predicate, Nearby):
+            _near_notes(said, n, n.predicate)
             continue
         if isinstance(n, Filter) and isinstance(n.predicate, SemiJoin):
             if n.predicate.inside is not None:
@@ -924,6 +957,16 @@ def _predicate(p: Any) -> str:
         return (
             f"{_column(p.column)} in [{p.start_days}, {p.end_days}) days of {_point_text(p.anchor)}"
         )
+    if isinstance(p, Nearby):
+        whom = "near" if p.present else "near none of"
+        bound = "<=" if p.inclusive else "<"
+        said = [f"Nearby {whom} {p.table.id} rows, distance {bound} {p.within_m:g} m"]
+        said += [
+            _predicate(n.predicate)
+            for n in walk(p.other)
+            if isinstance(n, Filter) and isinstance(n.predicate, BoundPredicate)
+        ]
+        return "; ".join(said)
     if isinstance(p, SemiJoin) and (p.period is not None or p.having is not None):
         # Definition table rows_in.period, rows_in.having: whom the population is.
         whom = "with" if p.present else "without"

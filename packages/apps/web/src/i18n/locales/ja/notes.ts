@@ -140,6 +140,9 @@ export default {
     undated:
       '「{{term}}」の定義のうち「{{other}} {{days}}日」の条件は、日付を読む列がわからないため反映していません。',
     unplaced: '「{{term}}」の定義のうちデータにない条件（{{parts}}）は反映していません。',
+    near: '「{{term}}」は定義どおり、{{target}}が{{within}}にある所だけを数えました。',
+    near_none: '「{{term}}」は定義どおり、{{target}}が{{within}}にない所だけを数えました。',
+    near_answered: '「{{term}}」の定義の「{{part}}」は、回答どおり{{metres}}mで数えました。',
   },
   rows_in: {
     range_partial:
@@ -167,6 +170,14 @@ export default {
       '選んだ所属全体では重複なしで{{distinct}}件です。所属別の件数を足すと{{summed}}件で、複数の所属に入る項目は所属ごとに数えています。',
     has: '{{other}}に{{later}}行がある{{subject}}だけを数えました。',
     lacks: '{{other}}に{{later}}行がない{{subject}}だけを数えました。',
+  },
+  near: {
+    at_most: '直線距離{{metres}}m以内',
+    less_than: '直線距離{{metres}}m未満',
+    has: '{{other}}が{{within}}にある行だけを数えました。',
+    lacks: '{{other}}が{{within}}に一つもない行だけを数えました。',
+    no_place:
+      '{{rows}}の座標（{{lat}}、{{lng}}）が空か緯度・経度の範囲外の行は、近いかどうかわからないため除きました。',
   },
   period: {
     data_year: '年なしの{{asked}}は、データがある{{year}}年として読みました。',

@@ -15871,6 +15871,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/RelationRealize"
+        },
+        {
+         "$ref": "#/components/schemas/RelationUnrealize"
+        },
+        {
          "$ref": "#/components/schemas/IndividualAdd"
         },
         {
@@ -15936,6 +15942,8 @@
          "metric.update": "#/components/schemas/MetricUpdate",
          "proposal.accept": "#/components/schemas/ProposalAccept",
          "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation.realize": "#/components/schemas/RelationRealize",
+         "relation.unrealize": "#/components/schemas/RelationUnrealize",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
          "row_identity.add": "#/components/schemas/RowIdentityAdd",
@@ -16098,6 +16106,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/RelationRealize"
+        },
+        {
+         "$ref": "#/components/schemas/RelationUnrealize"
+        },
+        {
          "$ref": "#/components/schemas/IndividualAdd"
         },
         {
@@ -16163,6 +16177,8 @@
          "metric.update": "#/components/schemas/MetricUpdate",
          "proposal.accept": "#/components/schemas/ProposalAccept",
          "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation.realize": "#/components/schemas/RelationRealize",
+         "relation.unrealize": "#/components/schemas/RelationUnrealize",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
          "row_identity.add": "#/components/schemas/RowIdentityAdd",
@@ -16517,6 +16533,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/RelationRealize"
+        },
+        {
+         "$ref": "#/components/schemas/RelationUnrealize"
+        },
+        {
          "$ref": "#/components/schemas/IndividualAdd"
         },
         {
@@ -16582,6 +16604,8 @@
          "metric.update": "#/components/schemas/MetricUpdate",
          "proposal.accept": "#/components/schemas/ProposalAccept",
          "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation.realize": "#/components/schemas/RelationRealize",
+         "relation.unrealize": "#/components/schemas/RelationUnrealize",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
          "row_identity.add": "#/components/schemas/RowIdentityAdd",
@@ -20331,6 +20355,13 @@
        }
       ],
       "title": "Op"
+     },
+     "conditions": {
+      "items": {
+       "$ref": "#/components/schemas/DefinitionCondition"
+      },
+      "type": "array",
+      "title": "Conditions"
      }
     },
     "additionalProperties": false,
@@ -24587,6 +24618,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/RelationRealize"
+        },
+        {
+         "$ref": "#/components/schemas/RelationUnrealize"
+        },
+        {
          "$ref": "#/components/schemas/IndividualAdd"
         },
         {
@@ -24652,6 +24689,8 @@
          "metric.update": "#/components/schemas/MetricUpdate",
          "proposal.accept": "#/components/schemas/ProposalAccept",
          "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation.realize": "#/components/schemas/RelationRealize",
+         "relation.unrealize": "#/components/schemas/RelationUnrealize",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
          "row_identity.add": "#/components/schemas/RowIdentityAdd",
@@ -24975,6 +25014,26 @@
     "title": "GeneratedSpan",
     "description": "The searchable text includes visual readings, explicitly marked as such."
    },
+   "GeoColumns": {
+    "properties": {
+     "lat": {
+      "type": "string",
+      "title": "Lat"
+     },
+     "lng": {
+      "type": "string",
+      "title": "Lng"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "lat",
+     "lng"
+    ],
+    "title": "GeoColumns",
+    "description": "A table's one pair of coordinate columns, degrees of WGS 84 (SRID 4326): where each\nrow is, for a relation realized as a distance (RelationRealization). Found by the\nanalysis (analysis/geo.py) from the columns' names and their values' ranges, only when\nthe table holds exactly one such pair."
+   },
    "Group": {
     "properties": {
      "name": {
@@ -25242,6 +25301,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/RelationRealize"
+        },
+        {
+         "$ref": "#/components/schemas/RelationUnrealize"
+        },
+        {
          "$ref": "#/components/schemas/IndividualAdd"
         },
         {
@@ -25307,6 +25372,8 @@
          "metric.update": "#/components/schemas/MetricUpdate",
          "proposal.accept": "#/components/schemas/ProposalAccept",
          "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation.realize": "#/components/schemas/RelationRealize",
+         "relation.unrealize": "#/components/schemas/RelationUnrealize",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
          "row_identity.add": "#/components/schemas/RowIdentityAdd",
@@ -25645,6 +25712,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/RelationRealize"
+        },
+        {
+         "$ref": "#/components/schemas/RelationUnrealize"
+        },
+        {
          "$ref": "#/components/schemas/IndividualAdd"
         },
         {
@@ -25710,6 +25783,8 @@
          "metric.update": "#/components/schemas/MetricUpdate",
          "proposal.accept": "#/components/schemas/ProposalAccept",
          "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation.realize": "#/components/schemas/RelationRealize",
+         "relation.unrealize": "#/components/schemas/RelationUnrealize",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
          "row_identity.add": "#/components/schemas/RowIdentityAdd",
@@ -29321,6 +29396,64 @@
     "title": "NarrationView",
     "description": "A narration line as served with its turn (docs/AGENT-PROGRESS-EVENTS.md): its\nsentence in the turn's language, as the stream's `narration` event said it."
    },
+   "Near": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "target": {
+      "type": "string",
+      "title": "Target"
+     },
+     "filters": {
+      "items": {
+       "$ref": "#/components/schemas/Condition"
+      },
+      "type": "array",
+      "title": "Filters",
+      "default": []
+     },
+     "within_m": {
+      "type": "number",
+      "title": "Within M"
+     },
+     "inclusive": {
+      "type": "boolean",
+      "title": "Inclusive",
+      "default": true
+     },
+     "present": {
+      "type": "boolean",
+      "title": "Present",
+      "default": true
+     },
+     "defined": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Defined"
+     },
+     "answered": {
+      "type": "boolean",
+      "title": "Answered",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "target",
+     "within_m"
+    ],
+    "title": "Near",
+    "description": "The counted rows of `table` near a row of `target`: one its `filters` keep within\n`within_m` metres of the counted row, the straight-line distance on the sphere between\ntheir coordinates (each table's TableKnowledge.geo); with `present` false, those with\nnone so near. `inclusive`: a target exactly that far is near (a distance at most it);\nfalse, only nearer (the complement of \"at least so far\"). A row of no coordinates is\nneither near nor not. A relation a person defined a concept by, realized by the data\n(RelationRealization), placed by the code for that concept (query/defined_concepts.py),\nnever by the model: its schema leaves it out."
+   },
    "Network": {
     "properties": {
      "vpc": {
@@ -31177,6 +31310,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/RelationRealize"
+        },
+        {
+         "$ref": "#/components/schemas/RelationUnrealize"
+        },
+        {
          "$ref": "#/components/schemas/IndividualAdd"
         },
         {
@@ -31242,6 +31381,8 @@
          "metric.update": "#/components/schemas/MetricUpdate",
          "proposal.accept": "#/components/schemas/ProposalAccept",
          "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation.realize": "#/components/schemas/RelationRealize",
+         "relation.unrealize": "#/components/schemas/RelationUnrealize",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
          "row_identity.add": "#/components/schemas/RowIdentityAdd",
@@ -33637,6 +33778,56 @@
     ],
     "title": "RelationProposal"
    },
+   "RelationRealization": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "distance_within",
+      "title": "Kind",
+      "default": "distance_within"
+     },
+     "domain_table": {
+      "type": "string",
+      "title": "Domain Table"
+     },
+     "range_table": {
+      "type": "string",
+      "title": "Range Table"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "domain_table",
+     "range_table"
+    ],
+    "title": "RelationRealization",
+    "description": "How the data says a relation holds (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4, §7),\nreviewed like a join: `distance_within`, a row of `domain_table` is in the relation\nwith a row of `range_table` when the straight-line distance on the sphere between their\ncoordinates (each table's TableKnowledge.geo) is within the value a use of the relation\nholds, in metres. One relation may be realized between several pairs of tables (근처:\napartments to stations, apartments to stores); a use reads the pair of its own."
+   },
+   "RelationRealize": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "relation.realize",
+      "title": "Kind",
+      "default": "relation.realize"
+     },
+     "relation": {
+      "type": "string",
+      "title": "Relation"
+     },
+     "realization": {
+      "$ref": "#/components/schemas/RelationRealization"
+     }
+    },
+    "type": "object",
+    "required": [
+     "relation",
+     "realization"
+    ],
+    "title": "RelationRealize",
+    "description": "A relation realized by the data between two tables (RelationRealization), reviewed\nlike a join: the definitions using it between them are counted from then on."
+   },
    "RelationType": {
     "properties": {
      "name": {
@@ -33682,6 +33873,13 @@
         "type": "null"
        }
       ]
+     },
+     "realizations": {
+      "items": {
+       "$ref": "#/components/schemas/RelationRealization"
+      },
+      "type": "array",
+      "title": "Realizations"
      }
     },
     "additionalProperties": false,
@@ -33731,6 +33929,35 @@
      "name"
     ],
     "title": "RelationTypeRemove"
+   },
+   "RelationUnrealize": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "const": "relation.unrealize",
+      "title": "Kind",
+      "default": "relation.unrealize"
+     },
+     "relation": {
+      "type": "string",
+      "title": "Relation"
+     },
+     "domain_table": {
+      "type": "string",
+      "title": "Domain Table"
+     },
+     "range_table": {
+      "type": "string",
+      "title": "Range Table"
+     }
+    },
+    "type": "object",
+    "required": [
+     "relation",
+     "domain_table",
+     "range_table"
+    ],
+    "title": "RelationUnrealize"
    },
    "RelativePeriod": {
     "properties": {
@@ -36222,6 +36449,12 @@
          "$ref": "#/components/schemas/RelationTypeRemove"
         },
         {
+         "$ref": "#/components/schemas/RelationRealize"
+        },
+        {
+         "$ref": "#/components/schemas/RelationUnrealize"
+        },
+        {
          "$ref": "#/components/schemas/IndividualAdd"
         },
         {
@@ -36287,6 +36520,8 @@
          "metric.update": "#/components/schemas/MetricUpdate",
          "proposal.accept": "#/components/schemas/ProposalAccept",
          "proposal.reject": "#/components/schemas/ProposalReject",
+         "relation.realize": "#/components/schemas/RelationRealize",
+         "relation.unrealize": "#/components/schemas/RelationUnrealize",
          "relation_type.add": "#/components/schemas/RelationTypeAdd",
          "relation_type.remove": "#/components/schemas/RelationTypeRemove",
          "row_identity.add": "#/components/schemas/RowIdentityAdd",
@@ -36850,6 +37085,16 @@
       "type": "object",
       "title": "I18N",
       "default": {}
+     },
+     "geo": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/GeoColumns"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "additionalProperties": false,

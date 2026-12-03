@@ -25,9 +25,15 @@ A concept is the conjunction of its parts, its own and those of every concept it
   cannot say (several parts at once, a bound, which would leave the rows of no value out) is
   refused.
 
-A definition with a part the data cannot decide (words no column says, a relation, a concept
-it is made of that no definition says, rows whose days no column tells) is not counted at all:
-the question is refused with those parts (`defined.undecidable`), never answered by the rest.
+- near another's: each relation it is made of that a person realized between its table and
+  the target's (query/defined_near.py) is the rows near (or near none of) the target's rows
+  (spec Near), on the whole question; one whose distance the definition left unstated is asked
+  (a clarification of kind value), never filled by a default.
+
+A definition with a part the data cannot decide (words no column says, a relation the data does
+not realize, a concept it is made of that no definition says, rows whose days no column tells)
+is not counted at all: the question is refused with those parts (`defined.undecidable`), never
+answered by the rest.
 And the question goes to no later path (answer._held): Ontop's and the model's SQL read no
 definition.
 
@@ -38,6 +44,7 @@ One the spec lists is counted within, broken down by its own column or not ("프
 import functools
 import re
 import unicodedata
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Literal
@@ -57,14 +64,16 @@ from core.knowledge.model import (
     MOST_DAYS,
     DefinitionCondition,
     DefinitionRelated,
+    DefinitionRelation,
     KnowledgeSnapshot,
     TermKnowledge,
     condition_problem,
     normalized,
 )
 from core.knowledge.sql import date_form
+from core.query.defined_near import DefinitionTarget, Reading, realized
 from core.query.notes import Note, note
-from core.query.spec import Condition, InnerQuery, Measure, QuerySpec, RowsIn
+from core.query.spec import Clarification, Condition, InnerQuery, Measure, Near, QuerySpec, RowsIn
 
 _SIGNS = {"!=": "≠", ">=": "≥", "<=": "≤"}
 
@@ -166,6 +175,8 @@ class Whole:
     table: str | None
     conditions: list[DefinitionCondition] = field(default_factory=list)
     related: list[DefinitionRelated] = field(default_factory=list)
+    # The relations it is made of (read onto the data by defined_near).
+    relations: list[DefinitionRelation] = field(default_factory=list)
     undecidable: list[str] = field(default_factory=list)
     # The columns of numbers (concept_inference.numeric_columns): values compared by value.
     numeric: frozenset[tuple[str, str]] = frozenset()
@@ -174,8 +185,6 @@ class Whole:
 def whole_of(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> Whole:
     """`term` with every concept it is made of followed (module doc)."""
     known = defined(snapshot)
-    units = {r.name: r.parameter.unit for r in snapshot.relation_types if r.parameter}
-    signs = {"<=": "≤", ">=": "≥", "=": "="}
     whole = Whole(
         term=term,
         table=term.structure.table if term.structure else None,
@@ -202,15 +211,7 @@ def whole_of(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> Whole:
         ]
         whole.related += [r for r in related if r not in whole.related]
         whole.undecidable += [w for w in structure.unmapped if w not in whole.undecidable]
-        whole.undecidable += [
-            f"{r.target} {r.relation}"
-            + (
-                f" {signs.get(r.op or '', '')}{r.value:g}{units.get(r.relation, '')}"
-                if r.value is not None
-                else ""
-            )
-            for r in structure.relations
-        ]
+        whole.relations += [r for r in structure.relations if r not in whole.relations]
         for name in structure.uses:
             other = known.get(name.casefold())
             if other is None:
@@ -237,6 +238,37 @@ def whole_of(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> Whole:
     if len(tables) > 1:
         whole.undecidable.append(", ".join(sorted(tables)))
     return whole
+
+
+def _targets(snapshot: KnowledgeSnapshot) -> dict[str, DefinitionTarget]:
+    """The defined concepts a relation may relate to (defined_near), by their folded word:
+    those of a table and conditions alone."""
+    found: dict[str, DefinitionTarget] = {}
+    for word, term in defined(snapshot).items():
+        whole = whole_of(snapshot, term)
+        if whole.table and not (whole.related or whole.relations or whole.undecidable):
+            found[word] = DefinitionTarget(whole.table, list(whole.conditions))
+    return found
+
+
+def _relations(
+    snapshot: KnowledgeSnapshot,
+    whole: Whole,
+    answered: Sequence[Mapping[str, str]] = (),
+    before: Sequence[Near] = (),
+) -> Reading:
+    """The definition's relations read onto the data (defined_near)."""
+    if not whole.relations:
+        return Reading()
+    return realized(
+        snapshot,
+        whole.term.term,
+        whole.table,
+        whole.relations,
+        _targets(snapshot),
+        answered,
+        before,
+    )
 
 
 def _definition_condition(c: Condition) -> DefinitionCondition:
@@ -494,17 +526,23 @@ _OPPOSITE = {
 }
 
 
-def _complement(whole: Whole, placed: _Placed) -> tuple[list[Condition], list[RowsIn]] | None:
-    """Those outside of the concept (module doc): its one condition the other way, or its one
-    rows requirement the other way; None when the spec cannot say it (several parts, a bound)."""
-    if len(placed.conditions) == 1 and not placed.rows_in:
+def _complement(
+    whole: Whole, placed: _Placed, nears: list[Near]
+) -> tuple[list[Condition], list[RowsIn], list[Near]] | None:
+    """Those outside of the concept (module doc): its one condition the other way, its one
+    rows requirement the other way, or its one relation the other way (near none, or near one);
+    None when the spec cannot say it (several parts, a bound)."""
+    if len(placed.conditions) == 1 and not placed.rows_in and not nears:
         [c] = placed.conditions
         if c.op not in _OPPOSITE:
             return None
-        return [c.model_copy(update={"op": _OPPOSITE[c.op]})], []
-    if not placed.conditions and len(placed.rows_in) == 1:
+        return [c.model_copy(update={"op": _OPPOSITE[c.op]})], [], []
+    if not placed.conditions and len(placed.rows_in) == 1 and not nears:
         [rows] = placed.rows_in
-        return [], [rows.model_copy(update={"present": not rows.present}, deep=True)]
+        return [], [rows.model_copy(update={"present": not rows.present}, deep=True)], []
+    if not placed.conditions and not placed.rows_in and len(nears) == 1:
+        [near] = nears
+        return [], [], [near.model_copy(update={"present": not near.present}, deep=True)]
     return None
 
 
@@ -536,6 +574,8 @@ class Defined:
     spec: QuerySpec
     notes: list[Note]
     refused: Refused | None = None
+    # A distance a definition left unstated, asked of the person (defined_near).
+    asking: Clarification | None = None
 
 
 def _unplaced(spec: QuerySpec) -> QuerySpec:
@@ -545,6 +585,7 @@ def _unplaced(spec: QuerySpec) -> QuerySpec:
     for holder in _every_holder(spec):
         holder.filters = [c for c in holder.filters if c.defined is None]
         holder.rows_in = [r for r in holder.rows_in if r.defined is None]
+    spec.near = [n for n in spec.near if n.defined is None]
     return spec
 
 
@@ -572,9 +613,21 @@ def _place(
     conditions: list[Condition],
     rows: list[RowsIn],
     numeric: frozenset[tuple[str, str]],
+    nears: Sequence[Near] = (),
 ) -> None:
-    """The definition's conditions and rows beside the holder's own, never in place of one; one
-    said already (by value, "= 4.990"; or a part of two concepts placed) once."""
+    """The definition's conditions, rows and rows near another's beside the holder's own,
+    never in place of one; one said already (by value, "= 4.990"; or a part of two concepts
+    placed) once."""
+    if isinstance(holder, QuerySpec):
+        bare = [n.model_copy(update={"defined": None, "answered": False}) for n in holder.near]
+        holder.near = [
+            *holder.near,
+            *(
+                n
+                for n in nears
+                if n.model_copy(update={"defined": None, "answered": False}) not in bare
+            ),
+        ]
     holder.filters = [
         *holder.filters,
         *(c for c in conditions if not any(_same(c, o, numeric) for o in holder.filters)),
@@ -656,18 +709,29 @@ def _asked_of_undecidable(
     if term is None:
         return None
     whole = whole_of(snapshot, term)
-    parts = [*whole.undecidable, *_placed(snapshot, whole, today, False).undated]
+    parts = [
+        *whole.undecidable,
+        *_relations(snapshot, whole).undecidable,
+        *_placed(snapshot, whole, today, False).undated,
+    ]
     if not parts:
         return None
     return Refused("defined.undecidable", {"term": whole.term.term, "parts": ", ".join(parts)})
 
 
 def with_definitions(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str, today: date
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    today: date,
+    answered: Sequence[Mapping[str, str]] = (),
 ) -> Defined:
     """`spec` held to the definitions of the defined concepts it uses (module doc), the notes
-    saying each, or the refusal of one the data cannot decide. Whatever it placed before is
-    placed again from `snapshot`. A spec using none, or not answerable, is as it was."""
+    saying each, the refusal of one the data cannot decide, or the distance one left unstated
+    asked. Whatever it placed before is placed again from `snapshot` (a distance the person
+    answered for it kept). `answered`: the person's answers in the conversation ({term,
+    meaning}), a distance asked among them. A spec using none, or not answerable, is as it
+    was."""
     if not spec.answerable:
         return Defined(spec, [], _asked_of_undecidable(snapshot, spec, today))
     if spec.funnel is not None:
@@ -684,8 +748,10 @@ def with_definitions(
         name
         for name in dict.fromkeys(
             x.defined
-            for h in _every_holder(spec)
-            for x in [*h.filters, *h.rows_in]
+            for x in [
+                *(y for h in _every_holder(spec) for y in [*h.filters, *h.rows_in]),
+                *spec.near,
+            ]
             if x.defined is not None
         )
         if name.casefold() not in known
@@ -708,6 +774,7 @@ def with_definitions(
     ]
     if not found:
         return Defined(held if held != spec else spec, unlisted)
+    before = [n for n in spec.near if n.defined is not None]
     spec = held
     said: list[Note] = list(unlisted)
     end = _end(spec, today)
@@ -717,6 +784,16 @@ def with_definitions(
         # kept before the edit read it is never made into one the query refuses to hold).
         if whole.undecidable:
             return Defined(spec, said, _undecidable(use.term.term, whole.undecidable))
+        relations = _relations(snapshot, whole, answered, before)
+        if relations.undecidable:
+            return Defined(spec, said, _undecidable(use.term.term, relations.undecidable))
+        if relations.asking is not None:
+            return Defined(spec, said, asking=relations.asking)
+        if relations.nears and (use.at is not None or spec.over is not None):
+            # Rows near another's are the question's own rows (plan/near.py), not a figure's
+            # nor an inner query's: not yet computed there.
+            parts = [f"{r.target} {r.relation} (질문 전체에만 계산함)" for r in whole.relations]
+            return Defined(spec, said, _undecidable(use.term.term, parts))
         placed = _placed(snapshot, whole, end, use.out)
         if placed.undated:
             return Defined(
@@ -743,19 +820,23 @@ def with_definitions(
                 )
             )
         if use.out:
-            complement = _complement(whole, placed)
+            complement = _complement(whole, placed, relations.nears)
             if complement is None:
                 return Defined(
                     spec, said, Refused("defined.no_complement", {"term": use.term.term})
                 )
-            conditions, rows = complement
-            parts = [_said(snapshot, c) for c in whole.conditions] + [
-                note_names(snapshot).get(r.table, r.table) for r in whole.related
+            conditions, rows, nears = complement
+            parts = [
+                *(_said(snapshot, c) for c in whole.conditions),
+                *(note_names(snapshot).get(r.table, r.table) for r in whole.related),
+                *(f"{r.target} {r.relation}" for r in whole.relations),
             ]
             said.append(note("defined.excluded", term=use.term.term, parts=", ".join(parts)))
         else:
             conditions = [_given(c, question, whole.numeric) for c in placed.conditions]
             rows = placed.rows_in
-        _place(holder, conditions, rows, whole.numeric)
+            nears = relations.nears
+            said.extend(n for n in relations.notes if n not in said)
+        _place(holder, conditions, rows, whole.numeric, nears)
         said.extend(n for n in placed.notes if n not in said)
     return Defined(spec, said)
