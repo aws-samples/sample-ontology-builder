@@ -117,6 +117,8 @@ PLAYLIST = table(
     [column("playlist_id", "string", "identifier"), column("name", "string", "attribute")],
     role="dimension",
     grain_columns=["playlist_id"],
+    # The name the analysis measured for the key: what a name filtered by is (audit row B6).
+    names={"playlist_id": "name"},
 )
 ENTRY = table(
     "music.playlist_track",
@@ -175,6 +177,32 @@ def test_a_denial_of_another_step_than_the_sql_s_is_true_and_stays():
     assert held_to_sql(kept, joined) == kept and held_to_sql(kept, SELF_JOIN) == ""
 
 
+def test_a_column_is_a_name_as_measured_not_as_called():
+    """A column called `name` the analysis measured no name of the key (no names entry)
+    is read for no shared name; one measured so is, whatever it is called."""
+    asked: list[str] = []
+
+    def run(table_id, sql):
+        asked.append(sql)
+        return QueryResult(columns=["key"], rows=[["1"], ["8"]], scanned_bytes=0)
+
+    unnamed = MUSIC.model_copy(
+        update={"tables": [PLAYLIST.model_copy(update={"names": {}}), ENTRY]}
+    )
+    assert shared_name_notes(unnamed, _named("Music"), run) == [] and asked == []
+    titled = PLAYLIST.model_copy(
+        update={
+            "columns": [*PLAYLIST.columns[:1], column("x1", "string", "attribute")],
+            "names": {"playlist_id": "x1"},
+        }
+    )
+    spec = _named("Music").model_copy(
+        update={"filters": [Condition(table="music.playlist", column="x1", op="=", value="Music")]}
+    )
+    known = MUSIC.model_copy(update={"tables": [titled, ENTRY]})
+    assert [n.code for n in shared_name_notes(known, spec, run)] == ["filter.shared_name"]
+
+
 def test_a_shared_name_is_read_with_the_rows_the_answer_kept():
     """A question's "playlist_id 1인 Music" counts playlist 1 alone; the note must not
     say 1 and 8 were counted together (the probe reading the name alone)."""
@@ -218,6 +246,7 @@ SCORED = table(
      column("score", "bigint", "measure")],
     role="dimension",
     grain_columns=["playlist_id"],
+    names={"playlist_id": "name"},
 )  # fmt: skip
 
 

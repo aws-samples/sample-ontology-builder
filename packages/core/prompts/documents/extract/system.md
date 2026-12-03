@@ -51,7 +51,10 @@ Rules:
   statement also says it: statements do not replace entities. Every date, amount,
   identifier, condition and decision belongs somewhere too: an entity's attribute, a
   relation, or a statement. An author, owner or approver named in a heading or a
-  byline is a relation or an attribute like any other. A segment's
+  byline is a relation or an attribute like any other. An attribute whose value tells
+  this one thing from every other of its kind (an id, a code, a registration number, an
+  e-mail address: one thing each) has `identifies: true`; one that many things may hold
+  alike (a rank, a department, a region, a date) does not. A segment's
   `page` notes (document type, key information) were written by a reader of the page:
   use them to see what matters, but quote the text.
 - What matters depends on the document: in a policy or contract, its parties,

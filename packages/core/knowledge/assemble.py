@@ -34,7 +34,8 @@ from core.knowledge.model import (
 from core.source_context.project import comment_value_labels
 from core.sources.catalog import Catalog
 from core.sources.comment_codes import profiled
-from core.sources.value_definitions import defined_code
+from core.sources.value_definitions import defined_code, definitions
+from core.sources.value_semantics import Meaning
 
 MAX_DOMAIN_VALUES = 500
 _HANGUL = re.compile(r"[가-힣]")
@@ -80,8 +81,19 @@ def _scope_proposal(known: ColumnMeaning | None) -> dict[str, object]:
     }
 
 
+def _source_meanings(known: ColumnMeaning | None, description: str) -> dict[str, Meaning]:
+    """What each value the source description assigns means, as the model read it: only
+    of values the description does assign (interpret.check says the others)."""
+    if known is None:
+        return {}
+    return {s.value: s.meaning for s in known.source_values if definitions(description, s.value)}
+
+
 def _no_value_proposal(
-    profile: TableProfile | None, column: str, source_description: str = ""
+    profile: TableProfile | None,
+    column: str,
+    source_description: str = "",
+    meanings: dict[str, Meaning] | None = None,
 ) -> dict[str, object]:
     """The placeholder the column's sample holds for "no value", as a proposal a person
     confirms (never applied here), with the share of sampled values it takes."""
@@ -105,7 +117,7 @@ def _no_value_proposal(
             if names_nothing(value.value) or value.value in unusual
         ]
     }
-    if marker is None or defined_code(source_description, marker.value):
+    if marker is None or defined_code(source_description, marker.value, meanings):
         return observation
     return observation | {
         "proposed_no_value_marker": marker.value,
@@ -170,13 +182,6 @@ _SHORT_CODE = re.compile(r"^[A-Z0-9][A-Z0-9_\-.]{0,7}$")
 OPAQUE_SHARE = 0.5
 CODE_SHARE = 0.8
 NAME_VARIED = 0.8
-# A column whose name says it is a name, in the words warehouses use (name, nm, title,
-# label; 명, 이름, 名, 名称): preferred over another as varied.
-_NAME_WORD = re.compile(
-    r"(?:^|[_\s.-])(?:name|nm|title|label|caption|display)(?:$|[_\s.-])|"
-    r"(?:name|title|label)$|명$|이름|名称|名前|名$",
-    re.I,
-)
 
 
 def _opaque(value: str) -> bool:
@@ -234,12 +239,12 @@ def label_column(
     keys: frozenset[str] = frozenset(),
     unnamed: frozenset[str] = frozenset(),
 ) -> str | None:
-    """The column naming each code: text, as varied as the codes, preferably one whose
-    name says it is a name, then Korean; never a join key (`keys`: the columns other
+    """The column naming each code: text, as varied as the codes, preferably the shortest
+    of those (a name, not a note on each), then Korean; never a join key (`keys`: the columns other
     tables join on), a column of a type holding no text (a time, a number), one
     interpreted as no name (`unnamed`: not_names), the system's own column, nor opaque
     tokens or short codes (names_nothing_read)."""
-    found: list[tuple[ColumnProfile, float]] = []
+    found: list[tuple[ColumnProfile, float, float]] = []
     for column in dictionary.columns:
         if column.name in condition_columns or column.name == code_column:
             continue
@@ -257,17 +262,20 @@ def label_column(
             continue  # a time is when, not what a code is called
         if names_nothing_read(column.name, values):
             continue
-        found.append((column, sum(bool(_HANGUL.search(v)) for v in values) / len(values)))
+        korean = sum(bool(_HANGUL.search(v)) for v in values) / len(values)
+        length = sum(len(v.strip()) for v in values) / len(values)
+        found.append((column, korean, length))
     if not found:
         return None
-    # The most varied, a column called a name first among those about as varied: a name
-    # that groups the codes (fewer values) is no name of each.
-    most = max(column.distinct for column, _ in found)
+    # The most varied, the shortest text first among those about as varied (a name beside
+    # a note or a description of each: what a row is called is said in fewer letters than
+    # what is said of it): a name that groups the codes (fewer values) is no name of each.
+    most = max(column.distinct for column, _, _ in found)
 
-    def rank(item: tuple[ColumnProfile, float]) -> tuple[bool, bool, int, float]:
-        column, korean = item
+    def rank(item: tuple[ColumnProfile, float, float]) -> tuple[bool, float, int, float]:
+        column, korean, length = item
         varied = column.distinct >= NAME_VARIED * most
-        return (varied, varied and bool(_NAME_WORD.search(column.name)), column.distinct, korean)
+        return (varied, -length if varied else 0.0, column.distinct, korean)
 
     return max(found, key=rank)[0].name
 
@@ -510,6 +518,7 @@ def assemble(
         columns = []
         for column in [*source_table.columns, *source_table.partition_keys]:
             known = by_column.get(column.name)
+            said = _source_meanings(known, column.description)
             columns.append(
                 ColumnKnowledge(
                     name=column.name,
@@ -520,7 +529,11 @@ def assemble(
                     role=known.role if known else "other",
                     synonyms=known.synonyms if known else [],
                     unit=known.unit if known else None,
-                    **_no_value_proposal(profile, column.name, column.description),
+                    time_sense=known.time_sense if known else None,
+                    outcomes=known.outcomes if known else [],
+                    empty_means=known.empty_means if known else None,
+                    **_no_value_proposal(profile, column.name, column.description, said),
+                    source_value_meanings=said,
                     proposed_exclusion=known.excludes_rows_when if known else None,
                     **_scope_proposal(known),
                     partition_key=column in source_table.partition_keys,
@@ -561,7 +574,9 @@ def assemble(
                 column_bytes=profile.column_bytes if profile else {},
                 file_layout=profile.file_layout if profile else None,
                 columns=columns,
-                geo=geo_columns(columns, profile),
+                geo=geo_columns(
+                    columns, profile, {c.column: c.coordinate for c in by_column.values()}
+                ),
                 names=_names(
                     profile,
                     keyed.get(table_id, {}),

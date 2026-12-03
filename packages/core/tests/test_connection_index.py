@@ -89,7 +89,7 @@ def test_the_map_of_the_kept_connections_joins_namesakes_by_their_attributes():
             kind="attribute",
             label="매장 코드",
             description="GN-01",
-            properties={"value": "GN-01"},
+            properties={"value": "GN-01", "identifies": True},  # as the reading said
             provenance=(source(document),),
         )
         return [
