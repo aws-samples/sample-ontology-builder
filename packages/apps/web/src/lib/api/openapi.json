@@ -24759,6 +24759,22 @@
       "maxLength": 1000,
       "title": "Note",
       "default": ""
+     },
+     "language": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "ko",
+         "en",
+         "ja"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Language"
      }
     },
     "type": "object",

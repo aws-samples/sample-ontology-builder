@@ -126,6 +126,7 @@ test('a fix is chosen, filled by Claude, previewed on its own question and appli
   expect(sent.find((s) => s.url.endsWith('/fix'))!.body).toEqual({
     kind: 'rule',
     note: '환불이 들어가 있어요',
+    language: 'ko',
   });
   // What Claude filled shows in the fields, marked until changed.
   const column = within(sheet).getByLabelText('컬럼');
@@ -200,8 +201,8 @@ test('a kind that does not fit says which does, and fills it as that kind', asyn
     ),
   ).toBeInTheDocument();
   expect(asked).toEqual([
-    { kind: 'synonym', note: '' },
-    { kind: 'term', note: '' },
+    { kind: 'synonym', note: '', language: 'ko' },
+    { kind: 'term', note: '', language: 'ko' },
   ]);
   // Nothing filled: what to do is said, the form is the person's.
   expect(await screen.findByText('위 안내대로 아래 칸을 직접 골라 주세요.')).toBeInTheDocument();

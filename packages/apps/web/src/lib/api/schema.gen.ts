@@ -8786,6 +8786,8 @@ export interface components {
              * @default
              */
             note: string;
+            /** Language */
+            language?: ("ko" | "en" | "ja") | null;
         };
         /**
          * FloorSample
