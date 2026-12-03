@@ -109,8 +109,10 @@ def _counts_rows(child: Column, parent: Column) -> bool:
 def row_numbers(columns: Iterable[Column]) -> frozenset[str]:
     """Names each table gives its own row number, read from the schema: a name that is
     the unique, dense, single-column key of two or more tables (id, seq, sn, no), where
-    ever its numbering starts, says only which row of its own table it is. A name
-    naming a table (user_id) is a reference's. `id` always is. A subject's id a table
+    ever its numbering starts, says only which row of its own table it is; so is one of
+    a single table that other tables name by the table's name before it (users.id
+    beside user_id, guild_members.id beside buyer_guild_member_id). A name naming a
+    table (user_id) is a reference's. A subject's id a table
     issues and others repeat (a guid) may be learned so too: a column repeating it is
     still judged a reference (names_agree). So is the suffix tables end their own key
     with after their name (no, of customer_no and product_no): a reference ending in it
@@ -133,8 +135,21 @@ def row_numbers(columns: Iterable[Column]) -> frozenset[str]:
             continue
         if key:
             tables[name].add(column.table_id)
+    # A key of one table, referred to by the table's name before its own.
+    keys = {(c.table_id, c.name.lower()): c for c in columns}
+    referred = {
+        name
+        for name, held in tables.items()
+        if len(held) == 1
+        and any(
+            c.table_id not in held
+            and c.name.lower().endswith(f"_{name}")
+            and _names_parent(c.name.lower()[: -len(name) - 1], keys[(next(iter(held)), name)])
+            for c in columns
+        )
+    }
     learned = [*tables.items(), *suffixes.items()]
-    return frozenset({"id", *(name for name, held in learned if len(held) >= 2)})
+    return frozenset({*referred, *(name for name, held in learned if len(held) >= 2)})
 
 
 def _named_after(name: str, table: str) -> bool:
@@ -153,7 +168,7 @@ def _names_parent(prefix: str, parent: Column) -> bool:
 KEY_SUFFIXES = frozenset({"id", "no", "seq", "sn", "key", "cd", "code"})
 
 
-def names_agree(child: Column, parent: Column, own: frozenset[str] = frozenset({"id"})) -> bool:
+def names_agree(child: Column, parent: Column, own: frozenset[str] = frozenset()) -> bool:
     """Whether the child column's name points at the parent column: the same name
     (player_id -> player_id), a role before it (buyer_player_id -> player_id), the
     same name after each table's own prefix (l_orderkey -> o_orderkey), or, when the
