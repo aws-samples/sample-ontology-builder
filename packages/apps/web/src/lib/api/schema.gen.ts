@@ -10673,6 +10673,8 @@ export interface components {
             time_column: string | null;
             /** Divide By */
             divide_by?: string | null;
+            /** Denominator Scope */
+            denominator_scope?: "all_rows" | null;
             /** Time Semantics */
             time_semantics?: ("event" | "state" | "cumulative" | "unknown") | null;
             /**
@@ -11438,6 +11440,18 @@ export interface components {
              * @description 이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 날짜(7월)는 period가 아니라 period_relative
              */
             quote?: string | null;
+            /**
+             * Year Said
+             * @description quote가 연도를 두 자리로만 말할 때 그 부분 그대로('26, 26년). 네 자리면 비움
+             */
+            year_said?: string | null;
+            /**
+             * Calendar
+             * @description defined: 데이터나 프로젝트가 정의하는 달력의 기간(회계연도, 회계 분기, 사업연도, FY2013, 2013年度). 그 밖의 날짜는 civil
+             * @default civil
+             * @enum {string}
+             */
+            calendar: "civil" | "defined";
         };
         /**
          * Picked
@@ -12011,6 +12025,12 @@ export interface components {
              * @default
              */
             unsupported: string;
+            /**
+             * Stated
+             * @description 질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 기준일)을 질문에 나온 그대로 하나씩. 없으면 비움
+             * @default []
+             */
+            stated: components["schemas"]["Stated"][];
             /** @description 먼저 계산할 안쪽 질의. 있으면 이 질의의 measures·dimensions·filters는 안쪽 결과의 컬럼을 column에 쓴다: 안쪽 dimensions는 d0, d1…, measures는 m0, m1… (table은 'over'). 집계한 값을 다시 집계할 때 (예: 대상별 합계의 중앙값, 분포) */
             over?: components["schemas"]["InnerQuery"] | null;
             /**
@@ -13113,22 +13133,30 @@ export interface components {
          * @description A period said relative to today ("지난달", "최근 7일", "7월 3일"): its days are found
          *     on the calendar by the plan compiler (plan/periods.py), never written by the model.
          *     `named` is a month, or a day of it, said without its year; `named_range` a range of
-         *     days said without its year ("7월 1일~15일").
+         *     days said without its year ("7월 1일~15일"); `month_last_week` the Monday-to-Sunday
+         *     week holding a month's last day ("9월 마지막 주"), of the year the question says.
+         *     What the question says of it is the writer's structure, checked against its words
+         *     (relative_days): the words saying its length (`length`), the year it states.
          */
         RelativePeriod: {
             /**
              * Relative
              * @enum {string}
              */
-            relative: "today" | "yesterday" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year" | "last_year" | "last_n_days" | "last_n_months" | "named" | "named_range";
+            relative: "today" | "yesterday" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year" | "last_year" | "last_n_days" | "last_n_months" | "named" | "named_range" | "month_last_week";
             /**
              * N
-             * @description last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수
+             * @description last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수. 질문이 길이를 말하지 않았으면(최근 주문) null
              */
             n?: number | null;
             /**
+             * Length
+             * @description n을 말한 질문의 말 그대로(2주, 7일, 일주일, 3개월). 길이를 말하지 않았으면 null
+             */
+            length?: string | null;
+            /**
              * Month
-             * @description named일 때 그 달, named_range일 때 첫날의 달
+             * @description named·month_last_week일 때 그 달, named_range일 때 첫날의 달
              */
             month?: number | null;
             /**
@@ -13146,6 +13174,22 @@ export interface components {
              * @description named_range일 때 마지막 날
              */
             to_day?: number | null;
+            /**
+             * Year
+             * @description month_last_week일 때 질문이 숫자로 말한 그 해(2025년 9월 마지막 주 → 2025)
+             */
+            year?: number | null;
+            /**
+             * Years Back
+             * @description month_last_week일 때 질문이 해를 올해로부터 말하면 그 차이(올해 0, 작년 1, 재작년 2). 해를 말하지 않으면 null
+             */
+            years_back?: number | null;
+            /**
+             * Week Before
+             * @description month_last_week일 때 질문이 그 앞 주도 말하면 true(9월 마지막 주와 그 전주)
+             * @default false
+             */
+            week_before: boolean;
             column?: components["schemas"]["ColumnRef"] | null;
             /** @description 상대 기간을 오늘이 아니라 질문이 연도와 함께 말한 하루로부터 셀 때 그 하루, quote까지 (2026년 3월 5일 기준 최근 2주 → 2026-03-05). 그 날은 기간에 들지 않는다 */
             from_day?: components["schemas"]["Period"] | null;
@@ -14243,6 +14287,32 @@ export interface components {
              * @default []
              */
             ablate: ("documents" | "hierarchy" | "knowledge_search")[];
+        };
+        /**
+         * Stated
+         * @description Words of the question that bound what is counted, as it says them: listed by the
+         *     writer, then checked by code against the question (its quote is the question's) and
+         *     against the spec (that the spec holds what they say), never read by code as words:
+         *     a period's (relative_days), a number's (condition_coverage), an age's and the day it
+         *     is held on (age_reference).
+         */
+        Stated: {
+            /**
+             * Kind
+             * @description period: 세는 행이 든 달력의 기간 하나(어제, 지난주, 2026년 7월, 9월 마지막 주; 비교할 앞 기간이나 행마다의 window는 아님). number: 숫자와 비교로 말한 조건(35레벨 이상, 5만 개 이상, 14일 이상 미접속). age: 대상이 가진 나이나 가입 기간(65세 이상, 가입 3년 이상). age_day: 그 나이·기간을 셀 날을 말한 말(2025년 말 기준, 현재, 당시)
+             * @enum {string}
+             */
+            kind: "period" | "number" | "age" | "age_day";
+            /**
+             * Quote
+             * @description 질문의 말 그대로
+             */
+            quote: string;
+            /**
+             * Value
+             * @description number일 때 비교하는 그 수, 단위를 푼 값(5만 → 50000)
+             */
+            value?: number | null;
         };
         /**
          * StatedQuantity

@@ -82,6 +82,10 @@ Rules:
   two metrics: give the numerator as its aggregation, column and filters, and the
   denominator metric's name in `divide_by` (that metric defined too). It is never avg()
   of a column: the average over rows is per row, not per entity.
+- A count whose source description says it counts every row, those with an empty
+  measured value among them (all flights, cancelled ones too), sets `denominator_scope`
+  all_rows: as a ratio's denominator it keeps them. Words of time ("전체 기간", all time)
+  say no such thing. Otherwise leave it null.
 - A snapshot table repeats each entity every day; its measures are usually states,
   and summing them across days is wrong. Say so in `unknowns` when it matters.
 - A column holding where the row is as a latitude or a longitude in degrees gets

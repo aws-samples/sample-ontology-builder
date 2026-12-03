@@ -126,6 +126,11 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # prompt/schema checks; it has no live-model prompt-ab run.
     # Every rule written (system_all); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
+    # Repinned 2026-12-03 (audit A25/A28): periods listed in stated, a two-digit year in
+    # year_said; no word list reads them.
+    # Repinned 2026-12-04 (audit A26/A27/A29/A30/A31/B24): a period's length, a month's last
+    # week, a defined calendar, ages and numbers are written as fields and listed in stated;
+    # no word list reads them.
     covered = text("query/semantics/covered")
     assert covered in sparql.system() and covered not in intent.system()
     assert "Write the period the question asks" in intent.system()
@@ -136,7 +141,7 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # and the rows without reading the words for them (hardcoding audit B18-B23).
         # Repinned 2026-12-04 at the merge with intent's stated scopes and quantities
         # (hardcoding audit A20-A23, A32, A33, A36).
-        == "ac0f7b95326c7b44efdfd3a8d04ef55664ce5e8bc9c598bab645c1cd987af349"
+        == "d9dec45f026441073495d53a7dd729879603ee88831e0d82bfbb2ee487df3aa2"
     )
 
 

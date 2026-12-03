@@ -47,8 +47,13 @@ PLAIN = snapshot(
 # each claim to the SQL, the measured days and the rows instead of reading the words.
 # Repinned 2026-12-04 at the merges of that rule with the undefined-figure rule and with
 # intent's stated scopes and quantities.
+# Repinned 2026-12-03 (audit A25/A28): periods listed in stated, a two-digit year in
+# year_said; no word list reads them.
+# Repinned 2026-12-04 (audit A26/A27/A29/A30/A31/B24): a period's length, a month's last
+# week, a defined calendar, ages and numbers are written as fields and listed in stated; no
+# word list reads them. Repinned again 2026-12-04 at their merge with intent's scopes.
 BEFORE = {
-    intent: "427b011ac5d28cc5756effa49774b02e5cf411a3486a0f3e7880f5faefffa65b",
+    intent: "5c980166daf7baa63f5c0456a87d0e7e491314a1145472802b610fdf812689ab",
     sparql: "2d10a9c68ff0647a0f1e03885dda0cc00efe1320ce18e141a3994ae293e7dac0",
     direct: "3c902f645723637eb309beae0870ea1291cb630da034925c68be1419c12fc6d7",
 }

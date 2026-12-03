@@ -355,22 +355,26 @@ def test_the_data_s_end_is_measured_on_the_tables_the_answer_read(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("question", "n"),
+    ("question", "written", "n"),
     [
-        ("최근 주문한 공급사는 몇 곳?", 30),  # no length: the one reading
-        ("최근에 들어온 주문 수", 30),
-        ("recent orders by vendor", 30),
-        ("최근 7일 주문 수", 7),  # a length said is its own
-        ("최근 일주일 주문 수", 7),
-        ("최근 3개월 주문 수", None),
+        # No length: the one reading, whatever n the writer wrote without the question's
+        # words for it (2026-12-03, hardcoding audit A26: the writer says the length's
+        # words, no list of them is matched).
+        ("최근 주문한 공급사는 몇 곳?", ("last_n_days", None, None), 30),
+        ("최근에 들어온 주문 수", ("last_n_days", 7, "7일"), 30),
+        ("recent orders by vendor", ("last_n_months", None, None), 30),
+        ("최근 7일 주문 수", ("last_n_days", 7, "7일"), 7),  # a length said is its own
+        ("최근 일주일 주문 수", ("last_n_days", 7, "일주일"), 7),
+        ("최근 3개월 주문 수", ("last_n_months", 3, "3개월"), None),
+        ("최근 2주 주문 수", ("last_n_days", 14, None), None),  # stored before its words
     ],
 )
-def test_a_bare_recent_is_read_as_one_length_said(question, n):
+def test_a_bare_recent_is_read_as_one_length_said(question, written, n):
     from core.query.relative_days import RECENT_DAYS, bare_recent
     from core.query.spec import Measure, QuerySpec, RelativePeriod
 
-    asked = RelativePeriod(relative="last_n_months", n=3) if n is None else None
-    asked = asked or RelativePeriod(relative="last_n_days", n=7)
+    kind, length_n, length = written
+    asked = RelativePeriod(relative=kind, n=length_n, length=length)
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(table="shop.orders", aggregation="count", label="n")],
