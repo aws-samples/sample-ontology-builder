@@ -440,7 +440,7 @@ def test_a_concept_claiming_the_importers_row_key_is_the_identity_by_the_busines
 
 
 @pytest.mark.parametrize("role", ["identifier", "attribute"])
-def test_the_business_key_is_found_by_name_whatever_role_or_how_many_ids(role):
+def test_the_business_key_is_found_by_counting_whatever_role_or_how_many_ids(role):
     # Eight ids named before `id` repeat; `id` is one a row. Neither its role nor the
     # columns around it decide whether it is looked at.
     db = duckdb.connect()
@@ -463,6 +463,37 @@ def test_the_business_key_is_found_by_name_whatever_role_or_how_many_ids(role):
     query, _ = _counting(db)
     [counted] = verify_keys(snapshot([known]), query).tables
     assert counted.key_columns == ["id"] and counted.key_verified
+
+
+def test_the_business_key_is_counted_whatever_it_is_named():
+    # A key named for no key (`serial`) is counted as any; a unique time or a fraction,
+    # written before it, is no key (audit row B5: candidates by measurement, not name).
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.unit AS SELECT 'j' || CAST(i AS VARCHAR) AS _record_id, "
+        "TIMESTAMP '2020-01-01' + INTERVAL (i) MINUTE AS seen_at, i / 7.0 AS ratio, "
+        "'s' || CAST(i AS VARCHAR) AS serial, CAST(i % 3 AS VARCHAR) AS state "
+        "FROM range(300) t(i)"
+    )
+    known = table(
+        "tpch.unit",
+        [
+            column("_record_id", "string", "identifier"),
+            column("seen_at", "timestamp", "time"),
+            column("ratio", "double", "measure"),
+            column("serial", "string", "attribute"),
+            column("state", "string", "code").model_copy(update={"values": ["0", "1", "2"]}),
+        ],
+        role="dimension",
+        grain_columns=["_record_id"],
+        rows=300,
+    )
+    query, asked = _counting(db)
+    [counted] = verify_keys(snapshot([known]), query).tables
+    assert counted.key_columns == ["serial"] and counted.key_verified
+    # Neither the time, the fraction nor the code of three values is counted for it.
+    assert not any('"seen_at"' in sql or '"ratio"' in sql or '"state"' in sql for sql in asked)
 
 
 @pytest.mark.parametrize(
