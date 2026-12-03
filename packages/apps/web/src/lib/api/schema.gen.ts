@@ -10398,6 +10398,12 @@ export interface components {
              */
             excluded_terms: string[];
             /**
+             * Quantities
+             * @description 질문이 이 측정값(지표)의 컬럼을 견준 수 (15분 이상, at least 15 minutes): 지표의 기준과 같든 다르든 말한 그대로. 날짜·기간의 길이·순위·행 수의 수는 아니다
+             * @default []
+             */
+            quantities: components["schemas"]["StatedQuantity"][];
+            /**
              * Table
              * @description 지표가 없을 때만: database.table
              */
@@ -14129,6 +14135,37 @@ export interface components {
              * @default []
              */
             ablate: ("documents" | "hierarchy" | "knowledge_search")[];
+        };
+        /**
+         * StatedQuantity
+         * @description A number the question compares a measure's own column with, in its words ("15분 이상":
+         *     >= 15, "at least 15 minutes", "지연 15 초과"): what picks a metric's reading at a threshold
+         *     (query/metric_choice.threshold_choice). The code reads these, never numbers in the words;
+         *     `quote` is checked against the question, and the number against the quote.
+         */
+        StatedQuantity: {
+            /**
+             * Value
+             * @description 그 수
+             */
+            value: number;
+            /**
+             * Op
+             * @description 질문이 그 수와 함께 말한 비교(이상 >=, 초과·넘게 >, 이하 <=, 미만 <; at least >=, over >, at most <=, under <). 말하지 않았으면 null
+             */
+            op?: (">=" | ">" | "<=" | "<") | null;
+            /**
+             * Of
+             * @description 비율에서 그 수가 나누는 쪽(divide_by: '~로 나눈', '~ 대비', '~ 중', out of, among)의 것이면 denominator, 아니면 figure
+             * @default figure
+             * @enum {string}
+             */
+            of: "figure" | "denominator";
+            /**
+             * Quote
+             * @description 그 수를 말한 질문의 말 그대로 (15분 이상)
+             */
+            quote: string;
         };
         /**
          * StatedScope
