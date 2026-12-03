@@ -21976,6 +21976,16 @@
      "evidence": {
       "$ref": "#/components/schemas/Evidence"
      },
+     "shape": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/StatementShape"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "i18n": {
       "additionalProperties": {
        "$ref": "#/components/schemas/TextForm"
@@ -25851,6 +25861,17 @@
       "type": "array",
       "title": "Evidence Refs",
       "default": []
+     },
+     "requester_relative": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Requester Relative"
      }
     },
     "additionalProperties": false,
@@ -36715,6 +36736,44 @@
      "case_ids"
     ],
     "title": "StartEvaluation"
+   },
+   "StatementShape": {
+    "properties": {
+     "negated": {
+      "type": "boolean",
+      "title": "Negated",
+      "default": false
+     },
+     "complement_of": {
+      "type": "string",
+      "title": "Complement Of",
+      "default": ""
+     },
+     "items": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Items",
+      "default": []
+     },
+     "synonyms": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Synonyms",
+      "default": []
+     },
+     "requester_relative": {
+      "type": "boolean",
+      "title": "Requester Relative",
+      "default": false
+     }
+    },
+    "type": "object",
+    "title": "StatementShape",
+    "description": "What the reading model said of a statement's shape, beside its words (extract:\nExtractedStatement), each word kept only where the statement holds it (extract.\nshape_of). Code reads a definition by these, never by the words of its text."
    },
    "Stored": {
     "properties": {
