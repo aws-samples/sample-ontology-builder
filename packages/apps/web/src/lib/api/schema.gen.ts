@@ -4502,6 +4502,11 @@ export interface components {
             /** Value */
             value: string;
             evidence: components["schemas"]["Evidence"];
+            /**
+             * Identifies
+             * @default false
+             */
+            identifies: boolean;
         };
         /**
          * Between

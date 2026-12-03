@@ -15182,6 +15182,11 @@
      },
      "evidence": {
       "$ref": "#/components/schemas/Evidence"
+     },
+     "identifies": {
+      "type": "boolean",
+      "title": "Identifies",
+      "default": false
      }
     },
     "type": "object",

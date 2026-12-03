@@ -202,6 +202,9 @@ def source_projection(
                 description=attr.value,
                 properties={
                     "value": attr.value,
+                    # The reading said the value tells this one from others of its kind
+                    # (core.project_graph.namesakes: what joins two documents' namesakes).
+                    **({"identifies": True} if attr.identifies else {}),
                     "requires_whole_data": bool(
                         analysis.knowledge_version is not None
                         and not any(
