@@ -284,6 +284,8 @@ SAID_SPEC = frozenset(
         # What the question says of whole kinds, quoted (query/stated_scopes.py): words
         # that may name a service or a part the reader does not see, no condition.
         "scopes",
+        # The question's words bounding the count as the writer listed them (QuerySpec.stated).
+        "stated",
     }
 )
 # The question's own record (who asked it, when, how its run went: the path and step
@@ -423,6 +425,7 @@ COMPUTED_NOTES = frozenset(
         "relative.named_month",
         "relative.named_day",
         "relative.named_range",
+        "relative.month_last_week",
         "relative.from_day",
         "period.each_bucket",
         "period.the_period",

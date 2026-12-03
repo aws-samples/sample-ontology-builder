@@ -377,6 +377,7 @@ export default {
     named_month: '{{month}}월',
     named_day: '{{month}}월 {{day}}일',
     named_range: '{{month}}월 {{day}}일~{{to_month}}월 {{to_day}}일',
+    month_last_week: '{{month}}월 마지막 주',
     from_day: '{{day}}로부터 {{asked}}',
   },
   scan: {

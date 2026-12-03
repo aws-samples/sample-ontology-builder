@@ -29086,6 +29086,18 @@
       ],
       "title": "Divide By"
      },
+     "denominator_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "all_rows"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Denominator Scope"
+     },
      "time_semantics": {
       "anyOf": [
        {
@@ -30654,6 +30666,28 @@
       ],
       "title": "Quote",
       "description": "이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 날짜(7월)는 period가 아니라 period_relative"
+     },
+     "year_said": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Year Said",
+      "description": "quote가 연도를 두 자리로만 말할 때 그 부분 그대로('26, 26년). 네 자리면 비움"
+     },
+     "calendar": {
+      "type": "string",
+      "enum": [
+       "civil",
+       "defined"
+      ],
+      "title": "Calendar",
+      "description": "defined: 데이터나 프로젝트가 정의하는 달력의 기간(회계연도, 회계 분기, 사업연도, FY2013, 2013年度). 그 밖의 날짜는 civil",
+      "default": "civil"
      }
     },
     "type": "object",
@@ -31999,6 +32033,15 @@
       "title": "Unsupported",
       "description": "이 스펙의 필드로는 표현할 수 없는 계산이라 답할 수 없을 때, 그 계산 모양의 이름: 서너 단어, 테이블·컬럼·업무 용어 없이 (예: '집계 후 재집계', '행마다 첫 번째 고르기'). 데이터가 없어서라면 비움",
       "default": ""
+     },
+     "stated": {
+      "items": {
+       "$ref": "#/components/schemas/Stated"
+      },
+      "type": "array",
+      "title": "Stated",
+      "description": "질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 기준일)을 질문에 나온 그대로 하나씩. 없으면 비움",
+      "default": []
      },
      "over": {
       "anyOf": [
@@ -34221,7 +34264,8 @@
        "last_n_days",
        "last_n_months",
        "named",
-       "named_range"
+       "named_range",
+       "month_last_week"
       ],
       "title": "Relative"
      },
@@ -34237,7 +34281,19 @@
        }
       ],
       "title": "N",
-      "description": "last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수"
+      "description": "last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수. 질문이 길이를 말하지 않았으면(최근 주문) null"
+     },
+     "length": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Length",
+      "description": "n을 말한 질문의 말 그대로(2주, 7일, 일주일, 3개월). 길이를 말하지 않았으면 null"
      },
      "month": {
       "anyOf": [
@@ -34251,7 +34307,7 @@
        }
       ],
       "title": "Month",
-      "description": "named일 때 그 달, named_range일 때 첫날의 달"
+      "description": "named·month_last_week일 때 그 달, named_range일 때 첫날의 달"
      },
      "day": {
       "anyOf": [
@@ -34295,6 +34351,40 @@
       "title": "To Day",
       "description": "named_range일 때 마지막 날"
      },
+     "year": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 2999.0,
+        "minimum": 1900.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Year",
+      "description": "month_last_week일 때 질문이 숫자로 말한 그 해(2025년 9월 마지막 주 → 2025)"
+     },
+     "years_back": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 20.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Years Back",
+      "description": "month_last_week일 때 질문이 해를 올해로부터 말하면 그 차이(올해 0, 작년 1, 재작년 2). 해를 말하지 않으면 null"
+     },
+     "week_before": {
+      "type": "boolean",
+      "title": "Week Before",
+      "description": "month_last_week일 때 질문이 그 앞 주도 말하면 true(9월 마지막 주와 그 전주)",
+      "default": false
+     },
      "column": {
       "anyOf": [
        {
@@ -34322,7 +34412,7 @@
      "relative"
     ],
     "title": "RelativePeriod",
-    "description": "A period said relative to today (\"지난달\", \"최근 7일\", \"7월 3일\"): its days are found\non the calendar by the plan compiler (plan/periods.py), never written by the model.\n`named` is a month, or a day of it, said without its year; `named_range` a range of\ndays said without its year (\"7월 1일~15일\")."
+    "description": "A period said relative to today (\"지난달\", \"최근 7일\", \"7월 3일\"): its days are found\non the calendar by the plan compiler (plan/periods.py), never written by the model.\n`named` is a month, or a day of it, said without its year; `named_range` a range of\ndays said without its year (\"7월 1일~15일\"); `month_last_week` the Monday-to-Sunday\nweek holding a month's last day (\"9월 마지막 주\"), of the year the question says.\nWhat the question says of it is the writer's structure, checked against its words\n(relative_days): the words saying its length (`length`), the year it states."
    },
    "RememberInput": {
     "properties": {
@@ -36933,6 +37023,46 @@
      "case_ids"
     ],
     "title": "StartEvaluation"
+   },
+   "Stated": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "period",
+       "number",
+       "age",
+       "age_day"
+      ],
+      "title": "Kind",
+      "description": "period: 세는 행이 든 달력의 기간 하나(어제, 지난주, 2026년 7월, 9월 마지막 주; 비교할 앞 기간이나 행마다의 window는 아님). number: 숫자와 비교로 말한 조건(35레벨 이상, 5만 개 이상, 14일 이상 미접속). age: 대상이 가진 나이나 가입 기간(65세 이상, 가입 3년 이상). age_day: 그 나이·기간을 셀 날을 말한 말(2025년 말 기준, 현재, 당시)"
+     },
+     "quote": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Quote",
+      "description": "질문의 말 그대로"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value",
+      "description": "number일 때 비교하는 그 수, 단위를 푼 값(5만 → 50000)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "quote"
+    ],
+    "title": "Stated",
+    "description": "Words of the question that bound what is counted, as it says them: listed by the\nwriter, then checked by code against the question (its quote is the question's) and\nagainst the spec (that the spec holds what they say), never read by code as words:\na period's (relative_days), a number's (condition_coverage), an age's and the day it\nis held on (age_reference)."
    },
    "StatedQuantity": {
     "properties": {

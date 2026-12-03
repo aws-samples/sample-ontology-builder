@@ -719,6 +719,14 @@ class MetricKnowledge(Persisted):
     time_column: str | None
     # A ratio: this value over another metric of the same table (its id).
     divide_by: str | None = None
+    # As a ratio's denominator, the rows its definition counts: every row, those whose
+    # measured value is missing among them ("지연 값이 없어도 포함하는 전체 운행 건수"), as
+    # the analysis read its definition (interpret.Metric.denominator_scope). None: its
+    # definition does not say so; a share of compared measures divides by the rows holding
+    # a value of them (resolve_fields._defined_rows, D32). Additive.
+    denominator_scope: Literal["all_rows"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # What its number is in time, measured (knowledge/semantics.py): events in a period,
     # the state of each day, or a total to that day; unknown when it could not be told.
     # None: not measured (knowledge from before this was).

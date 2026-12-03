@@ -207,6 +207,12 @@ class Metric(BaseModel):
         description="비율 지표일 때 분모가 되는 이 테이블의 다른 지표 name. "
         "대상 하나당 값은 합계 지표를 대상 수(count_distinct) 지표로 나눈다",
     )
+    denominator_scope: Literal["all_rows"] | None = Field(
+        default=None,
+        description="행을 세는 지표일 때만: 출처 설명이 값이 비어 있는 행까지 모든 행을 센다고 "
+        "말하면 all_rows(비율의 분모가 될 때 그 행도 센다). 말하지 않으면 null. '전체 기간'처럼 "
+        "기간을 말한 것은 아니다",
+    )
     unknowns: list[str] = Field(
         default=[], description="확정하지 못한 점(포함 범위, 적용해야 할지 모르는 조건 등)"
     )

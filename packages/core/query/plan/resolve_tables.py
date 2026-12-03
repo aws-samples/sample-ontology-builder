@@ -74,6 +74,9 @@ ANSWER_FIELDS = frozenset(
         # What the question says of whole kinds (query/stated_scopes.py): read before the
         # plan (the default filter, the service), never a condition of its own.
         "scopes",
+        # The words bounding what is counted, as the question says them: checked against
+        # the spec before the plan (relative_days, condition_coverage, age_reference).
+        "stated",
     }
 )
 

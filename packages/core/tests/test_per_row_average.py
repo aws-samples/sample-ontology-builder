@@ -70,7 +70,9 @@ def test_a_sum_over_the_rows_counted_is_their_average_one_figure():
     assert per_row(PER, by, {TRIPS.id: TRIPS})
     # A condition on the sum, or a denominator saying every row, divides otherwise.
     assert not per_row(PER.model_copy(update={"filters": [LATE]}), by, {TRIPS.id: TRIPS})
-    whole = ALL.model_copy(update={"label": "전체 운행 건수"})
+    # Its definition read as every row's (MetricKnowledge.denominator_scope; 2026-12-03,
+    # hardcoding audit A37: no longer its label's words).
+    whole = ALL.model_copy(update={"label": "전체 운행 건수", "denominator_scope": "all_rows"})
     assert not per_row(PER, {**by, ALL.id: whole}, {TRIPS.id: TRIPS})
     fresh = snapshot([TRIPS], metrics=[ALL, MEAN, PER])
     assert "평균 출발 지연" not in [c.word for c in name_collisions(fresh)]
