@@ -289,6 +289,28 @@ class RowsIn(BaseModel):
     defined: SkipJsonSchema[str | None] = None
 
 
+class Near(BaseModel):
+    """The counted rows of `table` near a row of `target`: one its `filters` keep within
+    `within_m` metres of the counted row, the straight-line distance on the sphere between
+    their coordinates (each table's TableKnowledge.geo); with `present` false, those with
+    none so near. `inclusive`: a target exactly that far is near (a distance at most it);
+    false, only nearer (the complement of "at least so far"). A row of no coordinates is
+    neither near nor not. A relation a person defined a concept by, realized by the data
+    (RelationRealization), placed by the code for that concept (query/defined_concepts.py),
+    never by the model: its schema leaves it out."""
+
+    table: str
+    target: str
+    filters: list[Condition] = []
+    within_m: float
+    inclusive: bool = True
+    present: bool = True
+    # The concept it was placed for (Condition.defined), and whether its distance is the one
+    # the person answered when asked (the definition said none): kept for the spec read again.
+    defined: str | None = None
+    answered: bool = False
+
+
 class Step(BaseModel):
     label: str = Field(description="단계 이름 (예: 가입, 첫 로그인, 첫 결제)")
     filters: list[Condition] = Field(
@@ -542,7 +564,10 @@ class Option(BaseModel):
 
 
 class Clarification(BaseModel):
-    kind: Literal["term", "choice"] = Field(
+    # "value": a number the question needs in a unit (`unit`) that a definition left
+    # unstated ("역 근처" with no distance, query/defined_concepts.py): asked by the code,
+    # never the model's (its schema leaves it out), answered in words ("500m").
+    kind: Literal["term", "choice"] | SkipJsonSchema[Literal["value"]] = Field(
         default="term",
         description=(
             "term: 카탈로그·용어로 뜻을 알 수 없는 말(이 프로젝트만의 이름·묶음·정의). "
@@ -554,6 +579,7 @@ class Clarification(BaseModel):
     options: list[Option] = Field(
         default=[], description="카탈로그에 근거한 후보 2~4개. 근거가 없으면 비운다"
     )
+    unit: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class AssumedTerm(BaseModel):
@@ -734,6 +760,9 @@ class QuerySpec(BaseModel):
         description="같은 대상이 다른 테이블에 행이 있는지(없는지)로 모든 측정값의 행을 거르기 "
         "(예: 한 테이블에는 행이 있고 다른 테이블에는 없는 대상)",
     )
+    # The question's rows near another table's (Near): placed by the code for a concept a
+    # person defined by a relation the data realizes, never by the model.
+    near: SkipJsonSchema[list[Near]] = []
     top_per_group: TopPerGroup | None = Field(default=None, description="그룹마다 상위 n개만")
     top_share: TopShare | None = Field(
         default=None,

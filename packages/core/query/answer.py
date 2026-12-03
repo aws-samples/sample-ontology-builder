@@ -1233,7 +1233,11 @@ def _spec_path(
             state = replace(state, failed=(spec, str(error)), why="relative_days")
             continue
         result._periods = stated_periods(list(period.notes))
-        meaning = read_meaning(state.snapshot, period, today, question)
+        meaning = read_meaning(state.snapshot, period, today, question, answered or ())
+        if meaning.asking is not None:
+            # A distance a defined concept left unstated: asked, never filled by a default.
+            result.spec = meaning.reading.spec
+            return _asked_back(result, state.snapshot, meaning.asking)
         if meaning.refused is not None:
             # A defined concept the data cannot decide, or counted outside of in a way the
             # spec cannot say: refused, its parts said; no later path reads the definition.

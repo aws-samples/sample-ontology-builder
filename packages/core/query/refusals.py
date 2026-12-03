@@ -216,6 +216,14 @@ PLAN = {
         "합니다."
     ),
     "metric.unknown": "없는 지표 {metric}",
+    "near.distance": (
+        "거리 {distance}m는 잴 수 있는 거리(0보다 크고 지구 둘레의 4분의 1 미만)가 아닙니다."
+    ),
+    "near.filter_table": "가까운 행의 조건은 그 테이블({other})의 컬럼에만 겁니다: {table}.",
+    "near.no_coordinates": "{table}에는 좌표 컬럼(위도·경도)이 없어 거리를 잴 수 없습니다.",
+    "near.table": (
+        "가까운지는 세는 테이블({counted})의 행으로만 봅니다: {table}의 행으로 정의한 관계입니다."
+    ),
     "over.aggregation": "{measure}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다.",
     "over.measures": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다.",
     "over.period": (

@@ -326,6 +326,23 @@ class BoundRowsIn:
 
 
 @dataclass(frozen=True)
+class BoundNear:
+    """The counted rows near a row of `other` (spec Near): the counted row's coordinates
+    (`mine`: latitude, longitude) within `within_m` metres of an `other` row's (`theirs`),
+    the other rows read by their rules (I10) and conditions, on its newest partition."""
+
+    source: SpecPath
+    other: BoundTable
+    mine: tuple[BoundColumn, BoundColumn]
+    theirs: tuple[BoundColumn, BoundColumn]
+    filters: tuple[BoundPredicate, ...]
+    rules: tuple[BoundRule, ...]
+    within_m: float
+    inclusive: bool
+    present: bool
+
+
+@dataclass(frozen=True)
 class BoundDuring:
     """Definition table during: the counted rows inside another table's periods, of the same
     subject. `rows`: the period rows, tied and read as a rows_in's other rows are (its rules, its
@@ -582,6 +599,8 @@ class BoundSpec:
     windows: tuple[BoundWindow, ...] = ()
     # The counted rows inside another table's periods (definition table during).
     during: BoundDuring | None = None
+    # The question's rows near another table's (spec Near).
+    near: tuple[BoundNear, ...] = ()
     # Of a question over an inner one, the inner rows its ranked figures count (definition table
     # over.top_share).
     top_share: BoundTopShare | None = None

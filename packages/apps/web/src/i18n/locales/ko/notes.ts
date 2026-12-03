@@ -147,6 +147,9 @@ export default {
     undated:
       "'{{term}}' 정의의 '{{other}} {{days}}일' 조건은 날짜를 읽을 컬럼을 알 수 없어 반영하지 않았습니다.",
     unplaced: "'{{term}}' 정의 중 데이터에 없는 조건({{parts}})은 반영하지 않았습니다.",
+    near: "'{{term}}'은(는) 정의대로 {{target}}에서 {{within}} 곳만 셌습니다.",
+    near_none: "'{{term}}'은(는) 정의대로 {{target}}에서 {{within}} 곳이 없는 것만 셌습니다.",
+    near_answered: "'{{term}}' 정의의 '{{part}}'은(는) 답한 대로 {{metres}}m로 셌습니다.",
   },
   rows_in: {
     range_partial:
@@ -176,6 +179,14 @@ export default {
       '고른 소속 전체로는 중복 없이 {{distinct}}건입니다. 소속별 건수를 더하면 {{summed}}건으로, 여러 소속에 함께 든 건은 소속마다 셌습니다.',
     has: '{{other}}에{{later}} 행이 있는 {{subject}}만 셌습니다.',
     lacks: '{{other}}에{{later}} 행이 없는 {{subject}}만 셌습니다.',
+  },
+  near: {
+    at_most: '직선 거리 {{metres}}m 이내',
+    less_than: '직선 거리 {{metres}}m 미만',
+    has: '{{other}}이(가) {{within}}에 있는 행만 셌습니다.',
+    lacks: '{{other}}이(가) {{within}}에 하나도 없는 행만 셌습니다.',
+    no_place:
+      '{{rows}}의 좌표({{lat}}, {{lng}})가 비었거나 위도·경도의 범위를 벗어난 행은 가까운지 알 수 없어 뺐습니다.',
   },
   period: {
     data_year: '연도 없이 말한 {{asked}}은(는) 데이터가 있는 {{year}}년으로 읽었습니다.',

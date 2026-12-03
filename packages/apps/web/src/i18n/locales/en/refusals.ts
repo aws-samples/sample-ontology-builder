@@ -159,6 +159,14 @@ export default {
   'metric.rule_only':
     "Metric {{metric}} only counts rows excluded by a rule (rows where {{column}} = '{{value}}' are excluded from all figures), so it is always 0 under that rule. To count these rows, change the rule's scope in the knowledge.",
   'metric.unknown': 'Unknown metric: {{metric}}',
+  'near.distance':
+    "A distance of {{distance}} m cannot be measured (more than 0 and less than a quarter of the earth's circumference).",
+  'near.filter_table':
+    "Conditions of the near rows are on their own table's ({{other}}) columns only: {{table}}.",
+  'near.no_coordinates':
+    '{{table}} has no coordinate columns (latitude, longitude), so no distance can be measured.',
+  'near.table':
+    "Nearness is read of the counted table's ({{counted}}) rows only: the relation is defined of the rows of {{table}}.",
   'over.aggregation':
     "{{measure}}: how to combine the step's results again could not be decided, so it was not calculated.",
   'over.measures': 'The inner query must contain measures to aggregate, without derived values.',

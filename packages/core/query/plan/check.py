@@ -68,6 +68,7 @@ from core.query.plan.nodes import (
     Meet,
     MembershipRows,
     MembershipTotals,
+    Nearby,
     Output,
     Part,
     PartitionWindow,
@@ -192,7 +193,7 @@ def _scopes(plan: Part) -> Iterable[Part]:
     """The plan's own reading, then each reading below it apart from it (walk_own)."""
     yield plan
     for n in walk(plan):
-        if isinstance(n, SemiJoin | InnerRows | Pick):
+        if isinstance(n, SemiJoin | InnerRows | Pick | Nearby):
             yield from children(n)
         elif isinstance(n, MembershipRows):
             yield from n.lookups
@@ -462,7 +463,7 @@ def check_i5(plan: Part) -> None:
 def check_i10(plan: Part, spec: BoundSpec) -> None:
     """Rows elsewhere are read by their table's rules: every rule of the other table a
     rows_in reads is a rule Filter of its rows (I10)."""
-    for s in (n for n in walk(plan) if isinstance(n, SemiJoin | Pick)):
+    for s in (n for n in walk(plan) if isinstance(n, SemiJoin | Pick | Nearby)):
         kept = {n.predicate for n in walk(s.other) if isinstance(n, Filter) and n.scope == "rule"}
         missing = [r for r in spec.rules_of(s.table.id) if r not in kept]
         if missing:
@@ -488,6 +489,7 @@ PLACE: dict[type[Part], int | None] = {
     JoinPeriods: 1,
     Filter: 1,
     SemiJoin: 1,
+    Nearby: 1,
     Pick: 1,
     PointAt: 1,
     InWindow: 1,
@@ -889,7 +891,7 @@ def changes_meaning(n: Part) -> bool:
         if isinstance(n.predicate, InPeriod | AnyInPeriod):
             return True
         p = n.predicate
-        if isinstance(p, SemiJoin):
+        if isinstance(p, SemiJoin | Nearby):
             return True
         return isinstance(p, BoundPredicate) and keeps_null(p)
     if isinstance(n, GrainKey) and n.presence is not None:

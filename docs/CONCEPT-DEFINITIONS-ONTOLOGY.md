@@ -107,7 +107,7 @@ kept on a qualified restriction node (`kn:threshold 300; kn:unit "m"`), read by 
 and by SHACL, and documented as an annotation for OWL tools.
 
 A relation is defined before any data can realize it: realizing 근처 needs coordinates and
-a distance, which is a separate step (§7).
+a distance, which is a separate step (§7, relations realized by the data).
 
 ## 5. Asking what was left unstated
 
@@ -167,8 +167,23 @@ uses, in `read_meaning`, before the plan compiles it.
   (`named`, wide on purpose), goes to no Ontop or model SQL path (`answer._held`,
   `defined.paths`): they read no definition.
 
-A realization of a relation (e.g. 근처 as distance over two coordinate columns) is a later,
-separate piece: a relation's binding to columns, reviewed like a join.
+- **Relations realized by the data** (2026-12-02, `core/query/defined_near.py`): a relation
+  a person realized between two tables (`RelationType.realizations`, kind `distance_within`,
+  set by the `relation.realize` change, reviewed like a join; both tables of one source, each
+  with coordinates, `TableKnowledge.geo`, found by `analysis/geo.py` when a table holds one
+  latitude/longitude pair) is computed: a use is the rows near the target's (`QuerySpec.near`,
+  plan node `Nearby`, `plan/near.py`): EXISTS a target row within the use's distance,
+  straight-line on the sphere (Athena's `ST_Distance` of `to_spherical_geography` points, a
+  box on latitude and longitude first), near none (`NOT EXISTS`) for "at least so far" and
+  for the complement; rows of no place are neither, and said so. The target is rows of a
+  table, never an individual of its own: a defined concept's table and conditions, a
+  concept's identity table, or a named thing said by the use's conditions on the target's
+  table (`DefinitionRelation.conditions`, "brand = 이마트"). "Together with X and Y" is two
+  uses ANDed. A use stating no distance is asked at question time (clarification kind
+  `value`, unit m), never filled by a default; the answer is used for that question and kept
+  with the spec. Only on the question's whole (not one figure, not an inner query); a
+  relation not realized, or not realizable (no coordinates, two sources, a unit not of
+  length, "exactly so far"), is undecidable with its reason.
 
 ## 8. Publishing
 

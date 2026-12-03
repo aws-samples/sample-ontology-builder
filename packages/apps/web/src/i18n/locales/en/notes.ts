@@ -144,6 +144,10 @@ export default {
       "The '{{other}}, {{days}} days' part of the definition of '{{term}}' was not applied: no column tells the days of its rows.",
     unplaced:
       "The conditions of the definition of '{{term}}' that are not in the data ({{parts}}) were not applied.",
+    near: "'{{term}}' was counted as defined: only places with {{target}} {{within}}.",
+    near_none: "'{{term}}' was counted as defined: only places with no {{target}} {{within}}.",
+    near_answered:
+      "The '{{part}}' of the definition of '{{term}}' was counted as answered: {{metres}} m.",
   },
   rows_in: {
     range_partial:
@@ -175,6 +179,14 @@ export default {
       'Across the chosen groups there are {{distinct}} distinct items. The group counts add up to {{summed}}, because an item in several chosen groups is counted once in each.',
     has: 'Counted only {{subject}} with rows in {{other}}{{later}}.',
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
+  },
+  near: {
+    at_most: 'within {{metres}} m in a straight line',
+    less_than: 'less than {{metres}} m away in a straight line',
+    has: 'Counted only rows with {{other}} {{within}}.',
+    lacks: 'Counted only rows with no {{other}} {{within}}.',
+    no_place:
+      'Rows of {{rows}} whose coordinates ({{lat}}, {{lng}}) are empty or out of the latitude and longitude ranges were left out: whether they are near is not known.',
   },
   period: {
     data_year: '{{asked}}, said without a year, was read as {{year}}, the year the data holds.',

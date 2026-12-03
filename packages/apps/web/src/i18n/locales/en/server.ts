@@ -1155,6 +1155,14 @@ export default {
     'Delete the relations that refer to the concept first: {{value0}}',
   '같은 개념끼리는 합칠 수 없습니다.': 'A concept cannot be merged with itself.',
   '이미 있는 관계 {{value0}}': 'Relation {{value0}} already exists',
+  '{{value0}}: 좌표 컬럼(위도·경도)이 없어 거리를 잴 수 없습니다':
+    '{{value0}}: no coordinate columns (latitude, longitude), so no distance can be measured',
+  '{{value0}}: {{value1}}와(과) {{value2}}은(는) 서로 다른 소스의 테이블이라 한 질의로 거리를 잴 수 없습니다':
+    '{{value0}}: {{value1}} and {{value2}} are tables of different sources, so one query cannot measure their distance',
+  '{{value0}}: {{value1}}와(과) {{value2}} 사이의 실현이 이미 있습니다':
+    '{{value0}}: a realization between {{value1}} and {{value2}} already exists',
+  '{{value0}}: {{value1}}와(과) {{value2}} 사이의 실현이 없습니다':
+    '{{value0}}: no realization between {{value1}} and {{value2}}',
   '없는 관계 {{value0}}': 'No relation {{value0}}',
   '변경 {{value0}}: {{value1}}': 'Change {{value0}}: {{value1}}',
   '다른 프로젝트의 의미 결정을 적용할 수 없습니다.':

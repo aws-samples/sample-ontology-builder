@@ -58,6 +58,16 @@ class TermLearning:
                 source=source,
                 added_by=holder.asked_by,
             )
+        if now and clarification.kind == "value":
+            # A number asked in a unit (a distance a definition left unstated: defined_near):
+            # its words as written, read by the code, never by a model.
+            return TermKnowledge(
+                term=clarification.term,
+                meaning=(reply.text or "").strip(),
+                source=source,
+                added_by=holder.asked_by,
+                added_at=holder.asked_at,
+            )
         if now:
             return term_from_text(
                 clarification,

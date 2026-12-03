@@ -67,6 +67,7 @@ from core.query.plan.lower_values import (
     in_period,
     typed,
 )
+from core.query.plan.near import lowered as near_lowered
 from core.query.plan.nodes import (
     MEMBERSHIP_DISTINCT,
     MEMBERSHIP_PAIRS,
@@ -94,6 +95,7 @@ from core.query.plan.nodes import (
     Meet,
     MembershipRows,
     MembershipTotals,
+    Nearby,
     PartitionWindow,
     Pick,
     Pin,
@@ -143,6 +145,8 @@ def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
         return _presence(q, p)
     if isinstance(p, InWindow):
         return _in_window(q, p)
+    if isinstance(p, Nearby):
+        return near_lowered(q, p, _rows)
     raise PlanBug("bug.node", node="Filter", detail=f"no lowering for {type(p).__name__}")
 
 

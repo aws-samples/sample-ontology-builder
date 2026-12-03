@@ -7,7 +7,7 @@ Existing spec/knowledge objects are passed through, not copied into a second mod
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -154,6 +154,8 @@ class MeaningReading:
     # A defined concept the data cannot decide, or whose complement the spec cannot say
     # (query/defined_concepts.Refused): the question is refused, no later path asked.
     refused: Refused | None = None
+    # A distance a defined concept left unstated (query/defined_near): asked of the person.
+    asking: Clarification | None = None
 
 
 def read_meaning(
@@ -161,14 +163,18 @@ def read_meaning(
     period: PeriodReading,
     today: date,
     question: str,
+    answered: Sequence[Mapping[str, str]] = (),
 ) -> MeaningReading:
     from core.query.defined_concepts import with_definitions
 
     # The concepts people defined, counted as defined: its days resolved, before the reading.
-    defined = with_definitions(snapshot, period.spec, question, today)
-    if defined.refused is not None:
+    defined = with_definitions(snapshot, period.spec, question, today, answered)
+    if defined.refused is not None or defined.asking is not None:
         return MeaningReading(
-            SenseReading(defined.spec), (*period.notes, *defined.notes), defined.refused
+            SenseReading(defined.spec),
+            (*period.notes, *defined.notes),
+            defined.refused,
+            defined.asking,
         )
     spec, aged = age_reference(snapshot, defined.spec, question, today)
     spec = settle(snapshot, spec)

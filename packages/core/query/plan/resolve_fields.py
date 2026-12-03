@@ -62,6 +62,7 @@ from core.query.plan.bound import (
     TimelessMeasure,
 )
 from core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
+from core.query.plan.near import bound_near
 from core.query.plan.periods import (
     bucket_start,
     check_quote,
@@ -863,6 +864,10 @@ def _one(
     windows = tuple(
         _window(snapshot, base, w, f"windows[{i}]", named) for i, w in enumerate(spec.windows)
     )
+    near = tuple(bound_near(snapshot, base, n, f"near[{i}]") for i, n in enumerate(spec.near))
+    rules = dict(_rules_read(snapshot, counted, presences, measures, dimensions, windows))
+    for n in near:
+        rules.setdefault(n.other.id, n.rules)
     asked = [
         (p.other.id, p.subject.id, p.filters, p.later, p.span, p.period, p.having, p.present)
         for p in presences
@@ -893,7 +898,7 @@ def _one(
         dimensions=dimensions,
         filters=filters,
         period=period,
-        rules=_rules_read(snapshot, counted, presences, measures, dimensions, windows),
+        rules=tuple(rules.items()),
         top=spec.top.n if spec.top else None,
         lowest=bool(spec.top and spec.top.lowest),
         offset=spec.offset,
@@ -904,6 +909,7 @@ def _one(
         rows_in=presences,
         windows=windows,
         during=during,
+        near=near,
     )
 
 

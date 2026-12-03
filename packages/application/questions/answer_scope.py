@@ -250,6 +250,8 @@ COMPUTED_SPEC = frozenset(
         "during",
         "windows",
         "rows_in",
+        # The rows near another table's (its conditions and table are its SQL's reads).
+        "near",
         "top_per_group",
         "top_share",
         "compare",
@@ -441,6 +443,11 @@ COMPUTED_NOTES = frozenset(
         "rows.hidden_rule",  # names nothing
         "membership.has",
         "membership.lacks",
+        "near.at_most",  # phrases said inside near.has, near.lacks
+        "near.less_than",
+        "near.has",
+        "near.lacks",
+        "near.no_place",
         "rows_in.within",
         "rows_in.ever",
         "rows_in.latest",
@@ -599,6 +606,9 @@ SAID_NOTES = frozenset(
         # A concept people defined, named by its word as a default filter's term is
         # (query/defined_concepts.py): counted as defined, or what of it was not.
         "defined.conditions",
+        "defined.near",
+        "defined.near_none",
+        "defined.near_answered",
         "defined.empty",
         "defined.excluded",
         "defined.unlisted",

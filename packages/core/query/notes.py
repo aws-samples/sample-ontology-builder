@@ -175,6 +175,9 @@ KO = {
         "{other}의 자료는 {newest}까지라, "
         "'{term}' 정의의 기간 중 그 뒤의 날에는 행이 없는 것으로 셌습니다."
     ),
+    "defined.near": "'{term}'은(는) 정의대로 {target}에서 {within} 곳만 셌습니다.",
+    "defined.near_none": "'{term}'은(는) 정의대로 {target}에서 {within} 곳이 없는 것만 셌습니다.",
+    "defined.near_answered": "'{term}' 정의의 '{part}'은(는) 답한 대로 {metres}m로 셌습니다.",
     "defined.unplaced": ("'{term}' 정의 중 데이터에 없는 조건({parts})은 반영하지 않았습니다."),
     "rows_in.own_period": "{other}의 행은 질문 기간과 따로 {start}~{end}의 것만 봤습니다.",
     "rows_in.period_partial": (
@@ -195,6 +198,15 @@ KO = {
         "잡힐 수 있습니다."
     ),
     "membership.lacks": "{other}에{later} 행이 없는 {subject}만 셌습니다.",
+    # The rows near another table's (plan/near.py), the distance a phrase said inside.
+    "near.at_most": "직선 거리 {metres}m 이내",
+    "near.less_than": "직선 거리 {metres}m 미만",
+    "near.has": "{other}이(가) {within}에 있는 행만 셌습니다.",
+    "near.lacks": "{other}이(가) {within}에 하나도 없는 행만 셌습니다.",
+    "near.no_place": (
+        "{rows}의 좌표({lat}, {lng})가 비었거나 위도·경도의 범위를 벗어난 행은 가까운지 알 수 "
+        "없어 뺐습니다."
+    ),
     "window.rows": "{window}인 행만 셌습니다.",
     "window.rows_partial": (
         "{window}인 행만 셌습니다. 그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."
