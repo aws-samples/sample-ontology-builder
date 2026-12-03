@@ -28982,6 +28982,18 @@
       ],
       "title": "Divide By"
      },
+     "denominator_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "all_rows"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Denominator Scope"
+     },
      "time_semantics": {
       "anyOf": [
        {
