@@ -907,6 +907,24 @@ def test_columns_of_two_tables_holding_the_same_values_are_one_breakdown():
     ]
 
 
+def test_a_word_many_tables_name_columns_with_is_a_kind_and_makes_no_axis():
+    # Every table has a *_type column of the same few codes: the word says what kind of
+    # column each is, measured from the schema's names, and binds none of them.
+    codes = ["A", "B", "C"]
+    tables = [
+        table(
+            name,
+            [
+                column(f"{name}_id", [f"{name[0]}{i}" for i in range(30)]),
+                column(f"{word}_type", codes, counts=[10, 10, 10]),
+            ],
+            rows=30,
+        )
+        for name, word in (("orders", "pay"), ("items", "unit"), ("users", "member"))
+    ]
+    assert discover(tables, {}, no_query, measure=False).shared_axes == []
+
+
 def _measured(db, rel, markers=None):
     """The relationship as fanout_sql measures it, run on DuckDB (read as Athena's SQL),
     and judged."""
