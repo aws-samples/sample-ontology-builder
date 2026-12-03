@@ -109,11 +109,12 @@ def test_two_tables_sharing_the_suffix_are_enough_to_learn_it_and_a_true_referen
     assert found == {("mbr", "usr_no", "usr", "usr_no")}
 
 
-def test_a_reference_by_an_abbreviation_of_its_parent_is_not_read_and_was_not_before():
-    # cust_no of orders is customer's customer_no to a reader; neither the suffix before
-    # this rule nor the prefix now reads the abbreviation (a table's prefix is read
-    # only as up to three of its letters, l_orderkey of lineitem). Recorded: no join,
-    # rather than one by the suffix alone.
+def test_a_reference_by_an_abbreviation_of_its_parent_table_is_read_as_naming_it():
+    # cust_no of orders is customer's customer_no to a reader. The suffix alone does not
+    # say so, nor the prefix (a table's prefix is read only as up to three of its
+    # letters, l_orderkey of lineitem); what comes before the suffix, a contraction of
+    # the customer table's name, does (link_keys.abbreviated_reference). Joined, and
+    # not by the suffix alone: an abbreviation of no table joins nothing.
     db = duckdb.connect()
     db.execute("SET threads = 1")
     db.execute("CREATE SCHEMA tpch")
@@ -126,4 +127,8 @@ def test_a_reference_by_an_abbreviation_of_its_parent_is_not_read_and_was_not_be
         "(hash(i, 'c') % 800 + 1)::BIGINT AS cust_no FROM range(6000) t(i)"
     )
 
-    assert not {j for j in joins(db) if j[1] == "cust_no"}
+    assert {j for j in joins(db) if j[1] == "cust_no"} == {
+        ("orders", "cust_no", "customer", "customer_no")
+    }
+    db.execute("ALTER TABLE tpch.orders RENAME COLUMN cust_no TO vend_no")
+    assert not {j for j in joins(db) if j[1] == "vend_no"}
