@@ -5,7 +5,7 @@ a shared value domain; two dense sequences tied by nothing but their values are 
 unconfirmed (part of link).
 """
 
-import re
+import itertools
 from collections import defaultdict
 from collections.abc import Sequence
 from typing import Literal
@@ -724,27 +724,39 @@ def composites(
     return relationships
 
 
-# What a name ends in when it is a document's identifier (invoice_no, ticket_id,
-# claimNumber), and when it is a row's number within one (line_no, item_seq): a line's
-# key is named so in both tables; a model, an address, a count or a flag held alike is not.
-_IDENTIFIER_SUFFIXES = frozenset({"id", "no", "key", "number", "num"})
-_ROW_NUMBER_SUFFIXES = frozenset({"no", "number", "num", "seq", "sn"})
-
-
-def _suffix(name: str) -> str:
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower().rsplit("_", 1)[-1]
+# A row's number within a document: its last number held by at most this share of the
+# rows its first is (every document has a line 1, fewer a line 7).
+LAST_NUMBER_SHARE = 0.75
 
 
 def _numbers_rows(column: Column) -> bool:
-    """Whether the column numbers rows within something else: named as a number
-    (_ROW_NUMBER_SUFFIXES), integers counted from 0 or 1, filling their range, repeated
-    (a line's number within its invoice: 1 to 7)."""
-    if _suffix(column.name) not in _ROW_NUMBER_SUFFIXES:
-        return False
+    """Whether the column numbers rows within something else, as its values show:
+    integers counted from 0 or 1, filling their range, repeated, and each number held by
+    no more rows than the one before it (within a sample's spread, two standard
+    deviations), the last by fewer than the first (LAST_NUMBER_SHARE): every invoice has
+    a line 1, fewer a line 2. A level, a size or a code numbered alike (0 to 100, each
+    as often) holds its numbers about evenly."""
     if column.unique or not _numeric(column) or not _dense(column):
         return False
-    numbers = [int(v.value) for v in column.profile.values if v.value.lstrip("-").isdigit()]
-    return bool(numbers) and min(numbers) in (0, 1)
+    counts: dict[int, int] = {}
+    for v in column.profile.values:
+        if v.value.lstrip("-").isdigit():
+            counts[int(v.value)] = v.count
+    if len(counts) < 2 or min(counts) not in (0, 1):
+        return False
+    held = [counts[n] for n in sorted(counts)]
+    falls = all(b <= a + 2 * a**0.5 + 1 for a, b in itertools.pairwise(held))
+    return falls and held[-1] <= LAST_NUMBER_SHARE * held[0]
+
+
+def _one_per_number(identifier: Column, number: Column) -> bool:
+    """Whether the identifier's values repeat, row for row, no more often than a
+    document's rows are numbered: its sampled rows per value at most the number's
+    largest (an invoice of seven lines at most has no more than seven rows; a model's
+    code held by a hundred rows each is no document)."""
+    numbers = [int(v.value) for v in number.profile.values if v.value.lstrip("-").isdigit()]
+    seen = identifier.profile
+    return bool(numbers) and seen.non_null <= (max(numbers) + 1) * max(seen.distinct, 1)
 
 
 def line_keys(
@@ -759,8 +771,9 @@ def line_keys(
     number of the row within it (the line's), both named alike in the child. Between
     large tables too, which composites leaves alone: the identifier holds many values
     (PARTIAL_PARENT_KEYS) whose names agree, not a code shared by chance, and the
-    measurement decides whether the two key the parent. Both are named for what they are
-    (_IDENTIFIER_SUFFIXES, _ROW_NUMBER_SUFFIXES). A reference table's composites
+    measurement decides whether the two key the parent. Both are what their values show:
+    the number numbers rows (_numbers_rows), and the identifier repeats no more often
+    than the number counts (_one_per_number). A reference table's composites
     are composites'. Neither parent column is a reference itself (`keyed`: a child of
     another table's key, an item or a store each line names): references alike in
     two tables name the same rows elsewhere, not each other's. One per pair of tables,
@@ -774,7 +787,6 @@ def line_keys(
         if (
             parent.table_id in reference
             or child.days
-            or _suffix(parent.name) not in _IDENTIFIER_SUFFIXES
             or parent.distinct < PARTIAL_PARENT_KEYS
             or str(parent) in refers
             or not names_agree(child, parent, own)
@@ -786,6 +798,7 @@ def line_keys(
                 or str(number) in refers
                 or number.distinct >= parent.distinct
                 or not _numbers_rows(number)
+                or not _one_per_number(parent, number)
             ):
                 continue
             mine = next(
