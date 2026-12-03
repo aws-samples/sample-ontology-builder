@@ -99,6 +99,20 @@ def every_of(scopes: Sequence[StatedScope]) -> list[str]:
     return [s.of for s in scopes if s.reading == "every" and s.kind == "value"]
 
 
+def every_part(scopes: Sequence[StatedScope]) -> bool:
+    """Whether every part of a population kept in tables apart is asked for at once ("전체
+    지역", "all regions")."""
+    return any(s.reading == "every" and s.kind == "part" for s in scopes)
+
+
+def part_named(mark: str, scopes: Sequence[StatedScope]) -> bool:
+    """Whether `mark` (a part's or a service's name or abbreviation: "us", "eu") is named."""
+    return any(
+        s.reading == "named" and s.kind in ("part", "service") and _names(s.of, mark)
+        for s in scopes
+    )
+
+
 def every_service(scopes: Sequence[StatedScope]) -> bool:
     """Whether every service is asked for at once ("서비스별", "all services")."""
     return any(s.reading == "every" and s.kind == "service" for s in scopes)

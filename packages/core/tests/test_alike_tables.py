@@ -113,25 +113,44 @@ def test_scope_options_translate_host_text_without_changing_references(language,
 
 
 @pytest.mark.parametrize(
-    ("mark", "question", "named"),
+    ("mark", "question", "named", "read"),
     [
-        ("us", "us 고객 수", True),  # Hangul: a Latin two-letter word is an abbreviation
-        ("eu", "eu 단말 수", True),
-        ("us", "US 리전 단말", True),
-        ("us", "Show US device count", True),  # capitals, before the pronoun check
-        ("us", "Give US region device count", True),
-        ("us", "SHOW US THE DEVICE COUNT", False),  # all capitals: the case says nothing
-        ("us", "Tell us region device totals", False),  # the pronoun before a region word
-        ("us", "us devices count", True),
-        ("us", "Us device count", True),
-        ("eu", "eu devices", True),  # no English word
-        ("us", "show us the device count", False),  # the pronoun
-        ("us", "tell us how many devices", False),
-        ("us", "devices for us", False),
-        ("in", "devices in total", False),  # an English word in lower case
+        ("us", "us 고객 수", True, ""),  # Hangul: a Latin two-letter word is an abbreviation
+        ("eu", "eu 단말 수", True, ""),
+        ("us", "US 리전 단말", True, ""),
+        ("us", "Show US device count", True, ""),  # capitals
+        ("us", "Give US region device count", True, ""),
+        ("us", "SHOW US THE DEVICE COUNT", False, ""),  # all capitals: the case says nothing
+        ("us", "Tell us region device totals", False, ""),  # lower case, read as no name
+        # Lower case in English: a name where the intent read it as one (stated_scopes).
+        ("us", "us devices count", True, "us devices"),
+        ("us", "Us device count", True, "Us device"),
+        ("eu", "eu devices", True, "eu devices"),
+        ("us", "us devices count", False, ""),
+        ("us", "show us the device count", False, ""),  # the pronoun: no name read
+        ("us", "devices for us", False, "us region"),  # a quote the question does not hold
+        ("in", "devices in total", False, ""),
     ],
 )
-def test_a_two_letter_mark_is_named_where_it_is_written_as_one(mark, question, named):
+def test_a_two_letter_mark_is_named_where_it_is_written_as_one(mark, question, named, read):
+    """A two-letter mark counts written in capitals or in Hangul text; in lower case only
+    where the intent read it as a name (a part named, with its quote), never by a list of
+    the English words it may be."""
     from core.query.alike_tables import _mentioned
+    from core.query.spec import StatedScope
+    from core.query.stated_scopes import reading
 
-    assert _mentioned(mark, question.lower(), question) is named
+    scopes = [StatedScope(reading="named", of=mark, kind="part", quote=read)] if read else []
+    with reading(scopes):
+        assert _mentioned(mark, question.lower(), question) is named
+
+
+def test_a_lower_case_mark_in_english_is_left_to_the_intent_before_any_spec():
+    """ "eu" in an English sentence may be a member's mark or a word: before the intent reads
+    it, no early question back is decided on its absence."""
+    from core.query.alike_tables import _unread_mark
+
+    assert _unread_mark("eu", "show eu licences")
+    assert not _unread_mark("eu", "show EU licences")  # capitals: a mark already
+    assert not _unread_mark("eu", "eu 라이선스")  # Hangul: a mark already
+    assert not _unread_mark("eu", "show licences")  # not written
