@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 from application.knowledge.answer_fix import candidates, draft_fix
@@ -196,3 +197,18 @@ def test_a_fix_may_name_a_column_of_a_table_the_answer_did_not_read():
     assert list(candidates(wider, QUESTION).tables.values()) == ["dw.sales", "dw.film"]
     # The answer's own metrics only: a table shown for a fix brings none of its own.
     assert "dw.other.visits" not in candidates(wider, QUESTION).metrics.values()
+
+
+def test_the_filler_is_told_the_language_the_person_wrote_in():
+    _, model = drafted("term", {}, note="A family film is one rated G or PG.")
+    sent = json.loads(model.asked[0]["messages"][0]["content"][0]["text"])
+    assert sent["reader_language"]["language"] == "English"
+    _, model = drafted("term", {}, note="가족 영화는 G나 PG 등급이에요.")
+    assert "reader_language" not in json.loads(model.asked[0]["messages"][0]["content"][0]["text"])
+
+
+def test_with_no_note_the_filler_says_it_in_the_screen_s_language():
+    model = Fake({})
+    draft_fix(SNAPSHOT, QUESTION, "term", "", model, "m", now=NOW, by="a", language="en")
+    sent = json.loads(model.asked[0]["messages"][0]["content"][0]["text"])
+    assert sent["reader_language"]["language"] == "English"

@@ -216,14 +216,37 @@ def _keyed(value: Any, keys: dict[str, str]) -> Any:
     return value
 
 
-def _context(question: Question, found: Candidates, kind: Kind, note: str) -> str:
+def _context(
+    question: Question,
+    found: Candidates,
+    kind: Kind,
+    note: str,
+    base: str = "ko",
+    screen: str | None = None,
+) -> str:
+    from core.knowledge.forms import question_language
+    from core.query.asked_words import READER, reader_payload
+
     answer = question.answer
     keys = {i: k for k, i in [*found.metrics.items(), *found.tables.items()]}
+    # Said to the person in the language they wrote the note in; with no note, the
+    # screen's (else the question's).
+    said = (
+        question_language(note, base)
+        if note.strip()
+        else screen or question_language(question.question, base)
+    )
+    reading = READER.set(said)
+    try:
+        language = reader_payload()
+    finally:
+        READER.reset(reading)
     return json.dumps(
         {
             "kind": kind,
             "question": question.question,
             "note": note,
+            **language,
             "answer": {
                 "message": (answer.message if answer else "")[:2000],
                 "spec": _keyed(answer.spec.model_dump(mode="json", exclude_none=True), keys)
@@ -353,6 +376,7 @@ def draft_fix(
     *,
     now: Any,
     by: str,
+    language: str | None = None,
 ) -> FixDraft:
     """The form of `kind` filled from the answer; empty changes when Claude chose nothing
     the knowledge holds (the person fills it)."""
@@ -362,7 +386,18 @@ def draft_fix(
     response = client.converse(
         modelId=model_id,
         system=[{"text": system()}],
-        messages=[{"role": "user", "content": [{"text": _context(question, found, kind, note)}]}],
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "text": _context(
+                            question, found, kind, note, snapshot.base_language, language
+                        )
+                    }
+                ],
+            }
+        ],
         toolConfig={
             "tools": [
                 {

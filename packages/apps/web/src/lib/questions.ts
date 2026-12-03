@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 import type { Change } from './knowledge';
 import { locale } from '../i18n';
 import type { Note } from './notes';
@@ -435,7 +436,8 @@ export const questionsApi = {
   fix: (projectId: string, questionId: string, body: { kind: FixKind; note: string }) =>
     request<FixDraft>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/fix`, {
       method: 'POST',
-      body: JSON.stringify(body),
+      // The screen's language: what the filler says, when the note does not tell one.
+      body: JSON.stringify({ ...body, language: screenLanguage() }),
     }),
   /** The confirmed answers' examples, and those no reference case is kept for. */
   verified: (projectId: string) =>
@@ -466,3 +468,9 @@ export type FixDraft = {
   /** The kind that fits instead, when this one has nothing to fix. */
   suggested?: FixKind | null;
 };
+
+/** The screen's language as the API names languages (ko, en, ja); none for another. */
+function screenLanguage(): 'ko' | 'en' | 'ja' | undefined {
+  const said = (i18n.resolvedLanguage ?? i18n.language ?? '').slice(0, 2);
+  return said === 'ko' || said === 'en' || said === 'ja' ? said : undefined;
+}

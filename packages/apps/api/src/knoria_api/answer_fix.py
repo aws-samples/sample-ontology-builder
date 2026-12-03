@@ -4,6 +4,7 @@ changes go into the person's draft, reviewed with their impact (knowledge_impact
 `focus`) and applied or proposed like every edit."""
 
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -25,6 +26,8 @@ class FixInput(BaseModel):
     kind: Kind
     # What the person saw is wrong, in their words (optional): read before the answer.
     note: str = Field(default="", max_length=1000)
+    # The screen's language: what the filler says when the note tells none.
+    language: Literal["ko", "en", "ja"] | None = None
 
 
 @router.post("/{question_id}/fix")
@@ -58,4 +61,5 @@ def fix(
         runner.model_id,
         now=datetime.now(UTC),
         by=principal.sub,
+        language=body.language,
     )
