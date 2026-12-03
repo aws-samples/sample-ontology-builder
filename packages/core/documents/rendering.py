@@ -49,7 +49,9 @@ def combine_rendering(
             update={
                 "index": mapping[segment.index],
                 "origin": "rendered" if converted else segment.origin,
-                "issues": [issue for issue in segment.issues if "렌더링이 필요" not in issue],
+                # The issues its reader marked a page rendering resolves (Segment.render_resolves).
+                "issues": [i for i in segment.issues if i not in segment.render_resolves],
+                "render_resolves": [],
             }
         )
         for segment in kept

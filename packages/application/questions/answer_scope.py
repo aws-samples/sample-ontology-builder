@@ -218,6 +218,7 @@ COMPUTED_ANSWER = frozenset(
         "billed_bytes",
         "read",
         "plan_crash",  # never served at all (question_store.stored_json)
+        "said",  # never served at all (in-process: claims held to the SQL and rows)
         "spec",  # its computed fields alone, below
         "estimate",  # with the spec it estimates
     }
@@ -266,6 +267,8 @@ SAID_SPEC = frozenset(
         # An author's requested population can name a table the failed query never read.
         "records_from",
         "reason",
+        # What the reason claims, quoted (query/said.py): its words, as the reason.
+        "said",
         "chat",
         "unsupported",
         "used_terms",

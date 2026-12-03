@@ -127,7 +127,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     assert "Write the period the question asks" in intent.system()
     assert (
         hashlib.sha256(intent.system_all().encode()).hexdigest()
-        == "23c20ab1393580c6d672840aee4a0fdf95bf002bc011fbd63b3c25a47e6440a7"
+        # Repinned 2026-12-03: the rule that a reason's claims are said in `said`, quoted
+        # (query/semantics/said.md), so the code holds them to the SQL, the measured days
+        # and the rows without reading the words for them (hardcoding audit B18-B23).
+        == "3ad054990797350c1a1854173233e15b72c1fb6947156c3f08ddc4f109f85cd2"
     )
 
 
@@ -158,6 +161,9 @@ def test_the_reason_is_asked_before_the_verdict():
         "sparql",
         "undefined",
         "time_axis",
+        # What the reason claims, quoted (said.py): after the verdict, which stays the
+        # reason's next field.
+        "said",
     ]
 
 

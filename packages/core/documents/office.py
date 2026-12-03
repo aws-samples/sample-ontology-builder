@@ -103,6 +103,9 @@ def read_word(data: bytes) -> Prepared:
                         issues=[
                             "차트 데이터·참조를 읽었습니다. 시각적 배치는 렌더링이 필요합니다."
                         ],
+                        render_resolves=[
+                            "차트 데이터·참조를 읽었습니다. 시각적 배치는 렌더링이 필요합니다."
+                        ],
                     )
                 )
     if not prepared.segments:
@@ -156,6 +159,7 @@ def enrich_slides(data: bytes, prepared: Prepared) -> Prepared:
                             text=text,
                             source_text=text,
                             issues=["도형·차트의 시각적 배치는 렌더링이 필요합니다."],
+                            render_resolves=["도형·차트의 시각적 배치는 렌더링이 필요합니다."],
                         )
                     )
     return prepared

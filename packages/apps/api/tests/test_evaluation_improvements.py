@@ -14,7 +14,7 @@ from application.documents.document_store import (
 from application.knowledge.evaluation_improvement_models import IndependentCandidate
 from application.knowledge.evaluation_models import CheckResult, EvaluationAnswer, ReferenceResult
 from application.projects.source_store import WarehouseCopyConfig
-from core.documents.model import DocumentStatement, Evidence, Segment
+from core.documents.model import DocumentStatement, Evidence, Segment, StatementShape
 from core.query.execution_trace import fingerprint
 from knoria_api.evaluation_improvement_sources import current_candidate
 from packages.apps.api.tests.test_project_graph import seed
@@ -60,6 +60,8 @@ def workbench(app, client, as_user, project):
                     term="Revenue",
                     text=text,
                     evidence=proof,
+                    # The reading said its shape: its word is no reader's own organization.
+                    shape=StatementShape(),
                 )
             ],
         }

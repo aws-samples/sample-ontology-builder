@@ -95,6 +95,7 @@ def resources():
                 )
             )
         ],
+        requester_relative=False,
     )
     return store, known, candidate
 
@@ -208,37 +209,31 @@ def test_stored_evidence_not_grader_hint_determines_confirmed_observation():
     assert report.diagnoses[0].primary_cause == "scope.selection_mismatch"
 
 
-@pytest.mark.parametrize(
-    "term",
-    [
-        "우리 회사",
-        "우리 회사(당사)",
-        "my company",
-        "our organization",
-        "OUR COMPANY",
-        "our organisation (tenant)",
-        "弊社の顧客ID",
-        "당사의 고객",
-        "당사는",
-        "자사의 계정",
-        "당사소속",
-        "자사시스템",
-    ],
-)
-def test_a_customer_id_from_other_questions_cannot_define_our_company_globally(term):
+# Whether a word names the reader's own organization is the document reading's to say
+# (StatementShape.requester_relative, carried on the candidate): the spellings the
+# parametrized cases here listed were a word list's (우리 회사, 당사, our company), removed.
+def test_a_customer_id_from_other_questions_cannot_define_our_company_globally():
     store, known, candidate = resources()
     evaluation = run()
-    candidate.changes[0].term.term = term
+    candidate.changes[0].term.term = "우리 회사"
     candidate.changes[0].term.meaning = "customer id from another reference question"
+    candidate.requester_relative = True
     with pytest.raises(ValueError, match="질문자 소속"):
         draft(store, evaluation, known, 0, candidate, split_cases(evaluation).generation)
 
 
-@pytest.mark.parametrize("term", ["해당사항 없음", "해당사항", "당사자", "투자사", "자사고"])
-def test_normal_terms_containing_requester_syllables_remain_valid(term):
+def test_a_term_its_reading_said_no_shape_of_waits_for_the_documents_new_reading():
     store, known, candidate = resources()
     evaluation = run()
-    candidate.changes[0].term.term = term
+    candidate.requester_relative = None
+    with pytest.raises(ValueError, match="다시 분석"):
+        draft(store, evaluation, known, 0, candidate, split_cases(evaluation).generation)
+
+
+def test_normal_terms_containing_requester_syllables_remain_valid():
+    store, known, candidate = resources()
+    evaluation = run()
+    candidate.changes[0].term.term = "당사자"
     candidate.changes[0].term.meaning = "해당사항이 없는 레코드를 구분하는 값이다."
     assert (
         draft(store, evaluation, known, 0, candidate, split_cases(evaluation).generation).state

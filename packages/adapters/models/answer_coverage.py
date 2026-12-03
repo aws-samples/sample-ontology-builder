@@ -1,7 +1,6 @@
 """A bounded coverage check for procedures, mixed requests and unfinished calculations."""
 
 import json
-import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -84,33 +83,34 @@ def planned_work(result: Any) -> dict[str, list[str]]:
     return found
 
 
-# A procedure is asked in procedure words: "절차", "하는 방법", "어떻게 … 하나요",
-# "단계별로", an ordinal step, prerequisites. A word for steps alone names levels as
-# often ("금액별 승인 단계": the approval tiers; "approval steps by amount"), and
-# "방법별" / "方法別" is a breakdown by a column, so neither is one.
-PROCEDURE = re.compile(
-    r"절차|방법(?!\s*별)|어떻게\s*(?:\S+\s*)?(?:하|해|합)|"
-    r"단계\s*별|\d+\s*단계|(?:첫|두|세|네|다음|이전|마지막)\s*(?:번째\s*)?단계|"
-    r"단계를\s*(?:밟|거)|"
-    r"사전\s*조건|준비\s*(?:해야|할|사항|요건|조건|물)|필수\s*(?:조건|요건)|선행\s*조건|"
-    r"prerequisite|precondition|prepar(?:e|ation)|requirements?\s+(?:before|for)|"
-    r"procedure|step[\s-]+by[\s-]+step|steps?\s+to\s+\w+|steps?\s+for\s+\w+ing\b|"
-    r"(?:what|which)\s+steps\b|(?:first|next|last|final)\s+step\b|step\s+\d|"
-    r"how\s+(?:do|does|can|should|to)\b|"
-    r"手順|方法(?!別)|どうやって|(?:する|れる)には|前提条件|事前に|準備"
-)
+# The final-answer tools whose input says whether the person asks for a procedure
+# (agent_models.BeginAnswerInput, answer_grounding.GroundedAnswer: procedure_asked).
+FINAL_CALLS = frozenset({"begin_answer", "compose_answer"})
+
+
+def procedure_asked(turn: Any) -> bool:
+    """Whether the agent, finishing its answer, said the person asks for a procedure (its
+    steps, their order, its prerequisites): read by the model that read the question, in
+    any language, never by its words here. An answer from documents that ended without a
+    final-answer tool said nothing of it: not known, so checked as one."""
+    finals = [call for call in turn.calls if call.name in FINAL_CALLS]
+    if not finals:
+        return bool(getattr(turn, "source_revisions", None))
+    return any((getattr(call, "arguments", None) or {}).get("procedure_asked") for call in finals)
 
 
 def needed(turn: Any) -> bool:
-    question = turn.question.casefold()
-    procedure = PROCEDURE.search(question)
-    explanation = re.search(r"의미|설명|뜻|explain|meaning|definition|意味|説明", question)
+    """Whether the answer's coverage of the person's requests is checked: a procedure
+    asked (procedure_asked); what was read (a document, the project's knowledge) answered
+    beside calculations; or a calculation that planned, split, assumed or failed what it
+    was asked. Decided by what the turn did and its model said, never by the question's
+    words."""
+    read = bool(getattr(turn, "source_revisions", None) or getattr(turn, "graph_references", None))
     calculations = [
         call
         for call in turn.calls
         if call.question_id or call.name in {"ask", "reply", "get_question"}
     ]
-    mixed = bool(explanation and calculations)
     unfinished = any(call.status == "failed" for call in calculations)
     split_missing = False
     assumed = False
@@ -148,8 +148,9 @@ def needed(turn: Any) -> bool:
     # A calculation that planned figures it did not answer, or answered some and named
     # the others not computed: whether a later answer computed them all is checked.
     owed = any(planned_work(getattr(call, "result", None)) for call in calculations)
+    mixed = read and bool(calculations)
     return bool(
-        procedure
+        procedure_asked(turn)
         or mixed
         or split_missing
         or owed
