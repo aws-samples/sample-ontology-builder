@@ -310,8 +310,15 @@ def align_family_metrics(
     values: dict[str, dict[str, set[str]]] = {}
     for t in catalog.tables:
         held = values.setdefault(f"{t.database}.{t.name}", {})
+        meaning = meanings.get(f"{t.database}.{t.name}")
+        read = {
+            c.column: {s.value: s.meaning for s in c.source_values}
+            for c in (meaning.columns if meaning else [])
+        }
         for c in [*t.columns, *t.partition_keys]:
-            held.setdefault(c.name, set()).update(defined_values(c.description or ""))
+            held.setdefault(c.name, set()).update(
+                defined_values(c.description or "", read.get(c.name))
+            )
         profile = profiles.get(f"{t.database}.{t.name}")
         for c in profile.columns if profile else []:
             held.setdefault(c.name, set()).update(str(v.value) for v in c.values)

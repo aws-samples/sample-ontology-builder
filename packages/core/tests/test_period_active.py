@@ -16,7 +16,7 @@ from core.analysis.interpret import (
     Metric,
     TableInterpretation,
 )
-from core.analysis.period_active import last_activity, with_period_active
+from core.analysis.period_active import with_period_active
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.knowledge.model import Concept as KnownConcept
 from core.knowledge.model import MetricKnowledge
@@ -57,7 +57,7 @@ PROFILE = TableProfile(
 )
 
 
-def interpreted(grain=("gadget_id",), role="dimension", metrics=()):
+def interpreted(grain=("gadget_id",), role="dimension", metrics=(), last_sense="last_activity"):
     meaning = TableInterpretation(
         label="기기",
         description="기기마다 한 행",
@@ -66,7 +66,14 @@ def interpreted(grain=("gadget_id",), role="dimension", metrics=()):
         grain_columns=list(grain),
         concepts=[Concept(name="gadget", label="기기", identifier_columns=["gadget_id"])],
         columns=[
-            ColumnMeaning(column="gadget_id", label="기기 ID", description="", role="identifier")
+            ColumnMeaning(column="gadget_id", label="기기 ID", description="", role="identifier"),
+            ColumnMeaning(
+                column="last_heartbeat_at",
+                label="마지막 하트비트",
+                description="",
+                role="time",
+                time_sense=last_sense,
+            ),
         ],
         metrics=[
             Metric(
@@ -107,14 +114,11 @@ def test_an_entity_tables_last_activity_column_gives_a_period_active_count():
     assert english.label == "active 기기 count" and "connected 기기s" in english.synonyms
 
 
-def test_a_last_activity_column_is_known_by_its_name_or_description():
-    for name in ("last_seen", "lastHeartbeat", "latest_login_dt", "ping_ts", "last_access_time"):
-        assert last_activity(name), name
-    assert last_activity("stamp_a", "최종 통신 일시")
-    assert last_activity("stamp_a", "", "마지막 접속 시각")
-    assert last_activity("ts2", "The device's last ping")
-    for name in ("created_at", "last_name", "updated_at", "login_count"):
-        assert not last_activity(name), name
+def test_a_last_activity_column_is_the_one_the_model_said_is_one():
+    # The model's reading of the column decides, never its name: a column it read as when
+    # the row was written, or did not place, gives no period-active count.
+    assert added(interpreted(last_sense="record_keeping")) == []
+    assert added(interpreted(last_sense=None)) == []
 
 
 def test_no_period_active_count_without_one_row_per_entity_or_when_given():
@@ -163,8 +167,8 @@ ENTITY = table(
     "d.gadget",
     [
         column("gadget_id", "string", "identifier"),
-        column("last_heartbeat_at", "timestamp", "time"),
-        column("created_at", "timestamp", "time"),
+        column("last_heartbeat_at", "timestamp", "time", time_sense="last_activity"),
+        column("created_at", "timestamp", "time", time_sense="occurred"),
     ],
     role="dimension",
     grain_columns=["gadget_id"],

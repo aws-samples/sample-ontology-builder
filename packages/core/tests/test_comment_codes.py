@@ -103,7 +103,7 @@ def test_the_interpreted_copy_carries_the_labels_and_the_captured_catalog_is_unc
     assert "value_labels" not in captured.model_dump()["tables"][0]["columns"][1]
 
 
-def test_interpretation_evidence_shows_the_comment_s_labels_and_outcomes():
+def test_interpretation_evidence_shows_the_comment_s_labels():
     jobs = Catalog(
         captured_at=NOW,
         databases=["db"],
@@ -128,8 +128,7 @@ def test_interpretation_evidence_shows_the_comment_s_labels_and_outcomes():
     found = evidence(labelled, profile, [], {})
     state = found["columns"][1]
     assert state["value_labels"] == {"0": "Success", "1": "Failed", "2": "Waiting"}
-    # The failure code the sample missed is an outcome, and a filter may name it.
-    assert state["outcome_values"] == [{"operation": "", "success": ["0"], "failure": ["1"]}]
+    # The failure code the sample missed is a value a filter may name.
     assert listed_values(labelled, {c.name: c for c in profile.columns}, "state") == {
         "0",
         "1",
