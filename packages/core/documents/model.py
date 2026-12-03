@@ -387,6 +387,27 @@ class DocumentRelation(BaseModel):
 StatementKind = Literal["definition", "rule", "metric", "fact"]
 
 
+class StatementShape(BaseModel):
+    """What the reading model said of a statement's shape, beside its words (extract:
+    ExtractedStatement), each word kept only where the statement holds it (extract.
+    shape_of). Code reads a definition by these, never by the words of its text."""
+
+    # It says what it lists is not what it means, or is not done (제외, 외의, except;
+    # "포함하지 않는다"): a saying turned around.
+    negated: bool = False
+    # The other word of the document this one is the rest of (기타 장르: 주요 장르를 제외한
+    # 나머지 장르 -> 주요 장르), as written; "" when it is none's rest.
+    complement_of: str = ""
+    # The items it defines its word as (핵심 지표는 매출, 대여 건수, 미반납 건수이다), each
+    # as written; none when it lists none.
+    items: list[str] = []
+    # Other names it says its word has (X/Y, "X라고도 한다", "X 서비스": X), as written.
+    synonyms: list[str] = []
+    # Its word names the reader's own organization ("우리 회사", "당사", "our company"):
+    # what it means depends on who reads it.
+    requester_relative: bool = False
+
+
 class DocumentStatement(BaseModel):
     """What the document says a word means, or a rule of the business it states."""
 
@@ -396,6 +417,10 @@ class DocumentStatement(BaseModel):
     text: str
     entities: list[str] = []
     evidence: Evidence
+    # Its shape as the reading model said it (StatementShape). None: an analysis before
+    # 2026-12-03, or a statement no model read (an overview's finding): its definition is
+    # read as its words only, never by instances, items or another word's rest. Additive.
+    shape: StatementShape | None = Field(default=None, exclude_if=lambda value: value is None)
     # Its word and text in the project's other languages, prepared when the analysis is
     # (core.documents.texts): language -> form (label: the term, description: the text).
     # Additive: a release before reads the statement without them.

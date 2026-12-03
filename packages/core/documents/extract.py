@@ -13,6 +13,7 @@ named in `rejected`.
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -31,6 +32,7 @@ from core.documents.model import (
     RelationProposal,
     Segment,
     StatementKind,
+    StatementShape,
 )
 from core.knowledge.model import KnowledgeSnapshot
 from core.languages import LANGUAGE_NAMES
@@ -44,7 +46,7 @@ RUNS_AS = {
 }
 
 
-PROMPT_VERSION = "documents-extract-6"
+PROMPT_VERSION = "documents-extract-7"
 MAX_KNOWN_NAMES = 40
 # The least text a cut extraction is split down to (extract_split): one segment's text in
 # a piece shorter than this, still cut, fails the batch.
@@ -118,6 +120,31 @@ class ExtractedStatement(BaseModel):
     text: str = Field(description="문서가 말하는 것을 한국어 한 문장으로")
     entities: list[str] = Field(default=[], description="관련 개체 ref")
     quote: Cited
+    negated: bool = Field(
+        default=False,
+        description="진술이 나열한 것을 그 말에서 빼거나(제외, 외의, 나머지) 그 일을 하지 않는다·"
+        "금지한다고 말하면 true",
+    )
+    complement_of: str = Field(
+        default="",
+        description="이 말이 문서가 정의한 다른 말을 뺀 나머지로 정의되면 그 다른 말(문서에 "
+        "쓰인 그대로). 그 밖에는 빈 값",
+    )
+    items: list[str] = Field(
+        default=[],
+        description="정의가 그 말을 둘 이상의 항목(지표·값·구성원)으로 정하면 각 항목, 문서에 "
+        "쓰인 그대로. 그 밖에는 빈 목록",
+    )
+    synonyms: list[str] = Field(
+        default=[],
+        description="문서가 그 말의 다른 이름이라고 하는 말(X/Y, 'X라고도 한다', 'X 서비스'의 "
+        "X), 문서에 쓰인 그대로",
+    )
+    requester_relative: bool = Field(
+        default=False,
+        description="그 말이 읽는 사람의 소속(우리 회사, 당사, our company)을 가리켜 누가 "
+        "읽느냐에 따라 뜻이 달라지면 true",
+    )
 
 
 class Extraction(BaseModel):
@@ -547,6 +574,7 @@ def validate(
                 text=item.text,
                 entities=[entities[r].id for r in item.entities if r in entities],
                 evidence=found,
+                shape=shape_of(item, found),
             )
         )
     statements += heading_definitions(segments, statements, prefix)
@@ -558,6 +586,32 @@ def validate(
         class_proposals=list(classes.values()),
         relation_proposals=list(proposals.values()),
         rejected=rejected,
+    )
+
+
+def _letters(text: str) -> str:
+    """Text as shape_of compares it: NFKC, case-folded, spaces and quote marks aside."""
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(c for c in folded if c.isalnum())
+
+
+def shape_of(item: ExtractedStatement, evidence: Evidence) -> StatementShape:
+    """The statement's shape as the model said it, each word it names kept only where the
+    statement holds it (its word, its sentence or its quote, letters compared): a word
+    the model made up is no item, synonym or other word of the document."""
+    held = _letters(" ".join((item.term, item.text, evidence.quote)))
+
+    def said(words: list[str]) -> list[str]:
+        kept = (" ".join(w.split()) for w in words)
+        return list(dict.fromkeys(w for w in kept if _letters(w) and _letters(w) in held))
+
+    rest = said([item.complement_of])
+    return StatementShape(
+        negated=item.negated,
+        complement_of=rest[0] if rest and _letters(rest[0]) != _letters(item.term) else "",
+        items=said(item.items),
+        synonyms=[w for w in said(item.synonyms) if _letters(w) != _letters(item.term)],
+        requester_relative=item.requester_relative,
     )
 
 
@@ -602,6 +656,7 @@ def heading_definitions(
                 term=word,
                 text=f"{word}{_topic(word)} {', '.join(items)}이다.",
                 evidence=quote,
+                shape=StatementShape(items=items),
             )
         )
         terms.add(word)

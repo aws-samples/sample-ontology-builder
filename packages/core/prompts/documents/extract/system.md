@@ -28,6 +28,16 @@ Rules:
   as written; quote: the heading). Record it beside the items' own statements. A heading
   that names no group its items belong to, only the part's subject ("1. 목적", "개요",
   "부록"), defines nothing.
+- A statement's shape is recorded beside its text, each word as the document writes it:
+  `items` when a definition makes its word two or more listed items ("핵심 지표는 매출,
+  대여 건수, 미반납 건수": 매출, 대여 건수, 미반납 건수); `negated` when it says what it
+  lists is left out of its word, or is not done or is forbidden ("A, B를 제외한 장르",
+  "X는 포함하지 않는다"); `complement_of` when its word is the rest of another word the
+  document defines ("기타 장르: 주요 장르를 제외한 나머지": 주요 장르); `synonyms` for
+  the other names the document gives its word ("X/Y", "X라고도 한다", "X 서비스": X);
+  `requester_relative` when its word names the reader's own organization ("우리 회사",
+  "당사", "our company"), so that what it means depends on who reads it. Leave each
+  empty or false when the statement does not say it.
 - Separate reusable definitions from occurrences: a store's sales on one date, a
   customer's purchase, and a particular review decision are facts, not definitions
   of sales, customers or approval. Preserve their dates and applicable population.
