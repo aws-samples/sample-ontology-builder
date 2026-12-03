@@ -75,6 +75,12 @@ class ExtractedAttribute(BaseModel):
     name: str = Field(description="속성 이름(한국어), 예: 출시일, 담당자, 가격")
     value: str
     quote: Cited
+    identifies: bool = Field(
+        default=False,
+        description="이 값이 같은 종류의 다른 것과 이것 하나를 가려내는 값일 때만 true(식별 "
+        "번호, 코드, 아이디, 이메일 주소처럼 하나에 하나). 직급·부서·지역처럼 여럿이 함께 "
+        "가질 수 있는 값은 false",
+    )
 
 
 class ExtractedEntity(BaseModel):
@@ -485,7 +491,7 @@ def validate(
                     rejected.append(f"개체 {item.name}: 개념 이름 {concept!r}을(를) 쓸 수 없음")
                     continue
         attributes = [
-            Attribute(name=a.name, value=a.value, evidence=e)
+            Attribute(name=a.name, value=a.value, evidence=e, identifies=a.identifies)
             for a in item.attributes
             if (e := evidence(a.quote, f"{item.name}의 {a.name}"))
         ]
