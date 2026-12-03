@@ -379,12 +379,19 @@ function FixForm({
     const table = tableOf(m.table);
     return { value: m.id, label: table ? `${m.label} · ${tableTitle(table)}` : m.label };
   });
-  const tables = [...new Set(metrics.map((m) => m.table))].map(tableOf).filter(Boolean);
+  // The answer's tables first, then every other table the person may read: a word's column
+  // may be on a table the answer did not read (a film's rating, for a genre's count).
+  const read = new Set(metrics.map((m) => m.table));
+  const tables = [
+    ...snapshot.tables.filter((x) => read.has(x.id)),
+    ...snapshot.tables.filter((x) => !read.has(x.id)),
+  ];
+  const near = (c: { bindings: { table: string }[] }) => c.bindings.some((b) => read.has(b.table));
   const named = [
     ...metricOptions.map((o) => ({ ...o, value: `metric:${o.value}` })),
     ...(snapshot.terms ?? []).map((w) => ({ value: `term:${w.term}`, label: w.term })),
-    ...(snapshot.concepts ?? [])
-      .filter((c) => c.bindings.some((b) => tables.some((x) => x!.id === b.table)))
+    ...[...(snapshot.concepts ?? [])]
+      .sort((a, b) => Number(near(b)) - Number(near(a)))
       .map((c) => ({ value: `concept:${c.name}`, label: c.label })),
   ];
   const is = (field: keyof Fields) => filled.has(field);
@@ -501,7 +508,7 @@ function FixForm({
               label={t('fix.field.table')}
               value={fields.table}
               onChange={(v) => set('table', v)}
-              options={tables.map((x) => ({ value: x!.id, label: tableTitle(x!) }))}
+              options={tables.map((x) => ({ value: x.id, label: tableTitle(x) }))}
               filled={is('table')}
             />
             <Select

@@ -206,3 +206,44 @@ test('a kind that does not fit says which does, and fills it as that kind', asyn
   // Nothing filled: what to do is said, the form is the person's.
   expect(await screen.findByText('위 안내대로 아래 칸을 직접 골라 주세요.')).toBeInTheDocument();
 });
+
+test("a word's column may be on a table the answer did not read", async () => {
+  const user = userEvent.setup();
+  const wider = {
+    ...snapshot,
+    tables: [
+      ...snapshot.tables,
+      {
+        id: 'dw.film',
+        database: 'dw',
+        name: 'film',
+        label: '영화',
+        columns: [{ name: 'rating', label: '등급', values: ['G', 'PG', 'R'] }],
+      },
+    ],
+  } as unknown as KnowledgeSnapshot;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url.endsWith('/fix')
+        ? Response.json({ kind: 'term', changes: [], said: '' })
+        : Response.json(null),
+    ),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnswerFix question={question} snapshot={wider} />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '고치기' }));
+  await user.click(screen.getByRole('radio', { name: /이 단어의 뜻/ }));
+  const table = await screen.findByLabelText('테이블');
+  const offered = within(table)
+    .getAllByRole('option')
+    .map((o) => o.textContent);
+  // The answer's table first, then every other table the person may read.
+  expect(offered.slice(1)).toEqual(['결제', '영화']);
+  await user.selectOptions(table, 'dw.film');
+  const column = screen.getByLabelText('컬럼');
+  expect(within(column).getByRole('option', { name: '등급' })).toBeInTheDocument();
+});
