@@ -18,8 +18,10 @@ from core.analysis.link_keys import (
     _named_after,
     _numeric,
     _singular,
+    abbreviated_reference,
     element_position,
     names_agree,
+    names_in_short,
     names_table_key,
     row_numbers,
 )
@@ -263,12 +265,15 @@ def unconfirm_dense_keys(
         child, parent = rel.pairs[0].child, rel.pairs[0].parent
         a, b = (rel.child_table, child), (rel.parent_table, parent)
         # A detail named after its entity: its key (b.a_no of a), or itself
-        # (customer_detail of customer).
+        # (customer_detail of customer); or a reference naming the parent in short
+        # (cabincommref -> communication.commregistry, one cabin row to one, beside the
+        # cabin's own cabinregistry).
         child_name, parent_name = table_of(rel.child_table), table_of(rel.parent_table)
         named = (
             _named_after(child, parent_name)
             or _named_after(parent, child_name)
             or extends(child_name, parent_name)
+            or abbreviated_reference(child, child_name, parent, parent_name)
         )
         if named or parents[a] & parents[b] or children[a] & children[b]:
             continue
@@ -389,8 +394,19 @@ def one_parent_per_column(
     def named_for(rel: Relationship) -> bool:
         [pair] = rel.pairs
         parent = by.get(key(rel))
-        return _named_after(pair.child, rel.parent_table.split(".", 1)[-1]) or (
-            parent is not None and names_table_key(pair.child, parent)
+        table = rel.parent_table.split(".", 1)[-1]
+        return (
+            _named_after(pair.child, table)
+            or (parent is not None and names_table_key(pair.child, parent))
+            # Named in short by its table (reclink of recommendations), not only by a
+            # column's name (a record's rectrace).
+            or abbreviated_reference(
+                pair.child,
+                rel.child_table.split(".", 1)[-1],
+                pair.parent,
+                table,
+                by_table=True,
+            )
         )
 
     def row_key(rel: Relationship) -> bool:
@@ -541,9 +557,14 @@ def _counted(columns: list[Column], pairs: set[tuple[int, int]]) -> set[int]:
 def _by_value_alone(child: Column, parent: Column, own: frozenset[str], counted: bool) -> bool:
     """Whether holding the child's values is evidence of a reference to the parent: not
     between numbers when the parent's are keys counted from 1 (`counted`), unless the
-    names agree (and the measurement then decides)."""
+    names agree or the child names the parent in short (link_keys.names_in_short), and
+    the measurement then decides."""
     if _numeric(child) and _numeric(parent) and counted:
-        return names_agree(child, parent, own) or names_table_key(child.name, parent)
+        return (
+            names_agree(child, parent, own)
+            or names_table_key(child.name, parent)
+            or names_in_short(child, parent)
+        )
     return True
 
 
@@ -559,13 +580,25 @@ def _name_candidates(
     stage's fifteen, for 274 numbers and 25 parents among them."""
     numbers = [i for i, column in enumerate(columns) if _numeric(column)]
     parents = [j for j in numbers if columns[j].unique]
-    return [
+    found = [
         (i, j)
         for i in numbers
         for j in parents
         if (i, j) not in known
         and columns[i].table_id != columns[j].table_id
         and names_agree(columns[i], columns[j], own)
+    ]
+    # A name in short (link_keys.names_in_short) only for a column no name agrees with:
+    # read by its table, it would pair with every number of the table it names.
+    agreed = {i for i, _ in found}
+    return found + [
+        (i, j)
+        for i in numbers
+        if i not in agreed
+        for j in parents
+        if (i, j) not in known
+        and columns[i].table_id != columns[j].table_id
+        and names_in_short(columns[i], columns[j])
     ]
 
 

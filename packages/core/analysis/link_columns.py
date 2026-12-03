@@ -104,7 +104,12 @@ def dated_share(profile: ColumnProfile, marked: frozenset[str] = frozenset()) ->
 
 
 def _key_like(profile: ColumnProfile) -> bool:
-    values = [v.value for v in profile.values]
+    """Short values, mostly of one word, not dates. Read without the blanks around them:
+    a fixed-width text column (CHAR(n), and what is exported from one) pads every key
+    to its width (`T4621` written `T4621` and 15 spaces), which is how it is stored, not
+    a space within the value. The values themselves are compared as written, so a key
+    padded alike on both sides still meets its parent."""
+    values = [v.value.strip() for v in profile.values]
     if not values or not profile.type.lower().startswith(_KEY_TYPES):
         return False
     mean = sum(len(v) for v in values) / len(values)
