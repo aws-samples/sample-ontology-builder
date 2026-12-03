@@ -782,3 +782,38 @@ def test_a_current_link_is_read_when_earlier_analyses_fill_the_first_read():
         assert len(asked) == reads
         # The statement the current analysis links is what is read at the end.
         assert "urn:knoria:p:document/d0/entity/e/s" in asked[-1]
+
+
+def test_a_statement_naming_an_instance_is_no_definition_of_it_and_a_cut_quote_is_one():
+    from core.documents.evidence import ASIDE, read_evidence
+
+    store = "urn:knoria:p:entity/store/1"
+
+    def row(kind, quote, term="", segment="0"):
+        return {
+            "doc": {"value": "urn:knoria:p:document/d1"},
+            "name": {"value": "ops.docx"},
+            "kind": {"value": kind},
+            "text": {"value": quote},
+            "quote": {"value": quote},
+            "segment": {"value": segment},
+            "of": {"value": store},
+            "label": {"value": "강남점"},
+            **({"term": {"value": term}} if term else {}),
+        }
+
+    rows = [
+        row("definition", "우리 회사는 두 개 지점을 운영합니다", term="지점"),
+        row("rule", "지점 비교는 강남점, 판교점 순서로 씁니다", segment="8"),
+        row("rule", "지점 비교는 강남점", segment="8"),
+        row("definition", "강남점 = 1호점 (store_id 1)", term="강남점", segment="5"),
+    ] + [row("fact", f"강남점 소식 {i}", segment=str(10 + i)) for i in range(5)]
+    found = read_evidence(rows, ["강남점", "매출"])
+    # Its own definition first, under its name; the others under their own word, aside.
+    assert (found[0].quote, found[0].about) == ("강남점 = 1호점 (store_id 1)", "강남점")
+    assert next(e for e in found if "두 개 지점" in e.quote).about == "지점"
+    # The cut quote is the whole one's.
+    assert [e.quote for e in found if e.segment == 8] == [
+        "지점 비교는 강남점, 판교점 순서로 씁니다"
+    ]
+    assert len(found) == 1 + ASIDE
