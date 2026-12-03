@@ -15,6 +15,24 @@ from core.query.notes import Note
 from core.query.read import Read
 from core.query.result_window import ResultWindow
 
+# What a path that writes its own query says it could not answer for want of: a word of
+# the question whose meaning (a formula, a threshold, which rows count) nothing it read
+# defines. The answer asks it back when no path answers (answer._asked_undefined).
+UNDEFINED_FIELD = (
+    "answerable이 false이고 그 이유가 질문 속 말의 뜻(공식, 기준값, 어떤 행을 세는지)이 "
+    "카탈로그, 용어, 문서, 앞선 대화 어디에도 없어서일 때만, 그런 말마다 하나씩 적습니다. "
+    "다른 이유(데이터나 컬럼이 없음, 조인이 없음, 표현할 수 없는 계산)이면 비웁니다"
+)
+
+
+class Undefined(BaseModel):
+    term: str = Field(description="질문 속의 그 말 그대로")
+    question: str = Field(
+        description=(
+            "그 말의 뜻(공식, 기준값, 어떤 행을 세는지)을 사용자에게 되묻는 한국어 질문 한 문장"
+        )
+    )
+
 
 class PathAnswer(BaseModel):
     status: str  # answered | not_answerable | failed
@@ -30,6 +48,8 @@ class PathAnswer(BaseModel):
     notes: list[str] = []
     message: str = ""
     failure_code: str = Field(default="", exclude_if=lambda v: not v)
+    # Not answerable for want of these words' meanings (Undefined).
+    undefined: list[Undefined] = Field(default=[], exclude_if=lambda v: not v)
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
     # What it read (read.py), when it answered; None: not recorded.

@@ -156,6 +156,7 @@ def test_the_reason_is_asked_before_the_verdict():
         "reason",
         "answerable",
         "sparql",
+        "undefined",
         "time_axis",
     ]
 

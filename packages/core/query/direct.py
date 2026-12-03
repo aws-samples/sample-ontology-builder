@@ -58,7 +58,7 @@ from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
 from core.query.notes import Note, note, plain, texts
-from core.query.path import PathAnswer, StatedPeriod, types_for
+from core.query.path import UNDEFINED_FIELD, PathAnswer, StatedPeriod, Undefined, types_for
 from core.query.prompt_knowledge import description_shown
 from core.query.read import answer_read
 from core.query.result_window import (
@@ -114,6 +114,7 @@ class WrittenSql(BaseModel):
     answerable: bool = Field(description="카탈로그로 답할 수 있으면 true")
     sql: str = Field(default="", description="Trino SELECT 한 문장")
     reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (한국어)")
+    undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
     time_axis: str | None = Field(
         default=None,
         description=(
@@ -559,6 +560,7 @@ def answer_directly(
             return PathAnswer(
                 status="not_answerable",
                 message=plain(written.reason),
+                undefined=written.undefined,
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
             )

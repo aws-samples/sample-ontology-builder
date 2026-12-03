@@ -79,6 +79,7 @@ def test_a_property_with_a_default_is_required_in_the_order_named():
         "reason",
         "answerable",
         "sparql",
+        "undefined",
         "time_axis",
     ]
     # Required structured output must still express "no host time window".
