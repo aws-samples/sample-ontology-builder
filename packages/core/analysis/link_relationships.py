@@ -681,7 +681,7 @@ def composites(
     reference: set[str],
     *,
     with_keys: bool = False,
-    own: frozenset[str] = frozenset({"id"}),
+    own: frozenset[str] = frozenset(),
 ) -> list[Relationship]:
     """Two or more columns of one reference table matched by distinct child columns of
     one child table.
@@ -752,7 +752,7 @@ def line_keys(
     keyed: list[Candidate],
     columns: list[Column],
     reference: set[str],
-    own: frozenset[str] = frozenset({"id"}),
+    own: frozenset[str] = frozenset(),
 ) -> list[Relationship]:
     """A child naming a parent's rows by the two columns that key them: an identifier
     repeated within the parent (an invoice's number, held by each of its lines) and the

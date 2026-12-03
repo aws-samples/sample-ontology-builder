@@ -814,9 +814,11 @@ def test_integer_keys_counted_from_one_join_only_where_their_names_point():
         return type("C", (), {"name": name, "table": table_name, "unique": unique})()
 
     assert names_agree(col("buyer_player_id", "t"), col("player_id", "players"))
-    assert names_agree(col("guild_member_id", "t"), col("id", "guild_members"))
+    # Where the schema's tables key their rows by `id` (row_numbers learns it so).
+    own = frozenset({"id"})
+    assert names_agree(col("guild_member_id", "t"), col("id", "guild_members"), own)
     # Two tables' own keys: each its own table's row number.
-    assert not names_agree(col("id", "guild_members", unique=True), col("id", "player_daily"))
+    assert not names_agree(col("id", "guild_members", unique=True), col("id", "player_daily"), own)
     assert not names_agree(col("playtime_min", "t"), col("player_id", "players"))
 
 
@@ -1062,7 +1064,8 @@ def test_a_name_every_table_gives_its_own_row_number_is_learned_not_assumed():
         [customers, parts, users, profiles, members, member_profiles, events]
     )
     own = row_numbers(columns)
-    assert "seq" in own and "id" in own and "member_id" not in own
+    # Learned from what the tables hold: no table here keys its rows by `id`.
+    assert "seq" in own and "id" not in own and "member_id" not in own
     by = {str(c): c for c in columns}
     seq = by["db.customer.seq"]
     assert names_agree(by["db.events.guid"], by["db.users.guid"], own)
@@ -1078,6 +1081,18 @@ def test_a_name_every_table_gives_its_own_row_number_is_learned_not_assumed():
     assert names_agree(named("buyer_customer_seq"), seq, own)
     assert not names_agree(named("part_seq"), seq, own)
     assert not names_agree(named("supplier_customer_seq_x"), seq, own)
+
+
+def test_one_table_s_row_number_is_learned_where_others_name_it_by_the_table():
+    from core.analysis.link_keys import row_numbers
+
+    users = table("users", [column("id", [str(i) for i in range(1, 301)])])
+    events = table("events", [column("user_id", [str(i) for i in range(1, 40)])])
+    stray = table("logs", [column("level_id", ["1", "2", "3"])])
+
+    assert "id" in row_numbers(candidate_columns([users, events]))
+    # Nothing names it as the users' own: no convention to learn.
+    assert "id" not in row_numbers(candidate_columns([users, stray]))
 
 
 def test_unknown_markers_participate_in_raw_join_measurement():
