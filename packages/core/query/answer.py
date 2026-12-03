@@ -4036,14 +4036,34 @@ def _cascade(
                     }
                 )
             )
+        said = _said_by_a_later_path(first, passed)
         return begun.settled(
             _gated(
                 first.model_copy(
-                    update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed}
+                    update={
+                        "fallthrough": passed,
+                        "tokens": tokens,
+                        "elapsed_ms": elapsed,
+                        **({"message": said} if said else {}),
+                    }
                 ),
                 fell,
             )
         )
+
+
+def _said_by_a_later_path(first: Answer, passed: list[Fallthrough]) -> str:
+    """Why no path answered, said by the last one that read the data and refused it, where
+    the first stopped only at what its spec can express (a shape): its words are about
+    the data and the question, the first's about its own form (2026-12-03: answers ending
+    "this question's calculation cannot be expressed yet" though the SQL writer had said
+    which formula was missing)."""
+    if first.status == "answered" or not passed or passed[0].kind != "shape":
+        return ""
+    for fell in reversed(passed[1:]):
+        if fell.kind == "not_answerable" and fell.reason.strip():
+            return fell.reason.strip()
+    return ""
 
 
 def _asked_undefined(
