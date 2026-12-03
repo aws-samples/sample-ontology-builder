@@ -2631,7 +2631,8 @@ def _not_answered(
     """No reading answered: the last one's reason, and the compiler's refusal when that
     is why (its code, and the shape an unplanned field is), for a later path to try."""
     message = str(failed[1]) if failed else ""
-    kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
+    # A run's failure is known by why the reading failed (set with it), not its words.
+    kind = "run" if failed and why == "run" else "compile"
     refusal = last_refusal if why == "compile" else result.refusal
     message = last_said if why == "compile" else message
     fell = _fell(kind, message, sql=result.sql)

@@ -308,6 +308,10 @@ class Segment(BaseModel):
     cells: list[DocumentCell] = []
     merged_ranges: list[str] = []
     issues: list[str] = []
+    # Of its issues, those a rendering of its page resolves (a chart's or a shape's visual
+    # layout): dropped when the page is rendered beside it (rendering.combine_rendering),
+    # by this mark, never by their words. Additive: a release before reads it without.
+    render_resolves: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     # The pictures its text refers to that were not uploaded with it.
     referenced_images: list[ReferencedImage] = []
     # What made its text from the file, when that is more than reading it (a Markdown

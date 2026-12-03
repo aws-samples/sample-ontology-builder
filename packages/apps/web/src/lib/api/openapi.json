@@ -29944,6 +29944,26 @@
     "title": "OutlineItem",
     "description": "One segment, light: enough to list pages, pick one, and see where evidence is."
    },
+   "OutsideAsk": {
+    "properties": {
+     "values": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Values",
+      "default": []
+     },
+     "language": {
+      "type": "string",
+      "title": "Language",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "title": "OutsideAsk",
+    "description": "What a question back of rows outside a default (outside_default.asked_back) asks\nof: the default's values, and the language it was asked in. Server-issued, carried so\nthe code reading the question back later (application outside_parts) knows it as one,\nand of which values, without reading its sentences."
+   },
    "OwnedConnectionOut": {
     "properties": {
      "id": {
@@ -35680,6 +35700,13 @@
       "type": "array",
       "title": "Issues",
       "default": []
+     },
+     "render_resolves": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Render Resolves"
      },
      "referenced_images": {
       "items": {

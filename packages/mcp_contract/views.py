@@ -277,6 +277,10 @@ def answer_view(
                 for i, option in enumerate(clarification.get("options", []))
             ],
         }
+        if clarification.get("outside"):
+            # A question back of rows outside a default, as the code knows it
+            # (core outside_default): the host settles it by the turn's other parts.
+            found["clarification"]["outside"] = clarification["outside"]
     if answer.get("parts") and not found.get("parts"):
         found["part_questions"] = answer["parts"]
     if planned := planned_figures(question):

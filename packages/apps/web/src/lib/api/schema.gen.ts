@@ -11055,6 +11055,25 @@ export interface components {
              */
             evidence: number;
         };
+        /**
+         * OutsideAsk
+         * @description What a question back of rows outside a default (outside_default.asked_back) asks
+         *     of: the default's values, and the language it was asked in. Server-issued, carried so
+         *     the code reading the question back later (application outside_parts) knows it as one,
+         *     and of which values, without reading its sentences.
+         */
+        OutsideAsk: {
+            /**
+             * Values
+             * @default []
+             */
+            values: string[];
+            /**
+             * Language
+             * @default
+             */
+            language: string;
+        };
         /** OwnedConnectionOut */
         OwnedConnectionOut: {
             /** Id */
@@ -13741,6 +13760,8 @@ export interface components {
              * @default []
              */
             issues: string[];
+            /** Render Resolves */
+            render_resolves?: string[];
             /**
              * Referenced Images
              * @default []
