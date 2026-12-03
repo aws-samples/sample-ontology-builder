@@ -6,7 +6,9 @@ from adapters.models.answer_coverage import needed, review_coverage
 from application.questions.agent_words import untrusted
 
 
-def turn(question="How do I register a reseller?"):
+def turn(question="How do I register a reseller?", read=("policy",)):
+    """A turn that read the documents `read` (none: a data question answered by its
+    calculations alone)."""
     return SimpleNamespace(
         question=question,
         text="The reseller uploads device identifiers.",
@@ -14,7 +16,7 @@ def turn(question="How do I register a reseller?"):
         calls=[],
         graph_references={},
         knowledge_version=1,
-        source_revisions={"policy": {"analysis_version": 1}},
+        source_revisions={name: {"analysis_version": 1} for name in read},
         question_ids=[],
     )
 
@@ -56,70 +58,41 @@ class Client:
         }
 
 
-def test_only_procedures_mixed_requests_and_incomplete_calculations_need_the_check():
-    assert needed(turn())
-    assert not needed(turn("How many devices?"))
-    mixed = turn("단말 수와 Failed 의미를 설명해 주세요")
+def finished(asked: SimpleNamespace, procedure: bool, tool: str = "begin_answer"):
+    """The turn finished by its final-answer tool, saying whether a procedure is asked."""
+    asked.calls = [
+        *asked.calls,
+        SimpleNamespace(
+            id=tool, question_id=None, status="completed", name=tool,
+            arguments={"procedure_asked": procedure},
+        ),
+    ]  # fmt: skip
+    return asked
+
+
+def test_procedures_mixed_requests_and_incomplete_calculations_need_the_check():
+    """Decided by what the turn did and its model said (procedure_asked), never by the
+    question's words: the word lists that once found a procedure are gone; a source
+    answer saying none streams unchecked."""
+    assert needed(finished(turn(), True))
+    assert needed(finished(turn("단말 등록 절차를 알려줘"), True, "compose_answer"))
+    assert not needed(finished(turn("구매 승인 정책에서 금액별 승인 단계는 어떻게 되나요?"), False))
+    assert not needed(turn("How many devices?", read=()))
+    # A document answer ended in plain words, no final-answer tool: none said, checked.
+    assert needed(turn("What is the license term?"))
+    # What was read answered beside a calculation: mixed, checked.
+    mixed = turn("단말 수와 Failed 의미를 설명해 주세요", read=())
+    mixed.graph_references = {"failed": {"kind": "project"}}
     mixed.calls = [SimpleNamespace(id="c", question_id="q", status="completed", name="ask")]
     assert needed(mixed)
-
-
-@pytest.mark.parametrize(
-    "question",
-    [
-        "단말 등록 전에 준비해야 할 사전 조건을 문서에서 찾아줘",
-        "등록의 필수 요건을 알려줘",
-        "사전조건과 준비 사항은?",
-        "What prerequisites are needed before registering a device?",
-        "Find the requirements for device registration",
-        "登録の前提条件と準備は?",
-    ],
-)
-def test_prerequisites_and_preparation_are_checked(question):
-    assert needed(turn(question))
-
-
-@pytest.mark.parametrize(
-    "question",
-    [
-        "단말 등록 절차를 알려줘",
-        "리셀러를 등록하는 방법은?",
-        "펌웨어 배포는 어떻게 설정하나요?",
-        "구매 요청을 단계별로 설명해 줘",
-        "승인 요청의 2단계에서는 무엇을 하나요?",
-        "다음 단계는 무엇인가요?",
-        "How do I register a reseller?",
-        "What are the steps to enable the policy?",
-        "Walk me through it step by step",
-        "What is the next step after approval?",
-        "端末を登録する手順は?",
-        "ポリシーを有効にするには?",
-        "どうやって設定しますか",
-    ],
-)
-def test_a_procedure_asked_in_procedure_words_is_checked(question):
-    assert needed(turn(question))
-
-
-@pytest.mark.parametrize(
-    "question",
-    [
-        # Levels, not a procedure: the approval tiers by amount.
-        "구매 승인 정책에서 금액별 승인 단계는 어떻게 되나요?",
-        "승인은 몇 단계로 나뉘나요?",
-        "결제 방법별 매출은?",
-        "What are the approval steps by amount?",
-        "Which approval tier applies above the limit?",
-        "金額別の承認段階は?",
-        "支払方法別の売上は?",
-    ],
-)
-def test_a_word_for_steps_or_a_breakdown_alone_is_no_procedure(question):
-    assert not needed(turn(question))
+    # A calculation alone, answered whole: nothing to check.
+    alone = turn("단말 수를 알려줘", read=())
+    alone.calls = [SimpleNamespace(id="c", question_id="q", status="completed", name="ask")]
+    assert not needed(alone)
 
 
 def test_a_failed_second_request_is_still_unfinished_without_a_created_question_id():
-    asked = turn("Give me the active and inactive device counts")
+    asked = turn("Give me the active and inactive device counts", read=())
     asked.calls = [
         SimpleNamespace(id="a", question_id="q", status="completed", name="ask"),
         SimpleNamespace(id="b", question_id=None, status="failed", name="ask"),
@@ -198,7 +171,7 @@ def test_figures_planned_together_and_answered_apart_are_checked_each():
     # The first calculation planned four services' figures and was refused; the turn
     # then asked two of them apart. The check runs, and is told the four planned.
     planned = [f"{s} 단말 수" for s in "ABCD"]
-    owed = turn("모델이 서비스마다 몇 대씩 있는지 비교해 줘")
+    owed = turn("모델이 서비스마다 몇 대씩 있는지 비교해 줘", read=())
     owed.calls = [
         _asked("q-all", {"status": "not_answerable", "planned_figures": planned}),
         _asked("q-a", {"status": "answered", "columns": ["A 단말 수"]}),
@@ -227,7 +200,7 @@ def test_figures_planned_together_and_answered_apart_are_checked_each():
 
 
 def test_an_answer_naming_a_figure_not_computed_is_checked():
-    one = turn("모델이 서비스마다 몇 대씩 있는지 비교해 줘")
+    one = turn("모델이 서비스마다 몇 대씩 있는지 비교해 줘", read=())
     one.calls = [
         _asked("q-all", {"status": "answered", "figures_not_computed": ["A 단말 수"]}),
     ]
@@ -239,7 +212,7 @@ def test_an_answer_naming_a_figure_not_computed_is_checked():
 def test_a_calculation_reading_one_service_of_several_for_a_person_naming_none_is_checked():
     import json
 
-    one = turn("보안 패치 2024년 이전 단말 수")
+    one = turn("보안 패치 2024년 이전 단말 수", read=())
     one.calls = [_asked("q-b", {"status": "answered"})]
     assert not needed(one)
     result = {"status": "answered", "services_not_read": ["A, C"]}
