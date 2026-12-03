@@ -29,7 +29,8 @@ class Undefined(BaseModel):
     term: str = Field(description="질문 속의 그 말 그대로")
     question: str = Field(
         description=(
-            "그 말의 뜻(공식, 기준값, 어떤 행을 세는지)을 사용자에게 되묻는 한국어 질문 한 문장"
+            "그 말의 뜻(공식, 기준값, 어떤 행을 세는지)을 사용자에게 되묻는 질문 한 문장, "
+            "질문한 언어로(reader_language가 있으면 그 언어)"
         )
     )
 
