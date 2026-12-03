@@ -165,34 +165,47 @@ def test_a_shifted_period_is_the_one_just_before_or_a_year_before(start, end, sh
 
 
 @pytest.mark.parametrize(
-    "quote, stated",
+    "quote, said, stated",
     [
-        ("2026년 7월", True),
-        ("2026-07", True),
-        ("'26년 7월", True),
-        ("26년 7월", True),
-        ("작년 7월", True),
-        ("올해 3월", True),
-        ("7월", False),
-        ("7월 3일", False),
-        ("지난달", False),
+        ("2026년 7월", None, True),
+        ("2026-07", None, True),
+        ("FY2026 7월", None, True),
+        # Two digits: the year as the writer says the quote names it.
+        ("'26년 7월", "'26년", True),
+        ("26년 7월", "26년", True),
+        ("26년 7월", None, False),
+        ("26년 7월", "7월", False),  # its words name no year
+        ("26년 7월", "2026년", False),  # not the quote's words
+        # A year another than the period's, and a relative word, name none of its days'.
+        ("2025년 7월", None, False),
+        ("작년 7월", None, False),
+        ("올해 3월", None, False),
+        ("7월", None, False),
+        ("7월 26일", None, False),
+        ("지난달", None, False),
     ],
 )
-def test_a_quote_states_a_year_or_does_not(quote, stated):
-    assert states_year(quote) is stated
+def test_a_quote_states_a_year_or_does_not(quote, said, stated):
+    """A year is read off the period's own days (2026-12-03, hardcoding audit A28): no word
+    for a year (올해, 작년) states one; the old test of those words is gone with them."""
+    period = Period(start=date(2026, 7, 1), end=date(2026, 7, 31), quote=quote, year_said=said)
+    assert states_year(period) is stated
 
 
 def test_a_stated_period_is_the_question_s_own_words_naming_a_year():
-    check_quote(None, "7월 매출")  # no quote: a spec stored before quotes were asked
-    check_quote("2026년 7월", "2026년 7월 매출")
+    def july(quote):
+        return Period(start=date(2026, 7, 1), end=date(2026, 7, 31), quote=quote)
+
+    check_quote(july(None), "7월 매출")  # no quote: a spec stored before quotes were asked
+    check_quote(july("2026년 7월"), "2026년 7월 매출")
     # Its spacing aside (the model may write the range without the spaces asked).
-    check_quote("2026-06-10~2026-06-21", "2026-06-10 ~ 2026-06-21 기간 매출")
+    check_quote(july("2026-06-10~2026-06-21"), "2026-06-10 ~ 2026-06-21 기간 매출")
     with pytest.raises(ResolveError) as not_asked:
-        check_quote("2026년 7월", "지난달 매출")
+        check_quote(july("2026년 7월"), "지난달 매출")
     assert not_asked.value.code == "period.quote_not_asked"
     assert not_asked.value.params == {"quote": "2026년 7월"}
     with pytest.raises(ResolveError) as without_year:
-        check_quote("7월", "7월 매출")
+        check_quote(july("7월"), "7월 매출")
     assert without_year.value.code == "period.quote_without_year"
     assert without_year.value.params == {"quote": "7월"}
 

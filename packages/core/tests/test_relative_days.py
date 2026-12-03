@@ -20,9 +20,8 @@ from core.query.relative_days import (
     data_clock,
     days_not_stated,
     resolved,
-    stated_for_relative,
 )
-from core.query.spec import Period, RelativePeriod
+from core.query.spec import Period, RelativePeriod, Stated
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, answer, by_country, result_rows
@@ -100,12 +99,16 @@ def test_a_relative_period_said_from_a_stated_day_is_found_from_that_day():
 
 
 def test_a_spec_writing_days_for_a_relative_phrase_is_read_once_more():
+    """Days written for "지난주" quote no words of the question naming their year: read again.
+    The words are never read as relative here (2026-12-03, hardcoding audit A25): a relative
+    period is the writer's kind, checked against the question's words."""
     written = by_country(period=Period(start=D(2026, 7, 13), end=D(2026, 7, 19)))
-    assert stated_for_relative("지난주 국가별 매출", written)
-    assert not stated_for_relative("7월 13일부터 19일까지 국가별 매출", written)
-    assert not stated_for_relative(
-        "지난주 국가별 매출", by_country(period_relative=rel("last_week"))
+    assert days_not_stated("지난주 국가별 매출", written)
+    quoted = written.model_copy(
+        update={"period": written.period.model_copy(update={"quote": "지난주"})}
     )
+    assert days_not_stated("지난주 국가별 매출", quoted)
+    assert not days_not_stated("지난주 국가별 매출", by_country(period_relative=rel("last_week")))
 
 
 def test_neither_compiler_reads_a_relative_period_it_was_not_given_the_days_of():
@@ -304,29 +307,59 @@ def test_stated_days_are_the_question_s_words_naming_their_year():
 def test_a_relative_word_beside_the_date_it_says_is_stated_by_that_date(question, quote):
     """The words "어제(2026-07-31)" are not refused as unstated days (period.unstated): the date
     beside the word states them."""
-    spec = by_country(period=Period(start=JUL_END, end=JUL_END, quote=quote))
-    assert not stated_for_relative(question, spec)
+    spec = by_country(
+        period=Period(start=JUL_END, end=JUL_END, quote=quote),
+        stated=[Stated(kind="period", quote=quote)],
+    )
     assert not days_not_stated(question, spec)
 
 
 @pytest.mark.parametrize(
-    ("question", "quote"),
+    ("question", "word", "quote"),
     [
-        # A relative word with no date beside it is still the kind's.
-        ("어제 신규 등록 단말 수", "2026-07-31"),
-        ("어제 신규 등록 단말 수", None),
-        # A second relative period, apart from the date: its days are not stated.
-        ("어제(2026-07-31)와 지난주 신규 등록 단말 수", "2026-07-31"),
-        ("어제 신규 등록, 2026-07-01 기준 비교", "2026-07-01"),
-        # A date beside it without its year, or a year only as a relative word.
-        ("어제(07-31) 신규 등록 단말 수", "07-31"),
-        ("작년 7월 매출", "작년 7월"),
-        # A quote the question does not say.
-        ("어제(2026-07-31) 신규 등록 단말 수", "2026-07-30"),
+        ("어제(2026-07-31) 신규 등록 단말 수", "어제", "2026-07-31"),
+        ("2026.07.31(어제) 신규 등록 단말 수", "어제", "2026.07.31"),
+        ("new devices yesterday (July 31, 2026)", "yesterday", "July 31, 2026"),
+        ("昨日\uff082026年7月31日\uff09の新規端末", "昨日", "2026年7月31日"),
     ],
 )
-def test_a_relative_word_without_its_date_beside_it_is_still_read_as_its_kind(question, quote):
-    spec = by_country(period=Period(start=JUL_END, end=JUL_END, quote=quote))
+def test_a_relative_word_listed_apart_from_the_date_beside_it_is_that_date(question, word, quote):
+    """The writer listing "어제" and "2026-07-31" as two periods of the question: side by side,
+    brackets between them, they are one, held by the stated days."""
+    spec = by_country(
+        period=Period(start=JUL_END, end=JUL_END, quote=quote),
+        stated=[Stated(kind="period", quote=word), Stated(kind="period", quote=quote)],
+    )
+    assert not days_not_stated(question, spec)
+
+
+@pytest.mark.parametrize(
+    ("question", "quote", "periods"),
+    [
+        # A relative word with no date beside it is still the kind's.
+        ("어제 신규 등록 단말 수", "2026-07-31", ["어제"]),
+        ("어제 신규 등록 단말 수", None, ["어제"]),
+        # A second relative period, apart from the date: its days are not stated.
+        (
+            "어제(2026-07-31)와 지난주 신규 등록 단말 수",
+            "2026-07-31",
+            ["어제(2026-07-31)", "지난주"],
+        ),
+        ("어제 신규 등록, 2026-07-01 기준 비교", "2026-07-01", ["어제", "2026-07-01"]),
+        # A date beside it without its year, or a year only as a relative word.
+        ("어제(07-31) 신규 등록 단말 수", "07-31", ["어제(07-31)"]),
+        ("작년 7월 매출", "작년 7월", ["작년 7월"]),
+        # A quote the question does not say.
+        ("어제(2026-07-31) 신규 등록 단말 수", "2026-07-30", ["어제(2026-07-31)"]),
+    ],
+)
+def test_a_relative_word_without_its_date_beside_it_is_still_read_as_its_kind(
+    question, quote, periods
+):
+    spec = by_country(
+        period=Period(start=JUL_END, end=JUL_END, quote=quote),
+        stated=[Stated(kind="period", quote=p) for p in periods],
+    )
     assert days_not_stated(question, spec)
 
 
@@ -1133,12 +1166,12 @@ def test_an_agent_s_rewording_states_the_days_the_person_s_words_state():
     assert days_not_stated(agent, spec)
     with asked_by_person("어제(2026-07-31) 새로 등록된 단말 목록을 보여줘"):
         assert not days_not_stated(agent, spec)
-        check_quote("2026-07-31", agent)
+        check_quote(spec.period, agent)
     # A person saying only "어제" states no day for the agent's rewording either.
     with asked_by_person("어제 새로 등록된 단말 목록을 보여줘"):
         assert days_not_stated(agent, spec)
         with pytest.raises(ResolveError):
-            check_quote("2026-07-31", agent)
+            check_quote(spec.period, agent)
 
 
 def test_a_relative_word_quoted_with_the_code_s_own_days_for_it_is_read_as_the_word():

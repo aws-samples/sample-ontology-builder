@@ -693,7 +693,7 @@ def _period(
         kind, relative = asked.relative, asked
     else:
         assert isinstance(asked, Period)
-        check_quote(asked.quote, question)
+        check_quote(asked, question)
         start, end, kind, relative = asked.start, asked.end, None, None
         if start > end:
             raise ResolveError("period.order", start=str(start), end=str(end))

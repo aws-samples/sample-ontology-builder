@@ -7,11 +7,13 @@ The spec the compilers read, and the one stored, says its days; the answer says 
 asked ("지난주(07-20~07-26) 기준입니다"), and of a period by name the data does not wholly hold, the
 part it does.
 
-Stated days are the question's own words naming a year (Period.quote, checked as the plan
-checks it: plan.periods.check_quote). A spec writing days the question does not state so
-(a relative phrase, a month or a day without its year, or no quote at all) is read once
-more, asked to name the kind (`days_not_stated`); read so twice, the QuerySpec path does
-not answer it (period.unstated): its days would be the model's.
+Stated days are the question's own words naming their year in its number (Period.quote,
+checked as the plan checks it: plan.periods.check_quote). A spec writing days the question does
+not state so (a relative phrase, a month or a day without its year, or no quote at all), or
+beside a period the writer listed as the question's (QuerySpec.stated) that they do not hold,
+is read once more, asked to name the kind (`days_not_stated`); read so twice, the QuerySpec path
+does not answer it (period.unstated): its days would be the model's. No word of the question is
+read here as saying a period: what it says is the writer's structure, checked against its words.
 """
 
 import re
@@ -25,7 +27,7 @@ from core.query.asked_words import READER
 from core.query.asked_words import asked as asked_sentence
 from core.query.notes import Note, note
 from core.query.plan.errors import ResolveError
-from core.query.plan.periods import check_quote, clock_from, relative_days, states_year
+from core.query.plan.periods import check_quote, clock_from, relative_days
 from core.query.spec import (
     Clarification,
     Condition,
@@ -36,24 +38,11 @@ from core.query.spec import (
     RelativePeriod,
 )
 
-# Words that say a period relative to now, in the languages questions are asked in.
-_RELATIVE = re.compile(
-    r"오늘|어제|그제|이번\s*(주|달|월|해)|지난\s*(주|달|월|해)|저번\s*(주|달)|금주|전주|전월|"
-    r"올해|금년|작년|지난해|최근\s*\d+\s*(일|주|개월|달)|지난\s*\d+\s*(일|주|개월|달)|"
-    r"\btoday\b|\byesterday\b|\b(this|last)\s+(week|month|year)\b|"
-    r"\b(past|last)\s+\d+\s+(days?|weeks?|months?)\b|今日|昨日|先週|今週|先月|今月|今年|去年|直近",
-    re.IGNORECASE,
-)
-
 # How a year is said beside its number, by language.
 _YEAR_SAID = {"ko": "년", "ja": "年"}
 
 
-def says_relative(question: str) -> bool:
-    return bool(_RELATIVE.search(question))
-
-
-# What may stand between a relative word and the date beside it: "어제(2026-07-31)",
+# What may stand between two words of the question saying one period: "어제(2026-07-31)",
 # "2026-07-31, 어제", "yesterday (July 31, 2026)", "昨日" with full-width brackets.
 _BESIDE = re.compile(r"[\s()\[\]\uff08\uff09【】,\uff0c:=/~-]{0,3}")
 
@@ -64,32 +53,51 @@ def _quoted_at(quote: str, question: str) -> re.Match[str] | None:
     return re.search(r"\s*".join(letters), question) if letters else None
 
 
-def _dated_words_removed(question: str, spec: QuerySpec) -> str:
-    """The question without each relative word the spec's stated date stands beside or holds:
-    "어제(2026-07-31)" says the day 2026-07-31. The date is the spec's quote, the question's words,
-    naming its year once its relative words are set aside ("작년 7월" names none: still
-    relative)."""
-    quote = spec.period.quote if spec.period is not None else None
-    if not quote:
-        return question
-    try:
-        check_quote(quote, question)
-    except ResolveError:
-        return question
-    if not states_year(_RELATIVE.sub(" ", quote)):
-        return question
-    at = _quoted_at(quote, question)
-    if at is None:
-        return question
-    start, end = at.span()
-    kept = question
-    for word in reversed(list(_RELATIVE.finditer(question))):
-        inside = word.start() >= start and word.end() <= end
-        before = word.end() <= start and _BESIDE.fullmatch(question[word.end() : start])
-        after = word.start() >= end and _BESIDE.fullmatch(question[end : word.start()])
-        if inside or before or after:
-            kept = kept[: word.start()] + " " + kept[word.end() :]
-    return kept
+def _held_quotes(spec: QuerySpec) -> list[str]:
+    """The words of the stated days the spec holds: its period's, an inner query's, and each
+    population's own (rows_in.period)."""
+    periods = [spec.period, spec.over.period if spec.over is not None else None]
+    periods += [
+        r.period
+        for r in (
+            *spec.rows_in,
+            *(r for m in spec.measures for r in m.rows_in),
+            *(d.rows_in for d in spec.dimensions if d.rows_in is not None),
+        )
+    ]
+    return [p.quote for p in periods if p is not None and p.quote]
+
+
+def _one_period(held: str, stated: str, question: str) -> bool:
+    """Whether two words of the question say one period: one within the other, or side by
+    side with nothing but spacing, brackets or punctuation between them."""
+    a, b = re.sub(r"\s+", "", held), re.sub(r"\s+", "", stated)
+    if a in b or b in a:
+        return True
+    x, y = _quoted_at(held, question), _quoted_at(stated, question)
+    if x is None or y is None:
+        return False
+    first, last = sorted((x, y), key=lambda m: m.start())
+    return first.end() > last.start() or bool(
+        _BESIDE.fullmatch(question[first.end() : last.start()])
+    )
+
+
+def unheld_periods(question: str, spec: QuerySpec) -> list[str]:
+    """The periods the writer listed as the question's (QuerySpec.stated, kind period, its
+    words the question's) that the spec writing stated days holds nowhere: "어제(2026-07-31)와
+    지난주" written as 07-31 alone left 지난주 unread. None when the spec writes no stated
+    days (a relative period is the kind's, found by code)."""
+    if not spec.answerable or spec.period is None or spec.period_relative is not None:
+        return []
+    held = _held_quotes(spec)
+    return [
+        s.quote
+        for s in spec.stated
+        if s.kind == "period"
+        and _quoted_at(s.quote, question) is not None
+        and not any(_one_period(h, s.quote, question) for h in held)
+    ]
 
 
 # A date the model wrote beside a word it quoted ("어제(2026-07-28)"): the word, then the date.
@@ -103,17 +111,18 @@ _PLAIN_KINDS = (
 
 
 def as_said(question: str, spec: QuerySpec, today: date) -> QuerySpec:
-    """`spec` with a period the model wrote as the days of a relative word, quoting the word
-    and its own reading of it ("어제(2026-07-28)", the question saying "어제"), read as that
-    word: a relative period of the kind whose days, found from `today`, are exactly those
-    days. Any other is as it was: days of the model's own the code does not find for the
-    word are sent back (days_not_stated), never taken."""
+    """`spec` with a period the model wrote as the days of the question's words, quoting the
+    words and its own reading of them ("어제(2026-07-28)", the question saying "어제"), read as
+    those words: a relative period of the kind whose days, found from `today`, are exactly
+    those days. Words writing no number name no day of their own: the days beside them are
+    the model's reading. Any other is as it was: days of the model's own the code does not
+    find for the words are sent back (days_not_stated), never taken."""
     period = spec.period
     if not spec.answerable or period is None or spec.period_relative is not None:
         return spec
     found = _WITH_ITS_DATE.match(period.quote or "")
     word = found["word"].strip() if found else ""
-    if not word or not _RELATIVE.fullmatch(word) or _quoted_at(word, question) is None:
+    if not word or any(c.isdigit() for c in word) or _quoted_at(word, question) is None:
         return spec
     for kind in _PLAIN_KINDS:
         relative = RelativePeriod(relative=kind, column=period.column)  # type: ignore[arg-type]
@@ -122,22 +131,11 @@ def as_said(question: str, spec: QuerySpec, today: date) -> QuerySpec:
     return spec
 
 
-def stated_for_relative(question: str, spec: QuerySpec) -> bool:
-    """The question says a relative period, and the spec writes days instead of its kind.
-    A relative word beside the stated date it says ("어제(2026-07-31)") is that date's."""
-    return (
-        spec.answerable
-        and spec.period is not None
-        and spec.period_relative is None
-        and says_relative(_dated_words_removed(question, spec))
-    )
-
-
 def days_not_stated(question: str, spec: QuerySpec) -> bool:
-    """The spec writes days the question does not state: for a relative phrase, or with no quote of
-    the question's words naming their year ("7월" written as 07-01..07-29, the data's days, not the
-    question's). A month's last week is code's to find whatever the model wrote for it
-    (month_last_week).
+    """The spec writes days the question does not state: with no quote of the question's words
+    naming their year ("7월" written as 07-01..07-29, the data's days, not the question's), or
+    beside a period of the question it does not hold (unheld_periods). A month's last week is
+    code's to find whatever the model wrote for it (month_last_week).
 
     An agent's calculation (its question its own rewording) states the days the person's
     words state: "어제(2026-07-31)" asked by the agent as "어제" is the person's 07-31,
@@ -154,14 +152,12 @@ def days_not_stated(question: str, spec: QuerySpec) -> bool:
 def _days_not_stated(question: str, spec: QuerySpec) -> bool:
     if spec.answerable and _MONTH_LAST_WEEK.search(question or ""):
         return False
-    if stated_for_relative(question, spec):
-        return True
     if not spec.answerable or spec.period is None or spec.period_relative is not None:
         return False
-    if spec.period.quote is None:
+    if spec.period.quote is None or unheld_periods(question, spec):
         return True
     try:
-        check_quote(spec.period.quote, question)
+        check_quote(spec.period, question)
     except ResolveError:
         return True
     return False
