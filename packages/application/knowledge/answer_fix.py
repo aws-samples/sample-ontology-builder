@@ -9,6 +9,7 @@ edit (knoria_api/knowledge_impact `focus`: the question fixed from is read first
 
 import json
 import logging
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -45,6 +46,9 @@ Aggregation = Literal[
 SHOWN_VALUES = 20
 # Metrics shown beside the answer's own: the others of the tables it read.
 MORE_METRICS = 30
+# Tables shown beside those the answer read: those joined to them, then those a column of
+# which the person's words name (rating), at most this many.
+MORE_TABLES = 12
 TOOL = "record_fix"
 
 
@@ -109,12 +113,41 @@ def _tables_of(snapshot: KnowledgeSnapshot, question: Question) -> list[TableKno
     return [known[i] for i in dict.fromkeys(ids) if i in known]
 
 
-def candidates(snapshot: KnowledgeSnapshot, question: Question) -> Candidates:
+def _more_tables(
+    snapshot: KnowledgeSnapshot, read: list[TableKnowledge], note: str
+) -> list[TableKnowledge]:
+    """Tables beside those the answer read, for a fix whose column is elsewhere (a family
+    film is one rated G or PG: the rating is the film's, the answer read its genre link):
+    first those a column of which the person's words name, then those joined to the read
+    ones, at most MORE_TABLES."""
+    ids = {t.id for t in read}
+    said = {w.casefold() for w in re.findall(r"[\w가-힣]+", note) if len(w) >= 3}
+    named = [
+        t
+        for t in snapshot.tables
+        if t.id not in ids
+        and any(
+            c.name.casefold() in said or (c.label and c.label.casefold() in said) for c in t.columns
+        )
+    ]
+    joined = {
+        other
+        for j in snapshot.joins
+        for one, other in ((j.child_table, j.parent_table), (j.parent_table, j.child_table))
+        if one in ids and other not in ids
+    }
+    near = [t for t in snapshot.tables if t.id in joined and t not in named]
+    return [*named, *near][:MORE_TABLES]
+
+
+def candidates(snapshot: KnowledgeSnapshot, question: Question, note: str = "") -> Candidates:
     """The answer's metrics, then the other metrics of its tables; its tables with their
-    columns and values seen; the words and concepts that name them."""
+    columns and values seen, and the tables beside them a fix may need (_more_tables);
+    the words and concepts that name them."""
     answer = question.answer
     tables = _tables_of(snapshot, question)
     read = {t.id for t in tables}
+    tables += _more_tables(snapshot, tables, note)
     used = [m.metric for m in (answer.spec.measures if answer and answer.spec else []) if m.metric]
     metrics = [m for m in snapshot.metrics if m.id in used]
     metrics += [m for m in snapshot.metrics if m.table in read and m.id not in used][:MORE_METRICS]
@@ -123,10 +156,13 @@ def candidates(snapshot: KnowledgeSnapshot, question: Question) -> Candidates:
         found.metrics[f"m{n}"] = m.id
     for n, t in enumerate(tables, 1):
         found.tables[f"t{n}"] = t.id
-    terms = [w for w in snapshot.terms if not w.refers or any(r.table in read for r in w.refers)]
+    shown_tables = {t.id for t in tables}
+    terms = [
+        w for w in snapshot.terms if not w.refers or any(r.table in shown_tables for r in w.refers)
+    ]
     for n, w in enumerate(terms, 1):
         found.terms[f"w{n}"] = w.term
-    concepts = [c for c in snapshot.concepts if any(b.table in read for b in c.bindings)]
+    concepts = [c for c in snapshot.concepts if any(b.table in shown_tables for b in c.bindings)]
     for n, c in enumerate(concepts, 1):
         found.concepts[f"k{n}"] = c.name
     key_of = {v: k for k, v in found.tables.items()}
@@ -320,7 +356,7 @@ def draft_fix(
 ) -> FixDraft:
     """The form of `kind` filled from the answer; empty changes when Claude chose nothing
     the knowledge holds (the person fills it)."""
-    found = candidates(snapshot, question)
+    found = candidates(snapshot, question, note)
     schema = Fill.model_json_schema()
     schema.pop("title", None)
     response = client.converse(

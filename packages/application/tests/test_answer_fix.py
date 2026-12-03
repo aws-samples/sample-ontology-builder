@@ -167,3 +167,32 @@ def test_a_kind_that_does_not_fit_says_the_kind_that_does():
     # Filled as asked: no other kind is offered.
     filled, _ = drafted("synonym", {"target": "m1", "words": ["매상"], "kind_instead": "term"})
     assert filled.changes and filled.suggested is None
+
+
+def test_a_fix_may_name_a_column_of_a_table_the_answer_did_not_read():
+    from core.knowledge.model import JoinKnowledge
+
+    film = TableKnowledge(
+        id="dw.film", source_id="s", database="dw", name="film", role="dimension",
+        columns=[
+            ColumnKnowledge(name="rating", type="string", role="dimension", values=["G", "PG"])
+        ],
+    )  # fmt: skip
+    rating = TableKnowledge(
+        id="dw.rating_codes", source_id="s", database="dw", name="rating_codes", role="dictionary",
+        columns=[ColumnKnowledge(name="rating", type="string", role="dimension")],
+    )  # fmt: skip
+    joined = JoinKnowledge(
+        id="dw.sales->dw.film", child_table="dw.sales", parent_table="dw.film",
+        pairs=[("amt", "rating")], cardinality="N:1", inner_safe=True,
+    )  # fmt: skip
+    wider = SNAPSHOT.model_copy(
+        update={"tables": [*SNAPSHOT.tables, film, rating], "joins": [joined]}
+    )
+    # Named by the person's words: first; joined to the answer's table: then; others not.
+    found = candidates(wider, QUESTION, "a family film is one rated G or PG: its rating")
+    assert list(found.tables.values()) == ["dw.sales", "dw.film", "dw.rating_codes"]
+    assert found.shown["tables"]["t2"]["columns"][0]["values"] == ["G", "PG"]
+    assert list(candidates(wider, QUESTION).tables.values()) == ["dw.sales", "dw.film"]
+    # The answer's own metrics only: a table shown for a fix brings none of its own.
+    assert "dw.other.visits" not in candidates(wider, QUESTION).metrics.values()
