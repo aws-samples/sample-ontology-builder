@@ -13,6 +13,7 @@ from core.query.plan.errors import ResolveError
 from core.query.plan.periods import (
     bucket_start,
     check_quote,
+    clock_from,
     month_end,
     relative_days,
     shifted_bucket,
@@ -176,6 +177,7 @@ def test_a_shifted_period_is_the_one_just_before_or_a_year_before(start, end, sh
         ("26년 7월", None, False),
         ("26년 7월", "7월", False),  # its words name no year
         ("26년 7월", "2026년", False),  # not the quote's words
+        ("25년 7월", "25년", False),  # two digits of another year than the period's
         # A year another than the period's, and a relative word, name none of its days'.
         ("2025년 7월", None, False),
         ("작년 7월", None, False),
@@ -183,6 +185,7 @@ def test_a_shifted_period_is_the_one_just_before_or_a_year_before(start, end, sh
         ("7월", None, False),
         ("7월 26일", None, False),
         ("지난달", None, False),
+        (None, None, False),  # no quote: no words of the question name it
     ],
 )
 def test_a_quote_states_a_year_or_does_not(quote, said, stated):
@@ -240,6 +243,8 @@ def test_the_model_names_a_relative_period_s_kind_apart_and_its_period_is_stated
         ((7, 1), (7, 15), date(2026, 9, 27), (date(2026, 7, 1), date(2026, 7, 15))),
         # Begun, not ended: to today, as named(month) runs to today.
         ((7, 1), (7, 15), date(2026, 7, 10), (date(2026, 7, 1), date(2026, 7, 10))),
+        # Begun today: today alone, not last year's.
+        ((9, 27), (9, 30), date(2026, 9, 27), (date(2026, 9, 27), date(2026, 9, 27))),
         # Not begun yet this year: last year's.
         ((10, 1), (10, 15), date(2026, 9, 27), (date(2025, 10, 1), date(2025, 10, 15))),
         # Across the new year: from the year before its last day.
@@ -264,3 +269,38 @@ def test_a_range_naming_a_day_no_year_has_is_refused():
         relative_days(period, T)
     assert refused.value.code == "period.no_such_range"
     assert refused.value.params == {"start": "2/30", "end": "3/2"}
+
+
+@pytest.mark.parametrize(
+    "clock, week",
+    [
+        # Its Monday is today: this year's week, begun.
+        (date(2026, 9, 28), (date(2026, 9, 28), date(2026, 10, 4))),
+        # The day before it: last year's (2025-09-30 a Tuesday).
+        (date(2026, 9, 27), (date(2025, 9, 29), date(2025, 10, 5))),
+    ],
+)
+def test_a_month_s_last_week_without_its_year_is_the_latest_begun_by_today(clock, week):
+    assert days("month_last_week", clock, month=9) == week
+
+
+@pytest.mark.parametrize(
+    "relative, fields",
+    [
+        ("named", {"month": 6}),
+        ("named_range", {"month": 6, "day": 1, "to_month": 6, "to_day": 15}),
+        ("month_last_week", {"month": 6}),
+    ],
+)
+def test_a_period_by_name_said_from_a_stated_day_is_refused(relative, fields):
+    """Definition table period.from_day: a period by name is found on its own days, from
+    no clock's: a stated day to find it from is refused, whichever kind it is."""
+    stated = Period(start=date(2026, 6, 22), end=date(2026, 6, 22), quote="2026년 6월 22일")
+    period = RelativePeriod(relative=relative, from_day=stated, **fields)
+    with pytest.raises(ResolveError) as refused:
+        clock_from(period, T, "2026년 6월 22일 기준 6월 매출")
+    assert refused.value.code == "period.from_day_named"
+    assert refused.value.params == {"relative": relative}
+    # The same day is a relative period's clock.
+    week = RelativePeriod(relative="last_n_days", n=7, from_day=stated)
+    assert clock_from(week, T, "2026년 6월 22일 기준 최근 7일 매출") == date(2026, 6, 22)
