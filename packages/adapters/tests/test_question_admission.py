@@ -276,3 +276,22 @@ def test_an_operator_sets_how_many_questions_one_person_may_run_at_once(monkeypa
             accept(store, question(name, project=f"p{name}"))
         with pytest.raises(Refused):
             accept(store, question("d", project="pd"))
+
+
+def test_a_book_held_by_a_confirming_transaction_is_read_again_not_failed(monkeypatch):
+    from botocore.exceptions import ClientError
+
+    from adapters.persistence.question_admission import DynamoBookStore
+    from application.questions.admission import Book
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    with mock_aws():
+        books = DynamoBookStore("any")
+
+        def held(**_):
+            raise ClientError(
+                {"Error": {"Code": "TransactionConflictException", "Message": "held"}}, "PutItem"
+            )
+
+        monkeypatch.setattr(books._table, "put_item", held)
+        assert books.replace("alice", Book(), []) is False
