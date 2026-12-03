@@ -165,6 +165,80 @@ def names_agree(child: Column, parent: Column, own: frozenset[str] = frozenset({
     return (cs, ps) != (c, p) and ps not in own and (cs == ps or cs.endswith(f"_{ps}"))
 
 
+# What a reference's name holds after what it names, beside KEY_SUFFIXES: a word for
+# referring (custref, devlink, risk_join). The short ones (id, no, sn, cd) only end it:
+# within a name they are letters of a word (valid, notes).
+REFERENCE_WORDS = KEY_SUFFIXES | frozenset({"ref", "link", "rel", "join", "tie", "assoc", "fk"})
+# A role after the reference word (lightreadrefobserved: the reading observed) is a word.
+_ROLE_LENGTH = 3
+_SEPARATORS = re.compile(r"[^a-z0-9]")
+
+
+def _contracts(short: str, name: str) -> bool:
+    """Whether `short` is written as a contraction of `name`: its first letter, then
+    some of its other letters in order (comm of communication, pb of powerbattery,
+    mdata of marketdata). Two letters at least: one stands for anything."""
+    if len(short) < 2 or not name.startswith(short[0]):
+        return False
+    rest = iter(name[1:])
+    return all(ch in rest for ch in short[1:])
+
+
+def _named_in_short(head: str, mine: str) -> list[str]:
+    """What `head` may name: all of it, or what follows a contraction of its own
+    table's name (`mine`: the comm of cabincomm, in cabinenvironment)."""
+    return [head, *(head[k:] for k in range(2, len(head) - 1) if _contracts(head[:k], mine))]
+
+
+def abbreviated_reference(
+    child: str, child_table: str, parent: str, parent_table: str, *, by_table: bool = False
+) -> bool:
+    """Whether the child's name is a reference to the parent written in short: what it
+    names contracted (devlink -> devices.devkey, risktie -> riskmanagement.risktrace,
+    mdataref -> marketdata.marketdatanode), perhaps after a contraction of its own
+    table's name (cabincommref of cabinenvironment -> communication.commregistry), then
+    a reference word (REFERENCE_WORDS), perhaps a role after it (envreadrefobserved).
+    What it names is read against the parent column's name and its table's; `by_table`,
+    its table's alone (rec of reclink names recommendations.reckey by its table, and
+    systemperformance.rectrace only by a column's name).
+
+    A schema whose keys are all numbered alike (every table's 101, 102, ...) leaves
+    nothing but the names to tell a reference from a coincidence of values
+    (_by_value_alone): one written in short is a name pointing at its parent all the
+    same. The measurement then decides, as for any name that agrees."""
+    # A number ending the name tells two references apart (seshlink2), not what it names.
+    c = re.sub(r"\d+$", "", _SEPARATORS.sub("", child.lower()))
+    table = _SEPARATORS.sub("", _singular(parent_table.lower()))
+    column = _SEPARATORS.sub("", parent.lower())
+    mine = _SEPARATORS.sub("", child_table.lower())
+    # A name written in words (supplier_ref, beside a vendor's supplier_code) is read by
+    # names_agree's conventions, which say what its words name; here only for the table
+    # it names. One written as one word (seshlink, txref) is read for the column too.
+    one_word = _SEPARATORS.search(child.lower()) is None
+    for word in REFERENCE_WORDS:
+        at = c.rfind(word)
+        while at > 0:
+            head, tail = c[:at], c[at + len(word) :]
+            placed = not tail or (len(word) > 2 and len(tail) >= _ROLE_LENGTH)
+            # A name of its own table in short is the table's own key (reckey of
+            # recommendations, place_id of place): a reference only to a table it names
+            # as a whole as well, never by what is left of it (the ce of place).
+            own = _contracts(head, mine)
+            targets = [table] if by_table or own or not one_word else [table, column]
+            named = [head] if own else _named_in_short(head, mine)
+            if placed and any(_contracts(n, target) for n in named for target in targets):
+                return True
+            at = c.rfind(word, 0, at)
+    return False
+
+
+def names_in_short(child: Column, parent: Column) -> bool:
+    """Whether the child column names the parent column in short (abbreviated_reference).
+    Kept beside names_agree, not within it: a contraction is evidence where values alone
+    are none (numbers every table counts alike), not a name to join days or lines by."""
+    return abbreviated_reference(child.name, child.table, parent.name, parent.table)
+
+
 def names_table_key(child: str, parent: Column) -> bool:
     """The parent table's name, alone (patient of patients) or with a key's suffix
     (vendor_id), the parent column unique
