@@ -247,3 +247,32 @@ def test_expiry_cannot_drop_a_worker_that_claimed_the_question_in_between(stores
         accept(store, question("three"))
     assert claimed[0] is not None
     assert store.get("p", old.id).status == "running"
+
+
+def test_an_operator_sets_how_many_questions_one_person_may_run_at_once(monkeypatch):
+    from application.settings import Settings
+
+    assert Settings(auth_mode="dev").max_running_questions == 2
+    monkeypatch.setenv("KNORIA_MAX_RUNNING_QUESTIONS", "5")
+    assert Settings(auth_mode="dev").max_running_questions == 5
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    with mock_aws():
+        boto3.client("dynamodb").create_table(
+            TableName="wider",
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": k, "AttributeType": "S"} for k in ("PK", "SK")],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+        )
+        boto3.client("s3").create_bucket(
+            Bucket="wider-artifacts",
+            CreateBucketConfiguration={"LocationConstraint": "ap-northeast-2"},
+        )
+        store = DynamoQuestionRepository("wider", S3ArtifactStore("wider-artifacts"), max_running=3)
+        for name in ("a", "b", "c"):
+            accept(store, question(name, project=f"p{name}"))
+        with pytest.raises(Refused):
+            accept(store, question("d", project="pd"))
