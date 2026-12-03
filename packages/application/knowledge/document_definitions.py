@@ -947,7 +947,7 @@ def register(
         )
         if current is None or not (metrics or terms):
             _classify(registry.records, document.project_id, candidate.case_id, "source")
-            if held.pending or held.usable or held.named:
+            if held.pending or held.usable or held.named or held.read_as_words:
                 _keep_pending(registry.records, document.project_id, held)
                 kept.add(candidate.id)
             continue
