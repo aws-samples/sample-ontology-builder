@@ -16,7 +16,6 @@ verdict: the metric or the table says it as `unverified`, and carry_unverified h
 previous version's finding for it until the next analysis counts it.
 """
 
-import re
 import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -27,7 +26,7 @@ from sqlglot import exp
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.interpret import TIME_COLUMN_PROBLEM
 from core.analysis.link_struct_keys import struct_keys
-from core.analysis.unseen import unseen_values
+from core.analysis.unseen import absent_problem, flagged_values, unseen_values
 from core.knowledge.concepts import uniqueness_candidates
 from core.knowledge.edit import EditError, check_denominator, check_metric
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
@@ -47,12 +46,6 @@ from core.sources.json_files import PARENT_ID, POSITION, ROW_ID, SYSTEM
 from core.sqltree import all_of, render
 from core.sqltree import table as table_ref
 
-_UNSEEN = re.compile(r"^(?P<column>\w+)에 없는 값 '(?P<value>.*)'$")
-# The verdict on such a value when the newest partition holds no row of it (ABSENT), and
-# how it is read back: a metric carried into a later version has it counted again on that
-# version's newest partition, not kept as judged on an older one (verify_changed).
-ABSENT = "{column} = '{value}'인 행이 최신 파티션에 없음"
-_ABSENT = re.compile(r"^(?P<column>\w+) = '(?P<value>.*)'인 행이 최신 파티션에 없음$")
 # The problem a metric with no verdict and none held for it shows, a release that reads
 # no `unverified` included: a code, "verify.unverified: <the engine's reason>", said in
 # the reader's language by the web (lib/problems.ts).
@@ -106,16 +99,20 @@ def _verify(
 ) -> MetricKnowledge:
     problems: list[str] = []
     unverified: list[str] = []
+    # A value flagged unseen (or absent from the newest partition: a metric carried into a
+    # later version has it counted again there, not kept as judged on an older one) is
+    # known by the metric's own conditions, never read back from the problem's words.
+    flagged = flagged_values(metric.problems, metric.filters)
     for problem in metric.problems:
         if problem.startswith(_REFERENCE_DIAGNOSTICS):
             continue
-        unseen = _UNSEEN.match(problem) or _ABSENT.match(problem)
-        if not unseen:
+        if problem not in flagged:
             problems.append(problem)
             continue
+        column, value = flagged[problem]
         table = snapshot.table(metric.table)
         try:
-            where = [condition(table, unseen["column"], "=", unseen["value"])]
+            where = [condition(table, column, "=", value)]
         except LiteralError as error:
             problems.append(f"필터 값이 컬럼 타입과 맞지 않음: {error}")
             continue
@@ -129,7 +126,7 @@ def _verify(
                 problems.append(f"값 확인 실패: {error}"[:300])
             continue
         if found == 0:
-            problems.append(ABSENT.format(column=unseen["column"], value=unseen["value"]))
+            problems.append(absent_problem(column, value))
     try:
         query(f"EXPLAIN {metric_sql(snapshot, metric)}")
     except (JoinDayMismatch, DenominatorMissing, RuleOnly) as error:
@@ -553,7 +550,8 @@ def verify_changed(
     that made it: kept, it is given again on this one (else a first analysis whose
     profiles were refused says its time columns hold none, and the next analysis, which
     reads them, keeps those verdicts). So is its verdict that the newest partition
-    holds no row of a filter value (ABSENT): counted again on the newest partition now."""
+    holds no row of a filter value (unseen.absent_problem): counted again on the newest
+    partition now."""
     found = {m.id: m for m in fresh.metrics}
     analysed = {t.id for t in fresh.tables}
     # Each metric's SQL reads its table's rules: worked out once for each side.
