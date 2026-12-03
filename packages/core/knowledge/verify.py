@@ -26,11 +26,17 @@ from sqlglot import exp
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.interpret import TIME_COLUMN_PROBLEM
+from core.analysis.link_columns import _KEY_TYPES
 from core.analysis.link_struct_keys import struct_keys
 from core.analysis.unseen import unseen_values
 from core.knowledge.concepts import uniqueness_candidates
 from core.knowledge.edit import EditError, check_denominator, check_metric
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+)
 from core.knowledge.references import MISSING_DENOMINATOR
 from core.knowledge.sql import (
     DenominatorMissing,
@@ -405,16 +411,19 @@ def _count_struct_keys(
     return table.model_copy(update={"unique_sets": found})
 
 
-# Columns a business key is looked for among, at most, `id` first then by name.
+# Columns a business key is looked for among, at most, in the table's order.
 MAX_KEY_CANDIDATES = 12
 
 
-def _key_named(name: str) -> bool:
-    """A column named as a key: `id`, or a name ending in id or key (koid, operation_id,
-    lmslicenseid, license_key). By its name alone, the same every run: the role the
-    analysis gave a column is the model's reading, and varies."""
-    lowered = name.lower()
-    return lowered.endswith(("id", "key"))
+def _may_be_key(column: ColumnKnowledge, rows: int | None) -> bool:
+    """A column that can hold one value a row, as measured: of a type keys are written in
+    (text or integers: link_columns' key types; never a number of fractions, a time, a
+    flag, a nested value), and not one whose profile listed fewer values than the table
+    has rows (a code, a state). Its name says nothing: one table's key is `koid`, another's
+    `lmslicenseid`, a third's a word of no key at all."""
+    if column.name in SYSTEM or not column.type.lower().startswith(_KEY_TYPES):
+        return False
+    return not (column.values and rows is not None and len(column.values) < rows)
 
 
 def _business_key(
@@ -425,20 +434,27 @@ def _business_key(
     or an array's elements) keyed by what is counted, never by the grain the analysis
     stated: that is the model's reading, and two analyses read one table's grain as
     `_record_id` once and its `id` the next (keys flipped between runs, and a concept
-    bound to the importer's key lost its service twins). Its columns named as keys
-    (_key_named, `id` first, at most MAX_KEY_CANDIDATES) and its row key are counted in
-    one read over every row; with its key structs (_count_struct_keys), the key is one
-    column before several, `id` (a document's own `_id`), then by name. `_record_id` is
-    the key only where no business key is unique, whatever was stated (an array's
-    `_parent_id` and `_index` too), and, unverified, where nothing was counted unique (an
-    empty table); every unique set counted stays in unique_sets."""
+    bound to the importer's key lost its service twins). Its columns that may be keys
+    (_may_be_key, in the table's order, at most MAX_KEY_CANDIDATES) and its row key are
+    counted in one read over every row; with its key structs (_count_struct_keys), the
+    key is one column before several, the first of the table's columns counted unique
+    (a document's own fields come in its order, `_id` first), never by its name.
+    `_record_id` is the key only where no business key is unique, whatever was stated (an
+    array's elements are never keyed by a field of theirs), and, unverified, where
+    nothing was counted unique (an empty table); every unique set counted stays in
+    unique_sets."""
     names = {c.name for c in table.columns}
     if ROW_ID not in names or table.temporal_partition_keys or table.latest_partition:
         return table
-    candidates = sorted(
-        (c.name for c in table.columns if c.name not in SYSTEM and _key_named(c.name)),
-        key=lambda n: (n != "id", n),
-    )[:MAX_KEY_CANDIDATES]
+    # A key struct's leaves are counted as one (_count_struct_keys), not each alone.
+    leaves = {n for found in struct_keys([(c.name, c.type) for c in table.columns]) for n in found}
+    # An array's elements are their parent's parts: a field unique among them today (a
+    # hash once in a list) is no key of theirs (_without_parent_keys); only the row key is.
+    candidates = [
+        c.name
+        for c in table.columns
+        if PARENT_ID not in names and c.name not in leaves and _may_be_key(c, table.rows)
+    ][:MAX_KEY_CANDIDATES]
     try:
         own, singles, not_singles = _unique_with(table, [ROW_ID], candidates, query)
     except QueryFailed as error:
@@ -448,7 +464,8 @@ def _business_key(
         list(u) for u in table.unique_sets if len(u) > 1 and not set(u) & SYSTEM
     ]
     if sets:
-        chosen = min(sets, key=lambda s: (len(s), s != ["id"], s))
+        order = {c.name: i for i, c in enumerate(table.columns)}
+        chosen = min(sets, key=lambda s: (len(s), [order.get(c, len(order)) for c in s], s))
     elif own:
         chosen = [ROW_ID]
     elif not table.key_verified:
