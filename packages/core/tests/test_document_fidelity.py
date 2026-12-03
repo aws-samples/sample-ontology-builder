@@ -14,7 +14,7 @@ from core.documents.model import DocumentCell, Segment
 from core.documents.overview import PART_CHARS, summarize_document
 from core.documents.prepare import UnsupportedDocument, prepare
 from core.source_context.model import MaterialRef
-from core.source_context.schema_sheet import read_schema
+from core.tests.header_fake import read_schema
 
 
 def empty(summary=""):

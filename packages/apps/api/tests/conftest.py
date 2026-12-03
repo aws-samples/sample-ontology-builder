@@ -9,6 +9,7 @@ from core.analysis.interpret import InterpretationResult, Metric, TableInterpret
 from core.analysis.profile import TableProfile
 from core.sources.athena_glue import SourceUnreachable
 from core.sources.catalog import Catalog, Column, Table
+from core.tests.header_fake import answer as header_answer
 from knoria_api.app import create_app
 from knoria_api.auth import Principal, Unauthenticated
 
@@ -290,6 +291,8 @@ def app(settings, connector, profiler, warehouse, source_queries, model):
         built.state.document_starter._pipeline.summary_invoke = None
         built.state.document_starter._pipeline.render_office = None
         built.state.document_starter._pipeline.index_document = None
+        # A workbook's header rows as the header-role model reads them (header_fake).
+        built.state.document_starter._pipeline.header_invoke = header_answer
         built.state.document_starter._pipeline.read_text = faked_reading(
             built.state.document_starter._pipeline
         )
