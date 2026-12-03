@@ -310,12 +310,13 @@ def evidence_sparql(
         return ""
     return f"""PREFIX kn: <urn:knoria:vocab#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label
+SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label ?term
   (GROUP_CONCAT(?shown; separator="{_TEXTS}") AS ?texts) WHERE {{
   GRAPH ?g {{
     {" UNION ".join(ways)}
     ?node a kn:Statement ; kn:kind ?kind ; rdfs:comment ?text ; kn:inDocument ?doc .
     OPTIONAL {{ ?of rdfs:label ?label }}
+    OPTIONAL {{ ?node kn:term ?term }}
     OPTIONAL {{
       ?node kn:shownText ?other . BIND(CONCAT(LANG(?other), ":", STR(?other)) AS ?shown)
     }}
@@ -323,7 +324,7 @@ SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label
     ?node kn:evidence ?at . ?at kn:quote ?quote ; kn:segment ?seg . ?seg kn:index ?segment .
   }}
   VALUES ?g {{ {" ".join(f"<{g}>" for g in graphs)} }}
-}} GROUP BY ?doc ?name ?kind ?text ?quote ?segment ?of ?label LIMIT {MOST * 4}"""
+}} GROUP BY ?doc ?name ?kind ?text ?quote ?segment ?of ?label ?term LIMIT {MOST * 4}"""
 
 
 # What separates a statement's texts in other languages, each `lang:text`, in one binding:
@@ -340,12 +341,43 @@ def _texts(said: str) -> dict[str, str]:
     return found
 
 
+def _whole_passages(
+    ranked: list[tuple[int, DocumentEvidence]],
+) -> list[tuple[int, DocumentEvidence]]:
+    """Each passage once: one whose quote another of the same document, piece and kind
+    holds whole (a quote cut short: "compare stores 강남점" of "compare stores 강남점,
+    판교점 in this order") is left out, the longer kept in its place."""
+
+    def bare(e: DocumentEvidence) -> str:
+        return " ".join(e.quote.split())
+
+    kept: list[tuple[int, DocumentEvidence]] = []
+    for rank, e in sorted(ranked, key=lambda r: -len(bare(r[1]))):
+        if any(
+            o.document_id == e.document_id
+            and o.segment == e.segment
+            and o.kind == e.kind
+            and bare(e) in bare(o)
+            for _, o in kept
+        ):
+            continue
+        kept.append((rank, e))
+    order = {id(e): i for i, (_, e) in enumerate(ranked)}
+    return sorted(kept, key=lambda r: order[id(r[1])])
+
+
 def read_evidence(
     bindings: list[dict[str, Any]], words: list[str] | None = None
 ) -> list[DocumentEvidence]:
     """SPARQL JSON results as evidence, one per passage however many documents (or
-    analyses of one) quote it. What defines the answer's words comes first, then what is
-    said about its instances in those words, then a few other things said about them."""
+    analyses of one) quote it, under the word it says something of: its own (kn:term)
+    where it has one, else the instance it names. What defines the answer's words comes
+    first, then what defines its instances by their names or says of them in the
+    answer's other words, then a few other things said of them (a rule naming one among
+    others, a remark). A statement only naming an instance is no definition of it
+    (2026-12-03: "we run two stores" and "compare stores in this order" were shown as
+    강남점's definition and rules). A passage another quotes whole, of the same
+    document, piece and kind, is that one."""
     words = [w.lower() for w in words or [] if w.strip()]
     found: dict[tuple[str, str], tuple[int, DocumentEvidence]] = {}
     for row in bindings:
@@ -353,8 +385,14 @@ def read_evidence(
         key = (value["kind"], " ".join(value["quote"].split()))
         of = value.get("of", "")
         by_word = not of.startswith("urn:")
+        label = value.get("label", "")
+        term = value.get("term", "").strip()
+        names_it = bool(term) and " ".join(term.lower().split()) == " ".join(label.lower().split())
         text = value["text"].lower()
-        rank = 0 if by_word else (1 if any(w in text for w in words) else 2)
+        # Said in the answer's other words (매출, of a game): one of them; the instance's
+        # own name in it says only that it names the instance.
+        other = [w for w in words if w != " ".join(label.lower().split())]
+        rank = 0 if by_word else (1 if names_it or any(w in text for w in other) else 2)
         if key in found and found[key][0] <= rank:
             continue
         found[key] = (
@@ -366,12 +404,13 @@ def read_evidence(
                 text=value["text"],
                 quote=value["quote"],
                 segment=int(value["segment"]),
-                about=value.get("label") or (of if by_word else ""),
+                about=term or label or (of if by_word else ""),
                 texts=_texts(value.get("texts", "")),
             ),
         )
     order = {"definition": 0, "metric": 1, "rule": 2, "fact": 3}
     ranked = sorted(found.values(), key=lambda r: (r[0], order.get(r[1].kind, 9)))
+    ranked = _whole_passages(ranked)
     shown = [e for rank, e in ranked if rank < 2]
     shown += [e for rank, e in ranked if rank == 2][:ASIDE]
     return shown[:MOST]
