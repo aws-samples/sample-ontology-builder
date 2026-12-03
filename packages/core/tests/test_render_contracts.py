@@ -88,7 +88,7 @@ def _column(table, name):
     )
 
 
-def _snapshot_plan(column, grain, *, newest=END):
+def _snapshot_plan(column, grain, *, newest=END, agg="sum"):
     table = _table(
         "balances",
         (
@@ -105,8 +105,8 @@ def _snapshot_plan(column, grain, *, newest=END):
     period = BoundPeriod(START, END, None, END, newest, column=day)
     measure = TimedMeasure(
         label="balance",
-        agg="sum",
-        target=_column(table, "balance"),
+        agg=agg,
+        target=_column(table, "balance") if agg != "count" else None,
         filters=(),
         table=table,
         time=day,
@@ -237,6 +237,33 @@ def test_snapshot_sum_warning_uses_its_own_day_not_any_local_or_dated_key(column
     plan, bound = _snapshot_plan(column, grain)
     notes = derive_notes(plan, bound).notes
     assert ("period.snapshot" in {item.code for item in notes}) is adds_days
+
+
+@pytest.mark.parametrize("agg", ["count", "count_distinct"])
+def test_a_count_over_a_snapshot_s_days_adds_no_day_s_state_up(agg):
+    """period.snapshot is a sum's (or another figure's of the rows' values) over several of
+    a snapshot's days: a count of its rows, or of its distinct values, says none."""
+    plan, bound = _snapshot_plan("segment", None, agg=agg)
+    assert "period.snapshot" not in {item.code for item in derive_notes(plan, bound).notes}
+
+
+def test_population_notes_join_each_condition_of_the_other_rows():
+    population = _population()
+    for column, op, value in (("country", "=", "KR"), ("entity_id", "!=", "x")):
+        population = replace(
+            population,
+            other=Filter(
+                input=population.other,
+                predicate=BoundPredicate(_column(population.table, column), op, (value,)),
+                scope="row",
+            ),
+        )
+    [conditions] = [
+        item.params["conditions"]
+        for item in _population_notes(population)
+        if item.code == "rows_in.conditions"
+    ]
+    assert conditions == "events.entity_id != x, events.country = KR"
 
 
 def test_population_notes_preserve_the_referenced_code_set():
