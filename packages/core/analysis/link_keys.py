@@ -10,13 +10,51 @@ from collections.abc import Iterable
 from core.analysis.link_columns import Column
 from core.sources.json_files import POSITION
 
+# How many letters one form of a word may run past another (order, orders; category,
+# categories): an ending, whatever the language writes it with.
+ENDING_LETTERS = 3
 
-def _singular(name: str) -> str:
-    if name.endswith("ies"):
-        return name[:-3] + "y"
-    if name.endswith(("sses", "ches", "shes", "xes")):
-        return name[:-2]
-    return name[:-1] if name.endswith("s") and not name.endswith("ss") else name
+
+def same_word(a: str, b: str) -> bool:
+    """Whether `a` and `b` are one word in two forms: the same, or alike but for an
+    ending: they share every letter of the shorter but perhaps its last, and the longer
+    runs at most ENDING_LETTERS past what they share (order, orders; category,
+    categories; address, addresses), in letters (t001 and t002, fact0 and fact5 are
+    two names). Read from the letters alone, no language's rules: a word of three
+    letters or fewer is only itself."""
+    if a == b:
+        return True
+    short, long = sorted((a, b), key=len)
+    if len(short) <= 3:
+        return False
+    shared = 0
+    for x, y in zip(short, long, strict=False):
+        if x != y:
+            break
+        shared += 1
+    ending = short[shared:] + long[shared:]
+    return shared >= len(short) - 1 and len(long) - shared <= ENDING_LETTERS and ending.isalpha()
+
+
+def _heads(name: str) -> list[str]:
+    """What a name holds before each of its separators, the longest first
+    (guild_member_id: guild_member, guild)."""
+    parts = name.split("_")
+    return ["_".join(parts[:k]) for k in range(len(parts) - 1, 0, -1)]
+
+
+def _tails(name: str) -> list[str]:
+    """What a name holds after each of its separators, itself first (buyer_customer:
+    buyer_customer, customer)."""
+    parts = name.split("_")
+    return ["_".join(parts[k:]) for k in range(len(parts))]
+
+
+def names_table(word: str, table: str) -> bool:
+    """Whether `word` names `table`: its name, or the last word of it, in either form
+    (same_word: guild_member of guild_members, member of guild_members)."""
+    table = table.lower()
+    return same_word(word, table) or same_word(word, table.rsplit("_", 1)[-1])
 
 
 def _stem(name: str, table: str) -> str:
@@ -78,10 +116,7 @@ def row_numbers(columns: Iterable[Column]) -> frozenset[str]:
     with after their name (no, of customer_no and product_no): a reference ending in it
     names its parent by what comes before it (names_agree), not by the suffix."""
     columns = list(columns)
-    stems = set()
-    for table in {c.table.lower() for c in columns}:
-        stem = _singular(table)
-        stems |= {stem, stem.rsplit("_", 1)[-1]}
+    names = {c.table.lower() for c in columns}
     tables: dict[str, set[str]] = defaultdict(set)
     # What follows a table's own name in its key (the no of customer_no in customer):
     # held by two or more tables, it is how the warehouse names its keys, not a name.
@@ -89,12 +124,12 @@ def row_numbers(columns: Iterable[Column]) -> frozenset[str]:
     for column in columns:
         name = column.name.lower()
         key = column.unique and _numeric(column) and _dense(column)
-        mine = next((s for s in _stems(column.table) if name.startswith(f"{s}_")), None)
+        mine = next((h for h in _heads(name) if names_table(h, column.table)), None)
         if mine is not None:
             if key:
                 suffixes[name[len(mine) + 1 :]].add(column.table_id)
             continue
-        if any(name.startswith(f"{stem}_") for stem in stems):
+        if any(names_table(h, t) for h in _heads(name) for t in names):
             continue
         if key:
             tables[name].add(column.table_id)
@@ -102,23 +137,16 @@ def row_numbers(columns: Iterable[Column]) -> frozenset[str]:
     return frozenset({"id", *(name for name, held in learned if len(held) >= 2)})
 
 
-def _stems(table: str) -> set[str]:
-    stem = _singular(table.lower())
-    return {stem, stem.rsplit("_", 1)[-1]}
-
-
 def _named_after(name: str, table: str) -> bool:
     """Whether a column's name begins with a table's name (a_no of table a): read from
     the schema's table names, as row_numbers reads them."""
-    return any(name.lower().startswith(f"{stem}_") for stem in _stems(table))
+    return any(names_table(h, table) for h in _heads(name.lower()))
 
 
 def _names_parent(prefix: str, parent: Column) -> bool:
     """Whether `prefix` names the parent's table, a role perhaps before it (buyer_customer
     of customers, guild_member of guild_members)."""
-    stem = _singular(parent.table.lower())
-    names = {stem, stem.rsplit("_", 1)[-1], parent.table.lower()}
-    return any(prefix == n or prefix.endswith(f"_{n}") for n in names)
+    return any(names_table(tail, parent.table) for tail in _tails(prefix))
 
 
 # What a reference's name ends in after the table it names (vendor_id, order_no).
@@ -208,7 +236,7 @@ def abbreviated_reference(
     same. The measurement then decides, as for any name that agrees."""
     # A number ending the name tells two references apart (seshlink2), not what it names.
     c = re.sub(r"\d+$", "", _SEPARATORS.sub("", child.lower()))
-    table = _SEPARATORS.sub("", _singular(parent_table.lower()))
+    table = _SEPARATORS.sub("", parent_table.lower())
     column = _SEPARATORS.sub("", parent.lower())
     mine = _SEPARATORS.sub("", child_table.lower())
     # A name written in words (supplier_ref, beside a vendor's supplier_code) is read by
