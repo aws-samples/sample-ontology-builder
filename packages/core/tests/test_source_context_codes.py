@@ -11,11 +11,10 @@ from core.source_context.bind import accept, bind
 from core.source_context.code_table import CodeEntry, entry, render, split
 from core.source_context.model import Dataset, MaterialRef, Revision
 from core.source_context.project import apply_context, enrich_catalog
-from core.source_context.schema_sheet import read_schema
-from core.source_context.workbook import read_workbook
 from core.sources.catalog import Catalog, Column, Table
 from core.sources.json_files import prepare_json
 from core.sources.json_lineage import from_manifest
+from core.tests.header_fake import read_schema, read_workbook
 
 REF = MaterialRef(document_id="doc", purpose="schema", analysis_version=1, sha256="digest")
 CODES = ["컬렉션", "필드", "코드", "설명"]
@@ -80,9 +79,16 @@ FIELD_SHEET = (
 
 
 def test_display_labels_are_read_from_the_meaning_and_the_block_round_trips():
-    assert entry("A", "성공 (화면 표시 완료)") == CodeEntry("A", "성공", display="완료")
-    assert entry("B", "Failed [display: Error]") == CodeEntry("B", "Failed", display="Error")
-    assert entry("C", "보류", category="진행 (화면표시: 보류됨)") == CodeEntry(
+    # The words introducing a screen label are the header reading's (header_roles), its
+    # spaces written or not; without them a meaning is kept whole.
+    assert entry("A", "성공 (화면 표시 완료)", marker="화면 표시") == CodeEntry(
+        "A", "성공", display="완료"
+    )
+    assert entry("A", "성공 (화면 표시 완료)") == CodeEntry("A", "성공 (화면 표시 완료)")
+    assert entry("B", "Failed [display: Error]", marker="display") == CodeEntry(
+        "B", "Failed", display="Error"
+    )
+    assert entry("C", "보류", category="진행 (화면표시: 보류됨)", marker="화면 표시") == CodeEntry(
         "C", "보류", display="보류됨", category="진행"
     )
     assert entry("`x`", "백틱") is None
@@ -300,7 +306,7 @@ def test_interpretation_evidence_shows_each_value_s_label():
 
 def test_a_glossary_workbook_s_code_tables_are_read_beside_its_statements():
     from core.source_context.model import Citation, Claim, Material
-    from core.source_context.workbook import with_code_tables
+    from core.tests.header_fake import with_code_tables
 
     ref = REF.model_copy(update={"purpose": "glossary"})
     statement = Claim(

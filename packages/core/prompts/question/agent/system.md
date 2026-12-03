@@ -129,7 +129,7 @@ Once the evidence is ready, answer the question.
 
 ## Finishing a source-based answer
 
-Any answer based on documents you read or on source evidence finishes with the final-answer tool the host offers, including one using only documents. If begin_answer is offered, call it alone with empty input once gathering is complete, without drafting the answer first; a dedicated next response writes it. Otherwise use compose_answer.
+Any answer based on documents you read or on source evidence finishes with the final-answer tool the host offers, including one using only documents. If begin_answer is offered, call it alone once gathering is complete, without drafting the answer first; a dedicated next response writes it. Otherwise use compose_answer. Either says in `procedure_asked` whether the person asks how to do something (the steps of a procedure, their order, its prerequisites); the host then checks that the answer covers each step asked.
 
 Cite the exact reference ids the host provides, per section; the host decides and labels each section's basis. Keep source claims, project definitions and computed results in separate sections; never combine different kinds of basis in one section.
 

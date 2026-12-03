@@ -17,6 +17,7 @@ import re
 from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 import lxml.html
@@ -26,37 +27,12 @@ from core.documents.html_markdown import markdown_of
 from core.web.scope import normal
 from core.web.site_rules import DEFAULT_RULES, SiteRule
 
-# Ids and classes of what is around a page's content, not in it: whole words (`toc`), or
-# words that open a longer name (`feedbackQuestion`, `breadcrumb-list`).
-_BOILERPLATE = re.compile(
-    r"(?:^|[\s_-])(?:toc|pager|share)(?:$|[\s_-])"
-    r"|(?:table-?of-?contents|breadcrumb|feedback|edit-?(?:this-)?page|prev-next|pagination"
-    r"|cookie|skip-link)",
-    re.I,
-)
-_BOILERPLATE_ID = re.compile(
-    r"toc|table-?of-?contents|breadcrumbs?|feedback\w*|pagination|pager|skip-?link"
-    r"|edit-?(?:this-)?page|cookie-?(?:banner|consent|notice)\w*",
-    re.I,
-)
 _WRAPPERS = {"div", "aside", "section", "ul", "ol", "header", "footer", "form", "span"}
-_MONTHS = [
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-]
-_WRITTEN_DATE = re.compile(
-    r"\b(" + "|".join(_MONTHS) + r")\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b", re.I
-)
+# The words a table of contents says beside its links, at most ("On this page").
+_OWN_WORDS_BESIDE_LINKS = 20
+# A date written out ("October 13th, 2026", "Oct 13 2026"): a word, a day, a year. Which
+# word is a month is the calendar's to say (datetime.strptime), never a list here.
+_WRITTEN_DATE = re.compile(r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:[a-z]{2})?,?\s+(\d{4})\b")
 _ISO_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?\b")
 # `0; url=…`, and the forms browsers take too: `0;URL='…`, `0; https://…`.
 _REFRESH = re.compile(r"""^\s*\d*\s*[;,]?\s*(?:url\s*=\s*)?['"]?([^'"]*)""", re.I)
@@ -101,6 +77,8 @@ class Page:
     # The content as the HTML had it (before it became Markdown): for a person to check.
     content_html: str = ""
     language: str | None = None
+    # A form asking for a password: a sign-in page, no document (core.web.tiers).
+    password_form: bool = False
 
 
 def _text(element: Any) -> str:
@@ -161,6 +139,9 @@ def read_page(html: str, url: str, rules: tuple[SiteRule, ...] = DEFAULT_RULES) 
     )
     if doc.xpath(_WIDGETS):
         page.needs_js.append("api_reference_widget")
+    page.password_form = bool(
+        doc.xpath("//input[translate(@type, 'PASWORD', 'pasword')='password']")
+    )
     page.menu = _menu_of(doc, rule, base, url)
     page.menu_path = menu_path(page.menu, url)
     page.breadcrumb = _breadcrumb(doc, rule)
@@ -220,10 +201,25 @@ def _contents(doc: Any, rule: SiteRule | None) -> list[Any]:
     return [_densest(body)]
 
 
-def _boilerplate(element: Any, by_id: bool = True) -> bool:
-    """A wrapper around the content (never a heading, paragraph or cell: their ids come
-    from their words, "cookies-and-javascript"): navigation, a table of contents, a
-    breadcrumb, a feedback box, by its tag, role or class, or by an id that is all one."""
+def _in_page_navigation(element: Any) -> bool:
+    """A wrapper whose every link goes to a place on this page (#…), with few words of
+    its own beside them: a table of contents, a skip link. Never one holding a tab's
+    control (a tab list's links show its panels: _expand_tabs)."""
+    links = list(element.iter("a"))
+    if not links or any(not _attr(a, "href").startswith("#") for a in links):
+        return False
+    if element.xpath(".//*[@role='tab' or @role='tablist' or @data-bs-toggle or @data-toggle]"):
+        return False
+    if _attr(element, "role") in {"tab", "tablist"}:
+        return False
+    return _own_words(element) <= _OWN_WORDS_BESIDE_LINKS
+
+
+def _boilerplate(element: Any) -> bool:
+    """A wrapper around the content (never a heading, paragraph or cell): navigation by
+    its tag or its landmark role, or in-page navigation by its links. Never by the words
+    of its class or id: what a site repeats on every page beside the content (a feedback
+    question, a cookie notice) is found across its pages (dedupe.repeated_blocks)."""
     if element.tag == "nav":
         return True
     if element.tag not in _WRAPPERS:
@@ -231,9 +227,7 @@ def _boilerplate(element: Any, by_id: bool = True) -> bool:
     role = _attr(element, "role")
     if role in {"navigation", "banner", "contentinfo", "search", "complementary"}:
         return True
-    if _BOILERPLATE.search(_attr(element, "class")):
-        return True
-    return by_id and bool(_BOILERPLATE_ID.fullmatch(_attr(element, "id")))
+    return _in_page_navigation(element)
 
 
 def _strip_boilerplate(body: Any) -> None:
@@ -279,9 +273,7 @@ def _densest(body: Any) -> Any:
 
 def _clean(content: Any, rule: SiteRule | None) -> None:
     gone = [
-        e
-        for e in content.iter()
-        if isinstance(e.tag, str) and e is not content and _boilerplate(e, by_id=False)
+        e for e in content.iter() if isinstance(e.tag, str) and e is not content and _boilerplate(e)
     ]
     for path in rule.drop if rule else ():
         gone += content.xpath(path)
@@ -520,8 +512,11 @@ def date_in(text: str) -> str | None:
     iso = _ISO_DATE.search(text)
     if iso:
         return iso.group(1)
-    written = _WRITTEN_DATE.search(text)
-    if written:
-        month = _MONTHS.index(written.group(1).lower()) + 1
-        return f"{written.group(3)}-{month:02d}-{int(written.group(2)):02d}"
+    for written in _WRITTEN_DATE.finditer(text):
+        month, day, year = written.groups()
+        for shape in ("%B %d %Y", "%b %d %Y"):
+            try:
+                return datetime.strptime(f"{month} {day} {year}", shape).date().isoformat()
+            except ValueError:
+                continue
     return None

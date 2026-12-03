@@ -18,6 +18,7 @@ from typing import Any, Self
 
 import sqlglot
 from pydantic import BaseModel, Field, PrivateAttr, ValidationInfo, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.documents.evidence import DocumentEvidence
@@ -33,7 +34,7 @@ from core.query.claims import attempt_shown, held_note, held_spec_reason, held_t
 from core.query.code_set_choice import code_set_choice
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema, unknown_schema
 from core.query.context import ContextTooLarge, ModelBusy
-from core.query.data_dates import checked, measured_days
+from core.query.data_dates import held_to_days, measured_days
 from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
     default_filter_notes,
@@ -117,6 +118,8 @@ from core.query.review import (
     same_column,
 )
 from core.query.row_cap import at_most, count_of, counting, limit_of
+from core.query.said import Said, without_sentences
+from core.query.said import quoted as quoted_in
 from core.query.scan_estimate import (
     QUESTION_SCAN_BUDGET_BYTES,
     Estimate,
@@ -306,6 +309,11 @@ class Answer(BaseModel):
     # question store writes it (question_store.stored_json). None: no crash, or an answer
     # stored before this was.
     plan_crash: PlanCrash | None = Field(default=None, exclude=True)
+    # What the words of every model that wrote this answer's texts claim, quoted (said.py:
+    # the spec's, a later path's and the attempts' before it): held to the SQL, the
+    # measured days and the rows once the answer is whole. In-process only: never stored,
+    # served or sent to a model.
+    said: SkipJsonSchema[list[Said]] = Field(default=[], exclude=True, repr=False)
     # The relative periods the QuerySpec path found the days of, for the paths after it
     # (said to them as facts); not stored or shown.
     _periods: tuple[StatedPeriod, ...] = PrivateAttr(default=())
@@ -2011,6 +2019,17 @@ def _quoted_absent(
     return None
 
 
+def _shown_said(said: Sequence[Said], spec: QuerySpec, snapshot: KnowledgeSnapshot) -> list[Said]:
+    """`said` quoting the words as a person is shown them (shown_reason: the catalog's names
+    as their labels), where those differ from the model's own."""
+    found = []
+    for item in said:
+        shown = shown_reason(item.quote, spec, snapshot)
+        if shown and shown != item.quote:
+            found.append(item.model_copy(update={"quote": shown}))
+    return found
+
+
 def _shown(
     result: Answer,
     spec: QuerySpec,
@@ -2028,8 +2047,13 @@ def _shown(
     result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(dialect="trino", pretty=True)
     # What the model said of a denominator the plan narrowed (D32 ratio.defined), as counted.
     narrowed = defined_rows_unsaid(spec, snapshot, list(compiled.notes))
-    # Its sentences denying a step the SQL takes go (claims.held_to_sql).
-    result.reason_shown = held_to_sql(shown_reason(narrowed.reason, narrowed, snapshot), shown)
+    # Its sentences denying a step the SQL takes go (claims.held_to_sql), as its own
+    # claims quote them (said.py); and those claims are held to the shown words too, each
+    # quote in the words it is shown in.
+    result.said = [*result.said, *spec.said, *_shown_said(spec.said, narrowed, snapshot)]
+    result.reason_shown = held_to_sql(
+        shown_reason(narrowed.reason, narrowed, snapshot), result.said, shown
+    )
     # The cover of a period by name is the compiler's where it says one (its newest
     # day is of the tables it reads), else the one resolved said (relative_days).
     covers = {n.code for n in compiled.notes} & _COVERS
@@ -2631,7 +2655,8 @@ def _not_answered(
     """No reading answered: the last one's reason, and the compiler's refusal when that
     is why (its code, and the shape an unplanned field is), for a later path to try."""
     message = str(failed[1]) if failed else ""
-    kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
+    # A run's failure is known by why the reading failed (set with it), not its words.
+    kind = "run" if failed and why == "run" else "compile"
     refusal = last_refusal if why == "compile" else result.refusal
     message = last_said if why == "compile" else message
     fell = _fell(kind, message, sql=result.sql)
@@ -3755,25 +3780,32 @@ def _cascade(
     held_at = 0
     # What the later paths said they could not answer for want of (Undefined).
     undefined: list[Undefined] = []
+    # What the words of the paths asked so far claim (said.py): an attempt's reason is
+    # held by its own path's claims.
+    tried: list[Said] = []
 
     def by(path: Path, got: PathAnswer, cut: list[Note]) -> Answer:
         """The answer a later path gave, with why each before it did not answer. Its
         reason is its own words held to its SQL (claims.held_to_sql), never the QuerySpec's
         that did not answer (never "60,000으로 나누면 됩니다" beside a SQL that divides by
         60,000)."""
-        notes = [held_note(Note.model_validate(n), got.sql) for n in got.notes]
+        # What the words of the spec, this path and each attempt before it claim (said.py).
+        said = [*first.said, *(first.spec.said if first.spec else []), *tried]
+        notes = [held_note(Note.model_validate(n), said, got.sql) for n in got.notes]
         notes = [n for n in notes if n is not None]
         own = next((n.text for n in notes if n.code == "text"), "")
         # The attempts before it, as shown: one whose words deny a step this SQL takes is
         # a neutral word on the attempt (its reason kept for the fall-through report).
         shown = [
-            f.model_copy(update={"shown": attempt_shown(f.reason, got.sql)})
-            if attempt_shown(f.reason, got.sql) is not None
+            f.model_copy(update={"shown": neutral})
+            if (neutral := attempt_shown(f.reason, said, got.sql)) is not None
             else f
             for f in passed
         ]
         spec = (
-            first.spec.model_copy(update={"reason": held_spec_reason(first.spec.reason, got.sql)})
+            first.spec.model_copy(
+                update={"reason": held_spec_reason(first.spec.reason, said, got.sql)}
+            )
             if first.spec is not None
             else None
         )
@@ -3799,6 +3831,7 @@ def _cascade(
                 "elapsed_ms": elapsed,
                 "scanned_bytes": got.scanned_bytes,
                 "read": got.read,
+                "said": said,
             }
         )
         answered._count_rows = _later_counter(run_sql, got) if cut else None
@@ -3822,6 +3855,7 @@ def _cascade(
             if on_path:
                 on_path(path.engine)
             got, refused, elapsed[path.engine] = begun.read(i)
+            tried.extend(got.said)
             if got.status == "not_answerable":
                 undefined += got.undefined
             # The producer's proved window determines where its extra row is.
@@ -4455,10 +4489,14 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     if given.spec is not None and given.spec.period is not None and given.spec.period.column:
         read.add(given.spec.period.column.table)
     measured = measured_days(snapshot, read or None)
+    # What the words claim of the data's ends, as their writers said (said.py).
+    claimed = [*given.said, *(given.spec.said if given.spec is not None else [])]
+
+    def checked(text: str) -> str:
+        return held_to_days(text, claimed, measured)
+
     notes = [
-        n
-        if n.code != "text"
-        else note("text", text=checked(str(n.params.get("text", "")), measured))
+        n if n.code != "text" else note("text", text=checked(str(n.params.get("text", ""))))
         for n in given.notes
     ]
     notes = [n for n in notes if n.code != "text" or str(n.params.get("text", "")).strip()]
@@ -4471,18 +4509,17 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         message = to_person(given.refusal.code, given.refusal.params) or message
     update: dict[str, Any] = {
         "notes": notes,
-        "message": checked(message, measured),
+        "message": checked(message),
         # Every model-written text shown is held to the measured days alike: the reason
         # shown beside the answer, its question back.
-        "reason_shown": checked(given.reason_shown, measured),
+        "reason_shown": checked(given.reason_shown),
     }
     if given.clarification is not None:
-        update["clarification"] = _clarification_checked(given.clarification, measured)
+        update["clarification"] = _clarification_checked(given.clarification, checked)
     if given.spec is not None and (given.spec.reason or given.spec.assumed_terms):
-        reason = checked(given.spec.reason, measured)
+        reason = checked(given.spec.reason)
         assumed = [
-            a.model_copy(update={"meaning": checked(a.meaning, measured)})
-            for a in given.spec.assumed_terms
+            a.model_copy(update={"meaning": checked(a.meaning)}) for a in given.spec.assumed_terms
         ]
         update["spec"] = given.spec.model_copy(update={"reason": reason, "assumed_terms": assumed})
     if given.status == "answered" and not any(n.code in _COVERS for n in notes):
@@ -4525,7 +4562,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 "message": (
                     f"{counted.basis.text} {counted.note.params['figure']}입니다. {empty.text}"
                 ),
-                "notes": _off_the_recount(notes, counted),
+                "notes": _off_the_recount(notes, claimed, counted),
                 "fallthrough": [
                     *given.fallthrough,
                     Fallthrough(
@@ -4540,12 +4577,15 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 current = update.get("spec", given.spec)
                 update["spec"] = current.model_copy(
                     update={
-                        "reason": _off_the_days(reason, counted),
+                        "reason": _off_the_days(reason, claimed, counted),
                         "assumed_terms": [
                             # A meaning is what the word is read as: kept whole where
                             # nothing of it is left (the person confirms it as a term).
                             a.model_copy(
-                                update={"meaning": _off_the_days(a.meaning, counted) or a.meaning}
+                                update={
+                                    "meaning": _off_the_days(a.meaning, claimed, counted)
+                                    or a.meaning
+                                }
                             )
                             for a in current.assumed_terms
                         ],
@@ -4554,7 +4594,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             # The reason shown beside it (written for the first reading) held to the
             # recount: its sentences of the first reading's days or outcome dropped.
             update["reason_shown"] = _off_the_days(
-                update.get("reason_shown", given.reason_shown), counted
+                update.get("reason_shown", given.reason_shown), claimed, counted
             )
             return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
         update["notes"] = notes
@@ -4577,31 +4617,26 @@ def _read_as(snapshot: KnowledgeSnapshot, found: Answer) -> Answer:
     return found.model_copy(update={"column_readings": list(readings)})
 
 
-def _clarification_checked(asked: Clarification, measured: set[str]) -> Clarification:
-    """A question back's words held to the measured days (data_dates.checked)."""
-    options = [
-        o.model_copy(update={"description": checked(o.description, measured)})
-        for o in asked.options
-    ]
-    return asked.model_copy(
-        update={"question": checked(asked.question, measured), "options": options}
-    )
+def _clarification_checked(asked: Clarification, checked: Callable[[str], str]) -> Clarification:
+    """A question back's words held to the measured days (data_dates.held_to_days)."""
+    options = [o.model_copy(update={"description": checked(o.description)}) for o in asked.options]
+    return asked.model_copy(update={"question": checked(asked.question), "options": options})
 
 
 def _said_of_rows(found: Answer) -> Answer:
     """The answer's words held to its rows (result_claims): a clause saying its rows may
     repeat beside rows none of which does, distinct beside repeated ones, or another
     number of rows, dropped."""
-    from core.query.result_claims import count_held, held_to_rows
+    from core.query.result_claims import held_to_rows
 
     if found.status != "answered" or not found.rows:
         return found
     whole = not any(n.code in TRUNCATED for n in found.notes)
-    # Of rows cut at those shown, their number is never said as how many there are.
-    cuts = [] if whole else [(len(found.rows), found.total_rows)]
+    said = [*found.said, *(found.spec.said if found.spec is not None else [])]
 
     def held(text: str) -> str:
-        return count_held(held_to_rows(text, found.rows, whole=whole), cuts)
+        # Of rows cut at those shown, their number is never said as how many there are.
+        return held_to_rows(text, said, found.rows, whole=whole, total=found.total_rows)
 
     notes = []
     for n in found.notes:
@@ -4614,7 +4649,7 @@ def _said_of_rows(found: Answer) -> Answer:
     update: dict[str, Any] = {
         "notes": notes,
         "reason_shown": held(found.reason_shown),
-        "message": count_held(found.message, cuts),
+        "message": held(found.message),
     }
     if found.spec is not None and (found.spec.reason or found.spec.assumed_terms):
         assumed = [
@@ -4658,26 +4693,15 @@ _ISO_DAY = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
 _SENTENCE = re.compile(r"(?<=[.!?。])\s+|(?<=다\.)\s*")
 
 
-# A sentence of the first reading's outcome: its days counted from today, none found, a
-# figure that may be 0 or empty. The recount answers otherwise.
-_FIRST_READING = re.compile(
-    r"오늘\s*(?:\d{4}-\d{2}-\d{2}\s*)?기준|(?:데이터|자료)(?:가|는)?\s*없|"
-    r"0\s*(?:일|으로|이|건|곳|개)?\s*(?:수\s*있|나올|될|나타날)|비어\s*있을|결과가\s*없|"
-    r"\bno data\b|\b(?:may|might|could) be (?:0|zero|empty)\b|\bas of today\b|"
-    r"今日(?:基準|時点)|データがな",
-    re.IGNORECASE,
-)
-
-
-def _off_the_days(text: str, counted: _Recount) -> str:
+def _off_the_days(text: str, said: Sequence[Said], counted: _Recount) -> str:
     """`text` (the model's reason, written for the first reading's days) without the
-    sentences that name a day outside the recount's, or say the first reading's outcome
-    (its days counted from today, no data, a figure that may be 0): claims the rows it
-    shows do not hold."""
+    sentences that name a day outside the recount's, or that its writer said are of the
+    first reading's outcome (`said`, first_reading: its days counted from today, no data,
+    a figure that may be 0): claims the rows it shows do not hold."""
+    first = [s for s in quoted_in(text, said) if s.kind == "first_reading"]
+    text = without_sentences(text, first) if first else text
     kept = []
     for sentence in (p for p in _SENTENCE.split(text) if p.strip()):
-        if _FIRST_READING.search(sentence):
-            continue
         days = []
         for found in _ISO_DAY.findall(sentence):
             try:
@@ -4690,13 +4714,13 @@ def _off_the_days(text: str, counted: _Recount) -> str:
     return " ".join(kept)
 
 
-def _off_the_recount(notes: list[Note], counted: _Recount) -> list[Note]:
+def _off_the_recount(notes: list[Note], said: Sequence[Said], counted: _Recount) -> list[Note]:
     """The model's text notes held to the recount's days (_off_the_days); one left empty
     is dropped."""
     out = []
     for n in notes:
         if n.code == "text":
-            text = _off_the_days(str(n.params.get("text", "")), counted)
+            text = _off_the_days(str(n.params.get("text", "")), said, counted)
             if not text:
                 continue
             n = note("text", text=text)

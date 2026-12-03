@@ -646,9 +646,8 @@ def _named_in(r: RelativePeriod, year: int) -> tuple[date, date] | None:
 
 # A year the person picked for a period said without one (conversation_state.chosen_of).
 YEAR_PICKED = "year:"
-# An option's meaning for a year asked back: read again from the pick (picked_year).
+# An option's meaning for a year asked back (the pick itself is carried: Option.year).
 _YEAR_MEANING = "연도 없이 말한 {asked}은(는) {year}년의 {asked}입니다."
-_YEAR_MEANT = re.compile(r"^연도 없이 말한 .+은\(는\) (\d{4})년의 .+입니다\.$")
 
 
 class PeriodAsked(Exception):
@@ -661,9 +660,8 @@ class PeriodAsked(Exception):
 
 
 def picked_year(option: Option) -> int | None:
-    """The year an option of a year asked back stands for (its meaning, _YEAR_MEANING)."""
-    found = _YEAR_MEANT.match(option.meaning)
-    return int(found.group(1)) if found else None
+    """The year an option of a year asked back stands for (carried on it, Option.year)."""
+    return option.year
 
 
 def _named_label(period: RelativePeriod) -> str:
@@ -740,6 +738,7 @@ def _in_data_year(
                 label=asked_sentence("year_option", options="", word=label, year=str(year)),
                 description=f"{begin}~{end}",
                 meaning=_YEAR_MEANING.format(asked=asked, year=year),
+                year=year,
             )
             for year, (begin, end) in years.items()
         ]

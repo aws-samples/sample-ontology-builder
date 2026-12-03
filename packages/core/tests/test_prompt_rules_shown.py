@@ -38,11 +38,15 @@ PLAIN = snapshot(
 # three paths' words to the reader in the question's language, not Korean alone; sparql's
 # and direct's undefined figure asked back, never made up.
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
-# test_intent_join_catalog; it has no live-model prompt-ab comparison.
+# test_intent_join_catalog; it has no live-model prompt-ab comparison. All three paths' rule
+# that what a reason claims of the query, the data or the rows is said in `said`, quoted
+# (query/semantics/said.md; repinned 2026-12-03, hardcoding audit B18-B23): the code holds
+# each claim to the SQL, the measured days and the rows instead of reading the words.
+# Repinned 2026-12-04 at the merge of that rule with the undefined-figure rule.
 BEFORE = {
-    intent: "1a42d583d202d6c9fa406bc323b240cc9284f193a8a82db656f610fe30103c96",
-    sparql: "9c01787d472da7e5f02e0c9b2fca598f7e6a5af3f6ba2b700ef26c05581d9e6a",
-    direct: "f65ca78b5a12c005e32a7e5b884b3ae420ea2e761686804cdd3d1793b38fc045",
+    intent: "2093a7c7577cfaadbe05faf19a23dfe730b9e5eefa000c8b125d6250b376c191",
+    sparql: "2d10a9c68ff0647a0f1e03885dda0cc00efe1320ce18e141a3994ae293e7dac0",
+    direct: "3c902f645723637eb309beae0870ea1291cb630da034925c68be1419c12fc6d7",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

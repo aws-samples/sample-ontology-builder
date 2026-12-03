@@ -15,6 +15,7 @@ from pydantic_core import PydanticCustomError
 from core.analysis.interpret import Aggregation, FilterOp
 from core.knowledge.identifiers import TABLE_ID, column_parts
 from core.knowledge.model import TermRef
+from core.query.said import SAID_FIELD, Said
 
 _VIA = (
     "이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. "
@@ -555,12 +556,28 @@ class Option(BaseModel):
     meaning: str = Field(default="", description="이 선택일 때 용어의 뜻, 한국어 한 문장")
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
     join_path: JoinPathChoice | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The year of the data an option of a year asked back stands for (relative_days: a
+    # period said without one): the code's, carried so a later question reads the pick
+    # by it, never by the option's words.
+    year: SkipJsonSchema[int | None] = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _server_join_choice(self, info: ValidationInfo) -> Self:
         if self.join_path is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("join_choice_server_only", "join_path is server-issued")
+        if self.year is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("year_server_only", "year is server-issued")
         return self
+
+
+class OutsideAsk(BaseModel):
+    """What a question back of rows outside a default (outside_default.asked_back) asks
+    of: the default's values, and the language it was asked in. Server-issued, carried so
+    the code reading the question back later (application outside_parts) knows it as one,
+    and of which values, without reading its sentences."""
+
+    values: list[str] = []
+    language: str = ""
 
 
 class Clarification(BaseModel):
@@ -580,6 +597,15 @@ class Clarification(BaseModel):
         default=[], description="카탈로그에 근거한 후보 2~4개. 근거가 없으면 비운다"
     )
     unit: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: v is None)
+    # A question back of rows outside a default (OutsideAsk): the code's, never the
+    # model's (its schema leaves it out, and a model's is refused).
+    outside: SkipJsonSchema[OutsideAsk | None] = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _server_outside(self, info: ValidationInfo) -> Self:
+        if self.outside is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("outside_server_only", "outside is server-issued")
+        return self
 
 
 class AssumedTerm(BaseModel):
@@ -660,6 +686,9 @@ class RecordSource(BaseModel):
 class QuerySpec(BaseModel):
     answerable: bool = Field(description="지식으로 답할 수 있으면 true")
     reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
+    # What its words claim of the SQL, the data or the rows, quoted (said.py): the
+    # code holds each to what was measured, never reading the words for it.
+    said: list[Said] = Field(default=[], description=SAID_FIELD)
     chat: str = Field(
         default="",
         description="데이터에 대한 질문이 아닐 때(인사, 잡담, 사용법·도움 요청) 그 말에 대한 짧고 "

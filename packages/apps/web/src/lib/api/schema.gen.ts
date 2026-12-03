@@ -7531,6 +7531,7 @@ export interface components {
              */
             entities: string[];
             evidence: components["schemas"]["Evidence"];
+            shape?: components["schemas"]["StatementShape"] | null;
             /** I18N */
             i18n?: {
                 [key: string]: components["schemas"]["TextForm"];
@@ -9200,6 +9201,8 @@ export interface components {
              * @default []
              */
             evidence_refs: string[];
+            /** Requester Relative */
+            requester_relative?: boolean | null;
         };
         /**
          * Individual
@@ -11108,6 +11111,25 @@ export interface components {
              */
             evidence: number;
         };
+        /**
+         * OutsideAsk
+         * @description What a question back of rows outside a default (outside_default.asked_back) asks
+         *     of: the default's values, and the language it was asked in. Server-issued, carried so
+         *     the code reading the question back later (application outside_parts) knows it as one,
+         *     and of which values, without reading its sentences.
+         */
+        OutsideAsk: {
+            /**
+             * Values
+             * @default []
+             */
+            values: string[];
+            /**
+             * Language
+             * @default
+             */
+            language: string;
+        };
         /** OwnedConnectionOut */
         OwnedConnectionOut: {
             /** Id */
@@ -11965,6 +11987,12 @@ export interface components {
              * @default
              */
             reason: string;
+            /**
+             * Said
+             * @description reason(또는 되묻는 말, 가정한 용어의 뜻)이 SQL·데이터·결과 행에 대해 주장하는 것, 하나에 하나씩: not_filtered=어떤 값으로 행을 거르지 않았다(value: 그 값, 이름이 없으면 비움), not_converted=단위를 환산하지 않았다(value: 그 환산의 곱하거나 나누는 수, 예: 밀리초→분 60000, 센트→달러 100; 모든 환산을 부정하면 비움; 환율처럼 정해진 수가 없는 환산은 적지 않는다), not_joined=테이블을 조인하지 않았다, not_self_joined=테이블을 자기 자신과 조인하지 않았다, data_end=데이터의 가장 최신(또는 가장 이른) 날이 어느 날이다(value: YYYY-MM-DD), rows_repeat=결과 행이 반복될 수 있다, rows_distinct=결과 행이 중복 없다, row_count=결과가 몇 행이다(value: 그 수), first_reading=물은 기간을 오늘 기준으로 읽은 결과에 대한 말(오늘 기준, 데이터가 없을 수 있음, 0이나 빈 값일 수 있음). 그런 주장이 없으면 빈 목록
+             * @default []
+             */
+            said: components["schemas"]["Said"][];
             /**
              * Chat
              * @description 데이터에 대한 질문이 아닐 때(인사, 잡담, 사용법·도움 요청) 그 말에 대한 짧고 친근한 답, 그 말과 같은 언어로. 이때 answerable=false, 되묻지 않는다
@@ -13585,6 +13613,28 @@ export interface components {
             runs: components["schemas"]["EvaluationSummary"][];
         };
         /**
+         * Said
+         * @description One claim the words make, quoted (module doc).
+         */
+        Said: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "not_filtered" | "not_converted" | "not_joined" | "not_self_joined" | "data_end" | "rows_repeat" | "rows_distinct" | "row_count" | "first_reading";
+            /**
+             * Value
+             * @description kind가 말하는 값 (kind 설명 참고), 없으면 비움
+             * @default
+             */
+            value: string;
+            /**
+             * Quote
+             * @description 그 주장을 하는 구절(한 문장이나 절), 쓴 말에서 그대로 복사. 바꾸지 않는다
+             */
+            quote: string;
+        };
+        /**
          * ScanFloorProposal
          * @description A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
          *     the least scanned / estimated ratio over its reads of it alone, each estimated by its
@@ -13794,6 +13844,8 @@ export interface components {
              * @default []
              */
             issues: string[];
+            /** Render Resolves */
+            render_resolves?: string[];
             /**
              * Referenced Images
              * @default []
@@ -14179,6 +14231,39 @@ export interface components {
              * @default []
              */
             ablate: ("documents" | "hierarchy" | "knowledge_search")[];
+        };
+        /**
+         * StatementShape
+         * @description What the reading model said of a statement's shape, beside its words (extract:
+         *     ExtractedStatement), each word kept only where the statement holds it (extract.
+         *     shape_of). Code reads a definition by these, never by the words of its text.
+         */
+        StatementShape: {
+            /**
+             * Negated
+             * @default false
+             */
+            negated: boolean;
+            /**
+             * Complement Of
+             * @default
+             */
+            complement_of: string;
+            /**
+             * Items
+             * @default []
+             */
+            items: string[];
+            /**
+             * Synonyms
+             * @default []
+             */
+            synonyms: string[];
+            /**
+             * Requester Relative
+             * @default false
+             */
+            requester_relative: boolean;
         };
         /** Stored */
         Stored: {

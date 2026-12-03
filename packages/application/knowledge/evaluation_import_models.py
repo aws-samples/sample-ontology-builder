@@ -133,8 +133,6 @@ class SourceRow(BaseModel):
     location: str
     text: str
     clipped: bool = False
-    observed_outcome: Literal["unknown", "correct", "incorrect", "not_applicable"] = "unknown"
-    observed_sql: str = ""
 
 
 class ImportSource(BaseModel):

@@ -78,4 +78,5 @@ Rules:
   a wrong reading costs the person a wrong number. What the data itself settles (a
   column's values, a join, a stated condition) is no such word: read it.
 - If the catalog cannot answer the question, set answerable=false and say why in the language the question is asked in.
+{{> query/semantics/said}}
 
