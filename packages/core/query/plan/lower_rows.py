@@ -11,6 +11,7 @@ from datetime import date
 from sqlglot import exp
 
 from core.knowledge.days import day_of
+from core.knowledge.json_columns import own_columns, read_expr
 from core.knowledge.row_identity import who as row_who
 from core.query.plan.bound import (
     BoundColumn,
@@ -78,11 +79,13 @@ class _Query:
     # A typed relation can project columns of independent scopes under distinct names.
     projected: dict[BoundColumn, str] = field(default_factory=dict)
 
-    def ref(self, column: BoundColumn) -> exp.Column:
+    def ref(self, column: BoundColumn) -> exp.Expr:
+        """The column as these rows read it: a JSON column's field from that column
+        (knowledge/json_columns.py), any other by its name."""
         if column in self.projected:
             return col(self.base, self.projected[column])
         chain = tuple(j.id for j in column.via)
-        return col(self.aliases[chain], column.name)
+        return read_expr(column.table.knowledge, column.name, self.aliases[chain])
 
     def type_of(self, column: BoundColumn) -> str:
         return self.input_types.get(column.name, column.type) if not column.via else column.type
@@ -337,7 +340,7 @@ def _with_gaps(q: _Query, source: exp.Expr, n: Gaps, joined: list[JoinN1]) -> ex
     )
     base = q.aliases[()]
     table = n.gap.by.table
-    columns = [c.name for c in table.knowledge.columns]
+    columns = own_columns(table.knowledge)
     inner = exp.Select(
         expressions=[*(aliased(col(base, c), c) for c in columns), aliased(value, GAP)]
     ).from_(source)

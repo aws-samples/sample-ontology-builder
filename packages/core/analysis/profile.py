@@ -20,6 +20,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from core.analysis.json_text import (
+    JSON_OBJECT_SHARE,
+    JSON_SAMPLE_ROWS,
+    JSON_VALUES_PER_COLUMN,
+    MAX_JSON_LENGTH,
+    JsonField,
+)
 from core.sources.catalog import Column, Table
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -39,7 +46,8 @@ MAX_QUERIES_PER_TABLE = 24
 VALUE_SEPARATOR = "\x01"
 COUNT_SEPARATOR = "\x02"
 
-# Complex types cannot be cast to text as a whole; they are profiled later if needed.
+# Complex types cannot be cast to text as a whole; they are profiled later if needed. A
+# text column holding JSON objects is read for their fields (json_sample_sql).
 _COMPLEX = ("array<", "map<", "struct<", "row(")
 
 
@@ -82,6 +90,9 @@ class ColumnProfile(BaseModel):
     # rare Y), most first, with their counts in the partition: read for a column of few
     # values (few_valued). Empty when it was not read, or the sample missed none.
     rare: list[ValueCount] = []
+    # The fields of the JSON objects it holds, when most of its sampled values are ones
+    # (core.analysis.json_text); empty for any other column.
+    json_fields: list[JsonField] = []
 
     def listed(self) -> list[ValueCount]:
         """Every value known of it: the sample's, then those only the partition showed."""
@@ -229,6 +240,31 @@ def profile_sql(
         "array_join(array_agg(v || chr(2) || CAST(c AS VARCHAR)) "
         f"FILTER (WHERE rf <= {FREQUENT_PER_COLUMN}), chr(1)) AS frequent "
         f"FROM r WHERE rn <= {per_column} OR rf <= {FREQUENT_PER_COLUMN} GROUP BY k"
+    )
+
+
+def json_sample_sql(table: Table, where: str, columns: list[str], percent: float) -> str:
+    """Per column, its sampled non-null values counted (n), those opening an object (o),
+    and up to JSON_VALUES_PER_COLUMN of these whole, chosen by hash: only of a column at
+    least JSON_OBJECT_SHARE of whose values open one (core.analysis.json_text)."""
+    keys = ", ".join(literal(c) for c in columns)
+    casts = ", ".join(f"CAST({ident(c)} AS VARCHAR)" for c in columns)
+    selected = ", ".join(ident(c) for c in columns)
+    source = f"{ident(table.database)}.{ident(table.name)}"
+    sampling = f" TABLESAMPLE BERNOULLI ({percent:g})" if percent < 100 else ""
+    opens = "substr(ltrim(v), 1, 1) = '{'"
+    return (
+        f"WITH s AS (SELECT {selected} FROM {source}{sampling}{where} "
+        f"LIMIT {JSON_SAMPLE_ROWS}), "
+        "u AS (SELECT k, v FROM s "
+        f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
+        "WHERE v IS NOT NULL AND length(v) > 0), "
+        f"c AS (SELECT k, count(*) AS n, count_if({opens}) AS o FROM u GROUP BY k), "
+        "r AS (SELECT k, v, row_number() OVER (PARTITION BY k ORDER BY md5(to_utf8(v))) AS rn "
+        f"FROM u WHERE {opens} AND length(v) <= {MAX_JSON_LENGTH}) "
+        "SELECT c.k, CAST(c.n AS VARCHAR) AS n, CAST(c.o AS VARCHAR) AS o, r.v FROM c "
+        f"JOIN r ON r.k = c.k AND r.rn <= {JSON_VALUES_PER_COLUMN} "
+        f"WHERE c.o >= c.n * {JSON_OBJECT_SHARE}"
     )
 
 

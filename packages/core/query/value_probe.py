@@ -21,8 +21,10 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Any
 
 from core.analysis.profile import SAMPLE_ROWS, ident, literal
+from core.knowledge.json_columns import read_expr
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.query.spec import QuerySpec
+from core.sqltree import render
 
 # What one probe may read at most, by its bound before it runs.
 PROBE_BYTES = 1024**3
@@ -197,9 +199,11 @@ def probing(snapshot: KnowledgeSnapshot, run_sql: Callable[..., Any] | None) -> 
         if key in seen:
             return seen[key]
         table = snapshot.table(table_id)
+        # A JSON column's field is read from that column (knowledge/json_columns.py).
+        read = render(read_expr(table, column, None))
         sql = (
             f'SELECT 1 AS "held" FROM {ident(table.database)}.{ident(table.name)} '
-            f"WHERE CAST({ident(column)} AS VARCHAR) = {literal(value)} LIMIT 1"
+            f"WHERE CAST({read} AS VARCHAR) = {literal(value)} LIMIT 1"
         )
         try:
             # Read through the approved row rules as any answer's SQL is (an excluded row

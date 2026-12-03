@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from core.analysis.geo import geo_columns
 from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
+from core.analysis.json_text import JsonField
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DATE_SHARE, dated_share, no_value
 from core.analysis.link_relationships import BESIDE_KEY, Relationship, confirmed, near_unique
@@ -45,6 +46,11 @@ def _slug(text: str) -> str:
 
 MAX_LISTED_VALUES = 40
 MAX_LISTED_LENGTH = 40
+
+
+def _json_fields(profile: TableProfile | None, column: str) -> list[JsonField]:
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    return found.json_fields if found else []
 
 
 def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
@@ -525,6 +531,7 @@ def assemble(
                     value_labels=comment_value_labels(
                         column.description, *profiled(profile, column.name)
                     ),
+                    json_fields=_json_fields(profile, column.name),
                 )
             )
         tables.append(

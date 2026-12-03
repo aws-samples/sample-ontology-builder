@@ -68,7 +68,7 @@ Rules:
   row is: counting, grouping or joining its people reads CASE WHEN col = 'placeholder'
   THEN 'other|' || other ELSE col END, never the column alone (its placeholder would be
   one person).
-{{> query/direct/code-sets}}- `examples`, when given, are questions of this project answered and confirmed before,
+{{> query/direct/code-sets}}{{> query/direct/json-fields}}- `examples`, when given, are questions of this project answered and confirmed before,
   with their SQL: follow them where the question is alike.
 - If the catalog cannot answer the question, set answerable=false and say why in the language the question is asked in.
 

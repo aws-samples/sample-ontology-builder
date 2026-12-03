@@ -10,6 +10,7 @@ import boto3
 from adapters.warehouse.athena import run_query
 from adapters.warehouse.size import column_bytes, partition_bytes
 from core.analysis.athena import AthenaTarget, QueryFailed, outside_the_data
+from core.analysis.json_text import JSON_COLUMNS_PER_QUERY, json_candidates, json_fields, sampled
 from core.analysis.profile import (
     MAX_QUERIES_PER_TABLE,
     ROWS_KEY,
@@ -22,6 +23,7 @@ from core.analysis.profile import (
     column_profile_of,
     count_sql,
     few_valued,
+    json_sample_sql,
     log,
     partition_filter,
     pin_of,
@@ -167,6 +169,7 @@ def profile_table(
             )
     result.columns = [profiled[n] for n in names if n in profiled]
     result = _read_rare(session, target, table, where, result, meter, query)
+    result = _read_json(session, target, table, where, result, meter, query)
     result.unreadable_columns = unreadable
     if unreadable:
         result.status = "partial" if profiled else "failed"
@@ -207,3 +210,44 @@ def _read_rare(
         result.scanned_bytes += answer.scanned_bytes
         rows += answer.rows
     return with_rare(result, rows) if rows else result
+
+
+def _read_json(
+    session: boto3.Session,
+    target: AthenaTarget,
+    table: Table,
+    where: str,
+    result: TableProfile,
+    meter: ScanMeter,
+    query: Callable[..., Any],
+) -> TableProfile:
+    """The profile with the fields of each text column holding JSON objects (core.analysis.
+    json_text), read from a sample of its values whole, JSON_COLUMNS_PER_QUERY columns a
+    query. A read that fails leaves those columns as text: what it scanned is counted."""
+    profiled = {c.name: c for c in result.columns}
+    candidates = json_candidates(table, profiled, result.sample_rows)
+    found: dict[str, tuple[int, int, list[str]]] = {}
+    for start in range(0, len(candidates), JSON_COLUMNS_PER_QUERY):
+        if result.queries >= MAX_QUERIES_PER_TABLE:
+            break
+        result.queries += 1
+        asked = candidates[start : start + JSON_COLUMNS_PER_QUERY]
+        try:
+            answer = query(
+                session, target, json_sample_sql(table, where, asked, result.sample_percent)
+            )
+        except QueryFailed as error:
+            meter.consume(error.scanned_bytes)
+            result.scanned_bytes += error.scanned_bytes
+            log.warning("JSON fields of %s.%s not read: %s", table.database, table.name, error)
+            continue
+        meter.consume(answer.scanned_bytes)
+        result.scanned_bytes += answer.scanned_bytes
+        found |= sampled(answer.rows)
+    if not found:
+        return result
+    columns = []
+    for column in result.columns:
+        fields = json_fields(*found[column.name]) if column.name in found else []
+        columns.append(column.model_copy(update={"json_fields": fields}) if fields else column)
+    return result.model_copy(update={"columns": columns})
