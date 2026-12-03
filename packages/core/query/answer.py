@@ -4137,7 +4137,7 @@ def _periods_on(
     days (its spec not answerable): code's week, never the writer's (eval P case 2)."""
     periods = first._periods
     if not periods and today is not None:
-        periods = stated_periods(month_last_weeks(question, today))
+        periods = stated_periods(month_last_weeks(first.spec, today))
     period = first.spec.period if first.spec is not None else None
     if period is None or period.column is None:
         return periods, None

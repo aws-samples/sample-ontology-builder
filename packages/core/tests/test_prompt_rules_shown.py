@@ -40,8 +40,11 @@ PLAIN = snapshot(
 # test_intent_join_catalog; it has no live-model prompt-ab comparison.
 # Repinned 2026-12-03 (audit A25/A28): periods listed in stated, a two-digit year in
 # year_said; no word list reads them.
+# Repinned 2026-12-04 (audit A26/A27/A29/A30/A31/B24): a period's length, a month's last
+# week, a defined calendar, ages and numbers are written as fields and listed in stated; no
+# word list reads them.
 BEFORE = {
-    intent: "caac97ced66f26d29d4896377f9525ae0bf46ff66133256e2624ee2e6e9597e3",
+    intent: "95191e9e3fdcd0c93f982c65e4cfefd12d62283f95a4da7b31ed02249b3f5d49",
     sparql: "077c1f5c1a0f455b41dbd4be743d8b5727ce210ad97e4f07c4a1e15584e60a88",
     direct: "d1adfd3a8ae8f65aee461b5afad59ad1ef2a42e184bd7075628bcff127a7c37c",
 }

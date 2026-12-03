@@ -45,31 +45,35 @@ def _previous_month(day: date) -> date:
 
 # The fields a kind needs, and the fields it takes (no kind takes them all).
 _FIELDS = ("n", "month", "day", "to_month", "to_day")
+# A month's last week's year, as the question says it (a number, or so many years back).
+_YEARS = ("year", "years_back")
 _RANGE = ("month", "day", "to_month", "to_day")
 _NEEDS = {
     "last_n_days": ("n",),
     "last_n_months": ("n",),
     "named": ("month",),
     "named_range": _RANGE,
+    "month_last_week": ("month",),
 }
 _TAKES = {
     "last_n_days": {"n"},
     "last_n_months": {"n"},
     "named": {"month", "day"},
     "named_range": set(_RANGE),
+    "month_last_week": {"month", "year", "years_back"},
 }
 
 
 def _fields_as_asked(period: RelativePeriod) -> None:
     needs = _NEEDS.get(period.relative, ())
     takes = _TAKES.get(period.relative, set())
-    given = {f for f in _FIELDS if getattr(period, f) is not None}
+    given = {f for f in (*_FIELDS, *_YEARS) if getattr(period, f) is not None}
     if any(getattr(period, f) is None for f in needs) or given - takes:
         raise ResolveError(
             "period.relative_fields",
             relative=period.relative,
             needs=", ".join(needs) or "없음",
-            extra=", ".join(sorted(set(_FIELDS) - takes)) or "없음",
+            extra=", ".join(sorted((set(_FIELDS) | given) - takes)) or "없음",
         )
 
 
@@ -80,7 +84,7 @@ def clock_from(period: RelativePeriod, today: date, question: str | None) -> dat
     day = period.from_day
     if day is None:
         return today
-    if period.relative in ("named", "named_range"):
+    if period.relative in ("named", "named_range", "month_last_week"):
         raise ResolveError("period.from_day_named", relative=period.relative)
     if day.start != day.end:
         raise ResolveError("period.from_day_range", start=str(day.start), end=str(day.end))
@@ -133,7 +137,24 @@ def relative_days(period: RelativePeriod, clock: date) -> tuple[date, date]:
         case "named_range":
             assert period.month and period.day and period.to_month and period.to_day
             return _named_range((period.month, period.day), (period.to_month, period.to_day), t)
+        case "month_last_week":
+            assert period.month is not None
+            return _month_last_week(period.month, t, period.year, period.years_back)
     raise AssertionError(period.relative)
+
+
+def _month_last_week(
+    month: int, clock: date, year: int | None, years_back: int | None
+) -> tuple[date, date]:
+    """The Monday-to-Sunday week holding the month's last day (the one week every project
+    counts): of the year stated, of the year so many before today's, else of the latest
+    year that week has begun by today ("12월 마지막 주" asked in October is last year's)."""
+    if year is None:
+        year = clock.year - (years_back or 0)
+        while years_back is None and monday(month_end(date(year, month, 1))) > clock:
+            year -= 1
+    start = monday(month_end(date(year, month, 1)))
+    return start, start + timedelta(days=6)
 
 
 def _named_day(month: int, day: int, clock: date) -> date:

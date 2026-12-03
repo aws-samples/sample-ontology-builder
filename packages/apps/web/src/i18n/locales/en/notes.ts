@@ -381,6 +381,7 @@ export default {
     named_month: 'month {{month}}',
     named_day: '{{month}}/{{day}}',
     named_range: '{{month}}/{{day}}–{{to_month}}/{{to_day}}',
+    month_last_week: 'the last week of month {{month}}',
     from_day: '{{asked}} from {{day}}',
   },
   scan: {

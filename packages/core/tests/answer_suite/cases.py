@@ -20,6 +20,7 @@ from core.query.spec import (
     Measure,
     MeasureCompare,
     Period,
+    Stated,
 )
 
 from .builders import column, knowledge, metric, read, table
@@ -425,6 +426,8 @@ AGE = Case(
             Measure(metric=VISIT_COUNT.id, label="방문 수"),
             filters=[Condition(table="h.people", column="born", op="<=", value=bound)],
             period=Period(start=date(2025, 1, 1), end=date(2025, 12, 31), quote="2025년"),
+            # The writer lists the age it read (QuerySpec.stated), its words the question's.
+            stated=[Stated(kind="age", quote="65세 이상")],
         )
         for name, bound in [
             ("model_used_today", "1961-10-23"),

@@ -419,6 +419,7 @@ COMPUTED_NOTES = frozenset(
         "relative.named_month",
         "relative.named_day",
         "relative.named_range",
+        "relative.month_last_week",
         "relative.from_day",
         "period.each_bucket",
         "period.the_period",

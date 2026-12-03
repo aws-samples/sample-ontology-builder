@@ -230,6 +230,13 @@ class Period(BaseModel):
         default=None,
         description="quote가 연도를 두 자리로만 말할 때 그 부분 그대로('26, 26년). 네 자리면 비움",
     )
+    # Whose calendar the days are of: the civil one, or one the data or the project defines
+    # (a fiscal year, its quarter), whose days are that definition's (period_calendar).
+    calendar: Literal["civil", "defined"] = Field(
+        default="civil",
+        description="defined: 데이터나 프로젝트가 정의하는 달력의 기간(회계연도, 회계 분기, "
+        "사업연도, FY2013, 2013年度). 그 밖의 날짜는 civil",
+    )
 
 
 class RowsIn(BaseModel):
@@ -502,6 +509,7 @@ RelativeKind = Literal[
     "last_n_months",
     "named",
     "named_range",
+    "month_last_week",
 ]
 
 
@@ -509,17 +517,32 @@ class RelativePeriod(BaseModel):
     """A period said relative to today ("지난달", "최근 7일", "7월 3일"): its days are found
     on the calendar by the plan compiler (plan/periods.py), never written by the model.
     `named` is a month, or a day of it, said without its year; `named_range` a range of
-    days said without its year ("7월 1일~15일")."""
+    days said without its year ("7월 1일~15일"); `month_last_week` the Monday-to-Sunday
+    week holding a month's last day ("9월 마지막 주"), of the year the question says.
+    What the question says of it is the writer's structure, checked against its words
+    (relative_days): the words saying its length (`length`), the year it states."""
 
     relative: RelativeKind
     n: int | None = Field(
         default=None,
         ge=1,
         le=3660,
-        description="last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수",
+        description="last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수. 질문이 "
+        "길이를 말하지 않았으면(최근 주문) null",
+    )
+    # The question's words saying `n` ("2주", "일주일"): an n they are not the question's words
+    # for is the writer's own, and a bare "최근" is read as the code's one length
+    # (relative_days.bare_recent). A spec stored before it was asked has n alone.
+    length: str | None = Field(
+        default=None,
+        description="n을 말한 질문의 말 그대로(2주, 7일, 일주일, 3개월). 길이를 말하지 "
+        "않았으면 null",
     )
     month: int | None = Field(
-        default=None, ge=1, le=12, description="named일 때 그 달, named_range일 때 첫날의 달"
+        default=None,
+        ge=1,
+        le=12,
+        description="named·month_last_week일 때 그 달, named_range일 때 첫날의 달",
     )
     day: int | None = Field(
         default=None,
@@ -531,6 +554,23 @@ class RelativePeriod(BaseModel):
         default=None, ge=1, le=12, description="named_range일 때 마지막 날의 달"
     )
     to_day: int | None = Field(default=None, ge=1, le=31, description="named_range일 때 마지막 날")
+    year: int | None = Field(
+        default=None,
+        ge=1900,
+        le=2999,
+        description="month_last_week일 때 질문이 숫자로 말한 그 해(2025년 9월 마지막 주 → 2025)",
+    )
+    years_back: int | None = Field(
+        default=None,
+        ge=0,
+        le=20,
+        description="month_last_week일 때 질문이 해를 올해로부터 말하면 그 차이"
+        "(올해 0, 작년 1, 재작년 2). 해를 말하지 않으면 null",
+    )
+    week_before: bool = Field(
+        default=False,
+        description="month_last_week일 때 질문이 그 앞 주도 말하면 true(9월 마지막 주와 그 전주)",
+    )
     column: ColumnRef | None = None
     # The day it is said from when not today (the definition table's period.from_day): a
     # stated day.

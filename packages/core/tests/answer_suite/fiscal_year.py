@@ -65,6 +65,8 @@ GUESSED = read(
         start=date(2012, 7, 1),
         end=date(2013, 6, 30),
         quote=QUOTE,
+        # The writer reads its words as a calendar the data or the project defines.
+        calendar="defined",
     ),
     assumed_terms=[
         AssumedTerm(
