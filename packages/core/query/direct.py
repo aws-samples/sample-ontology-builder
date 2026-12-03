@@ -128,7 +128,7 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
 class WrittenSql(BaseModel):
     answerable: bool = Field(description="카탈로그로 답할 수 있으면 true")
     sql: str = Field(default="", description="Trino SELECT 한 문장")
-    reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (한국어)")
+    reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (질문의 언어로)")
     undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
     time_axis: str | None = Field(
         default=None,

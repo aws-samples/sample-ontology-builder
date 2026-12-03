@@ -21,6 +21,7 @@ from core.query.result_window import ResultWindow
 UNDEFINED_FIELD = (
     "answerable이 false이고 그 이유가 질문 속 말의 뜻(공식, 기준값, 어떤 행을 세는지)이 "
     "카탈로그, 용어, 문서, 앞선 대화 어디에도 없어서일 때만, 그런 말마다 하나씩 적습니다. "
+    "그런 말의 뜻을 스스로 지어내 답하지 말고 여기에 적어 되묻습니다. "
     "다른 이유(데이터나 컬럼이 없음, 조인이 없음, 표현할 수 없는 계산)이면 비웁니다"
 )
 
