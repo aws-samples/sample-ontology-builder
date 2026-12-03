@@ -18,7 +18,8 @@ from core.knowledge.model import (
     TermRef,
 )
 from core.query.alike_tables import alike_tables, family_choice, family_gate
-from core.query.spec import Dimension, Measure, QuerySpec
+from core.query.spec import Dimension, Measure, QuerySpec, StatedScope
+from core.query.stated_scopes import reading
 
 GAMES = ("alpha", "bravo", "charlie")
 
@@ -45,7 +46,10 @@ def test_selected_scope_gate_rejects_mixing_but_allows_shared_tables_and_compari
     chosen = ["dw.alpha_user_mst"]
     assert selected_conflict(knowing(), "NRU", tables, chosen) is not None
     assert selected_conflict(knowing(), "alpha와 bravo 비교", tables, chosen) is None
-    assert selected_conflict(knowing(), "전체 지역 NRU", tables, chosen) is None
+    # Every region is the intent's reading of the words (stated_scopes), not a phrase list.
+    every = StatedScope(reading="every", of="지역", kind="part", quote="전체 지역")
+    with reading([every]):
+        assert selected_conflict(knowing(), "전체 지역 NRU", tables, chosen) is None
     assert (
         selected_conflict(knowing(), "NRU", {"dw.alpha_user_mst", "shared.codes"}, chosen) is None
     )
@@ -70,7 +74,11 @@ def test_explicit_region_change_overrides_prior_choice_without_substring_guessin
             master("us").model_copy(update={"label": "users"}),
         ]
     ).model_copy(update={"metrics": [nru("eu"), nru("us")]})
-    moved, clarification = family_choice(known, asking("eu"), "US NRU", ["dw.eu_user_mst"])
+    # A sentence all in capitals says nothing by its case: "US" is a part the intent named
+    # (stated_scopes), not a word the code recognises.
+    named = StatedScope(reading="named", of="US", kind="part", quote="US")
+    with reading([named]):
+        moved, clarification = family_choice(known, asking("eu"), "US NRU", ["dw.eu_user_mst"])
     assert clarification is None and moved.measures[0].metric == nru("us").id
     kept, clarification = family_choice(known, asking("eu"), "customer NRU", ["dw.eu_user_mst"])
     assert clarification is None and kept.measures[0].metric == nru("eu").id

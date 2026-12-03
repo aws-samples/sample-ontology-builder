@@ -37,14 +37,18 @@ PLAIN = snapshot(
 # explicit temporal axes; the prompts' numbered sections, their examples placeholders; all
 # three paths' words to the reader in the question's language, not Korean alone; sparql's
 # and direct's undefined figure asked back, never made up.
+# Intent's words of a whole kind (every one, one left out, a service named) are written in
+# `scopes` with their quote, read by the code instead of lists of words (stated_scopes);
+# a number compared with a metric's column is its measure's `quantities`, quoted.
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
 # test_intent_join_catalog; it has no live-model prompt-ab comparison. All three paths' rule
 # that what a reason claims of the query, the data or the rows is said in `said`, quoted
 # (query/semantics/said.md; repinned 2026-12-03, hardcoding audit B18-B23): the code holds
 # each claim to the SQL, the measured days and the rows instead of reading the words.
-# Repinned 2026-12-04 at the merge of that rule with the undefined-figure rule.
+# Repinned 2026-12-04 at the merges of that rule with the undefined-figure rule and with
+# intent's stated scopes and quantities.
 BEFORE = {
-    intent: "2093a7c7577cfaadbe05faf19a23dfe730b9e5eefa000c8b125d6250b376c191",
+    intent: "427b011ac5d28cc5756effa49774b02e5cf411a3486a0f3e7880f5faefffa65b",
     sparql: "2d10a9c68ff0647a0f1e03885dda0cc00efe1320ce18e141a3994ae293e7dac0",
     direct: "3c902f645723637eb309beae0870ea1291cb630da034925c68be1419c12fc6d7",
 }
