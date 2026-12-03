@@ -45,6 +45,12 @@ missing: a confident guess becomes a wrong number a person trusts.
   time or presentation, never a denominator population.
 - Conditions for one measure only (the rows a numerator counts) are that measure's
   `filters`; QuerySpec.filters hold for every measure.
+- A number the question compares a metric's own column with ("15분 이상", "[N]분 넘게",
+  "at least [N] minutes", "[열] [N] 초과") goes in that measure's `quantities`: the number,
+  `op` the comparison said with it (null when none), `of` denominator when it qualifies
+  what a ratio divides by ("…로 나눈", "… 중", out of, among), and `quote` its words as
+  the question writes them. The code picks the metric's reading at that number. A number
+  of a date, a period's length, a rank or a row count ("7월", "최근 7일", "상위 5개") is none.
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 
