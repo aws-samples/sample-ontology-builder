@@ -555,12 +555,28 @@ class Option(BaseModel):
     meaning: str = Field(default="", description="이 선택일 때 용어의 뜻, 한국어 한 문장")
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
     join_path: JoinPathChoice | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The year of the data an option of a year asked back stands for (relative_days: a
+    # period said without one): the code's, carried so a later question reads the pick
+    # by it, never by the option's words.
+    year: SkipJsonSchema[int | None] = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _server_join_choice(self, info: ValidationInfo) -> Self:
         if self.join_path is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("join_choice_server_only", "join_path is server-issued")
+        if self.year is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("year_server_only", "year is server-issued")
         return self
+
+
+class OutsideAsk(BaseModel):
+    """What a question back of rows outside a default (outside_default.asked_back) asks
+    of: the default's values, and the language it was asked in. Server-issued, carried so
+    the code reading the question back later (application outside_parts) knows it as one,
+    and of which values, without reading its sentences."""
+
+    values: list[str] = []
+    language: str = ""
 
 
 class Clarification(BaseModel):
@@ -580,6 +596,15 @@ class Clarification(BaseModel):
         default=[], description="카탈로그에 근거한 후보 2~4개. 근거가 없으면 비운다"
     )
     unit: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: v is None)
+    # A question back of rows outside a default (OutsideAsk): the code's, never the
+    # model's (its schema leaves it out, and a model's is refused).
+    outside: SkipJsonSchema[OutsideAsk | None] = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _server_outside(self, info: ValidationInfo) -> Self:
+        if self.outside is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("outside_server_only", "outside is server-issued")
+        return self
 
 
 class AssumedTerm(BaseModel):

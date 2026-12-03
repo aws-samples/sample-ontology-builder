@@ -26,7 +26,6 @@ when no value is looked up, and the pick of them holds for the conversation's la
 (`picks`), the agent's calculation leaving the words out or not.
 """
 
-import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -52,7 +51,7 @@ from core.query.default_reading import (
 )
 from core.query.default_reading import meanings as default_meanings
 from core.query.notes import Note, note
-from core.query.spec import Clarification, Option, QuerySpec
+from core.query.spec import Clarification, Option, OutsideAsk, QuerySpec
 
 # Why an answer was asked back instead (its fall-through's kind).
 OUTSIDE = "scope.default_filter_outside"
@@ -126,25 +125,20 @@ def meanings(word: str, term: TermKnowledge, kind: str) -> dict[Reading, str]:
     return default_meanings(word, term, kind, "rows")
 
 
-_OURS_MEANING = re.compile(
-    r"^'(?P<word>.+)'은\(는\) 기본 필터 '(?P<term>.+)'\((?P<values>.*)\)의 행에서 찾음$"
-)
-
-
-def outside_word(options: list[str]) -> str:
-    """The asked word of a question back this module wrote, read from its options'
-    meanings (the default's reading first, as `asked_back` lists them); "" when the
-    question back is not one of this module's."""
-    return outside_asked(options)[0]
-
-
-def outside_asked(options: list[str]) -> tuple[str, list[str]]:
+def outside_asked(clarification: Clarification | dict[str, Any] | None) -> tuple[str, list[str]]:
     """The asked word and the default's values of a question back this module wrote
-    (`outside_word`); ("", []) when it is not one."""
-    found = _OURS_MEANING.match(options[0].strip()) if len(options) == 2 else None
-    if not found:
+    (asked_back: its `outside`, read as carried, a result's view too); ("", []) when it
+    is not one."""
+    if isinstance(clarification, Clarification):
+        clarification = clarification.model_dump(mode="json")
+    if not isinstance(clarification, dict):
         return "", []
-    return found.group("word"), [v.strip() for v in found.group("values").split(",")]
+    try:
+        outside = OutsideAsk.model_validate(clarification.get("outside"))
+    except ValueError:
+        return "", []
+    word = clarification.get("term")
+    return (word, list(outside.values)) if isinstance(word, str) and word else ("", [])
 
 
 def read_values(sql: str) -> set[str]:
@@ -397,6 +391,9 @@ def asked_back(
     return Clarification(
         kind="choice",
         term=word,
+        outside=OutsideAsk(
+            values=sorted({v for r in outside.term.refers for v in r.values}), language=language
+        ),
         question=asked_sentence(
             "default_scope",
             options=", ".join(o.label for o in options),
