@@ -8,6 +8,7 @@ exact Jaccard similarity of the candidates' shingle sets, kept at or above `thre
 
 import hashlib
 import heapq
+import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -17,6 +18,11 @@ SKETCH = 64
 NEAR = 0.9
 # A body of fewer shingles is too short to call near anything.
 MIN_SHINGLES = 20
+# A block (the lines between two blank lines) on at least this share of a site's pages,
+# and on at least REPEATED_PAGES of them, is the site's, not a page's: a feedback
+# question, a cookie notice, a footer the content's markup left in (repeated_blocks).
+REPEATED_SHARE = 0.5
+REPEATED_PAGES = 3
 
 _LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _ANCHOR = re.compile(r"\s*\{#[^}]*\}")
@@ -42,6 +48,33 @@ def _shingles(body: str) -> set[int]:
         )
         for i in range(max(0, len(words) - SHINGLE_WORDS + 1))
     }
+
+
+def _blocks(markdown: str) -> list[str]:
+    return [b.strip() for b in re.split(r"\n\s*\n", markdown) if b.strip()]
+
+
+def _block_key(block: str) -> str:
+    return " ".join(block.split())
+
+
+def repeated_blocks(pages: dict[str, str]) -> set[str]:
+    """The blocks a site repeats on most of its pages (REPEATED_SHARE, REPEATED_PAGES),
+    by their words, spacing aside: measured across the pages, never by what their words
+    or their markup's names say. A heading is the page's structure and never one."""
+    counts: Counter[str] = Counter()
+    for markdown in pages.values():
+        counts.update({_block_key(b) for b in _blocks(markdown) if not b.startswith("#")})
+    least = max(REPEATED_PAGES, math.ceil(len(pages) * REPEATED_SHARE))
+    return {block for block, n in counts.items() if n >= least}
+
+
+def without_blocks(markdown: str, blocks: set[str]) -> str:
+    """`markdown` without the blocks of `blocks` (repeated_blocks)."""
+    if not blocks:
+        return markdown
+    kept = [b for b in _blocks(markdown) if _block_key(b) not in blocks]
+    return "\n\n".join(kept)
 
 
 @dataclass(frozen=True)
