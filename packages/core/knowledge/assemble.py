@@ -182,13 +182,6 @@ _SHORT_CODE = re.compile(r"^[A-Z0-9][A-Z0-9_\-.]{0,7}$")
 OPAQUE_SHARE = 0.5
 CODE_SHARE = 0.8
 NAME_VARIED = 0.8
-# A column whose name says it is a name, in the words warehouses use (name, nm, title,
-# label; 명, 이름, 名, 名称): preferred over another as varied.
-_NAME_WORD = re.compile(
-    r"(?:^|[_\s.-])(?:name|nm|title|label|caption|display)(?:$|[_\s.-])|"
-    r"(?:name|title|label)$|명$|이름|名称|名前|名$",
-    re.I,
-)
 
 
 def _opaque(value: str) -> bool:
@@ -246,12 +239,12 @@ def label_column(
     keys: frozenset[str] = frozenset(),
     unnamed: frozenset[str] = frozenset(),
 ) -> str | None:
-    """The column naming each code: text, as varied as the codes, preferably one whose
-    name says it is a name, then Korean; never a join key (`keys`: the columns other
+    """The column naming each code: text, as varied as the codes, preferably the shortest
+    of those (a name, not a note on each), then Korean; never a join key (`keys`: the columns other
     tables join on), a column of a type holding no text (a time, a number), one
     interpreted as no name (`unnamed`: not_names), the system's own column, nor opaque
     tokens or short codes (names_nothing_read)."""
-    found: list[tuple[ColumnProfile, float]] = []
+    found: list[tuple[ColumnProfile, float, float]] = []
     for column in dictionary.columns:
         if column.name in condition_columns or column.name == code_column:
             continue
@@ -269,17 +262,20 @@ def label_column(
             continue  # a time is when, not what a code is called
         if names_nothing_read(column.name, values):
             continue
-        found.append((column, sum(bool(_HANGUL.search(v)) for v in values) / len(values)))
+        korean = sum(bool(_HANGUL.search(v)) for v in values) / len(values)
+        length = sum(len(v.strip()) for v in values) / len(values)
+        found.append((column, korean, length))
     if not found:
         return None
-    # The most varied, a column called a name first among those about as varied: a name
-    # that groups the codes (fewer values) is no name of each.
-    most = max(column.distinct for column, _ in found)
+    # The most varied, the shortest text first among those about as varied (a name beside
+    # a note or a description of each: what a row is called is said in fewer letters than
+    # what is said of it): a name that groups the codes (fewer values) is no name of each.
+    most = max(column.distinct for column, _, _ in found)
 
-    def rank(item: tuple[ColumnProfile, float]) -> tuple[bool, bool, int, float]:
-        column, korean = item
+    def rank(item: tuple[ColumnProfile, float, float]) -> tuple[bool, float, int, float]:
+        column, korean, length = item
         varied = column.distinct >= NAME_VARIED * most
-        return (varied, varied and bool(_NAME_WORD.search(column.name)), column.distinct, korean)
+        return (varied, -length if varied else 0.0, column.distinct, korean)
 
     return max(found, key=rank)[0].name
 
