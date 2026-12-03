@@ -434,14 +434,26 @@ def _join_path(
         for ident in via:
             join = found_by_id.get(ident)
             if join is None or not _followed(join) or join.child_table != here:
-                raise ResolveError("path.invalid", start=start, goal=goal)
+                raise ResolveError(
+                    "path.invalid",
+                    start=start,
+                    goal=goal,
+                    start_label=_label(snapshot, start),
+                    goal_label=_label(snapshot, goal),
+                )
             selected.append(join)
             here = join.parent_table
         if here != goal or (
             parent_conditions is not None
             and tuple(sorted(selected[-1].parent_conditions)) != tuple(sorted(parent_conditions))
         ):
-            raise ResolveError("path.invalid", start=start, goal=goal)
+            raise ResolveError(
+                "path.invalid",
+                start=start,
+                goal=goal,
+                start_label=_label(snapshot, start),
+                goal_label=_label(snapshot, goal),
+            )
         return tuple(_bound_join(snapshot, join) for join in selected)
     found = _candidate_chains(snapshot, start, goal, parent_conditions)
     if not found:
