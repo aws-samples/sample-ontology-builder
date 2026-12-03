@@ -69,6 +69,9 @@ ANSWER_FIELDS = frozenset(
         "defaulted",
         # Who the question says asks (query/scope_choice.py): no condition of its rows.
         "asked_as",
+        # What the question says of whole kinds (query/stated_scopes.py): read before the
+        # plan (the default filter, the service), never a condition of its own.
+        "scopes",
     }
 )
 

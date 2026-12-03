@@ -36,10 +36,12 @@ PLAIN = snapshot(
 # lists and explicit denominator_scope; direct's and sparql's default result windows and
 # explicit temporal axes; the prompts' numbered sections, their examples placeholders; all
 # three paths' words to the reader in the question's language, not Korean alone.
+# Intent's words of a whole kind (every one, one left out, a service named) are written in
+# `scopes` with their quote, read by the code instead of lists of words (stated_scopes).
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
 # test_intent_join_catalog; it has no live-model prompt-ab comparison.
 BEFORE = {
-    intent: "1a42d583d202d6c9fa406bc323b240cc9284f193a8a82db656f610fe30103c96",
+    intent: "e855795be71c3f0a9dd713f1f6b31b43539bea0c422791d3bf56ed086e386804",
     sparql: "077c1f5c1a0f455b41dbd4be743d8b5727ce210ad97e4f07c4a1e15584e60a88",
     direct: "d1adfd3a8ae8f65aee461b5afad59ad1ef2a42e184bd7075628bcff127a7c37c",
 }
