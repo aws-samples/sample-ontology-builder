@@ -78,6 +78,7 @@ from core.query.path import (
     Path,
     PathAnswer,
     StatedPeriod,
+    Undefined,
     parallel_types,
     stated_periods,
     types_for,
@@ -3745,6 +3746,8 @@ def _cascade(
     # no path answered within the default).
     held_empty: tuple[Path, PathAnswer, list[Note]] | None = None
     held_at = 0
+    # What the later paths said they could not answer for want of (Undefined).
+    undefined: list[Undefined] = []
 
     def by(path: Path, got: PathAnswer, cut: list[Note]) -> Answer:
         """The answer a later path gave, with why each before it did not answer. Its
@@ -3812,6 +3815,8 @@ def _cascade(
             if on_path:
                 on_path(path.engine)
             got, refused, elapsed[path.engine] = begun.read(i)
+            if got.status == "not_answerable":
+                undefined += got.undefined
             # The producer's proved window determines where its extra row is.
             # Legacy paths still keep their first rows under the existing cap.
             got, cut = _later_window(got)
@@ -4009,6 +4014,21 @@ def _cascade(
                     }
                 )
             )
+        if first.status != "answered" and (asked := _asked_undefined(seen, undefined)):
+            # No path answered, one for want of a word's meaning: asked back, not refused.
+            return begun.settled(
+                first.model_copy(
+                    update={
+                        "status": "needs_clarification",
+                        "clarification": asked,
+                        "message": asked.question,
+                        "refusal": None,
+                        "fallthrough": passed,
+                        "tokens": tokens,
+                        "elapsed_ms": elapsed,
+                    }
+                )
+            )
         return begun.settled(
             _gated(
                 first.model_copy(
@@ -4017,6 +4037,23 @@ def _cascade(
                 fell,
             )
         )
+
+
+def _asked_undefined(
+    snapshot: KnowledgeSnapshot, undefined: list[Undefined]
+) -> Clarification | None:
+    """The word a later path could not answer for want of, asked back for its meaning: the
+    first said that this conversation was not already taught (a term of source
+    conversation:, question_terms), so a word once answered is not asked again; None when
+    there is none. A word the knowledge names in words that define nothing is asked too."""
+    named = {
+        t.term.strip().casefold() for t in snapshot.terms if t.source.startswith("conversation:")
+    }
+    for word in undefined:
+        term, question = word.term.strip(), word.question.strip()
+        if term and question and term.casefold() not in named:
+            return Clarification(kind="term", term=term, question=question)
+    return None
 
 
 # A later path's SQL holding the period's days to another column than the one stated.

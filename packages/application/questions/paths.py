@@ -163,7 +163,12 @@ def sparql_path(
             repair=repair,
         )
         if not written.answerable:
-            return PathAnswer(status="not_answerable", message=plain(written.reason), tokens=tokens)
+            return PathAnswer(
+                status="not_answerable",
+                message=plain(written.reason),
+                undefined=written.undefined,
+                tokens=tokens,
+            )
         # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks.
         written = written.model_copy(update={"sparql": named_keys(written.sparql)})
         if (

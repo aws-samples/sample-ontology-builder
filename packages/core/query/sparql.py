@@ -48,7 +48,7 @@ from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
 from core.query.notes import Note, note, texts
-from core.query.path import StatedPeriod
+from core.query.path import UNDEFINED_FIELD, StatedPeriod, Undefined
 from core.query.prompt_knowledge import description_shown
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.untrusted import BLOCK
@@ -97,6 +97,7 @@ class SparqlAnswer(BaseModel):
         )
     )
     sparql: str = Field(default="", description="SPARQL 1.1 SELECT 하나")
+    undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
     time_axis: str | None = Field(
         default=None,
         description=(
