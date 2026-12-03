@@ -19,8 +19,6 @@ SHARED_READ = 6
 # A table this large is not read for it (its rows, as the analysis counted them).
 SHARED_MAX_ROWS = 100_000
 
-_NAMED = ("name", "title", "이름", "명칭", "제목", "名")
-
 
 def _key(table: TableKnowledge) -> str | None:
     keys = table.key_columns or table.grain_columns
@@ -28,15 +26,11 @@ def _key(table: TableKnowledge) -> str | None:
 
 
 def _is_name(table: TableKnowledge, column: str) -> bool:
-    """Whether a column names its table's rows: a code's name column (TableKnowledge.names),
-    else one called by a name's word that is no identifier, code or measure."""
-    if column in table.names.values():
-        return True
-    found = next((c for c in table.columns if c.name == column), None)
-    if found is None or found.role in ("identifier", "code", "measure", "time"):
-        return False
-    words = f"{found.name} {found.label}".lower()
-    return any(w in words for w in _NAMED)
+    """Whether a column names its table's rows: the name column the analysis measured for a
+    key (TableKnowledge.names: text about as varied as the key, assemble.name_column), never
+    one called by a name's word. A column of another value (a country, a state) held by
+    many rows is no name several of them happen to share."""
+    return column in table.names.values()
 
 
 def _candidates(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Condition]:
