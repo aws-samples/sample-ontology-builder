@@ -14,6 +14,9 @@ RUNS_AS = {
 }
 
 
+_LOST = {"ConditionalCheckFailedException", "TransactionConflictException"}
+
+
 class DynamoBookStore:
     def __init__(self, table_name: str) -> None:
         self._table = boto3.resource("dynamodb").Table(table_name)
@@ -51,7 +54,10 @@ class DynamoBookStore:
                 **condition,
             )
         except ClientError as error:
-            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            # Lost to another writer: the condition failed, or a transaction confirming
+            # a question on this book held it at that moment (TransactionConflict, seen
+            # under 10 questions at once, 2026-12-03). Read again and decide again.
+            if error.response["Error"]["Code"] in _LOST:
                 return False
             raise
         return True
