@@ -11,6 +11,51 @@ MAX_ROWS = 200
 MAX_CELL = 2000
 
 
+def column_extremes(
+    columns: list[Any],
+    rows: list[list[Any]],
+    shares: set[int] = frozenset(),  # type: ignore[assignment]
+) -> list[dict[str, Any]]:
+    """Of each column every row holds a number in, its highest and lowest value and the
+    first row holding each, the row named by its first column that is no number; a
+    share's said as a percentage, as its rows are (`shares`)."""
+    from decimal import Decimal, InvalidOperation
+
+    def number(value: Any) -> Decimal | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            return Decimal(str(value).strip())
+        except InvalidOperation, ValueError:
+            return None
+
+    def shown(value: Any, share: bool) -> str:
+        return (percent_text(str(value)) or str(value)) if share else str(value)
+
+    if not rows:
+        return []
+    numeric = [
+        i for i in range(len(columns)) if all(i < len(r) and number(r[i]) is not None for r in rows)
+    ]
+    label = next((i for i in range(len(columns)) if i not in numeric), None)
+    found = []
+    for i in numeric[:40]:
+        values = [number(r[i]) for r in rows]
+        high = max(range(len(rows)), key=lambda k: values[k])  # type: ignore[arg-type,return-value]
+        low = min(range(len(rows)), key=lambda k: values[k])  # type: ignore[arg-type,return-value]
+        found.append(
+            {
+                "column": str(columns[i])[:200],
+                "highest": shown(rows[high][i], i in shares),
+                "highest_row": None if label is None else str(rows[high][label])[:200],
+                "lowest": shown(rows[low][i], i in shares),
+                "lowest_row": None if label is None else str(rows[low][label])[:200],
+                "rows": len(rows),
+            }
+        )
+    return found
+
+
 def row_count_said(shown: int, total: object) -> str:
     """What a data result cut at its `shown` rows says of how many there are."""
     if isinstance(total, int) and total > shown:
@@ -227,6 +272,11 @@ def answer_view(
         column_types=(answer.get("column_types") or [])[:40],
         column_readings=readings[:40],
         rows=rows,
+        # Each numeric column's highest and lowest over every row, computed here: what a
+        # reply says is highest or lowest is this, never read off the rows by a model
+        # (2026-12-03: 81 rows held, the wrong trader called highest). None when the rows
+        # are cut: their extremes are unknown here.
+        column_extremes=None if data_cut else column_extremes(columns, original, shares),
         row_offset=offset,
         rows_available=len(original),
         total_rows=counted if data_cut else len(original),

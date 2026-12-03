@@ -425,11 +425,7 @@ class AgentLoop:
         self.can_publish_sections = can_publish_sections
 
     async def _coverage_ready(self, turn: AgentTurn, call_id: str = "") -> bool:
-        if turn.clarification:
-            return True
-        if not await self._ranks_hold(turn, call_id):
-            return False
-        if self.review_coverage is None:
+        if self.review_coverage is None or turn.clarification:
             return True
         from core.query.execution_trace import fingerprint
 
@@ -529,67 +525,6 @@ class AgentLoop:
         turn.answer_check_pending, turn.answer_check_call = False, ""
         await self.checkpoint(turn)
         return True
-
-    async def _ranks_hold(self, turn: AgentTurn, call_id: str = "") -> bool:
-        """Whether the answer's highests and lowests are the rows' (rank_claims, by code):
-        once, a reply naming one the rows do not hold is sent back to be written again
-        from the rows, its figures the person did not ask for left out."""
-        from application.questions.rank_claims import false_claims, tables
-
-        if getattr(turn, "rank_repair_attempted", False) or not turn.text:
-            return True
-        results = tables(turn.messages) + tables(
-            [getattr(call, "result", None) for call in getattr(turn, "calls", [])]
-        )
-        wrong = false_claims(turn.text, results) if results else []
-        if not wrong:
-            return True
-        if hasattr(turn, "limits") and getattr(turn, "model_calls", 0) >= turn.limits.model_calls:
-            return True
-        turn.rank_repair_attempted = True
-        log.info("agent.rank_claims turn=%s wrong=%d", turn.id, len(wrong))
-        turn.completion_ready = False
-        turn.answer_check_pending, turn.answer_check_call = False, ""
-        text = (
-            "Your answer names a highest or a lowest the engine's rows do not hold. Write it "
-            "again from the rows: leave out a highest, lowest, total or share the person did "
-            "not ask for, and take any you keep exactly from the rows (the highest is the "
-            "largest value of its column).\n" + untrusted(wrong)
-        )
-        self._sent_back(turn, call_id, text)
-        turn.composed_fallback = {
-            "text": turn.text,
-            "sections": getattr(turn, "answer_sections", []),
-        }
-        turn.text = ""
-        step_to(turn, "coverage_repair")
-        await self.checkpoint(turn)
-        return False
-
-    @staticmethod
-    def _sent_back(turn: AgentTurn, call_id: str, text: str) -> None:
-        """`text` said to the model as the answer's check: the final-answer tool's result
-        when the answer came by it (`call_id`), else a message of its own."""
-        content = (
-            [{"toolResult": {"toolUseId": call_id, "status": "error", "content": [{"text": text}]}}]
-            if call_id
-            else [{"text": text}]
-        )
-        batch = turn.messages[-1] if turn.messages else {}
-        if (
-            call_id
-            and batch.get("role") == "user"
-            and any(
-                block.get("toolResult", {}).get("toolUseId") == call_id
-                for block in batch.get("content", [])
-            )
-        ):
-            batch["content"] = [
-                content[0] if block.get("toolResult", {}).get("toolUseId") == call_id else block
-                for block in batch["content"]
-            ]
-        else:
-            turn.messages.append({"role": "user", "content": content})
 
     async def _narrate(self, turn: AgentTurn, result: dict[str, Any]) -> None:
         """Say what a data result decided (agent_steps.narrate_data): the metrics its
