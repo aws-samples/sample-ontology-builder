@@ -333,11 +333,15 @@ def test_the_data_s_end_is_measured_on_the_tables_the_answer_read(monkeypatch):
         newest_date="2025-10-21",
         earliest_date="2011-04-30",
     )
+    from core.query.said import Said
+
     wrong = "활성 공급사를 셌습니다. 데이터가 2025-10-21까지만 있어 0일 수 있습니다."
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(table="shop.header", aggregation="count", label="n")],
         reason=wrong,
+        # As the model says its words claim it (said.py): the code reads no phrase for it.
+        said=[Said(kind="data_end", value="2025-10-21", quote="데이터가 2025-10-21까지만 있어")],
     )
     read = Read(knowledge_version=1, tables=[ReadTable(id="shop.header", label="header")])
     first = given([["3"]], [note("text", text=wrong)], "queryspec").model_copy(
@@ -531,12 +535,22 @@ def test_a_recounts_reason_shown_drops_the_first_readings_outcome():
         newest_date="2025-09-21",
         earliest_date="2011-04-16",
     )
+    from core.query.said import Said
+
     first = (
         "'활성 공급사' 정의에 따라 활성 여부=true인 공급업체를 셉니다. "
         "오늘 기준 최근 6개월에는 데이터가 없어 결과가 0일 수 있습니다."
     )
+    # What the model says of its first reading's outcome (said.py), quoted.
+    outcome = [
+        Said(
+            kind="first_reading",
+            quote="오늘 기준 최근 6개월에는 데이터가 없어 결과가 0일 수 있습니다",
+        ),
+        Said(kind="first_reading", quote="오늘 기준 최근 6개월 주문이 있는 공급사"),
+    ]
     spec = QuerySpec(
-        answerable=True, reason=first,
+        answerable=True, reason=first, said=outcome,
         measures=[Measure(table="shop.orders", column="vendor_id", aggregation="count_distinct",
                           label="활성 공급사 수")],
         period_relative=RelativePeriod(relative="last_n_months", n=6),

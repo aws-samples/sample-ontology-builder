@@ -15,6 +15,7 @@ from pydantic_core import PydanticCustomError
 from core.analysis.interpret import Aggregation, FilterOp
 from core.knowledge.identifiers import TABLE_ID, column_parts
 from core.knowledge.model import TermRef
+from core.query.said import SAID_FIELD, Said
 
 _VIA = (
     "이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. "
@@ -685,6 +686,9 @@ class RecordSource(BaseModel):
 class QuerySpec(BaseModel):
     answerable: bool = Field(description="지식으로 답할 수 있으면 true")
     reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
+    # What its words claim of the SQL, the data or the rows, quoted (said.py): the
+    # code holds each to what was measured, never reading the words for it.
+    said: list[Said] = Field(default=[], description=SAID_FIELD)
     chat: str = Field(
         default="",
         description="데이터에 대한 질문이 아닐 때(인사, 잡담, 사용법·도움 요청) 그 말에 대한 짧고 "

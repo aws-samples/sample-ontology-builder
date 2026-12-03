@@ -1,42 +1,22 @@
 """A reason's words held to the SQL that ran: a sentence saying a step was not taken (no filter, no
 unit conversion, no join) when the SQL takes it is dropped ("Nancy에게 보고하는 직원" listing the
 three who report to her, the reason saying "ID를 추측해 필터링하지 않았습니다"; "트랙 평균 길이(분)"
-read in minutes, the reason saying it could compute milliseconds only). What the SQL does is read
-from it, never from the model's prose; a sentence claiming nothing the SQL contradicts stays.
+read in minutes, the reason saying it could compute milliseconds only). Which sentence denies
+which step is what the model that wrote it says (said.Said: not_filtered, not_converted, …, each
+quoting its words); what the SQL does is read from the SQL. The prose is never scanned for
+words: a sentence no item quotes, or one claiming nothing the SQL contradicts, stays.
 """
 
-import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import sqlglot
 from sqlglot import exp
 
 from core.query.notes import Note, note
+from core.query.said import Said, held, quoted
 
-# Words saying a step was not taken or cannot be, in the languages questions are asked in.
-_DENIED = re.compile(
-    r"않았|않습니다|않고|않아|않음|없습니다|없어|없고|없으|없음|못했|못합|못하|불가|할 수 없|"
-    r"뿐|만 계산|로만|"
-    r"\bnot\b|\bno\b|\bnever\b|\bcannot\b|can't|couldn't|\bonly\b|without|"
-    r"ない|できない|できません|せず|しません|のみ",
-    re.IGNORECASE,
-)
-
-# Each step a reason may deny, by its words, and whether the SQL takes it.
-_STEPS: dict[str, re.Pattern[str]] = {
-    # Said in so many words: "조건" alone is also the period's ("기간 조건이 없어"), a
-    # filter of its own is named by its value (filtered_values).
-    "filter": re.compile(r"필터|거르|걸러|filter|絞り込", re.IGNORECASE),
-    "convert": re.compile(
-        r"변환|환산|단위|나누|나눠|나눈|convert|conversion|\bunits?\b|divid|換算|変換|単位|割",
-        re.IGNORECASE,
-    ),
-    "join": re.compile(
-        r"조인|연결|결합|자기 참조|join|self-reference|結合|自己参照", re.IGNORECASE
-    ),
-}
-
-_SENTENCE = re.compile(r"(?<=[.!?。])\s+")
+# The kinds of claim a reason's words deny a step by (said.Said).
+_DENIALS = frozenset({"not_filtered", "not_converted", "not_joined", "not_self_joined"})
 
 
 def _filters(tree: exp.Expression) -> bool:
@@ -120,47 +100,6 @@ def _digits(number: str) -> str:
     return plain[:-2] if plain.endswith(".0") else plain
 
 
-# The units a scale factor converts between, by the words a reason names them with: a
-# denial of a conversion is contradicted only when it names the one the SQL made ("원화로
-# 환산하지 않았습니다" beside a SQL turning cents into dollars by / 100 is true).
-_UNITS: dict[str, re.Pattern[str]] = {
-    "60000": re.compile(r"(?<![가-힣])분|밀리초|minutes?|millisec|\bms\b|分|ミリ秒", re.I),
-    "60": re.compile(
-        r"(?<![가-힣])분|(?<![가-힣])초|시간|minutes?|seconds?|hours?|分|秒|時間", re.I
-    ),
-    "1000": re.compile(
-        r"(?<![가-힣])초|밀리초|seconds?|millisec|\bms\b|秒|ミリ秒|천|thousand", re.I
-    ),
-    "3600": re.compile(r"시간|(?<![가-힣])초|hours?|seconds?|時間|秒", re.I),
-    "100": re.compile(
-        r"센트|달러|퍼센트|백분율|%|cents?|dollars?|percent|セント|ドル|パーセント", re.I
-    ),
-    "1024": re.compile(r"바이트|[KMGT]i?B|bytes?|バイト", re.I),
-}
-# Words naming another unit or currency than a scale factor's.
-_OTHER_UNITS = re.compile(
-    r"원화|환율|(?<![가-힣])원 단위|KRW|USD|EUR|JPY|엔화|유로|currency|exchange rate|為替|円",
-    re.IGNORECASE,
-)
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
-
-
-def _names_scale(sentence: str, factors: set[str]) -> bool:
-    """Whether a sentence denies the conversion the SQL made: it names a factor the SQL
-    scales by or the units it converts, or names no unit at all ("단위 환산은 하지
-    않았습니다"). One naming another unit only ("원화로 환산하지 않았습니다") does not."""
-    said = {_digits(n) for n in _NUMBER.findall(sentence)}
-    if said & factors:
-        return True
-    # A unit no factor of the SQL converts (원화, 환율 beside the cents' / 100: "달러를
-    # 원화로 환산하지 않았습니다") makes it another conversion's: kept.
-    if _OTHER_UNITS.search(sentence):
-        return False
-    if any(f in _UNITS and _UNITS[f].search(sentence) for f in factors):
-        return True
-    return not any(u.search(sentence) for u in _UNITS.values())
-
-
 def _self_joins(sql: str) -> bool:
     """Whether the SQL reads one table twice (a table's join to itself)."""
     try:
@@ -171,40 +110,35 @@ def _self_joins(sql: str) -> bool:
     return len(names) != len(set(names))
 
 
-_SELF = re.compile(r"자기 참조|self-reference|自己参照", re.IGNORECASE)
-
-
-def held_to_sql(text: str, sql: str) -> str:
-    """`text` without its sentences that deny a step the SQL takes, the very one: a filter
-    by a value it names, a conversion by the factor or the units it names, a join (a join
-    to itself, for one it calls so). A denial of another step (another conversion, a
-    filter the SQL does not hold) is true and stays (module docstring)."""
+def held_to_sql(text: str, said: Sequence[Said], sql: str) -> str:
+    """`text` without its sentences that deny a step the SQL takes, the very one, as the
+    model that wrote them said they do (`said`, each quoting its words): a filter by the
+    value it names, a conversion by the factor it names (or any conversion, when it names
+    none), a join (a join to itself, for one it calls so). A denial of another step
+    (another conversion, a filter by a value the SQL does not hold) is true and stays, as
+    do words no item quotes (module docstring)."""
     if not text.strip() or not sql.strip():
         return text
-    taken = steps_taken(sql)
+    denials = [s for s in quoted(text, said) if s.kind in _DENIALS]
+    taken = steps_taken(sql) if denials else set()
     if not taken:
         return text
-    values = filtered_values(sql) if "filter" in taken else set()
+    values = {v.casefold() for v in filtered_values(sql)} if "filter" in taken else set()
     factors = scale_factors(sql) if "convert" in taken else set()
-    self_joined = _self_joins(sql)
+    self_joined = "join" in taken and _self_joins(sql)
 
-    def denies(sentence: str) -> bool:
-        if not _DENIED.search(sentence):
-            return False
-        # A denial naming a value the SQL keeps rows by ("Nancy ... 필터링하지 않았습니다").
-        if any(len(v) > 1 and v in sentence for v in values):
-            return True
-        if (
-            "convert" in taken
-            and _STEPS["convert"].search(sentence)
-            and _names_scale(sentence, factors)
-        ):
-            return True
-        if "join" in taken and _STEPS["join"].search(sentence):
-            return self_joined or not _SELF.search(sentence)
-        return False
+    def contradicted(item: Said) -> bool:
+        value = item.value.strip()
+        if item.kind == "not_filtered":
+            # A filter by a value the quote names: one naming none is of another filter.
+            return bool(value) and value in item.quote and value.casefold() in values
+        if item.kind == "not_converted":
+            return "convert" in taken and (not value or _digits(value) in factors)
+        if item.kind == "not_joined":
+            return "join" in taken
+        return self_joined  # not_self_joined
 
-    return " ".join(s for s in _SENTENCE.split(text.strip()) if not denies(s))
+    return held(text, denials, contradicted, by="sentence")
 
 
 # The words an earlier attempt shows beside a later path's answer when its own words
@@ -212,30 +146,30 @@ def held_to_sql(text: str, sql: str) -> str:
 OTHER_PATH = "fallthrough.other_path"
 
 
-def attempt_shown(reason: str, sql: str) -> Note | None:
+def attempt_shown(reason: str, said: Sequence[Said], sql: str) -> Note | None:
     """The note an earlier attempt is shown by beside an answer whose SQL is `sql`, when
     its reason denies a step that SQL takes; None when it denies none (shown as it is)."""
-    if held_to_sql(reason, sql) == reason.strip() or not reason.strip():
+    if not reason.strip() or held_to_sql(reason, said, sql) == reason:
         return None
     return note(OTHER_PATH)
 
 
-def held_spec_reason(reason: str, sql: str) -> str:
+def held_spec_reason(reason: str, said: Sequence[Said], sql: str) -> str:
     """A failed attempt's reason, carried on a later path's answer, held to that answer's
     SQL: its denials of a step the SQL takes give way to the neutral attempt words."""
-    held = held_to_sql(reason, sql)
-    if held == reason.strip():
+    kept = held_to_sql(reason, said, sql)
+    if kept == reason:
         return reason
     from core.query.asked_words import asked
 
     # In the reader's language, as the reason around it is written.
-    return " ".join(p for p in (held, asked("other_path", options="")) if p)
+    return " ".join(p for p in (kept, asked("other_path", options="")) if p)
 
 
-def held_note(said: Note, sql: str) -> Note | None:
+def held_note(written: Note, said: Sequence[Said], sql: str) -> Note | None:
     """A `text` note (a path's own words) held to the SQL it explains; None when nothing
     of it is left. Any other note is code's, as it is."""
-    if said.code != "text":
-        return said
-    text = held_to_sql(str(said.params.get("text", "")), sql)
+    if written.code != "text":
+        return written
+    text = held_to_sql(str(written.params.get("text", "")), said, sql)
     return note("text", text=text) if text.strip() else None

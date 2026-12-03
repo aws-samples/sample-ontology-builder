@@ -167,6 +167,7 @@ def sparql_path(
                 status="not_answerable",
                 message=plain(written.reason),
                 undefined=written.undefined,
+                said=written.said,
                 tokens=tokens,
             )
         # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks.
@@ -508,6 +509,7 @@ def sparql_path(
                 *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                 *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
             ],
+            said=written.said,
             tokens=tokens,
             scanned_bytes=found.scanned_bytes,
         )

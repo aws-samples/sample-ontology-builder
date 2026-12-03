@@ -60,6 +60,8 @@ ANSWER_FIELDS = frozenset(
     {
         "answerable",
         "reason",
+        # What the reason's words claim, held to the SQL and the rows (query/said.py).
+        "said",
         "chat",
         "unsupported",
         "used_terms",

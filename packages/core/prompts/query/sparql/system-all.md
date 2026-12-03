@@ -75,4 +75,5 @@ Rules:
   a question asking for those names is answerable through it; group or filter by them,
   never count or aggregate them.
 - If the vocabulary cannot answer the question, set answerable=false and say why in the language the question is asked in.
+{{> query/semantics/said}}
 

@@ -310,3 +310,4 @@ asked back costs the person a turn; a wrong reading costs them a wrong number.
   answers it, and the shapes named most are the ones the spec learns next.
 - Never force a question into fields that do not mean it. Do not guess tables or
   columns.
+{{> query/semantics/said}}

@@ -14,6 +14,7 @@ from core.query.column_schema import ColumnSchema, read_schema
 from core.query.notes import Note
 from core.query.read import Read
 from core.query.result_window import ResultWindow
+from core.query.said import Said
 
 # What a path that writes its own query says it could not answer for want of: a word of
 # the question whose meaning (a formula, a threshold, which rows count) nothing it read
@@ -47,6 +48,8 @@ class PathAnswer(BaseModel):
     rows: list[list[str | None]] = []
     notes: list[str] = []
     message: str = ""
+    # What its model's words (its reason, in `notes` or `message`) claim, quoted (said.py).
+    said: list[Said] = Field(default=[], exclude_if=lambda v: not v)
     failure_code: str = Field(default="", exclude_if=lambda v: not v)
     # Not answerable for want of these words' meanings (Undefined).
     undefined: list[Undefined] = Field(default=[], exclude_if=lambda v: not v)
