@@ -71,22 +71,40 @@ def test_a_documented_term_of_the_service_s_name_is_kept_and_no_second_one_is_ad
 
 
 def test_other_names_by_token_point_where_their_names_do():
-    assert aliases("Shop/Store", "") == ["Shop", "Store"]
-    assert aliases("Store", "Shop과 Store는 같은 서비스이다.") == ["Shop"]
-    assert aliases("Store", "Store is also called Shop.") == ["Shop"]
-    assert aliases("Store", "Store는 Shop이라고도 한다.") == ["Shop"]
-    assert aliases("Store", "Store와 장바구니는 다르다.") == []
+    assert aliases("Shop/Store") == ["Shop", "Store"]
+    # The names a definition says are the same are its reading's (StatementShape.synonyms:
+    # "Shop과 Store는 같은 서비스이다", "Store is also called Shop", "Shop 서비스").
+    assert aliases("Store", ["Shop"]) == ["Shop"]
+    assert aliases("Store", ["store"]) == []  # its own word
     collections = [ORDERS, CARTS, INVOICES]
-    assert aliases("Shop 서비스", "") == ["Shop"]
     assert scope_targets(["shop"], collections) == ["orders", "carts"]
     assert scope_targets(["order"], collections) == []  # a collection's name: exact only
     # A word inside a term's name is not its name: "Shop 활성" is defined, not Shop.
     assert scope_targets(["Shop 활성"], collections) == []
 
     said = claim("t", kind="term", term="Store", description="Shop과 Store는 같은 서비스이다.")
+    said = said.model_copy(update={"synonyms": ["Shop"]})
     [store] = [t for t in suggest_terms([material(said)]) if t.term == "Store"]
     assert store.collections == ["orders", "carts"]
     assert store.synonyms == ["Shop"]
+
+
+def test_a_statements_other_names_are_its_claims_synonyms():
+    from core.documents.model import DocumentStatement, Evidence, StatementShape
+    from core.source_context.materials import with_statements
+
+    statement = DocumentStatement(
+        id="s1",
+        kind="definition",
+        term="Shop 서비스",
+        text="Shop 서비스는 온라인 판매 서비스이다.",
+        evidence=Evidence(segment=0, quote="Shop 서비스", start=0, end=8),
+        shape=StatementShape(synonyms=["Shop"]),
+    )
+    [held] = with_statements(Material(ref=REF), [statement]).claims
+    assert held.synonyms == ["Shop"]
+    [term] = [t for t in suggest_terms([material(held)]) if t.term == "Shop 서비스"]
+    assert term.collections == ["orders", "carts"]
 
 
 def words_are_unique(terms):
