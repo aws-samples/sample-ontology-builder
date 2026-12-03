@@ -334,6 +334,8 @@ class AgentTurn(BaseModel):
     answer_coverage: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda v: not v)
     coverage_checks: int = Field(default=0, exclude_if=lambda v: not v)
     coverage_repair_attempted: bool = Field(default=False, exclude_if=lambda v: not v)
+    # A highest or lowest the rows did not hold was sent back once (rank_claims).
+    rank_repair_attempted: bool = Field(default=False, exclude_if=lambda v: not v)
     completion_ready: bool = Field(default=False, exclude_if=lambda v: not v)
     answer_check_pending: bool = Field(default=False, exclude_if=lambda v: not v)
     answer_check_call: str = Field(default="", exclude_if=lambda v: not v)
