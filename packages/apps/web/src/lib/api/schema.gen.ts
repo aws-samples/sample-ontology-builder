@@ -4502,6 +4502,11 @@ export interface components {
             /** Value */
             value: string;
             evidence: components["schemas"]["Evidence"];
+            /**
+             * Identifies
+             * @default false
+             */
+            identifies: boolean;
         };
         /**
          * Between
@@ -5427,6 +5432,15 @@ export interface components {
             synonyms: string[];
             /** Unit */
             unit?: string | null;
+            /** Time Sense */
+            time_sense?: ("occurred" | "last_activity" | "record_keeping") | null;
+            /** Outcomes */
+            outcomes?: components["schemas"]["Outcomes"][];
+            empty_means?: components["schemas"]["EmptyMeaning"] | null;
+            /** Source Value Meanings */
+            source_value_meanings?: {
+                [key: string]: "unknown" | "valid_code" | "missing" | "not_collected" | "not_applicable";
+            };
             /** No Value Marker */
             no_value_marker?: string | null;
             /** Proposed No Value Marker */
@@ -7933,6 +7947,23 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * EmptyMeaning
+         * @description What the rows where a column is empty are, as the evidence says: their name, and the
+         *     name of their count.
+         */
+        EmptyMeaning: {
+            /**
+             * Rows
+             * @description 그 컬럼이 비어 있는 행들을 부르는 짧은 한국어 이름(예: 취소된 항공편)
+             */
+            rows: string;
+            /**
+             * Count Label
+             * @description 그 행 수를 부르는 한국어 지표 이름(예: 취소된 항공편 수)
+             */
+            count_label: string;
+        };
         /** Endpoint */
         Endpoint: {
             /** Service */
@@ -8928,8 +8959,8 @@ export interface components {
          * GeoColumns
          * @description A table's one pair of coordinate columns, degrees of WGS 84 (SRID 4326): where each
          *     row is, for a relation realized as a distance (RelationRealization). Found by the
-         *     analysis (analysis/geo.py) from the columns' names and their values' ranges, only when
-         *     the table holds exactly one such pair.
+         *     analysis (analysis/geo.py) from what the model read the columns as and their values'
+         *     ranges, only when the table holds exactly one such pair.
          */
         GeoColumns: {
             /** Lat */
@@ -11003,6 +11034,31 @@ export interface components {
              */
             refers: components["schemas"]["TermRef"][];
             join_path?: components["schemas"]["JoinPathChoice"] | null;
+        };
+        /**
+         * Outcomes
+         * @description One operation's outcome values on a column: which values mark its success and which
+         *     its failure, as the model read the values and their labels.
+         */
+        Outcomes: {
+            /**
+             * Operation
+             * @description 결과가 나오는 동작의 짧은 한국어 이름. 동작이 하나뿐이면 비워도 된다
+             * @default
+             */
+            operation: string;
+            /**
+             * Success
+             * @description 그 동작의 성공을 나타내는 값
+             * @default []
+             */
+            success: string[];
+            /**
+             * Failure
+             * @description 그 동작의 실패를 나타내는 값(실패 사유별 값도 여기에)
+             * @default []
+             */
+            failure: string[];
         };
         /** Outline */
         Outline: {

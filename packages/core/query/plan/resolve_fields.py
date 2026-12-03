@@ -30,6 +30,7 @@ from core.knowledge.sql import (
     is_number,
     rule_only,
 )
+from core.knowledge.time_sense import record_keeping
 from core.query.asked_words import READER
 from core.query.plan.bound import (
     Additivity,
@@ -112,7 +113,6 @@ from core.query.subjects import (
     untied_hint,
 )
 from core.query.windows import degenerate, said
-from core.sources.time_roles import audit_time
 
 
 def set_fields(spec: QuerySpec) -> frozenset[SpecPath]:
@@ -321,7 +321,7 @@ def time_of(
 ) -> tuple[str | None, list[str]]:
     """The time dimension a figure of `table` is aggregated along, or (None, the
     candidates) when the knowledge leaves it open."""
-    if metric_time and not audit_time(metric_time):
+    if metric_time and not record_keeping(table, metric_time):
         return metric_time, []
     named = _period_column(spec)
     if named is not None and named.table == table.id:
@@ -338,10 +338,10 @@ def time_of(
         return grained[0], []
     if grained:
         return None, grained
-    partitions = [key for key in table.temporal_partition_keys if not audit_time(key)]
+    partitions = [key for key in table.temporal_partition_keys if not record_keeping(table, key)]
     if table.role == "snapshot" and partitions:
         return partitions[0], []
-    dates = [name for name in _own_dates(table) if not audit_time(name)]
+    dates = [name for name in _own_dates(table) if not record_keeping(table, name)]
     if len(dates) == 1:
         return dates[0], []
     if not dates:

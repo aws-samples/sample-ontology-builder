@@ -73,9 +73,12 @@ def test_unknown_claims_are_not_missing_or_confirmed_normal_codes():
         result = resolve_value("_", description)
         assert result.state == "unresolved" and result.meaning == "unknown"
         assert result.join_policy == "raw_equality" and result.row_policy == "preserve"
-    result = resolve_value("_", "_ = Normal")
+    # The entry's meaning is the analysis's reading of it, a claim only.
+    result = resolve_value("_", "_ = Normal", meanings={"_": "valid_code"})
     assert result.meaning == "unknown" and result.claims[0].meaning == "valid_code"
     assert result.source_conflict
+    # Not read: a claim of no known meaning, a conflict with any decision all the same.
+    assert resolve_value("_", "_ = Normal").claims[0].meaning == "unknown"
 
 
 def test_observations_survive_and_do_not_all_become_review_tasks():

@@ -15182,6 +15182,11 @@
      },
      "evidence": {
       "$ref": "#/components/schemas/Evidence"
+     },
+     "identifies": {
+      "type": "boolean",
+      "title": "Identifies",
+      "default": false
      }
     },
     "type": "object",
@@ -17611,6 +17616,53 @@
        }
       ],
       "title": "Unit"
+     },
+     "time_sense": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "occurred",
+         "last_activity",
+         "record_keeping"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Time Sense"
+     },
+     "outcomes": {
+      "items": {
+       "$ref": "#/components/schemas/Outcomes"
+      },
+      "type": "array",
+      "title": "Outcomes"
+     },
+     "empty_means": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EmptyMeaning"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "source_value_meanings": {
+      "additionalProperties": {
+       "type": "string",
+       "enum": [
+        "unknown",
+        "valid_code",
+        "missing",
+        "not_collected",
+        "not_applicable"
+       ]
+      },
+      "type": "object",
+      "title": "Source Value Meanings"
      },
      "no_value_marker": {
       "anyOf": [
@@ -22809,6 +22861,27 @@
     ],
     "title": "Edit"
    },
+   "EmptyMeaning": {
+    "properties": {
+     "rows": {
+      "type": "string",
+      "title": "Rows",
+      "description": "그 컬럼이 비어 있는 행들을 부르는 짧은 한국어 이름(예: 취소된 항공편)"
+     },
+     "count_label": {
+      "type": "string",
+      "title": "Count Label",
+      "description": "그 행 수를 부르는 한국어 지표 이름(예: 취소된 항공편 수)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "rows",
+     "count_label"
+    ],
+    "title": "EmptyMeaning",
+    "description": "What the rows where a column is empty are, as the evidence says: their name, and the\nname of their count."
+   },
    "Endpoint": {
     "properties": {
      "service": {
@@ -25063,7 +25136,7 @@
      "lng"
     ],
     "title": "GeoColumns",
-    "description": "A table's one pair of coordinate columns, degrees of WGS 84 (SRID 4326): where each\nrow is, for a relation realized as a distance (RelationRealization). Found by the\nanalysis (analysis/geo.py) from the columns' names and their values' ranges, only when\nthe table holds exactly one such pair."
+    "description": "A table's one pair of coordinate columns, degrees of WGS 84 (SRID 4326): where each\nrow is, for a relation realized as a distance (RelationRealization). Found by the\nanalysis (analysis/geo.py) from what the model read the columns as and their values'\nranges, only when the table holds exactly one such pair."
    },
    "Group": {
     "properties": {
@@ -29810,6 +29883,37 @@
      "label"
     ],
     "title": "Option"
+   },
+   "Outcomes": {
+    "properties": {
+     "operation": {
+      "type": "string",
+      "title": "Operation",
+      "description": "결과가 나오는 동작의 짧은 한국어 이름. 동작이 하나뿐이면 비워도 된다",
+      "default": ""
+     },
+     "success": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Success",
+      "description": "그 동작의 성공을 나타내는 값",
+      "default": []
+     },
+     "failure": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Failure",
+      "description": "그 동작의 실패를 나타내는 값(실패 사유별 값도 여기에)",
+      "default": []
+     }
+    },
+    "type": "object",
+    "title": "Outcomes",
+    "description": "One operation's outcome values on a column: which values mark its success and which\nits failure, as the model read the values and their labels."
    },
    "Outline": {
     "properties": {

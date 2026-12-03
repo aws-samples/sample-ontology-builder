@@ -10,13 +10,26 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
 
-from core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
+from core.analysis.interpret import (
+    Aggregation,
+    ColumnRole,
+    EmptyMeaning,
+    Filter,
+    Outcomes,
+    TableRole,
+    TimeSense,
+)
 from core.analysis.json_text import JsonField
 from core.analysis.time_character import TimeCharacter
 from core.knowledge.identifiers import IdentifierFormat
 from core.knowledge.reference_reviews import ReferenceCase, ReferenceReview
 from core.query.join_contract import JoinVerification
-from core.sources.value_semantics import ValueDecision, ValueObservation, ValueResolution
+from core.sources.value_semantics import Meaning as ValueMeaning
+from core.sources.value_semantics import (
+    ValueDecision,
+    ValueObservation,
+    ValueResolution,
+)
 
 # Highest knowledge schema this reader understands. Semantic fields raise this floor
 # so a rollback cannot silently reinterpret their meaning.
@@ -131,6 +144,21 @@ class ColumnKnowledge(Persisted):
     role: ColumnRole = "other"
     synonyms: list[str] = []
     unit: str | None = None
+    # A time column's moment as the analysis read it (interpret.TimeSense): when the
+    # recorded thing happened, the entity's last activity, or the row's own bookkeeping
+    # (written, changed, loaded: never a business date). None: not said.
+    time_sense: TimeSense | None = None
+    # The values marking an operation's success or failure, by operation, as the analysis
+    # read the values and their labels (interpret.Outcomes). Empty: none said.
+    outcomes: list[Outcomes] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # What the rows where it is empty are, as the analysis read the evidence ("취소된
+    # 항공편" of a missing departure): a count of its own (knowledge/null_meanings.py).
+    empty_means: EmptyMeaning | None = None
+    # What each value its source description assigns means (a code, or no value at all),
+    # as the analysis read the assignment (interpret.SourceValue), by value.
+    source_value_meanings: dict[str, ValueMeaning] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
     # The value written instead of NULL ("no value"), as a person confirmed it.
     no_value_marker: str | None = None
     # One the analysis measured on the profile sample (analysis/profile.no_value_marker)
@@ -283,8 +311,8 @@ class RowIdentity(Persisted):
 class GeoColumns(Persisted):
     """A table's one pair of coordinate columns, degrees of WGS 84 (SRID 4326): where each
     row is, for a relation realized as a distance (RelationRealization). Found by the
-    analysis (analysis/geo.py) from the columns' names and their values' ranges, only when
-    the table holds exactly one such pair."""
+    analysis (analysis/geo.py) from what the model read the columns as and their values'
+    ranges, only when the table holds exactly one such pair."""
 
     lat: str
     lng: str

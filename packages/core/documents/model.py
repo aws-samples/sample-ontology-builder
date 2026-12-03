@@ -341,6 +341,10 @@ class Attribute(BaseModel):
     name: str
     value: str
     evidence: Evidence
+    # Whether the reading model said the value tells this one thing from others of its
+    # kind (an id, a code, an e-mail): what joins two documents' namesakes
+    # (core.project_graph.namesakes). Additive: an attribute read before says none.
+    identifies: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 Resolution = Literal["key", "code", "term", "document", "none"]

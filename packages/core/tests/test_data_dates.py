@@ -503,7 +503,9 @@ def test_audit_timestamps_never_supply_the_implicit_data_clock():
 
     known, _ = _licences("direct", measures=False)
     [licences] = known.tables
-    audit = ColumnKnowledge(name="last_update", type="timestamp", role="time")
+    audit = ColumnKnowledge(
+        name="last_update", type="timestamp", role="time", time_sense="record_keeping"
+    )
     only_audit = licences.model_copy(update={"columns": [audit]})
     metric = known.metrics[0].model_copy(update={"time_column": "last_update"})
     assert clock_column([metric], only_audit) is None

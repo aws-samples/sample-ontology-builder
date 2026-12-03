@@ -86,12 +86,18 @@ def test_a_join_key_is_never_a_display_name():
     assert name_column(profile, "member_id", set(), frozenset({"team_key"})) is None
 
 
-def test_a_column_called_a_name_is_preferred_among_those_as_varied():
+def test_the_shortest_text_is_preferred_among_those_as_varied():
+    # What a row is called is said in fewer letters than a note on it, whatever either
+    # column is called (audit row B4: no name words).
     from core.knowledge.assemble import label_column
 
     note = column("memo_text", ["가 하나", "나 둘", "다 셋", "라 넷", "마 다섯", "바 여섯"])
     name = column("display_nm", ["가람", "나래", "다솜", "라온", "마루", "바다"])
     assert name_column(_members(note, name), "member_id", set()) == "display_nm"
+    assert name_column(_members(name, note), "member_id", set()) == "display_nm"
+    called = column("x1", ["가람", "나래", "다솜", "라온", "마루", "바다"])
+    titled = column("item_name", ["가 하나", "나 둘", "다 셋", "라 넷", "마 다섯", "바 여섯"])
+    assert name_column(_members(titled, called), "member_id", set()) == "x1"
     # A name grouping the keys (fewer values) is no name of each.
     grouping = column("group_name", ["가", "나"])
     assert label_column(_members(note, grouping), "member_id", set()) == "memo_text"

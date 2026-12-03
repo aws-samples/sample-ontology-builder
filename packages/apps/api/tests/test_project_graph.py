@@ -340,7 +340,8 @@ def test_two_documents_saying_the_same_of_a_team_are_shown_one_team_until_an_edi
                             Evidence(segment=0, start=start, end=start + len(quote), quote=quote)
                         ],
                         attributes=[
-                            Attribute(name=name, value=value, evidence=at(value))
+                            # The team code, as the reading said, tells one team apart.
+                            Attribute(name=name, value=value, evidence=at(value), identifies=True)
                             for name, value in attributes
                         ],
                     )
