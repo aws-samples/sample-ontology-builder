@@ -102,18 +102,24 @@ missing: a confident guess becomes a wrong number a person trusts.
   최근 N개월, 올해, a month or a day without its year) is `period_relative` with its kind
   (최근 N주 is last_n_days with n = 7N) and `period` null: never write its days, the code
   finds them from the question's calendar reference day (today, or the evaluation's as_of),
-  never from the data's newest date. A range of days without its year (7월 1일~15일)
-  is `named_range` with both ends' month and day. `period` is for days the question states with
-  their year in its number (2026년 7월 1일~15일, 2026-07-03), its words as asked in `quote`;
-  a year said in two digits ('26, 26년) is also written, as said, in `year_said`. No period
-  in the question means both are null.
+  never from the data's newest date. A length said (최근 2주, 최근 일주일) is `n` with its
+  words as asked in `length`; 최근 said with no length leaves both null, and the code reads
+  its one length. A month's last week (9월 마지막 주) is `month_last_week` with `month`, its
+  year as the question says it (`year` for a number, `years_back` for 올해 or 작년), and
+  `week_before` when the question also asks the week before it. A range of days without
+  its year (7월 1일~15일) is `named_range` with both ends' month and day. `period` is for
+  days the question states with their year in its number (2026년 7월 1일~15일,
+  2026-07-03), its words as asked in `quote`; a year said in two digits ('26, 26년) is
+  also written, as said, in `year_said`. No period in the question means both are null.
 - A period of a calendar the data or the project defines, not the civil one (회계연도,
   회계 분기, 사업연도; fiscal year, FY2013; 会計年度, 2013年度), is never days you write from
   a convention you know (a well-known dataset's, an industry's, a country's). It is a
   filter on the column holding it (a fiscal year or quarter of a date table) only where
   the figure's table joins that table by the catalog's joins, or a term's definition.
   When neither reaches the figure (that table not joined to it, no term), ask it back:
-  clarify kind "term" with the period's words, never refused, never assumed.
+  clarify kind "term" with the period's words, never refused, never assumed. A `period`
+  holding days of such a calendar has `calendar` "defined" (days the question writes
+  whole too).
 - Write the period the question asks, even past the data's newest date ("2026년 7월" is
   07-01 to 07-31 whatever day the data ends): the code answers the days the data holds and
   says so. Never narrow it to the data yourself; a period the data covers only in part is
