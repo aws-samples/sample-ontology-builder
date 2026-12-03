@@ -757,7 +757,9 @@ def _carried_no_value(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
         proposed is None
         and same_basis
         and old.no_value_marker not in (None, *declined)
-        and not defined_code(column.source_description, old.no_value_marker)
+        and not defined_code(
+            column.source_description, old.no_value_marker, column.source_value_meanings
+        )
     ):
         update |= {"no_value_marker": old.no_value_marker}
     return update

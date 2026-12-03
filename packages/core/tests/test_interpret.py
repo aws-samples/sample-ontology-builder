@@ -109,6 +109,22 @@ def test_maintenance_dates_are_not_proposed_as_business_metric_clocks():
             target_column="last_update",
             time_column="last_update",
         ),
+        columns=[
+            ColumnMeaning(
+                column="last_update",
+                label="수정 시각",
+                description="",
+                role="time",
+                time_sense="record_keeping",
+            ),
+            ColumnMeaning(
+                column="create_date",
+                label="생성일",
+                description="",
+                role="time",
+                time_sense="occurred",
+            ),
+        ],
     )
     issues = check(result, dated, PROFILE)
     assert len(issues) == 1
@@ -116,13 +132,20 @@ def test_maintenance_dates_are_not_proposed_as_business_metric_clocks():
     assert "Audit timestamp" in issues[0].problem
 
 
-def test_maintenance_clock_names_do_not_include_creation_or_activity_dates():
-    from core.sources.time_roles import audit_time
-
-    for name in ("last_update", "updated_at", "modifiedAt", "upd_dttm", "load_date", "etl_ts"):
-        assert audit_time(name), name
-    for name in ("create_date", "created_at", "signup_on", "payment_date", "last_login_at"):
-        assert not audit_time(name), name
+def test_a_maintenance_clock_is_the_one_the_model_said_is_bookkeeping():
+    # Read from the model's time_sense, never the name: a column named like a load stamp
+    # but read as when the payment happened is a business date.
+    dated = TABLE.model_copy(
+        update={"columns": [*TABLE.columns, Column(name="load_date", type="date")]}
+    )
+    said = ColumnMeaning(
+        column="load_date", label="적재일", description="", role="time", time_sense="occurred"
+    )
+    result = interpretation(metric(time_column="load_date"), columns=[said])
+    assert check(result, dated, PROFILE) == []
+    bookkeeping = said.model_copy(update={"time_sense": "record_keeping"})
+    result = interpretation(metric(time_column="load_date"), columns=[bookkeeping])
+    assert ["Audit timestamp" in i.problem for i in check(result, dated, PROFILE)] == [True]
 
 
 def test_unknown_columns_non_numeric_sums_and_unseen_values_are_reported():

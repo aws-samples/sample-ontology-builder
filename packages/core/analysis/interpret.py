@@ -6,10 +6,13 @@ proposes meaning; the code decides what stands:
 
 - every column it names must exist in the table;
 - sum and avg need a numeric target; a time column must be temporal;
-- a filter literal on a fully profiled column must be a value actually observed;
+- a filter literal on a fully profiled column must be a value actually observed, and so
+  must a value it reads as an operation's outcome; a value it reads the source's meaning
+  of must be one the source description assigns;
 - anything it cannot support stays `unknown` rather than taking a default;
-- a metric whose meaning is wrong though its SQL runs (a rate mixing operations, a
-  condition dropped, a use its descriptions forbid: metric_validity) is a problem too.
+- a metric whose meaning is wrong though its SQL runs (a rate mixing the operations it
+  read, a condition dropped, a use its descriptions forbid, quoted from them:
+  metric_validity) is a problem too.
 
 Problems are reported as issues on the result, never silently repaired.
 """
@@ -23,20 +26,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from core.analysis.link_relationships import Relationship
-from core.analysis.metric_validity import (
-    counted_apart,
-    forbidding,
-    metric_words,
-    mixed_operations,
-)
-from core.analysis.outcomes import operations, outcome_values
+from core.analysis.metric_validity import counted_apart, mixed_operations, quoted
 from core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from core.analysis.unseen import unseen_values
 from core.bedrock import LONG_OUTPUT_TOKENS
 from core.languages import LANGUAGE_NAMES
 from core.prompts import text
 from core.sources.catalog import Table, labels_shown
-from core.sources.time_roles import audit_time
+from core.sources.value_definitions import definitions
+from core.sources.value_semantics import Meaning
 from core.untrusted import BLOCK
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -50,6 +48,10 @@ log = logging.getLogger(__name__)
 
 TableRole = Literal["event", "snapshot", "dimension", "dictionary", "other"]
 ColumnRole = Literal["identifier", "code", "dimension", "measure", "time", "attribute", "other"]
+# What a time column's moment is: when the thing the row records happened (an order, a
+# signup, a creation), the last time the row's entity was active (overwritten as it is
+# seen again), or when the row itself was written, changed or loaded (no business date).
+TimeSense = Literal["occurred", "last_activity", "record_keeping"]
 Aggregation = Literal[
     "sum", "count", "count_distinct", "avg", "min", "max", "median", "p90", "p95", "p99"
 ]
@@ -68,6 +70,41 @@ FilterOp = Literal[
     "is null",
     "is not null",
 ]
+
+
+class Outcomes(BaseModel):
+    """One operation's outcome values on a column: which values mark its success and which
+    its failure, as the model read the values and their labels."""
+
+    operation: str = Field(
+        default="",
+        description="결과가 나오는 동작의 짧은 한국어 이름. 동작이 하나뿐이면 비워도 된다",
+    )
+    success: list[str] = Field(default=[], description="그 동작의 성공을 나타내는 값")
+    failure: list[str] = Field(
+        default=[], description="그 동작의 실패를 나타내는 값(실패 사유별 값도 여기에)"
+    )
+
+
+class EmptyMeaning(BaseModel):
+    """What the rows where a column is empty are, as the evidence says: their name, and the
+    name of their count."""
+
+    rows: str = Field(
+        description="그 컬럼이 비어 있는 행들을 부르는 짧은 한국어 이름(예: 취소된 항공편)"
+    )
+    count_label: str = Field(description="그 행 수를 부르는 한국어 지표 이름(예: 취소된 항공편 수)")
+
+
+class SourceValue(BaseModel):
+    """A value the column's source description assigns a meaning, and the kind of that
+    meaning as the model read the assignment."""
+
+    value: str = Field(description="출처 설명이 뜻을 적어 둔 값, 적힌 그대로")
+    meaning: Meaning = Field(
+        description="valid_code=정상 코드(행이 가진 값), missing=값 없음·결측, "
+        "not_collected=수집하지 않음, not_applicable=해당 없음, unknown=판단할 수 없음"
+    )
 
 
 class ColumnMeaning(BaseModel):
@@ -92,6 +129,33 @@ class ColumnMeaning(BaseModel):
     )
     exclusion_scope_reason: str | None = Field(
         default=None, description="exclusion_scope를 그렇게 본 근거, 한국어 한 문장"
+    )
+    outcomes: list[Outcomes] = Field(
+        default=[],
+        description="이 컬럼의 값 중 어떤 동작의 성공이나 실패를 나타내는 값이 있을 때만: 동작마다 "
+        "그 성공 값과 실패 값(프로필이나 value_labels에 보인 값 그대로). 대기·취소처럼 둘 다 "
+        "아닌 값은 넣지 않는다. 한 컬럼이 여러 동작의 결과를 담으면 동작마다 따로 적는다",
+    )
+    empty_means: EmptyMeaning | None = Field(
+        default=None,
+        description="이 컬럼이 비어 있는(NULL) 행이 무엇인지 출처 설명이나 값이 분명히 말할 때만"
+        "(예: dep_time이 없으면 취소된 항공편). 추측이거나 확인되지 않았으면 null",
+    )
+    source_values: list[SourceValue] = Field(
+        default=[],
+        description="출처 설명(source_description)이 '값: 뜻'처럼 값마다 뜻을 적어 둔 경우만: "
+        "그 값마다 뜻의 종류. 설명에 적힌 값만 쓴다",
+    )
+    coordinate: Literal["latitude", "longitude"] | None = Field(
+        default=None,
+        description="이 컬럼이 행의 위치를 도(degree) 단위 위도나 경도로 담을 때만. 아니면 null",
+    )
+    time_sense: TimeSense | None = Field(
+        default=None,
+        description="role이 time인 컬럼만: 그 시각이 무엇인지. occurred=행이 기록하는 일이 "
+        "일어난 때(주문·결제·가입·생성), last_activity=행의 대상이 마지막으로 활동·접속·통신한 "
+        "때(다시 활동하면 덮어씀), record_keeping=행을 적재·수정·동기화한 관리 시각(업무 날짜가 "
+        "아님). 근거가 없으면 null",
     )
 
 
@@ -151,6 +215,12 @@ class Metric(BaseModel):
         description="이 지표의 뜻에 필요한데 filters로 쓸 수 없는 조건(컬럼끼리의 비교, 날짜 "
         "차이 등). 조건을 빼서 계산할 수 있게 만들지 말고 여기에 적는다: 그런 지표는 "
         "유효한 지표로 게시되지 않는다",
+    )
+    forbidden_by: str | None = Field(
+        default=None,
+        description="이 지표가 읽는 컬럼의 설명(출처 설명이나 이 답의 description)이나 이 "
+        "지표의 unknowns가 이 지표의 용도를 금지하면, 그 금지 문장을 그대로 인용한다. 그런 "
+        "지표는 유효한 지표로 게시되지 않는다. 금지가 없거나 이 지표의 용도가 아니면 null",
     )
 
 
@@ -254,9 +324,6 @@ def evidence(
             # What each value means, as the source's code table says: the values a
             # metric may filter on, whether or not the sample holds them.
             item["value_labels"] = labels_shown(column.value_labels)
-        seen = profiles[column.name].listed() if column.name in profiles else []
-        if outcomes := outcome_values([v.value for v in seen], column.value_labels):
-            item["outcome_values"] = outcomes
         if column in table.partition_keys:
             item["partition_key"] = True
         if column.name in profiles:
@@ -384,10 +451,22 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
             known(f"concept {concept.name}", name)
     for meaning in result.columns:
         known("columns", meaning.column)
+        issues += _outcome_problems(meaning, table, profiles)
+        if meaning.column in columns:
+            described = columns[meaning.column].description or ""
+            issues += [
+                Issue(
+                    where=f"column {meaning.column}",
+                    problem=f"출처 설명이 뜻을 적지 않은 값 {s.value!r}",
+                )
+                for s in meaning.source_values
+                if not definitions(described, s.value)
+            ]
         if meaning.exclusion_scope is not None and meaning.excludes_rows_when is None:
             issues.append(
                 Issue(where=f"column {meaning.column}", problem="제외 값 없이 제외 범위만 있음")
             )
+    senses = {m.column: m.time_sense for m in result.columns}
     for metric in result.metrics:
         where = f"metric {metric.name}"
         if known(where, metric.target_column) and metric.target_column:
@@ -408,7 +487,7 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
                 issues.append(
                     Issue(where=where, problem=f"{TIME_COLUMN_PROBLEM}{metric.time_column}")
                 )
-            elif audit_time(metric.time_column) and not (
+            elif senses.get(metric.time_column) == "record_keeping" and not (
                 metric.target_column == metric.time_column and metric.aggregation in {"min", "max"}
             ):
                 issues.append(
@@ -432,10 +511,32 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
     return issues
 
 
+def _outcome_problems(
+    meaning: ColumnMeaning, table: Table, profiles: dict[str, ColumnProfile]
+) -> list[Issue]:
+    """An outcome value the column does not hold (when its values are all known), or one
+    said of two operations or as both a success and a failure."""
+    where = f"column {meaning.column}"
+    said = [v for o in meaning.outcomes for v in (*o.success, *o.failure)]
+    issues = [
+        Issue(where=where, problem=f"결과 값이 둘 이상에 적힘: {v}")
+        for v in sorted({v for v in said if said.count(v) > 1})
+    ]
+    listed = listed_values(table, profiles, meaning.column)
+    if listed is not None:
+        issues += [
+            Issue(where=where, problem=f"{meaning.column}에 없는 결과 값 {v!r}")
+            for v in dict.fromkeys(said)
+            if v not in listed
+        ]
+    return issues
+
+
 # Problems of a metric whose meaning is wrong though its SQL would run (metric_validity).
 MIXED_OPERATIONS = "서로 다른 동작의 결과를 한 지표에 섞음"
 UNEXPRESSED_CONDITION = "표현하지 못한 조건이 빠짐"
 FORBIDDEN_USE = "설명이 금지한 용도에 씀"
+FORBIDDEN_USE_UNQUOTED = "금지 문장이 설명에 없음"
 COUNTED_APART = "분자와 분모가 다른 대상을 셈"
 
 
@@ -449,9 +550,9 @@ def _meaning_problems(
     over = next((m for m in result.metrics if m.name == metric.divide_by), None)
     sides = [metric, *([over] if over is not None and over is not metric else [])]
     by_name = {c.name: c for c in [*table.columns, *table.partition_keys]}
+    read = {c.column: c.outcomes for c in result.columns}
     for name in sorted({f.column for m in sides for f in m.filters} & set(by_name)):
-        seen = profiles[name].listed() if name in profiles else []
-        found, _ = operations([v.value for v in seen], by_name[name].value_labels)
+        found = read.get(name, [])
         filtered = [
             str(v)
             for m in sides
@@ -485,8 +586,15 @@ def _meaning_problems(
         ),
         *metric.unknowns,
     ]
-    if said := forbidding(texts, metric_words(metric.name, metric.label, metric.synonyms)):
-        problems.append(f"{FORBIDDEN_USE}: {said}"[:300])
+    if metric.forbidden_by is not None:
+        # The model's quote of the warning, held to the texts it says it is from: a quote
+        # none of them holds is a problem too, never a warning taken on its word alone.
+        said = quoted(metric.forbidden_by, texts)
+        problems.append(
+            f"{FORBIDDEN_USE}: {said}"[:300]
+            if said is not None
+            else f"{FORBIDDEN_USE_UNQUOTED}: {metric.forbidden_by}"[:300]
+        )
     return problems
 
 

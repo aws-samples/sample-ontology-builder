@@ -34,7 +34,8 @@ from core.knowledge.model import (
 from core.source_context.project import comment_value_labels
 from core.sources.catalog import Catalog
 from core.sources.comment_codes import profiled
-from core.sources.value_definitions import defined_code
+from core.sources.value_definitions import defined_code, definitions
+from core.sources.value_semantics import Meaning
 
 MAX_DOMAIN_VALUES = 500
 _HANGUL = re.compile(r"[가-힣]")
@@ -80,8 +81,19 @@ def _scope_proposal(known: ColumnMeaning | None) -> dict[str, object]:
     }
 
 
+def _source_meanings(known: ColumnMeaning | None, description: str) -> dict[str, Meaning]:
+    """What each value the source description assigns means, as the model read it: only
+    of values the description does assign (interpret.check says the others)."""
+    if known is None:
+        return {}
+    return {s.value: s.meaning for s in known.source_values if definitions(description, s.value)}
+
+
 def _no_value_proposal(
-    profile: TableProfile | None, column: str, source_description: str = ""
+    profile: TableProfile | None,
+    column: str,
+    source_description: str = "",
+    meanings: dict[str, Meaning] | None = None,
 ) -> dict[str, object]:
     """The placeholder the column's sample holds for "no value", as a proposal a person
     confirms (never applied here), with the share of sampled values it takes."""
@@ -105,7 +117,7 @@ def _no_value_proposal(
             if names_nothing(value.value) or value.value in unusual
         ]
     }
-    if marker is None or defined_code(source_description, marker.value):
+    if marker is None or defined_code(source_description, marker.value, meanings):
         return observation
     return observation | {
         "proposed_no_value_marker": marker.value,
@@ -510,6 +522,7 @@ def assemble(
         columns = []
         for column in [*source_table.columns, *source_table.partition_keys]:
             known = by_column.get(column.name)
+            said = _source_meanings(known, column.description)
             columns.append(
                 ColumnKnowledge(
                     name=column.name,
@@ -520,7 +533,11 @@ def assemble(
                     role=known.role if known else "other",
                     synonyms=known.synonyms if known else [],
                     unit=known.unit if known else None,
-                    **_no_value_proposal(profile, column.name, column.description),
+                    time_sense=known.time_sense if known else None,
+                    outcomes=known.outcomes if known else [],
+                    empty_means=known.empty_means if known else None,
+                    **_no_value_proposal(profile, column.name, column.description, said),
+                    source_value_meanings=said,
                     proposed_exclusion=known.excludes_rows_when if known else None,
                     **_scope_proposal(known),
                     partition_key=column in source_table.partition_keys,
@@ -561,7 +578,9 @@ def assemble(
                 column_bytes=profile.column_bytes if profile else {},
                 file_layout=profile.file_layout if profile else None,
                 columns=columns,
-                geo=geo_columns(columns, profile),
+                geo=geo_columns(
+                    columns, profile, {c.column: c.coordinate for c in by_column.values()}
+                ),
                 names=_names(
                     profile,
                     keyed.get(table_id, {}),
