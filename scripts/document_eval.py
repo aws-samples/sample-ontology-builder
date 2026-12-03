@@ -56,6 +56,12 @@ from core.documents.extract import (
     extract_split,
     ontology_context,
 )
+from core.documents.header_roles import (
+    HeaderRoles,
+    bedrock_header_roles,
+    read_header_roles,
+    workbook_candidates,
+)
 from core.documents.page_text import read_page_text
 from core.documents.pages import analyze_page, with_analysis
 from core.documents.prepare import prepare
@@ -120,7 +126,14 @@ def read_document(
         return index, with_analysis(segment, analysis)
 
     # What the worker reads by code (typed tables, schema rows) is no model's to extract.
-    typed = structured_segments(list(segments.values()))
+    headers = (
+        read_header_roles(
+            workbook_candidates(path.read_bytes()), bedrock_header_roles(budget, model)
+        )
+        if media_type.endswith("spreadsheetml.sheet")
+        else HeaderRoles()
+    )
+    typed = structured_segments(list(segments.values()), headers)
     for number, batch in enumerate(batches(list(segments.values())), start=1):
         batch = [i for i in batch if i not in typed]
         if not batch:

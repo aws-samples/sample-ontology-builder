@@ -17,6 +17,7 @@ from application.documents.document_store import (
     DocumentFiles,
     DocumentRepository,
     load_analysis,
+    load_header_roles,
     original_key,
 )
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
@@ -339,15 +340,17 @@ class ContextService:
         return found
 
     def _prepare_material(self, doc: Document, ref: MaterialRef, original: bytes) -> Material:
+        # The workbook's headers as the analysis of this version read them (header_roles).
+        headers = load_header_roles(self.files, doc.project_id, doc.id, ref.analysis_version)
         if ref.purpose == "schema":
             ref = ref.model_copy(update={"sha256": hashlib.sha256(original).hexdigest()})
-            result, _ = read_schema(original, ref)
+            result, _ = read_schema(original, ref, headers=headers)
         else:
             analysis = load_analysis(self.files, doc.project_id, doc.id, ref.analysis_version)
             result = with_statements(Material(ref=ref), analysis.statements)
             if doc.media_type == XLSX:
                 # A workbook's code tables, whatever it was attached as (code_table).
-                result, unread = with_code_tables(result, original)
+                result, unread = with_code_tables(result, original, headers)
                 result.warnings = list(dict.fromkeys([*result.warnings, *unread]))
         if not self.project_open(doc.project_id):
             raise ContextChanged(doc.id)
