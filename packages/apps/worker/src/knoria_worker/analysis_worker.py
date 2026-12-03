@@ -220,6 +220,7 @@ def _analysis() -> Pipeline:
             settings.table_name,
             S3ArtifactStore(settings.artifact_bucket),
             membership_writes=settings.membership_writes,
+            max_running=settings.max_running_questions,
         ),
         languages=lambda project_id: knowledge_languages(
             DynamoProjectRepository(settings.table_name), project_id

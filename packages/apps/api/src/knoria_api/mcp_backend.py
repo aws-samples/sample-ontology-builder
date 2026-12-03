@@ -70,6 +70,7 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
             settings.table_name,
             app.state.artifacts,
             membership_writes=settings.membership_writes,
+            max_running=settings.max_running_questions,
         ),
         deadlines.question,
         keep=True,

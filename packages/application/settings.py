@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from application.questions.question_models import claude_only
@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     """
 
     model_config = SettingsConfigDict(env_prefix="KNORIA_")
+    # The questions one person may have running at once, across projects (admission):
+    # what one person's questions may cost at a time. An operator raises it for an
+    # install that asks many at once (a benchmark, a batch).
+    max_running_questions: int = Field(default=2, ge=1, le=100)
     knowledge_review_mode: Literal["legacy", "observe", "review"] = "legacy"
     # Empty preserves existing collection analyses. A deliberate generation change
     # re-extracts unchanged files on the next import; it never starts work itself.

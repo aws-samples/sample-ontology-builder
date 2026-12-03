@@ -294,6 +294,7 @@ def create_app(
             settings.table_name,
             app.state.artifacts,
             membership_writes=settings.membership_writes,
+            max_running=settings.max_running_questions,
         )
         app.state.conversations = DynamoConversationRepository(settings.table_name)
         app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)

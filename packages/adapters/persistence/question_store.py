@@ -14,7 +14,7 @@ from botocore.exceptions import ClientError
 
 from adapters.persistence.question_admission import DynamoBookStore
 from application.artifacts import ArtifactStore
-from application.questions.admission import QuestionAdmission
+from application.questions.admission import MAX_RUNNING_QUESTIONS, QuestionAdmission
 from application.questions.question_store import (
     INLINE_MOST,
     Conversation,
@@ -138,14 +138,19 @@ class DynamoQuestionRepository:
     question without its rows."""
 
     def __init__(
-        self, table_name: str, bodies: ArtifactStore, *, membership_writes: bool = False
+        self,
+        table_name: str,
+        bodies: ArtifactStore,
+        *,
+        membership_writes: bool = False,
+        max_running: int = MAX_RUNNING_QUESTIONS,
     ) -> None:
         self._dynamo = boto3.resource("dynamodb")
         self._table = self._dynamo.Table(table_name)
         self._bodies = bodies
         self._membership_writes = membership_writes
         self._admission_books = DynamoBookStore(table_name)
-        self._admission = QuestionAdmission(self, self._admission_books)
+        self._admission = QuestionAdmission(self, self._admission_books, maximum=max_running)
 
     def reserve(self, question: Question) -> None:
         self._admission.reserve(question)
