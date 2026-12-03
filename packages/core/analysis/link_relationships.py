@@ -15,15 +15,16 @@ from pydantic import BaseModel
 from core.analysis.link_columns import Column, DefinedValues, Markers
 from core.analysis.link_keys import (
     _dense,
+    _heads,
     _named_after,
     _numeric,
-    _singular,
     abbreviated_reference,
     element_position,
     names_agree,
     names_in_short,
     names_table_key,
     row_numbers,
+    same_word,
 )
 from core.analysis.link_sketches import MIN_SHARED, Lookups, compare
 from core.analysis.profile import Shape, ident
@@ -1075,12 +1076,8 @@ def extends(child: str, parent: str) -> bool:
     """Whether one table's name extends the other's: user_detail, user_profile or
     user_ext of user (users), either way round."""
 
-    def stems(name: str) -> set[str]:
-        name = name.lower()
-        return {name, _singular(name)}
-
-    for a, b in ((child, parent), (parent, child)):
-        if any(x.startswith(f"{y}_") for x in stems(a) for y in stems(b)):
+    for a, b in ((child.lower(), parent.lower()), (parent.lower(), child.lower())):
+        if any(same_word(head, b) for head in _heads(a)):
             return True
     return False
 

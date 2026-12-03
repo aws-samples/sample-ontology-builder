@@ -132,3 +132,14 @@ def test_a_reference_by_an_abbreviation_of_its_parent_table_is_read_as_naming_it
     }
     db.execute("ALTER TABLE tpch.orders RENAME COLUMN cust_no TO vend_no")
     assert not {j for j in joins(db) if j[1] == "vend_no"}
+
+
+def test_a_table_is_named_by_its_word_in_any_form_read_from_the_letters():
+    from core.analysis.link_keys import names_table, same_word
+
+    assert same_word("order", "orders") and same_word("category", "categories")
+    assert same_word("address", "addresses") and same_word("member", "members")
+    # A digit is no ending, nor is a word of three letters any but itself.
+    assert not same_word("t001", "t002") and not same_word("fact0", "fact5")
+    assert not same_word("car", "cards") and not same_word("order", "ordinals")
+    assert names_table("guild_member", "guild_members") and names_table("member", "guild_members")
