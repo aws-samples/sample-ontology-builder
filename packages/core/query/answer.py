@@ -151,6 +151,7 @@ from core.query.shown_values import (
     column_labels,
     document_label_notes,
     label_name,
+    labels_say_more,
     no_value_notes,
 )
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
@@ -2704,7 +2705,8 @@ def _value_labels(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, dic
     code list's, or a document's."""
     found = {}
     for d in spec.dimensions:
-        if labels := column_labels(snapshot, d.table, d.column):
+        labels = column_labels(snapshot, d.table, d.column)
+        if labels and labels_say_more(labels):
             found[f"{d.table}.{d.column}"] = labels
     return found
 

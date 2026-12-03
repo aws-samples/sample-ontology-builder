@@ -102,6 +102,14 @@ def _groups(sql: str, snapshot: KnowledgeSnapshot) -> dict[int, tuple[str, str] 
     return groups
 
 
+def labels_say_more(labels: dict[str, str]) -> bool:
+    """Whether a label column could show anything its code column does not: some code's
+    label differs from the code itself. Decided by the column's labels alone, never by the
+    rows found (2026-12-04: a "Moon phase" column whose labels repeat each value gained a
+    "Moon phase" name column saying the same thing twice)."""
+    return any(label.strip() != code.strip() for code, label in labels.items() if label)
+
+
 def shown(
     snapshot: KnowledgeSnapshot, sql: str, found: QueryResult
 ) -> tuple[QueryResult, list[Note]]:
@@ -135,7 +143,7 @@ def shown_with_schema(
             continue
         labels = column_labels(snapshot, *origin)
         name = label_name(found.columns[index])
-        if labels and name.lower() not in named:
+        if labels and name.lower() not in named and labels_say_more(labels):
             labelled[index] = labels
             said.append((found.columns[index], *origin))
     columns: list[str] = []
