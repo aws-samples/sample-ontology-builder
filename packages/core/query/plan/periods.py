@@ -15,7 +15,7 @@ from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 from core.query.plan.errors import ResolveError
-from core.query.spec import RelativePeriod
+from core.query.spec import Period, RelativePeriod
 
 LOCAL_ZONE = ZoneInfo("Asia/Seoul")
 
@@ -84,7 +84,7 @@ def clock_from(period: RelativePeriod, today: date, question: str | None) -> dat
         raise ResolveError("period.from_day_named", relative=period.relative)
     if day.start != day.end:
         raise ResolveError("period.from_day_range", start=str(day.start), end=str(day.end))
-    check_quote(day.quote, question)
+    check_quote(day, question)
     return day.start
 
 
@@ -165,38 +165,49 @@ def _named_range(first: tuple[int, int], last: tuple[int, int], clock: date) -> 
     )
 
 
-# A year in a date as people write it: 2026년, 2026-07, 2026.7, 2026/07, '26, 26년, and the
-# words that name one (올해, 작년 ...).
-_YEAR = re.compile(
-    r"(?<!\d)(19|20)\d{2}(?!\d)|'\d{2}(?!\d)|(?<!\d)\d{2}\s*년|올해|금년|작년|지난\s*해|전년|"
-    r"재작년|내년|this year|last year|\b(19|20)\d{2}\b",
-    re.IGNORECASE,
-)
+def _numbers(text: str) -> list[str]:
+    return re.findall(r"\d+", text)
 
 
-def states_year(quote: str) -> bool:
-    """Whether a date as the question says it names its year."""
-    return bool(_YEAR.search(quote))
+def states_year(period: Period) -> bool:
+    """Whether a stated period's words name its year: its quote writes the year of its first
+    or its last day in four digits (2026년 7월, 2026-07, FY2013), or the words of it the writer
+    says name the year (Period.year_said, in the quote) write its last two digits ('26, 26년).
+    Read off the period's own days, never a word for a year (올해, 작년: a relative period's)."""
+    years = {period.start.year, period.end.year}
+    quote = period.quote or ""
+    if any(len(n) == 4 and int(n) in years for n in _numbers(quote)):
+        return True
+    said = period.year_said
+    if not said or _unspaced(said) not in _unspaced(quote):
+        return False
+    return any(len(n) == 2 and int(n) in {y % 100 for y in years} for n in _numbers(said))
 
 
 def _unspaced(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
-def check_quote(quote: str | None, question: str | None) -> None:
-    """A stated period is the question's own words (a substring of it, its spacing aside:
-    "2026-06-10~2026-06-21" quotes "2026-06-10 ~ 2026-06-21") naming a year. Without a
-    quote (a spec stored before quotes were asked) nothing is checked here."""
-    if quote is None:
-        return
+def said_in(quote: str, question: str | None) -> bool:
+    """Whether `quote` is the question's own words, its spacing aside, or the person's when
+    an agent asks in its own words (service_choice.person_words): a date the person said
+    that the agent's rewording left out is the question's too."""
     from core.query.service_choice import person_words
 
-    # An agent's calculation is asked in its own words; the person's are the question's
-    # too (a date the person said that the agent's rewording left out).
     said = [w for w in (question, person_words()) if w is not None]
-    if said and not any(_unspaced(quote) in _unspaced(w) for w in said):
+    return not said or any(_unspaced(quote) in _unspaced(w) for w in said)
+
+
+def check_quote(period: Period, question: str | None) -> None:
+    """A stated period is the question's own words (a substring of it, its spacing aside:
+    "2026-06-10~2026-06-21" quotes "2026-06-10 ~ 2026-06-21") naming its year (states_year).
+    Without a quote (a spec stored before quotes were asked) nothing is checked here."""
+    quote = period.quote
+    if quote is None:
+        return
+    if not said_in(quote, question):
         raise ResolveError("period.quote_not_asked", quote=quote)
-    if not states_year(quote):
+    if not states_year(period):
         raise ResolveError("period.quote_without_year", quote=quote)
 
 

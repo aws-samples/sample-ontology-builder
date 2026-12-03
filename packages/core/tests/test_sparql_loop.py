@@ -122,12 +122,14 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # prompt/schema checks; it has no live-model prompt-ab run.
     # Every rule written (system_all); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
+    # Repinned 2026-12-03 (audit A25/A28): periods listed in stated, a two-digit year in
+    # year_said; no word list reads them.
     covered = text("query/semantics/covered")
     assert covered in sparql.system() and covered not in intent.system()
     assert "Write the period the question asks" in intent.system()
     assert (
         hashlib.sha256(intent.system_all().encode()).hexdigest()
-        == "23c20ab1393580c6d672840aee4a0fdf95bf002bc011fbd63b3c25a47e6440a7"
+        == "ada003e3526ca2b709c305689d69b5fcd27d442d20c51c519efbc931bdc72fec"
     )
 
 

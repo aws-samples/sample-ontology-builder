@@ -69,6 +69,9 @@ ANSWER_FIELDS = frozenset(
         "defaulted",
         # Who the question says asks (query/scope_choice.py): no condition of its rows.
         "asked_as",
+        # The words bounding what is counted, as the question says them: checked against
+        # the spec before the plan (relative_days, condition_coverage, age_reference).
+        "stated",
     }
 )
 

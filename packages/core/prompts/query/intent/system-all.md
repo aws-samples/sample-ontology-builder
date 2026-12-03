@@ -104,8 +104,9 @@ missing: a confident guess becomes a wrong number a person trusts.
   finds them from the question's calendar reference day (today, or the evaluation's as_of),
   never from the data's newest date. A range of days without its year (7월 1일~15일)
   is `named_range` with both ends' month and day. `period` is for days the question states with
-  their year (2026년 7월 1일~15일, 2026-07-03), its words as asked in `quote`. No period in
-  the question means both are null.
+  their year in its number (2026년 7월 1일~15일, 2026-07-03), its words as asked in `quote`;
+  a year said in two digits ('26, 26년) is also written, as said, in `year_said`. No period
+  in the question means both are null.
 - A period of a calendar the data or the project defines, not the civil one (회계연도,
   회계 분기, 사업연도; fiscal year, FY2013; 会計年度, 2013年度), is never days you write from
   a convention you know (a well-known dataset's, an industry's, a country's). It is a
@@ -243,7 +244,14 @@ never force a question into fields that do not mean it.
   question's words to them: a name to the value written for it.
 - `terms` are this project's own words, defined by its users: use them before anything
   else, as their `refers` say, and list the ones you used in `used_terms`.
-{{> query/intent/defined-terms}}- When you tie a word to the catalog by your own reading, not through `terms` or an
+{{> query/intent/defined-terms}}- `stated` lists, each in the question's own words, what bounds the count: every period
+  of the calendar the counted rows fall in (kind period; not the period a figure is
+  compared with, nor a window of each row's own), every condition said by a number and a
+  comparison (number, with the number it compares, its units multiplied out), an age or
+  a tenure the subjects hold (age) and, when the question says it, the day that age or
+  tenure is held on (age_day). The code checks the spec against it: list what the
+  question says, not what your spec holds.
+- When you tie a word to the catalog by your own reading, not through `terms` or an
   exact label or synonym, answer and list it in `assumed_terms`: the user confirms it
   once, and it becomes a term.
 - A word that chooses which figures to show ("[회사]의 핵심지표", "주요 지표", KPI,

@@ -278,6 +278,8 @@ SAID_SPEC = frozenset(
         "defaulted",
         # The question's words saying who asks (query/scope_choice.py), no condition.
         "asked_as",
+        # The question's words bounding the count as the writer listed them (QuerySpec.stated).
+        "stated",
     }
 )
 # The question's own record (who asked it, when, how its run went: the path and step

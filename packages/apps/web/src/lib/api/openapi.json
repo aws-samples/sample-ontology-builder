@@ -30499,6 +30499,18 @@
       ],
       "title": "Quote",
       "description": "이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 날짜(7월)는 period가 아니라 period_relative"
+     },
+     "year_said": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Year Said",
+      "description": "quote가 연도를 두 자리로만 말할 때 그 부분 그대로('26, 26년). 네 자리면 비움"
      }
     },
     "type": "object",
@@ -31835,6 +31847,15 @@
       "title": "Unsupported",
       "description": "이 스펙의 필드로는 표현할 수 없는 계산이라 답할 수 없을 때, 그 계산 모양의 이름: 서너 단어, 테이블·컬럼·업무 용어 없이 (예: '집계 후 재집계', '행마다 첫 번째 고르기'). 데이터가 없어서라면 비움",
       "default": ""
+     },
+     "stated": {
+      "items": {
+       "$ref": "#/components/schemas/Stated"
+      },
+      "type": "array",
+      "title": "Stated",
+      "description": "질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 기준일)을 질문에 나온 그대로 하나씩. 없으면 비움",
+      "default": []
      },
      "over": {
       "anyOf": [
@@ -36715,6 +36736,46 @@
      "case_ids"
     ],
     "title": "StartEvaluation"
+   },
+   "Stated": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "period",
+       "number",
+       "age",
+       "age_day"
+      ],
+      "title": "Kind",
+      "description": "period: 세는 행이 든 달력의 기간 하나(어제, 지난주, 2026년 7월, 9월 마지막 주; 비교할 앞 기간이나 행마다의 window는 아님). number: 숫자와 비교로 말한 조건(35레벨 이상, 5만 개 이상, 14일 이상 미접속). age: 대상이 가진 나이나 가입 기간(65세 이상, 가입 3년 이상). age_day: 그 나이·기간을 셀 날을 말한 말(2025년 말 기준, 현재, 당시)"
+     },
+     "quote": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Quote",
+      "description": "질문의 말 그대로"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value",
+      "description": "number일 때 비교하는 그 수, 단위를 푼 값(5만 → 50000)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "quote"
+    ],
+    "title": "Stated",
+    "description": "Words of the question that bound what is counted, as it says them: listed by the\nwriter, then checked by code against the question (its quote is the question's) and\nagainst the spec (that the spec holds what they say), never read by code as words:\na period's (relative_days), a number's (condition_coverage), an age's and the day it\nis held on (age_reference)."
    },
    "Stored": {
     "properties": {
