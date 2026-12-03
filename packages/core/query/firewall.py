@@ -19,6 +19,7 @@ from sqlglot.tokens import TokenType
 
 from core.analysis.athena import QueryFailed
 from core.knowledge.identifiers import binding_key
+from core.knowledge.json_columns import own_columns
 from core.knowledge.model import (
     DefinitionStructure,
     KnowledgeSnapshot,
@@ -121,10 +122,11 @@ class SourceColumns(dict[str, set[str]]):
 
 def source_columns(snapshot: KnowledgeSnapshot, source_id: str | None = None) -> SourceColumns:
     """The tables of one source (every source: None) and the columns the knowledge
-    holds for each: what guard_sql lets a query read."""
+    holds for each: what guard_sql lets a query read. A JSON column's field columns (the
+    spec path's, knowledge/json_columns.py) are none: SQL reads a field from its column."""
     tables = [t for t in snapshot.tables if source_id is None or t.source_id == source_id]
     return SourceColumns(
-        {t.id: {c.name for c in t.columns} for t in tables},
+        {t.id: set(own_columns(t)) for t in tables},
         {t.id: (t.database, t.name) for t in tables},
         snapshot.table_aliases,
     )

@@ -19,11 +19,13 @@ import sqlglot
 from pydantic import BaseModel, Field, ValidationError
 
 from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.json_text import fields_shown
 from core.analysis.profile import ident
 from core.bedrock import READING_ANSWER_TOKENS, tokens_of
 from core.knowledge.days import earliest_day, newest_day
 from core.knowledge.definitions import catalog_marks
 from core.knowledge.identifiers import physical_ids
+from core.knowledge.json_columns import field_names
 from core.knowledge.labels import table_labels
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.row_identity import row_identity_of
@@ -90,23 +92,36 @@ log = logging.getLogger(__name__)
 def system_all() -> str:
     """Every rule the writer may be sent; its lifecycle rule (query/direct/lifecycle: the
     sticky reading and how this path writes entries) and its code sets' are left out of
-    knowledge that shows neither."""
+    knowledge that shows neither, and its JSON fields' (query/direct/json-fields) out of
+    knowledge whose columns hold none."""
     return text("query/direct/system-all")
 
 
 def system() -> str:
-    """The prompt of knowledge that shows neither `dynamics` nor code sets (as before them)."""
-    return without("query/direct/system-all", "query/direct/lifecycle", "query/direct/code-sets")
+    """The prompt of knowledge that shows no `dynamics`, code sets or JSON fields (as
+    before them)."""
+    return without(
+        "query/direct/system-all",
+        "query/direct/lifecycle",
+        "query/direct/code-sets",
+        "query/direct/json-fields",
+    )
+
+
+def _shows_json_fields(snapshot: KnowledgeSnapshot) -> bool:
+    return any(c.json_fields for t in snapshot.tables for c in t.columns)
 
 
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
-    column shows `dynamics`, the code sets' only where its catalog lists some. A rule
-    about what no column shows is one more thing to read wrongly."""
+    column shows `dynamics`, the code sets' only where its catalog lists some, the JSON
+    fields' only where a column holds some. A rule about what no column shows is one more
+    thing to read wrongly."""
     return without(
         "query/direct/system-all",
         *([] if shows_dynamics(snapshot) else ["query/direct/lifecycle"]),
         *([] if _code_sets(snapshot) else ["query/direct/code-sets"]),
+        *([] if _shows_json_fields(snapshot) else ["query/direct/json-fields"]),
     )
 
 
@@ -178,6 +193,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             log.warning("%s table=%s join=%s", error.code, table.id, error.join.id)
             continue
         rules = [render(r) for r in kept]
+        fields = field_names(table)  # the spec path's columns: read here by json_fields
         tables.append(
             {
                 "table": f"{table.database}.{table.name}",
@@ -207,8 +223,14 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                             else {}
                         ),
                         **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
+                        **(
+                            {"json_fields": fields_shown(c.name, c.json_fields)}
+                            if c.json_fields
+                            else {}
+                        ),
                     }
                     for c in table.columns
+                    if c.name not in fields
                 ],
                 **({"partition": partition} if (partition := _partition(table)) else {}),
                 # Written for an alias `t` of this table.

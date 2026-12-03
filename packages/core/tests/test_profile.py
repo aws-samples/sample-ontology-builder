@@ -33,6 +33,10 @@ SALES = Table(
 )
 
 
+# What only a JSON sample's query (profile.json_sample_sql) says.
+JSON_SAMPLE = "count_if(substr(ltrim(v), 1, 1) = '{')"
+
+
 def columns_in(sql: str) -> list[str]:
     keys = re.search(r"MAP\(ARRAY\[(.*?)\], ARRAY", sql).group(1)
     return [k.strip("'") for k in keys.split(", ")][1:]  # drop the rows key
@@ -52,6 +56,9 @@ class FakeAthena:
     def __call__(self, session, target, sql):
         if sql.startswith("SELECT count(*)"):
             return QueryResult(["_col0"], [[str(self.partition_rows)]], 10)
+        if JSON_SAMPLE in sql:
+            # No column holds JSON objects (test_json_fields reads one that does).
+            return QueryResult(["k", "n", "o", "v"], [], 0)
         if "WHERE n <=" in sql:
             self.rare_reads.append(sql)
             asked = re.search(r"MAP\(ARRAY\[(.*?)\], ARRAY", sql).group(1)
