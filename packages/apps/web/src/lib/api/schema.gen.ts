@@ -10633,6 +10633,8 @@ export interface components {
             time_column: string | null;
             /** Divide By */
             divide_by?: string | null;
+            /** Denominator Scope */
+            denominator_scope?: "all_rows" | null;
             /** Time Semantics */
             time_semantics?: ("event" | "state" | "cumulative" | "unknown") | null;
             /**

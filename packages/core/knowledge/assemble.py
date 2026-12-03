@@ -600,6 +600,7 @@ def assemble(
                     filters=metric.filters,
                     time_column=metric.time_column,
                     divide_by=f"{table_id}.{_slug(metric.divide_by)}" if metric.divide_by else None,
+                    denominator_scope=metric.denominator_scope,
                     unknowns=metric.unknowns,
                     status="invalid" if problems else "valid",
                     problems=problems,
