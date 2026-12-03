@@ -294,8 +294,11 @@ def names_table_key(child: str, parent: Column) -> bool:
     # payer of payers).
     if _names_parent(child.lower(), parent):
         return True
+    # The table's name and the word the parent key's own name ends in (vendor_id of
+    # business_entity_id): the key named by what it is of, read from the schema.
     head, sep, suffix = child.lower().rpartition("_")
-    return bool(sep and head) and suffix in KEY_SUFFIXES and _names_parent(head, parent)
+    ends = suffix == parent.name.lower().rsplit("_", 1)[-1]
+    return bool(sep and head) and ends and _names_parent(head, parent)
 
 
 _INTEGER_TEXT = re.compile(r"^-?\d{1,18}$")
