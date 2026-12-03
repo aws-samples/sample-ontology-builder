@@ -57,7 +57,9 @@ def test_a_site_previewed_started_crawled_and_imported(service, monkeypatch):  #
     sources.preview(_event(found))
     found = sources.get("p", found.id)
     view = sources.view("p", found.id)
-    assert found.phase == "previewed" and found.in_scope == 6
+    # The search page is in scope by its URL (no path word refuses it, audit C3): it is
+    # fetched, then dropped by its structure (tier E: a page of a search form).
+    assert found.phase == "previewed" and found.in_scope == 7
     assert {s["name"] for s in view["preview"]["sections"]["children"]} == {
         "a",
         "b",
@@ -65,6 +67,7 @@ def test_a_site_previewed_started_crawled_and_imported(service, monkeypatch):  #
         "moved",
         "old",
         "release-notes",
+        "search",
     }
     # No page body was fetched to preview it.
     assert not any(u.endswith(("/docs/a/", "/docs/b/")) for u in site.asked)
@@ -85,7 +88,7 @@ def test_a_site_previewed_started_crawled_and_imported(service, monkeypatch):  #
         rounds += 1
         found = sources.get("p", found.id)
     found = sources.get("p", found.id)
-    assert rounds >= 2 and found.round == rounds + 1 and found.fetched == 7
+    assert rounds >= 2 and found.round == rounds + 1 and found.fetched == 8  # the search page too
     # Read, it costs more than its cap: nothing imported, by how much said.
     assert sources.assemble(_event(found)) == {"imported": False}
     found = sources.get("p", found.id)

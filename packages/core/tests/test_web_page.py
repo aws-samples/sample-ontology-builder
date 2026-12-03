@@ -224,14 +224,25 @@ def test_a_tab_is_found_by_its_target_when_its_aria_controls_misnames_it():
 
 
 def test_a_heading_whose_words_sound_like_boilerplate_is_kept():
-    html = """<html><body><main><h1>T</h1>
-<h3 id="improvement-to-error-feedback">Improvement to error feedback</h3><p>Standard codes.</p>
-<h3 id="disable-cookies-and-table-of-contents">Disable cookies</h3><p>For all sites.</p>
+    """No class or id is read for its words (audit C4): an in-page table of contents goes
+    by its links, what the site repeats on its pages by being repeated."""
+    from core.web.dedupe import repeated_blocks, without_blocks
+
+    def html(n):
+        return f"""<html><body><main><h1>T{n}</h1>
+<h3 id="improvement-to-error-feedback">Improvement to error feedback</h3><p>Codes {n}.</p>
+<h3 id="disable-cookies-and-table-of-contents">Disable cookies</h3><p>For site {n}.</p>
 <div id="feedbackQuestion"><p>Is this page helpful?</p></div>
 <div class="toc"><a href="#a">A</a></div></main></body></html>"""
-    md = read_page(html, URL).markdown
+
+    pages = {n: read_page(html(n), URL).markdown for n in range(3)}
+    md = pages[0]
     assert "### Improvement to error feedback" in md and "### Disable cookies" in md
-    assert "helpful" not in md and "[A]" not in md
+    assert "[A]" not in md
+    repeated = repeated_blocks(pages)
+    assert "Is this page helpful?" in repeated and "Codes 0." not in repeated
+    kept = without_blocks(md, repeated)
+    assert "helpful" not in kept and "Codes 0." in kept and "### Disable cookies" in kept
 
 
 def test_a_refresh_without_url_equals_is_an_alias_too():
@@ -271,9 +282,11 @@ def test_a_structured_page_is_read_by_code_each_statement_quoting_its_line():
     segment = Segment(index=0, kind="section", text=text)
     page, extraction = read_structured(segment, "26.10 release notes")
     said = [(s.kind, s.term, s.quote.quote) for s in extraction.statements]
+    # Kinds by structure (audit B28): the heading's first line naming its word defines
+    # it; list items are facts (a rule is a model's to read, never "must" spotted here).
     assert said == [
         ("definition", "Kiosk", "A kiosk is a device that runs one app."),
-        ("rule", "Kiosk", "- Devices must run Android 12 or later."),
+        ("fact", "Kiosk", "- Devices must run Android 12 or later."),
         ("fact", "Kiosk", "- Added a battery report."),
     ]
     assert validate(extraction, [segment], set(), set(), "x").rejected == []
