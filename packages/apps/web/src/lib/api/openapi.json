@@ -31943,6 +31943,16 @@
       "description": "terms에 없는 말을 스스로 판단해 카탈로그에 이었을 때 그 판단들(사용자가 확인하면 지식이 된다)",
       "default": []
      },
+     "scopes": {
+      "items": {
+       "$ref": "#/components/schemas/StatedScope"
+      },
+      "type": "array",
+      "maxItems": 16,
+      "title": "Scopes",
+      "description": "질문이 어떤 종류 전부를 묻거나(전체 고객사, 서비스별, per customer), 무엇을 빼고 묻거나(우리 회사 제외, AB 말고), 서비스를 이름으로 가리킨 말들. 없으면 비움",
+      "default": []
+     },
      "asked_as": {
       "type": "string",
       "title": "Asked As",
@@ -36715,6 +36725,51 @@
      "case_ids"
     ],
     "title": "StartEvaluation"
+   },
+   "StatedScope": {
+    "properties": {
+     "reading": {
+      "type": "string",
+      "enum": [
+       "every",
+       "except",
+       "named"
+      ],
+      "title": "Reading",
+      "description": "every: 질문이 그 종류 전부를 한꺼번에 묻는다(전체·모든·각·~별·~마다, all, every, each, per, by). except: 질문이 그것을 빼고 묻는다(~ 제외, 빼고, 말고, ~가 아닌, except, other than, excluding). named: 질문이 서비스나 부분을 그 이름·약어로 가리킨다"
+     },
+     "of": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Of",
+      "description": "every면 그 종류를 가리키는 말(고객사, 서비스, customers), except·named면 빼거나 가리킨 것의 이름(우리 회사, AB): 질문에 쓰인 그대로, quote 안의 말"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "service",
+       "part",
+       "value"
+      ],
+      "title": "Kind",
+      "description": "of가 무엇인지: service(terms 중 테이블들을 묶는 서비스·그룹, every면 서비스 전부), part(한 모집단을 나눠 담은 테이블들의 한 부분: 지역·국가별 테이블의 us·eu, every면 그 부분 전부: 전체 지역, all regions), value(그 밖: 컬럼의 값들, 용어)",
+      "default": "value"
+     },
+     "quote": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Quote",
+      "description": "그렇게 말한 질문의 말 그대로 (전체 고객사, AB 제외)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "reading",
+     "of",
+     "quote"
+    ],
+    "title": "StatedScope",
+    "description": "What the question says of a whole kind of thing, in its own words (query/stated_scopes.py):\nevery one of the kind at once (\"전체 고객사\", \"서비스별\", \"all regions\"), one left out (\"우리\n회사 제외\", \"AB 말고\", \"other than ours\"), or a service or a part named by its name (\"Shared\n서비스\", \"us 고객\"). The code reads these, never the question's words for them; `quote` is\nchecked against the words read, and `of` against the quote."
    },
    "Stored": {
     "properties": {

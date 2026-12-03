@@ -14,6 +14,8 @@ from core.query.answer import answer
 from core.query.direct import answer_directly
 from core.query.path import Path as AnswerPath
 from core.query.path import PathAnswer
+from core.query.spec import StatedScope
+from core.query.stated_scopes import reading
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
 from test_default_filter import Writing
@@ -151,17 +153,21 @@ def test_explicit_all_customers_still_allows_the_wider_total(database, path):
     ran = []
     run_sql = runner(database, ran)
     question = "전체 고객사 shared-license 라이선스의 잔여 수량"
-    if path == "ontop":
-        result = ontop(SQL, run_sql)(question, known())
-    else:
-        result = answer_directly(
-            question,
-            known(),
-            client=Writing(SQL),
-            model_id="test",
-            run_sql=run_sql,
-            today=DAY,
-        )
+    # The intent read the question as asking every customer (stated_scopes): the paths
+    # after it read it so too.
+    every = StatedScope(reading="every", of="고객사", quote="전체 고객사")
+    with reading([every]):
+        if path == "ontop":
+            result = ontop(SQL, run_sql)(question, known())
+        else:
+            result = answer_directly(
+                question,
+                known(),
+                client=Writing(SQL),
+                model_id="test",
+                run_sql=run_sql,
+                today=DAY,
+            )
     assert result.status == "answered", result.message
     assert result.rows == [["1664"]]
 

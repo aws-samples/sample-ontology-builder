@@ -302,7 +302,6 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
     defined = {_norm(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     from core.query.requested_service import requested_service
-    from core.query.service_choice import _all_asked
 
     found = []
     # Match the catalog and post-authoring guard: a part can narrow the original scope.
@@ -344,9 +343,10 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
             # Of several services: the spec's service and breakdown decide (service_choice,
             # metric_choice).
             continue
-        if not held and _all_asked(said) and _role_elsewhere(snapshot, members):
-            # Every service asked for, the figures one service's, of a role other services
-            # hold too (concept_roles): which service decides first (service_choice), the
+        if not held and _role_elsewhere(snapshot, members):
+            # The figures one service's, of a role other services hold too (concept_roles):
+            # whether every service is asked for is the spec's reading (stated_scopes), not
+            # known before one is written. Which service decides first (service_choice), the
             # definitions after it, among that service's.
             continue
         found.append((collision, members))

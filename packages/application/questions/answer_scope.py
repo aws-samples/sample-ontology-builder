@@ -278,6 +278,9 @@ SAID_SPEC = frozenset(
         "defaulted",
         # The question's words saying who asks (query/scope_choice.py), no condition.
         "asked_as",
+        # What the question says of whole kinds, quoted (query/stated_scopes.py): words
+        # that may name a service or a part the reader does not see, no condition.
+        "scopes",
     }
 )
 # The question's own record (who asked it, when, how its run went: the path and step

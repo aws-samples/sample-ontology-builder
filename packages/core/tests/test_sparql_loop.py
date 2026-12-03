@@ -118,6 +118,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # used_terms or excluded_terms, never written as conditions, and the concepts a key
     # column is or names with each join's cardinality (concepts.md, sent with them only;
     # prompt-ab intent OK 2026-11-28); checked live on a synthetic catalog, 7 of 7).
+    # What the question says of whole kinds is written in scopes, quoted (stated_scopes:
+    # the default filter's "all customers", every service, a service left out), for the
+    # code to read instead of lists of words (hardcoding audit A20-A23; no live prompt-ab).
     # The reference-level join-ID rule is covered by test_intent_join_catalog's synthetic
     # prompt/schema checks; it has no live-model prompt-ab run.
     # Every rule written (system_all); knowledge showing no dynamics and no code set is
@@ -127,7 +130,7 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     assert "Write the period the question asks" in intent.system()
     assert (
         hashlib.sha256(intent.system_all().encode()).hexdigest()
-        == "23c20ab1393580c6d672840aee4a0fdf95bf002bc011fbd63b3c25a47e6440a7"
+        == "009b72eb617445e43bd502d481e8a39486fbd1e58e7d083563909acb41fb04fc"
     )
 
 

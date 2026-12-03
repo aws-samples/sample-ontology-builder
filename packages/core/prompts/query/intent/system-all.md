@@ -259,6 +259,23 @@ never force a question into fields that do not mean it.
   them. What the asker may see is the session's, not the question's: such words
   neither widen nor narrow it. A question about such accounts (how many [role]
   accounts, [role]s by country) is about the data, read as any other.
+- What the question says of a whole kind of thing goes in `scopes`, each with the words
+  that say it as `quote` (as the question writes them) and the kind or name as `of` (words
+  inside the quote); the code reads these, never the words themselves:
+  - every one of a kind at once ("전체 [대상]", "모든 [대상]", "[대상]별", "각 [대상]"; all,
+    every, each, per [kind], by [kind]; "全[対象]", "[対象]ごと") → reading `every`, `of`
+    the kind's word ([대상], customers). Every service at once ("서비스별", "모든 서비스",
+    per service) is `every` with `kind` service; every part of a population kept in
+    tables apart ("전체 지역", "지역마다", all regions, across regions) is `every` with `kind`
+    part. A breakdown is still its dimension too.
+  - one thing left out ("[이름] 제외", "[이름] 빼고", "[이름] 말고", "[이름]이 아닌"; except,
+    other than, excluding; "[名前]以外") → reading `except`, `of` its name, `kind`
+    service when it is a service (a term grouping tables), part when it is one of a
+    population's tables apart.
+  - a service, or a part of a population kept in tables apart, named by its name or its
+    abbreviation ("[서비스] 서비스", "the [Service] service", "us 고객", "show eu users") →
+    reading `named`, `kind` service or part, `of` the name as written.
+  Nothing else is a scope: a value the question narrows to is a filter as usual.
 
 # 9. Asking back
 
