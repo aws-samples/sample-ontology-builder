@@ -37,11 +37,14 @@ PLAIN = snapshot(
 # explicit temporal axes; the prompts' numbered sections, their examples placeholders; all
 # three paths' words to the reader in the question's language, not Korean alone.
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
-# test_intent_join_catalog; it has no live-model prompt-ab comparison.
+# test_intent_join_catalog; it has no live-model prompt-ab comparison. All three paths' rule
+# that what a reason claims of the query, the data or the rows is said in `said`, quoted
+# (query/semantics/said.md; repinned 2026-12-03, hardcoding audit B18-B23): the code holds
+# each claim to the SQL, the measured days and the rows instead of reading the words.
 BEFORE = {
-    intent: "1a42d583d202d6c9fa406bc323b240cc9284f193a8a82db656f610fe30103c96",
-    sparql: "077c1f5c1a0f455b41dbd4be743d8b5727ce210ad97e4f07c4a1e15584e60a88",
-    direct: "d1adfd3a8ae8f65aee461b5afad59ad1ef2a42e184bd7075628bcff127a7c37c",
+    intent: "2093a7c7577cfaadbe05faf19a23dfe730b9e5eefa000c8b125d6250b376c191",
+    sparql: "499ad518c86591b50a2021919c49d5a6270dd2869f24dda0acaf66e9431cecbc",
+    direct: "5611d2b90080bd985eac2c7116e1c470ebf7a94774ef006a8997c501755e8911",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

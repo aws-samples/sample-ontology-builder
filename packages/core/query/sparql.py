@@ -50,6 +50,7 @@ from core.query.grounding import catalog_context
 from core.query.notes import Note, note, texts
 from core.query.path import UNDEFINED_FIELD, StatedPeriod, Undefined
 from core.query.prompt_knowledge import description_shown
+from core.query.said import SAID_FIELD, Said
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.untrusted import BLOCK
 
@@ -107,6 +108,10 @@ class SparqlAnswer(BaseModel):
             "날짜 범주나 기간 필터만 있는 경우도 null"
         ),
     )
+    # What its reason claims of the SQL, the data or the rows, quoted (said.py): the code
+    # holds each to what was measured, never reading the words for it. Last: the reason
+    # stays right before its verdict.
+    said: list[Said] = Field(default=[], description=SAID_FIELD)
 
 
 def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
