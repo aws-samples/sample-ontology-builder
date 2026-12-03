@@ -11,7 +11,8 @@ from test_table_families import asking, columns, knowing, master, nru
 
 from core.knowledge.model import ColumnKnowledge, TermKnowledge, TermRef
 from core.query.alike_tables import family_asked, family_choice
-from core.query.spec import Condition, Measure, QuerySpec
+from core.query.spec import Condition, Measure, QuerySpec, StatedScope
+from core.query.stated_scopes import reading
 
 
 def licences(eu_values, us_values, rows=15):
@@ -240,7 +241,12 @@ def test_the_gate_after_the_answer_keeps_the_member_a_value_picked():
     # The default filter's customer, kept: decided; lifted ("전체 고객사"): asked.
     known.terms = [default_customer(known)]
     assert family_gate(known, "라이선스 수", {eu})[0] is None
-    assert family_gate(known, "전체 고객사의 라이선스 수", {eu})[0] is not None
+    with reading([ALL_CUSTOMERS]):  # the intent's reading of the question (stated_scopes)
+        assert family_gate(known, "전체 고객사의 라이선스 수", {eu})[0] is not None
+
+
+# The intent's reading of words asking every customer (stated_scopes).
+ALL_CUSTOMERS = StatedScope(reading="every", of="고객사", quote="전체 고객사")
 
 
 def default_customer(known):
@@ -267,7 +273,8 @@ def test_a_default_the_question_lifts_picks_no_member():
     known = licences(["customerId-0001", "customerId-0002"], ["customerId-0003", "customerId-0004"])
     known.terms = [default_customer(known)]
     said = []
-    _, asked = family_choice(known, asking("us"), "전체 고객사의 라이선스 수", said=said)
+    every = asking("us").model_copy(update={"scopes": [ALL_CUSTOMERS]})
+    _, asked = family_choice(known, every, "전체 고객사의 라이선스 수", said=said)
     assert asked is not None and said == []
     said = []
     moved, asked = family_choice(known, asking("us"), "라이선스 수", said=said)

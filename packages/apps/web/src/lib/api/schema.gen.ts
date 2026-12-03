@@ -10432,6 +10432,12 @@ export interface components {
              */
             excluded_terms: string[];
             /**
+             * Quantities
+             * @description 질문이 이 측정값(지표)의 컬럼을 견준 수 (15분 이상, at least 15 minutes): 지표의 기준과 같든 다르든 말한 그대로. 날짜·기간의 길이·순위·행 수의 수는 아니다
+             * @default []
+             */
+            quantities: components["schemas"]["StatedQuantity"][];
+            /**
              * Table
              * @description 지표가 없을 때만: database.table
              */
@@ -12053,6 +12059,12 @@ export interface components {
              * @default []
              */
             assumed_terms: components["schemas"]["AssumedTerm"][];
+            /**
+             * Scopes
+             * @description 질문이 어떤 종류 전부를 묻거나(전체 고객사, 서비스별, per customer), 무엇을 빼고 묻거나(우리 회사 제외, AB 말고), 서비스를 이름으로 가리킨 말들. 없으면 비움
+             * @default []
+             */
+            scopes: components["schemas"]["StatedScope"][];
             /**
              * Asked As
              * @description 질문이 누가 묻는지·누구로서 묻는지 말한 말(계정·역할·관점), 질문 그대로. 행에 조건을 걸지 않는다. 없으면 비움
@@ -14231,6 +14243,70 @@ export interface components {
              * @default []
              */
             ablate: ("documents" | "hierarchy" | "knowledge_search")[];
+        };
+        /**
+         * StatedQuantity
+         * @description A number the question compares a measure's own column with, in its words ("15분 이상":
+         *     >= 15, "at least 15 minutes", "지연 15 초과"): what picks a metric's reading at a threshold
+         *     (query/metric_choice.threshold_choice). The code reads these, never numbers in the words;
+         *     `quote` is checked against the question, and the number against the quote.
+         */
+        StatedQuantity: {
+            /**
+             * Value
+             * @description 그 수
+             */
+            value: number;
+            /**
+             * Op
+             * @description 질문이 그 수와 함께 말한 비교(이상 >=, 초과·넘게 >, 이하 <=, 미만 <; at least >=, over >, at most <=, under <). 말하지 않았으면 null
+             */
+            op?: (">=" | ">" | "<=" | "<") | null;
+            /**
+             * Of
+             * @description 비율에서 그 수가 나누는 쪽(divide_by: '~로 나눈', '~ 대비', '~ 중', out of, among)의 것이면 denominator, 아니면 figure
+             * @default figure
+             * @enum {string}
+             */
+            of: "figure" | "denominator";
+            /**
+             * Quote
+             * @description 그 수를 말한 질문의 말 그대로 (15분 이상)
+             */
+            quote: string;
+        };
+        /**
+         * StatedScope
+         * @description What the question says of a whole kind of thing, in its own words (query/stated_scopes.py):
+         *     every one of the kind at once ("전체 고객사", "서비스별", "all regions"), one left out ("우리
+         *     회사 제외", "AB 말고", "other than ours"), or a service or a part named by its name ("Shared
+         *     서비스", "us 고객"). The code reads these, never the question's words for them; `quote` is
+         *     checked against the words read, and `of` against the quote.
+         */
+        StatedScope: {
+            /**
+             * Reading
+             * @description every: 질문이 그 종류 전부를 한꺼번에 묻는다(전체·모든·각·~별·~마다, all, every, each, per, by). except: 질문이 그것을 빼고 묻는다(~ 제외, 빼고, 말고, ~가 아닌, except, other than, excluding). named: 질문이 서비스나 부분을 그 이름·약어로 가리킨다
+             * @enum {string}
+             */
+            reading: "every" | "except" | "named";
+            /**
+             * Of
+             * @description every면 그 종류를 가리키는 말(고객사, 서비스, customers), except·named면 빼거나 가리킨 것의 이름(우리 회사, AB): 질문에 쓰인 그대로, quote 안의 말
+             */
+            of: string;
+            /**
+             * Kind
+             * @description of가 무엇인지: service(terms 중 테이블들을 묶는 서비스·그룹, every면 서비스 전부), part(한 모집단을 나눠 담은 테이블들의 한 부분: 지역·국가별 테이블의 us·eu, every면 그 부분 전부: 전체 지역, all regions), value(그 밖: 컬럼의 값들, 용어)
+             * @default value
+             * @enum {string}
+             */
+            kind: "service" | "part" | "value";
+            /**
+             * Quote
+             * @description 그렇게 말한 질문의 말 그대로 (전체 고객사, AB 제외)
+             */
+            quote: string;
         };
         /**
          * StatementShape

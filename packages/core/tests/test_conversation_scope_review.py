@@ -31,6 +31,7 @@ from core.query.spec import (
     Measure,
     QuerySpec,
     RowsIn,
+    StatedScope,
     Step,
     Window,
 )
@@ -141,7 +142,11 @@ def test_pronoun_cannot_replace_a_confirmed_region_in_spec_or_sql_gate(
     ],
 )
 def test_explicit_region_still_overrides_previous_selection(question):
-    moved, asked = family_choice(knowledge(), count(), question, [EU])
+    # The intent reads a region named in lower case ("in us region") as a part named
+    # (stated_scopes); capitals or a sentence in Hangul say it by themselves.
+    named = StatedScope(reading="named", of="us", kind="part", quote="us")
+    spec = count().model_copy(update={"scopes": [named]})
+    moved, asked = family_choice(knowledge(), spec, question, [EU])
     assert asked is None and moved.measures[0].metric == "device-count-us"
 
 

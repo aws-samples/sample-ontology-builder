@@ -4473,9 +4473,10 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     # A default the person picked every one of its kind for, asked back of this question
     # (outside_default): lifted on every path, only it.
     from core.query.outside_default import lifting
+    from core.query.stated_scopes import question_read
 
     try:
-        with lifting(snapshot, question) as (snapshot, chosen_all):
+        with question_read(), lifting(snapshot, question) as (snapshot, chosen_all):
             given = _rows_said(_answer(question, snapshot, **options))
             given = _outside_asked(snapshot, question, given, bool(options.get("part")))
     finally:
