@@ -8,8 +8,10 @@ paths. Each becomes a statement quoting its own line exactly (a heading's sectio
 first line, a list item, a table row with its header's names, an operation's summary),
 which core.documents.extract.validate then finds in the text as it does a model's. The
 page's reading (its summary and key information) is its title and its first lines. A
-statement's kind is said by its words: a definition ("X is a", "refers to", "means"), a
-rule ("must", "cannot", "only"), else a fact.
+statement's kind is said by its structure, never its words: a heading's section's first
+line naming the heading's word (## Kiosk: "A kiosk is a device that runs one app.")
+defines it, as does a two-column table's row (a term, then what it is); any other line is
+a fact. What a rule binds is a model's to read (tiers A and B), not this code's.
 """
 
 import re
@@ -25,12 +27,6 @@ _HEADING = re.compile(r"^(#{1,6})\s+(.*?)(?:\s*\{#[^}]*\})?\s*$")
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*\S)\s*$")
 _ROW = re.compile(r"^\s*\|(.*)\|\s*$")
 _RULE_LINE = re.compile(r"^\s*\|?\s*:?-{3,}")
-_DEFINITION = re.compile(r"\b(?:is an?|refers to|means|is defined as|stands for)\b", re.I)
-_RULE = re.compile(
-    r"\b(?:must|must not|cannot|can't|only|required|requires|at least|at most|maximum|"
-    r"minimum|not supported|is supported|limit)\b",
-    re.I,
-)
 _LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _OPERATION = re.compile(r'^\s*"(summary|description|operationId)": "(.+)",?\s*$')
 
@@ -39,25 +35,27 @@ def _plain(text: str) -> str:
     return " ".join(_LINK.sub(r"\1", text).replace("**", "").replace("`", "").split())
 
 
-def _kind(text: str) -> str:
-    if _DEFINITION.search(text):
-        return "definition"
-    if _RULE.search(text):
-        return "rule"
-    return "fact"
-
-
-def _statement(segment: Segment, line: str, term: str, text: str) -> ExtractedStatement | None:
+def _statement(
+    segment: Segment, line: str, term: str, text: str, defines: bool = False
+) -> ExtractedStatement | None:
+    """A statement quoting `line`: a definition of `term` where the structure says the
+    line defines it (`defines`), else a fact about it."""
     quote = line.strip()
     if len(quote) < 5 or quote not in segment.text:
         return None
-    kind = _kind(text)
     return ExtractedStatement(
-        kind=kind,  # type: ignore[arg-type]
-        term=term if kind == "definition" or term else "",
+        kind="definition" if defines and term else "fact",
+        term=term,
         text=text,
         quote=Quote(segment=segment.index, quote=quote[:2000]),
     )
+
+
+def _names(line: str, term: str) -> bool:
+    """Whether `line` names `term` (its letters, case and spacing aside): a heading's first
+    line saying what the heading's word is."""
+    key = " ".join(term.casefold().split())
+    return len(key) >= 2 and key in " ".join(line.casefold().split())
 
 
 def _cells(line: str) -> list[str]:
@@ -98,7 +96,11 @@ def read_structured(segment: Segment, title: str = "") -> tuple[PageAnalysis, Ex
                 header = cells
                 continue
             pairs = [f"{h}: {c}" for h, c in zip(header, cells, strict=False) if c]
-            said = _statement(segment, line, cells[0], f"{heading} — " + "; ".join(pairs))
+            # A two-column table is a term and what it is: its row defines the term.
+            glossary = len(header) == 2 and len(cells) == 2 and all(cells)
+            said = _statement(
+                segment, line, cells[0], f"{heading} — " + "; ".join(pairs), defines=glossary
+            )
         else:
             item = _ITEM.match(line)
             words = _plain(item.group(1) if item else line)
@@ -107,7 +109,14 @@ def read_structured(segment: Segment, title: str = "") -> tuple[PageAnalysis, Ex
             # A heading's section is said by its first line; a list, each item.
             if not item and pending_heading is None:
                 continue
-            said = _statement(segment, line, heading, f"{heading}: {words}" if heading else words)
+            first = not item and pending_heading is not None
+            said = _statement(
+                segment,
+                line,
+                heading,
+                f"{heading}: {words}" if heading else words,
+                defines=first and _names(words, heading),
+            )
         pending_heading = None
         if said:
             statements.append(said)

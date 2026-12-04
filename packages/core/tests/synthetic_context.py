@@ -16,10 +16,10 @@ import random
 from openpyxl import Workbook
 
 from core.source_context.model import Dataset, MaterialRef
-from core.source_context.schema_sheet import read_schema
 from core.sources.catalog import Column, Table
 from core.sources.json_files import prepare_json
 from core.sources.json_lineage import from_manifest
+from core.tests.header_fake import read_schema
 
 HEAD = ["그룹", "서비스", "컬렉션", "필드 경로", "물리 필드명", "타입", "설명", "조인키"]
 TERMS = ["그룹", "서비스", "컬렉션", "용어", "설명", "동의어"]

@@ -112,11 +112,15 @@ def test_the_note_names_the_ratio_and_each_measure_its_denominator_counted_on():
 
 def test_the_reason_says_the_denominator_counted_not_every_row():
     """A reason saying "전체 운항 건수로 나눴습니다" beside SQL dividing by the flights with an
-    arrival delay. The whole count named is the rows counted; a sentence still saying
-    the whole as what it divided by goes; others stay."""
+    arrival delay. A sentence naming the denominator (its label or a synonym, the
+    numerator's names set aside) goes, the ratio.defined_rows note saying what it counted;
+    others stay. 2026-12-03 (hardcoding audit B25): the sentence is found by the
+    denominator's names, not by words for a whole count, and goes rather than being
+    rewritten."""
     from core.query.defined_rows_said import defined_rows_unsaid
 
-    known = snapshot([TRIPS], metrics=[TRIPS_N, LATE_N])
+    trips = TRIPS_N.model_copy(update={"synonyms": ["운행"]})
+    known = snapshot([TRIPS], metrics=[trips, LATE_N])
     spec = QuerySpec(
         answerable=True,
         reason=(
@@ -126,11 +130,13 @@ def test_the_reason_says_the_denominator_counted_not_every_row():
         measures=[Measure(metric=LATE_N.id, label="지연 비율", divide_by=TRIPS_N.id)],
     )
     notes = list(compile_plan(known, spec).notes)
+    assert "ratio.defined_rows" in [n.code for n in notes]
     said = defined_rows_unsaid(spec, known, notes).reason
-    assert said == (
-        "지연을 0분 초과로 읽어 late_trips를 late 값이 있는 trips로 나눴습니다. "
-        "기간이 없어 전체 기간입니다."
-    )
+    assert said == "기간이 없어 전체 기간입니다."
+    # The numerator's own name holding the denominator's ("late_trips" holds "trips") names
+    # the numerator alone.
+    alone = spec.model_copy(update={"reason": "late_trips를 셌습니다."})
+    assert defined_rows_unsaid(alone, known, notes).reason == "late_trips를 셌습니다."
     # No narrowed denominator: the model's words as they were.
     assert defined_rows_unsaid(spec, known, []).reason == spec.reason
 
@@ -153,7 +159,8 @@ def test_the_answer_shows_the_reason_as_counted():
         "지연 비율은?", known, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
         run_sql=lambda *a: QueryResult(["m0"], [["0.3"]], 0), today=date(2026, 7, 30),
     )  # fmt: skip
-    assert got.reason_shown == "late_trips를 late 값이 있는 trips로 나눴습니다."
+    # The sentence saying what it divided by is the note's to say (defined_rows_said).
+    assert "trips로 나눴습니다" not in (got.reason_shown or "")
     assert "ratio.defined_rows" in [n.code for n in got.notes]
 
 
@@ -162,7 +169,14 @@ def test_a_whole_count_selected_in_the_spec_or_its_definition_stays_whole():
     say, stay in it (taken out, 33.3% for 25%)."""
     from test_query_semantics import _ran as ran
 
-    whole = TRIPS_N.model_copy(update={"description": "지연 값이 없어도 포함하는 전체 운행 건수"})
+    # Its definition read as every row's by the analysis (2026-12-03, hardcoding audit A37:
+    # its words are never matched for "전체" here).
+    whole = TRIPS_N.model_copy(
+        update={
+            "description": "지연 값이 없어도 포함하는 전체 운행 건수",
+            "denominator_scope": "all_rows",
+        }
+    )
     known = snapshot([TRIPS], metrics=[whole, LATE_N])
     measure = Measure(metric=LATE_N.id, label="지연 비율", divide_by=TRIPS_N.id)
     compiled = compile_plan(known, QuerySpec(answerable=True, measures=[measure]))
@@ -232,12 +246,11 @@ def test_question_prose_never_changes_the_population_of_the_same_spec(question):
 @pytest.mark.parametrize(
     ("scope", "definition", "expected"),
     [
-        ("all_rows", "", 1 / 4),
-        ("all_rows", "지연 값이 있는 운행 건수", 1 / 4),
-        ("defined_rows", "", 1 / 3),
-        ("defined_rows", "전체 운행 건수", 1 / 3),
-        (None, "", 1 / 3),
-        (None, "전체 운행 건수", 1 / 4),
+        ("all_rows", None, 1 / 4),
+        ("defined_rows", None, 1 / 3),
+        ("defined_rows", "all_rows", 1 / 3),
+        (None, None, 1 / 3),
+        (None, "all_rows", 1 / 4),
     ],
 )
 def test_explicit_denominator_population_is_checked_by_the_independent_oracle(
@@ -245,7 +258,7 @@ def test_explicit_denominator_population_is_checked_by_the_independent_oracle(
 ):
     from oracle.engine import differ
 
-    denominator = TRIPS_N.model_copy(update={"description": definition})
+    denominator = TRIPS_N.model_copy(update={"denominator_scope": definition})
     known = snapshot([TRIPS], metrics=[denominator, LATE_N])
     spec = QuerySpec(
         answerable=True,
@@ -267,7 +280,7 @@ def test_explicit_denominator_population_is_checked_by_the_independent_oracle(
 
 
 def test_an_explicit_defined_population_overrides_a_whole_registered_definition():
-    whole = TRIPS_N.model_copy(update={"description": "전체 운행 건수"})
+    whole = TRIPS_N.model_copy(update={"denominator_scope": "all_rows"})
     known = snapshot([TRIPS], metrics=[whole, LATE_N])
     measure = Measure(
         metric=LATE_N.id,

@@ -202,11 +202,15 @@ def test_any_earlier_value_probe_declines_preflight_without_changing_input(monke
     original = module._what_it_asks
     attempts = []
 
-    def probe_first(result, spec, snapshot, question, chosen, split, part, probe=None, *args):
+    def probe_first(
+        result, spec, snapshot, question, chosen, split, part, probe=None, *args, **kwargs
+    ):
         attempts.append("probe")
         assert probe is not None
         probe(DEVICES, "device_id", "d1")
-        return original(result, spec, snapshot, question, chosen, split, part, probe, *args)
+        return original(
+            result, spec, snapshot, question, chosen, split, part, probe, *args, **kwargs
+        )
 
     monkeypatch.setattr(module, "_what_it_asks", probe_first)
     spec = listing()

@@ -1272,16 +1272,20 @@ def _read_intent(
             return spec
 
     try:
-        from core.query.relative_days import resolved, stated_for_relative
+        from core.query.relative_days import resolved
     except ImportError:  # a base from before relative periods were found by code
-        resolved = stated_for_relative = None  # type: ignore[assignment]
+        resolved = None  # type: ignore[assignment]
+    try:
+        from core.query.relative_days import unheld_periods
+    except ImportError:  # a base from before the writer listed the question's periods
+        unheld_periods = None  # type: ignore[assignment]
     from core.query.plan import compile_plan
     from core.query.plan_only import plan_only
     from core.query.settle import by_sense
 
-    if stated_for_relative is not None and stated_for_relative(case["question"], spec):
-        # Days the model wrote for a period the question says relative to now: the answer
-        # path reads it once more (relative_days).
+    if unheld_periods is not None and unheld_periods(case["question"], spec):
+        # Days the model wrote beside a period of the question it listed and they do not
+        # hold: the answer path reads it once more (relative_days).
         out["days_written"] = 1
     out["days_unstated"] = int(days_unstated(case["question"], spec))
     out["detail"]["period"] = spec.period.model_dump(mode="json") if spec.period else None
@@ -1380,6 +1384,8 @@ def _membership_grade(case: dict[str, Any], inputs: Inputs, out: dict[str, Any])
 def days_unstated(question: str, spec: QuerySpec) -> bool:
     """Stated days whose quote is not the question's words naming their year (the answer
     path's relative_days.days_not_stated), on either side's spec."""
+    import inspect
+
     from core.query.plan.periods import states_year
 
     period = spec.period
@@ -1387,7 +1393,11 @@ def days_unstated(question: str, spec: QuerySpec) -> bool:
         return False
     quote = getattr(period, "quote", None)
     unspaced = "".join(question.split())
-    return not quote or "".join(quote.split()) not in unspaced or not states_year(quote)
+    if not quote or "".join(quote.split()) not in unspaced:
+        return True
+    # A base from before the year was read off the period's own days reads the quote alone.
+    reads_quote = "quote" in inspect.signature(states_year).parameters
+    return not states_year(quote if reads_quote else period)
 
 
 def axis_failure(path: str, written: Any, snapshot: Any) -> str:

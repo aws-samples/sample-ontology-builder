@@ -6,6 +6,11 @@ from today, another from the period's last day, and the same question gave two f
 code's (as a relative period's is: relative_days), the bound moved onto it, and the answer says it
 (condition.age_reference). A day the customer must choose (the visit's own day, not one shared day)
 stays the ask-back's: an ambiguous definition is asked.
+
+Which words of the question are an age or a tenure, and whether it says the day one is held on,
+are the writer's to say (QuerySpec.stated, kinds age and age_day), each checked to be the
+question's words; the years are the numbers those words write. No word is read here as an age
+or as a day.
 """
 
 import re
@@ -15,32 +20,24 @@ from core.knowledge.labels import labelled
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.notes import Note, note
+from core.query.plan.periods import said_in
 from core.query.relative_days import stated_bound
-from core.query.spec import Condition, QuerySpec
+from core.query.spec import Condition, QuerySpec, StatedKind
 
-# "65세 이상", "만 65세", "65살", "가입 3년 이상", "aged 65", "65 years old", "65歳".
-_YEARS = re.compile(
-    r"(?<![\d.])(\d{1,3})\s*(?:세(?!대)|살|년\s*(?:이상|이하|미만|초과|넘|차|째|된|이\s*지난)|"
-    r"years?\s*(?:old|or\s+(?:older|more|less)|and\s+(?:older|over)|of\s+(?:age|tenure|service))|"
-    r"歳|年以上|年未満)|\baged\s+(\d{1,3})",
-    re.IGNORECASE,
-)
-# Words saying the day an age or tenure is held on: the question's own, never replaced.
-_DAY_SAID = re.compile(
-    r"기준일|기준으로|시점|당시|현재|오늘|as of|at the time|時点|現在|時の", re.IGNORECASE
-)
 _ORDER = (">", ">=", "<", "<=", "between")
 # Most an age or a tenure said in years is.
 MOST_YEARS = 120
 
 
-# The lower end of a range of ages ("65~74세").
-_RANGE_LOW = re.compile(r"(?<![\d.])(\d{1,3})\s*[~\-\u2013〜]\s*(?=\d{1,3}\s*(?:세|살|歳|years?))")
+def _stated(spec: QuerySpec, kind: StatedKind, question: str) -> list[str]:
+    """The words of `kind` the writer listed as the question's that are its words."""
+    return [s.quote for s in spec.stated if s.kind == kind and said_in(s.quote, question)]
 
 
-def _years(question: str) -> set[int]:
-    found = [int(m.group(1) or m.group(2)) for m in _YEARS.finditer(question)]
-    found += [int(m.group(1)) for m in _RANGE_LOW.finditer(question)]
+def _years(spec: QuerySpec, question: str) -> set[int]:
+    """The years the question's ages and tenures say ("65세 이상", "65~74세", "가입 3년 이상"):
+    each number their words write."""
+    found = {int(n) for quote in _stated(spec, "age", question) for n in re.findall(r"\d+", quote)}
     return {n for n in found if 0 < n <= MOST_YEARS}
 
 
@@ -102,12 +99,12 @@ def age_reference(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None, today: date
 ) -> tuple[QuerySpec, list[Note]]:
     """`spec` with an age or tenure bound (a date column held to a day N years back, N
-    said in the question as years) counted back from its period's last day, and the
-    note saying so; as it was when it has no period, the question says the day, or a
-    term defines it (module docstring)."""
-    if not question or spec.period is None or _DAY_SAID.search(question):
+    the years of an age or tenure the question says) counted back from its period's last
+    day, and the note saying so; as it was when it has no period, the question says the
+    day, or a term defines it (module docstring)."""
+    if not question or spec.period is None or _stated(spec, "age_day", question):
         return spec, []
-    years = _years(question)
+    years = _years(spec, question)
     if not years:
         return spec, []
     said = _norm(question)

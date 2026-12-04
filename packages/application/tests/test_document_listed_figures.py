@@ -6,7 +6,7 @@ back as "no such figure", the document's list unread)."""
 import sys
 from pathlib import Path
 
-from application.knowledge.document_definitions import _listed, by_members
+from application.knowledge.document_definitions import by_members
 from core.knowledge.definition_structure import DefinedCondition, StructuredDefinition
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import MetricKnowledge
@@ -63,17 +63,14 @@ UNRETURNED = said(
         ],
     ).model_dump(mode="json"),
 )
-KEY = said("핵심 지표", "핵심 지표는 매출, 대여 건수, 미반납 건수이다.")
-
-
-def test_the_items_after_the_word_are_read_as_written():
-    assert _listed("핵심 지표", KEY.meaning) == ["매출", "대여 건수", "미반납 건수"]
-    assert _listed("KPI", "KPI: 매출·대여 건수 및 미반납 건수") == [
-        "매출",
-        "대여 건수",
-        "미반납 건수",
-    ]
-    assert _listed("KPI", "KPI는 매출과 대여 건수입니다.") == ["매출", "대여 건수"]
+# The reading model lists the items (StatementShape.items: extract.shape_of keeps those
+# the statement holds); the definition carries them.
+KEY = said(
+    "핵심 지표",
+    "핵심 지표는 매출, 대여 건수, 미반납 건수이다.",
+    negated=False,
+    items=["매출", "대여 건수", "미반납 건수"],
+)
 
 
 def test_a_list_of_figures_is_read_as_each_metric_or_the_documents_own_definition():
@@ -87,10 +84,18 @@ def test_a_list_of_figures_is_read_as_each_metric_or_the_documents_own_definitio
 
 def test_a_list_naming_no_figure_or_turning_around_is_left_as_it_was():
     assert by_members(KNOWN, KEY, [KEY]) == KEY  # 미반납 건수: no metric, no definition
-    other = said("기타 지표", "기타 지표는 매출, 대여 건수를 제외한 나머지이다.")
+    other = said(
+        "기타 지표",
+        "기타 지표는 매출, 대여 건수를 제외한 나머지이다.",
+        negated=True,
+        items=["매출", "대여 건수"],
+    )
     assert by_members(KNOWN, other, [other, UNRETURNED]) == other
-    one = said("대표 지표", "대표 지표는 매출이다.")
+    one = said("대표 지표", "대표 지표는 매출이다.", negated=False, items=["매출"])
     assert by_members(KNOWN, one, [one]) == one
+    # Of no shape read (an analysis before the reading said it): its words only.
+    unread = KEY.model_copy(update={"negated": None})
+    assert by_members(KNOWN, unread, [unread, UNRETURNED]) == unread
 
 
 def test_a_question_saying_the_word_is_read_with_a_term_naming_each_figure():
@@ -140,6 +145,8 @@ def test_the_rest_of_another_definition_is_read_as_its_condition_turned():
         word="기타 장르",
         meaning="기타 장르는 주요 장르를 제외한 나머지 장르를 묶어 보고하는 분류이다.",
         document_id="doc",
+        negated=True,
+        complement_of="주요 장르",
     )
     known = snapshot([GENRE])
     read = by_complement(known, rest, [MAIN, rest])
@@ -151,10 +158,13 @@ def test_the_rest_of_another_definition_is_read_as_its_condition_turned():
         "Drama",
         "Family",
     ]
-    # Of another kind of thing (지표, not 장르), or saying no rest: left as it was.
-    other = rest.model_copy(update={"word": "기타 지표"})
+    # The rest of a word no definition of the document reads whole, or of none (its
+    # reading said no rest): left as it was.
+    other = rest.model_copy(update={"complement_of": "주요 지표"})
     assert by_complement(known, other, [MAIN, other]) == other
-    plain = rest.model_copy(update={"meaning": "기타 장르는 주요 장르와 함께 본다."})
+    plain = rest.model_copy(
+        update={"meaning": "기타 장르는 주요 장르와 함께 본다.", "complement_of": ""}
+    )
     assert by_complement(known, plain, [MAIN, plain]) == plain
 
 
@@ -163,7 +173,7 @@ def test_the_rest_of_another_definition_is_read_so_whatever_structure_the_model_
 
     misread = DocumentDefinition(
         word="기타 장르", meaning="주요 장르 외의 나머지 장르는 '기타 장르'로 묶어 보고한다.",
-        document_id="doc", usable=True,
+        document_id="doc", usable=True, negated=True, complement_of="주요 장르",
         structure=StructuredDefinition(mapped=True, table="dw.category").model_dump(mode="json"),
     )  # fmt: skip
     read = by_complement(snapshot([GENRE]), misread, [MAIN, misread])

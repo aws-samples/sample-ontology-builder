@@ -19,6 +19,8 @@ from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import ExpandError, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
+from core.query.asked_outputs import labelled, unshown, unwritten_forms
+from core.query.asked_outputs import said as unshown_said
 from core.query.column_schema import unknown_schema
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
@@ -78,6 +80,8 @@ from core.stopping import check as check_stopped
 
 # The code a path refusal is counted by (the fallthrough log) and said with.
 PROVED_EMPTY = "ontop.proved_empty"
+# An output asked as a list or an object in one cell, which SPARQL 1.1 cannot give.
+UNWRITTEN_FORM = "sparql.unwritten_form"
 
 
 def _proved_empty(sparql: str, tokens: dict[str, int]) -> PathAnswer:
@@ -92,6 +96,7 @@ def _proved_empty(sparql: str, tokens: dict[str, int]) -> PathAnswer:
             f"[{PROVED_EMPTY}] Ontop이 매핑만으로 빈 결과를 증명했습니다: "
             "질의가 그래프에 없는 것을 묻습니다."
         ),
+        failure_code=PROVED_EMPTY,
         tokens=tokens,
     )
 
@@ -168,6 +173,21 @@ def sparql_path(
                 status="not_answerable",
                 message=plain(written.reason),
                 undefined=written.undefined,
+                said=written.said,
+                tokens=tokens,
+            )
+        if forms := unwritten_forms(written.outputs):
+            # Asked as a list or an object in one cell: no SPARQL 1.1 value is either (a
+            # GROUP_CONCAT is a string). Passed on to the SQL the model writes.
+            return PathAnswer(
+                status="not_answerable",
+                source=written.sparql,
+                message=(
+                    f"[{UNWRITTEN_FORM}] SPARQL은 목록이나 객체 값을 돌려주지 않습니다: "
+                    + ", ".join(f"{o.asked} ({o.form})" for o in forms)
+                )[:500],
+                failure_code=UNWRITTEN_FORM,
+                outputs=written.outputs,
                 tokens=tokens,
             )
         # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks.
@@ -275,6 +295,7 @@ def sparql_path(
                     f"[{PROJECTION_DROPPED}] Ontop의 SQL이 SPARQL이 고른 값보다 적은 "
                     "컬럼을 돌려줍니다: 묶는 기준이 번역에서 빠졌습니다."
                 ),
+                failure_code=PROJECTION_DROPPED,
                 tokens=tokens,
             )
         try:
@@ -475,7 +496,15 @@ def sparql_path(
             ):
                 pass
             # Its groups of no value and the code labels shown beside codes.
-            found, values, shown_schema = shown_with_schema(snapshot, expanded.sql, found, schema)
+            found, values, shown_schema = shown_with_schema(
+                snapshot,
+                expanded.sql,
+                found,
+                schema,
+                # A label beside a column only where it shows an asked thing.
+                labelled(written.outputs, found.columns),
+            )
+            missed = unshown(written.outputs, found.columns, found.types, found.rows)
         except (NotReadOnly, QueryFailed, LookupError) as error:
             from core.query.retry_policy import SelectionMismatch
 
@@ -513,6 +542,9 @@ def sparql_path(
                 *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                 *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
             ],
+            outputs=written.outputs,
+            unshown=unshown_said(missed),
+            said=written.said,
             tokens=tokens,
             scanned_bytes=found.scanned_bytes,
         )

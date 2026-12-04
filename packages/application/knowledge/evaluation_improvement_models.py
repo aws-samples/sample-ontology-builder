@@ -66,6 +66,10 @@ class IndependentCandidate(BaseModel):
     node_id: str = ""
     page: int = 0
     evidence_refs: list[str] = []
+    # Its word names the reader's own organization, as the document's reading says
+    # (core.documents.model.StatementShape.requester_relative): what it means depends on
+    # who reads it. None: the reading said no shape (an analysis before 2026-12-03).
+    requester_relative: bool | None = None
 
 
 class Proposal(BaseModel):

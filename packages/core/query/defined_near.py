@@ -26,6 +26,7 @@ FEDERATED catalog, its rows computed by Athena), the one engine here.
 """
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -47,9 +48,9 @@ ENGINES = frozenset({"athena"})
 # A use's value in its relation's unit, as metres.
 METRES = {"m": 1.0, "km": 1000.0, "cm": 0.01}
 _SIGNS = {"<=": "≤", ">=": "≥", "=": "="}
-# A distance as a person answers one: a number and its unit, metres when it says none.
-_ANSWER = re.compile(r"(\d+(?:\.\d+)?)\s*(km|킬로미터|킬로|m|미터)?", re.IGNORECASE)
-_ANSWER_METRES = {"km": 1000.0, "킬로미터": 1000.0, "킬로": 1000.0, "m": 1.0, "미터": 1.0}
+# A distance as a person answers one: a number and what is written right after it, a
+# unit symbol of METRES (the knowledge's own units), metres when nothing is.
+_ANSWER = re.compile(r"(\d+(?:\.\d+)?)\s*([^\d\s.,]*)")
 
 
 def engine_of(table: TableKnowledge) -> str:
@@ -72,12 +73,18 @@ def asked_words(term: str, r: DefinitionRelation) -> str:
 
 
 def answered_metres(text: str) -> float | None:
-    """The distance a person's answer says, in metres; None unless it says one number."""
-    found = _ANSWER.findall(text)
+    """The distance a person's answer says, in metres: one number, in the unit asked (m)
+    or written by a unit symbol the knowledge measures in (METRES: 0.5 km). None unless it
+    says one number so; a unit written in words of a language is not read (asked again),
+    as no list of such words is kept."""
+    found = _ANSWER.findall(unicodedata.normalize("NFKC", text))
     if len(found) != 1:
         return None
     number, unit = found[0]
-    metres = float(number) * _ANSWER_METRES[unit.lower() or "m"]
+    factor = METRES.get(unit.casefold() or "m")
+    if factor is None:
+        return None
+    metres = float(number) * factor
     return metres if metres > 0 else None
 
 

@@ -91,6 +91,17 @@ def named(snapshot: KnowledgeSnapshot, question: str) -> Seeds:
     return _of(meanings.expanded(snapshot, specific), "exact", {n.id: n.name for n in specific})
 
 
+def taught(snapshot: KnowledgeSnapshot, words: Iterable[str]) -> Seeds:
+    """The terms the person taught this question, replying to its questions back: seeds
+    whether or not the question says them. A word asked about may be one of a document's
+    rule the question reads, not of the question ("DSI" of "high-risk data flows"): left
+    to the question's words, the definition the person gave was cut from every prompt and
+    the question refused for want of it (2026-12-04, BIRD-Interact lite)."""
+    held = {t.term for t in snapshot.terms}
+    kept = sorted({w for w in words if w in held})
+    return Seeds(terms=frozenset(kept), reasons=tuple(f"taught:{w} -> term {w}" for w in kept))
+
+
 def named_widely(snapshot: KnowledgeSnapshot, question: str) -> Seeds:
     """The items of the names the question says that name many (past SPECIFIC): kept in
     a selection's detail where their tables are linked, never adding one."""

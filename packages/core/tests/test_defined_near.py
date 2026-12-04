@@ -269,14 +269,17 @@ def test_a_distance_left_unstated_is_asked_never_defaulted_and_the_answer_used()
 
 
 def test_an_answer_says_a_distance_by_one_number_and_its_unit():
-    assert [answered_metres(t) for t in ("500", "500m", "0.5 km", "300미터", "1킬로미터")] == [
+    """In the unit asked (m) or by a unit symbol the knowledge measures in (METRES)."""
+    assert [answered_metres(t) for t in ("500", "500m", "0.5 km", "500 M", "1 km 이내")] == [
         500.0,
         500.0,
         500.0,
-        300.0,
+        500.0,
         1000.0,
     ]
     assert [answered_metres(t) for t in ("", "가까이", "300에서 500", "0m")] == [None] * 4
+    # A unit in a language's words is no symbol: not read, so asked again (no word list).
+    assert [answered_metres(t) for t in ("300미터", "1킬로미터")] == [None, None]
 
 
 def test_a_relation_on_a_figure_or_an_inner_query_is_refused():

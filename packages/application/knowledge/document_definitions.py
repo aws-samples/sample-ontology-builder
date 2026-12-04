@@ -23,7 +23,6 @@ case, and the context's need as any analysis decision's.
 
 import json
 import logging
-import re
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -58,7 +57,6 @@ from core.knowledge.document_definitions import (
     formulas,
     metrics_named,
     rebased,
-    said_at,
     shares_head,
     still_held,
     terms_against,
@@ -118,7 +116,11 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
                 document_id=document.id,
                 document_name=document.name,
                 i18n=_statement_forms(s, written),
+                **_shaped(s),
             )
+        elif held.negated is not None and (s.shape is None or s.shape.negated):
+            # The same words said again: turned around, or of no shape read, if either is.
+            held.negated = None if s.shape is None else True
         for concept in (entities[e].concept for e in s.entities if e in entities):
             if concept not in held.concepts:
                 held.concepts.append(concept)
@@ -128,6 +130,19 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
         if s.evidence.quote not in held.quotes and len(held.quotes) < 3:
             held.quotes.append(s.evidence.quote[:300])
     return list(found.values())
+
+
+def _shaped(statement: DocumentStatement) -> dict[str, Any]:
+    """A definition's shape fields from the statement it is read from (StatementShape):
+    none read (negated None) when its reading said no shape."""
+    shape = statement.shape
+    if shape is None:
+        return {}
+    return {
+        "negated": shape.negated,
+        "items": shape.items,
+        "complement_of": shape.complement_of,
+    }
 
 
 def own_key(snapshot: KnowledgeSnapshot, concept: str, iri: str) -> tuple[str, str, str] | None:
@@ -145,10 +160,6 @@ def own_key(snapshot: KnowledgeSnapshot, concept: str, iri: str) -> tuple[str, s
     return None
 
 
-# A word that turns a saying around: the instances it lists are not what it defines.
-_TURNED = ("제외", "빼", "아닌", "않", "외의", "나머지", "except", "exclud", "other than", "not ")
-
-
 def by_instances(
     snapshot: KnowledgeSnapshot, analysis: DocumentAnalysis, definition: DocumentDefinition
 ) -> DocumentDefinition:
@@ -156,8 +167,9 @@ def by_instances(
     structure, nor a metric or term it is held against): a statement defining its word by
     naming instances of one concept, each tied by that concept's own key (주요 장르: the
     categories Action, Comedy, Drama, Family) defines the word as those instances, its
-    key IN their values. One that turns around (제외, except), or names any instance not
-    so tied, is left as it was: the document's words, not a structure."""
+    key IN their values. One that turns around (its reading says it negated: 제외,
+    except), one of no shape read, or one naming any instance not so tied, is left as it
+    was: the document's words, not a structure."""
     if definition.structure or definition.metrics or definition.terms or not definition.word:
         return definition
     entities = {e.id: e for e in analysis.entities}
@@ -167,7 +179,7 @@ def by_instances(
             statement.text
         ) != prose(definition.meaning):
             continue
-        if any(t in statement.text.casefold() for t in _TURNED):
+        if statement.shape is None or statement.shape.negated:
             return definition
         for id in statement.entities:
             entity = entities.get(id)
@@ -201,26 +213,6 @@ def by_instances(
     )
 
 
-# What separates the figures a definition lists: a comma, a middle dot, 및/와/과, and.
-_LISTED = re.compile(r"\s*(?:[,\uff0c、·ㆍ]|\s및\s|(?<=[가-힣])(?:와|과)\s|\sand\s)\s*")
-# Where the list ends: the sentence's verb or its stop.
-_LIST_END = re.compile(r"(?:이다|입니다|이며|이고|으로|로\s|[.。;]|$)")
-# Before the list: the particle or mark that says the word is defined as it.
-_LIST_START = re.compile(r"^\s*(?:은|는|이란|란|이라|:|=|이|가)\s*")
-
-
-def _listed(defined: str, meaning: str) -> list[str]:
-    """The items a definition lists after its word (핵심 지표는 매출, 대여 건수, 미반납
-    건수이다: 매출, 대여 건수, 미반납 건수), as the document writes them."""
-    text = " ".join(meaning.split())
-    at = text.find(defined)
-    if at < 0:
-        return []
-    rest = _LIST_START.sub("", text[at + len(defined) :], count=1)
-    rest = _LIST_END.split(rest, maxsplit=1)[0]
-    return [p.strip(" '\"\u2018\u2019“”「」『』") for p in _LISTED.split(rest) if p.strip()]
-
-
 def by_members(
     snapshot: KnowledgeSnapshot,
     definition: DocumentDefinition,
@@ -230,18 +222,19 @@ def by_members(
     document defines by naming two or more figures (핵심 지표는 매출, 대여 건수, 미반납
     건수이다), each the one valid metric of its name or a definition of it the document
     reads whole (`siblings`: 미반납 건수, the rentals whose return date is empty). A question
-    saying the word asks for each. One that turns around (제외), or lists a word naming
-    no figure or several, is left as it was."""
+    saying the word asks for each. The items are those its reading listed (items); one
+    that turns around (negated: 제외), of no shape read, or listing a word naming no figure
+    or several, is left as it was."""
     if (
         definition.structure
         or definition.metrics
         or definition.terms
         or definition.usable
         or not definition.word
-        or any(t in definition.meaning.casefold() for t in _TURNED)
+        or definition.negated is not False
     ):
         return definition
-    items = _listed(" ".join(definition.word.split()), definition.meaning)
+    items = definition.items
     if len(items) < 2:
         return definition
     canon = canonical(snapshot)
@@ -262,8 +255,6 @@ def by_members(
     return definition.model_copy(update={"usable": True, "members": members})
 
 
-# Words that say a definition is the rest of another: 주요 장르를 제외한 나머지 장르.
-_THE_REST = ("제외", "나머지", "외의", "이외", "빼고", "except", "other than", "the rest")
 _OPPOSITE = {"in": "not in", "=": "!=", "not in": "in", "!=": "="}
 
 
@@ -273,31 +264,24 @@ def by_complement(
     siblings: Sequence[DocumentDefinition],
 ) -> DocumentDefinition:
     """`definition` read as the rest of another of the document's definitions, where
-    nothing read it whole: a word saying it is all but one the document reads as one
-    condition (기타 장르: 주요 장르를 제외한 나머지 장르; 주요 장르 the categories IN
-    Action, Comedy, Drama, Family), of the same kind of thing (the last word both end
-    with: 장르), read as that condition turned (NOT IN). One naming no such definition, or
-    several, is left as it was."""
-    # Read so before any structure the model gave it: the words say which definition it
-    # is the rest of, and the model's reading of it differs between analyses (2026-12-02:
+    nothing read it whole: a word its reading says is the rest of another
+    (complement_of: 기타 장르, 주요 장르를 제외한 나머지 장르) that the document reads as
+    one condition (주요 장르 the categories IN Action, Comedy, Drama, Family), read as that
+    condition turned (NOT IN). One naming no such definition, or several, is left as it
+    was."""
+    # Read so before any structure the model gave it: its reading says which definition it
+    # is the rest of, and the model's structure of it differs between analyses (2026-12-02:
     # one analysis kept no 기타 장르, and the question counted a category named 기타).
-    if (
-        definition.metrics
-        or definition.terms
-        or not definition.word
-        or not any(t in definition.meaning.casefold() for t in _THE_REST)
-    ):
+    if definition.metrics or definition.terms or not definition.word:
         return definition
-    head = definition.word.split()[-1]
+    if not definition.complement_of:
+        return definition
+    canon = canonical(snapshot)
+    rest = canon(definition.complement_of)
     named = [
         d
         for d in siblings
-        if d is not definition
-        and d.word
-        and d.usable
-        and d.structure
-        and d.word.split()[-1] == head
-        and said_at(snapshot, d.word, definition.meaning) is not None
+        if d is not definition and d.word and d.usable and d.structure and canon(d.word) == rest
     ]
     if len(named) != 1:
         return definition
@@ -947,7 +931,7 @@ def register(
         )
         if current is None or not (metrics or terms):
             _classify(registry.records, document.project_id, candidate.case_id, "source")
-            if held.pending or held.usable or held.named:
+            if held.pending or held.usable or held.named or held.read_as_words:
                 _keep_pending(registry.records, document.project_id, held)
                 kept.add(candidate.id)
             continue

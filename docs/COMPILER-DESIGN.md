@@ -644,7 +644,9 @@ REAL/FLOAT 조건값을 비교할 때에는 유한한 binary64 값이 binary32 �
    처음부터 plan이 답하고(phase 1은 `[spec.plan_only] <key>`로 거절했다), plan의 거절이나 실수가
    답이다(`not_answerable`, `plan_refused`, 뒤 경로로 넘기지 않음). phase 1이 아무 데서도 읽지
    않는 spec field는 plan 전용으로 등록됐거나 수치를 싣지 않는 것이어야 했다(test_plan_only,
-   phase 1과 함께 갔다). 첫 key: `over.inner_calendar`(Q1).
+   phase 1과 함께 갔다). 첫 key: `over.inner_calendar`(Q1). 지식에 따라 일부만 다르게 읽히는
+   구성은 `apart`로 그 일부만 붙잡는다: `join.via`는 두 끝 사이의 유일한 최단 관계를 고른 것이면
+   어느 경로든 묻지 않고 같은 조인을 타므로 붙잡지 않는다(2026-12-04, BIRD-Interact s2b).
    더하기 전에:
    - `mise run mutation --full`이 통과한다(모든 모듈이 기준선 이상, stale 동등 변이 없음).
    - between이나 window를 쓰는 모양은 plan 답에도 "고를 날짜가 없음" 재확인(1단계

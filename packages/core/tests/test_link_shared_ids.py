@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
 
 from core.analysis import link
-from core.analysis.link_declared import commented_candidates, referred
+from core.analysis.link_declared import commented_candidates, named_words, readings, referred
 from core.analysis.link_relationships import (
     PARENT_NAMED_ELSEWHERE,
     PARENTS_ALIKE,
@@ -132,7 +132,9 @@ def test_without_a_comment_the_parent_the_columns_name_points_at_is_the_vendor()
 
 def test_comments_are_read_as_the_source_writes_names():
     assert referred(COMMENT) == (None, "Vendor", "BusinessEntityID")
-    assert referred("Foreign key to StateProvince table.") == (None, "StateProvince", None)
+    # A table named alone is a word of the comment, read as a table only where the schema
+    # holds one of that name (commented_candidates).
+    assert "StateProvince" in named_words("Foreign key to StateProvince table.")
     assert referred("Foreign key to Purchasing.Vendor.BusinessEntityID") == (
         "Purchasing",
         "Vendor",
@@ -370,7 +372,8 @@ def test_a_schema_table_named_alone_is_read_as_one_never_as_table_and_column():
             (r.parent_table, r.pairs[0].parent) for r in commented_candidates([table], profiles)
         ]
 
-    assert referred("Foreign key to Purchasing.Vendor table.") == ("Purchasing", "Vendor", None)
+    # Read both ways; the schema says which it is (a purchasing table, no vendor column).
+    assert ("Purchasing", "Vendor", None) in readings("Foreign key to Purchasing.Vendor table.")
     assert proposed("Foreign key to Purchasing.Vendor table.") == [
         ("aw.purchasing_vendor", "vendor_id")
     ]

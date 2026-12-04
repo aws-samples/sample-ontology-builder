@@ -2,52 +2,63 @@
 이상", "14일 이상 미접속") that a spec holds nowhere: sent back once, as a spec that does
 not compile is.
 
-A number said with one of these words is a condition the person set; a spec reading the
-question holds it somewhere (a filter, a row set, a window, a bucket, a threshold), as
-a number. One it holds nowhere was dropped, and its figure is another population's
-(2026-11-28: a returning user's 14 days absent read as the metric's own definition).
-Numbers said otherwise (dates, periods, top N) are not read here: their own checks see
-them. Only said, never inferred: a condition worded without a number is not looked for.
+A number said with a comparison is a condition the person set; a spec reading the question
+holds it somewhere (a filter, a row set, a window, a bucket, a threshold), as a number. One
+it holds nowhere was dropped, and its figure is another population's (2026-11-28: a
+returning user's 14 days absent read as the metric's own definition). Which words are such
+a condition, and the number they compare, are the writer's to list (QuerySpec.stated, kind
+number: its words, and its value with its units multiplied out); each is checked to be the
+question's words, and its value is looked for in the rest of the spec, or is a measure's
+own (Measure.stated: the number its metric's reading is picked at). No word of the
+question is read here as a number, a unit or a comparison (dates, periods and a top N are
+not listed so: their own checks see them). Only said, never inferred: a condition worded
+without a number is not looked for.
 """
 
 import json
 import re
 
-from core.query.spec import QuerySpec
-
-_UNITS = {"만": 10_000, "천": 1_000, "억": 100_000_000}
-
-# A number, its Korean unit, a counter word, and the comparison it is said with.
-_CONDITION = re.compile(
-    r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*(만|천|억)?\s*"
-    r"(?:개|레벨|원|명|회|건|일|시간|분|%|퍼센트)?\s*"
-    r"(이상|이하|미만|초과|넘게|넘는|넘은)"
-)
+from core.query.plan.periods import said_in
+from core.query.spec import QuerySpec, Stated
 
 _NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?!\w)")
 
 
-def stated(question: str) -> list[tuple[str, float]]:
-    """Each condition the question states by a number: its words and its value."""
-    return [
-        (
-            match.group(0),
-            float(match.group(1).replace(",", "")) * _UNITS.get(match.group(2) or "", 1),
-        )
-        for match in _CONDITION.finditer(question)
-    ]
+def numbers(question: str, spec: QuerySpec) -> dict[int, Stated]:
+    """The conditions the writer listed as stated by a number in the question (QuerySpec.stated,
+    kind number, a value written), by their places in the list: those whose words are the
+    question's (said_in). The one check of a number's quote; every reader of a stated number
+    reads these (a measure's threshold by its places, metric_choice.said_quantities)."""
+    return {
+        place: s
+        for place, s in enumerate(spec.stated)
+        if s.kind == "number" and s.value is not None and said_in(s.quote, question)
+    }
 
 
 def dropped(question: str, spec: QuerySpec) -> list[str]:
-    """The stated conditions whose value the spec holds nowhere (as any number in it)."""
-    conditions = stated(question)
+    """The stated conditions whose value the spec holds nowhere (as any number in it, its
+    list of what the question states and its measures' places in that list aside). A number
+    a measure compares its own column with (Measure.stated) is that measure's: its reading
+    holds it (metric_choice.threshold_choice)."""
+    conditions = numbers(question, spec)
     if not conditions or not spec.answerable:
         return []
-    held = {
-        float(found)
-        for found in _NUMBER.findall(json.dumps(spec.model_dump(mode="json"), ensure_ascii=False))
+    written = spec.model_dump(mode="json", exclude={"stated"})
+    measures = [*written["measures"], *((written["over"] or {}).get("measures") or [])]
+    for measure in measures:
+        del measure["stated"]
+    held = {float(found) for found in _NUMBER.findall(json.dumps(written, ensure_ascii=False))}
+    of_measures = {
+        place
+        for m in (*spec.measures, *(spec.over.measures if spec.over else ()))
+        for place in m.stated
     }
-    return [words for words, value in conditions if value not in held]
+    return [
+        s.quote
+        for place, s in conditions.items()
+        if place not in of_measures and s.value not in held
+    ]
 
 
 def repair(missing: list[str]) -> str:

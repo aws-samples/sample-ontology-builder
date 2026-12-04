@@ -180,7 +180,10 @@ def test_without_a_period_a_figure_of_two_dates_takes_none():
 def test_audit_clock_is_not_an_implicit_performance_date_but_can_be_named():
     modified = table(
         "dw.entries",
-        [column("id", "bigint", "identifier"), column("last_update", "timestamp", "time")],
+        [
+            column("id", "bigint", "identifier"),
+            column("last_update", "timestamp", "time", time_sense="record_keeping"),
+        ],
         role="dimension",
     )
     metric = MetricKnowledge(
@@ -225,7 +228,7 @@ def test_creation_dates_remain_available_when_audit_dates_are_also_present():
         "dw.entries",
         [
             column("id", "bigint", "identifier"),
-            column("last_update", "timestamp", "time"),
+            column("last_update", "timestamp", "time", time_sense="record_keeping"),
             column("create_date", "date", "time"),
         ],
         role="dimension",

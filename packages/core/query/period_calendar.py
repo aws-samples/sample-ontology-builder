@@ -7,7 +7,8 @@ that the sales table does not join, is a guess said as a figure. The writer says
 the period's words as its own reading (`assumed_terms`), pointing at that column, and writes days
 instead of reading it.
 
-So a stated period whose words name such a calendar, or that the writer read through a column it
+So a stated period the writer says is of such a calendar (Period.calendar "defined", its words its
+reading: no list of words for a fiscal year is matched), or that the writer read through a column it
 does not read, has days no one stated: read once more, told to filter on the column defining it or
 ask back; written so again, asked back here. What defines it for the question is a project term the
 spec used (one the knowledge holds: a name the writer lists that no term has defines nothing), what
@@ -15,7 +16,6 @@ the person said when asked (`answered`): read as they say, never asked again, or
 when the question writes both whole ("회계연도 2013년(2013-04-01~2014-03-31)").
 """
 
-import re
 from typing import Any
 
 from core.knowledge.labels import labelled
@@ -24,14 +24,6 @@ from core.knowledge.semantics import _norm
 from core.query.asked_words import asked
 from core.query.relative_days import wrote_days
 from core.query.spec import Clarification, QuerySpec
-
-# Words naming a year (or its parts) a business counts its own way: a fiscal or business
-# year, in the languages questions are asked in. A civil year, month or quarter is not.
-_OWN_CALENDAR = re.compile(
-    r"회계\s*(?:연도|년도|년|분기|반기|월)?|사업\s*(?:연도|년도)|"
-    r"\bfiscal\b|\bFY\s*'?\d|\bFQ\s*\d|会計|年度",
-    re.IGNORECASE,
-)
 
 SENT_BACK = (
     "기간 '{quote}'은(는) 질문이 날짜로 말하지 않았습니다: 데이터나 프로젝트가 정의하는 "
@@ -137,7 +129,7 @@ def calendar_guessed(
     if _defined(snapshot, spec, quote, answered):
         return None
     unread = _unread(snapshot, spec, quote)
-    if not unread and not _OWN_CALENDAR.search(quote):
+    if not unread and spec.period.calendar != "defined":
         return None
     columns = _labels(snapshot, unread)
     return SENT_BACK.format(

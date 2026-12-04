@@ -8,18 +8,17 @@ from datetime import UTC, datetime
 from core.analysis.family_metrics import align_family_metrics
 from core.analysis.interpret import (
     FORBIDDEN_USE,
+    FORBIDDEN_USE_UNQUOTED,
     MIXED_OPERATIONS,
     UNEXPRESSED_CONDITION,
     ColumnMeaning,
     Filter,
     InterpretationResult,
     Metric,
+    Outcomes,
     TableInterpretation,
     check,
-    evidence,
 )
-from core.analysis.metric_validity import forbidden_uses
-from core.analysis.outcomes import operations, outcome_values
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.knowledge.assemble import assemble
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
@@ -102,6 +101,20 @@ def _count(name: str, values: list[str] | None = None, **fields) -> Metric:
     )
 
 
+# The device state's operations as the model reads them: setting up (a success and a
+# failure), locking (a success); a push not sent is of no operation the column has both of.
+STATE = ColumnMeaning(
+    column="state",
+    label="상태",
+    description="",
+    role="code",
+    outcomes=[
+        Outcomes(operation="설정", success=["SETUP_DONE"], failure=["SETUP_ERR"]),
+        Outcomes(operation="잠금", success=["LOCKED"]),
+    ],
+)
+
+
 def _interpretation(*metrics: Metric, columns: list[ColumnMeaning] | None = None):
     return TableInterpretation(
         description="",
@@ -109,7 +122,7 @@ def _interpretation(*metrics: Metric, columns: list[ColumnMeaning] | None = None
         grain="",
         grain_columns=["device_id", "base_dt"],
         concepts=[],
-        columns=columns or [],
+        columns=[STATE] if columns is None else columns,
         metrics=list(metrics),
     )
 
@@ -121,53 +134,21 @@ def _problems(interpretation: TableInterpretation, table: Table | None = None) -
     return found
 
 
-def test_each_operation_is_its_own_outcome_set_by_category_or_by_the_labels_words():
-    for category in (True, False):
-        labels = _labels(category)
-        found, unknown = operations([], labels)
-        assert [(o.success, o.failure) for o in found] == [
-            (["SETUP_DONE"], ["SETUP_ERR"]),
-            (["LOCKED"], []),
-        ]
-        # A failure of a word of its own, with several operations: of none known.
-        assert unknown == ["SEND_ERR"]
-        # Only the operation with both a success and a failure has a rate.
-        assert outcome_values([], labels) == [
-            {"operation": "설정", "success": ["SETUP_DONE"], "failure": ["SETUP_ERR"]}
-        ]
-    # Unlabelled codes say their operation in their own words; a bare one says none.
-    found, unknown = operations(["LockSuccess", "PushFailed", "SyncOk", "SyncFailed", "Failed"])
-    assert [(o.name, o.success, o.failure) for o in found] == [
-        ("Lock", ["LockSuccess"], []),
-        ("Sync", ["SyncOk"], ["SyncFailed"]),
-    ]
-    assert unknown == ["PushFailed", "Failed"]
-
-
 def test_failure_reasons_are_no_operations_of_their_own():
     """A failure saying why (a timeout, too little balance) is one
     of the operation's failures, so a success rate over them mixes nothing."""
-    found, unknown = operations(["SUCCESS", "TIMEOUT_ERROR", "NETWORK_ERROR", "FAILED"])
-    assert [(o.success, o.failure) for o in found] == [
-        (["SUCCESS"], ["TIMEOUT_ERROR", "NETWORK_ERROR", "FAILED"])
-    ]
-    assert unknown == []
     reasons = {
         "P0": SourceValueLabel(meaning="결제 성공"),
         "P1": SourceValueLabel(meaning="잔액 부족 실패"),
         "P2": SourceValueLabel(meaning="카드 한도 초과 실패"),
     }
-    assert outcome_values([], reasons) == [
-        {"operation": "결제", "success": ["P0"], "failure": ["P1", "P2"]}
-    ]
-    by_category = {
-        "OK": SourceValueLabel(meaning="성공"),
-        "E1": SourceValueLabel(meaning="실패", category="timeout"),
-        "E2": SourceValueLabel(meaning="실패", category="auth"),
-    }
-    assert outcome_values([], by_category) == [
-        {"operation": "", "success": ["OK"], "failure": ["E1", "E2"]}
-    ]
+    paid = ColumnMeaning(
+        column="state",
+        label="결제 상태",
+        description="",
+        role="code",
+        outcomes=[Outcomes(operation="결제", success=["P0"], failure=["P1", "P2"])],
+    )
     table = _table().model_copy(
         update={
             "columns": [
@@ -179,15 +160,27 @@ def test_failure_reasons_are_no_operations_of_their_own():
     rate = _interpretation(
         _count("pay_rate", ["P0"], divide_by="paid_or_failed"),
         _count("paid_or_failed", ["P0", "P1", "P2"]),
+        columns=[paid],
     )
     assert _problems(rate, table) == {}
 
 
-def test_the_interpretation_sees_the_outcomes_by_operation():
-    [state] = [c for c in evidence(_table(), PROFILE, [], {})["columns"] if c["name"] == "state"]
-    assert state["outcome_values"] == [
-        {"operation": "설정", "success": ["SETUP_DONE"], "failure": ["SETUP_ERR"]}
-    ]
+def test_an_outcome_value_the_column_does_not_hold_is_an_issue_of_the_column():
+    said = STATE.model_copy(
+        update={"outcomes": [Outcomes(operation="설정", success=["SETUP_DONE"], failure=["X"])]}
+    )
+    issues = check(_interpretation(columns=[said]), _table(), PROFILE)
+    assert [(i.where, i.problem) for i in issues] == [("column state", "state에 없는 결과 값 'X'")]
+    twice = STATE.model_copy(
+        update={
+            "outcomes": [
+                Outcomes(operation="설정", success=["SETUP_DONE"], failure=["SETUP_ERR"]),
+                Outcomes(operation="잠금", success=["SETUP_DONE"]),
+            ]
+        }
+    )
+    issues = check(_interpretation(columns=[twice]), _table(), PROFILE)
+    assert [i.problem for i in issues] == ["결과 값이 둘 이상에 적힘: SETUP_DONE"]
 
 
 def test_a_rate_stays_within_one_operation():
@@ -201,10 +194,19 @@ def test_a_rate_stays_within_one_operation():
         _count("success_rate", ["SETUP_DONE", "LOCKED"], divide_by="finished"),
         _count("finished", ["SETUP_DONE", "LOCKED", "SETUP_ERR", "SEND_ERR"]),
     )
-    for category in (True, False):
-        problems = _problems(mixed, _table(category))
-        named = f"{MIXED_OPERATIONS}: state (설정, 잠금)"
-        assert problems == {"success_rate": [named], "finished": [named]}
+    problems = _problems(mixed, _table())
+    named = f"{MIXED_OPERATIONS}: state (설정, 잠금)"
+    assert problems == {"success_rate": [named], "finished": [named]}
+    # The model's reading decides, not the code table's words: read as one operation,
+    # nothing is mixed.
+    one = STATE.model_copy(
+        update={
+            "outcomes": [
+                Outcomes(success=["SETUP_DONE", "LOCKED"], failure=["SETUP_ERR", "SEND_ERR"])
+            ]
+        }
+    )
+    assert _problems(mixed.model_copy(update={"columns": [one]})) == {}
     # The numerator in one, the denominator in another.
     across = _interpretation(
         _count("rate", ["LOCKED"], divide_by="setup_finished"),
@@ -264,15 +266,9 @@ def test_a_metric_needing_a_comparison_of_two_columns_is_not_published_valid():
 
 
 def test_a_use_the_description_forbids_makes_the_metric_invalid():
-    assert forbidden_uses("최신 여부 판단에 쓰면 안 된다") == ["최신"]
-    assert forbidden_uses("Do not use for billing.") == ["billing"]
-    assert forbidden_uses("最新の判定には使わないこと") == ["最新"]
-    # A clause naming what is meant forbids nothing.
-    assert forbidden_uses("결제 금액 합. 매출로 사용하면 안 되는 환불 건은 제외") == []
-    assert forbidden_uses("사용 금지") == [""]
-    assert forbidden_uses("기기의 패치 수준") == []
-
-    def on_patch(label: str, synonyms: list[str] | None = None) -> Metric:
+    def on_patch(
+        label: str, synonyms: list[str] | None = None, forbidden_by: str | None = None
+    ) -> Metric:
         return Metric(
             name="patched_devices",
             label=label,
@@ -282,15 +278,22 @@ def test_a_use_the_description_forbids_makes_the_metric_invalid():
             target_column="device_id",
             filters=[Filter(column="patch_level", op="is not null", value="")],
             time_column="base_dt",
+            forbidden_by=forbidden_by,
         )
 
-    # The source's description of a column the metric reads.
+    # The source's description of a column the metric reads, quoted by the model.
     warning = "패치 수준. 최신 여부 판단에 쓰면 안 된다"
     source = _table(description=warning)
-    problems = _problems(_interpretation(on_patch("최신 패치 단말 수")), source)
+    quoted = "최신 여부 판단에 쓰면 안 된다"
+    problems = _problems(
+        _interpretation(on_patch("최신 패치 단말 수", forbidden_by=quoted)), source
+    )
     assert problems["patched_devices"] == [f"{FORBIDDEN_USE}: {warning}"]
-    # A use the metric is not about: the warning is the column's, not this metric's.
+    # A use the metric is not about: the model quotes nothing, the metric stands.
     assert _problems(_interpretation(on_patch("패치 기록 단말 수")), source) == {}
+    # A quote no text the metric reads holds is a problem too: never taken on its word.
+    made_up = _problems(_interpretation(on_patch("최신 패치 단말 수", forbidden_by="쓰지 말 것")))
+    assert [p.split(":")[0] for p in made_up["patched_devices"]] == [FORBIDDEN_USE_UNQUOTED]
     # The interpretation's own description of the column, in English.
     described = [
         ColumnMeaning(
@@ -301,11 +304,23 @@ def test_a_use_the_description_forbids_makes_the_metric_invalid():
         )
     ]
     problems = _problems(
-        _interpretation(on_patch("devices", ["latest patched devices"]), columns=described)
+        _interpretation(
+            on_patch(
+                "devices",
+                ["latest patched devices"],
+                forbidden_by="not  to be used for latest checks.",
+            ),
+            columns=described,
+        )
     )
     assert [p.split(":")[0] for p in problems["patched_devices"]] == [FORBIDDEN_USE]
     # The metric's own unknowns saying it must not be used for what it is named after.
-    itself = _count("newest", label="최신 패치 단말 수", unknowns=["최신 여부에 쓰면 안 된다"])
+    itself = _count(
+        "newest",
+        label="최신 패치 단말 수",
+        unknowns=["최신 여부에 쓰면 안 된다"],
+        forbidden_by="최신 여부에 쓰면 안 된다",
+    )
     assert [p.split(":")[0] for p in _problems(_interpretation(itself))["newest"]] == [
         FORBIDDEN_USE
     ]
@@ -345,6 +360,7 @@ def test_a_metric_carried_to_a_family_member_is_checked_there():
             interpretation=mixed,
             issues=check(mixed, tables[0], PROFILE),
         ),
+        # The member's state read as the other's: a family's columns are one schema.
         "db.devices_eu": InterpretationResult(
             database="db",
             table="devices_eu",
@@ -446,10 +462,18 @@ def test_an_operation_is_read_from_the_screen_label_not_a_sentence_naming_severa
         code: SourceValueLabel(meaning=meaning, display=display)
         for code, (meaning, display) in SENTENCES.items()
     }
-    # One rate per action: the configuration's, never with the lock's success beside it.
-    assert outcome_values([], labels) == [
-        {"operation": "Configured", "success": ["SetupSuccess"], "failure": ["SetupFailed"]}
-    ]
+    # One rate per action, as the model read the screen labels: the configuration's,
+    # never with the lock's success beside it.
+    read = ColumnMeaning(
+        column="state",
+        label="상태",
+        description="",
+        role="code",
+        outcomes=[
+            Outcomes(operation="Configured", success=["SetupSuccess"], failure=["SetupFailed"]),
+            Outcomes(operation="Locked", success=["Locked"]),
+        ],
+    )
     table = Table(
         database="db",
         name="devices",
@@ -462,6 +486,7 @@ def test_an_operation_is_read_from_the_screen_label_not_a_sentence_naming_severa
     mixed = _interpretation(
         _count("config_success_rate_finished", ["SetupSuccess", "Locked"], divide_by="finished"),
         _count("finished", ["SetupSuccess", "Locked", "SetupFailed", "Failed"]),
+        columns=[read],
     )
     problems = _problems(mixed, table)
     assert set(problems) == {"config_success_rate_finished", "finished"}
@@ -469,5 +494,6 @@ def test_an_operation_is_read_from_the_screen_label_not_a_sentence_naming_severa
     one = _interpretation(
         _count("config_success_rate", ["SetupSuccess"], divide_by="configured_or_failed"),
         _count("configured_or_failed", ["SetupSuccess", "SetupFailed"]),
+        columns=[read],
     )
     assert _problems(one, table) == {}
