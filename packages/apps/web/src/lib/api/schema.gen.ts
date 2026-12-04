@@ -12828,8 +12828,9 @@ export interface components {
         /**
          * Refusal
          * @description Why a spec was not answered: a code of query/refusals.py and its values, for the
-         *     screen to say in the person's language (the answer's `message` is its Korean words,
-         *     what a release that does not know the code shows).
+         *     screen to say in the person's language (the answer's `message` says it in the reader's,
+         *     answer.answer: what a release that does not know the code shows, and what a reader of
+         *     the API, MCP or the agent chat reads).
          */
         Refusal: {
             /** Code */

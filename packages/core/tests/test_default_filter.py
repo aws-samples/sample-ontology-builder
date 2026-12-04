@@ -795,6 +795,25 @@ def test_through_the_answer_a_figure_the_default_cannot_reach_is_never_answered_
     assert OURS in given.message
 
 
+def test_a_figure_the_default_cannot_reach_is_refused_in_the_question_s_language():
+    from test_query import FakeModel
+
+    from core.query.answer import answer
+    from core.query.refusals import to_person
+
+    known = _regions(ours(refers=[_refer(REGION_A)]))
+    written = _each_region().model_dump(mode="json", exclude={"defaulted", "combined"})
+    given = answer(
+        "Devices by region", known, client=FakeModel(written), model_id="m",
+        run_sql=lambda *_: QueryResult(["a", "b"], [["3", "4"]], 0), today=T,
+    )  # fmt: skip
+    assert given.refusal is not None and given.refusal.code == "across.unreachable"
+    # The refusal as the English screen says it; the default it was refused by stays the
+    # answer's note, said by its code.
+    assert given.message == to_person("across.unreachable", given.refusal.params, "en")
+    assert _codes(given) == ["scope.default_filter_unreached"]
+
+
 def test_a_spec_refused_by_its_default_passes_to_a_later_path_that_holds_it():
     known = _regions(ours(refers=[_refer(REGION_A)]))
     written = _each_region().model_dump(mode="json", exclude={"defaulted", "combined"})
