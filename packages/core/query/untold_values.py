@@ -62,8 +62,11 @@ def _said(value: str, texts: Iterable[str]) -> bool:
     wanted = _folded(value).strip()
     if not wanted:
         return True
-    before = "" if _UNSPACED.match(wanted[0]) else r"(?<![\w])"
-    after = "" if _UNSPACED.match(wanted[-1]) else r"(?![\w])"
+    # A letter of those scripts beside it is what attaches to it ('LIC-0002의'): only a
+    # letter of a spaced script continues a word ('Low' is not said by 'Lower').
+    spaced = r"[^\W" + _UNSPACED.pattern[1:-1] + "]"
+    before = "" if _UNSPACED.match(wanted[0]) else rf"(?<!{spaced})"
+    after = "" if _UNSPACED.match(wanted[-1]) else rf"(?!{spaced})"
     pattern = re.compile(before + re.escape(wanted) + after)
     return any(pattern.search(_folded(t)) for t in texts)
 
@@ -106,6 +109,21 @@ class Given:
     _numbers: frozenset[float] = field(default=frozenset(), repr=False)
     # Each code dictionary's names of its codes (CodeDomain.values), by its id.
     _names: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
+    # The knowledge it was given, and which of its columns another column names.
+    _snapshot: KnowledgeSnapshot | None = field(default=None, repr=False, compare=False)
+    _named: dict[tuple[str, str], bool] = field(default_factory=dict, repr=False, compare=False)
+
+    def named(self, table: TableKnowledge, column: ColumnKnowledge) -> bool:
+        """Whether another column names each value of `column` (its table's names, a
+        table it joins to, its code list's label column): a value of it is the named
+        thing's code, checked against the name by code_values, never by its letters."""
+        from core.query.code_values import named_code
+
+        key = (table.id, column.name)
+        if key not in self._named:
+            known = self._snapshot is not None and named_code(self._snapshot, *key)
+            self._named[key] = known
+        return self._named[key]
 
     def says(self, column: ColumnKnowledge, value: str) -> bool:
         """Whether a text value of `column` is said: by its letters, or by its label (its
@@ -136,7 +154,7 @@ def given(snapshot: KnowledgeSnapshot, question: str, told: Iterable[str] = ()) 
 
     texts = tuple(_told(snapshot, question, told))
     names = {d.id: d.values for d in snapshot.code_domains if d.values}
-    return Given(question, texts, frozenset(n for t in texts for n in numbers(t)), names)
+    return Given(question, texts, frozenset(n for t in texts for n in numbers(t)), names, snapshot)
 
 
 @dataclass(frozen=True)
@@ -156,12 +174,17 @@ class Kept:
 def untold_in(given: Given, kept: Iterable[Kept]) -> list[str]:
     """Each text value a column itself is kept by (=, !=, IN, NOT IN) that nothing given
     says, as `table.column = 'value'`, in the order written. A column that keeps the
-    partitions or the time is not read (a period is its own check's)."""
+    partitions or the time is not read (a period is its own check's), nor one another
+    column names (a code read by its name: code_values checks it against the name)."""
     said: list[str] = []
     for k in kept:
         if not k.direct or k.op not in _KEEPS:
             continue
-        columns = [(t, c) for t, c in k.columns if not c.partition_key and not is_time(c)]
+        columns = [
+            (t, c)
+            for t, c in k.columns
+            if not c.partition_key and not is_time(c) and not given.named(t, c)
+        ]
         if not columns:
             continue
         for value in k.texts:

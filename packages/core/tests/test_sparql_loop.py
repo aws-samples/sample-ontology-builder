@@ -151,8 +151,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # (hardcoding audit A20-A23, A32, A33, A36). Repinned 2026-12-04: the measure's
         # threshold numbers folded into stated's numbered conditions (one list, not two).
         # Repinned 2026-12-04 at its merge with the order a question asks (top.measure,
-        # sort), the measures kept in the question's column order.
-        == "06b31f1b8296903d89a07f76a4fe694ead233073e267db618c4175f97dfcf7f7"
+        # sort), the measures kept in the question's column order. Repinned 2026-12-04:
+        # `restricting`, the question's words narrowing its rows, held to the spec's
+        # conditions (query/restricting_words.py), a word nothing defines asked back.
+        == "fc5256efe5ca131995484d9612ecf2df0181302ea1625661fc8ace91e401d746"
     )
 
 
@@ -178,11 +180,13 @@ def test_a_plain_refusal_is_taken_at_once():
 
 def test_the_reason_is_asked_before_the_verdict():
     # What the question asks the result to show is recorded before the SPARQL showing it
-    # (query/asked_outputs.py).
+    # (query/asked_outputs.py), and the words narrowing its rows before the SPARQL keeping
+    # them (query/restricting_words.py).
     assert list(SparqlAnswer.model_json_schema()["properties"]) == [
         "reason",
         "answerable",
         "outputs",
+        "restricting",
         "sparql",
         "undefined",
         "time_axis",

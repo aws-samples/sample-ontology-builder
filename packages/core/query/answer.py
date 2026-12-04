@@ -1058,7 +1058,12 @@ def _spec_path(
             update={"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}
         ), failure
 
+    unsaid_spent = 0
     for attempt in itertools.count():
+        # The readings spent on corrections, the one a value or a restricting word nothing
+        # given says took aside (untold_values, restricting_words): it takes no other
+        # check's turn, each still sends its reading back once.
+        tries = attempt - unsaid_spent
         if not state.can_read(attempt):
             break
         on_step("retry" if attempt else "interpret")
@@ -1085,7 +1090,7 @@ def _spec_path(
                 question, error.code, membership_writer=engine.name == "llm_membership"
             ):
                 return stop_membership(held_membership)
-            if attempt or not error.raw:
+            if tries or not error.raw:
                 if state.doubted:
                     return state.doubted
                 from core.query.record_source import REQUIRED, public_message
@@ -1138,7 +1143,7 @@ def _spec_path(
         ):
             from core.query.record_source import FORBIDDEN, MISSING, REQUIRED, public_message
 
-            if attempt:
+            if tries:
                 message = public_message(REQUIRED)
                 return result.model_copy(
                     update={"message": message, "spec": spec, "refusal": _refusal(REQUIRED, {})}
@@ -1178,6 +1183,9 @@ def _spec_path(
                     *([restricting_words.sent_back(unread, ASK_CLARIFY)] if unread else []),
                 ]
                 state = replace(state, failed=(spec, "\n".join(repairs)), why="compile")
+                if not lost and not told_lost:
+                    unsaid_spent = 1
+                    state = replace(state, readings=state.readings + 1)
                 continue
         if (
             fresh is not None
@@ -1201,7 +1209,7 @@ def _spec_path(
         spec = canonical_tables(spec, state.snapshot.table_aliases)
         service = requested_service(state.snapshot, question, chosen)
         if service is not None and (service_mismatch := service.mismatch(state.snapshot, spec)):
-            if attempt:
+            if tries:
                 from core.query.asked_words import asked as asked_words
 
                 message = asked_words(
@@ -1242,7 +1250,7 @@ def _spec_path(
             # year, no quote of its words): code's to find, never the model's
             # (relative_days). Read once more, naming its kind; read so twice, not answered
             # here: the days would be the model's.
-            if attempt:
+            if tries:
                 if state.doubted:
                     return state.doubted
                 unstated = note("period.unstated")
@@ -1257,7 +1265,7 @@ def _spec_path(
             # A fiscal year or another calendar the data or the project defines, written
             # as days by the writer's own convention (period_calendar): read once more,
             # told to filter on the column defining it or ask back; so again, asked back.
-            if attempt:
+            if tries:
                 result.spec = spec
                 return _asked_back(result, state.snapshot, calendar_asked(state.snapshot, spec))
             state = replace(state, failed=(spec, guessed), why="calendar")
@@ -1309,7 +1317,7 @@ def _spec_path(
 
             scope = resolved_clarification(state.snapshot, question, spec.clarify, chosen)
             if scope:
-                if not attempt:
+                if not tries:
                     state = replace(state, failed=(spec, scope), why="compile")
                     continue
                 # The same resolved question is not a new request for user input.
@@ -1327,7 +1335,7 @@ def _spec_path(
             not spec.answerable
             and not splits
             and spec.clarify
-            and not attempt
+            and not tries
             and (settled := resolved_by_value(state.snapshot, question, spec, probe))
         ):
             state = replace(state, failed=(spec, settled), why="compile")
@@ -1414,7 +1422,7 @@ def _spec_path(
             state,
             spec,
             made,
-            attempt=attempt,
+            attempt=tries,
             replayed=authored.replayed,
             refused_by_default=refused_by_default,
             ambiguous=partial(_ambiguous_path, result, state.snapshot),
@@ -1513,7 +1521,7 @@ def _spec_path(
             spec,
             rows,
             question,
-            attempt=attempt,
+            attempt=tries,
             unavailable=unavailable,
             quoted_absent=partial(_quoted_absent, state.snapshot, spec, question, probe),
             picked_none=partial(
@@ -1575,7 +1583,7 @@ def _spec_path(
             label, value = constant
             kept = note("answer.constant_figure_kept", measure=label, value=value)
             found = found.model_copy(update={"notes": [*found.notes, kept]})
-            if not attempt:
+            if not tries:
                 # Read once more (never refused): a condition or window that tells no rows
                 # apart leaves a figure so. The first answer stands if the second fails.
                 state = replace(state, doubted=(found, None))
@@ -1597,7 +1605,7 @@ def _spec_path(
             spec,
             found,
             doubt,
-            attempt=attempt,
+            attempt=tries,
             relationship_refusal=lambda: _refusal("review.relationship_unconfirmed", {}),
             diagnostic=_DOUBTED.format(problem=verdict.problem),
         )
