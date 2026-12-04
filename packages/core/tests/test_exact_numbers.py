@@ -242,3 +242,95 @@ def test_the_sql_path_runs_its_filter_on_the_value_and_rounds_as_decimals():
         today=date(2026, 9, 30),
     )  # fmt: skip
     assert sent and "amt > 8.0" in sent[0] and "FORMAT('%.14e', amt)" in sent[0]
+
+
+# Two decimals each: x's 0.10 + 0.20 is y's 0.30 + 0.00, though as doubles 0.1 + 0.2 is
+# 0.30000000000000004; z's is below both.
+PARTS = snapshot(
+    [
+        table(
+            "lab.parts",
+            [
+                column("part", "string", "identifier"),
+                column("a", "decimal(10,2)", "measure"),
+                column("b", "decimal(10,2)", "measure"),
+                column("n", "bigint", "measure"),
+            ],
+        )
+    ]
+)
+PART_ROWS = {"lab.parts": [("x", 0.10, 0.20, 1), ("y", 0.30, 0.00, 1), ("z", 0.05, 0.05, 1)]}
+SUMMED = "WITH s AS (SELECT part, CAST(a AS DOUBLE) + CAST(b AS DOUBLE) AS v FROM lab.parts) "
+
+
+def ran_parts(sql: str) -> list[tuple]:
+    return _ran(loaded(PARTS, PART_ROWS), exact_numbers(sql, PARTS))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # A rank over a CTE's sum taken in DOUBLE.
+        f"{SUMMED}SELECT part, RANK() OVER (ORDER BY v DESC) AS r FROM s ORDER BY v DESC, part",
+        # The sum written in the window and in the query's ORDER BY, cast to DOUBLE or REAL.
+        "SELECT part, RANK() OVER (ORDER BY CAST(a AS DOUBLE) + CAST(b AS DOUBLE) DESC) AS r "
+        "FROM lab.parts ORDER BY CAST(a AS REAL) + CAST(b AS REAL) DESC, part",
+        # Quotients added in DOUBLE: no cast to drop, the value is its 15 digits.
+        "WITH s AS (SELECT part, a / n + b / n AS v FROM lab.parts) "
+        "SELECT part, RANK() OVER (ORDER BY v DESC) AS r FROM s ORDER BY r, part",
+    ],
+)
+def test_equal_decimals_computed_in_double_rank_as_one(sql):
+    assert ran_parts(sql) == [("x", 1), ("y", 1), ("z", 3)]
+
+
+def test_an_order_by_an_output_computed_in_double_keeps_the_tie():
+    sql = "SELECT part, a / n + b / n AS v FROM lab.parts ORDER BY v DESC, part DESC"
+    assert [row[0] for row in ran_parts(sql)] == ["y", "x", "z"]
+
+
+def test_a_sum_of_decimals_cast_to_double_is_read_exact_where_it_orders_and_compares():
+    sql = (
+        "SELECT part, RANK() OVER (PARTITION BY n ORDER BY CAST(a AS DOUBLE) - CAST(b AS "
+        "DOUBLE)) AS r FROM lab.parts WHERE CAST(a AS DOUBLE) + CAST(b AS DOUBLE) <= 0.3"
+    )
+    tree = sqlglot.parse_one(exact_numbers(sql, PARTS), read="trino")
+    window = tree.find(exp.Window)
+    assert window is not None and not list(window.find_all(exp.Cast, exp.Format))
+    assert not list(tree.args["where"].find_all(exp.Cast, exp.Format))
+    assert sorted(ran_parts(sql)) == [("x", 1), ("y", 3), ("z", 2)]
+
+
+def test_a_value_computed_in_double_is_compared_at_its_fifteen_digits():
+    sql = f"{SUMMED}SELECT part FROM s WHERE v <= 0.3 AND v BETWEEN 0.3 AND 1 ORDER BY part"
+    assert ran_parts(sql) == [("x",), ("y",)]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # The data's own DOUBLE, read as it is: no figure computed.
+        "SELECT probe, RANK() OVER (ORDER BY score) AS r FROM lab.readings ORDER BY score",
+        # A figure shown, not read.
+        "SELECT probe, CAST(price AS DOUBLE) + 1 AS p FROM lab.readings",
+        # An equality is no reader here.
+        "SELECT probe FROM lab.readings WHERE CAST(price AS DOUBLE) + CAST(price AS DOUBLE) = 2",
+    ],
+)
+def test_a_value_not_computed_or_not_read_is_left_as_written(sql):
+    assert exact_numbers(sql, READINGS) == sql
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"{SUMMED}SELECT part, RANK() OVER (ORDER BY v DESC) AS r FROM s ORDER BY v DESC, part",
+        "SELECT part, RANK() OVER (ORDER BY CAST(a AS DOUBLE) + CAST(b AS DOUBLE) DESC) AS r "
+        "FROM lab.parts ORDER BY 2, part",
+        f"{SUMMED}SELECT part, ROUND(v, 1) AS shown FROM s WHERE v > 0.1 ORDER BY shown",
+        "SELECT part, (a + b) / n AS v FROM lab.parts WHERE (a + b) / n > 0.1 ORDER BY v",
+    ],
+)
+def test_exact_ties_are_their_own_fixed_point(sql):
+    once = exact_numbers(sql, PARTS)
+    assert exact_numbers(once, PARTS) == once

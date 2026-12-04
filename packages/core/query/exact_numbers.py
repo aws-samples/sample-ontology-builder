@@ -21,6 +21,11 @@ So, before the SQL runs:
 - A division of exact numbers (integers, decimals) and an average of decimals are taken
   in DOUBLE where the quotient is a value: not where its whole part is meant (a grouping
   key, FLOOR, %, an integer cast, a function's argument).
+- A value compared, ordered or partitioned by keeps the ties its exact numbers make: a
+  sum or a difference of decimals or integers the SQL casts to DOUBLE or REAL is read
+  without those casts (the exact sum: 0.10 + 0.20 is 0.30 + 0.00), and any other value
+  computed in DOUBLE at its 15 significant digits, so that two equal decimals computed
+  apart in their last binary digits rank, sort and compare as one.
 
 SQL that does not parse, or holds none of these, is returned as it was.
 """
@@ -158,7 +163,7 @@ def _joined(kinds: list[str | None]) -> str | None:
     return DECIMAL if DECIMAL in kinds else INTEGER
 
 
-class _Kinds:
+class NumberKinds:
     """Each numeric expression's kind, a column read through the scope it is in: a table's
     column by its type, a CTE's or a subquery's by what it computes."""
 
@@ -278,6 +283,22 @@ class _Kinds:
         present = [v for v in values if v is not None and not isinstance(_bare(v), exp.Null)]
         return _joined([self.kind(v, depth + 1) for v in present]) if present else None
 
+    def computed(self, node: exp.Expr | None, depth: int = 0) -> bool:
+        """Whether a value is computed (arithmetic, a sum, an average, a fraction), here or
+        in the CTE or subquery a column of it reads; a table's column, a literal or a cast
+        of one is not."""
+        node = _bare(node)
+        if node is None or depth > 64:
+            return False
+        if isinstance(node, exp.Column):
+            read = self.read(node)
+            if read is None or read[0] is None:
+                return False
+            return self.computed(self.projection(read[0], read[1]), depth + 1)
+        if isinstance(node, (*_ARITHMETIC, exp.Mod, exp.Sum, exp.Avg, *_FRACTION)):
+            return True
+        return any(self.computed(c, depth + 1) for c in node.iter_expressions())
+
 
 def _attached(node: exp.Expr, tree: exp.Expr) -> bool:
     return node.root() is tree
@@ -363,7 +384,7 @@ def _use(column: exp.Column) -> str | None:
     return None
 
 
-def _lift_one(tree: exp.Expr, kinds: _Kinds) -> bool:
+def _lift_one(tree: exp.Expr, kinds: NumberKinds) -> bool:
     """Move one rounding out of a CTE or a subquery into the projections showing it, when
     every reading of it shows, compares, orders by or partitions by it (a partition by
     its rounding). Whether one was moved."""
@@ -402,7 +423,7 @@ def _lift_one(tree: exp.Expr, kinds: _Kinds) -> bool:
 
 
 def _readers(
-    scopes: list[Scope], inner: Scope, name: str, kinds: _Kinds
+    scopes: list[Scope], inner: Scope, name: str, kinds: NumberKinds
 ) -> list[exp.Column] | None:
     """The columns reading `inner`'s output `name`; None when some column of that name
     may read it unseen (one not resolved, a star over it)."""
@@ -427,7 +448,7 @@ def _readers(
 
 
 def _ordered_by(
-    value: exp.Expr, select: exp.Select, kinds: _Kinds, written: bool
+    value: exp.Expr, select: exp.Select, kinds: NumberKinds, written: bool
 ) -> exp.Expr | None:
     """`value`, what a rounding `select` orders by rounds, as its ORDER BY is to read it:
     a name of the rows' columns that one of the query's outputs is named too, qualified by
@@ -461,7 +482,7 @@ def _ordered_by(
     return copied
 
 
-def _unround_compared_and_ordered(tree: exp.Expr, kinds: _Kinds) -> bool:
+def _unround_compared_and_ordered(tree: exp.Expr, kinds: NumberKinds) -> bool:
     changed = False
     for node in list(tree.find_all(*_COMPARED, exp.Between)):
         keys = ("this", "low", "high") if isinstance(node, exp.Between) else ("this", "expression")
@@ -534,7 +555,7 @@ def _double(node: exp.Expr) -> exp.Cast:
     return exp.Cast(this=node.copy(), to=exp.DataType.build("DOUBLE"))
 
 
-def _divided_and_averaged_in_double(tree: exp.Expr, kinds: _Kinds) -> bool:
+def _divided_and_averaged_in_double(tree: exp.Expr, kinds: NumberKinds) -> bool:
     changed = False
     # Innermost first: a quotient made a DOUBLE is one to the division around it.
     for div in reversed(list(tree.find_all(exp.Div))):
@@ -548,6 +569,133 @@ def _divided_and_averaged_in_double(tree: exp.Expr, kinds: _Kinds) -> bool:
     for average in list(tree.find_all(exp.Avg)):
         if kinds.kind(average.this) == DECIMAL:
             average.set("this", _double(average.this))
+            changed = True
+    return changed
+
+
+_EXACT = (INTEGER, DECIMAL)
+
+
+def _binary(node: exp.Expr) -> bool:
+    """A cast to a binary floating type: DOUBLE, or REAL (FLOAT), whose 7 digits keep less."""
+    if not isinstance(node, exp.Cast | exp.TryCast):
+        return False
+    text = node.to.sql(dialect=DIALECT)
+    return kind_of_type(text) == DOUBLE or text.lower().split("(", 1)[0] in ("real", "float")
+
+
+def _exact_sum(node: exp.Expr | None, kinds: NumberKinds) -> tuple[exp.Expr, bool] | None:
+    """A sum or a difference of exact numbers some cast to DOUBLE or REAL, rebuilt without
+    those casts, and whether one was dropped; None for any other value (a product, a
+    quotient, a DOUBLE of the data's own)."""
+    bare = _bare(node)
+    if bare is None:
+        return None
+    if _binary(bare):
+        return (_operand(bare.this), True) if kinds.kind(bare.this) in _EXACT else None
+    if isinstance(bare, exp.Add | exp.Sub):
+        left, right = _exact_sum(bare.this, kinds), _exact_sum(bare.expression, kinds)
+        if left is None or right is None:
+            return None
+        both = bare.__class__(this=left[0], expression=right[0])
+        return exp.Paren(this=both), left[1] or right[1]
+    if isinstance(bare, exp.Neg | exp.Abs):
+        inner = _exact_sum(bare.this, kinds)
+        return None if inner is None else (bare.__class__(this=inner[0]), inner[1])
+    return (_operand(bare), False) if kinds.kind(bare) in _EXACT else None
+
+
+def double_digits(value: exp.Expr) -> exp.Expr:
+    """A DOUBLE as the decimal its 15 significant digits write (what a double holds
+    exactly): two computed values that differ only in the arithmetic's last binary digits
+    are one value. NULL, NaN and the infinities are themselves."""
+    return fragment(f"TRY_CAST(format('%.{DOUBLE_DIGITS - 1}e', :x) AS DOUBLE)", x=value)
+
+
+def _at_double_digits(node: exp.Expr | None) -> bool:
+    bare = _bare(node)
+    return isinstance(bare, exp.TryCast) and isinstance(_bare(bare.this), exp.Format)
+
+
+def _exact_key(value: exp.Expr | None, kinds: NumberKinds) -> exp.Expr | None:
+    """A value a reader compares, orders or partitions by, as it keeps the ties its exact
+    numbers make: a sum of exact numbers cast to DOUBLE or REAL without the casts (the
+    exact sum), a DOUBLE computed at its 15 significant digits (double_digits). None where
+    it is kept as written (a value of the data's own, one read so already)."""
+    if value is None or _at_double_digits(value):
+        return None
+    summed = _exact_sum(value, kinds)
+    if summed is not None and summed[1]:
+        return summed[0]
+    if kinds.kind(value) == DOUBLE and kinds.computed(value):
+        return double_digits(value)
+    return None
+
+
+def _bound_of_a_rounding(node: exp.Expr) -> bool:
+    """The magnitude test decimal_round writes (abs(x) < 1E13), not a reader."""
+    case = node.parent.parent if isinstance(node.parent, exp.If) else None
+    return isinstance(case, exp.Case) and any(
+        isinstance(n, exp.Format) for i in case.args.get("ifs") or [] for n in i.walk()
+    )
+
+
+def _exact_ties(tree: exp.Expr, kinds: NumberKinds) -> bool:
+    """Each value compared (<, <=, >, >=, BETWEEN), ordered by (a query's ORDER BY or a
+    window's) or partitioned by, as its exact numbers are (_exact_key): ties the data's
+    decimals make are ties, a rank of two equal decimals one rank. Innermost first, so that
+    a key copied keeps its readers made exact."""
+    changed = False
+    readers = (*_COMPARED, exp.Between, exp.Window, exp.Select)
+    for node in reversed(list(tree.find_all(*readers))):
+        if not _attached(node, tree):
+            continue
+        if isinstance(node, exp.Window):
+            order = node.args.get("order")
+            keyed = list(order.expressions) if isinstance(order, exp.Order) else []
+            for ordered in keyed:
+                if (key := _exact_key(ordered.this, kinds)) is not None:
+                    ordered.set("this", key)
+                    changed = True
+            for part in list(node.args.get("partition_by") or []):
+                if (key := _exact_key(part, kinds)) is not None:
+                    part.replace(key)
+                    changed = True
+        elif isinstance(node, exp.Select):
+            changed = _exact_order(node, kinds) or changed
+        elif not _bound_of_a_rounding(node):
+            sides = ("this", "low", "high") if isinstance(node, exp.Between) else None
+            for side in sides or ("this", "expression"):
+                if (key := _exact_key(node.args.get(side), kinds)) is not None:
+                    node.set(side, key)
+                    changed = True
+    return changed
+
+
+def _exact_order(select: exp.Select, kinds: NumberKinds) -> bool:
+    """A query's ORDER BY keys as _exact_key reads them: a name of an output or a
+    position is that output's value, named by its sources (_ordered_by)."""
+    order = select.args.get("order")
+    if not isinstance(order, exp.Order) or select.args.get("distinct"):
+        return False
+    outputs = {p.alias_or_name.lower(): p for p in select.expressions if p.alias_or_name}
+    changed = False
+    for ordered in order.expressions:
+        key = ordered.this
+        position = _ordinal(key)
+        output = None
+        if isinstance(key, exp.Column) and not key.table:
+            output = outputs.get(key.name.lower())
+        elif position is not None and 1 <= position <= len(select.expressions):
+            output = select.expressions[position - 1]
+        if output is None:
+            exact = _exact_key(key, kinds)
+        else:
+            value = output.this if isinstance(output, exp.Alias) else output
+            found = _exact_key(value, kinds)
+            exact = None if found is None else _ordered_by(found, select, kinds, False)
+        if exact is not None:
+            ordered.set("this", exact)
             changed = True
     return changed
 
@@ -573,7 +721,7 @@ def _rounded_already(node: exp.Expr) -> bool:
     return any(isinstance(n, exp.Format) for i in case.args.get("ifs") or [] for n in i.walk())
 
 
-def _rounded_as_decimals(tree: exp.Expr, kinds: _Kinds) -> bool:
+def _rounded_as_decimals(tree: exp.Expr, kinds: NumberKinds) -> bool:
     changed = False
     # Innermost first, so that a rounding of a rounded value reads it rounded as decimals;
     # the ROUND of a scaled rounding is the division's (rounding), taken with it.
@@ -610,12 +758,13 @@ def exact_numbers_of(sql: str, columns: Mapping[str, Mapping[str, str]]) -> str:
         tree = sqlglot.parse_one(sql, dialect=DIALECT)
         changed = False
         for _ in range(16):
-            if not _lift_one(tree, _Kinds(tree, columns)):
+            if not _lift_one(tree, NumberKinds(tree, columns)):
                 break
             changed = True
-        changed = _unround_compared_and_ordered(tree, _Kinds(tree, columns)) or changed
-        changed = _divided_and_averaged_in_double(tree, _Kinds(tree, columns)) or changed
-        changed = _rounded_as_decimals(tree, _Kinds(tree, columns)) or changed
+        changed = _unround_compared_and_ordered(tree, NumberKinds(tree, columns)) or changed
+        changed = _divided_and_averaged_in_double(tree, NumberKinds(tree, columns)) or changed
+        changed = _exact_ties(tree, NumberKinds(tree, columns)) or changed
+        changed = _rounded_as_decimals(tree, NumberKinds(tree, columns)) or changed
         return tree.sql(dialect=DIALECT) if changed else sql
     except SqlglotError, KeyError, ValueError, RecursionError:
         return sql
