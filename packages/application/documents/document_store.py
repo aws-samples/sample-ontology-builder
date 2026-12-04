@@ -14,6 +14,7 @@ from typing import IO, Protocol
 
 from application.artifacts import ArtifactNotFound
 from application.knowledge.source_epoch import SourceEpoch
+from core.documents.header_roles import HeaderRoles
 from core.documents.model import Document, DocumentAnalysis, Segment
 from core.knowledge.model import STORED
 
@@ -80,6 +81,30 @@ def load_analysis(
     return DocumentAnalysis.model_validate_json(
         artifacts.get_json(analysis_key(project_id, document_id, version)), context=STORED
     )
+
+
+def header_roles_key(project_id: str, document_id: str, version: int) -> str:
+    """A workbook's header rows as its analysis read them (core.documents.header_roles)."""
+    return f"{document_prefix(project_id, document_id)}/headers/v{version:04d}.json"
+
+
+def save_header_roles(
+    artifacts: JsonFiles, project_id: str, document_id: str, version: int, roles: HeaderRoles
+) -> None:
+    artifacts.put_json(header_roles_key(project_id, document_id, version), roles.model_dump_json())
+
+
+def load_header_roles(
+    artifacts: JsonFiles, project_id: str, document_id: str, version: int
+) -> HeaderRoles:
+    """The header rows the analysis `version` read; none for a version read before they
+    were kept (or no workbook): its sheets then hold no table read by a header."""
+    try:
+        return HeaderRoles.model_validate_json(
+            artifacts.get_json(header_roles_key(project_id, document_id, version))
+        )
+    except ArtifactNotFound, KeyError, FileNotFoundError:
+        return HeaderRoles()
 
 
 def outline_key(project_id: str, document_id: str, version: int | None = None) -> str:

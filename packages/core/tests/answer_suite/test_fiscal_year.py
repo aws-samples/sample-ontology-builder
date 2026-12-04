@@ -105,9 +105,14 @@ def test_a_civil_year_or_a_used_term_is_not_a_guessed_calendar():
     assert calendar_guessed(_with_term("회계연도"), termed) is None
     # By a synonym the term holds, too.
     assert calendar_guessed(_with_term("회계 기간", "회계연도"), termed) is None
-    # The words alone, with no assumed term pointing anywhere, are still a fiscal year.
+    # The writer's kind alone, with no assumed term pointing anywhere, is still a fiscal
+    # year; its words are never read for it (2026-12-03, hardcoding audit A29).
     bare = GUESSED.spec.model_copy(update={"assumed_terms": []})
     assert calendar_guessed(FISCAL_YEAR.snapshot, bare)
+    civil_read = bare.model_copy(
+        update={"period": bare.period.model_copy(update={"calendar": "civil"})}
+    )
+    assert calendar_guessed(FISCAL_YEAR.snapshot, civil_read) is None
     # A reading through a column it does read is that column's.
     assert calendar_guessed(FISCAL_YEAR.snapshot, BY_COLUMN.spec) is None
 

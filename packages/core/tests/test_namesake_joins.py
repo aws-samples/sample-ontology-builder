@@ -40,15 +40,16 @@ def store(id, document, name="강남점", *, concept="store", proposed=False, al
     )
 
 
-def attribute(owner, name, value):
-    """An attribute node of `owner` and its link, as source_projection writes them."""
+def attribute(owner, name, value, *, identifies=False):
+    """An attribute node of `owner` and its link, as source_projection writes them: what
+    the reading said of the value (whether it tells this one from others of its kind)."""
     node = NodeObservation(
         id=f"{owner.id}:{name}:{value}",
         kind="attribute",
         label=name,
         description=value,
         provenance=owner.provenance,
-        properties={"value": value},
+        properties={"value": value, **({"identifies": True} if identifies else {})},
     )
     edge = link("p", owner.id, node.id, "attribute", owner.provenance, basis="declared-attribute")
     return node, edge
@@ -78,8 +79,23 @@ def one(graph, a, b):
 
 
 def coded(*owners, code="GN-01"):
-    """Each owner's identifying attribute (its store code), the same in all."""
-    return [attribute(owner, "매장 코드", code) for owner in owners]
+    """Each owner's identifying attribute (its store code, the reading said), the same in
+    all."""
+    return [attribute(owner, "매장 코드", code, identifies=True) for owner in owners]
+
+
+def test_an_attribute_identifies_as_the_reading_said_not_as_it_is_named():
+    """A code the reading did not say tells one from another joins nothing alone; a value
+    it said does, whatever its name (audit row B7: no name words)."""
+    a, b = store("e1", "memo"), store("e2", "plan")
+    named = [attribute(a, "매장 코드", "GN-01"), attribute(b, "매장 코드", "GN-01")]
+    assert identities(view([a, b], named)) == {("e1", "e2", "candidate")}
+    said = [
+        attribute(a, "표기", "GN-01", identifies=True),
+        attribute(b, "표기", "GN-01", identifies=True),
+    ]
+    [edge] = [e for e in view([a, b], said).links if e.kind == "entity_identity"]
+    assert (edge.judgment, edge.basis) == ("confirmed", JOINED_BY_IDENTIFIER)
 
 
 def test_two_documents_naming_a_store_by_one_code_are_one_store():
@@ -227,8 +243,8 @@ def test_a_group_joined_through_a_third_whose_ends_disagree_is_joined_nowhere():
     a, b, c = store("e1", "memo"), store("e2", "plan"), store("e3", "notes")
     said = [
         *coded(a, b),
-        attribute(b, "사업자 번호", "123"),
-        attribute(c, "사업자 번호", "123"),
+        attribute(b, "사업자 번호", "123", identifies=True),
+        attribute(c, "사업자 번호", "123", identifies=True),
         attribute(a, "개점일", "2020"),
         attribute(c, "개점일", "2021"),
     ]
@@ -298,6 +314,48 @@ def test_a_documents_entity_carries_its_other_names_and_whether_its_kind_is_prop
     assert node.properties["source_proposed"] is True
     # Found by its other names too.
     assert "강남점" in str(node.properties["search_text"])
+
+
+def test_what_the_reading_said_identifies_is_carried_to_the_graph():
+    from datetime import UTC, datetime
+
+    from core.documents.extract import ExtractedAttribute
+    from core.documents.model import (
+        Attribute,
+        Document,
+        DocumentAnalysis,
+        DocumentEntity,
+        Evidence,
+        Segment,
+    )
+    from core.project_graph.projection import source_projection
+
+    assert ExtractedAttribute(name="표기", value="GN-01", quote="GN-01").identifies is False
+    text = "강남점 코드 GN-01, 지역 서울."
+    now = datetime.now(UTC)
+    document = Document(
+        id="memo", project_id="p", name="Memo", media_type="text/plain", uploaded_by="u",
+        uploaded_at=now, status="analyzed", analysis_version=1, content_version=1, segments=1,
+    )  # fmt: skip
+    code = Evidence(segment=0, start=7, end=12, quote="GN-01")
+    region = Evidence(segment=0, start=17, end=19, quote="서울")
+    analysis = DocumentAnalysis(
+        project_id="p", document_id="memo", version=1, content_version=1, created_at=now,
+        model="m", prompt_version="v",
+        entities=[
+            DocumentEntity(
+                id="e1", name="강남점", concept="store",
+                mentions=[Evidence(segment=0, start=0, end=3, quote="강남점")],
+                attributes=[
+                    Attribute(name="코드", value="GN-01", evidence=code, identifies=True),
+                    Attribute(name="지역", value="서울", evidence=region),
+                ],
+            )
+        ],
+    )  # fmt: skip
+    graph = source_projection(document, analysis, [Segment(index=0, kind="section", text=text)])
+    said = {n.label: n.properties.get("identifies") for n in graph.nodes if n.kind == "attribute"}
+    assert said == {"코드": True, "지역": None}
 
 
 def test_namesakes_of_two_scopes_are_not_joined():

@@ -78,6 +78,7 @@ from core.query.result_window import (
     ordered_window,
     unproved_cut,
 )
+from core.query.said import SAID_FIELD, Said
 from core.query.scan_estimate import estimate
 from core.query.shown_values import shown
 from core.query.tooluse import decoded
@@ -128,7 +129,10 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
 class WrittenSql(BaseModel):
     answerable: bool = Field(description="카탈로그로 답할 수 있으면 true")
     sql: str = Field(default="", description="Trino SELECT 한 문장")
-    reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (한국어)")
+    reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (질문의 언어로)")
+    # What its words claim of the SQL, the data or the rows, quoted (said.py): the
+    # code holds each to what was measured, never reading the words for it.
+    said: list[Said] = Field(default=[], description=SAID_FIELD)
     undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
     time_axis: str | None = Field(
         default=None,
@@ -583,6 +587,7 @@ def answer_directly(
                 status="not_answerable",
                 message=plain(written.reason),
                 undefined=written.undefined,
+                said=written.said,
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
             )
@@ -599,7 +604,11 @@ def answer_directly(
             # not written again over nothing, which the model refuses as an empty block.
             said = plain(written.reason) or EMPTY_SQL
             return PathAnswer(
-                status="not_answerable", message=said, tokens=tokens, scanned_bytes=scanned_bytes
+                status="not_answerable",
+                message=said,
+                said=written.said,
+                tokens=tokens,
+                scanned_bytes=scanned_bytes,
             )
         failure_code = ""
         window: ResultWindow | None = None
@@ -725,6 +734,7 @@ def answer_directly(
                     *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                     *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
                 ],
+                said=written.said,
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
                 result_window=window,

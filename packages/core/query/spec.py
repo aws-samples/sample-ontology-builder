@@ -15,6 +15,7 @@ from pydantic_core import PydanticCustomError
 from core.analysis.interpret import Aggregation, FilterOp
 from core.knowledge.identifiers import TABLE_ID, column_parts
 from core.knowledge.model import TermRef
+from core.query.said import SAID_FIELD, Said
 
 _VIA = (
     "이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. "
@@ -224,6 +225,19 @@ class Period(BaseModel):
             "날짜(7월)는 period가 아니라 period_relative"
         ),
     )
+    # The words of `quote` naming its year when they write it in two digits ('26, 26년): a
+    # year in four digits is read off the quote itself (plan.periods.states_year).
+    year_said: str | None = Field(
+        default=None,
+        description="quote가 연도를 두 자리로만 말할 때 그 부분 그대로('26, 26년). 네 자리면 비움",
+    )
+    # Whose calendar the days are of: the civil one, or one the data or the project defines
+    # (a fiscal year, its quarter), whose days are that definition's (period_calendar).
+    calendar: Literal["civil", "defined"] = Field(
+        default="civil",
+        description="defined: 데이터나 프로젝트가 정의하는 달력의 기간(회계연도, 회계 분기, "
+        "사업연도, FY2013, 2013年度). 그 밖의 날짜는 civil",
+    )
 
 
 class RowsIn(BaseModel):
@@ -405,6 +419,18 @@ class Measure(BaseModel):
     excluded_terms: list[str] = Field(
         default=[], description="이 측정값만 defined 용어를 빼고 셀 때 그 용어들"
     )
+    # The numbers the question compares this measure's own column with, by their places
+    # in QuerySpec.stated (kind number): what picks its metric's reading at a threshold
+    # (query/metric_choice.threshold_choice). A place, never the number again: the number
+    # and its words are listed once, and a copy of the measure (each side, each member)
+    # carries its places with it.
+    stated: list[int] = Field(
+        default=[],
+        max_length=8,
+        description="stated 중 질문이 이 측정값(지표)의 컬럼을 견준 수(kind number)의 순서(0부터) "
+        "(15분 이상, at least 15 minutes): 지표의 기준과 같든 다르든 말한 그대로. 그 밖의 "
+        "조건의 수는 아니다",
+    )
     table: str | None = Field(default=None, description="지표가 없을 때만: database.table")
     column: str | None = Field(default=None, description="지표가 없을 때만. count(*)면 null")
     label: str = Field(description="결과 컬럼 이름(한국어)")
@@ -496,6 +522,7 @@ RelativeKind = Literal[
     "last_n_months",
     "named",
     "named_range",
+    "month_last_week",
 ]
 
 
@@ -503,17 +530,32 @@ class RelativePeriod(BaseModel):
     """A period said relative to today ("지난달", "최근 7일", "7월 3일"): its days are found
     on the calendar by the plan compiler (plan/periods.py), never written by the model.
     `named` is a month, or a day of it, said without its year; `named_range` a range of
-    days said without its year ("7월 1일~15일")."""
+    days said without its year ("7월 1일~15일"); `month_last_week` the Monday-to-Sunday
+    week holding a month's last day ("9월 마지막 주"), of the year the question says.
+    What the question says of it is the writer's structure, checked against its words
+    (relative_days): the words saying its length (`length`), the year it states."""
 
     relative: RelativeKind
     n: int | None = Field(
         default=None,
         ge=1,
         le=3660,
-        description="last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수",
+        description="last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수. 질문이 "
+        "길이를 말하지 않았으면(최근 주문) null",
+    )
+    # The question's words saying `n` ("2주", "일주일"): an n they are not the question's words
+    # for is the writer's own, and a bare "최근" is read as the code's one length
+    # (relative_days.bare_recent). A spec stored before it was asked has n alone.
+    length: str | None = Field(
+        default=None,
+        description="n을 말한 질문의 말 그대로(2주, 7일, 일주일, 3개월). 길이를 말하지 "
+        "않았으면 null",
     )
     month: int | None = Field(
-        default=None, ge=1, le=12, description="named일 때 그 달, named_range일 때 첫날의 달"
+        default=None,
+        ge=1,
+        le=12,
+        description="named·month_last_week일 때 그 달, named_range일 때 첫날의 달",
     )
     day: int | None = Field(
         default=None,
@@ -525,6 +567,23 @@ class RelativePeriod(BaseModel):
         default=None, ge=1, le=12, description="named_range일 때 마지막 날의 달"
     )
     to_day: int | None = Field(default=None, ge=1, le=31, description="named_range일 때 마지막 날")
+    year: int | None = Field(
+        default=None,
+        ge=1900,
+        le=2999,
+        description="month_last_week일 때 질문이 숫자로 말한 그 해(2025년 9월 마지막 주 → 2025)",
+    )
+    years_back: int | None = Field(
+        default=None,
+        ge=0,
+        le=20,
+        description="month_last_week일 때 질문이 해를 올해로부터 말하면 그 차이"
+        "(올해 0, 작년 1, 재작년 2). 해를 말하지 않으면 null",
+    )
+    week_before: bool = Field(
+        default=False,
+        description="month_last_week일 때 질문이 그 앞 주도 말하면 true(9월 마지막 주와 그 전주)",
+    )
     column: ColumnRef | None = None
     # The day it is said from when not today (the definition table's period.from_day): a
     # stated day.
@@ -555,12 +614,28 @@ class Option(BaseModel):
     meaning: str = Field(default="", description="이 선택일 때 용어의 뜻, 한국어 한 문장")
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
     join_path: JoinPathChoice | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The year of the data an option of a year asked back stands for (relative_days: a
+    # period said without one): the code's, carried so a later question reads the pick
+    # by it, never by the option's words.
+    year: SkipJsonSchema[int | None] = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _server_join_choice(self, info: ValidationInfo) -> Self:
         if self.join_path is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("join_choice_server_only", "join_path is server-issued")
+        if self.year is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("year_server_only", "year is server-issued")
         return self
+
+
+class OutsideAsk(BaseModel):
+    """What a question back of rows outside a default (outside_default.asked_back) asks
+    of: the default's values, and the language it was asked in. Server-issued, carried so
+    the code reading the question back later (application outside_parts) knows it as one,
+    and of which values, without reading its sentences."""
+
+    values: list[str] = []
+    language: str = ""
 
 
 class Clarification(BaseModel):
@@ -595,6 +670,15 @@ class Clarification(BaseModel):
         ),
     )
     unit: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: v is None)
+    # A question back of rows outside a default (OutsideAsk): the code's, never the
+    # model's (its schema leaves it out, and a model's is refused).
+    outside: SkipJsonSchema[OutsideAsk | None] = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _server_outside(self, info: ValidationInfo) -> Self:
+        if self.outside is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("outside_server_only", "outside is server-issued")
+        return self
 
 
 class AssumedTerm(BaseModel):
@@ -666,15 +750,85 @@ class Top(BaseModel):
     lowest: bool = Field(default=False, description="true: 가장 낮은 n개 (하위 n)")
 
 
+class StatedScope(BaseModel):
+    """What the question says of a whole kind of thing, in its own words (query/stated_scopes.py):
+    every one of the kind at once ("전체 고객사", "서비스별", "all regions"), one left out ("우리
+    회사 제외", "AB 말고", "other than ours"), or a service or a part named by its name ("Shared
+    서비스", "us 고객"). The code reads these, never the question's words for them; `quote` is
+    checked against the words read, and `of` against the quote."""
+
+    reading: Literal["every", "except", "named"] = Field(
+        description="every: 질문이 그 종류 전부를 한꺼번에 묻는다(전체·모든·각·~별·~마다, all, "
+        "every, each, per, by). except: 질문이 그것을 빼고 묻는다(~ 제외, 빼고, 말고, ~가 아닌, "
+        "except, other than, excluding). named: 질문이 서비스나 부분을 그 이름·약어로 "
+        "가리킨다"
+    )
+    of: str = Field(
+        min_length=1,
+        description="every면 그 종류를 가리키는 말(고객사, 서비스, customers), except·named면 "
+        "빼거나 가리킨 것의 이름(우리 회사, AB): 질문에 쓰인 그대로, quote 안의 말",
+    )
+    kind: Literal["service", "part", "value"] = Field(
+        default="value",
+        description="of가 무엇인지: service(terms 중 테이블들을 묶는 서비스·그룹, every면 "
+        "서비스 전부), part(한 모집단을 나눠 담은 테이블들의 한 부분: 지역·국가별 테이블의 "
+        "us·eu, every면 그 부분 전부: 전체 지역, all regions), value(그 밖: 컬럼의 값들, "
+        "용어)",
+    )
+    quote: str = Field(
+        min_length=1, description="그렇게 말한 질문의 말 그대로 (전체 고객사, AB 제외)"
+    )
+
+
 class RecordSource(BaseModel):
     """The table whose records a plain list is about, explicitly selected by its author."""
 
     table: str = Field(min_length=1, description="기록 목록의 기준 테이블: 카탈로그의 table id")
 
 
+StatedKind = Literal["period", "number", "age", "age_day"]
+
+
+class Stated(BaseModel):
+    """Words of the question that bound what is counted, as it says them: listed by the
+    writer, then checked by code against the question (its quote is the question's) and
+    against the spec (that the spec holds what they say), never read by code as words:
+    a period's (relative_days), an age's and the day it is held on (age_reference), a
+    number's (condition_coverage.numbers: that the spec holds it; one a measure compares
+    its own column with, by its place in Measure.stated, picks that measure's reading at a
+    threshold, metric_choice.threshold_choice)."""
+
+    kind: StatedKind = Field(
+        description=(
+            "period: 세는 행이 든 달력의 기간 하나(어제, 지난주, 2026년 7월, 9월 마지막 주; 비교할 "
+            "앞 기간이나 행마다의 window는 아님). number: 숫자와 비교로 말한 조건(35레벨 이상, "
+            "5만 개 이상, 14일 이상 미접속, 15분 이상 지연). age: 대상이 가진 나이나 가입 "
+            "기간(65세 이상, 가입 3년 이상). age_day: 그 나이·기간을 셀 날을 말한 말(2025년 말 "
+            "기준, 현재, 당시)"
+        )
+    )
+    quote: str = Field(min_length=1, description="질문의 말 그대로")
+    value: float | None = Field(
+        default=None, description="number일 때 비교하는 그 수, 단위를 푼 값(5만 → 50000)"
+    )
+    op: Literal[">=", ">", "<=", "<"] | None = Field(
+        default=None,
+        description="number일 때 질문이 그 수와 함께 말한 비교(이상 >=, 초과·넘게 >, 이하 <=, "
+        "미만 <; at least >=, over >, at most <=, under <). 말하지 않았으면 null",
+    )
+    of: Literal["figure", "denominator"] = Field(
+        default="figure",
+        description="number일 때, 비율에서 그 수가 나누는 쪽(divide_by: '~로 나눈', '~ 대비', "
+        "'~ 중', out of, among)의 것이면 denominator, 아니면 figure",
+    )
+
+
 class QuerySpec(BaseModel):
     answerable: bool = Field(description="지식으로 답할 수 있으면 true")
     reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
+    # What its words claim of the SQL, the data or the rows, quoted (said.py): the
+    # code holds each to what was measured, never reading the words for it.
+    said: list[Said] = Field(default=[], description=SAID_FIELD)
     chat: str = Field(
         default="",
         description="데이터에 대한 질문이 아닐 때(인사, 잡담, 사용법·도움 요청) 그 말에 대한 짧고 "
@@ -685,6 +839,12 @@ class QuerySpec(BaseModel):
         description="이 스펙의 필드로는 표현할 수 없는 계산이라 답할 수 없을 때, 그 계산 모양의 "
         "이름: 서너 단어, 테이블·컬럼·업무 용어 없이 (예: '집계 후 재집계', '행마다 첫 번째 "
         "고르기'). 데이터가 없어서라면 비움",
+    )
+    stated: list[Stated] = Field(
+        default=[],
+        description="질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 "
+        "기준일)을 질문에 나온 그대로 하나씩. 없으면 비움. 측정값의 컬럼을 견준 수도 여기에 "
+        "한 번만 적고, 그 측정값의 stated에 이 목록의 순서를 적는다",
     )
     over: InnerQuery | None = Field(
         default=None,
@@ -738,6 +898,12 @@ class QuerySpec(BaseModel):
         default=[],
         description="terms에 없는 말을 스스로 판단해 카탈로그에 이었을 때 그 판단들"
         "(사용자가 확인하면 지식이 된다)",
+    )
+    scopes: list[StatedScope] = Field(
+        default=[],
+        max_length=16,
+        description="질문이 어떤 종류 전부를 묻거나(전체 고객사, 서비스별, per customer), "
+        "무엇을 빼고 묻거나(우리 회사 제외, AB 말고), 서비스를 이름으로 가리킨 말들. 없으면 비움",
     )
     asked_as: str = Field(
         default="",

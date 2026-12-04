@@ -12,7 +12,6 @@ import os
 from dataclasses import dataclass
 from datetime import date
 
-from core.analysis.period_active import last_activity
 from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
@@ -22,6 +21,7 @@ from core.knowledge.model import (
 )
 from core.knowledge.semantics import _norm, namesakes
 from core.knowledge.sql import table_cover
+from core.knowledge.time_sense import last_activity
 from core.query.notes import Note, note
 from core.query.spec import Measure, QuerySpec
 
@@ -355,7 +355,7 @@ def _covering(
     """For a period its table's data does not reach back to (its first day after the
     period's start, or its newest before it), the namesake counting the same entities on
     an entity table (one row per entity, the counted column its grain) along its
-    last-activity column (period_active.last_activity), whose data is not known to start
+    last-activity column (knowledge/time_sense.last_activity), whose data is not known to start
     after the period: an entity's last activity counts who was active then where an
     event log kept for fewer days counts nothing (analysis/period_active.py). Only for a
     plain count of entities (no filter, no ratio): a count of some of them is not the
@@ -385,10 +385,8 @@ def _covering(
         if other is None or m.id == chosen.id or m.table == chosen.table:
             return False
         start, _ = table_cover(other)
-        timed = next((c for c in other.columns if c.name == m.time_column), None)
         return (
-            timed is not None
-            and last_activity(timed.name, timed.description, timed.source_description)
+            last_activity(other, m.time_column)
             and m.aggregation == "count_distinct"
             and not m.filters
             and m.divide_by is None
@@ -427,12 +425,7 @@ def _history_table(table: TableKnowledge) -> bool:
 
 def _along_last_activity(table: TableKnowledge, m: MetricKnowledge) -> bool:
     """Whether a metric's period is read on a current-state table's last-activity column."""
-    timed = next((c for c in table.columns if c.name == m.time_column), None)
-    return (
-        timed is not None
-        and last_activity(timed.name, timed.description, timed.source_description)
-        and _current_state(table, m.target_column)
-    )
+    return last_activity(table, m.time_column) and _current_state(table, m.target_column)
 
 
 def _past_from_current_state(

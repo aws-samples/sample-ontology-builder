@@ -58,7 +58,16 @@ def test_a_code_or_a_stray_symbol_is_not_measured_to_mark_no_value(counts):
     assert no_value_marker(sampled(counts)) is None
 
 
-def assembled(counts: dict[str, int], description: str = "") -> KnowledgeSnapshot:
+def assembled(
+    counts: dict[str, int], description: str = "", said: dict[str, str] | None = None
+) -> KnowledgeSnapshot:
+    """`said`: what the interpreting model read each value the description assigns as."""
+    from core.analysis.interpret import (
+        ColumnMeaning,
+        InterpretationResult,
+        SourceValue,
+        TableInterpretation,
+    )
     from core.knowledge.assemble import assemble
     from core.sources.catalog import Catalog, Column, Table
 
@@ -78,7 +87,33 @@ def assembled(counts: dict[str, int], description: str = "") -> KnowledgeSnapsho
             "d.t": TableProfile(database="d", table="t", status="profiled", columns=[profile])
         },
         relationships=[],
-        interpretations={},
+        interpretations={
+            "d.t": InterpretationResult(
+                database="d",
+                table="t",
+                status="interpreted",
+                interpretation=TableInterpretation(
+                    description="",
+                    role="event",
+                    grain="",
+                    grain_columns=[],
+                    concepts=[],
+                    columns=[
+                        ColumnMeaning(
+                            column="c",
+                            label="",
+                            description="",
+                            role="code",
+                            source_values=[
+                                SourceValue(value=v, meaning=m) for v, m in said.items()
+                            ],
+                        )
+                    ],
+                ),
+            )
+        }
+        if said
+        else {},
     )
 
 
@@ -122,18 +157,20 @@ def test_explicit_source_codes_are_kept_and_not_proposed(description):
 
 
 @pytest.mark.parametrize(
-    "description",
+    ("description", "said"),
     [
-        "Missing: _",
-        "_ = 해당 없음",
-        "Normal: A_B",
-        "a_code has an underscore",
-        "유형 (값 없음:_ / A:정상)",
-        "유형 (A:정상 / 값 없음:_)",
+        ("Missing: _", {"_": "missing"}),
+        ("_ = 해당 없음", {"_": "not_applicable"}),
+        ("Normal: A_B", {"A_B": "valid_code"}),
+        ("a_code has an underscore", {}),
+        ("유형 (값 없음:_ / A:정상)", {"_": "missing", "A": "valid_code"}),
+        ("유형 (A:정상 / 값 없음:_)", {"_": "missing", "A": "valid_code"}),
     ],
 )
-def test_absence_definition_or_unrelated_text_still_requires_review(description):
-    column = column_of(assembled({"_": 25, "A_B": 75}, description))
+def test_absence_definition_or_unrelated_text_still_requires_review(description, said):
+    # The source's entry read by the analysis as no value is no code: the marker is
+    # proposed for a person to confirm, as any.
+    column = column_of(assembled({"_": 25, "A_B": 75}, description, said))
     assert column.proposed_no_value_marker == "_"
     assert "_" in column.values
 

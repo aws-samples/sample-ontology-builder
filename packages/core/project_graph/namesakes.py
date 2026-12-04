@@ -13,19 +13,18 @@ document proposed, folded into it as one document's kinds fold:
 resolve._one_concept_per_name) is joined without a person (JOINED_BASES) when what each
 document says of it agrees: both are judged the same knowledge item (a taken `same` link,
 core.documents.links); or an attribute that identifies a thing of its kind (an id, an
-e-mail, a code: `identifying`) holds the same values in both, or two attributes do; and
-no attribute of one name holds other values in the two. A value things of other names
-hold alike (직급 대리 of many people) is no evidence. A join is a link of the graph, never
-a rewritten IRI: each member of a joined group is linked to its representative, and a
-person's decision (distinct) undoes it. A group joined through a third whose two ends
-say otherwise is joined nowhere.
+e-mail, a code, as the document's reading said: `identifying`) holds the same values in
+both, or two attributes do; and no attribute of one name holds other values in the two.
+A value things of other names hold alike (직급 대리 of many people) is no evidence. A join
+is a link of the graph, never a rewritten IRI: each member of a joined group is linked
+to its representative, and a person's decision (distinct) undoes it. A group joined
+through a third whose two ends say otherwise is joined nowhere.
 
 Candidates and joins are found among the nodes a reader may see, as the graph is read:
 nothing is stored but the decisions.
 """
 
 import json
-import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -160,17 +159,11 @@ def _alike_pairs(
     return found
 
 
-# An attribute naming what tells one thing of its kind from another (its id, e-mail, code,
-# number): words of its name, as written (core.documents attributes are named in the
-# document's words).
-_IDENTIFYING_WORDS = frozenset({"id", "email", "mail", "code", "no", "number", "key", "uuid"})
-_IDENTIFYING_PARTS = ("아이디", "이메일", "메일주소", "코드", "번호", "사번", "식별")
-
-
-def identifying(name: str) -> bool:
-    """Whether an attribute's name says it identifies one thing of its kind."""
-    words = [w for w in re.split(r"[^0-9a-z]+", name.casefold()) if w]
-    return bool(_IDENTIFYING_WORDS & set(words)) or any(p in name for p in _IDENTIFYING_PARTS)
+def identifying(attribute: NodeObservation) -> bool:
+    """Whether an attribute tells one thing of its kind from another (an id, an e-mail, a
+    code), as the document's reading said of its value (documents.model.Attribute
+    .identifies), never by its name's words."""
+    return attribute.properties.get("identifies") is True
 
 
 @dataclass
@@ -206,7 +199,7 @@ def _said(
                 of = said[edge.subject]
                 of.attributes.setdefault(name, set()).add(value)
                 of.proofs[name] = (*of.proofs.get(name, ()), *attribute.provenance)
-                if identifying(attribute.label):
+                if identifying(attribute):
                     of.identifying.add(name)
     return said
 

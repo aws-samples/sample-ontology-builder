@@ -14,6 +14,7 @@ from core.analysis.interpret import (
     Filter,
     InterpretationResult,
     Metric,
+    Outcomes,
     TableInterpretation,
 )
 from core.analysis.interpret import Concept as Meant
@@ -41,10 +42,12 @@ from core.query.spec import Condition, Dimension, Measure, QuerySpec
 from core.sources.catalog import Catalog, Column, Table
 
 
-def column(name, role="code", label="", synonyms=(), values=(), labels=None, type_="string"):
+def column(
+    name, role="code", label="", synonyms=(), values=(), labels=None, type_="string", outcomes=()
+):
     return ColumnKnowledge(
         name=name, type=type_, role=role, label=label, synonyms=list(synonyms),
-        values=list(values), value_labels=labels or {},
+        values=list(values), value_labels=labels or {}, outcomes=list(outcomes),
     )  # fmt: skip
 
 
@@ -70,7 +73,7 @@ OK = ValueLabel(meaning="적용에 성공한 단말")
 FAILED = ValueLabel(meaning="적용에 실패한 단말")
 
 
-def devices(service, state, values, labels):
+def devices(service, state, values, labels, outcomes=()):
     """A service's device list, its result of applying a configuration in a column of its
     own name, no name shared with the others'."""
     return TableKnowledge(
@@ -79,7 +82,7 @@ def devices(service, state, values, labels):
         columns=[
             column("device_id", role="identifier", label="단말 ID"),
             column(state, role="dimension", label=f"{service} 고유 상태", values=values,
-                   labels=labels),
+                   labels=labels, outcomes=outcomes),
         ],
     )  # fmt: skip
 
@@ -107,12 +110,14 @@ def knowing(*extra_terms, metrics=(), collisions=()):
                 column("record_id", role="identifier", label="기록 ID"),
                 column("device_id", role="identifier", label="단말 ID"),
                 column("laststatus", role="dimension", label="최종 적용 상태",
-                       values=["Success", "Fail", "Pending"]),
+                       values=["Success", "Fail", "Pending"],
+                       outcomes=[Outcomes(success=["Success"], failure=["Fail"])]),
             ],
         ),
         devices("alpha", "lifecycle", ["Active", "Retired"], {}),
         devices("bravo", "state", ["Applied", "ApplyFailed", "New"],
-                {"Applied": OK, "ApplyFailed": FAILED}),
+                {"Applied": OK, "ApplyFailed": FAILED},
+                [Outcomes(success=["Applied"], failure=["ApplyFailed"])]),
         devices("charlie", "detail", ["Done", "Broken"], {}),
     ]  # fmt: skip
     return derive_concepts(
@@ -263,13 +268,15 @@ def test_every_service_asked_waits_for_the_service_before_one_services_two_defin
     metrics = rates("적용 성공률(전체)", "적용 성공률(완료)")
     collision = NameCollision(word="적용 성공률", metrics=[m.id for m in metrics])
     snapshot = derive_concepts(unique_ids(knowing(metrics=metrics, collisions=[collision])))
-    # One service's question: its two definitions asked, as before.
-    assert metric_asked(snapshot, "적용 성공률 알려줘") is not None
-    # Every service asked: the service first, from the spec's figure.
-    assert metric_asked(snapshot, "서비스별 적용 성공률 알려줘") is None
-    spec = QuerySpec(answerable=True, measures=[Measure(metric=metrics[0].id, label="성공률")])
-    asked = service_choice(snapshot, spec, "서비스별 적용 성공률 알려줘")[1]
-    assert asked is not None and [o.label for o in asked.options] == ["Alpha", "Bravo"]
+    # Whether every service is asked is the spec's reading (stated_scopes), unknown before
+    # one is written: the early check waits for it either way, and the service is asked
+    # first from the spec's figure, as the spec path asks it of a question naming none
+    # (it did before too: the early check had asked the definitions first, by the words).
+    for question in ["적용 성공률 알려줘", "서비스별 적용 성공률 알려줘"]:
+        assert metric_asked(snapshot, question) is None
+        spec = QuerySpec(answerable=True, measures=[Measure(metric=metrics[0].id, label="성공률")])
+        asked = service_choice(snapshot, spec, question)[1]
+        assert asked is not None and [o.label for o in asked.options] == ["Alpha", "Bravo"]
 
 
 def interpreted(name, *metrics):

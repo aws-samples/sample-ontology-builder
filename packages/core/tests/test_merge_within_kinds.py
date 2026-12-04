@@ -155,3 +155,22 @@ def test_a_fragment_of_a_quote_is_not_the_saying():
         said("s2", "강남점은 1호점(store_id 1)이다.", "강남점 = 1호점(store_id 1)", segment=1),
     )
     assert [s.id for s in kept] == ["s1", "s2"]
+
+
+def test_a_saying_and_its_turn_around_read_from_the_text_and_its_page_stay_two():
+    """Two readings of one Office slide (its text and its rendered page), alike letter by
+    letter: one saying, unless their readings say one turns it around (StatementShape)."""
+    from core.documents.model import StatementShape
+
+    def read(id_, text, negated, origin):
+        return said(id_, text, f"{id_} 원문", segment=1, origin=origin).model_copy(
+            update={"shape": StatementShape(negated=negated)}
+        )
+
+    text = "강남점 매출은 반품 금액과 취소 금액을 모두 포함하여 계산한다."
+    page = "강남점 매출은 반품 금액과 취소 금액을 모두 포함하여 계산 한다."
+    kept = statements(read("s1", text, False, "native"), read("s2", page, False, "rendered"))
+    assert [s.id for s in kept] == ["s1"]
+    turned = read("s2", page, True, "rendered")
+    kept = statements(read("s1", text, False, "native"), turned)
+    assert [s.id for s in kept] == ["s1", "s2"]

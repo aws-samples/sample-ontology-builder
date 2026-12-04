@@ -399,7 +399,9 @@ def pending_definitions(
         # A word a term kept for everyone defines is decided (decided_by_term); a formula
         # (named) conflicts with nothing: given the questions saying it, no decision.
         if not (snapshot and not d.terms and terms_named(snapshot, d.word))
-        and not (d.named and not (d.metrics or d.pending or d.terms or d.usable))
+        and not (
+            (d.named or d.read_as_words) and not (d.metrics or d.pending or d.terms or d.usable)
+        )
         and (not words or words in f"{d.word} {d.meaning}".casefold())
     ]
     return {"items": items[:50], "total": len(items)}

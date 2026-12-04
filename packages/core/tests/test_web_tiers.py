@@ -22,22 +22,40 @@ def _tier(url: str, title: str, markdown: str, **kw: bool) -> tuple[str, str]:
     return t.tier, t.reason
 
 
-def test_tiers_by_url_title_length_and_ratios():
+def test_tiers_by_structure_never_by_the_words_of_a_url_or_a_title():
+    """Audit B29: the defaults read a page's structure only. A release's notes are
+    sections each a version or a date, a FAQ sections each a question, a glossary terms
+    each with what it is; the words of its URL or title (release-notes, faq, About) and
+    rule words in its text decide nothing."""
     base = "https://d.example/product/"
+    notes = "# Notes\n\n" + "".join(f"## 26.{i}\n\n- Added report {i}.\n\n" for i in range(1, 5))
+    assert _tier(base + "x/", "Notes", notes) == ("C", "dated_sections")
+    dated = "# Changes\n\n" + "".join(
+        f"## March {i}, 2026\n\nFixed item {i}.\n\n" for i in range(1, 5)
+    )
+    assert _tier(base + "x/", "Changes", dated) == ("C", "dated_sections")
+    faq = "# Q\n\n" + "".join(
+        f"## How do I enroll device {i}?\n\nOpen the console and pick it.\n\n" for i in range(4)
+    )
+    assert _tier(base + "x/", "Q", faq) == ("C", "question_sections")
+    glossary = "# Terms\n\n" + "".join(
+        f"- **Mode {i}**: the device runs in mode {i} until it is reset.\n" for i in range(6)
+    )
+    assert _tier(base + "x/", "Terms", glossary) == ("A", "defined_terms")
+    sections = "# Kiosk\n\n" + "".join(
+        f"## Kiosk mode {i}\n\nKiosk mode {i} keeps one app on screen.\n\n" for i in range(5)
+    )
+    assert _tier(base + "x/", "Kiosk", sections) == ("A", "defined_terms")
+    # The words of the URL, the title or the text decide nothing.
     assert _tier(base + "release-notes/26-10/", "26.10 release notes", GUIDE) == (
-        "C",
-        "release_notes",
+        "B",
+        "default_guide",
     )
-    assert _tier(base + "kbas/kba-1-error/", "Error", GUIDE)[0] == "C"
-    assert _tier(base + "faq/", "Questions", GUIDE)[0] == "C"
-    assert _tier(base + "api/", "API reference", GUIDE)[0] == "D"
+    assert _tier(base + "faq/", "FAQ", GUIDE)[0] == "B"
+    assert _tier(base + "how-to/activate/", "Activate devices", RULES)[0] == "B"
+    assert _tier(base + "about/", "About the console", GUIDE)[0] == "B"
     assert _tier(base + "x/", "Spec", "# Spec\n", api_widget=True) == ("D", "api_reference_widget")
-    assert _tier(base + "how-to/devices/", "Manage devices", GUIDE) == ("B", "default_guide")
-    assert _tier(base + "how-to/activate/", "Activate devices", RULES) == (
-        "A",
-        "normative_density",
-    )
-    assert _tier(base + "about/", "About the console", GUIDE) == ("A", "definitions_title")
+    assert _tier(base + "x/", "Sign in", GUIDE, password_form=True) == ("E", "sign_in")
     code = "# Sample\n\n```java\n" + "int x = 1;\n" * 200 + "```\n\nShort words."
     assert _tier(base + "samples/a/", "Sample", code) == ("D", "code_heavy")
 
@@ -55,6 +73,7 @@ def test_empty_and_index_pages_are_tier_e_but_a_short_answer_is_not():
 
 
 def test_the_tier_table_is_replaceable_from_json():
+    # A site's own table may name its URLs: the operator's, never the defaults.
     mine = rules_from_json(json.dumps([{"tier": "A", "reason": "all_policy", "path": "/policy/"}]))
     assert tier_of("https://d.example/policy/x/", "x", signals(GUIDE), rules=mine).reason == (
         "all_policy"

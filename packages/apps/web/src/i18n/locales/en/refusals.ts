@@ -176,7 +176,7 @@ export default {
     'There are multiple connection paths from {{start}} to {{goal}}: {{chains}}. Choose which relationship the calculation should use.{{hint}}',
   'path.none': 'There is no verified join from {{start}} to {{goal}}.',
   'path.invalid':
-    'The relationship specified for the calculation from {{start}} to {{goal}} is not valid in the current knowledge. Clarify the relationship in your question and try again.',
+    'The relationship specified for the calculation from {{start_label}} to {{goal_label}} is not valid in the current knowledge. Clarify the relationship in your question and try again.',
   'period.column_elsewhere':
     'The requested date {{column_label}} is not the date of the rows being counted. In your question, distinguish the counting period from date conditions on other data.',
   'period.column_not_time':

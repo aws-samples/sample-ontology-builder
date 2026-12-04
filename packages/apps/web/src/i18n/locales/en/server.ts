@@ -724,6 +724,8 @@ export default {
   '질문을 찾을 수 없습니다.': 'The question could not be found.',
   '질문자 소속은 프로젝트 공통 용어로 만들 수 없습니다.':
     "The asker's affiliation cannot be made a project-wide term.",
+  '문서를 다시 분석한 뒤 이 정의를 후보로 쓸 수 있습니다.':
+    'Analyze the document again before using this definition as a candidate.',
   '처리를 마치지 못한 문서가 있습니다. 문서를 확인해 주세요.':
     'Some documents were not fully processed. Check the documents.',
   '초안이 바뀌었거나 등록 중입니다. 다시 확인하세요.':

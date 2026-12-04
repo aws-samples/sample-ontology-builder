@@ -36,6 +36,15 @@ class ProposedDraft(BaseModel):
     source_location: str = Field(default="", max_length=200)
     reference: DraftReference
     questions: list[str] = Field(default=[], max_length=8)
+    # The row's cell an observed outcome is read from, copied: held to the row's cells.
+    observed_verdict: str = Field(
+        default="",
+        max_length=200,
+        description=(
+            "When reference.observed_outcome is read from a file row: the row's cell saying "
+            "it (the verdict, O / X / N/A), copied exactly."
+        ),
+    )
     # A reference whose expected answer refuses: a refusal is not_answerable, which the
     # draft's checks must say (evaluation_checks.overall).
     expects_refusal: bool = Field(
@@ -45,6 +54,25 @@ class ProposedDraft(BaseModel):
             "or the data does not exist."
         ),
     )
+
+
+def observed_in_row(reference: DraftReference, verdict: str, row: str) -> str:
+    """Hold the model's reading of a file row's observations to the row: an executed SQL
+    it does not hold, or an outcome read from no cell of it, is dropped (and said, the
+    question returned). The model reads which cell is the verdict or the SQL, never the
+    header's words; code checks what it read is there."""
+    said = []
+    flat = " ".join(row.split())
+    if reference.observed_sql and " ".join(reference.observed_sql.split()) not in flat:
+        reference.observed_sql = ""
+        said.append("원문 행에 없는 실행 SQL은 관찰 기록으로 남기지 않았습니다.")
+    cells = {" ".join(c.split()).casefold() for c in row.split(" | ")}
+    if reference.observed_outcome != "unknown" and (
+        not verdict.strip() or " ".join(verdict.split()).casefold() not in cells
+    ):
+        reference.observed_outcome = "unknown"
+        said.append("판정을 원문 행의 칸에서 확인하지 못해 관찰 결과를 비웠습니다.")
+    return " ".join(said)
 
 
 def with_refusal_status(reference: DraftReference) -> DraftReference:
@@ -168,10 +196,10 @@ class Desk:
                         "원문 질문을 그대로 옮겨 주세요. 질문의 뜻을 바꾸어 만들지 않습니다."
                     )
                 quote = row.text[:2000]
-                if row.observed_outcome != "unknown":
-                    reference.observed_outcome = row.observed_outcome
-                if row.observed_sql:
-                    reference.observed_sql = row.observed_sql
+                if not source.vision:
+                    held = observed_in_row(reference, supplied.observed_verdict, row.text)
+                    if held:
+                        questions.append(held)
                 reference.origin_document = f"evaluation-import:{self.session.id}/{source.file_id}"
                 reference.source_location = f"{source.name} · {row.location}"
                 if row.clipped:
@@ -257,7 +285,9 @@ def build_agent(desk: Desk, model_id: str, region: str, model: Any = None) -> Ag
     def propose_cases(cases: list[ProposedDraft]) -> dict[str, Any]:
         """Create or update at most 8 private reference drafts (fewer when expected answers
         are long); each call saves, so continue with the next rows. Never publishes them.
-        Keep executed SQL in observed_sql. For updates use the current draft id.
+        Keep executed SQL in observed_sql, and a row's verdict (correct / incorrect /
+        not applicable) in observed_outcome with its cell copied in observed_verdict: both
+        are read from the row's own cells. For updates use the current draft id.
         Set expects_refusal when the expected answer refuses (cannot view, no permission,
         data absent): the draft then requires status not_answerable.
         List unresolved questions rather than inventing dates or expected answers.

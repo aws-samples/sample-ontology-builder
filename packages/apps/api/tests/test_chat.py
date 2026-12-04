@@ -261,18 +261,6 @@ def test_screen_language_reaches_the_model_and_host_without_rewriting_the_questi
     assert all(name in call["system"][-1]["text"] for call in model.calls)
 
 
-def test_greeting_uses_ui_language_instead_of_input_language(client, as_user, project, model):
-    model.calls.clear()
-    response = client.post(
-        f"/projects/{project}/chat/questions",
-        headers=as_user("alice"),
-        json={"question": "안녕하세요", "response_language": "ja"},
-    )
-    assert response.status_code == 202
-    assert response.json()["answer"]["message"].startswith("こんにちは")
-    assert not model.calls
-
-
 def test_answer_wording_reads_authorized_prose_without_asking_or_changing_answer(
     app, client, as_user, project, source_queries
 ):

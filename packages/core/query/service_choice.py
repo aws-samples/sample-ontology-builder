@@ -62,6 +62,7 @@ from core.query.alike_tables import EACH, _each_spec, _mentioned, _read
 from core.query.asked_words import asked, listed
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Condition, Option, QuerySpec
+from core.query.stated_scopes import every_service, left_out, read_with, service_named, stated
 
 _person: ContextVar[str | None] = ContextVar("person_words", default=None)
 
@@ -84,23 +85,6 @@ def person_words() -> str | None:
 # A service choice's options are cheap, distinct and grounded (a table each): all are
 # offered, up to this many, never cut at the default four.
 SERVICE_OPTIONS = 12
-
-# Words asking for every service at once.
-ALL_SERVICES = (
-    "모든 서비스",
-    "전체 서비스",
-    "서비스별",
-    "서비스마다",
-    "각 서비스",
-    "all services",
-    "each service",
-    "every service",
-    "by service",
-    "per service",
-    "全サービス",
-    "サービスごと",
-    "サービス別",
-)
 
 
 @dataclass(frozen=True)
@@ -312,8 +296,6 @@ def _label_words(label: str) -> list[str]:
     return [t for t in re.split(r"[^0-9a-zA-Z가-힣]+", label) if t]
 
 
-# A service word right after a name says it is one ("Shared service", "Shared 서비스").
-_SERVICE_AFTER = r"\s*(?:services?\b|서비스|サービス)"
 # Text in Hangul or Japanese: a Latin word in it is a name, not a word of the sentence.
 _CJK = r"[가-힣ぁ-んァ-ン一-龥]"
 
@@ -324,9 +306,10 @@ def _word_said(word: str, words: str, original: str) -> bool:
     abbreviation or an English word (alike_tables._mentioned). A longer one that is a
     word of prose too ("Shared", "Fleet": one Latin word written with a capital first and
     no other) names the service only where the text writes it as a name: in its own case,
-    not where a sentence starts; followed by "service"; or in a sentence in Hangul or
-    Japanese. "the shared device ledger" names no service "Shared". Abbreviations
-    ("ABC", "X-OTA"), names in lower case (a table's) and other words: in any case."""
+    not where a sentence starts; read as a service named (a scope the intent read of the
+    text, stated_scopes: "Shared service"); or in a sentence in Hangul or Japanese. "the
+    shared device ledger" names no service "Shared". Abbreviations ("ABC", "X-OTA"),
+    names in lower case (a table's) and other words: in any case."""
     lowered = word.lower()
     if len(word) == 2 and word.isascii():
         return _mentioned(lowered, words, original)  # an abbreviation or an English word
@@ -335,9 +318,9 @@ def _word_said(word: str, words: str, original: str) -> bool:
         return False
     if not _prose_word(word):
         return True
+    if service_named(word, stated(original)):
+        return True
     for match in re.finditer(bounded, original, re.IGNORECASE):
-        if re.match(_SERVICE_AFTER, original[match.end() :], re.IGNORECASE):
-            return True
         # The line it is in (a conversation's words are a line a turn).
         start = original.rfind("\n", 0, match.start()) + 1
         end = original.find("\n", match.end())
@@ -507,7 +490,8 @@ class Unpicked:
 
 
 def _all_asked(words: str) -> bool:
-    return any(phrase in words for phrase in ALL_SERVICES)
+    """Whether the words ask for every service at once (a scope the intent read of them)."""
+    return every_service(stated(words))
 
 
 def _plain(text: str) -> str:
@@ -1198,7 +1182,19 @@ def service_choice(
 ) -> tuple[QuerySpec, Clarification | None, Note | None]:
     """The spec as the rule leaves it before it is compiled, with what it says: the same
     spec; every service's figure side by side (service.each); the question to ask back;
-    or the same spec with service.assumed."""
+    or the same spec with service.assumed. The question's words are read with the scopes
+    the spec states (stated_scopes)."""
+    with read_with(spec):
+        return _service_choice(snapshot, spec, question, chosen, person)
+
+
+def _service_choice(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None,
+    chosen: Sequence[str],
+    person: str | None,
+) -> tuple[QuerySpec, Clarification | None, Note | None]:
     concept = next((m.label for m in spec.measures if m.label), "")
     tables = set(_read(snapshot, spec, scope_refs=True))
     decided = _decide(
@@ -1357,7 +1353,18 @@ def held_apart(
     several services' own tables (twins: their device lists) hold, measured: each
     service's figure apart, side by side (service.each), where the spec's shape is a
     count of the table it reads with no breakdown or ranking; else the question back
-    among those services. (None, None, None): no such id, or one service at most."""
+    among those services. (None, None, None): no such id, or one service at most. The
+    question's words are read with the scopes the spec states (stated_scopes)."""
+    with read_with(spec):
+        return _held_apart(snapshot, spec, question, probe)
+
+
+def _held_apart(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    probe: Any,
+) -> tuple[QuerySpec | None, Clarification | None, Note | None]:
     from core.query.value_probe import literals, options_holding
 
     # The asker's own scope (a default filter's values) is no id the question asks by.
@@ -1483,15 +1490,9 @@ def held_apart(
 
 
 def _excluded(service: str, question: str) -> bool:
-    """Whether the question leaves the service out ("AB 제외", "CD는 빼고", "EF 말고")."""
-    return (
-        re.search(
-            rf"(?<![A-Za-z0-9]){re.escape(service)}\s*(?:을|를|은|는|이|가)?\s*(?:제외|빼고|말고|빼서)",
-            question,
-            re.IGNORECASE,
-        )
-        is not None
-    )
+    """Whether the question leaves the service out ("AB 제외", "CD는 빼고", "EF 말고"): a
+    scope the intent read of it (stated_scopes)."""
+    return left_out([service], stated(question))
 
 
 def _apart(

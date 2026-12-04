@@ -61,7 +61,12 @@ def knowing(*terms: TermKnowledge, **extra) -> KnowledgeSnapshot:
 def test_a_family_named_with_none_of_its_members_is_asked_before_any_spec():
     asked = family_asked(knowing(), "JC 라이선스 잔여 수량 알려줘")
     assert asked is not None and asked.kind == "choice"
-    assert [o.refers[0].table for o in asked.options] == [EU, US]
+    assert [o.refers[0].table for o in asked.options] == [EU, US, EU]
+    # Every member apart is an option: whether it asks all of them ("전체 지역") is the
+    # spec's reading (stated_scopes), not known before one is written.
+    assert [r.table for r in asked.options[-1].refers] == [EU, US]
+    every = family_asked(knowing(), "전체 지역 JC 라이선스 잔여 수량")
+    assert every is not None and [r.table for r in every.options[-1].refers] == [EU, US]
     # Its name said apart in the sentence still names it.
     assert family_asked(knowing(), "JC에서 우리가 가진 라이선스는 몇 개야") is not None
 
@@ -70,7 +75,6 @@ def test_a_member_named_all_of_them_or_another_table_named_is_left_to_the_spec()
     for question in (
         "JC 라이선스(EU) 잔여 수량",  # a member's mark
         "EU JC 라이선스 잔여 수량",
-        "전체 지역 JC 라이선스 잔여 수량",  # all of them (all_scopes)
         "JC 라이선스 이력 보여줘",  # a table whose label holds the family's name and more
         "라이선스 잔여 수량",  # not the family's whole name
         "",
@@ -125,7 +129,7 @@ def _asked(known: KnowledgeSnapshot, question: str):
 def test_through_the_answer_the_question_back_costs_no_model_call():
     given, model = _asked(knowing(), "JC 라이선스 잔여 수량 알려줘")
     assert given.status == "needs_clarification" and given.sql == ""
-    assert [o.refers[0].table for o in given.clarification.options] == [EU, US]
+    assert [o.refers[0].table for o in given.clarification.options] == [EU, US, EU]  # and each
     assert model.calls == []
     # The late check asks the same of a question naming the family otherwise: one call.
     given, model = _asked(knowing(), "잔여 좌석 수 알려줘")
@@ -142,7 +146,7 @@ def test_cache_experiments_keep_an_early_choice_without_a_model_call(cache, ttl)
     with using_policy(ExecutionPolicy(cache=cache, ttl=ttl)):
         given, model = _asked(knowing(), "JC 라이선스 잔여 수량 알려줘")
     assert given.status == "needs_clarification" and given.sql == ""
-    assert [o.refers[0].table for o in given.clarification.options] == [EU, US]
+    assert [o.refers[0].table for o in given.clarification.options] == [EU, US, EU]  # and each
     assert model.calls == []
 
 

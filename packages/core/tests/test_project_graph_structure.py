@@ -2,8 +2,18 @@ import json
 from datetime import UTC, datetime
 
 from core.documents.model import Document, DocumentAnalysis, DocumentCell, Segment
+from core.project_graph import structure
 from core.project_graph.projection import source_projection
-from core.project_graph.structure import structured, structured_segments
+from core.tests.header_fake import segment_roles
+
+
+def structured(fragment, segments, materials=()):
+    # The sheet's headers as the header-role model reads them (header_fake).
+    return structure.structured(fragment, segments, materials, segment_roles(segments))
+
+
+def structured_segments(segments):
+    return structure.structured_segments(segments, segment_roles(segments))
 
 
 def document_graph(segments):
