@@ -73,14 +73,19 @@ PLAIN = snapshot(
 # Repinned 2026-12-04 for sparql and direct: both carry the rule of `outputs`, what the
 # question asks the result to show and in which form (query/asked_outputs.py); again at
 # its merge with main's told parts, population and rates rules.
+# Repinned 2026-12-04 for direct: the entity rules narrowed. A figure whose inputs are
+# columns of the entity's own row (unique key) is that row's value, rows asked about each
+# are not grouped again; a figure is aggregated over many rows only when the question or a
+# definition puts its inputs there (a trader's ratio over its transactions, then averaged).
 # Repinned 2026-12-04 for all three: each carries the rule of `restricting`, the
 # question's words narrowing its rows by a quality, a state or a kind, recorded with what
 # keeps them and held by the code to the query's conditions (query/restricting_words.py):
-# a word nothing given defines is asked back, never guessed nor dropped.
+# a word nothing given defines is asked back, never guessed nor dropped. Direct's again
+# at its merge with the narrowed entity rules.
 BEFORE = {
     intent: "801735858ded28a46fbabc5f977af1b02fc1a01c0a190b0d6b45c22584f380c3",
     sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
-    direct: "8b8caa3b5e3f7db42a3c4df0d56ba653aa90721705245f123805bc6c5a9ba81d",
+    direct: "551988a6c649647338d198034f31900dd3d448734455f16823cd7a25c055e114",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
