@@ -137,6 +137,22 @@ _SAID: dict[str, dict[str, str]] = {
             "回答できませんでした。"
         ),
     },
+    # A choice the person made already, asked back again: stopped, not asked a third time
+    # (application question_runner).
+    "choice_repeated": {
+        "ko": (
+            "이미 선택한 조건을 계산에 적용하지 못했습니다. 같은 선택을 다시 요청하지 않고 "
+            "중단했습니다."
+        ),
+        "en": (
+            "The choice you already made could not be applied to the calculation. It was "
+            "stopped rather than asking for the same choice again."
+        ),
+        "ja": (
+            "すでに選択された条件を計算に適用できませんでした。同じ選択を再度お願いせず、"
+            "中止しました。"
+        ),
+    },
     "refused_shape": {
         "ko": "이 질문의 계산 모양은 아직 표현할 수 없어 답하지 못했습니다.",
         "en": "This question's calculation cannot be expressed yet, so it was not answered.",

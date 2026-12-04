@@ -12056,6 +12056,13 @@ export interface components {
              */
             unsupported: string;
             /**
+             * Refused For
+             * @description answerable=false이고 인사도 되묻기도 아닐 때 그 이유의 종류: data=질문에 필요한 값·테이블·조인이 카탈로그에 없음, shape=필요한 값은 모두 카탈로그에 있지만 이 스펙의 필드로 그 계산을 표현할 수 없음(그 모양의 이름은 unsupported에). 답할 수 있으면 비움
+             * @default
+             * @enum {string}
+             */
+            refused_for: "" | "data" | "shape";
+            /**
              * Stated
              * @description 질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 기준일)을 질문에 나온 그대로 하나씩. 없으면 비움. 측정값의 컬럼을 견준 수도 여기에 한 번만 적고, 그 측정값의 stated에 이 목록의 순서를 적는다
              * @default []
