@@ -127,6 +127,17 @@ class SparqlAnswer(BaseModel):
     # What its first writing was sent back for (untold values, restricting words): the
     # answer's notes, coded; never the model's to write.
     _sent_back: list[Note] = PrivateAttr(default_factory=list)
+    # The code of a refusal the loop itself made (cut off, contradictory, empty, a repair
+    # that came back wrong again): the path's own mechanics, never the model's to write.
+    _failure: str = PrivateAttr(default="")
+
+
+def _failed(code: str, reason: str) -> SparqlAnswer:
+    """A refusal the loop makes of what the model wrote, coded (`_failure`): passed on to
+    the next path, never the refusal a person reads (paths.sparql_path)."""
+    answer = SparqlAnswer(answerable=False, reason=f"[{code}] {reason}"[:500])
+    answer._failure = code
+    return answer
 
 
 def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
@@ -459,25 +470,19 @@ def to_sparql(
         written._sent_back = list(sent)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if cut:
-            return SparqlAnswer(
-                answerable=False, reason=f"[{CUT_OFF}] 모델의 답이 출력 한도에서 잘렸습니다."
-            ), tokens
+            return _failed(CUT_OFF, "모델의 답이 출력 한도에서 잘렸습니다."), tokens
         if not written.answerable and not written.sparql.strip():
             return written, tokens
         if not written.answerable:
             if said == _CONTRADICTORY:
                 why = f": {written.reason}" if written.reason.strip() else ""
-                return SparqlAnswer(
-                    answerable=False,
-                    reason=f"[{CONTRADICTORY}] 답할 수 없다면서 SPARQL을 썼습니다{why}"[:500],
-                ), tokens
+                return _failed(CONTRADICTORY, f"답할 수 없다면서 SPARQL을 썼습니다{why}"), tokens
             said = _CONTRADICTORY
         elif not written.sparql.strip():
             if said == _EMPTY:
                 why = f": {written.reason}" if written.reason.strip() else ""
-                return SparqlAnswer(
-                    answerable=False,
-                    reason=f"[{EMPTY_ANSWER}] 답할 수 있다면서 SPARQL을 쓰지 않았습니다{why}"[:500],
+                return _failed(
+                    EMPTY_ANSWER, f"답할 수 있다면서 SPARQL을 쓰지 않았습니다{why}"
                 ), tokens
             said = _EMPTY
         else:
@@ -522,10 +527,7 @@ def to_sparql(
             {"role": "assistant", "content": [{"text": written.sparql.strip() or "(빈 SPARQL)"}]},
             {"role": "user", "content": [{"text": f"{said}\n고쳐서 다시 답하세요."}]},
         ]
-    return SparqlAnswer(
-        answerable=False,
-        reason=f"[{REPAIR_FAILED}] SPARQL을 고쳐 달라는 요청이 반복됐습니다: {said}"[:500],
-    ), tokens
+    return _failed(REPAIR_FAILED, f"SPARQL을 고쳐 달라는 요청이 반복됐습니다: {said}"), tokens
 
 
 def _unsaid(
