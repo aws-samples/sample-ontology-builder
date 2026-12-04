@@ -322,3 +322,33 @@ def test_a_spec_still_not_showing_it_once_sent_back_passes_on():
     got = _by_spec(model, _ranked(), question="국가별 총 매출")
     assert len(model.calls) == 2 and got.engine == "direct"
     assert [f.code for f in got.fallthrough if f.engine == "queryspec"] == [ASKED_UNSHOWN]
+
+
+@pytest.mark.parametrize("difference", ["", "figure"])
+def test_a_later_answer_held_only_by_a_doubt_is_served_over_a_spec_missing_an_output(
+    monkeypatch, difference
+):
+    # The spec's result lacks an asked output (measured on its columns); the model's SQL
+    # shows every one and is doubted by its review alone: that answer is served, unless
+    # its doubt refuses it, where the spec's answer stands, saying what it does not show.
+    import importlib
+
+    from core.query.path import Fallthrough
+
+    answer_module = importlib.import_module("core.query.answer")
+    doubt = Fallthrough(
+        engine="direct", kind="doubted", reason="읽기가 다름", difference=difference
+    )
+    monkeypatch.setattr(answer_module, "_later_doubt", lambda *_a, **_k: (doubt, {}))
+    asked = (out("country", "국가"), out("revenue", "매출"), out("their ranking", ""))
+    got = answer(
+        "국가별 매출과 그 순위", SALES_KNOWN, client=FakeModel(_spec(*asked)), model_id="m",
+        run_sql=lambda *_: result_rows(), today=date(2026, 9, 24), later=[_ranked()], check=True,
+    )  # fmt: skip
+    if difference:
+        assert got.status == "answered" and got.engine == "queryspec"
+        assert ASKED_UNSHOWN in {n.code for n in got.notes}
+        return
+    assert got.status == "answered" and got.engine == "direct" and got.columns[-1] == "rnk"
+    assert [f.code for f in got.fallthrough if f.engine == "queryspec"] == [ASKED_UNSHOWN]
+    assert "doubted" in {f.kind for f in got.fallthrough}
