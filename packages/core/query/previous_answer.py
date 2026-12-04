@@ -13,7 +13,11 @@ display cap and window (`authored`), with the path's rule for editing it
 (query/follow-up/<path>). The model records whether the question edits it, and the SQL
 writer what of it it removes or replaces (`SqlEdit`); code checks that its SQL keeps the
 rest (`unkept`): every condition of the previous SQL on a catalog column, its top N, its
-first sort key, its columns by name. What it drops unlisted is sent back once, as SQL that
+first sort key, what it groups by, its columns by name. A condition the edit adds holds at
+every step that reads those rows (`unplaced`): a CTE or subquery ranking or limiting a
+table's rows without it picks its top N from rows the condition does not keep (a restated
+threshold applied after the CTE that ranked the series: other series ranked first). What
+it drops unlisted, and what it adds too late, is sent back once and together, as SQL that
 fails to run is.
 
 The path that wrote the previous answer is asked first to edit it (`preferred`); the
@@ -22,7 +26,7 @@ model says the question edits that answer: it cannot hold SQL as its base, and r
 the question's words alone it answers another question.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -32,11 +36,14 @@ import sqlglot
 from pydantic import BaseModel, Field
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.tokens import TokenType
 
 from core.prompts import text
 from core.query.path import Path
 from core.query.spec import ROWS_SHOWN, QuerySpec
+from core.query.sql_reads import _origin
 from core.sqltree import uncut
 
 # The QuerySpec path's fall-through for a follow-up editing an answer another path wrote.
@@ -202,9 +209,11 @@ def unkept(
     `changed` does not list: a condition of its WHERE or HAVING on catalog columns
     (`catalog`, casefolded names) found nowhere in `sql` as written there, its columns
     and qualifiers aside; its top N (a LIMIT within the rows shown) nowhere in `sql`; its
-    first sort key, when both sort by an output, another; an output column of its no
-    output of `sql` names. Ontop's null tests are its translation's bindings, not
-    conditions said. Empty: all kept, or either does not parse."""
+    first sort key, when both sort by an output, another; what a SELECT of it groups by
+    on catalog columns (a position read as the output it names) that no SELECT of `sql`
+    groups by; an output column of its no output of `sql` names. Ontop's null tests are
+    its translation's bindings, not conditions said. Empty: all kept, or either does not
+    parse."""
     before, after = _parsed(authored(previous.sql)), _parsed(sql)
     if before is None or after is None:
         return []
@@ -239,6 +248,13 @@ def unkept(
     first, now = _first_key(before), _first_key(after)
     if first is not None and now is not None and first != now and not listed.get("order"):
         lost.append(f"ORDER BY {first[0]} {'DESC' if first[1] else 'ASC'}")
+    if not listed.get("grouping"):
+        grouped = _grouping(after, catalog)
+        lost += [
+            f"GROUP BY {said}"
+            for key, said in _grouping(before, catalog).items()
+            if key not in grouped
+        ]
     return lost
 
 
@@ -249,6 +265,162 @@ def unkept_message(lost: list[str]) -> str:
         "does not list them: " + "; ".join(lost) + ". Keep each one as previous_answer holds "
         "it, or list it in `changed` when the question removes or replaces it."
     )
+
+
+def unplaced(previous: PreviousAnswer, sql: str, tables: Mapping[str, Iterable[str]]) -> list[str]:
+    """The conditions `sql`, written as an edit of `previous`'s SQL, adds on one table's
+    rows (each column bound to the table column it reads, over `tables`: database.table
+    to its columns) that another step of `sql` reading that table's rows ranks or limits
+    them without (a LIMIT, or a window ordered over them), where neither that step nor
+    what it selects from keeps them by those columns: its top N are then of rows the
+    condition does not keep. A condition `previous` holds already is where that answer
+    put it, not the edit's; one on an aggregate, a window or a subquery keeps no rows.
+    Empty: none, or a name sqlglot cannot bind."""
+    before, after = _parsed(authored(previous.sql)), _parsed(sql)
+    if before is None or after is None:
+        return []
+    schema: dict[str, dict[str, dict[str, str]]] = {}
+    for physical, columns in tables.items():
+        database, _, name = physical.lower().partition(".")
+        schema.setdefault(database, {})[name] = {c.lower(): "VARCHAR" for c in columns}
+    try:
+        bound = qualify(
+            after.copy(),
+            schema=schema,
+            dialect="trino",
+            validate_qualify_columns=False,
+            quote_identifiers=False,
+            identify=False,
+        )
+        levels = [s for s in traverse_scope(bound) if isinstance(s.expression, exp.Select)]
+    except SqlglotError, KeyError, ValueError:
+        return []
+    known = {physical.lower(): physical.lower() for physical in tables}
+    held = {_normal(node) for node in before.walk() if isinstance(node, exp.Condition)}
+    found: list[str] = []
+    for level in levels:
+        for condition in _row_conditions(level.expression):
+            if _normal(condition) in held:
+                continue
+            origins = {_origin(level, c, known) for c in condition.find_all(exp.Column)}
+            read = {o.rsplit(".", 1)[0] for o in origins if o is not None}
+            if None in origins or len(read) != 1:
+                continue
+            [table] = read
+            for other in levels:
+                if (
+                    other is level
+                    or not _ranks(other.expression)
+                    or not any(
+                        isinstance(s, exp.Table) and f"{s.db}.{s.name}".lower() == table
+                        for s in other.sources.values()
+                    )
+                    or origins <= _kept_by(other, known)
+                ):
+                    continue
+                said = (
+                    f"{condition.sql(dialect='trino')} (rows of {table}) is not held in "
+                    f"{_step(other)}, which ranks or limits those rows"
+                )
+                if said not in found:
+                    found.append(said)
+    return found
+
+
+def unplaced_message(late: list[str]) -> str:
+    """What the SQL writer is told of a condition its edit adds after the rows are ranked."""
+    return (
+        "This SQL edits previous_answer and adds conditions that hold only after a step "
+        "that reads the same rows without them: " + "; ".join(late) + ". A condition the "
+        "question states holds at every step that reads those rows: put it in that step's "
+        "WHERE too, so what it ranks or limits is of the rows the condition keeps."
+    )
+
+
+def _row_conditions(select: exp.Select) -> Iterator[exp.Expr]:
+    """The conditions a SELECT's WHERE and HAVING keep its rows by, each on columns and
+    none on an aggregate, a window or a subquery."""
+    for key in ("where", "having"):
+        clause = select.args.get(key)
+        if clause is None:
+            continue
+        for condition in _conjuncts(clause.this):
+            if condition.find(exp.Column) is None or condition.find(
+                exp.AggFunc, exp.Window, exp.Subquery, exp.Select
+            ):
+                continue
+            yield condition
+
+
+def _ranks(select: exp.Select) -> bool:
+    """Whether a SELECT keeps its first rows (LIMIT, FETCH) or orders them in a window."""
+    if select.args.get("limit") is not None:
+        return True
+    return any(
+        window.args.get("order") is not None and window.parent_select is select
+        for window in select.find_all(exp.Window)
+    )
+
+
+def _kept_by(level: Scope, known: dict[str, str]) -> set[str]:
+    """The table columns (database.table.column) a level keeps its rows by: in its WHERE,
+    HAVING, QUALIFY and joins' ON, and in those of what it selects from and its
+    subqueries."""
+    kept: set[str] = set()
+    seen: set[int] = set()
+    todo = [level]
+    while todo:
+        at = todo.pop()
+        if id(at) in seen:
+            continue
+        seen.add(id(at))
+        todo += [s for s in at.sources.values() if isinstance(s, Scope)]
+        todo += at.subquery_scopes
+        select = at.expression
+        if not isinstance(select, exp.Select):
+            continue
+        clauses = [select.args.get(k) for k in ("where", "having", "qualify")]
+        clauses += [j.args.get("on") for j in select.args.get("joins") or []]
+        for clause in (c for c in clauses if c is not None):
+            for column in clause.find_all(exp.Column):
+                if (origin := _origin(at, column, known)) is not None:
+                    kept.add(origin)
+    return kept
+
+
+def _step(level: Scope) -> str:
+    parent = level.expression.parent
+    if level.is_cte and isinstance(parent, exp.CTE):
+        return f"the CTE {parent.alias}"
+    if level.is_derived_table and isinstance(parent, exp.Subquery) and parent.alias:
+        return f"the subquery {parent.alias}"
+    return "the outer SELECT" if level.is_root else "a subquery"
+
+
+def _grouping(query: exp.Query, catalog: set[str]) -> dict[str, str]:
+    """What the query's SELECTs group by on catalog columns, each as `_normal` writes it
+    (to the SQL that wrote it): a position or an output's name read as that output's
+    expression, which a column added or moved before it changes."""
+    found: dict[str, str] = {}
+    for select in query.find_all(exp.Select):
+        group = select.args.get("group")
+        if group is None:
+            continue
+        outputs = {s.alias_or_name.casefold(): s for s in select.selects}
+        for key in group.expressions:
+            target = key
+            if isinstance(key, exp.Literal) and key.is_int:
+                if not 0 < int(key.this) <= len(select.selects):
+                    continue
+                target = select.selects[int(key.this) - 1]
+            elif isinstance(key, exp.Column) and not key.table and key.name.casefold() in outputs:
+                target = outputs[key.name.casefold()]
+            if isinstance(target, exp.Alias):
+                target = target.this
+            columns = _columns(target)
+            if columns and columns <= catalog:
+                found.setdefault(_normal(target), target.sql(dialect="trino"))
+    return found
 
 
 def _parsed(sql: str) -> exp.Query | None:
