@@ -10,7 +10,7 @@ Bound here from what the analysis already measured or wrote, the same way for an
 database, and derived again at every publish:
 
 - the columns: codes, and result statuses (some values marking a success, others a
-  failure, as they or their labels say: outcomes.outcome_of) of a table some service or
+  failure, as the analysis read them: ColumnKnowledge.outcomes) of a table some service or
   group term holds (service_choice's scope terms); never a structural (_) column, nor
   one naming an instance of a concept (a tenant's id, whatever its role), nor another
   dimension (a model, a city: an attribute of the thing a row is about);
@@ -18,8 +18,8 @@ database, and derived again at every publish:
   its label or a synonym of two words or more, is a name of the other ("오류 코드" of an
   agent's and of a log's error code); a one-word name ("상태") says only what kind of
   column it is;
-- or when both are result statuses (outcomes.operations finds the success and the failure
-  of an operation among their values or their labels) of tables whose rows are of one
+- or when both are result statuses (an operation with a success and a failure among
+  their values, as the analysis read them) of tables whose rows are of one
   concept: one table's instances are the other's, or what its rows refer to (a device's
   configuration result, a device's policy record's result), never two tables naming one
   owner alone (a tenant every table names);
@@ -36,7 +36,6 @@ name most of its services share.
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from core.analysis.outcomes import operations, outcome_of
 from core.knowledge.labels import name_words
 from core.knowledge.model import (
     ColumnKnowledge,
@@ -146,25 +145,17 @@ def _names(column: ColumnKnowledge) -> dict[str, int]:
 
 
 def marks_outcomes(column: ColumnKnowledge) -> bool:
-    """Whether some of the column's values mark a success and others a failure, as they
-    say themselves or as their labels say (outcomes.outcome_of): a result status, whether
-    or not its values' operations are told apart."""
-    said = set()
-    for value in dict.fromkeys([*column.values, *column.value_labels]):
-        label = column.value_labels.get(value)
-        texts = [t for t in (label.meaning, label.display, label.category) if t] if label else []
-        if kind := outcome_of(*texts) if texts else outcome_of(value):
-            said.add(kind)
-    return said == {"success", "failure"}
+    """Whether some of the column's values mark a success and others a failure, as the
+    analysis read them (ColumnKnowledge.outcomes): a result status, whether or not its
+    values' operations are told apart."""
+    return any(o.success for o in column.outcomes) and any(o.failure for o in column.outcomes)
 
 
 def result_values(column: ColumnKnowledge) -> tuple[list[str], list[str]] | None:
     """The success and the failure values of the column's one operation that has both
-    (outcomes.operations over its values and labels); None when no operation has both, or
-    several do (which one a figure means is not the column's to say)."""
-    labels: dict[str, object] = dict(column.value_labels)
-    found, _ = operations(column.values, labels)
-    both = [o for o in found if o.success and o.failure]
+    (ColumnKnowledge.outcomes); None when no operation has both, or several do (which one
+    a figure means is not the column's to say)."""
+    both = [o for o in column.outcomes if o.success and o.failure]
     if len(both) != 1:
         return None
     return both[0].success, both[0].failure

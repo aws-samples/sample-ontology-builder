@@ -54,11 +54,11 @@ from core.knowledge.model import (
 from core.knowledge.read_budget import ReadBudget
 from core.knowledge.semantics import effective_semantics, namesakes
 from core.knowledge.sql import newest_partition
+from core.knowledge.time_sense import record_keeping
 from core.query.plan import PlanBug, PlanRefusal, answer_rows, compile_plan
 from core.query.plan.resolve import time_of
 from core.query.scan_estimate import ReadEstimate, read_estimate, upper_bound
 from core.query.spec import Dimension, Measure, Period, QuerySpec
-from core.sources.time_roles import audit_time
 from core.sqltree import aliased, all_of, cast, column, fragment, render, select
 from core.sqltree import table as table_ref
 
@@ -87,7 +87,9 @@ def _counted_grain(table: TableKnowledge, metric: MetricKnowledge) -> set[str]:
     """A verified row is one counted entity, optionally at a recorded time."""
     if not table.key_verified or metric.target_column not in table.key_columns:
         return set()
-    clocks = {c.name for c in table.columns if c.role == "time" and not audit_time(c.name)}
+    clocks = {
+        c.name for c in table.columns if c.role == "time" and c.time_sense != "record_keeping"
+    }
     keys = set(table.key_columns)
     return keys if keys <= clocks | {metric.target_column} else set()
 
@@ -113,7 +115,7 @@ def _same_population(snapshot: KnowledgeSnapshot, a: MetricKnowledge, b: MetricK
     ):
         return False
     if a.time_column and b.time_column:
-        if audit_time(a.time_column) or audit_time(b.time_column):
+        if record_keeping(left, a.time_column) or record_keeping(right, b.time_column):
             return False
         starts, ends = (
             [earliest_day(t) for t in (left, right)],

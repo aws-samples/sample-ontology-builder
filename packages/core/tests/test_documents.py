@@ -185,6 +185,33 @@ def test_what_the_document_does_not_say_is_dropped_and_new_kinds_are_proposed():
     assert part.statements[0].evidence.quote == "NPU는 첫 결제일이"
 
 
+def test_a_statements_shape_keeps_only_the_words_the_statement_holds():
+    """The reading model says a statement's shape (items, the word it is the rest of,
+    other names, whether it turns around); a word it made up is none of them."""
+    said = Extraction(
+        summary="",
+        statements=[
+            ExtractedStatement(
+                kind="definition",
+                term="NPU",
+                text="NPU는 첫 결제일이 기준일인 유저다.",
+                quote=Quote(segment=1, quote="NPU는  첫 결제일이"),
+                negated=True,
+                items=["첫 결제일", "기준일", "가입일"],
+                complement_of="결제 유저",
+                synonyms=["npu", "신규 결제 유저", "NPU"],
+                requester_relative=True,
+            )
+        ],
+    )
+    [statement] = validate(said, SEGMENTS, set(), set(), "b1-").statements
+    shape = statement.shape
+    assert shape is not None and shape.negated and shape.requester_relative
+    assert shape.items == ["첫 결제일", "기준일"]  # 가입일: not in the statement
+    assert shape.complement_of == ""  # 결제 유저: not in the statement
+    assert shape.synonyms == []  # its own word, or one it does not say
+
+
 def snapshot() -> KnowledgeSnapshot:
     games = TableKnowledge(
         id="dw.sales",

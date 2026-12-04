@@ -12,6 +12,11 @@ same way the plan does gets the name beside it, unless the answer shows that nam
 the names of the keys the answer holds are read from the table of names in one bounded
 query, through the row rules any answer's SQL reads through. A key no name was found for
 is shown with none. Nothing is computed again: the figures are the path's own.
+
+When the path's writer recorded what the question asked to be shown (asked_outputs), a
+name goes only beside a column showing an asked thing by its key: never beside an id or
+code the person asked for as such (the audio's id asked, its maker's name asked beside
+it), nor beside a column nothing asked for.
 """
 
 from collections.abc import Callable
@@ -23,6 +28,7 @@ from sqlglot.optimizer.scope import build_scope
 
 from core.analysis.profile import ident, literal
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.asked_outputs import labelled
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema
 from core.query.notes import note
 from core.query.sql_reads import _origin
@@ -100,6 +106,8 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
     if len(origins) != len(answer.columns):
         return answer
     shown = {o for o in origins if o is not None}
+    # The columns a name may go beside: an asked thing's (None: nothing was recorded).
+    beside = labelled(getattr(answer, "_outputs", ()), answer.columns)
     columns, types = list(answer.columns), list(answer.column_types)
     schema = read_schema(answer.columns, answer.column_schema)
     rows = [list(r) for r in answer.rows]
@@ -107,6 +115,8 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
     # From the last column back, so each name goes beside its own key.
     for index in reversed(range(len(origins))):
         origin = origins[index]
+        if beside is not None and index not in beside:
+            continue
         named = name_of(snapshot, *origin) if origin is not None else None
         if named is None or (named[0], named[2]) in shown:
             continue

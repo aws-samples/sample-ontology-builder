@@ -127,7 +127,9 @@ def test_denominator_aliases_share_their_computation_but_preserve_sql_population
     for changed in [
         alias.model_copy(update={"time_column": "created_at"}),
         alias.model_copy(update={"filters": []}),
-        alias.model_copy(update={"label": "전체 건수"}),
+        # Its definition read as every row's (2026-12-03, hardcoding audit A37: not the
+        # words of its label).
+        alias.model_copy(update={"denominator_scope": "all_rows"}),
     ]:
         assert key(numerator, first, changed) != key(renamed, first, changed)
 

@@ -620,9 +620,10 @@ def test_a_kept_metric_s_value_absent_from_the_newest_partition_is_counted_again
     that analysis's newest partition: a metric carried into a later version has it counted
     on the newest partition now, lifted where rows hold it, kept where none do."""
     from core.analysis.athena import QueryResult
-    from core.knowledge.verify import ABSENT, verify_changed
+    from core.analysis.unseen import absent_problem
+    from core.knowledge.verify import verify_changed
 
-    absent = ABSENT.format(column="yn", value="N")
+    absent = absent_problem("yn", "N")
     stale = revenue(status="invalid", problems=[absent])
     fresh = snapshot(2)
     merged = replace_source(snapshot(1, stale), fresh, "s1")

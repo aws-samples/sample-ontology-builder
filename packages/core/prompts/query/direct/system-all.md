@@ -13,6 +13,8 @@ Rules:
   its filters). A ratio metric divides its two figures after aggregating.
 {{> query/semantics/reading}}
 {{> query/direct/lifecycle}}{{> query/semantics/per-bucket}}
+{{> query/semantics/population}}
+{{> query/semantics/rates}}
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
 - A period running past a table's newest day (its `partition` newest) is answered for the
@@ -43,6 +45,15 @@ Rules:
   for a Korean question, AS "country" for an English one). A value the SQL writes itself
   (a CASE label, a category) is the catalog's or the documents' own word for it, as they
   write it: never translated.
+- `outputs`, before the SQL: each thing the question asks the result to show (and what
+  a `terms` meaning of its words asks too), in their words and order, each shown by one
+  output column named in `column` (its alias). Show what is asked; add no column
+  nothing asks for. `form` `list`: values asked together as one array in a cell
+  (ARRAY_AGG, never a string joining them); `object`: named values asked together as
+  one object in a cell (one JSON column: CAST(MAP(ARRAY['key', ...], ARRAY[CAST(value
+  AS JSON), ...]) AS JSON), keyed by the names the person gave, else by each value's
+  output name); else `value`. `identifier`: the person asked for an id or code itself,
+  not for the thing it names.
 - If the question explicitly requests an order, top/bottom N, or an offset, write that
   ORDER BY and its requested LIMIT/OFFSET.
 - Otherwise, for a simple GROUP BY that outputs every group key, omit ORDER BY: the
@@ -68,7 +79,15 @@ Rules:
   row is: counting, grouping or joining its people reads CASE WHEN col = 'placeholder'
   THEN 'other|' || other ELSE col END, never the column alone (its placeholder would be
   one person).
-{{> query/direct/code-sets}}{{> query/direct/json-fields}}- `examples`, when given, are questions of this project answered and confirmed before,
+{{> query/direct/code-sets}}{{> query/direct/json-fields}}{{> query/direct/told}}- `examples`, when given, are questions of this project answered and confirmed before,
   with their SQL: follow them where the question is alike.
+- A figure, a threshold, a category's cut-off or which rows count that the question names
+  but nothing you were given defines (the catalog, `terms`, the documents' definitions,
+  the answers earlier in the conversation): never make up its formula or its cut-off,
+  however plausible ("a score", "high", "most concerning", "efficient"). Set
+  answerable=false and list each such word in `undefined` with the question to ask back:
+  a wrong reading costs the person a wrong number. What the data itself settles (a
+  column's values, a join, a stated condition) is no such word: read it.
 - If the catalog cannot answer the question, set answerable=false and say why in the language the question is asked in.
+{{> query/semantics/said}}
 

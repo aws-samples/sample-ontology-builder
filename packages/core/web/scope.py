@@ -1,5 +1,5 @@
 """Which URLs belong to a web source: the start URL's host, under its path (or under the
-sections picked), never a search, login or pagination page. A URL is compared in its
+sections picked), never a file that is no page (an image, a script). A URL is compared in its
 normal form: scheme and host lower-cased, the default port, the query and the fragment
 gone, dot segments resolved, `index.html` dropped, unreserved escapes decoded."""
 
@@ -9,22 +9,6 @@ from dataclasses import dataclass
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
-# A path segment that names one of these is not a document.
-_NOT_DOCUMENTS = {
-    "search": "search",
-    "login": "login",
-    "signin": "login",
-    "sign-in": "login",
-    "logout": "login",
-    "signout": "login",
-    "sign-out": "login",
-    "register": "login",
-    "signup": "login",
-    "sign-up": "login",
-    "auth": "login",
-    "oauth": "login",
-}
-_PAGINATION = re.compile(r"/page/\d+/?$")
 _NOT_PAGES = re.compile(
     r"\.(?:png|jpe?g|gif|svg|webp|ico|css|js|mjs|map|json|xml|txt|pdf|zip|gz|tgz|mp4|webm|"
     r"mp3|woff2?|ttf|eot|yml|yaml)$",
@@ -106,12 +90,9 @@ class Scope:
         path = path_of(url)
         if not any(path.startswith(p) or path + "/" == p for p in self.prefixes):
             return "outside_prefix"
-        segments = [s.lower() for s in path.split("/") if s]
-        for segment in segments:
-            if segment in _NOT_DOCUMENTS:
-                return _NOT_DOCUMENTS[segment]
-        if _PAGINATION.search(path):
-            return "pagination"
+        # A search, a login or a listing's page is told by what it holds once read (a
+        # password form, no prose but links: core.web.tiers, tier E), never by the words
+        # of its path.
         if _NOT_PAGES.search(path):
             return "not_a_page"
         return None

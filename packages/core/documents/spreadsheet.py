@@ -288,6 +288,9 @@ def read_spreadsheet(data: bytes) -> Prepared:
                         issues=[
                             "차트의 데이터·참조를 읽었습니다. 시각적 배치는 렌더링이 필요합니다."
                         ],
+                        render_resolves=[
+                            "차트의 데이터·참조를 읽었습니다. 시각적 배치는 렌더링이 필요합니다."
+                        ],
                     )
                 )
     finally:

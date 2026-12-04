@@ -332,6 +332,30 @@ def test_value_label_insertion_remaps_existing_companions_with_the_rows():
     assert shown_with_schema(snapshot, sql, changed, schema)[2] == described
 
 
+def test_a_column_whose_labels_only_repeat_its_values_gains_no_name_column():
+    # Labels equal to their codes would show each value twice under a second header.
+    snapshot = labelled_snapshot()
+    rows = snapshot.tables[0]
+    repeated = rows.model_copy(
+        update={
+            "columns": [
+                rows.columns[0].model_copy(
+                    update={"value_labels": {"Full": ValueLabel(display="Full ")}}
+                ),
+                rows.columns[1],
+            ]
+        }
+    )
+    snapshot = snapshot.model_copy(update={"tables": [repeated]})
+    sql = "SELECT state, region, SUM(v) AS total FROM dw.rows GROUP BY state, region"
+    found = QueryResult(
+        columns=["state", "region", "total"], rows=[["Full", "N", "4"]], scanned_bytes=0
+    )
+    actual, _, _ = shown_with_schema(snapshot, sql, found, None)
+    assert actual.columns == ["state", "region", "region 이름", "total"]
+    assert actual.rows == [["Full", "N", "North", "4"]]
+
+
 def test_legacy_or_unknown_parents_do_not_gain_proven_roles_when_a_name_is_added():
     snapshot = labelled_snapshot()
     sql = "SELECT state, SUM(v) AS total FROM dw.rows GROUP BY state"

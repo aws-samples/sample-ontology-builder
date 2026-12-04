@@ -12,6 +12,7 @@ from core.prompts import text
 from core.query.context import converse_within
 from core.query.intent import fitted_catalog
 from core.query.spec import AssumedTerm, Clarification, Option
+from core.query.told_parts import beside
 from core.untrusted import BLOCK
 
 
@@ -74,6 +75,17 @@ class TermDraft(BaseModel):
     synonyms: list[str] = Field(default=[], description="사용자가 함께 쓴 다른 이름")
 
 
+def with_words(meaning: str, said: str) -> str:
+    """The term's meaning as read, and the person's own reply beside it when the reading
+    left any of it out: a reply says more than the word asked (2026-12-03: "NTM means ...;
+    only include signals with a bandwidth ratio under 0.001 and a drift under 1" was read
+    as the categories alone, and the answer counted every signal of another class)."""
+    meaning, said = meaning.strip(), " ".join(said.split())
+    if not said or " ".join(meaning.split()).casefold().find(said.casefold()) >= 0:
+        return meaning
+    return beside(meaning, said)
+
+
 def term_from_text(
     clarification: Clarification,
     text: str,
@@ -119,7 +131,7 @@ def term_from_text(
     )
     return TermKnowledge(
         term=clarification.term,
-        meaning=draft.meaning,
+        meaning=with_words(draft.meaning, text),
         refers=ground(draft.refers, snapshot),
         synonyms=draft.synonyms,
         source=source,

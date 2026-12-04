@@ -14,6 +14,10 @@ spec's labels, values, lists), {said} words another module made, {hint} words th
 compiler adds where it can say more ("" otherwise).
 """
 
+import json
+import re
+from pathlib import Path
+
 from core.query.code_values import SAID as VALUE_UNCHECKED
 from core.query.over_columns import SAID as OVER_COLUMN
 
@@ -234,8 +238,8 @@ PLAN = {
         "선택할 수 없습니다: {routes}.{hint}"
     ),
     "path.invalid": (
-        "{start}에서 {goal}(으)로 계산에 지정된 관계를 현재 지식에서 확인할 수 없습니다. "
-        "질문에 관계의 기준을 더 구체적으로 적어 다시 요청해 주세요."
+        "{start_label}에서 {goal_label}(으)로 계산에 지정된 관계를 현재 지식에서 확인할 수 "
+        "없습니다. 질문에 관계의 기준을 더 구체적으로 적어 다시 요청해 주세요."
     ),
     "path.none": "{start}에서 {goal}(으)로 이어지는 확인된 조인이 없습니다.",
     "period.column_elsewhere": (
@@ -464,199 +468,101 @@ REVIEW = {
 KO = {**PLAN, **SNAPSHOT, **SPEC, **REVIEW}
 
 
-# What a person reads of a refusal that is the model's to mend (a spec's field named, told
-# what to write): the same refusal in their words, said when no reading mended it
-# (answer.answer). KO stays what the model is sent back with; the screen's catalogues say
-# these (web locales refusals.ts). A text here never names a spec field, an operator or an id.
-PERSON = {
-    "between.column": "{measure}: 두 날짜 사이의 시간을 셀 값을 정하지 못해 계산하지 않았습니다.",
-    "between.metric": (
-        "{measure}: 등록된 지표로는 두 날짜 사이의 시간을 셀 수 없어 계산하지 않았습니다."
-    ),
-    "bug.contradiction": (
-        "계산이 {column}에 서로 다른 두 값을 동시에 요구하게 만들어져 실행하지 않았습니다."
-    ),
-    "bug.order": (
-        "집계한 뒤의 순서가 잘못 만들어져 실행하지 않았습니다: {above}이(가) {below} 위에 "
-        "놓였습니다."
-    ),
-    "condition.entries_mixed": (
-        "{column}의 조건에 '새로 그 값이 된 대상'과 '그 값인 대상'의 읽기가 섞여 계산하지 "
-        "않았습니다. 상태별로 나눠 물어 주세요."
-    ),
-    "condition.reading_unneeded": (
-        "{column}의 조건을 상태의 변화로 읽으려 했지만 그 값은 이어지는 상태가 아니어서 계산하지 "
-        "않았습니다."
-    ),
-    "condition.sticky_reading": (
-        "{column}의 {values}은(는) 한 번 그 값이 되면 이어지는 상태입니다. 그날 새로 그 값이 된 "
-        "대상인지, 그날 그 값인 대상인지 정하지 못했습니다. 질문에 어느 쪽인지 적어 주세요."
-    ),
-    "derive.fields": (
-        "{measure}: 다른 값에서 구하는 값에 맞지 않는 설정({fields})이 들어가 계산하지 않았습니다."
-    ),
-    "derive.not_additive": (
-        "{measure}: {of}은(는) 기준마다 더할 수 없는 값이라 {what}을(를) 구하지 않았습니다."
-    ),
-    "derive.two": "{measure}: 이 계산에 필요한 두 값을 정하지 못해 계산하지 않았습니다.",
-    "derive.within_whole": (
-        "{measure}: 하나뿐인 기준 안에서 비중을 세면 모두 100%라 계산하지 않았습니다. 전체 대비 "
-        "비중이면 그렇게 물어 주세요."
-    ),
-    "dimension.bins": "{dimension}: 숫자 구간과 시간 단위로 함께 나눌 수 없어 계산하지 않았습니다.",
-    "filter.empty_list": "조건 {column}에 값이 없어 계산하지 않았습니다.",
-    "filter.value_unchecked": (
-        "조건 {table}.{column}의 값 {values}이(가) 무엇의 코드인지 지식에서 확인하지 못해 계산하지 "
-        "않았습니다. 이름은 {name_table}의 {name_column}에 있으니, 코드 대신 이름으로 물어 주세요."
-    ),
-    "gap.between": (
-        "{measure}: 간격과 두 날짜 사이의 시간을 한 값으로 함께 셀 수 없어 계산하지 않았습니다."
-    ),
-    "gap.column": "{measure}: 간격을 셀 값을 정하지 못해 계산하지 않았습니다.",
-    "gap.metric": "{measure}: 등록된 지표에는 간격을 붙여 셀 수 없어 계산하지 않았습니다.",
-    "join.day_unmatched": (
-        "{table_label}의 상태는 세는 행의 날짜에 맞춰 읽을 수 없습니다. 두 표를 같은 날끼리 잇는 "
-        "관계가 확인되지 않아, 기간 안 각 날의 상태 대신 최신일({newest})의 상태만 읽힙니다. 기간 "
-        "없이 지금 기준으로 물어 주세요."
-    ),
-    "join.unverified_scope": (
-        "두 표를 잇는 관계가 이 기간이나 조건에서는 검증되지 않아 계산하지 않았습니다."
-    ),
-    "measure.by": (
-        "{measure}: {aggregation}에 필요한 값과 순서의 기준을 정하지 못해 계산하지 않았습니다."
-    ),
-    "measure.duplicate": (
-        "이름만 다르고 계산이 같은 값이 두 번 들어가 계산하지 않았습니다. 대상을 나눠 비교하려면 "
-        "무엇으로 나눌지 질문에 적어 주세요."
-    ),
-    "measure.incomplete": "{measure}: 무엇을 어떻게 셀지 정하지 못해 계산하지 않았습니다.{hint}",
-    "measure.needs_column": "{measure}: {aggregation}에 쓸 값을 정하지 못해 계산하지 않았습니다.",
-    "measure.reading_unneeded": (
-        "{measure}을(를) 상태의 변화로 읽으려 했지만 그 지표는 이어지는 상태를 세지 않아 계산하지 "
-        "않았습니다."
-    ),
-    "measure.sticky_reading": (
-        "{measure}은(는) 한 번 그 값이 되면 이어지는 상태({values})를 셉니다. 그날 새로 그 상태가 "
-        "된 대상인지, 그날 그 상태인 대상인지 정하지 못했습니다. 질문에 어느 쪽인지 적어 주세요."
-    ),
-    "measures.none": "단계를 나눠 계산하는 질문의 최종 값을 정하지 못해 계산하지 않았습니다.",
-    "over.aggregation": (
-        "{measure}: 단계별 결과를 다시 모을 방법을 정하지 못해 계산하지 않았습니다."
-    ),
-    "over.period": (
-        "단계를 나눠 계산하는 질문에서 기간이 서로 다르게 두 번 읽혀 계산하지 않았습니다."
-    ),
-    "period.column_elsewhere": (
-        "요청한 날짜 {column_label}은(는) 집계할 행의 날짜와 다릅니다. 집계 기간과 다른 자료의 "
-        "날짜 조건을 구분해서 질문해 주세요."
-    ),
-    "period.column_not_time": (
-        "기간을 걸 날짜로 {column_label}을(를) 골랐지만 날짜가 아니어서 계산하지 않았습니다. "
-        "날짜({dates}) 중 무엇으로 볼지 질문에 적어 주세요."
-    ),
-    "period.column_unused": (
-        "{measure}은(는) {own}을(를) 기준으로 기간을 계산하므로, 요청한 {column_label}은(는) 기간 "
-        "기준으로 쓰이지 않습니다. 이 날짜를 추가 조건으로 쓸지, 집계 기간의 기준을 바꿀지 질문에 "
-        "적어 주세요."
-    ),
-    "period.from_day_named": (
-        "이름으로 부른 기간({relative})에 기준일이 함께 읽혀 계산하지 않았습니다."
-    ),
-    "period.from_day_range": (
-        "상대 기간의 기준일이 하루가 아니라 {start}~{end}로 읽혀 계산하지 않았습니다."
-    ),
-    "period.order": "기간의 시작({start})이 끝({end})보다 늦게 읽혀 계산하지 않았습니다.",
-    "period.quote_not_asked": (
-        "질문에 없는 기간 '{quote}'으로 해석되어 계산을 멈췄습니다. 사용할 기간을 질문에 적어 다시 "
-        "물어 주세요."
-    ),
-    "period.quote_without_year": (
-        "'{quote}'에는 연도가 없어 기간을 확정하지 못했습니다. 연도를 함께 적거나 '올해 3월'처럼 "
-        "기준을 알려 주세요."
-    ),
-    "point.subject": (
-        "{table}에서 날짜를 고를 대상이 하나로 정해지지 않습니다({candidates}). 누구(무엇)를 "
-        "기준으로 볼지 질문에 적어 주세요.{hint}"
-    ),
-    "ratio.counted_apart": (
-        "{measure}: 분자는 {numerator}(으)로, 분모는 {denominator}(으)로 세어 서로 다른 것을 세게 "
-        "되어 계산하지 않았습니다."
-    ),
-    "rows_in.having_days": (
-        "{table_label}은(는) 날마다 상태를 다시 적는 표라, 여러 날을 대상마다 {aggregation}(으)로 "
-        "모으면 같은 상태를 날 수만큼 더하게 되어 계산하지 않았습니다. 어느 하루를 기준으로 볼지 "
-        "질문에 적어 주세요."
-    ),
-    "rows_in.of": (
-        "{table_label}에서 다음 기간이나 날짜 범위를 볼 날짜를 정하지 못해 계산하지 않았습니다."
-    ),
-    "rows_in.opposite": (
-        "같은 대상에 기록이 있음과 없음을 함께 요구해 남는 대상이 없습니다. 둘을 비교하려면 "
-        "비교한다고 질문에 적어 주세요."
-    ),
-    "rows_in.period_unquoted": (
-        "{table}에 건 기간이 질문의 말과 이어지지 않아 계산하지 않았습니다. 기간을 연도까지 질문에 "
-        "적어 주세요."
-    ),
-    "rows_in.period_with": (
-        "{table_label}에 건 기간과 다른 조건이 함께 쓸 수 없는 조합으로 읽혀 계산하지 않았습니다."
-    ),
-    "rows_in.subject": (
-        "{table}의 기록을 어느 대상과 이어 셀지 하나로 정해지지 않습니다({candidates}). "
-        "누구(무엇)를 기준으로 셀지 질문에 적어 주세요.{hint}"
-    ),
-    "shift.over_unsupported": (
-        "단계를 나눠 계산하는 값은 직전·1년 전 기간과 비교해 셀 수 없어 계산하지 않았습니다."
-    ),
-    "shift.period": (
-        "직전·1년 전 기간과 비교할 기준 기간이 없어 계산하지 않았습니다. 기간을 질문에 적어 주세요."
-    ),
-    "shift.time_dimension": (
-        "직전·1년 전 기간과의 비교는 시간 단위로 나눈 결과와 함께 계산하지 않습니다."
-    ),
-    "spec.contradiction": (
-        "{column}이(가) 서로 다른 두 값이기를 동시에 요구하는 질문으로 읽혀 계산하지 않았습니다."
-    ),
-    "spec.over_dimension": (
-        "{what}: 단계를 나눠 계산하는 질문의 {kind}을(를) 앞 단계의"
-        " 결과에 이어 붙이지 못해 계산하지 않았습니다.{hint}"
-    ),
-    "spec.over_measure": (
-        "{what}: 단계를 나눠 계산하는 질문의 {kind}을(를) 앞 단계의"
-        " 결과에 이어 붙이지 못해 계산하지 않았습니다.{hint}"
-    ),
-    "spec.parts_answerable": (
-        "한 번에 답할 수 있는 질문을 여러 질문으로 나누려 해 계산하지 않았습니다."
-    ),
-    "table.unknown": "지식에 없는 테이블 {table}을(를) 읽으려 해 계산하지 않았습니다.",
-    "time.ambiguous": (
-        "{table_label}에는 날짜가 여럿입니다. 기간을 계산할 기준 날짜를 질문에 적어 "
-        "주세요({candidates})."
-    ),
-    "time.not_time": "{column_label}은(는) 날짜가 아니어서 시간 단위로 나눌 수 없습니다.",
-    "top_share.along": "{measure}: 상위 퍼센트를 셀 때는 비중·누적을 함께 계산하지 않습니다.",
-    "top_share.bucketed": (
-        "{dimension}: 상위 퍼센트는 시간 단위나 구간으로 묶은 기준마다 계산할 수 없습니다."
-    ),
-    "top_share.missing": "{measure}: 상위 몇 %인지 정하지 못해 계산하지 않았습니다.",
-    "top_share.no_inner": "상위 퍼센트를 셀 대상마다의 값을 정하지 못해 계산하지 않았습니다.",
-    "top_share.outer_filter": (
-        "상위 퍼센트를 셀 때 조건을 순위보다 먼저 걸지 못해 계산하지 않았습니다."
-    ),
-    "top_share.unranked": "상위 퍼센트를 매길 값을 정하지 못해 계산하지 않았습니다.",
-    "window.unreachable": (
-        "{table_label}의 기록에서 기간 창의 날짜({column_label})에 닿지 않아 계산하지 않았습니다."
-    ),
+# What a person reads of a refusal: the screen's catalogue in each language (refusal_texts/
+# {ko,en,ja}.json, the web's locales import them), said by the answer too in the reader's
+# language (answer.answer, to_person), so an API, MCP or agent reader of a question in English
+# reads what the screen shows it (the notes beside it stay the answer's, said by their codes
+# as the screen says them). KO stays what the model is sent back with; Korean's
+# catalogue says KO's words but where they are the model's to mend (a spec's field named,
+# told what to write): PERSON's codes, said in the person's words, which never name a spec
+# field, an operator or an id. Placeholders are i18next's ({{name}}), the same in every
+# language and each a value the refusal carries (test_person_refusals).
+PERSON = frozenset(
+    {
+        "between.column",
+        "between.metric",
+        "bug.contradiction",
+        "bug.order",
+        "condition.entries_mixed",
+        "condition.reading_unneeded",
+        "condition.sticky_reading",
+        "derive.fields",
+        "derive.not_additive",
+        "derive.two",
+        "derive.within_whole",
+        "dimension.bins",
+        "filter.empty_list",
+        "filter.value_unchecked",
+        "gap.between",
+        "gap.column",
+        "gap.metric",
+        "join.day_unmatched",
+        "join.unverified_scope",
+        "measure.by",
+        "measure.duplicate",
+        "measure.incomplete",
+        "measure.needs_column",
+        "measure.reading_unneeded",
+        "measure.sticky_reading",
+        "measures.none",
+        "over.aggregation",
+        "over.period",
+        "period.column_elsewhere",
+        "period.column_not_time",
+        "period.column_unused",
+        "period.from_day_named",
+        "period.from_day_range",
+        "period.order",
+        "period.quote_not_asked",
+        "period.quote_without_year",
+        "point.subject",
+        "ratio.counted_apart",
+        "rows_in.having_days",
+        "rows_in.of",
+        "rows_in.opposite",
+        "rows_in.period_unquoted",
+        "rows_in.period_with",
+        "rows_in.subject",
+        "shift.over_unsupported",
+        "shift.period",
+        "shift.time_dimension",
+        "spec.contradiction",
+        "spec.over_dimension",
+        "spec.over_measure",
+        "spec.parts_answerable",
+        "table.unknown",
+        "time.ambiguous",
+        "time.not_time",
+        "top_share.along",
+        "top_share.bucketed",
+        "top_share.missing",
+        "top_share.no_inner",
+        "top_share.outer_filter",
+        "top_share.unranked",
+        "window.unreachable",
+    }
+)
+
+LANGUAGES = ("ko", "en", "ja")
+SAID: dict[str, dict[str, str]] = {
+    language: json.loads(
+        (Path(__file__).with_name("refusal_texts") / f"{language}.json").read_text("utf-8")
+    )
+    for language in LANGUAGES
 }
+_PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
 
-def to_person(code: str, params: dict[str, object]) -> str | None:
-    """A refusal in a person's words (PERSON); None where KO says it so already, or a value
-    its words need is missing."""
-    text = PERSON.get(code)
-    if text is None:
+def to_person(code: str, params: dict[str, object], language: str = "ko") -> str | None:
+    """A refusal as the screen says it in `language` (SAID; Korean's where it has none); None
+    where the catalogue has no such code (an answer's own words, not a refusal's), or a value
+    its words need is missing. In Korean only PERSON's: the answer's Korean words are KO's
+    already, with what a path adds to them (a default filter's note it was refused by)."""
+    if language not in SAID:
+        language = "ko"
+    if language == "ko" and code not in PERSON:
         return None
-    try:
-        return text.format(**params)
-    except KeyError, IndexError, ValueError:
+    text = SAID[language].get(code)
+    if text is None or any(name not in params for name in _PLACEHOLDER.findall(text)):
         return None
+    return _PLACEHOLDER.sub(lambda found: str(params[found[1]]), text)

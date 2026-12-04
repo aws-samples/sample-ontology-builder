@@ -16,7 +16,6 @@ verdict: the metric or the table says it as `unverified`, and carry_unverified h
 previous version's finding for it until the next analysis counts it.
 """
 
-import re
 import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -26,11 +25,17 @@ from sqlglot import exp
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.interpret import TIME_COLUMN_PROBLEM
+from core.analysis.link_columns import _KEY_TYPES
 from core.analysis.link_struct_keys import struct_keys
-from core.analysis.unseen import unseen_values
+from core.analysis.unseen import absent_problem, flagged_values, unseen_values
 from core.knowledge.concepts import uniqueness_candidates
 from core.knowledge.edit import EditError, check_denominator, check_metric
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+)
 from core.knowledge.references import MISSING_DENOMINATOR
 from core.knowledge.sql import (
     DenominatorMissing,
@@ -47,12 +52,6 @@ from core.sources.json_files import PARENT_ID, POSITION, ROW_ID, SYSTEM
 from core.sqltree import all_of, render
 from core.sqltree import table as table_ref
 
-_UNSEEN = re.compile(r"^(?P<column>\w+)에 없는 값 '(?P<value>.*)'$")
-# The verdict on such a value when the newest partition holds no row of it (ABSENT), and
-# how it is read back: a metric carried into a later version has it counted again on that
-# version's newest partition, not kept as judged on an older one (verify_changed).
-ABSENT = "{column} = '{value}'인 행이 최신 파티션에 없음"
-_ABSENT = re.compile(r"^(?P<column>\w+) = '(?P<value>.*)'인 행이 최신 파티션에 없음$")
 # The problem a metric with no verdict and none held for it shows, a release that reads
 # no `unverified` included: a code, "verify.unverified: <the engine's reason>", said in
 # the reader's language by the web (lib/problems.ts).
@@ -106,16 +105,20 @@ def _verify(
 ) -> MetricKnowledge:
     problems: list[str] = []
     unverified: list[str] = []
+    # A value flagged unseen (or absent from the newest partition: a metric carried into a
+    # later version has it counted again there, not kept as judged on an older one) is
+    # known by the metric's own conditions, never read back from the problem's words.
+    flagged = flagged_values(metric.problems, metric.filters)
     for problem in metric.problems:
         if problem.startswith(_REFERENCE_DIAGNOSTICS):
             continue
-        unseen = _UNSEEN.match(problem) or _ABSENT.match(problem)
-        if not unseen:
+        if problem not in flagged:
             problems.append(problem)
             continue
+        column, value = flagged[problem]
         table = snapshot.table(metric.table)
         try:
-            where = [condition(table, unseen["column"], "=", unseen["value"])]
+            where = [condition(table, column, "=", value)]
         except LiteralError as error:
             problems.append(f"필터 값이 컬럼 타입과 맞지 않음: {error}")
             continue
@@ -129,7 +132,7 @@ def _verify(
                 problems.append(f"값 확인 실패: {error}"[:300])
             continue
         if found == 0:
-            problems.append(ABSENT.format(column=unseen["column"], value=unseen["value"]))
+            problems.append(absent_problem(column, value))
     try:
         query(f"EXPLAIN {metric_sql(snapshot, metric)}")
     except (JoinDayMismatch, DenominatorMissing, RuleOnly) as error:
@@ -405,16 +408,19 @@ def _count_struct_keys(
     return table.model_copy(update={"unique_sets": found})
 
 
-# Columns a business key is looked for among, at most, `id` first then by name.
+# Columns a business key is looked for among, at most, in the table's order.
 MAX_KEY_CANDIDATES = 12
 
 
-def _key_named(name: str) -> bool:
-    """A column named as a key: `id`, or a name ending in id or key (koid, operation_id,
-    lmslicenseid, license_key). By its name alone, the same every run: the role the
-    analysis gave a column is the model's reading, and varies."""
-    lowered = name.lower()
-    return lowered.endswith(("id", "key"))
+def _may_be_key(column: ColumnKnowledge, rows: int | None) -> bool:
+    """A column that can hold one value a row, as measured: of a type keys are written in
+    (text or integers: link_columns' key types; never a number of fractions, a time, a
+    flag, a nested value), and not one whose profile listed fewer values than the table
+    has rows (a code, a state). Its name says nothing: one table's key is `koid`, another's
+    `lmslicenseid`, a third's a word of no key at all."""
+    if column.name in SYSTEM or not column.type.lower().startswith(_KEY_TYPES):
+        return False
+    return not (column.values and rows is not None and len(column.values) < rows)
 
 
 def _business_key(
@@ -425,20 +431,27 @@ def _business_key(
     or an array's elements) keyed by what is counted, never by the grain the analysis
     stated: that is the model's reading, and two analyses read one table's grain as
     `_record_id` once and its `id` the next (keys flipped between runs, and a concept
-    bound to the importer's key lost its service twins). Its columns named as keys
-    (_key_named, `id` first, at most MAX_KEY_CANDIDATES) and its row key are counted in
-    one read over every row; with its key structs (_count_struct_keys), the key is one
-    column before several, `id` (a document's own `_id`), then by name. `_record_id` is
-    the key only where no business key is unique, whatever was stated (an array's
-    `_parent_id` and `_index` too), and, unverified, where nothing was counted unique (an
-    empty table); every unique set counted stays in unique_sets."""
+    bound to the importer's key lost its service twins). Its columns that may be keys
+    (_may_be_key, in the table's order, at most MAX_KEY_CANDIDATES) and its row key are
+    counted in one read over every row; with its key structs (_count_struct_keys), the
+    key is one column before several, the first of the table's columns counted unique
+    (a document's own fields come in its order, `_id` first), never by its name.
+    `_record_id` is the key only where no business key is unique, whatever was stated (an
+    array's elements are never keyed by a field of theirs), and, unverified, where
+    nothing was counted unique (an empty table); every unique set counted stays in
+    unique_sets."""
     names = {c.name for c in table.columns}
     if ROW_ID not in names or table.temporal_partition_keys or table.latest_partition:
         return table
-    candidates = sorted(
-        (c.name for c in table.columns if c.name not in SYSTEM and _key_named(c.name)),
-        key=lambda n: (n != "id", n),
-    )[:MAX_KEY_CANDIDATES]
+    # A key struct's leaves are counted as one (_count_struct_keys), not each alone.
+    leaves = {n for found in struct_keys([(c.name, c.type) for c in table.columns]) for n in found}
+    # An array's elements are their parent's parts: a field unique among them today (a
+    # hash once in a list) is no key of theirs (_without_parent_keys); only the row key is.
+    candidates = [
+        c.name
+        for c in table.columns
+        if PARENT_ID not in names and c.name not in leaves and _may_be_key(c, table.rows)
+    ][:MAX_KEY_CANDIDATES]
     try:
         own, singles, not_singles = _unique_with(table, [ROW_ID], candidates, query)
     except QueryFailed as error:
@@ -448,7 +461,8 @@ def _business_key(
         list(u) for u in table.unique_sets if len(u) > 1 and not set(u) & SYSTEM
     ]
     if sets:
-        chosen = min(sets, key=lambda s: (len(s), s != ["id"], s))
+        order = {c.name: i for i, c in enumerate(table.columns)}
+        chosen = min(sets, key=lambda s: (len(s), [order.get(c, len(order)) for c in s], s))
     elif own:
         chosen = [ROW_ID]
     elif not table.key_verified:
@@ -553,7 +567,8 @@ def verify_changed(
     that made it: kept, it is given again on this one (else a first analysis whose
     profiles were refused says its time columns hold none, and the next analysis, which
     reads them, keeps those verdicts). So is its verdict that the newest partition
-    holds no row of a filter value (ABSENT): counted again on the newest partition now."""
+    holds no row of a filter value (unseen.absent_problem): counted again on the newest
+    partition now."""
     found = {m.id: m for m in fresh.metrics}
     analysed = {t.id for t in fresh.tables}
     # Each metric's SQL reads its table's rules: worked out once for each side.

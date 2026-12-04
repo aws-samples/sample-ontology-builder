@@ -13,6 +13,7 @@ from sqlglot import exp
 from core.analysis.athena import QueryResult
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.asked_words import READER
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema
 from core.query.notes import Note, note
 
@@ -20,22 +21,49 @@ from core.query.notes import Note, note
 NO_VALUE = "(값 없음)"
 
 
+# The header of a column the answer adds beside a group's, in the reader's language
+# (READER, answer.answer): the name its value has, and which identifier it is. Said of the
+# group's label as it is: "국가코드 이름" reads as the code's name, so no word of the label is
+# cut off to guess the thing it names.
+_ADDED = {
+    "name": {"ko": "{label} 이름", "en": "{label} name", "ja": "{label}の名前"},
+    "identifier": {"ko": "{label} 식별자", "en": "{label} identifier", "ja": "{label}の識別子"},
+}
+
+
+def _added(kind: str, label: str) -> str:
+    said = _ADDED[kind]
+    return said.get(READER.get(), said["ko"]).format(label=label)
+
+
 def label_name(label: str) -> str:
-    """ "국가코드" -> "국가 이름": the name beside a code names the thing, not the code."""
-    return f"{label.removesuffix('코드').strip() or label} 이름"
+    """The header of the name shown beside a group's code: "Moon phase name"."""
+    return _added("name", label)
+
+
+def label_identifier(label: str) -> str:
+    """The header of which identifier a group's value is (the definition table's
+    id.per_group): "Player identifier"."""
+    return _added("identifier", label)
 
 
 def column_labels(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, str]:
-    """A column's value labels (each its display, else its meaning), none if it has none."""
+    """A column's value labels (each its display, else its meaning), none if it has none,
+    nor when every label is its value itself: a list of a column's own values (an enum's
+    members, 'Earthquake' labelled 'Earthquake') names nothing, and shown beside the
+    column it repeated it as its "이름"."""
     table = next((t for t in snapshot.tables if t.id == table_id), None)
     found = next((c for c in table.columns if c.name == column), None) if table else None
     if found is None:
         return {}
-    return {
+    labels = {
         value: label.display or label.meaning
         for value, label in found.value_labels.items()
         if label.display or label.meaning
     }
+    if all(shown.strip() == value.strip() for value, shown in labels.items()):
+        return {}
+    return labels
 
 
 def no_value_notes(columns: list[str], rows: list[list[str | None]]) -> list[Note]:
@@ -103,12 +131,16 @@ def _groups(sql: str, snapshot: KnowledgeSnapshot) -> dict[int, tuple[str, str] 
 
 
 def shown(
-    snapshot: KnowledgeSnapshot, sql: str, found: QueryResult
+    snapshot: KnowledgeSnapshot,
+    sql: str,
+    found: QueryResult,
+    beside: set[int] | None = None,
 ) -> tuple[QueryResult, list[Note]]:
     """A written SQL's result as it is shown: each group column's label column beside it
     (a labelled code no other output names), its groups of no value as NO_VALUE, and the
-    notes that say so."""
-    result, notes, _ = shown_with_schema(snapshot, sql, found, None)
+    notes that say so. `beside`: the columns a label may go beside (an asked thing's,
+    asked_outputs.labelled); None: any."""
+    result, notes, _ = shown_with_schema(snapshot, sql, found, None, beside)
     return result, notes
 
 
@@ -117,11 +149,13 @@ def shown_with_schema(
     sql: str,
     found: QueryResult,
     schema: ColumnSchema | None,
+    beside: set[int] | None = None,
 ) -> tuple[QueryResult, list[Note], ColumnSchema | None]:
     """Insert labels and their roles with the same output transformation.
 
     Existing callers need no metadata. A name beside an unknown role stays unknown;
     naming a key does not retroactively prove every role in an arbitrary SQL result.
+    `beside`: the columns a label may go beside; None: any (shown).
     """
     schema = read_schema(found.columns, schema)
     groups = _groups(sql, snapshot)
@@ -132,6 +166,8 @@ def shown_with_schema(
     said: list[tuple[str, str, str]] = []
     for index, origin in groups.items():
         if origin is None or index >= len(found.columns):
+            continue
+        if beside is not None and index not in beside:
             continue
         labels = column_labels(snapshot, *origin)
         name = label_name(found.columns[index])
