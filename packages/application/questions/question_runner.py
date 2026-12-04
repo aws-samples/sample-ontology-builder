@@ -919,6 +919,9 @@ class QuestionRunner(TermLearning, NewestData):
             and result.status == "not_answerable"
             and result.refusal is not None
             and result.refusal.code in _ROUTE_REFUSED
+            # Not when the model's SQL already read it (a refusal with no route to ask goes
+            # on to the later paths in the cascade itself: answer.ROUTE_UNWRITTEN).
+            and not any(f.engine == "direct" for f in result.fallthrough)
             and _route_told_in_words(self._replies(question))
         ):
             # A relationship asked back and answered in the person's own words, then refused
