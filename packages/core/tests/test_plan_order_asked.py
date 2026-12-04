@@ -36,9 +36,30 @@ def _matches(spec: QuerySpec) -> None:
 
 
 def test_with_no_order_asked_the_first_measure_ranks_as_before():
-    spec = _asked()
+    spec = QuerySpec(answerable=True, measures=FIGURES[:2], dimensions=[BY_COUNTRY])
     assert [r[0] for r in run(SHOP, spec, SHOP_ROWS)] == ["KR", "JP", "US", None]
     _matches(spec)
+
+
+def test_with_no_order_asked_the_figure_the_others_make_ranks():
+    # The computed figure is the answer's final one, its inputs before it (a ratio of two
+    # amounts shown by its numerator was out of order).
+    spec = _asked()
+    assert [(r[0], r[3]) for r in run(SHOP, spec, SHOP_ROWS)] == [
+        (None, -1.0),
+        ("US", -2.0),
+        ("JP", -6.0),
+        ("KR", -12.0),
+    ]
+    _matches(spec)
+    ratio = QuerySpec(
+        answerable=True,
+        measures=[*FIGURES[:2], Measure(label="비율", derive=Derived(op="ratio", of=0, other=1))],
+        dimensions=[BY_COUNTRY],
+    )
+    # revenue / payers: KR 7, JP 7, US 3, none 2; KR and JP tied, then by the country.
+    assert [r[0] for r in run(SHOP, ratio, SHOP_ROWS)] == ["JP", "KR", "US", None]
+    _matches(ratio)
 
 
 def test_the_first_n_are_ranked_by_the_computed_figure_the_question_names():

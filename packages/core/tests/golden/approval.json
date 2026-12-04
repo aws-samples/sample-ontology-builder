@@ -39026,7 +39026,7 @@
      }
     ],
     "basis": [],
-    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 DOUBLE, m1 DOUBLE, m2 DOUBLE\n      Derive figures: m2=difference(m1, m0)  <- measures[2]\n        Project outputs: m0 DOUBLE, m1 DOUBLE\n          Aggregate measures: m0=avg(g.sessions.duration) by g.sessions.session_date <- measures[0]; m1=avg(g.sessions.duration) by g.sessions.session_date <- measures[1]\n            Filter scope: row; predicate: g.games.game_name = A  <- filters[0]\n              JoinN1 table: g.games; on: game_id = game_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: g.games\n                Scan table: g.sessions; days: notsnapshot; reads: g.sessions",
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m2 desc nulls last\n    Project outputs: m0 DOUBLE, m1 DOUBLE, m2 DOUBLE\n      Derive figures: m2=difference(m1, m0)  <- measures[2]\n        Project outputs: m0 DOUBLE, m1 DOUBLE\n          Aggregate measures: m0=avg(g.sessions.duration) by g.sessions.session_date <- measures[0]; m1=avg(g.sessions.duration) by g.sessions.session_date <- measures[1]\n            Filter scope: row; predicate: g.games.game_name = A  <- filters[0]\n              JoinN1 table: g.games; on: game_id = game_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: g.games\n                Scan table: g.sessions; days: notsnapshot; reads: g.sessions",
     "explain_json": {
      "node": "Limit",
      "source": [],
@@ -39036,7 +39036,7 @@
       "node": "Sort",
       "source": [],
       "keys": [
-       "m0 desc nulls last"
+       "m2 desc nulls last"
       ],
       "input": {
        "node": "Project",

@@ -66,6 +66,9 @@ from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.direct_order import UnprovedOrder, calculation_hash, prove_order
+from core.query.entity_grain import GRAIN_SAID
+from core.query.entity_grain import repair as grain_repair
+from core.query.entity_grain import unheld as grain_unheld
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.exact_numbers import exact_numbers
 from core.query.firewall import guard_sql, source_columns
@@ -522,7 +525,7 @@ def write_sql(
                         # asked to be shown: said as such.
                         "text": error.removeprefix(TOLD_UNHELD)
                         if error.startswith(
-                            (TOLD_UNHELD, UNSHOWN_SAID, UNTOLD_SAID, RESTRICTING_SAID)
+                            (TOLD_UNHELD, UNSHOWN_SAID, UNTOLD_SAID, RESTRICTING_SAID, GRAIN_SAID)
                         )
                         else f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."
                     }
@@ -754,7 +757,8 @@ def _answer_once(
     # Sent back once for what it left out of a definition in hand (told_parts), of what
     # the question asks to be shown (asked_outputs) or of the previous answer it edits
     # (previous_answer.unkept), and a condition its edit adds after a step ranking the
-    # same rows without it (previous_answer.unplaced), all in one turn: one more writing,
+    # same rows without it (previous_answer.unplaced), an entity's figure counted at another
+    # grain (entity_grain), all in one turn: one more writing,
     # the retry for a SQL that does not run kept. Said back already (`back`): not again.
     failed = back
     may_send = back is None
@@ -840,7 +844,9 @@ def _answer_once(
             conditions = sql_conditions(snapshot, sql)
             untold = untold_in(was_given, conditions)
             unread = restricting_unkept(snapshot, was_given, written.restricting, conditions)
-            if missing or absent or lost or late or untold or unread:
+            # An entity's figure at another grain, by the measured keys and listed joins.
+            grains = grain_unheld(snapshot, sql, written.outputs, told, written.told_parts)
+            if missing or absent or lost or late or untold or unread or grains:
                 if missing:
                     log.info("direct.told_unheld %d", len(missing))
                 if lost:
@@ -849,6 +855,8 @@ def _answer_once(
                     log.info("direct.previous_unplaced %d", len(late))
                 if untold or unread:
                     log.info("direct.untold %d restricting=%d", len(untold), len(unread))
+                if grains:
+                    log.info("direct.grain_unheld %s", ",".join(g.kind for g in grains))
                 said_back = [
                     *([repair(missing)] if missing else []),
                     *([sent_back(absent)] if absent else []),
@@ -856,6 +864,7 @@ def _answer_once(
                     *([unplaced_message([x.said() for x in late])] if late else []),
                     *([untold_repair(untold)] if untold else []),
                     *([restricting_back(unread)] if unread else []),
+                    *([grain_repair(grains)] if grains else []),
                 ]
                 sent = [
                     *previous_notes(lost, late),
