@@ -13,6 +13,7 @@ from sqlglot import exp
 from core.analysis.athena import QueryResult
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.asked_words import READER
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema
 from core.query.notes import Note, note
 
@@ -20,9 +21,30 @@ from core.query.notes import Note, note
 NO_VALUE = "(값 없음)"
 
 
+# The header of a column the answer adds beside a group's, in the reader's language
+# (READER, answer.answer): the name its value has, and which identifier it is. Said of the
+# group's label as it is: "국가코드 이름" reads as the code's name, so no word of the label is
+# cut off to guess the thing it names.
+_ADDED = {
+    "name": {"ko": "{label} 이름", "en": "{label} name", "ja": "{label}の名前"},
+    "identifier": {"ko": "{label} 식별자", "en": "{label} identifier", "ja": "{label}の識別子"},
+}
+
+
+def _added(kind: str, label: str) -> str:
+    said = _ADDED[kind]
+    return said.get(READER.get(), said["ko"]).format(label=label)
+
+
 def label_name(label: str) -> str:
-    """ "국가코드" -> "국가 이름": the name beside a code names the thing, not the code."""
-    return f"{label.removesuffix('코드').strip() or label} 이름"
+    """The header of the name shown beside a group's code: "Moon phase name"."""
+    return _added("name", label)
+
+
+def label_identifier(label: str) -> str:
+    """The header of which identifier a group's value is (the definition table's
+    id.per_group): "Player identifier"."""
+    return _added("identifier", label)
 
 
 def column_labels(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, str]:

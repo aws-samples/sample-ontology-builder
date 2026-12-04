@@ -14,7 +14,8 @@ from core.knowledge.definition_structure import CodeLabel, StructuredDefinition,
 from core.knowledge.document_definitions import DocumentDefinition, with_document_labels
 from core.knowledge.model import KnowledgeSnapshot, ValueLabel
 from core.query.answer import answer
-from core.query.shown_values import NO_VALUE, shown
+from core.query.asked_words import READER
+from core.query.shown_values import NO_VALUE, label_identifier, label_name, shown
 from core.query.spec import Dimension, Measure, QuerySpec
 
 # Synthetic: a purchase order's state code and its product's category.
@@ -70,8 +71,41 @@ def asked(data: KnowledgeSnapshot, by: str, label: str):
 def test_a_code_with_value_labels_shows_its_label_beside_it():
     result = asked(labelled(), "state_cd", "상태코드")
     assert result.status == "answered", result.message
-    assert result.columns == ["상태코드", "상태 이름", "건수"]
+    assert result.columns == ["상태코드", "상태코드 이름", "건수"]
     assert sorted(map(tuple, result.rows)) == [("1", "승인 대기", "2"), ("4", "완료", "2")]
+
+
+def test_the_label_s_header_is_said_in_the_question_s_language():
+    data = labelled()
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="shop.po", aggregation="count", label="Orders")],
+        dimensions=[Dimension(table="shop.po", column="state_cd", label="Order state")],
+    )
+    result = answer(
+        "Orders by order state",
+        data,
+        client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m",
+        run_sql=on_duck(data, ROWS),
+        today=date(2026, 10, 22),
+    )
+    assert result.status == "answered", result.message
+    assert result.columns == ["Order state", "Order state name", "Orders"]
+
+
+def test_an_added_header_follows_the_reader_s_language():
+    for language, name, which in [
+        ("ko", "국가 이름", "국가 식별자"),
+        ("en", "Country name", "Country identifier"),
+        ("ja", "Countryの名前", "Countryの識別子"),
+    ]:
+        reading = READER.set(language)
+        try:
+            label = "국가" if language == "ko" else "Country"
+            assert (label_name(label), label_identifier(label)) == (name, which)
+        finally:
+            READER.reset(reading)
 
 
 def test_a_code_with_no_labels_is_shown_as_it_is():
