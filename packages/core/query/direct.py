@@ -828,7 +828,7 @@ def _answer_once(
             )
         if may_send and not told_sent:
             missing = (
-                [u for u in unheld(told, written.told_parts, sql) if u.kind != "declined"]
+                [u for u in unheld(told, written.told_parts, sql, snapshot) if u.kind != "declined"]
                 if told
                 else []
             )
