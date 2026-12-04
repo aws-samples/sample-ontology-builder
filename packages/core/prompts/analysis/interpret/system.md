@@ -92,6 +92,11 @@ Rules:
   `coordinate` (latitude or longitude); no other column does.
 - Keys: identifier columns point at one entity. Codes
   point into a code list. Say which concept an identifier belongs to.
+- Names: a column holding what one entity is called (its name or title) gets `name_of`,
+  the identifier column of this table that points at that same entity. It is the name
+  shown beside that identifier in answers. The name of another thing a row refers to
+  (the person in charge of it, an organisation or place it belongs to) is no name of the
+  entity the row is about: leave its `name_of` null, as for every column that is no name.
 - Synonyms matter: users ask in their own words. Give each metric 2-5 Korean
   synonyms (the other words people use for the same figure) and give synonyms for columns a
   user would name in a question (the things a question groups or filters by).
