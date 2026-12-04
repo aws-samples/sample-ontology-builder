@@ -1,4 +1,5 @@
 import sys
+import threading
 import uuid
 from pathlib import Path
 
@@ -679,12 +680,18 @@ def test_answers_about_one_word_add_up_and_are_not_asked_again(client, project_i
 
 
 def by_tool(model, **answers):
-    """The fake model answering each tool (record_query, record_sql) its own way."""
+    """The fake model answering each tool (record_query, record_sql) its own way.
+
+    The later paths ask the model on threads of their own, and the answer travels through
+    the one shared `model.spec`: setting it and answering are one step under a lock, or a
+    path is answered with another's tool input (2026-12-04: Ontop handed record_sql's)."""
     plain = model.answering
+    lock = threading.Lock()
 
     def converse(**request):
-        model.spec = answers[request["toolConfig"]["tools"][0]["toolSpec"]["name"]]
-        return plain(**request)
+        with lock:
+            model.spec = answers[request["toolConfig"]["tools"][0]["toolSpec"]["name"]]
+            return plain(**request)
 
     model.converse = converse
 
