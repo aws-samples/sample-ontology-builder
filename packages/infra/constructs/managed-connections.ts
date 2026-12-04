@@ -4,7 +4,13 @@ import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { type IRole, ManagedPolicy, PolicyDocument, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { Tracing, type Function as LambdaFunction } from 'aws-cdk-lib/aws-lambda';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
-import { BlockPublicAccess, Bucket, BucketEncryption, ObjectOwnership } from 'aws-cdk-lib/aws-s3';
+import {
+  BlockPublicAccess,
+  Bucket,
+  BucketEncryption,
+  type IBucket,
+  ObjectOwnership,
+} from 'aws-cdk-lib/aws-s3';
 import { Construct } from 'constructs';
 
 import { PythonFunction } from './python-function.js';
@@ -15,6 +21,8 @@ export interface ManagedConnectionsProps {
   readonly table: ITableV2;
   readonly workerRole: IRole;
   readonly api: LambdaFunction;
+  /** Where the bucket's server access logs go (the AccessLogs bucket, as logTarget gives it). */
+  readonly accessLogs: IBucket;
 }
 
 /**
@@ -47,8 +55,10 @@ export class ManagedConnections extends Construct {
     this.workgroupName = prefix;
 
     // Query results (results/<project>/) and what the connectors spill (spill/<connection>/):
-    // neither is kept past a day.
+    // neither is kept past a day. Its access is logged under connections/, as every bucket's.
     this.bucket = new Bucket(this, 'Bucket', {
+      serverAccessLogsBucket: props.accessLogs,
+      serverAccessLogsPrefix: 'connections/',
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       encryption: BucketEncryption.S3_MANAGED,
       enforceSSL: true,

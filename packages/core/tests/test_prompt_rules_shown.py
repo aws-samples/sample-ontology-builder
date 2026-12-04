@@ -73,10 +73,14 @@ PLAIN = snapshot(
 # Repinned 2026-12-04 for sparql and direct: both carry the rule of `outputs`, what the
 # question asks the result to show and in which form (query/asked_outputs.py); again at
 # its merge with main's told parts, population and rates rules.
+# Repinned 2026-12-04 for direct: the entity rules narrowed. A figure whose inputs are
+# columns of the entity's own row (unique key) is that row's value, rows asked about each
+# are not grouped again; a figure is aggregated over many rows only when the question or a
+# definition puts its inputs there (a trader's ratio over its transactions, then averaged).
 BEFORE = {
     intent: "e8135a63c83b4d641e79dbeec1a405752e30cb219527e2bfa0d4ee27214be399",
     sparql: "9775b1f50cd77f2e547d0ff637e2d1b0af3fa37a0a31434354ae4039c26684a2",
-    direct: "02eff831c2f425d991360fd0e0bb36be7fe56426f40f46238c81615cb909402a",
+    direct: "763d887a0d5a0b2a2026ecd605e637089b35720c4daeea08dd4ae5c95b5c1d03",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

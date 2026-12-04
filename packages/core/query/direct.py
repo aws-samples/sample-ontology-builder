@@ -79,6 +79,8 @@ from core.query.previous_answer import (
     previous_answer,
     unkept,
     unkept_message,
+    unplaced,
+    unplaced_message,
     with_edit_fields,
 )
 from core.query.previous_answer import payload as previous_payload
@@ -704,10 +706,16 @@ def _answer_once(
     # An edit of the previous answer (previous_answer.py) is held to what it keeps of it.
     previous = previous_answer()
     catalog = {c.name.casefold() for t in snapshot.tables for c in t.columns}
+    layout = {
+        physical: [c.name for c in t.columns]
+        for t in snapshot.tables
+        if known.get(physical := f"{t.database}.{t.name}".lower()) == t.id
+    }
     # Sent back once for what it left out of a definition in hand (told_parts), of what
     # the question asks to be shown (asked_outputs) or of the previous answer it edits
-    # (previous_answer.unkept), all in one turn: one more writing, the retry for a SQL
-    # that does not run kept. Said back already (`back`): not again.
+    # (previous_answer.unkept), and a condition its edit adds after a step ranking the
+    # same rows without it (previous_answer.unplaced), all in one turn: one more writing,
+    # the retry for a SQL that does not run kept. Said back already (`back`): not again.
     failed = back
     may_send = back is None
     told_sent = False
@@ -776,20 +784,25 @@ def _answer_once(
             )
             names = _output_names(sql)
             absent = unshown(written.outputs, names) if names is not None else []
-            lost = (
-                unkept(previous, _with_rules(snapshot, sql), written.changed, catalog)
-                if previous is not None and written.edits_previous
-                else []
-            )
-            if missing or absent or lost:
+            lost: list[str] = []
+            late: list[str] = []
+            if previous is not None and written.edits_previous:
+                lost = unkept(previous, _with_rules(snapshot, sql), written.changed, catalog)
+                # Its numbers as they run (exact_numbers), as the previous answer's ran: a
+                # compared rounding it kept is a condition that answer holds already.
+                late = unplaced(previous, exact_numbers(sql, snapshot), layout)
+            if missing or absent or lost or late:
                 if missing:
                     log.info("direct.told_unheld %d", len(missing))
                 if lost:
                     log.info("direct.previous_unkept %d", len(lost))
+                if late:
+                    log.info("direct.previous_unplaced %d", len(late))
                 said_back = [
                     *([repair(missing)] if missing else []),
                     *([sent_back(absent)] if absent else []),
                     *([unkept_message(lost)] if lost else []),
+                    *([unplaced_message(late)] if late else []),
                 ]
                 told_sent = True
                 failed, failed_axis = (sql, "\n\n".join(said_back)), written.time_axis

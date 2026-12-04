@@ -23,6 +23,7 @@ from core.query.previous_answer import (
     payload,
     preferred,
     unkept,
+    unplaced,
 )
 from core.query.spec import ROWS_SHOWN, QuerySpec
 from core.sqltree import Names, column, cut_first, select
@@ -132,6 +133,100 @@ def test_a_condition_on_no_catalog_column_is_not_read():
         columns=("s",),
     )
     assert unkept(before, 'SELECT score AS "s" FROM db.orders', [], CATALOG) == []
+
+
+GROUPED = PreviousAnswer(
+    question="Total score by region",
+    engine="direct",
+    sql='SELECT o.region AS "Region", SUM(o.score) AS "Total" FROM db.orders o GROUP BY 1',
+    columns=("Region", "Total"),
+)
+
+
+def test_a_column_added_before_a_grouped_position_loses_that_grouping():
+    shifted = (
+        'SELECT 100 AS "Floor", o.region AS "Region", SUM(o.score) AS "Total" '
+        "FROM db.orders o GROUP BY 1"
+    )
+    assert unkept(GROUPED, shifted, [], CATALOG) == ["GROUP BY o.region"]
+    named = shifted.replace("GROUP BY 1", "GROUP BY o.region")
+    assert unkept(GROUPED, named, [], CATALOG) == []
+    by_month = [Change(part="grouping", previous="1", now="o.month")]
+    assert unkept(GROUPED, shifted, by_month, CATALOG) == []
+
+
+# Each table the edits read, with its columns (database.table, as the SQL names it).
+LAYOUT = {
+    "db.orders": ["id", "region", "score", "amount"],
+    "db.regions": ["region", "label"],
+}
+RANKED = PreviousAnswer(
+    question="The 3 regions with the highest total score",
+    engine="direct",
+    sql=(
+        "WITH top AS (SELECT o.region, SUM(o.score) AS total FROM db.orders o "
+        "GROUP BY o.region ORDER BY total DESC LIMIT 3) "
+        'SELECT t.region AS "Region", t.total AS "Total" FROM top t ORDER BY "Total" DESC'
+    ),
+    columns=("Region", "Total"),
+)
+
+
+def test_a_condition_the_edit_adds_after_the_rows_are_ranked_is_unplaced():
+    late = (
+        "WITH top AS (SELECT o.region, SUM(o.score) AS total FROM db.orders o "
+        "GROUP BY o.region ORDER BY total DESC LIMIT 3) "
+        'SELECT t.region AS "Region", SUM(o.score) AS "Total" FROM top t '
+        "JOIN db.orders o ON o.region = t.region WHERE o.amount > 100 GROUP BY t.region"
+    )
+    [said] = unplaced(RANKED, late, LAYOUT)
+    assert "o.amount > 100" in said and "the CTE top" in said
+    placed = late.replace(
+        "FROM db.orders o GROUP BY", "FROM db.orders o WHERE o.amount > 100 GROUP BY"
+    )
+    assert unplaced(RANKED, placed, LAYOUT) == []
+
+
+def test_a_condition_read_through_a_ranking_step_or_beside_a_limited_subquery_is_unplaced():
+    through = (
+        "WITH x AS (SELECT id, amount, ROW_NUMBER() OVER (ORDER BY score DESC) AS rn "
+        "FROM db.orders) SELECT id FROM x WHERE amount > 100 AND rn <= 3"
+    )
+    assert unplaced(RANKED, through, LAYOUT)
+    beside = (
+        "SELECT o.id FROM db.orders o WHERE o.amount > 100 AND o.region IN "
+        "(SELECT region FROM db.orders GROUP BY region ORDER BY SUM(score) DESC LIMIT 3)"
+    )
+    assert unplaced(RANKED, beside, LAYOUT)
+
+
+def test_rows_kept_by_what_a_ranking_step_selects_from_or_another_table_ranked_are_placed():
+    joined = (
+        "WITH f AS (SELECT id FROM db.orders WHERE amount > 100) "
+        "SELECT o.region FROM db.orders o JOIN f ON f.id = o.id ORDER BY o.score DESC LIMIT 3"
+    )
+    assert unplaced(RANKED, joined, LAYOUT) == []
+    other = (
+        "WITH top AS (SELECT r.region FROM db.regions r ORDER BY r.label LIMIT 3) "
+        "SELECT o.id FROM db.orders o JOIN top t ON t.region = o.region WHERE o.amount > 100"
+    )
+    assert unplaced(RANKED, other, LAYOUT) == []
+
+
+def test_a_condition_the_previous_answer_held_where_it_is_is_its_own_placing():
+    before = PreviousAnswer(
+        question="q",
+        engine="direct",
+        sql=(
+            "WITH top AS (SELECT o.id, o.region FROM db.orders o ORDER BY o.score DESC "
+            "LIMIT 3) SELECT t.id FROM top t JOIN db.orders o ON o.id = t.id "
+            "WHERE o.amount > 100"
+        ),
+        columns=("id",),
+    )
+    kept = before.sql.replace("SELECT t.id", "SELECT t.id, t.region")
+    assert unplaced(before, kept, LAYOUT) == []
+    assert unplaced(before, "not sql (", LAYOUT) == []
 
 
 def test_authored_takes_the_host_cap_and_window_off():
@@ -270,16 +365,26 @@ def test_the_sql_writer_s_edit_dropping_a_condition_is_sent_back_once(monkeypatc
     assert told[0] is None and "o.amount > 100" in told[1][1]
 
 
-def test_an_edit_keeping_a_compared_rounding_is_read_as_the_previous_answer_ran(monkeypatch):
+@pytest.mark.parametrize(
+    "written_sql",
+    [
+        # kept (unkept)
+        'SELECT o.id AS "Order", ROUND(o.score, 2) AS "Score" FROM db.orders o '
+        'WHERE ROUND(o.score, 2) > 8 ORDER BY "Score" DESC LIMIT 10',
+        # where the previous answer put it, after the ranking (unplaced)
+        "WITH top AS (SELECT o.id, o.score FROM db.orders o ORDER BY o.score DESC LIMIT 10) "
+        'SELECT t.id AS "Order", t.score AS "Score" FROM top t '
+        "JOIN db.orders o ON o.id = t.id WHERE ROUND(o.score, 2) > 8",
+    ],
+)
+def test_an_edit_keeping_a_compared_rounding_is_read_as_the_previous_answer_ran(
+    monkeypatch, written_sql
+):
     """The previous answer's SQL is the one that ran, its compared rounding unrounded
     (exact_numbers): the edit, written with that rounding again, is compared as it runs
-    too, so the condition it keeps is no condition dropped."""
+    too, so the condition it keeps is neither dropped nor added."""
     from core.query.exact_numbers import exact_numbers
 
-    written_sql = (
-        'SELECT o.id AS "Order", ROUND(o.score, 2) AS "Score" FROM db.orders o '
-        'WHERE ROUND(o.score, 2) > 8 ORDER BY "Score" DESC LIMIT 10'
-    )
     ran = exact_numbers(written_sql, snapshot())
     assert "WHERE o.score > 8" in ran
     # The writer is shown that SQL and may write it back: it runs as it is.
@@ -309,6 +414,42 @@ def test_an_edit_keeping_a_compared_rounding_is_read_as_the_previous_answer_ran(
         )
     assert found.status == "answered"
     assert told == [None]
+
+
+def test_a_dropped_condition_and_one_added_after_the_ranking_are_sent_back_together(monkeypatch):
+    both = WrittenSql(
+        answerable=True,
+        sql=(
+            "WITH top AS (SELECT o.id, o.score FROM db.orders o WHERE o.amount > 100 "
+            "ORDER BY o.score DESC LIMIT 10) "
+            'SELECT t.id AS "Order", t.score AS "Score" FROM top t '
+            'JOIN db.orders o ON o.id = t.id WHERE o.score > 5 ORDER BY "Score" DESC'
+        ),
+        edits_previous=True,
+    )
+    kept = both.model_copy(
+        update={"sql": BEFORE_SQL.replace("o.amount > 100", "o.amount > 100 AND o.score > 5")}
+    )
+    writes, told = iter([both, kept]), []
+
+    def written(*args, failed=None, **kwargs):
+        told.append(failed)
+        return next(writes), {}
+
+    monkeypatch.setattr("core.query.direct.write_sql", written)
+    with following(BEFORE):
+        found = answer_directly(
+            "Still only those scoring over 5",
+            snapshot(),
+            client=None,
+            model_id="test",
+            run_sql=lambda *_: QueryResult(["Order", "Score"], [["1", "6"]], 0),
+            today=TODAY,
+        )
+    assert found.status == "answered" and len(told) == 2
+    back = told[1][1]
+    assert "o.region = 'North'" in back  # unkept
+    assert "o.score > 5" in back and "the CTE top" in back  # unplaced, the same turn
 
 
 def test_the_sql_writer_s_request_carries_the_answer_and_its_edit_fields():
