@@ -75,9 +75,12 @@ def test_a_property_with_a_default_is_required_in_the_order_named():
     }
     assert strict_schema(schema)["required"] == ["reason", "answerable", "sparql"]
     actual = strict_schema(tool(sparql)["inputSchema"]["json"])
+    # What the question asks the result to show is written before the SPARQL showing it
+    # (core.query.asked_outputs).
     assert actual["required"] == [
         "reason",
         "answerable",
+        "outputs",
         "sparql",
         "undefined",
         "time_axis",

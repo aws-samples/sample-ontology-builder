@@ -491,6 +491,7 @@ export default {
       failed: '失敗',
       linking: { miss: '必要なデータが見つかりません' },
       sparql: { construct_missing: '行どうしを比べる計算がSPARQLにない' },
+      answer: { asked_unshown: '質問が求めた表示を結果が示していない' },
     },
   },
   passedOn: {

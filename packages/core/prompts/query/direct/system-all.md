@@ -43,6 +43,15 @@ Rules:
   for a Korean question, AS "country" for an English one). A value the SQL writes itself
   (a CASE label, a category) is the catalog's or the documents' own word for it, as they
   write it: never translated.
+- `outputs`, before the SQL: each thing the question asks the result to show (and what
+  a `terms` meaning of its words asks too), in their words and order, each shown by one
+  output column named in `column` (its alias). Show what is asked; add no column
+  nothing asks for. `form` `list`: values asked together as one array in a cell
+  (ARRAY_AGG, never a string joining them); `object`: named values asked together as
+  one object in a cell (one JSON column: CAST(MAP(ARRAY['key', ...], ARRAY[CAST(value
+  AS JSON), ...]) AS JSON), keyed by the names the person gave, else by each value's
+  output name); else `value`. `identifier`: the person asked for an id or code itself,
+  not for the thing it names.
 - If the question explicitly requests an order, top/bottom N, or an offset, write that
   ORDER BY and its requested LIMIT/OFFSET.
 - Otherwise, for a simple GROUP BY that outputs every group key, omit ORDER BY: the

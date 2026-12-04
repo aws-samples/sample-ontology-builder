@@ -38,10 +38,12 @@ PLAIN = snapshot(
 # three paths' words to the reader in the question's language, not Korean alone.
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
 # test_intent_join_catalog; it has no live-model prompt-ab comparison.
+# Repinned for sparql and direct: both now carry the rule of `outputs`, what the question
+# asks the result to show and in which form (query/asked_outputs.py).
 BEFORE = {
     intent: "1a42d583d202d6c9fa406bc323b240cc9284f193a8a82db656f610fe30103c96",
-    sparql: "077c1f5c1a0f455b41dbd4be743d8b5727ce210ad97e4f07c4a1e15584e60a88",
-    direct: "d1adfd3a8ae8f65aee461b5afad59ad1ef2a42e184bd7075628bcff127a7c37c",
+    sparql: "1394e46b3de08c4f069cac81bfbe24e52ed102233198513428104a675e4d9bb6",
+    direct: "3cd535a4603eaa7b4b7890589cd06439b8771a4596222fa57049289b932c451d",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
