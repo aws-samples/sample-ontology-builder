@@ -158,8 +158,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # `restricting`, the question's words narrowing its rows, held to the spec's
         # conditions (query/restricting_words.py), a word nothing defines asked back.
         # Repinned 2026-12-05: a refusal for want of data names each missing value in
-        # `lacks`, looked up by the code (query/catalog_lacks.py).
-        == "f9b1dd013cec1ff9e2d9e90fdfaafa27a6e62692ef98bcae372578636d2011c1"
+        # `lacks`, looked up by the code (query/catalog_lacks.py). Repinned 2026-12-05:
+        # `outputs`, what the question asks to be shown, its result held to it
+        # (query/asked_outputs.py), one no field shows recorded and passed on.
+        == "b17c67ed7f754d2f32ac7e43b8332b7b2f9bdfd4d42c56d25d0fd0f01e63d35e"
     )
 
 

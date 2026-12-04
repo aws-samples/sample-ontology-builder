@@ -2,16 +2,20 @@
 (query/asked_outputs.py). A writer of its own query records each output the question
 asks for (its words, its form, whether an id itself was asked, the output showing it);
 what ran is held to that record: an output not shown, or not in its form, goes back to
-the writer once, then is said; a key's name or a code's label goes only beside an asked
+the writer once, then is said (the QuerySpec's result too, its writer's record held as
+the others'); a key's name or a code's label goes only beside an asked
 thing's column. Synthetic tables; the model and the paths are fakes."""
 
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 from test_key_names import GROUPED, KNOWN
-from test_query import FakeModel, told
+from test_query import SNAPSHOT as SALES_KNOWN
+from test_query import FakeModel, by_country, result_rows, told
 from test_sparql_loop import AMOUNT, SNAPSHOT, Model
 from test_told_parts import HELD, UNFILTERED
 from test_told_parts import _direct as _told_direct
@@ -231,3 +235,90 @@ def test_sparql_selecting_no_variable_for_an_asked_output_goes_back_once_then_is
     )
     kept, _ = to_sparql("합계와 최댓값", SNAPSHOT, again, "m", date(2026, 7, 30))
     assert kept.answerable and kept.sparql == total and len(again.sent) == 2
+
+
+# The QuerySpec path holds its result to its writer's record as the later paths do.
+RANKED = (
+    "SELECT country_cd, SUM(amt) AS revenue, RANK() OVER (ORDER BY SUM(amt) DESC) AS rnk "
+    "FROM dw.sales GROUP BY country_cd"
+)
+
+
+def _spec(*outputs: AskedOutput) -> dict:
+    return by_country(outputs=list(outputs)).model_dump(mode="json")
+
+
+def _by_spec(model, *later, question="국가별 매출과 그 순위"):
+    return answer(
+        question, SALES_KNOWN, client=model, model_id="m",
+        run_sql=lambda *_: result_rows(), today=date(2026, 9, 24), later=list(later),
+    )  # fmt: skip
+
+
+def _ranked():
+    shown = PathAnswer(
+        status="answered",
+        sql=RANKED,
+        columns=["country_cd", "revenue", "rnk"],
+        rows=[["KR", "1", "1"]],
+        outputs=[out("country", "country_cd"), out("revenue", "revenue"), out("ranking", "rnk")],
+    )
+    return AnswerPath(engine="direct", run=lambda q, s, p: shown)
+
+
+@pytest.mark.parametrize(
+    "unshowable",
+    [
+        # A rank of each row (credit-like): no field of the spec computes one.
+        out("their ranking", ""),
+        # A status the question tells to mark every row with (a constant label).
+        out("mark them with a 'Flagged' status", ""),
+    ],
+)
+def test_a_spec_result_missing_an_output_no_field_shows_passes_on_unsent(unshowable):
+    asked = (out("country", "국가"), out("revenue", "매출"), unshowable)
+    model = FakeModel(_spec(*asked))
+    got = _by_spec(model, _ranked())
+    # Its writer left it without a column: no reading again, the next path asked.
+    assert len(model.calls) == 1
+    assert got.status == "answered" and got.engine == "direct" and got.columns[-1] == "rnk"
+    [fell] = [f for f in got.fallthrough if f.engine == "queryspec"]
+    assert fell.code == ASKED_UNSHOWN and unshowable.asked in fell.reason
+    failed = AnswerPath(engine="direct", run=lambda q, s, p: PathAnswer(status="failed"))
+    kept = _by_spec(FakeModel(_spec(*asked)), failed)
+    # No path after it answers: the spec's answer stands, saying what it does not show.
+    assert kept.status == "answered" and kept.engine == "queryspec"
+    [said] = [n for n in kept.notes if n.code == ASKED_UNSHOWN]
+    assert said.params["outputs"] == unshowable.asked
+
+
+def test_a_spec_showing_every_asked_output_is_answered_as_before():
+    model = FakeModel(_spec(out("country", "국가"), out("revenue", "매출")))
+    got = _by_spec(model, _ranked(), question="국가별 매출")
+    assert got.status == "answered" and got.engine == "queryspec" and len(model.calls) == 1
+    assert ASKED_UNSHOWN not in {n.code for n in got.notes} and not got.fallthrough
+
+
+def test_a_spec_output_named_but_not_in_its_result_is_sent_back_once_told_which():
+    wrong = _spec(out("country", "국가"), out("total revenue", "총 매출"))
+    right = _spec(out("country", "국가"), out("total revenue", "매출"))
+
+    class Model(FakeModel):
+        def converse(self, **request):
+            self.spec = wrong if not self.calls else right
+            return super().converse(**request)
+
+    model = Model(wrong)
+    got = _by_spec(model, _ranked(), question="국가별 총 매출")
+    assert got.status == "answered" and got.engine == "queryspec" and len(model.calls) == 2
+    retry = told(model.calls[1])
+    assert UNSHOWN_SAID in retry and "'총 매출'" in retry and "label" in retry
+    assert "answer.retried_unshown" in {n.code for n in got.notes}
+    assert ASKED_UNSHOWN not in {n.code for n in got.notes}
+
+
+def test_a_spec_still_not_showing_it_once_sent_back_passes_on():
+    model = FakeModel(_spec(out("country", "국가"), out("total revenue", "총 매출")))
+    got = _by_spec(model, _ranked(), question="국가별 총 매출")
+    assert len(model.calls) == 2 and got.engine == "direct"
+    assert [f.code for f in got.fallthrough if f.engine == "queryspec"] == [ASKED_UNSHOWN]

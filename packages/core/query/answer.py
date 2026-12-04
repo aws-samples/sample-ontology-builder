@@ -27,8 +27,8 @@ from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
+from core.query import asked_outputs, told_parts
 from core.query import plan as plan_compiler
-from core.query import told_parts
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import asked as asked_sentence
@@ -1610,6 +1610,20 @@ def _spec_path(
             return asked, None
         if matched or picked_said:
             found = found.model_copy(update={"notes": [*found.notes, *picked_said, *matched]})
+        if (unshown_by := _spec_unshown(spec, compiled, found)) is not None:
+            # An output the question asks that its result does not show as asked: a
+            # column it named that is not there is sent back once (this answer kept should
+            # the reading after fail); one no field shows, or still not shown, passes on.
+            kept_unshown, fell_unshown, resend = unshown_by
+            if resend and not tries:
+                state = replace(
+                    state,
+                    doubted=(kept_unshown, fell_unshown),
+                    failed=(spec, resend),
+                    why="unshown",
+                )
+                continue
+            return kept_unshown, fell_unshown
         rendered = found.rows
         if not unavailable and rendered and _all_empty(rendered, len(spec.measures)):
             return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
@@ -1650,6 +1664,38 @@ def _spec_path(
     if state.doubted:
         return state.doubted
     return _not_answered(result, state.failed, state.why, state.last_refusal, state.last_said)
+
+
+# What the spec writer is told beside what its result does not show (asked_outputs.sent_back).
+_SPEC_UNSHOWN = (
+    "출력 이름은 dimensions·measures의 label입니다. 이 스펙의 필드로 보일 수 없는 것이면 "
+    "나머지는 그대로 두고 그 column을 비우세요: 코드가 질문을 다른 경로로 넘깁니다."
+)
+
+
+def _spec_unshown(
+    spec: QuerySpec, compiled: _Ready, found: Answer
+) -> tuple[Answer, Fallthrough, str] | None:
+    """What the spec's result does not show of what its writer recorded the question asks
+    (asked_outputs.unshown on its columns, as a later path's result is held): the answer
+    saying so, the fall-through passing the question on, and what to send back. Sent back
+    only for an output the writer named a column for that is not there (a label written
+    otherwise, a figure left out); one it left without a column (no field here shows it)
+    or asked as a list or an object (no spec shows one) is passed on as it is. None when
+    every recorded output is shown, or when the query names its own columns (a funnel)."""
+    if not spec.outputs or compiled.labels:
+        return None
+    missed = asked_outputs.unshown(spec.outputs, found.columns, found.column_types, found.rows)
+    if not missed:
+        return None
+    said = note(ASKED_UNSHOWN, outputs=", ".join(asked_outputs.said(missed)))
+    kept = found.model_copy(update={"notes": [*found.notes, said]})
+    fell = Fallthrough(
+        engine="queryspec", kind=ASKED_UNSHOWN, code=ASKED_UNSHOWN, reason=said.text, sql=found.sql
+    )
+    named = [u for u in missed if u.why == "missing" and u.output.column.strip()]
+    resend = f"{asked_outputs.sent_back(named)}\n{_SPEC_UNSHOWN}" if named else ""
+    return kept, fell, resend
 
 
 def _spec_rows(
