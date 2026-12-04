@@ -7,7 +7,7 @@ from typing import Any
 
 from application.knowledge.change_store import ChangeRepository, new_change_set
 from application.questions.question_store import KnowledgeAdded, Question, QuestionRepository
-from core.knowledge.edit import TermAdd, apply_changes
+from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.computed_terms import answered_word, formula_asked
 from core.query.terms import term_from_option, term_from_text
@@ -163,6 +163,59 @@ class TermLearning:
                 _add_term(terms, term)
         inherited = list(terms.values())
         return apply_changes(snapshot, [TermAdd(term=t) for t in inherited]), inherited
+
+    def _told(
+        self,
+        question: Question,
+        snapshot: KnowledgeSnapshot,
+        turns: list[Question],
+        kept: set[str],
+    ) -> tuple[KnowledgeSnapshot, list[TermKnowledge]]:
+        """The words its asker defined earlier in this conversation, answering what a turn
+        before it asked back, as they were read then (no model call): this conversation's
+        to read with, so a definition told once is never asked again (BIRD s2b: 15
+        follow-ups asked again for a formula told in the first turn). A pick among the
+        options of a choice is that question's value, carried as such where it is
+        (chosen_of, defined_in_conversation); a scope or relationship choice belongs to
+        its spec. This question's own replies (`_learn`) and the words in `kept` (its
+        split's) are its own. `turns` already scope-filtered."""
+        asked = {q.id: q for q in turns}
+        own = {holder.id for holder, _ in self._replies(question)} | {question.id}
+        terms: dict[str, TermKnowledge] = {}
+        for holder in sorted(turns, key=lambda t: t.asked_at):
+            reply = holder.term_answer
+            if (
+                reply is None
+                or holder.id in own
+                or holder.asked_at >= question.asked_at
+                or holder.asked_by != question.asked_by
+                or holder.withheld
+                or holder.cancel_requested
+                or holder.status == "cancelled"
+                or reply.selected_parts is not None
+            ):
+                continue
+            before = asked.get(reply.question_id)
+            clarification = before.answer.clarification if before and before.answer else None
+            if before is None or clarification is None:
+                continue
+            if clarification.kind == "choice" and reply.option is not None:
+                continue
+            term = self._term(holder, before, snapshot, now=False)
+            if term is None or term.term in kept:
+                continue
+            said = terms.get(term.term)
+            if said is not None and said.meaning == term.meaning:
+                continue
+            _add_term(terms, term)
+        told: list[TermKnowledge] = []
+        for term in terms.values():
+            try:
+                snapshot = apply_changes(snapshot, [TermAdd(term=term)])
+            except EditError:
+                continue  # A word the knowledge defines as a concept stays as it defines it.
+            told.append(term)
+        return snapshot, told
 
     def _learn(
         self,

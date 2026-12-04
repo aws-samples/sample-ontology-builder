@@ -510,6 +510,7 @@ def _each_spec(
         spec.over is not None
         or spec.funnel is not None
         or spec.top is not None
+        or spec.sort is not None
         or spec.top_per_group is not None
         or any(d.table == table_id for d in spec.dimensions)
         or any(f.table == table_id for f in spec.filters)

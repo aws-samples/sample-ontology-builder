@@ -127,6 +127,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # its formula, never which column; asked once more when answered without it, refused
     # when asked so already; computed_terms, 2026-12-04, prompt-ab intent OK on the fixture).
     # Repinned 2026-12-04 at its merge with stated's numbered conditions.
+    # Repinned 2026-12-04 for the order a question asks: top.measure and sort name the
+    # figure ranked or sorted by, the measures kept in the question's column order; again
+    # at its merge with main's output shape and refusal fall-through units.
     # The reference-level join-ID rule is covered by test_intent_join_catalog's synthetic
     # prompt/schema checks; it has no live-model prompt-ab run.
     # Every rule written (system_all); knowledge showing no dynamics and no code set is
@@ -147,7 +150,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-04 at the merge with intent's stated scopes and quantities
         # (hardcoding audit A20-A23, A32, A33, A36). Repinned 2026-12-04: the measure's
         # threshold numbers folded into stated's numbered conditions (one list, not two).
-        == "4184f2489bed2b113e16fd17e264408b80d61ec0e41618aec50ad41b68f5c138"
+        # Repinned 2026-12-04 at its merge with the order a question asks (top.measure,
+        # sort), the measures kept in the question's column order.
+        == "06b31f1b8296903d89a07f76a4fe694ead233073e267db618c4175f97dfcf7f7"
     )
 
 

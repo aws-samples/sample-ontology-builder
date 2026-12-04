@@ -173,3 +173,25 @@ def cut_first(
             *ordered(shown),
         )
     )
+
+
+def uncut(query: exp.Expr) -> exp.Query | None:
+    """The query `cut_first` cut, when `query` is such a cut (its rows numbered in an
+    output named KEPT_AT, read up to a count): None for any other query."""
+    if not isinstance(query, exp.Select):
+        return None
+    outer = query.args.get("from_")
+    kept = outer.this if outer is not None else None
+    if not isinstance(kept, exp.Subquery) or not isinstance(kept.this, exp.Select):
+        return None
+    numbered = kept.this
+    if KEPT_AT not in numbered.named_selects:
+        return None
+    inner = numbered.args.get("from_")
+    rows = inner.this if inner is not None else None
+    if not isinstance(rows, exp.Subquery) or not isinstance(rows.this, exp.Query):
+        return None
+    where = query.args.get("where")
+    if where is None or KEPT_AT not in {c.name for c in where.find_all(exp.Column)}:
+        return None
+    return rows.this

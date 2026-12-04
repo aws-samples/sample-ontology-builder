@@ -50,6 +50,10 @@ PLAIN = snapshot(
 # rate over the group, then the formula, never the formula per row averaged): both
 # passages shared (query/semantics/population, query/semantics/rates), sent whatever the
 # catalog shows. Repinned 2026-12-04 at their merge with intent's reads_as.
+# Repinned 2026-12-04: intent's order asked (top.measure, sort: the figure ranked or
+# sorted by, the measures in the question's column order) and direct's entity grouped
+# by its table's measured key and a figure of an entity computed per entity first;
+# again at their merge with main's output shape and refusal fall-through units.
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
 # test_intent_join_catalog; it has no live-model prompt-ab comparison. All three paths' rule
 # that what a reason claims of the query, the data or the rows is said in `said`, quoted
@@ -70,9 +74,9 @@ PLAIN = snapshot(
 # question asks the result to show and in which form (query/asked_outputs.py); again at
 # its merge with main's told parts, population and rates rules.
 BEFORE = {
-    intent: "b6c2ddcf28cc95f4241e6b87adb6431f450c89101f3672b49d0688d3d21ea4e5",
+    intent: "e8135a63c83b4d641e79dbeec1a405752e30cb219527e2bfa0d4ee27214be399",
     sparql: "9775b1f50cd77f2e547d0ff637e2d1b0af3fa37a0a31434354ae4039c26684a2",
-    direct: "a8fdf47a8166aae795ce08b063848586e911ef4e4b0310c71752639d632756ae",
+    direct: "02eff831c2f425d991360fd0e0bb36be7fe56426f40f46238c81615cb909402a",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

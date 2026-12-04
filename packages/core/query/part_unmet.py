@@ -58,6 +58,7 @@ def without_figures(
     if (
         spec.compare
         or spec.top is not None
+        or spec.sort is not None
         or spec.top_per_group is not None
         or spec.top_share is not None
         or spec.windows

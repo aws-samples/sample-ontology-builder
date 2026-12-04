@@ -429,6 +429,15 @@ class BoundTopPerGroup:
 
 
 @dataclass(frozen=True)
+class BoundSort:
+    """The order the question asks its rows shown in (spec `sort`): by a measure, the
+    highest first or the lowest (definition table order.asked)."""
+
+    measure: int
+    lowest: bool
+
+
+@dataclass(frozen=True)
 class BoundShareRank:
     """Definition table over.top_share: the inner rows outer measures (`measures`, of one ranking)
     count, those in the top share by the inner figure `by`, ranked among the rows their own
@@ -575,6 +584,11 @@ class BoundSpec:
     offset: int
     # The spec's fields that are set: what the plan must consume (I1).
     set_fields: frozenset[SpecPath]
+    # The measure the rows are ranked by for top and offset (top.measure: the first unless
+    # the question ranks by another), and the order it asks them shown in (definition
+    # table order.asked).
+    ranked: int = 0
+    sort: BoundSort | None = None
     # Figures made from the aggregated ones, groups kept after (M2).
     derived: tuple[BoundDerived, ...] = ()
     top_per_group: BoundTopPerGroup | None = None

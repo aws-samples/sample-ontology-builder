@@ -96,6 +96,7 @@
   "near.filter_table": "가까운 행의 조건은 그 테이블({{other}})의 컬럼에만 겁니다: {{table}}.",
   "near.no_coordinates": "{{table}}에는 좌표 컬럼(위도·경도)이 없어 거리를 잴 수 없습니다.",
   "near.table": "가까운지는 세는 테이블({{counted}})의 행으로만 봅니다: {{table}}의 행으로 정의한 관계입니다.",
+  "order.index": "순위나 순서를 정할 측정값({{measure}})이 없습니다.",
   "over.aggregation": "{{measure}}: 단계별 결과를 다시 모을 방법을 정하지 못해 계산하지 않았습니다.",
   "over.measures": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다.",
   "over.period": "단계를 나눠 계산하는 질문에서 기간이 서로 다르게 두 번 읽혀 계산하지 않았습니다.",

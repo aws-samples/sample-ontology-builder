@@ -9,7 +9,7 @@ from core.query.spec import QuerySpec
 @dataclass(frozen=True)
 class RankWindow:
     """The ranked rows an answer keeps: ranks `first` to `last` (None: to the rows an
-    answer shows) by the first measure, the lowest first or the highest."""
+    answer shows) by the ranked measure (top.measure), the lowest first or the highest."""
 
     first: int
     last: int | None

@@ -228,6 +228,7 @@ PLAN = {
     "near.table": (
         "가까운지는 세는 테이블({counted})의 행으로만 봅니다: {table}의 행으로 정의한 관계입니다."
     ),
+    "order.index": "순위나 순서를 정할 측정값({measure})이 없습니다.",
     "over.aggregation": "{measure}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다.",
     "over.measures": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다.",
     "over.period": (

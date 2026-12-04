@@ -350,11 +350,15 @@ def evaluate(
     if unclassified and not chosen:
         groups[None] = unclassified
     lowest = bool(spec.top and spec.top.lowest)
+    if spec.sort is not None and spec.top is None:
+        lowest = spec.sort.lowest  # no cut: every category by the count, as asked
     ordered = sorted(
         groups, key=lambda key: (len(groups[key]) * (1 if lowest else -1), key is None, key)
     )
     limit = spec.top.n if spec.top else spec.limit
     kept = ordered[:limit]
+    if spec.sort is not None and spec.top is not None and spec.sort.lowest != lowest:
+        kept = kept[::-1]  # the first n by the count, shown the other way round
     name = category.names.get(category_key)
     names = {row[category_key]: row.get(name) for row in data.rows[category.id]} if name else {}
     shown_rows = [
@@ -371,7 +375,7 @@ def evaluate(
         2 if name else 1,
         shown_rows,
         order="rank",
-        descending=not lowest,
+        descending=not (spec.sort.lowest if spec.sort is not None else lowest),
         shape="membership",
         truncated=len(ordered) > limit,
     )
