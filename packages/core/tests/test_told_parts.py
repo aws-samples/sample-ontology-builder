@@ -14,6 +14,7 @@ from core.knowledge.document_definitions import DocumentDefinition, newest_readi
 from core.knowledge.model import TermKnowledge, TermRef
 from core.query import direct
 from core.query.answer import answer
+from core.query.asked_outputs import AskedOutput
 from core.query.direct import answer_directly
 from core.query.path import Path, PathAnswer
 from core.query.spec import Condition, Dimension, Measure, QuerySpec
@@ -22,8 +23,10 @@ from core.query.told_parts import (
     TOLD_UNHELD,
     Told,
     ToldPart,
+    Unheld,
     in_hand,
     numbers,
+    quoted,
     reply_of,
     said,
     spec_unheld,
@@ -306,6 +309,9 @@ def test_a_spec_holding_a_number_of_the_person_s_answer_nowhere_is_unheld():
         assert spec_unheld(SNAPSHOT, held) == []
         # Its free words (a reason saying the number) hold nothing.
         assert spec_unheld(SNAPSHOT, _by_country(reason="server 5")) != []
+        # Nor do the question's words for what it asks to show.
+        shown = [AskedOutput(asked="server 5 revenue", column="매출")]
+        assert spec_unheld(SNAPSHOT, _by_country(outputs=shown)) != []
 
 
 def test_a_spec_that_left_out_the_person_s_number_is_sent_back_once_told_which():
@@ -338,3 +344,52 @@ def test_the_notes_say_each_unheld_part_in_words():
         "'big spenders'의 정의가 말한 500이(가) SQL에 없습니다: "
         "Big spenders are sales whose amount is above 500."
     )
+
+
+# A reply telling the labels to put on rows, each in quote marks (archeology-like).
+ZONES = Told(
+    "risk zone",
+    "Sites scoring above 5 are the 'High Risk Zone'; all others are 'Not in Risk Zone'.",
+)
+LABELLED = (
+    "SELECT t.country_cd, CASE WHEN t.amt > 5 THEN '{high}' ELSE 'Not in Risk Zone' END "
+    'AS "zone" FROM dw.sales AS t'
+)
+
+
+def test_a_value_a_definition_writes_in_quote_marks_is_written_by_the_sql_as_told():
+    assert quoted("""the 'High Risk Zone', a customer's "Gold" tier, “Low”, '2024-01-01'""") == [
+        "High Risk Zone",
+        "Gold",
+        "Low",
+    ]
+    shorter = unheld([ZONES], [], LABELLED.format(high="Risk Zone"))
+    assert [(u.kind, u.missing) for u in shorter] == [("value", "High Risk Zone")]
+    assert shorter[0].words == "Sites scoring above 5 are the 'High Risk Zone';"
+    assert shorter[0].note().code == "told.value_unheld"
+    # Written as told, its case aside: held.
+    assert unheld([ZONES], [], LABELLED.format(high="high risk zone")) == []
+    # A LIKE pattern of it, an output named so, a column of that name: held too.
+    kept = Told("flagged rows", "Keep the rows whose note says 'Flagged'.")
+    assert unheld([kept], [], "SELECT * FROM dw.sales WHERE note LIKE '%Flagged%'") == []
+    assert unheld([kept], [], 'SELECT 1 AS "flagged" FROM dw.sales') == []
+    # A part the writer lists for it holds its own values (a code the label maps to).
+    part = ToldPart(quote="'Flagged'", applied=True, values=["F"])
+    assert unheld([kept], [part], "SELECT * FROM dw.sales WHERE note = 'F'") == []
+    assert [u.kind for u in unheld([kept], [], "SELECT * FROM dw.sales WHERE note = 'F'")] == [
+        "value"
+    ]
+    # A definition's word quoted (another's in hand) names it: no value to write.
+    other = Told("margin", "Kept rows are the 'flagged rows' with a margin under 5.")
+    assert unheld([kept, other], [], "SELECT * FROM dw.sales WHERE m < 5") == [
+        Unheld("value", "flagged rows", "Keep the rows whose note says 'Flagged'.", "Flagged")
+    ]
+
+
+def test_sql_writing_a_told_quoted_label_otherwise_is_written_again_once_told_which():
+    model = _writer(LABELLED.format(high="Risk Zone"), LABELLED.format(high="High Risk Zone"))
+    got = _direct(model, answered=({"term": "risk zone", "meaning": ZONES.words},))
+    assert got.status == "answered" and len(model.calls) == 2
+    retry = told(model.calls[1])
+    assert "'High Risk Zone'" in retry and TOLD_UNHELD not in retry
+    assert "'High Risk Zone'" in got.sql

@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from core.query.answer import answer
+from core.query.asked_outputs import AskedOutput
 from core.query.condition_coverage import dropped, numbers
 from core.query.spec import Condition, Measure, Stated
 
@@ -42,6 +43,11 @@ def test_a_condition_the_spec_holds_anywhere_is_not_dropped():
     assert dropped("국가별 매출, 결제 5건 이상", by_country(stated=FIVE)) == ["5건 이상"]
     # The list of what the question states holds none of its numbers for the spec.
     assert dropped("국가별 매출, 결제 5건 이상", by_country()) == []
+    # Nor does the record of what it asks to show, in the question's words.
+    shown = [AskedOutput(asked="결제 5건 이상 국가", column="국가")]
+    assert dropped("국가별 매출, 결제 5건 이상", by_country(stated=FIVE, outputs=shown)) == [
+        "5건 이상"
+    ]
     # A spec answering nothing holds no condition to check.
     assert dropped("결제 5건 이상", by_country(answerable=False, reason="없음", stated=FIVE)) == []
 

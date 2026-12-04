@@ -336,6 +336,8 @@ export default {
   },
   told: {
     number_unheld: "'{{term}}' の定義が述べる {{number}} が SQL にありません: {{words}}",
+    value_unheld:
+      "'{{term}}' の定義が引用符で示した '{{value}}' を SQL がそのまま書いていません: {{words}}",
     column_unread: "'{{term}}' の定義が指す {{column}} を SQL が読んでいません。",
     part_unheld:
       "'{{term}}' の定義のうち '{{words}}' を適用したとしましたが、SQL に {{missing}} がありません。",
@@ -436,6 +438,7 @@ export default {
     retried_doubted: '最初の結果が質問と異なる計算に見えたため、解釈し直しました。',
     retried_constant_figure:
       '最初の結果のある数値がすべてのグループで同じ（他の数値はグループごとに異なる）だったため、解釈し直しました。',
+    retried_unshown: '最初の結果が質問の求めた表示を示していなかったため、解釈し直しました。',
     constant_figure_kept: '{{measure}}はすべてのグループで{{value}}です。',
     catalog_linked: '質問に関係するテーブルだけを詳しく送りました（他のテーブルは名前のみ）。',
     asked_unshown: '質問が表示を求めた{{outputs}}を、結果は求められた形で表示していません。',

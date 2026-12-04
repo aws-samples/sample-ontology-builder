@@ -4399,6 +4399,39 @@ export interface components {
             /** Signals */
             signals: ("passed_on" | "asked_back" | "not_answered" | "asked_again" | "assumed" | "unhelpful")[];
         };
+        /** AskedOutput */
+        AskedOutput: {
+            /**
+             * Asked
+             * @description 질문(과 사용자가 되물음에 답한 말)이 결과에 보여 달라고 한 것 하나, 그 말 그대로
+             */
+            asked: string;
+            /**
+             * Form
+             * @description value: 행마다 값 하나. list: 사용자가 값들을 배열·목록 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 객체(JSON 등) 하나로 한 칸에 달라고 했을 때
+             * @default value
+             * @enum {string}
+             */
+            form: "value" | "list" | "object";
+            /**
+             * Keys
+             * @description object일 때 사용자가 말한 키 이름들, 말한 그대로. 말하지 않았으면 비움
+             * @default []
+             */
+            keys: string[];
+            /**
+             * Identifier
+             * @description 사용자가 그것의 id나 코드 값 자체를 보여 달라고 했으면 true. 대상(국가, 상품 등)을 물었으면 false
+             * @default false
+             */
+            identifier: boolean;
+            /**
+             * Column
+             * @description 그것을 보이는 쿼리 출력의 이름 그대로(SQL은 AS 별칭, SPARQL은 ? 없는 변수 이름). 보이지 못하면 비우고 reason에 이유
+             * @default
+             */
+            column: string;
+        };
         /** AssetExport */
         AssetExport: {
             /** Title */
@@ -12082,6 +12115,12 @@ export interface components {
             restricting: components["schemas"]["Restricting"][];
             /** @description 먼저 계산할 안쪽 질의. 있으면 이 질의의 measures·dimensions·filters는 안쪽 결과의 컬럼을 column에 쓴다: 안쪽 dimensions는 d0, d1…, measures는 m0, m1… (table은 'over'). 집계한 값을 다시 집계할 때 (예: 대상별 합계의 중앙값, 분포) */
             over?: components["schemas"]["InnerQuery"] | null;
+            /**
+             * Outputs
+             * @description 질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. 질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 앞 결과에서 남길 것도 넣습니다. 질문이 보일 것을 말하지 않았으면 비움. column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 보일 수 없는 것(순위, 모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움
+             * @default []
+             */
+            outputs: components["schemas"]["AskedOutput"][];
             /**
              * Measures
              * @default []
