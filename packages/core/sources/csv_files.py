@@ -8,14 +8,15 @@ import csv
 import io
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from core.analysis.profile import ident, literal
 
-ColumnType = Literal["string", "bigint", "double", "boolean", "date", "timestamp"]
+ColumnType = Literal["string", "bigint", "decimal", "double", "boolean", "date", "timestamp"]
+NUMBER_TYPES = ("bigint", "decimal", "double")
 
 # Korean spreadsheets are commonly saved as CP949; try it after UTF-8.
 ENCODINGS = ("utf-8-sig", "cp949")
@@ -24,6 +25,8 @@ IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,127}$")
 
 _INT = re.compile(r"^[+-]?\d{1,18}$")
 _FLOAT = re.compile(r"^[+-]?(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?$")
+# A number written out, without an exponent (12.50, -0.5, 7).
+_PLAIN = re.compile(r"^[+-]?(\d+\.\d*|\.\d+|\d+)$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?$")
 _BOOLEAN = {"true", "false"}
@@ -31,6 +34,8 @@ _BOOLEAN = {"true", "false"}
 _LEADING_ZERO = re.compile(r"^[+-]?0\d")
 # Digits a double holds exactly; more are rounded (two ids of 19 digits become one).
 _DOUBLE_DIGITS = 15
+# Digits a DECIMAL holds (Athena's DECIMAL(38, s)).
+DECIMAL_DIGITS = 38
 # A number with its thousands grouped by commas, exactly (168,000 · -1,234,567.5), as
 # spreadsheets and public data export amounts: read as the number. A comma anywhere else
 # (1,2 · 12,34 · 012,345) is no such number, and stays what it was.
@@ -129,11 +134,22 @@ def _digits(value: str) -> int:
     return len(mantissa.replace("+", "").replace("-", "").replace(".", "").lstrip("0"))
 
 
+def _written_digits(value: str) -> int:
+    """Digits a decimal needs for a number written out: its whole part's (no leading
+    zeros) and every one after the point."""
+    whole, _, fraction = value.lstrip("+-").partition(".")
+    return len(whole.lstrip("0")) + len(fraction)
+
+
 def infer_type(values: list[str], *, grouped: bool = True) -> ColumnType:
-    """The column's type from its values. A number that type would change is kept as
-    text: a leading zero (a zip, a phone number, a store code) or more digits than the
-    type holds (an id of 19 digits). With `grouped`, a number with its thousands grouped
-    by commas is read as the number (_GROUPED)."""
+    """The column's type from its values. Numbers written with their decimals (12.50) are
+    a decimal, held as written, so that sums, comparisons and roundings of them are the
+    written numbers' (a double holds 0.285 as 0.28499999999999998); one with an exponent
+    makes the column a double. A number that type would change is kept as text: a leading
+    zero (a zip, a phone number, a store code) or more digits than the type holds (an id
+    of 19 digits). With `grouped`, a number with its thousands grouped by commas is read
+    as the number (_GROUPED). The decimal's digits are measured on the whole file when it
+    is imported (decimal_shape_sql)."""
     present = [_ungrouped(v.strip(), grouped) for v in values if v.strip()]
     if not present:
         return "string"
@@ -143,6 +159,9 @@ def infer_type(values: list[str], *, grouped: bool = True) -> ColumnType:
     for pattern, kind in ((_INT, "bigint"), (_DATE, "date"), (_TIMESTAMP, "timestamp")):
         if all(pattern.match(v) for v in present):
             return kind  # type: ignore[return-value]
+    # Whole numbers only past bigint are ids (above): kept as written, never a decimal.
+    if numeric and all(_PLAIN.match(v) for v in present) and any("." in v for v in present):
+        return "string" if any(_written_digits(v) > DECIMAL_DIGITS for v in present) else "decimal"
     if numeric:
         return "string" if any(_digits(v) > _DOUBLE_DIGITS for v in present) else "double"
     if all(v.lower() in _BOOLEAN for v in present):
@@ -211,7 +230,11 @@ def _number(raw: str, grouped: bool) -> str:
     return f"CASE WHEN {exact} THEN replace({raw}, ',', '') ELSE {raw} END"
 
 
-def _typed(column: CsvColumn, *, grouped: bool = False) -> str:
+# Each decimal column's precision and scale, as its file writes them (decimal_shape_sql).
+Decimals = Mapping[str, tuple[int, int]]
+
+
+def _typed(column: CsvColumn, *, grouped: bool = False, decimals: Decimals | None = None) -> str:
     raw = f"NULLIF(trim({ident(column.name)}), '')"
     if column.type == "string":
         return f"{ident(column.name)} AS {ident(column.name)}"
@@ -219,9 +242,63 @@ def _typed(column: CsvColumn, *, grouped: bool = False) -> str:
         return f"TRY_CAST(lower({raw}) AS boolean) AS {ident(column.name)}"
     if column.type == "timestamp":
         return f"TRY_CAST(replace({raw}, 'T', ' ') AS timestamp) AS {ident(column.name)}"
+    if column.type == "decimal":
+        shape = (decimals or {}).get(column.name)
+        if shape is None:
+            raise ValueError(f"{column.name}: 소수 컬럼의 자릿수를 재지 않았습니다.")
+        kind = f"decimal({shape[0]},{shape[1]})"
+        return f"TRY_CAST({_number(raw, grouped)} AS {kind}) AS {ident(column.name)}"
     if column.type in ("bigint", "double"):
         return f"TRY_CAST({_number(raw, grouped)} AS {column.type}) AS {ident(column.name)}"
     return f"TRY_CAST({raw} AS {column.type}) AS {ident(column.name)}"
+
+
+def decimal_shape_sql(
+    database: str, raw_table: str, spec: CsvTableSpec, *, grouped: bool = False
+) -> str | None:
+    """Per decimal column (by its position i), over the whole file: the most digits a value
+    writes before its point (w_i, leading zeros aside) and after it (f_i), and how many
+    write an exponent (e_i). The first rows proposed the type; the file's every value is
+    held by the DECIMAL made of these (decimal_types)."""
+    parts = []
+    for i, column in enumerate(spec.columns):
+        if column.type != "decimal":
+            continue
+        raw = _number(f"NULLIF(trim({ident(column.name)}), '')", grouped)
+        parts += [
+            f"max(length(regexp_extract({raw}, '^[+-]?0*([0-9]*)', 1))) AS w{i}",
+            f"max(length(regexp_extract({raw}, '[.]([0-9]*)$', 1))) AS f{i}",
+            f"count_if(lower({raw}) LIKE '%e%') AS e{i}",
+        ]
+    if not parts:
+        return None
+    return f"SELECT {', '.join(parts)} FROM {ident(database)}.{ident(raw_table)}"
+
+
+def decimal_types(
+    spec: CsvTableSpec, measured: Mapping[str, object]
+) -> tuple[CsvTableSpec, dict[str, tuple[int, int]]]:
+    """The spec as the file's numbers fit it (decimal_shape_sql's row, by its names), and
+    each decimal column's precision and scale. A column a value of which writes an
+    exponent is a double; one of more digits than a DECIMAL holds is kept as text."""
+
+    def whole(key: str) -> int:
+        value = measured.get(key)
+        return int(str(value)) if value not in (None, "") else 0
+
+    decimals: dict[str, tuple[int, int]] = {}
+    changed: dict[str, ColumnType] = {}
+    for i, column in enumerate(spec.columns):
+        if column.type != "decimal":
+            continue
+        digits, scale = whole(f"w{i}"), whole(f"f{i}")
+        if whole(f"e{i}"):
+            changed[column.name] = "double"
+        elif digits + scale > DECIMAL_DIGITS:
+            changed[column.name] = "string"
+        else:
+            decimals[column.name] = (max(digits + scale, 1), scale)
+    return retyped(spec, changed), decimals
 
 
 def ctas_sql(
@@ -232,8 +309,9 @@ def ctas_sql(
     location: str,
     *,
     grouped: bool = False,
+    decimals: Decimals | None = None,
 ) -> str:
-    select = ", ".join(_typed(c, grouped=grouped) for c in spec.columns)
+    select = ", ".join(_typed(c, grouped=grouped, decimals=decimals) for c in spec.columns)
     return (
         f"CREATE TABLE {ident(database)}.{ident(table)} "
         f"WITH (format = 'PARQUET', write_compression = 'SNAPPY', "
@@ -251,7 +329,7 @@ def leading_zero_rows_sql(database: str, raw_table: str, spec: CsvTableSpec) -> 
         f"count_if(regexp_replace(NULLIF(trim({ident(c.name)}), ''), '^[+-]?0[0-9].*', '') = '') "
         f"AS {ident(c.name)}"
         for c in spec.columns
-        if c.type in ("bigint", "double")
+        if c.type in NUMBER_TYPES
     ]
     if not checks:
         return None
@@ -260,11 +338,15 @@ def leading_zero_rows_sql(database: str, raw_table: str, spec: CsvTableSpec) -> 
 
 def as_text(spec: CsvTableSpec, names: Iterable[str]) -> CsvTableSpec:
     """The spec with these columns as text."""
-    text = set(names)
+    return retyped(spec, dict.fromkeys(names, "string"))
+
+
+def retyped(spec: CsvTableSpec, types: Mapping[str, ColumnType]) -> CsvTableSpec:
+    """The spec with these columns of these types."""
     return spec.model_copy(
         update={
             "columns": [
-                c.model_copy(update={"type": "string"}) if c.name in text else c
+                c.model_copy(update={"type": types[c.name]}) if c.name in types else c
                 for c in spec.columns
             ]
         }
@@ -272,7 +354,12 @@ def as_text(spec: CsvTableSpec, names: Iterable[str]) -> CsvTableSpec:
 
 
 def lossy_rows_sql(
-    database: str, raw_table: str, spec: CsvTableSpec, *, grouped: bool = False
+    database: str,
+    raw_table: str,
+    spec: CsvTableSpec,
+    *,
+    grouped: bool = False,
+    decimals: Decimals | None = None,
 ) -> str | None:
     """Rows where a value was present but did not convert to its column type, or did and
     changed: the schema is proposed from the first rows, and a code with a leading zero
@@ -282,13 +369,13 @@ def lossy_rows_sql(
     for column in spec.columns:
         if column.type == "string":
             continue
-        typed = _typed(column, grouped=grouped).rsplit(" AS ", 1)[0]
+        typed = _typed(column, grouped=grouped, decimals=decimals).rsplit(" AS ", 1)[0]
         raw = f"NULLIF(trim({ident(column.name)}), '')"
         changed = "false"
         if column.type == "bigint":
             written = _number(raw, grouped)
             changed = f"CAST({typed} AS VARCHAR) <> regexp_replace({written}, '^[+]', '')"
-        elif column.type == "double":
+        elif column.type in ("decimal", "double"):
             changed = f"regexp_replace({raw}, '^[+-]?0[0-9].*', '') = ''"
         checks.append(
             f"count_if({raw} IS NOT NULL AND ({typed} IS NULL OR {changed})) "

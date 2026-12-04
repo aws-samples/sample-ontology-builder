@@ -1,0 +1,182 @@
+"""SQL a model or Ontop wrote is computed as the data writes its numbers and rounded only
+where it is shown (query/exact_numbers.py): a filter or an order reads the value, not its
+rounding; a DOUBLE rounds as the decimal it stands for; exact numbers divide into a
+fraction. Run on rows in DuckDB as Trino runs it (trino_duckdb.py, its rounding held to
+Athena by the conformance probes)."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+import sqlglot
+from sqlglot import exp
+
+from core.analysis.athena import QueryResult
+from core.query.direct import answer_directly
+from core.query.exact_numbers import exact_numbers
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query import SNAPSHOT, FakeModel
+from test_query_semantics import _ran, column, loaded, snapshot, table
+
+READINGS = snapshot(
+    [
+        table(
+            "lab.readings",
+            [
+                column("probe", "string", "identifier"),
+                column("score", "double", "measure"),
+                column("hits", "bigint", "measure"),
+                column("tries", "bigint", "measure"),
+                column("price", "decimal(10,2)", "measure"),
+                column("age", "bigint", "attribute"),
+            ],
+        )
+    ]
+)
+ROWS = {
+    "lab.readings": [
+        ("a", 8.004, 1, 2, 1.00, 23),
+        ("b", 8.02, 3, 4, 1.01, 27),
+        ("c", 7.9, 2, 2, 2.50, 31),
+        ("d", 8.0049, 5, 8, 0.05, 38),
+        ("e", 0.285, 0, 3, 3.33, 45),
+    ]
+}
+
+
+def ran(sql: str) -> list[tuple]:
+    return _ran(loaded(READINGS, ROWS), exact_numbers(sql, READINGS))
+
+
+def test_a_value_is_filtered_and_ordered_unrounded():
+    sql = (
+        "SELECT probe, ROUND(score, 2) AS s FROM lab.readings "
+        "WHERE ROUND(score, 2) > 8.0 ORDER BY s DESC"
+    )
+    # As written, 8.004 and 8.0049 round to 8.00 and are left out; their order is a tie.
+    assert ran(sql) == [("b", 8.02), ("d", 8.0), ("a", 8.0)]
+    where = sqlglot.parse_one(exact_numbers(sql, READINGS), read="trino").args["where"]
+    assert where.sql("trino") == "WHERE score > 8.0"
+
+
+def test_a_figure_a_cte_rounds_is_rounded_where_it_is_shown():
+    sql = (
+        "WITH c AS (SELECT probe, ROUND(score * 10, 2) AS s FROM lab.readings) "
+        "SELECT probe, s AS shown, CASE WHEN s > 80.04 THEN 'yes' ELSE 'no' END AS high "
+        "FROM c ORDER BY s DESC, probe"
+    )
+    tree = sqlglot.parse_one(exact_numbers(sql, READINGS), read="trino")
+    inner = tree.ctes[0].this
+    assert not list(inner.find_all(exp.Round, exp.Format))
+    assert ran(sql)[:3] == [("b", 80.2, "yes"), ("d", 80.05, "yes"), ("a", 80.04, "no")]
+
+
+@pytest.mark.parametrize(
+    "outer",
+    [
+        "SELECT SUM(s) AS total FROM c",  # added up rounded, as written
+        "SELECT s, COUNT(*) AS n FROM c GROUP BY s",  # grouped by the rounded value
+        "SELECT a.probe FROM c AS a JOIN c AS b ON a.s = b.s",  # matched on it
+    ],
+)
+def test_a_rounding_read_any_other_way_stays_where_it_was_written(outer):
+    sql = f"WITH c AS (SELECT probe, ROUND(score, 1) AS s FROM lab.readings) {outer}"
+    tree = sqlglot.parse_one(exact_numbers(sql, READINGS), read="trino")
+    inner = tree.ctes[0].this
+    assert list(inner.find_all(exp.Format))  # rounded where it was, as decimals
+
+
+def test_an_equality_keeps_its_rounding():
+    sql = "SELECT probe FROM lab.readings WHERE ROUND(score, 1) = 8.0 ORDER BY probe"
+    assert ran(sql) == [("a",), ("b",), ("d",)]
+
+
+@pytest.mark.parametrize(
+    ("value", "places", "rounded"),
+    [
+        (0.285, 2, 0.29),  # 0.28499999999999998 as a double
+        (1.005, 2, 1.01),
+        (2.675, 2, 2.68),
+        (-0.285, 2, -0.29),
+        (17.474999999999998, 2, 17.48),  # 17.475 computed
+        (2.5, 0, 3.0),
+        (1e20, 2, 1e20),  # more digits than a double holds at two decimals: as before
+    ],
+)
+def test_a_double_rounds_as_the_decimal_it_stands_for(value, places, rounded):
+    rows = {"lab.readings": [("x", value, 0, 1, 0, 0)]}
+    sql = f"SELECT ROUND(score, {places}) FROM lab.readings"
+    assert _ran(loaded(READINGS, rows), exact_numbers(sql, READINGS)) == [(rounded,)]
+
+
+def test_a_sparql_rounding_is_one_too():
+    """SPARQL's ROUND keeps no decimals: ROUND(x * 100) / 100, as Ontop translates it,
+    filtered and ordered in its subquery and shown by the query around it."""
+    rounded = "(ROUND((CAST(r1.score AS DOUBLE) * CAST(100 AS DOUBLE))) / CAST(100 AS DOUBLE))"
+    sql = (
+        'SELECT "ontop"."probe" AS "p", "ontop"."v0" AS "aqi" FROM (SELECT r1.probe AS probe, '
+        f'{rounded} AS "v0" FROM (SELECT t0.probe AS probe, t0.score AS score FROM '
+        f'"lab"."readings" AS t0) AS r1 WHERE ({rounded} > CAST(8.0 AS DOUBLE)) '
+        f'ORDER BY {rounded} DESC) AS ontop ORDER BY "ontop"."v0" DESC'
+    )
+    assert ran(sql) == [("b", 8.02), ("d", 8.0), ("a", 8.0)]
+    tree = sqlglot.parse_one(exact_numbers(sql, READINGS), read="trino")
+    assert [p.alias for p in tree.expressions] == ["p", "aqi"]
+    assert not list(tree.args["from_"].find_all(exp.Round))
+
+
+def test_a_decimal_or_an_integer_rounding_is_left_as_written():
+    sql = "SELECT ROUND(price, 1), ROUND(hits) FROM lab.readings"
+    assert exact_numbers(sql, READINGS) == sql
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ("SELECT SUM(hits) / SUM(tries) AS r FROM lab.readings", "CAST(SUM(hits) AS DOUBLE)"),
+        ("SELECT COUNT(*) / COUNT(DISTINCT probe) FROM lab.readings", "CAST(COUNT(*) AS DOUBLE)"),
+        ("SELECT probe, hits / tries FROM lab.readings", "CAST(hits AS DOUBLE) / tries"),
+        ("SELECT SUM(price) / COUNT(*) FROM lab.readings", "CAST(SUM(price) AS DOUBLE)"),
+        ("SELECT AVG(price) FROM lab.readings", "AVG(CAST(price AS DOUBLE))"),
+        ("SELECT probe FROM lab.readings WHERE hits / tries > 0", "CAST(hits AS DOUBLE)"),
+    ],
+)
+def test_exact_numbers_divide_into_a_fraction(written, read):
+    assert read in exact_numbers(written, READINGS)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "SELECT age / 10, COUNT(*) FROM lab.readings GROUP BY age / 10",
+        "SELECT age / 10 AS band, COUNT(*) FROM lab.readings GROUP BY 1",
+        "SELECT CAST(hits / tries AS BIGINT) FROM lab.readings",
+        "SELECT FLOOR(age / 10) FROM lab.readings",
+        "SELECT date_add('day', hits / 7, DATE '2026-07-01') FROM lab.readings",
+        "SELECT score / 2, hits / 2.0 FROM lab.readings",  # a DOUBLE divides already
+    ],
+)
+def test_a_division_whose_whole_part_is_meant_is_left_as_written(written):
+    assert exact_numbers(written, READINGS) == written
+
+
+def test_sql_that_does_not_parse_is_returned_as_it_was():
+    assert exact_numbers("SELECT ROUND(", READINGS) == "SELECT ROUND("
+
+
+def test_the_sql_path_runs_its_filter_on_the_value_and_rounds_as_decimals():
+    written = "SELECT game_id, ROUND(amt, 2) AS a FROM dw.sales WHERE ROUND(amt, 2) > 8.0"
+    model = FakeModel({"answerable": True, "sql": written, "reason": "r"})
+    sent: list[str] = []
+
+    def run(table, sql, *checked):
+        sent.append(sql)
+        return QueryResult(["game_id", "a"], [["g", "8.01"]], 0)
+
+    answer_directly(
+        "8 넘는 결제", SNAPSHOT, client=model, model_id="m", run_sql=run,
+        today=date(2026, 9, 30),
+    )  # fmt: skip
+    assert sent and "amt > 8.0" in sent[0] and "FORMAT('%.14e', amt)" in sent[0]

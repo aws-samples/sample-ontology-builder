@@ -365,6 +365,57 @@ def test_the_sql_writer_s_edit_dropping_a_condition_is_sent_back_once(monkeypatc
     assert told[0] is None and "o.amount > 100" in told[1][1]
 
 
+@pytest.mark.parametrize(
+    "written_sql",
+    [
+        # kept (unkept)
+        'SELECT o.id AS "Order", ROUND(o.score, 2) AS "Score" FROM db.orders o '
+        'WHERE ROUND(o.score, 2) > 8 ORDER BY "Score" DESC LIMIT 10',
+        # where the previous answer put it, after the ranking (unplaced)
+        "WITH top AS (SELECT o.id, o.score FROM db.orders o ORDER BY o.score DESC LIMIT 10) "
+        'SELECT t.id AS "Order", t.score AS "Score" FROM top t '
+        "JOIN db.orders o ON o.id = t.id WHERE ROUND(o.score, 2) > 8",
+    ],
+)
+def test_an_edit_keeping_a_compared_rounding_is_read_as_the_previous_answer_ran(
+    monkeypatch, written_sql
+):
+    """The previous answer's SQL is the one that ran, its compared rounding unrounded
+    (exact_numbers): the edit, written with that rounding again, is compared as it runs
+    too, so the condition it keeps is neither dropped nor added."""
+    from core.query.exact_numbers import exact_numbers
+
+    ran = exact_numbers(written_sql, snapshot())
+    assert "WHERE o.score > 8" in ran
+    # The writer is shown that SQL and may write it back: it runs as it is.
+    assert exact_numbers(ran, snapshot()) == ran
+    before = PreviousAnswer(
+        question="Top 10 orders scoring over 8",
+        engine="direct",
+        sql=ran,
+        columns=("Order", "Score"),
+    )
+    kept = WrittenSql(answerable=True, sql=written_sql, edits_previous=True)
+    told = []
+
+    def written(*args, failed=None, **kwargs):
+        told.append(failed)
+        return kept, {}
+
+    monkeypatch.setattr("core.query.direct.write_sql", written)
+    with following(before):
+        found = answer_directly(
+            "The same again",
+            snapshot(),
+            client=None,
+            model_id="test",
+            run_sql=lambda *_: QueryResult(["Order", "Score"], [["1", "8.5"]], 0),
+            today=TODAY,
+        )
+    assert found.status == "answered"
+    assert told == [None]
+
+
 def test_a_dropped_condition_and_one_added_after_the_ranking_are_sent_back_together(monkeypatch):
     both = WrittenSql(
         answerable=True,

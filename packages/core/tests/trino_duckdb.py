@@ -26,6 +26,8 @@ test_trino_conformance.py):
   is NULL on Trino: DuckDB's ->> fails on the first and answers the JSON of the second.
   A key Trino brackets in a path ($["a b"]) DuckDB quotes ($."a b"). Not yet pinned by a
   recorded Athena answer.
+- format is Java's printf on Trino (format('%.14e', x), query/exact_numbers.py): DuckDB's
+  format is another syntax, its printf the same.
 
 Differences our SQL does not reach (integer division: every division has a DOUBLE
 operand; a month SEQUENCE from a month's end: calendars start on a bucket's first day;
@@ -80,6 +82,8 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         return sqlglot.parse_one(f"struct_pack(lng := {lng}, lat := {lat})", read="duckdb")
     if isinstance(node, exp.StDistance):
         return sqlglot.parse_one(_great_circle(node.this, node.expression), read="duckdb")
+    if isinstance(node, exp.Format):
+        return exp.Anonymous(this="PRINTF", expressions=[node.this, *node.expressions])
     if isinstance(node, exp.ApproxQuantile):
         value, quantile = node.this.sql("duckdb"), node.args["quantile"].sql("duckdb")
         # The value at 0-based rank floor(p * n), never past the last.

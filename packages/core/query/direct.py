@@ -67,6 +67,7 @@ from core.query.data_availability import shown_availability
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.direct_order import UnprovedOrder, calculation_hash, prove_order
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.exact_numbers import exact_numbers
 from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
@@ -597,15 +598,16 @@ class Unfiltered(Exception):
 
 
 def _with_rules(snapshot: KnowledgeSnapshot, sql: str) -> str:
-    """`sql` as it runs, the row rules the host adds included: what the previous answer's
-    SQL, which ran so, is compared with. As written when they cannot be added (its run
-    says why)."""
+    """`sql` as it runs, the row rules the host adds and its numbers as exact_numbers
+    writes them included: what the previous answer's SQL, which ran so, is compared with
+    (a rounding it compared is unrounded in it). As written when the rules cannot be added
+    (its run says why)."""
     from core.query.firewall import Refused
     from core.query.row_policy import protect_row_policies
     from core.query.text_match import insensitive_like
 
     try:
-        return protect_row_policies(snapshot, insensitive_like(sql))
+        return exact_numbers(protect_row_policies(snapshot, insensitive_like(sql)), snapshot)
     except Refused, NotReadOnly, sqlglot.errors.SqlglotError:
         return sql
 
@@ -825,7 +827,9 @@ def _answer_once(
             late: list[str] = []
             if previous is not None and written.edits_previous:
                 lost = unkept(previous, _with_rules(snapshot, sql), written.changed, catalog)
-                late = unplaced(previous, sql, layout)
+                # Its numbers as they run (exact_numbers), as the previous answer's ran: a
+                # compared rounding it kept is a condition that answer holds already.
+                late = unplaced(previous, exact_numbers(sql, snapshot), layout)
             conditions = sql_conditions(snapshot, sql)
             untold = untold_in(was_given, conditions)
             unread = restricting_unkept(snapshot, was_given, written.restricting, conditions)
@@ -889,6 +893,10 @@ def _answer_once(
             # refused before execution rather than returned with a warning.
             if missed := unapplied_defaults(snapshot, question, logical, sql):
                 raise Unfiltered(required_conditions(snapshot, missed))
+            # Compared and ordered unrounded, rounded as decimals, divided as fractions
+            # (exact_numbers); after the checks of what the writer wrote, before the
+            # window binds the SQL that runs.
+            sql = exact_numbers(sql, snapshot)
             base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
             # The display transform reads the original GROUP BY lineage. A latest
             # window wraps that query, without changing its output values.
