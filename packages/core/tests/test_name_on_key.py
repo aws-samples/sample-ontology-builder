@@ -96,3 +96,29 @@ def test_a_key_another_table_joins_plainly_keeps_its_name():
         update={"tables": [*KNOWN.tables, codes], "code_domains": [*DOMAINS, listed]}
     )
     assert naming_domain(known, "d.codes")
+
+
+def test_a_name_asked_as_its_own_column_is_not_shown_again_beside_its_key():
+    def by(*dimensions):
+        spec = QuerySpec(
+            answerable=True,
+            measures=[
+                Measure(table="s.providers", column="encounters", aggregation="sum", label="진료")
+            ],
+            dimensions=[Dimension(table="s.providers", column=c, label=n) for c, n in dimensions],
+        )
+        return answer(
+            "제공자별 진료", KNOWN, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
+            run_sql=on_duck(KNOWN, ROWS), today=date(2026, 10, 22),
+        )  # fmt: skip
+
+    # The key alone: its name beside it.
+    assert by(("id", "제공자")).columns == ["제공자", "제공자 이름", "진료"]
+    # Its name asked too: shown once, where it was asked.
+    asked = by(("id", "제공자"), ("name", "제공자명"))
+    assert asked.status == "answered", asked.message
+    assert asked.columns == ["제공자", "제공자명", "진료"]
+    assert sorted(map(tuple, asked.rows)) == [
+        ("p1", "Margrett284 Davis923", "125"),
+        ("p2", "Otha286 Roberts511", "125"),
+    ]
