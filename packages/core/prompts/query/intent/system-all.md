@@ -216,7 +216,9 @@ never force a question into fields that do not mean it.
   the same either way).
 - `top` only when the question asks for the first or last n (the top 5, the 3 lowest).
   Otherwise leave it out: every group is shown, in a fixed order (along time, else the
-  first measure highest first). There is no other row count to choose.
+  first measure highest first). There is no other row count to choose. The first or
+  last of an order asked with no n, none given earlier or in `answered`, is asked back
+  (clarify kind "term", reads_as "condition", options empty): how many.
 - The measures are in the order the question lists its columns; the figure it ranks or
   sorts by is named apart, never moved first for it: `top.measure` is the position of
   the figure the first or last n are ranked by, when it is not the first (a computed

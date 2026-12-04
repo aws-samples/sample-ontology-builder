@@ -87,10 +87,12 @@ PLAIN = snapshot(
 # (query/catalog_lacks.py), and a refusal naming nothing or something held goes on.
 # Repinned 2026-12-05 for intent: `outputs`, what the question asks to be shown, its
 # result held to it (query/asked_outputs.py); one no field shows is passed on.
+# Repinned 2026-12-05 for intent and direct: a ranked subset asked with no size, none
+# given earlier, is asked back (how many), never sized by the writer nor shown whole.
 BEFORE = {
-    intent: "1a4b7da2db20d7303336dc53d56dd499dc9220bd4080e037e7b661f1236207ca",
+    intent: "2847109bf62cf8c93b23abfa84171d965c0897d8805cf9b7639dbeab24683066",
     sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
-    direct: "551988a6c649647338d198034f31900dd3d448734455f16823cd7a25c055e114",
+    direct: "093abbaec162e927e0b83e86316233d9b666deea6a32e8828511348d7ad0608f",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
