@@ -2233,6 +2233,7 @@ export class AppStack extends Stack {
         table: props.table,
         workerRole,
         api: apiFunction,
+        accessLogs: logsTo,
       });
     }
     worker.addEnvironment(

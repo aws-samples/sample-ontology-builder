@@ -208,7 +208,8 @@
   - 키 정책에 한 문장이 추가된다: `cloudwatch.amazonaws.com`에 `kms:Decrypt`와 `kms:GenerateDataKey*`를 허용하되 `aws:SourceAccount` = 이 계정일 때만이다. AWS 관리형 키(`alias/aws/sns`)를 쓰지 않는 것은 CloudWatch 알람이 그 키로 암호화된 토픽에 발행하지 못하기 때문이다. 토픽에 발행하는 것은 알람뿐이다.
 - **보안 diff (Knoria-Ontop)**: 클러스터에 Container Insights를 켠다(`containerInsights: enabled`). 엔진의 CPU, 메모리, 재시작이 CloudWatch에 남는다. IAM 변경은 없다.
 - **IAM**: 역할의 권한은 바뀌지 않는다. 바뀌는 것은 위의 버킷 정책 한 문장과 키 정책 한 문장뿐이다. 고객 쪽 변경은 없다.
+- **추가 (같은 날, 빠진 버킷)**: 설치 ID가 있는 App의 `ManagedConnections` 버킷(Athena 결과와 커넥터 spill, 1일 만료)이 빠져 있었다. 이 버킷도 `connections/`로 `AccessLogs`에 접근 로그를 남긴다. IAM과 버킷 정책은 바뀌지 않는다(위 정책 문장이 이 계정의 모든 버킷을 받는다). 인프라 테스트가 App의 모든 버킷(Site, ManagedConnections)이 각자 접두어로 로그를 남기는지 확인한다.
 - **확인**: 배포 뒤 다음을 본다.
-  - 접두어마다 접근 로그 객체가 생기는지 본다(S3 서버 접근 로그는 몇 시간 늦게 올 수 있다).
+  - 접두어마다 접근 로그 객체가 생기는지 본다(S3 서버 접근 로그는 몇 시간 늦게 올 수 있다). `aws s3api get-bucket-logging`으로 ManagedConnections 버킷의 `connections/`도 본다.
   - 알람 하나를 `aws cloudwatch set-alarm-state`로 ALARM으로 바꾼 뒤, 토픽의 `NumberOfMessagesPublished`가 늘고 `NumberOfNotificationsFailed`가 0인지 본다.
 - **되돌리기**: 이 커밋 이전 App·Data·Ontop으로 배포(`rollback-to`). AccessLogs 버킷은 RETAIN이라 남는다.
