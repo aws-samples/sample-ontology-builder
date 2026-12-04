@@ -75,6 +75,7 @@ from core.query.sparql import (
     unmapped_namesakes,
 )
 from core.query.text_match import insensitive_like
+from core.query.unrequired_properties import made_optional
 from core.stopping import Stopped
 from core.stopping import check as check_stopped
 
@@ -190,8 +191,12 @@ def sparql_path(
                 outputs=written.outputs,
                 tokens=tokens,
             )
-        # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks.
-        written = written.model_copy(update={"sparql": named_keys(written.sparql)})
+        # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks; a
+        # column nothing requires is read under OPTIONAL, so a row without it is kept
+        # (unrequired_properties).
+        written = written.model_copy(
+            update={"sparql": made_optional(snapshot, named_keys(written.sparql))}
+        )
         if (
             repair is not None
             and repair[1] == TIME_AXIS_REPAIR
