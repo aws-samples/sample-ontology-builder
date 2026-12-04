@@ -1128,7 +1128,9 @@ def test_a_date_picked_among_no_row_sends_the_spec_back_through_ask(
         return plain(**request)
 
     model.converse = converse
-    answered = ask(client, project_id, as_user("alice"), "이벤트 뒤 7일 안의 주문").json()
+    # The question names the kind its first spec keeps, as its core twin does
+    # (test_query_release_1_2): a value nothing said is sent back first (untold_values).
+    answered = ask(client, project_id, as_user("alice"), "promotion 이벤트 뒤 7일 안의 주문").json()
     assert answered["status"] == "answered" and answered["answer"]["rows"] == [["2"]]
     assert "answer.retried_picked_none" in [n["code"] for n in answered["answer"]["notes"]]
     # The retry was told why: the conditions the date was picked by chose no row.

@@ -81,6 +81,9 @@ def test_a_property_with_a_default_is_required_in_the_order_named():
         "reason",
         "answerable",
         "outputs",
+        # The question's words narrowing its rows, before the SPARQL keeping them
+        # (core.query.restricting_words; 2026-12-05).
+        "restricting",
         "sparql",
         "undefined",
         "time_axis",
