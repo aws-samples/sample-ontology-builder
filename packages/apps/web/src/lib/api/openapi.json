@@ -32146,6 +32146,15 @@
       "description": "answerable=false이고 인사도 되묻기도 아닐 때 그 이유의 종류: data=질문에 필요한 값·테이블·조인이 카탈로그에 없음, shape=필요한 값은 모두 카탈로그에 있지만 이 스펙의 필드로 그 계산을 표현할 수 없음(그 모양의 이름은 unsupported에). 답할 수 있으면 비움",
       "default": ""
      },
+     "lacks": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Lacks",
+      "description": "refused_for=data일 때 질문에 필요한데 카탈로그에 없는 값마다 하나씩, 카탈로그가 부를 이름으로: table.column (JSON 텍스트 컬럼 안의 필드면 table.column.필드경로). 그 밖에는 비움",
+      "default": []
+     },
      "stated": {
       "items": {
        "$ref": "#/components/schemas/Stated"

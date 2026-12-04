@@ -41,6 +41,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.tokens import TokenType
 
 from core.prompts import text
+from core.query.notes import Note, note
 from core.query.path import Path
 from core.query.spec import ROWS_SHOWN, QuerySpec
 from core.query.sql_reads import _origin
@@ -267,7 +268,30 @@ def unkept_message(lost: list[str]) -> str:
     )
 
 
+@dataclass(frozen=True)
+class Late:
+    """A condition an edit adds (its SQL), the table whose rows it keeps, and the step that
+    ranks or limits those rows without it."""
+
+    condition: str
+    table: str
+    step: str
+
+    def said(self) -> str:
+        return (
+            f"{self.condition} (rows of {self.table}) is not held in {self.step}, which ranks "
+            "or limits those rows"
+        )
+
+
 def unplaced(previous: PreviousAnswer, sql: str, tables: Mapping[str, Iterable[str]]) -> list[str]:
+    """What the writer is told of each of late_conditions'."""
+    return [late.said() for late in late_conditions(previous, sql, tables)]
+
+
+def late_conditions(
+    previous: PreviousAnswer, sql: str, tables: Mapping[str, Iterable[str]]
+) -> list[Late]:
     """The conditions `sql`, written as an edit of `previous`'s SQL, adds on one table's
     rows (each column bound to the table column it reads, over `tables`: database.table
     to its columns) that another step of `sql` reading that table's rows ranks or limits
@@ -297,7 +321,7 @@ def unplaced(previous: PreviousAnswer, sql: str, tables: Mapping[str, Iterable[s
         return []
     known = {physical.lower(): physical.lower() for physical in tables}
     held = {_normal(node) for node in before.walk() if isinstance(node, exp.Condition)}
-    found: list[str] = []
+    found: list[Late] = []
     for level in levels:
         for condition in _row_conditions(level.expression):
             if _normal(condition) in held:
@@ -318,13 +342,27 @@ def unplaced(previous: PreviousAnswer, sql: str, tables: Mapping[str, Iterable[s
                     or origins <= _kept_by(other, known)
                 ):
                     continue
-                said = (
-                    f"{condition.sql(dialect='trino')} (rows of {table}) is not held in "
-                    f"{_step(other)}, which ranks or limits those rows"
-                )
+                said = Late(condition.sql(dialect="trino"), table, _step(other))
                 if said not in found:
                     found.append(said)
     return found
+
+
+def sent_notes(lost: Sequence[str], late: Sequence[Late]) -> list[Note]:
+    """The answer's notes of what an edit's first SQL was sent back for: each part of the
+    previous answer it dropped (unkept's, its kind's word aside: a condition's SQL, a
+    column's name, a LIMIT, ORDER BY or GROUP BY as written), and each condition it added
+    after a step ranking the rows."""
+    parts = [
+        part.removeprefix("column ").strip("'\"")
+        if part.startswith("column ")
+        else part.removeprefix("condition ")
+        for part in lost
+    ]
+    return [
+        *(note("sent_back.unkept", part=part) for part in parts),
+        *(note("sent_back.unplaced", condition=x.condition, table=x.table) for x in late),
+    ]
 
 
 def unplaced_message(late: list[str]) -> str:

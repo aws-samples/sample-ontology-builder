@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 
 from test_query_semantics import column, snapshot, table
 
+from core.analysis.json_text import JsonField
 from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, ValueLabel
 from core.knowledge.rdf import column_property, table_class
 from core.query.previous_answer import PreviousAnswer, following
@@ -201,3 +202,66 @@ def test_a_particle_written_onto_a_value_leaves_it_said_and_a_named_code_is_code
     named = FLOWS.model_copy(update={"names": {"level": "flow_id"}})
     known = snapshot([named])
     assert untold_in(given(known, "흐름"), sql_conditions(known, sql)) == []
+
+
+# ---- a field of a column's JSON text, read as a column of its own
+
+ORDERS = table(
+    "dw.orders",
+    [
+        column("order_id", "string", "identifier"),
+        column(
+            "profile",
+            "string",
+            "attribute",
+            json_fields=[
+                JsonField(path=["trade", "mode"], kind="text", seen=9, values=["Spot", "Margin"]),
+                JsonField(path=["trade", "scale"], kind="number", seen=9, values=["1", "2", "5"]),
+            ],
+        ),
+    ],
+)
+TRADED = snapshot([ORDERS])
+
+
+def _orders(where: str, question: str = "List the orders") -> list[str]:
+    sql = f"SELECT o.order_id FROM dw.orders AS o WHERE {where}"
+    return untold_in(given(TRADED, question), sql_conditions(TRADED, sql))
+
+
+def test_a_json_field_compared_as_itself_is_read_as_a_column_is():
+    listed = "JSON_EXTRACT_SCALAR(o.profile, '$.trade.mode') IN ('Spot', 'Margin')"
+    # The field's samples hold both values: no one's condition by that alone.
+    assert _orders(listed) == [
+        "orders.profile.trade.mode = 'Spot'",
+        "orders.profile.trade.mode = 'Margin'",
+    ]
+    # Each value of a list is its own: one the question says is kept, the other is not.
+    assert _orders(listed, "Margin orders") == ["orders.profile.trade.mode = 'Spot'"]
+    assert _orders(listed, "Spot and Margin orders") == []
+    # Through a cast, its case, json_value (a path mode too), json_extract, a NOT, a
+    # number's text, and a field the catalog does not know alike.
+    for where in (
+        "TRY_CAST(JSON_EXTRACT_SCALAR(o.profile, '$.trade.scale') AS VARCHAR) IN ('7', '9')",
+        "LOWER(json_value(o.profile, 'lax $.trade.mode')) = 'spot'",
+        "json_value(o.profile, '$.trade.mode') = 'Spot'",
+        "CAST(json_extract(o.profile, '$.trade.mode') AS VARCHAR) = 'Spot'",
+        "NOT json_extract_scalar(o.profile, '$.trade.mode') = 'Spot'",
+    ):
+        assert _orders(where), where
+    assert _orders("json_extract_scalar(profile, '$.desk.kind') = 'Hedge'") == [
+        "orders.profile.desk.kind = 'Hedge'"
+    ]
+
+
+def test_a_json_field_condition_is_its_json_column_s_too_and_an_element_is_no_field():
+    sql = (
+        "SELECT order_id FROM dw.orders WHERE json_extract_scalar(profile, '$.trade.mode') = 'Spot'"
+    )
+    [kept] = sql_conditions(TRADED, sql)
+    # A restricting word recorded by the JSON column or by its field reads it.
+    assert [c.name for _, c in kept.columns] == ["profile.trade.mode", "profile"]
+    assert kept.direct and kept.texts == ("Spot",)
+    # An element of a list or a wildcard names no one field: not compared as itself.
+    for path in ("$.legs[0].mode", "$.trade.*"):
+        assert _orders(f"json_extract_scalar(o.profile, '{path}') = 'Spot'") == [], path

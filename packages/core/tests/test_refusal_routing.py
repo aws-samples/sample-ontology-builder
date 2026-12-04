@@ -25,15 +25,22 @@ from test_query_semantics import column, join, snapshot, table
 from core.analysis.athena import QueryResult
 from core.analysis.json_text import JsonField
 from core.knowledge.model import TermRef
-from core.query.answer import SPEC_NARROW, answer
+from core.query.answer import SPEC_NARROW, SPEC_UNVERIFIED, answer
 from core.query.asked_words import READER
+from core.query.catalog_lacks import held, lacks_all
 from core.query.path import DerivedWay, Path, PathAnswer, Undefined
 from core.query.plan_only import plan_only
 from core.query.review import review
 from core.query.spec import Dimension, QuerySpec
 
 QUESTION = "How many members hold the top tier?"
-REFUSED = {"answerable": False, "reason": "No column holds a member's tier."}
+# Refused for want of a column it names, which the catalog lacks: final (catalog_lacks).
+REFUSED = {
+    "answerable": False,
+    "reason": "No column holds a member's tier.",
+    "refused_for": "data",
+    "lacks": ["dw.members.tier"],
+}
 ANSWERED = PathAnswer(status="answered", sql="SELECT 1 AS n", columns=["n"], rows=[["1"]])
 
 
@@ -62,10 +69,10 @@ class Later:
         return self.given
 
 
-def _through(shot, *later: Later):
+def _through(shot, *later: Later, refused=REFUSED):
     paths = [Path(e, p) for e, p in zip(("ontop", "direct"), later, strict=False)]
     return answer(
-        QUESTION, shot, client=FakeModel(REFUSED), model_id="m",
+        QUESTION, shot, client=FakeModel(refused), model_id="m",
         run_sql=lambda *a: QueryResult(["n"], [["1"]], 0), today=date(2026, 12, 4),
         later=paths,
     )  # fmt: skip
@@ -202,6 +209,39 @@ def test_a_spec_refused_for_missing_data_over_the_whole_catalog_stays_final():
         assert later.asked == 0, said
         assert found.status == "not_answerable"
         assert found.message.strip()
+
+
+def test_a_spec_refusal_the_code_does_not_find_absent_goes_on():
+    # Of no kind and naming nothing, or naming what the catalog holds (a column, a path
+    # into one, a name in another case): a claim the code does not verify, so a later
+    # path tries (BIRD-Interact s2d: a bare refusal, fields a JSON column held).
+    bare = {"answerable": False, "reason": "This cannot be answered."}
+    for refused in (
+        bare,
+        {**bare, "refused_for": "data"},
+        {**REFUSED, "lacks": ["dw.members.profile"]},
+        {**REFUSED, "lacks": ["dw.members.profile.level.top"]},
+        {**REFUSED, "lacks": ["MEMBERS.Member_ID"]},
+        {**REFUSED, "lacks": ["dw.members.tier", "profile"]},
+    ):
+        later = Later(ANSWERED)
+        found = _through(_members(json_profile=False), later, refused=refused)
+        assert later.asked == 1, refused
+        assert found.status == "answered", found.message
+        assert found.fallthrough[0].code == SPEC_UNVERIFIED
+
+
+def test_what_a_refusal_names_is_looked_up_in_the_catalog():
+    shot = _members(json_profile=True)
+    assert lacks_all(shot, ["dw.members.tier"])
+    assert lacks_all(shot, ["tier", "dw.orders.amount"])
+    assert not lacks_all(shot, [])
+    assert not lacks_all(shot, [" "])
+    # A JSON column's field, by its path or its last key, or any path into the column.
+    assert not lacks_all(shot, ["level"])
+    assert not lacks_all(shot, ["dw.members.profile.level"])
+    assert not lacks_all(shot, ["members.profile.anything.below"])
+    assert held(shot, "member_id") and not held(shot, "members")
 
 
 def test_why_a_spec_refused_is_no_field_a_spec_dumps_unsaid():

@@ -23,7 +23,7 @@ from collections.abc import Iterable, Iterator
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 from rdflib import RDF, Literal, URIRef, Variable
 from rdflib.namespace import XSD
 from rdflib.plugins.sparql import prepareQuery
@@ -124,6 +124,9 @@ class SparqlAnswer(BaseModel):
     # holds each to what was measured, never reading the words for it. Last: the reason
     # stays right before its verdict.
     said: list[Said] = Field(default=[], description=SAID_FIELD)
+    # What its first writing was sent back for (untold values, restricting words): the
+    # answer's notes, coded; never the model's to write.
+    _sent_back: list[Note] = PrivateAttr(default_factory=list)
 
 
 def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
@@ -450,8 +453,10 @@ def to_sparql(
         ]
     tokens: dict[str, int] = {}
     said = ""
+    sent: list[Note] = []
     for attempt in range(2):
         written, used, cut = _write(shown, system_for(snapshot), client, model_id, messages)
+        written._sent_back = list(sent)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if cut:
             return SparqlAnswer(
@@ -498,11 +503,11 @@ def to_sparql(
                     said = _ROWS + "\n".join(f"- {c}" for c in counts)
                 elif attempt == 0 and (repeats := _repeated(snapshot, written.sparql)):
                     said = _REPEATS + "\n".join(f"- {r}" for r in repeats)
-                elif attempt == 0 and (unsaid := _unsaid(snapshot, was_given, written)):
+                elif attempt == 0 and (unsaid := _unsaid(snapshot, was_given, written))[0]:
                     # Rows kept by a value nothing given says, or a word of the question
                     # narrowing them kept by nothing given (restricting_words): sent back
                     # once, and taken as written again (the question's words may mean it).
-                    said = unsaid
+                    said, sent = unsaid
                 elif missed := unshown(written.outputs, projected(written.sparql)):
                     # An output the question asked that no variable it selects shows: sent
                     # back once, named; again (or with no turn left), answered so: the
@@ -523,21 +528,27 @@ def to_sparql(
     ), tokens
 
 
-def _unsaid(snapshot: KnowledgeSnapshot, was_given: Given, written: SparqlAnswer) -> str:
+def _unsaid(
+    snapshot: KnowledgeSnapshot, was_given: Given, written: SparqlAnswer
+) -> tuple[str, list[Note]]:
     """What the writer is told of the values its SPARQL keeps rows by that nothing given
     says (untold_values) and of the question's restricting words it does not keep by
-    what was given (restricting_words), in one turn; '' when there are none."""
+    what was given (restricting_words), in one turn ('' when there are none), and the
+    answer's notes of them."""
     from core.query.restricting_words import sent_back as restricting_back
+    from core.query.restricting_words import sent_notes as restricting_notes
     from core.query.restricting_words import unkept as restricting_unkept
     from core.query.untold_values import repair as untold_repair
+    from core.query.untold_values import sent_notes as untold_notes
     from core.query.untold_values import sparql_conditions, untold_in
 
     conditions = sparql_conditions(snapshot, written.sparql)
     lost = untold_in(was_given, conditions)
     unread = restricting_unkept(snapshot, was_given, written.restricting, conditions)
-    return "\n\n".join(
+    said = "\n\n".join(
         [*([untold_repair(lost)] if lost else []), *([restricting_back(unread)] if unread else [])]
     )
+    return said, [*untold_notes(lost), *restricting_notes(unread)]
 
 
 def _repeated(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:

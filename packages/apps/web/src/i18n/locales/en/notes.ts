@@ -354,6 +354,20 @@ export default {
       "'{{words}}' of the definition of '{{term}}' was said to be applied, but the SQL holds no {{missing}}.",
     declined: "'{{words}}' of the definition of '{{term}}' was not applied: {{why}}",
   },
+  sent_back: {
+    untold_value:
+      "The first query kept rows by a value that neither the question, your answers nor any definition says ({{column}} = '{{value}}'), so it was written again.",
+    restricting_dropped:
+      "The first query did not narrow the rows by the question's '{{word}}', so it was written again.",
+    restricting_guessed:
+      "The first query set a cut-off for '{{word}}' ({{condition}}) that nothing given says, so it was written again.",
+    unkept:
+      'The first query editing the previous answer dropped its {{part}}, so it was written again.',
+    unplaced:
+      'The first query editing the previous answer applied the condition {{condition}} only after the rows of {{table}} were ranked or limited, so it was written again.',
+    condition_dropped:
+      "The first reading did not hold the question's '{{words}}' as a condition, so it was read again.",
+  },
   figure: {
     document_definition_used:
       "'{{word}}' was counted by the definition in the document '{{document}}' (source-based, not approved): {{definition}}",

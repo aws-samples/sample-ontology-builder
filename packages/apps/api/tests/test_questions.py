@@ -763,6 +763,11 @@ def test_sql_a_later_path_writes_reads_one_row_past_those_shown_and_is_cut_to_th
     codes = [n["code"] for n in answered["answer"]["notes"]]
     assert "answer.truncated" in codes and "answer.rows_uncounted" in codes
     assert "total_rows" not in answered["answer"]
+    # Each note is served with its values and its words, not its code alone (a reader
+    # keeping the code alone reads no text note's words: BIRD-Interact s2d's harness).
+    truncated = next(n for n in answered["answer"]["notes"] if n["code"] == "answer.truncated")
+    assert truncated["params"] and truncated["text"].strip()
+    assert all("params" in n and "text" in n for n in answered["answer"]["notes"])
 
 
 def test_a_question_no_longer_running_is_not_answered_again(
@@ -845,7 +850,13 @@ def test_an_evaluation_lists_questions_without_gold_and_says_whose_gold_it_score
     from core.query.path import PathAnswer
 
     connected(client, project_id, as_user)
-    model.spec = {"answerable": False, "reason": "환불 사유 컬럼이 없습니다."}
+    # Refused for a column it names, which the catalog lacks (catalog_lacks): final.
+    model.spec = {
+        "answerable": False,
+        "reason": "환불 사유 컬럼이 없습니다.",
+        "refused_for": "data",
+        "lacks": ["game_dw.sales_txn.refund_reason"],
+    }
     source_queries.result = QueryResult(["n"], [["3"]], 0)
     gold = "SELECT count(*) FROM game_dw.sales_txn"
     report = evaluate(

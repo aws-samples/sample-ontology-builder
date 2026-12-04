@@ -32,6 +32,7 @@ from core.query import told_parts
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import asked as asked_sentence
+from core.query.catalog_lacks import lacks_all
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
 from core.query.code_set_choice import code_set_choice
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema, unknown_schema
@@ -93,6 +94,7 @@ from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
 from core.query.plan_only import plan_only, selected_join_paths
+from core.query.previous_answer import FOLLOWS_ELSEWHERE
 from core.query.read import Read, ReadJoin, ReadMembership, answer_read
 from core.query.refusals import KO, UNRESOLVED_EMPTY
 from core.query.relative_days import (
@@ -695,8 +697,9 @@ def _by_spec(
         knowledge_version=hinted.version,
         spec_engine=engine.name,
     )
+    sent_back: list[Note] = []
     try:
-        return _spec_path(
+        found, fell = _spec_path(
             result,
             question,
             hinted,
@@ -713,7 +716,12 @@ def _by_spec(
             part=part,
             chosen=chosen,
             fresh=fresh,
+            sent_back=sent_back,
         )
+        # What a reading was sent back for, said on what the path gave (coded notes).
+        if sent_back:
+            found = found.model_copy(update={"notes": [*found.notes, *sent_back]})
+        return found, fell
     except Exception as error:  # the path's mistake fails it, not the question
         if isinstance(error, plan_compiler.PlanRefusal) and error.code in {
             "path.ambiguous",
@@ -1012,9 +1020,11 @@ def _spec_path(
     part: bool,
     chosen: Sequence[str],
     fresh: Fresh | None,
+    sent_back: list[Note],
 ) -> tuple[Answer, Fallthrough | None]:
     """_by_spec's path: `result` the answer it fills in, kept with its spec when the path
-    fails on a mistake of its own."""
+    fails on a mistake of its own. `sent_back`: the notes of what a reading was sent back
+    for, filled in as it is (said on the answer by _by_spec)."""
     from core.query.membership_intent import failed_authoring, historical
     from core.query.membership_intent import refused as membership_refused
     from core.query.refusals import KO
@@ -1059,6 +1069,8 @@ def _spec_path(
         ), failure
 
     unsaid_spent = 0
+    # The restricting words sent back to be kept by what is given or asked (_sent_word_asked).
+    sent_words: list[str] = []
     for attempt in itertools.count():
         # The readings spent on corrections, the one a value or a restricting word nothing
         # given says took aside (untold_values, restricting_words): it takes no other
@@ -1101,6 +1113,13 @@ def _spec_path(
                         update={"message": message, "refusal": _refusal(REQUIRED, {})}
                     ), _fell(REQUIRED, message)
                 message = str(error)
+                if error.code == FOLLOWS_ELSEWHERE:
+                    # Stepping aside for the path that wrote the answer edited: why is the
+                    # cascade's (the fall-through's reason), never the reader's words. Said
+                    # nothing, no later path answering says it refused or failed in the
+                    # reader's language (answer, _refusal_said; BIRD-Interact s2d: this
+                    # Korean reason ended an English follow-up).
+                    return result, _fell(error.code, message)
                 return result.model_copy(update={"message": message}), _fell(error.code, message)
             # An answer out of shape is sent back once, as a spec that does not compile is:
             # the call it made and an error result. The call's bare template too
@@ -1135,6 +1154,11 @@ def _spec_path(
         state = replace(state, roles_locked=selected_join_paths(spec) or membership_present(spec))
         if membership_refused(spec):
             return stop_membership(spec)
+        if sent_words and (asking := _sent_word_asked(state.snapshot, spec, sent_words, answered)):
+            # Sent back to ask a restricting word nothing defines, and read again into a
+            # refusal asking nothing (BIRD-Interact s2d: no reason, no question back): the
+            # word is asked, as the send-back said, never refused for want of it.
+            return _asked_back(result, state.snapshot, asking)
         from core.query.record_source import record_list
 
         if not authored.replayed and (
@@ -1182,6 +1206,15 @@ def _spec_path(
                     *([untold_values.repair(untold, ASK_CLARIFY)] if untold else []),
                     *([restricting_words.sent_back(unread, ASK_CLARIFY)] if unread else []),
                 ]
+                # Said on the answer, coded (what was sent back, and its values); a word
+                # sent back to be asked if nothing defines it is asked, not refused, when
+                # the next reading refuses without asking (_sent_word_asked).
+                sent_back += [
+                    *(note("sent_back.condition_dropped", words=w) for w in lost),
+                    *untold_values.sent_notes(untold),
+                    *restricting_words.sent_notes(unread),
+                ]
+                sent_words += [u.record.words for u in unread]
                 state = replace(state, failed=(spec, "\n".join(repairs)), why="compile")
                 if not lost and not told_lost:
                     unsaid_spent = 1
@@ -1783,6 +1816,12 @@ def _what_it_asks(
             # more of the catalog, tries (BIRD-Interact s2b: a told field inside a JSON
             # column, a column a definition maps, refused here and never tried after).
             fell = fell.model_copy(update={"code": SPEC_NARROW})
+        elif kind == "not_answerable" and not lacks_all(snapshot, spec.lacks):
+            # What is missing, unnamed or named as something the catalog holds, is not
+            # what the knowledge lacks as the code finds it: a later path, writing its
+            # own query, tries (BIRD-Interact s2d: refusals of no kind, of none named, of
+            # fields a JSON column holds, ended answers SQL had given before).
+            fell = fell.model_copy(update={"code": SPEC_UNVERIFIED})
         return spec, (refused, fell)
     if needs_another_path(snapshot, question):
         # A document's definition the question is read with compares two columns of a row:
@@ -2906,6 +2945,10 @@ DEFINITION_HELD = "definition_held"
 # path reads (_narrow): a claim of what it was shown, not of what the knowledge holds, so
 # it goes on. Over the whole catalog the same refusal stays final (not_answerable).
 SPEC_NARROW = "spec.narrow_view"
+# The QuerySpec's own refusal for want of something the code did not find absent from the
+# catalog (catalog_lacks: nothing named, or something it holds): a claim, not a fact
+# measured of the knowledge, so it goes on. Final only when every name it gave is absent.
+SPEC_UNVERIFIED = "spec.absence_unverified"
 _FINAL = {
     "not_answerable",
     "records.source_required",
@@ -2978,9 +3021,12 @@ def _held(
         return first, fell
     # A spec the plan never read (its shape is one no spec says): only a construct a later
     # path would read otherwise holds it (PlanOnly.apart; BIRD-Interact s2b robot_4: a
-    # follow-up naming its only join was held from every path). One the plan read and did
+    # follow-up naming its only join was held from every path). So does one the compiler
+    # refused to build (across.unreachable: no join reaches a table, BIRD-Interact s2d, a
+    # two-hop join the SQL writer had answered by): a relationship that is the only join
+    # between its tables is the one a later path takes too. One the plan built, ran and did
     # not answer stays the plan's (a repaired relationship opens no later engine).
-    over = snapshot if fell.kind == "shape" else None
+    over = snapshot if fell.kind in ("shape", "compile") else None
     if first.spec is not None and plan_only(first.spec, over):
         held = fell.model_copy(update={"kind": "plan_refused"})
         if first.status == "answered":
@@ -3009,7 +3055,7 @@ def _held(
 
 def goes_on(fell: Fallthrough) -> bool:
     """Whether a question the QuerySpec did not answer for this reason goes to a later path."""
-    if fell.code == SPEC_NARROW:
+    if fell.code in (SPEC_NARROW, SPEC_UNVERIFIED):
         return True
     return fell.kind not in _FINAL and fell.code not in {"path.ambiguous", "path.invalid"}
 
@@ -4250,13 +4296,50 @@ def _said_by_a_later_path(first: Answer, passed: list[Fallthrough]) -> str:
     which formula was missing). A refusal the product itself coded (a failure_code: Ontop
     proving the graph empty, a projection lost in translation) is about the path's own
     mechanics, never said to the reader in its place (2026-12-04: "[ontop.proved_empty]
-    Ontop이 매핑만으로 …" ended English answers)."""
-    if first.status == "answered" or not passed or passed[0].kind != "shape":
+    Ontop이 매핑만으로 …" ended English answers). So where it stepped aside for the path
+    that wrote the answer a follow-up edits, or refused for a want the code did not find
+    (SPEC_UNVERIFIED): its words are of its own routing, or a claim of the catalog."""
+    if first.status == "answered" or not passed:
+        return ""
+    if passed[0].kind not in ("shape", FOLLOWS_ELSEWHERE) and passed[0].code != SPEC_UNVERIFIED:
         return ""
     for fell in reversed(passed[1:]):
         if fell.kind == "not_answerable" and not fell.code and fell.reason.strip():
             return fell.reason.strip()
     return ""
+
+
+def _sent_word_asked(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    words: Sequence[str],
+    answered: list[dict[str, str]] | None,
+) -> Clarification | None:
+    """The first restricting word sent back to be kept by what is given or asked
+    (restricting_words.sent_back), asked back, when the reading after it refused asking
+    nothing: no question back, no parts, no reply in words, no shape it cannot say, and
+    nothing it names found absent from the catalog (catalog_lacks: then the refusal is
+    the answer). A word the person answered already is not asked again. None otherwise."""
+    if (
+        spec.answerable
+        or spec.clarify is not None
+        or spec.parts
+        or spec.chat.strip()
+        or spec.unsupported
+        or spec.refused_for == "shape"
+        or lacks_all(snapshot, spec.lacks)
+    ):
+        return None
+    told = {str(given.get("term", "")).strip().casefold() for given in answered or ()}
+    for word in dict.fromkeys(w.strip() for w in words):
+        if word and word.casefold() not in told:
+            return Clarification(
+                kind="term",
+                term=word,
+                question=asked_sentence("restricting", options="", word=word),
+                reads_as="condition",
+            )
+    return None
 
 
 def _asked_undefined(

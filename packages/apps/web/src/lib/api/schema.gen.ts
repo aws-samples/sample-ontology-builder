@@ -12063,6 +12063,12 @@ export interface components {
              */
             refused_for: "" | "data" | "shape";
             /**
+             * Lacks
+             * @description refused_for=data일 때 질문에 필요한데 카탈로그에 없는 값마다 하나씩, 카탈로그가 부를 이름으로: table.column (JSON 텍스트 컬럼 안의 필드면 table.column.필드경로). 그 밖에는 비움
+             * @default []
+             */
+            lacks: string[];
+            /**
              * Stated
              * @description 질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 기준일)을 질문에 나온 그대로 하나씩. 없으면 비움. 측정값의 컬럼을 견준 수도 여기에 한 번만 적고, 그 측정값의 stated에 이 목록의 순서를 적는다
              * @default []
