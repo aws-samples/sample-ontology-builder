@@ -201,8 +201,9 @@ def _fresh_for_plan(
 
 class Refusal(BaseModel):
     """Why a spec was not answered: a code of query/refusals.py and its values, for the
-    screen to say in the person's language (the answer's `message` is its Korean words,
-    what a release that does not know the code shows)."""
+    screen to say in the person's language (the answer's `message` says it in the reader's,
+    answer.answer: what a release that does not know the code shows, and what a reader of
+    the API, MCP or the agent chat reads)."""
 
     code: str
     params: dict[str, str | int | float] = {}
@@ -4414,8 +4415,10 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     from core.knowledge.forms import question_language
     from core.query.asked_words import READER
 
-    language = options.pop("response_language", None)
-    reading = READER.set(language or question_language(question, snapshot.base_language))
+    reader = options.pop("response_language", None) or question_language(
+        question, snapshot.base_language
+    )
+    reading = READER.set(reader)
     # A default the person picked every one of its kind for, asked back of this question
     # (outside_default): lifted on every path, only it.
     from core.query.outside_default import lifting
@@ -4444,11 +4447,12 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     notes = [n for n in notes if n.code != "text" or str(n.params.get("text", "")).strip()]
     message = given.message
     if given.status != "answered" and given.refusal is not None:
-        # A refusal the model was to mend, none of its readings mending it: said in the
-        # person's words, never the spec's fields it was sent back with (refusals.PERSON).
+        # A refusal said as the screen says it, in the reader's language (refusals.SAID):
+        # one the model was to mend in the person's words, never the spec's fields it was
+        # sent back with (refusals.PERSON).
         from core.query.refusals import to_person
 
-        message = to_person(given.refusal.code, given.refusal.params) or message
+        message = to_person(given.refusal.code, given.refusal.params, reader) or message
     update: dict[str, Any] = {
         "notes": notes,
         "message": checked(message, measured),
