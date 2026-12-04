@@ -61,7 +61,7 @@ from application.questions.question_store import (
     update,
     with_progress,
 )
-from application.questions.question_terms import TermLearning
+from application.questions.question_terms import TermLearning, answered_words
 from application.questions.scoped_sql import Billed, later_sql
 from application.questions.verified_store import (
     InMemoryVerifiedRepository,
@@ -871,7 +871,7 @@ class QuestionRunner(TermLearning, NewestData):
                 snapshot,
                 earlier,
                 scope,
-                answered=[{"term": t.term, "meaning": t.meaning} for t in answered],
+                answered=answered_words(answered, chain),
                 later=self.later(question.project_id, scope, earlier, billed=billed, stop=stop),
                 on_path=on_path,
                 on_step=on_step,

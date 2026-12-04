@@ -5123,6 +5123,13 @@ export interface components {
              * @default []
              */
             options: components["schemas"]["Option"][];
+            /**
+             * Reads As
+             * @description kind term일 때 그 말이 무엇으로 읽히는지. stored: 카탈로그에 다른 이름으로 저장돼 있을 법한 값 하나(컬럼·코드·라벨), options는 그 컬럼·값 후보. computed: 다른 값들로 계산하는 수치(점수·지수·비율·율·심각도)인데 지표·용어·문서 어디에도 계산법이 없음, 계산식을 묻고 options는 비운다. condition: 어떤 행·대상을 세는지 가르는 기준(묶음·상태·기준값·등급·표준), options는 조건 후보
+             * @default stored
+             * @enum {string}
+             */
+            reads_as: "stored" | "computed" | "condition";
         };
         /**
          * ClarificationBatchItem
