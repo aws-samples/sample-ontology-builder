@@ -421,6 +421,17 @@ describe('app', () => {
     });
   });
 
+  test('every App bucket logs its access to the access logs bucket, a prefix each', () => {
+    // The install's App holds the managed connections' bucket beside the site's.
+    const prefixes = Object.values(configuredApp.findResources('AWS::S3::Bucket')).map((b) => {
+      expect(b.Properties.LoggingConfiguration.DestinationBucketName).toEqual({
+        'Fn::ImportValue': expect.stringMatching(/RefAccessLogs/),
+      });
+      return b.Properties.LoggingConfiguration.LogFilePrefix;
+    });
+    expect(prefixes.sort()).toEqual(['connections/', 'site/']);
+  });
+
   test('source context is opt-in, waits durably, and submits only pinned analysis IDs', () => {
     const [, api] = lambdaNamed('Api');
     const [, enabled] = lambdaNamed('Api', configuredApp);
