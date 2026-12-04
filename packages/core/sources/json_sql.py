@@ -11,6 +11,10 @@ def validate_spec(prepared: JsonTable, spec: CsvTableSpec) -> None:
     for original, chosen in zip(prepared.spec.columns, spec.columns, strict=True):
         if original.name in SYSTEM and chosen.type != original.type:
             raise ValueError("JSON 구조 키의 타입은 변경할 수 없습니다.")
+        if chosen.type == "decimal":
+            # A CSV's decimals are measured on its text (csv_files.decimal_shape_sql); a JSON
+            # number is read as the number it is.
+            raise ValueError("JSON 숫자는 decimal로 바꿀 수 없습니다. double을 쓰세요.")
         if chosen.type == "timestamp" and original.type != "timestamp":
             raise ValueError("시간대나 시간 정밀도를 잃지 않도록 이 컬럼은 문자열로 유지하세요.")
 

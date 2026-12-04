@@ -48,7 +48,7 @@ def test_preview_detects_encoding_and_schema(client, warehouse, project_id, as_u
 
     assert sales["encoding"] == "utf-8-sig"
     assert sales["spec"]["table_name"] == "sales"
-    assert [c["type"] for c in sales["spec"]["columns"]] == ["string", "double", "date"]
+    assert [c["type"] for c in sales["spec"]["columns"]] == ["string", "decimal", "date"]
     assert country["encoding"] == "cp949"
     assert [c["source_name"] for c in country["spec"]["columns"]] == ["국가코드", "국가명"]
 
@@ -131,7 +131,7 @@ def test_a_column_losing_more_than_leading_zero_codes_still_fails(
     [table] = source["config"]["tables"]
     assert table["status"] == "failed"
     assert table["lossy_rows"] == {"payment_amount": 3}
-    assert {c["name"]: c["type"] for c in table["spec"]["columns"]}["payment_amount"] == "double"
+    assert {c["name"]: c["type"] for c in table["spec"]["columns"]}["payment_amount"] == "decimal"
 
 
 def test_tables_can_be_added_and_removed(client, warehouse, project_id, as_user):

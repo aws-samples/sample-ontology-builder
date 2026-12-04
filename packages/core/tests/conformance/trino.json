@@ -875,6 +875,138 @@
     "output_type": "double"
    },
    "recording": "decimal-average-2026-11-08"
+  },
+  {
+   "name": "round.double_binary",
+   "sql": "SELECT ROUND(x, 2) FROM (VALUES (CAST('0.285' AS DOUBLE))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "0.28"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "exact-numbers-2026-12-04",
+   "why": "ROUND of a DOUBLE rounds its binary value: 0.285 is 0.28499999999999998"
+  },
+  {
+   "name": "round.double_as_decimal.tie_below",
+   "sql": "SELECT CASE WHEN ABS(x) < 1E13 THEN CAST(CAST(FORMAT('%.14e', x) AS DECIMAL(38, 2)) AS DOUBLE) ELSE ROUND(x, 2) END FROM (VALUES (CAST('0.285' AS DOUBLE))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "0.29"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "exact-numbers-2026-12-04"
+  },
+  {
+   "name": "round.double_as_decimal.tie_far_below",
+   "sql": "SELECT CASE WHEN ABS(x) < 1E13 THEN CAST(CAST(FORMAT('%.14e', x) AS DECIMAL(38, 2)) AS DOUBLE) ELSE ROUND(x, 2) END FROM (VALUES (CAST('1.005' AS DOUBLE))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "1.01"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "exact-numbers-2026-12-04"
+  },
+  {
+   "name": "round.double_as_decimal.tie_above",
+   "sql": "SELECT CASE WHEN ABS(x) < 1E13 THEN CAST(CAST(FORMAT('%.14e', x) AS DECIMAL(38, 2)) AS DOUBLE) ELSE ROUND(x, 2) END FROM (VALUES (CAST('2.675' AS DOUBLE))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "2.68"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "exact-numbers-2026-12-04"
+  },
+  {
+   "name": "round.double_as_decimal.negative",
+   "sql": "SELECT CASE WHEN ABS(x) < 1E13 THEN CAST(CAST(FORMAT('%.14e', x) AS DECIMAL(38, 2)) AS DOUBLE) ELSE ROUND(x, 2) END FROM (VALUES (CAST('-0.285' AS DOUBLE))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "-0.29"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "exact-numbers-2026-12-04"
+  },
+  {
+   "name": "round.double_as_decimal.computed",
+   "sql": "SELECT CASE WHEN ABS(x) < 1E13 THEN CAST(CAST(FORMAT('%.14e', x) AS DECIMAL(38, 2)) AS DOUBLE) ELSE ROUND(x, 2) END FROM (VALUES (CAST('17.474999999999998' AS DOUBLE))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "17.48"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "exact-numbers-2026-12-04"
+  },
+  {
+   "name": "round.double_as_decimal.whole",
+   "sql": "SELECT CASE WHEN ABS(x) < 1E15 THEN CAST(CAST(FORMAT('%.14e', x) AS DECIMAL(38, 0)) AS DOUBLE) ELSE ROUND(x, 0) END FROM (VALUES (CAST('2.5' AS DOUBLE))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "3.0"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "exact-numbers-2026-12-04"
+  },
+  {
+   "name": "round.double_as_decimal.too_many_digits",
+   "sql": "SELECT CASE WHEN ABS(x) < 1E13 THEN CAST(CAST(FORMAT('%.14e', x) AS DECIMAL(38, 2)) AS DOUBLE) ELSE ROUND(x, 2) END FROM (VALUES (CAST('1e20' AS DOUBLE))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "1.0E20"
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "exact-numbers-2026-12-04"
+  },
+  {
+   "name": "round.double_as_decimal.null",
+   "sql": "SELECT CASE WHEN ABS(x) < 1E13 THEN CAST(CAST(FORMAT('%.14e', x) AS DECIMAL(38, 2)) AS DOUBLE) ELSE ROUND(x, 2) END FROM (VALUES (CAST(NULL AS DOUBLE))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ],
+    "output_type": "double"
+   },
+   "recording": "exact-numbers-2026-12-04"
+  },
+  {
+   "name": "div.decimal_keeps_scale",
+   "sql": "SELECT x / CAST(9 AS BIGINT) FROM (VALUES (CAST('0.062' AS DECIMAL(4,3)))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "0.007"
+     ]
+    ],
+    "output_type": "decimal(4,3)"
+   },
+   "recording": "exact-numbers-2026-12-04",
+   "not_reached": "SQL a model or Ontop wrote divides exact numbers in DOUBLE where the quotient is a value (query/exact_numbers.py); the plan compiler gives every division a DOUBLE operand"
   }
  ],
  "additional_recordings": [
@@ -908,6 +1040,27 @@
     "decimal.avg.thirds.native",
     "decimal.avg.thirds.outer_double",
     "decimal.avg.thirds.input_double"
+   ]
+  },
+  {
+   "id": "exact-numbers-2026-12-04",
+   "recorded_at_utc": "2026-12-04T08:04:43.969000+00:00",
+   "engine": "Athena engine version 3",
+   "query_executions": 1,
+   "data_scanned_bytes": 0,
+   "literal_values_only": true,
+   "sql_sha256": "54a6614c3458b37e02732f1c57a949b5f72fadb7e39876774e19b207dbaa4f5a",
+   "probes": [
+    "round.double_binary",
+    "round.double_as_decimal.tie_below",
+    "round.double_as_decimal.tie_far_below",
+    "round.double_as_decimal.tie_above",
+    "round.double_as_decimal.negative",
+    "round.double_as_decimal.computed",
+    "round.double_as_decimal.whole",
+    "round.double_as_decimal.too_many_digits",
+    "round.double_as_decimal.null",
+    "div.decimal_keeps_scale"
    ]
   }
  ]

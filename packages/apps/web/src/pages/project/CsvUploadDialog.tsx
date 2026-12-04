@@ -17,7 +17,15 @@ import { keys } from '../../lib/query-keys';
 import { SourceContextFields, NO_ATTACHMENT } from '../source/SourceContextFields';
 import { useConnectionContext } from '../../lib/source-context';
 
-const TYPES: ColumnType[] = ['string', 'bigint', 'double', 'date', 'timestamp', 'boolean'];
+const TYPES: ColumnType[] = [
+  'string',
+  'bigint',
+  'decimal',
+  'double',
+  'date',
+  'timestamp',
+  'boolean',
+];
 
 type Item = {
   key: string;
