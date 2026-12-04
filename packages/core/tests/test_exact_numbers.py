@@ -162,6 +162,68 @@ def test_a_division_whose_whole_part_is_meant_is_left_as_written(written):
     assert exact_numbers(written, READINGS) == written
 
 
+ROUNDED_INSIDE = "(SELECT probe, ROUND(score, 2) AS s FROM lab.readings) AS y"
+
+
+def test_a_window_orders_by_the_value_and_partitions_by_its_rounding():
+    """a (8.004) and d (8.0049) both show 8.00: ranked apart by their values, as an ORDER
+    BY orders them, and one partition still, as a GROUP BY of the rounding groups them."""
+    sql = (
+        "SELECT probe, s, RANK() OVER (ORDER BY s DESC) AS r, "
+        f"COUNT(*) OVER (PARTITION BY s) AS peers FROM {ROUNDED_INSIDE} ORDER BY r, probe"
+    )
+    assert ran(sql) == [
+        ("b", 8.02, 1, 1),
+        ("d", 8.0, 2, 2),
+        ("a", 8.0, 3, 2),
+        ("c", 7.9, 4, 1),
+        ("e", 0.29, 5, 1),
+    ]
+    tree = sqlglot.parse_one(exact_numbers(sql, READINGS), read="trino")
+    assert not list(tree.args["from_"].find_all(exp.Round, exp.Format))
+    # A window ordering by a rounding of its own orders by the value too.
+    direct = (
+        "SELECT probe, RANK() OVER (ORDER BY ROUND(score, 2) DESC) AS r FROM lab.readings "
+        "ORDER BY r, probe"
+    )
+    assert ran(direct) == [("b", 1), ("d", 2), ("a", 3), ("c", 4), ("e", 5)]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # The rounding a CTE wrote, shown under a quoted name of other letters' case.
+        "WITH base AS (SELECT probe, ROUND(score, 2) AS s FROM lab.readings) "
+        'SELECT probe, s AS "S" FROM base ORDER BY s, probe DESC',
+        # The query's own rounding, its output named as the column it rounds.
+        "SELECT probe, ROUND(score, 2) AS SCORE FROM lab.readings ORDER BY score, probe DESC",
+        f"SELECT probe, s AS s FROM {ROUNDED_INSIDE} ORDER BY S, probe DESC",
+    ],
+)
+def test_an_order_by_name_is_the_output_s_and_orders_by_the_value(sql):
+    """The engine reads an ORDER BY name as the output of that name first, its case aside:
+    the value it orders by is named by its source, not left to the rounded output."""
+    # a (8.004) before d (8.0049), though probe DESC would put d first on a tie.
+    assert ran(sql) == [("e", 0.29), ("c", 7.9), ("a", 8.0), ("d", 8.0), ("b", 8.02)]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT probe, ROUND(score, 2) AS s FROM lab.readings WHERE ROUND(score, 2) > 8.0 "
+        "ORDER BY s DESC",
+        "SELECT probe, s, RANK() OVER (ORDER BY s DESC) AS r, "
+        f"COUNT(*) OVER (PARTITION BY s) AS peers FROM {ROUNDED_INSIDE} ORDER BY r, probe",
+        "WITH base AS (SELECT probe, ROUND(score, 2) AS s FROM lab.readings) "
+        'SELECT probe, s AS "S" FROM base ORDER BY s, probe DESC',
+        "SELECT probe, ROUND(score, 2) AS SCORE FROM lab.readings ORDER BY score, probe DESC",
+    ],
+)
+def test_the_rewrite_is_its_own_fixed_point(sql):
+    once = exact_numbers(sql, READINGS)
+    assert exact_numbers(once, READINGS) == once
+
+
 def test_sql_that_does_not_parse_is_returned_as_it_was():
     assert exact_numbers("SELECT ROUND(", READINGS) == "SELECT ROUND("
 
