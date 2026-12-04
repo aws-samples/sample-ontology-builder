@@ -19252,6 +19252,7 @@
       "enum": [
        "string",
        "bigint",
+       "decimal",
        "double",
        "boolean",
        "date",

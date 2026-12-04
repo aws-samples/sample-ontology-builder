@@ -6145,7 +6145,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "string" | "bigint" | "double" | "boolean" | "date" | "timestamp";
+            type: "string" | "bigint" | "decimal" | "double" | "boolean" | "date" | "timestamp";
             /**
              * Source Name
              * @default

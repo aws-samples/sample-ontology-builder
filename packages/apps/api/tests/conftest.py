@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -150,6 +151,10 @@ class FakeWarehouse:
             ]
             counts = self.zeros if sql.startswith("SELECT count_if(regexp_replace") else self.lossy
             return QueryResult(names, [[str(counts.get(n, 0)) for n in names]], 0)
+        if sql.startswith("SELECT max(length(regexp_extract("):
+            # Each decimal column's digits (decimal_shape_sql): as many as one value writes.
+            names = re.findall(r" AS ([wfe][0-9]+)", sql)
+            return QueryResult(names, [["0" if n[0] == "e" else "3" for n in names]], 0)
         if sql.startswith("CREATE TABLE"):
             database, table = [p.strip('"') for p in sql.split()[2].split(".")]
             self.tables[(database, table)] = Table(
