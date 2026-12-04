@@ -47,6 +47,7 @@ from core.knowledge.sql import (
     partition_pin,
     typed,
 )
+from core.query.exact_numbers import DECIMAL, NumberKinds, column_types
 from core.sqltree import DIALECT, Names, all_of, cast, fragment, render
 from core.sqltree import column as col
 from core.sqltree import table as table_ref
@@ -561,20 +562,39 @@ _ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
 
 
 def _as_numbers(tree: exp.Expression) -> bool:
-    """Ontop's decimals as DOUBLE, and a figure it computes and writes as text (its
-    typed-literal CASE: CAST((a / b) AS VARCHAR)) as the number it is. Whether anything
-    was changed."""
+    """A figure Ontop computes and writes as text (its typed-literal CASE: CAST((a / b)
+    AS VARCHAR)) as the number it is. Whether anything was changed."""
     changed = False
-    # Innermost first: a cast replaced keeps the nodes under it.
     for node in reversed(list(tree.find_all(exp.Cast))):
         inner = node.this.unnest() if isinstance(node.this, exp.Paren) else node.this
-        if node.to.sql(dialect=DIALECT).upper() == _ONTOP_DECIMAL:
-            node.set("to", exp.DataType.build("DOUBLE"))
-            changed = True
-        elif node.to.is_type(exp.DataType.Type.VARCHAR) and isinstance(inner, _ARITHMETIC):
+        if node.to.is_type(exp.DataType.Type.VARCHAR) and isinstance(inner, _ARITHMETIC):
             node.replace(exp.Paren(this=inner.copy()))
             changed = True
     return changed
+
+
+def _decimals_kept(tree: exp.Expression, snapshot: KnowledgeSnapshot) -> bool:
+    """Ontop's decimals (DECIMAL(38, 18)) each as the value it casts is: a decimal its own
+    decimal, exact through to the answer's rows (its scale, not 18, so that two multiplied
+    fit); a decimal divided or averaged, or any other value (an integer, a literal, one not
+    known), a DOUBLE, as a decimal quotient keeps only its operands' scale. Read on the SQL
+    as it runs, each relation its rows view over the tables. Whether anything changed."""
+    found = tree.find_all(exp.Cast)
+    casts = [c for c in found if c.to.sql(dialect=DIALECT).upper() == _ONTOP_DECIMAL]
+    if not casts:
+        return False
+    kinds = NumberKinds(tree, column_types(snapshot))
+    # Innermost first: a cast's value is read with the casts under it decided.
+    for node in reversed(casts):
+        value, above = node.this, node.parent
+        while isinstance(above, exp.Paren):
+            above = above.parent
+        if kinds.kind(value) == DECIMAL and not isinstance(above, exp.Div | exp.Avg):
+            simple = isinstance(value, exp.Column | exp.Func | exp.Paren)
+            node.replace(value if simple else exp.Paren(this=value))
+        else:
+            node.set("to", exp.DataType.build("DOUBLE"))
+    return True
 
 
 def expand(
@@ -584,7 +604,8 @@ def expand(
     only the columns the query reads of it, and on the partitions the question asks
     (`asked`: query/sparql.py asked_periods; the rule for periods, `pin_for`);
     ExpandError when it names a relation of another version, or one this knowledge does
-    not map. SQL naming none is as it was. Its numbers are read as numbers (_as_numbers)."""
+    not map. SQL naming none is as it was. Its numbers are read as numbers (_as_numbers),
+    its decimals as the values they cast (_decimals_kept)."""
     tree = sqlglot.parse_one(sql, dialect=DIALECT)
     numbers = _as_numbers(tree)
     ours = relation_schema(snapshot).lower()
@@ -593,6 +614,7 @@ def expand(
     vias = {via_relation_name(j).lower(): j for j in via_joins(snapshot)}
     found = [t for t in tree.find_all(exp.Table) if t.db.lower().startswith("knoria_rows_v")]
     if not found:
+        numbers = _decimals_kept(tree, snapshot) or numbers
         return Expanded(render(tree) if numbers else sql)
     taken = {i.name.lower() for i in tree.find_all(exp.Identifier)}
     names = _Fresh(taken)
@@ -641,4 +663,5 @@ def expand(
         named = exp.TableAlias(this=exp.to_identifier(alias))
         relation.replace(exp.Subquery(this=view, alias=named))
         read_tables[table.id] = table
+    _decimals_kept(tree, snapshot)
     return Expanded(render(tree), tuple(read_tables.values()), tuple(said))
