@@ -35,17 +35,36 @@ PLAIN = snapshot(
 # defined calendar, read from the data, never a known convention; intent's source of record
 # lists and explicit denominator_scope; direct's and sparql's default result windows and
 # explicit temporal axes; the prompts' numbered sections, their examples placeholders; all
-# three paths' words to the reader in the question's language, not Korean alone.
+# three paths' words to the reader in the question's language, not Korean alone; sparql's
+# and direct's undefined figure asked back, never made up.
+# Intent's words of a whole kind (every one, one left out, a service named) are written in
+# `scopes` with their quote, read by the code instead of lists of words (stated_scopes);
+# a number compared with a metric's column is listed once in `stated` (kind number, with
+# its comparison and side) and held by its measure's place in that list (Measure.stated).
 # Intent's word asked back said with what it reads as (`reads_as`: a stored field offered
 # its columns, a computed figure asked its formula, a condition offered conditions), and a
 # computed word answered without its formula, never asked for it, asked for it once more
 # (computed_terms; 2026-12-04, BIRD-Interact lite refused after "which column?").
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
-# test_intent_join_catalog; it has no live-model prompt-ab comparison.
+# test_intent_join_catalog; it has no live-model prompt-ab comparison. All three paths' rule
+# that what a reason claims of the query, the data or the rows is said in `said`, quoted
+# (query/semantics/said.md; repinned 2026-12-03, hardcoding audit B18-B23): the code holds
+# each claim to the SQL, the measured days and the rows instead of reading the words.
+# Repinned 2026-12-04 at the merges of that rule with the undefined-figure rule and with
+# intent's stated scopes and quantities.
+# Repinned 2026-12-03 (audit A25/A28): periods listed in stated, a two-digit year in
+# year_said; no word list reads them.
+# Repinned 2026-12-04 (audit A26/A27/A29/A30/A31/B24): a period's length, a month's last
+# week, a defined calendar, ages and numbers are written as fields and listed in stated; no
+# word list reads them. Repinned again 2026-12-04 at their merge with intent's scopes.
+# Repinned 2026-12-04: a measure's threshold numbers and the numbered conditions were two
+# lists of the same quoted numbers (Measure.quantities beside stated kind number); one
+# list now (stated, its op and of), the measure holding its places. Repinned again
+# 2026-12-04 at its merge with intent's reads_as (a computed word asked its formula).
 BEFORE = {
-    intent: "15730783d114350ede95d49be8527c01e106a2cdaed74205c2b988ec95756bf5",
-    sparql: "077c1f5c1a0f455b41dbd4be743d8b5727ce210ad97e4f07c4a1e15584e60a88",
-    direct: "d1adfd3a8ae8f65aee461b5afad59ad1ef2a42e184bd7075628bcff127a7c37c",
+    intent: "b6c2ddcf28cc95f4241e6b87adb6431f450c89101f3672b49d0688d3d21ea4e5",
+    sparql: "2d10a9c68ff0647a0f1e03885dda0cc00efe1320ce18e141a3994ae293e7dac0",
+    direct: "3c902f645723637eb309beae0870ea1291cb630da034925c68be1419c12fc6d7",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

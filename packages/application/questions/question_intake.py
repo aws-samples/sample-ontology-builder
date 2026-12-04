@@ -16,7 +16,6 @@ from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
 from application.questions.answer_scope import Relations, within_scope
 from application.questions.question_store import (
-    AnsweredScope,
     Conversation,
     ConversationRepository,
     Question,
@@ -26,9 +25,7 @@ from application.questions.question_store import (
     new_id,
     update,
 )
-from application.questions.small_talk import reply as small_talk_reply
 from application.refusals import Refused
-from core.query.answer import Answer
 from core.query.asker import stated_asker
 from core.query.scope_selection import EXPLICIT_PARTS, selected_parts
 from core.response_language import ResponseLanguage
@@ -159,25 +156,6 @@ def asked(
         person_words=person_words[:4000],
         asked_as=(asked_as or stated_asker(body.question))[:200],
     )
-    said = small_talk_reply(body.question, body.response_language)
-    if said is not None:
-        active = knowledge.active(project_id)
-        replied_to = Answer(
-            question=body.question,
-            status="chat",
-            message=said,
-            knowledge_version=active.version if active else 0,
-        )
-        question = question.model_copy(
-            update={
-                "status": "chat",
-                "answer": replied_to,
-                "error": said,
-                "finished_at": now,
-                # A greeting replied to reads no data: within any reader's scope.
-                "answered_within": AnsweredScope(tables=[]),
-            }
-        )
     questions.reserve(question)
     conversations.put(conversation.model_copy(update={"updated_at": now}))
     try:

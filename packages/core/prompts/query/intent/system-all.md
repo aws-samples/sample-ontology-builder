@@ -45,6 +45,11 @@ missing: a confident guess becomes a wrong number a person trusts.
   time or presentation, never a denominator population.
 - Conditions for one measure only (the rows a numerator counts) are that measure's
   `filters`; QuerySpec.filters hold for every measure.
+- A number the question compares a metric's own column with ("15분 이상", "[N]분 넘게",
+  "at least [N] minutes", "[열] [N] 초과") is listed once in `stated` (kind number, below)
+  and that measure's `stated` holds its place in that list (from 0). The code picks the
+  metric's reading at that number. A number of a date, a period's length, a rank or a row
+  count ("7월", "최근 7일", "상위 5개") is none.
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 
@@ -102,17 +107,24 @@ missing: a confident guess becomes a wrong number a person trusts.
   최근 N개월, 올해, a month or a day without its year) is `period_relative` with its kind
   (최근 N주 is last_n_days with n = 7N) and `period` null: never write its days, the code
   finds them from the question's calendar reference day (today, or the evaluation's as_of),
-  never from the data's newest date. A range of days without its year (7월 1일~15일)
-  is `named_range` with both ends' month and day. `period` is for days the question states with
-  their year (2026년 7월 1일~15일, 2026-07-03), its words as asked in `quote`. No period in
-  the question means both are null.
+  never from the data's newest date. A length said (최근 2주, 최근 일주일) is `n` with its
+  words as asked in `length`; 최근 said with no length leaves both null, and the code reads
+  its one length. A month's last week (9월 마지막 주) is `month_last_week` with `month`, its
+  year as the question says it (`year` for a number, `years_back` for 올해 or 작년), and
+  `week_before` when the question also asks the week before it. A range of days without
+  its year (7월 1일~15일) is `named_range` with both ends' month and day. `period` is for
+  days the question states with their year in its number (2026년 7월 1일~15일,
+  2026-07-03), its words as asked in `quote`; a year said in two digits ('26, 26년) is
+  also written, as said, in `year_said`. No period in the question means both are null.
 - A period of a calendar the data or the project defines, not the civil one (회계연도,
   회계 분기, 사업연도; fiscal year, FY2013; 会計年度, 2013年度), is never days you write from
   a convention you know (a well-known dataset's, an industry's, a country's). It is a
   filter on the column holding it (a fiscal year or quarter of a date table) only where
   the figure's table joins that table by the catalog's joins, or a term's definition.
   When neither reaches the figure (that table not joined to it, no term), ask it back:
-  clarify kind "term" with the period's words, never refused, never assumed.
+  clarify kind "term" with the period's words, never refused, never assumed. A `period`
+  holding days of such a calendar has `calendar` "defined" (days the question writes
+  whole too).
 - Write the period the question asks, even past the data's newest date ("2026년 7월" is
   07-01 to 07-31 whatever day the data ends): the code answers the days the data holds and
   says so. Never narrow it to the data yourself; a period the data covers only in part is
@@ -243,7 +255,16 @@ never force a question into fields that do not mean it.
   question's words to them: a name to the value written for it.
 - `terms` are this project's own words, defined by its users: use them before anything
   else, as their `refers` say, and list the ones you used in `used_terms`.
-{{> query/intent/defined-terms}}- When you tie a word to the catalog by your own reading, not through `terms` or an
+{{> query/intent/defined-terms}}- `stated` lists, each in the question's own words, what bounds the count: every period
+  of the calendar the counted rows fall in (kind period; not the period a figure is
+  compared with, nor a window of each row's own), every condition said by a number and a
+  comparison (number, with the number it compares in `value`, its units multiplied out;
+  `op` the comparison said with it, null when none; `of` denominator when it qualifies
+  what a ratio divides by: "…로 나눈", "… 중", out of, among), an age or
+  a tenure the subjects hold (age) and, when the question says it, the day that age or
+  tenure is held on (age_day). The code checks the spec against it: list what the
+  question says, not what your spec holds.
+- When you tie a word to the catalog by your own reading, not through `terms` or an
   exact label or synonym, answer and list it in `assumed_terms`: the user confirms it
   once, and it becomes a term.
 - A word that chooses which figures to show ("[회사]의 핵심지표", "주요 지표", KPI,
@@ -259,6 +280,23 @@ never force a question into fields that do not mean it.
   them. What the asker may see is the session's, not the question's: such words
   neither widen nor narrow it. A question about such accounts (how many [role]
   accounts, [role]s by country) is about the data, read as any other.
+- What the question says of a whole kind of thing goes in `scopes`, each with the words
+  that say it as `quote` (as the question writes them) and the kind or name as `of` (words
+  inside the quote); the code reads these, never the words themselves:
+  - every one of a kind at once ("전체 [대상]", "모든 [대상]", "[대상]별", "각 [대상]"; all,
+    every, each, per [kind], by [kind]; "全[対象]", "[対象]ごと") → reading `every`, `of`
+    the kind's word ([대상], customers). Every service at once ("서비스별", "모든 서비스",
+    per service) is `every` with `kind` service; every part of a population kept in
+    tables apart ("전체 지역", "지역마다", all regions, across regions) is `every` with `kind`
+    part. A breakdown is still its dimension too.
+  - one thing left out ("[이름] 제외", "[이름] 빼고", "[이름] 말고", "[이름]이 아닌"; except,
+    other than, excluding; "[名前]以外") → reading `except`, `of` its name, `kind`
+    service when it is a service (a term grouping tables), part when it is one of a
+    population's tables apart.
+  - a service, or a part of a population kept in tables apart, named by its name or its
+    abbreviation ("[서비스] 서비스", "the [Service] service", "us 고객", "show eu users") →
+    reading `named`, `kind` service or part, `of` the name as written.
+  Nothing else is a scope: a value the question narrows to is a filter as usual.
 
 # 9. Asking back
 
@@ -325,3 +363,4 @@ asked back costs the person a turn; a wrong reading costs them a wrong number.
   answers it, and the shapes named most are the ones the spec learns next.
 - Never force a question into fields that do not mean it. Do not guess tables or
   columns.
+{{> query/semantics/said}}

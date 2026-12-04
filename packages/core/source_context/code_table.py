@@ -18,46 +18,23 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-# The header roles of a code table, beside the collection and field roles a data
-# dictionary's header has (schema_sheet._HEADERS): normalized as schema_sheet.normalized.
-CODE_HEADERS = {
-    "code": {"코드", "코드값", "code", "codevalue", "값", "value"},
-    "meaning": {
-        "코드명",
-        "코드설명",
-        "설명",
-        "의미",
-        "정의",
-        "codename",
-        "description",
-        "meaning",
-        "definition",
-        "label",
-    },
-    "category": {"분류", "범주", "카테고리", "구분값", "category", "classification"},
-    "display": {
-        "화면표시",
-        "화면표시명",
-        "표시명",
-        "표시",
-        "화면명",
-        "display",
-        "displayname",
-        "displaylabel",
-        "screenlabel",
-        "uilabel",
-    },
-}
 MARKER = "문서 코드표:"
 # Codes a block carries per field; a longer list is a list of ids, not codes.
 MAX_CODES = 400
-# A screen label written into a meaning: "(화면 표시 완료)", "[display: Done]". Read on
-# NFKC text, so full-width brackets and colons are the ASCII ones.
-_DISPLAY = re.compile(
-    r"\s*[(\[]\s*(?:화면\s*표시(?:명)?|표시(?:명)?|display(?:ed)?(?:\s*(?:as|label|name))?|"
-    r"screen(?:\s*label)?|ui(?:\s*label)?)\s*[:=]?\s*(?P<label>[^()\[\]]+?)\s*[)\]]",
-    re.IGNORECASE,
-)
+
+
+def _display(marker: str) -> re.Pattern[str] | None:
+    """A screen label written into a meaning, introduced by `marker` (the words the
+    header's reading found in the column: core.documents.header_roles), in brackets:
+    "(화면 표시 완료)", "[display: Error]". Read on NFKC text, so full-width brackets and
+    colons are the ASCII ones; the marker's spaces may be written or not."""
+    words = _clean(marker).split()
+    if not words:
+        return None
+    said = r"\s*".join(re.escape(w) for w in words)
+    return re.compile(rf"\s*[(\[]\s*{said}\s*[:=]?\s*(?P<label>[^()\[\]]+?)\s*[)\]]", re.IGNORECASE)
+
+
 _LINE = re.compile(
     r"^`(?P<code>[^`\n]+)` = (?P<meaning>.*?)"
     r"(?: \(화면 표시 «(?P<display>[^«»\n]*)»\))?"
@@ -77,22 +54,27 @@ def _clean(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).replace("«", "").replace("»", "").split())
 
 
-def entry(code: str, meaning: str, category: str = "", display: str = "") -> CodeEntry | None:
+def entry(
+    code: str, meaning: str, category: str = "", display: str = "", *, marker: str = ""
+) -> CodeEntry | None:
     """One row's entry; the screen label read from the meaning ("성공 (화면 표시 완료)",
-    "Failed (display: Error)") where no column of its own gives it. None: a code that
+    "Failed (display: Error)") where no column of its own gives it, by the words that
+    introduce it there (`marker`, as the header's reading found them). None: a code that
     cannot be carried literally (empty, or holding a backtick or a line break)."""
     code = code.strip()
     if not code or "`" in code or "\n" in code or len(code) > 200:
         return None
     meaning, category, display = _clean(meaning), _clean(category), _clean(display)
-    if not display:
-        for text in (meaning, category):
-            found = _DISPLAY.search(text)
-            if found:
-                display = _clean(found["label"]).strip("'\"")
-                break
-    meaning = _clean(_DISPLAY.sub("", meaning))
-    category = _clean(_DISPLAY.sub("", category))
+    pattern = _display(marker)
+    if pattern is not None:
+        if not display:
+            for text in (meaning, category):
+                found = pattern.search(text)
+                if found:
+                    display = _clean(found["label"]).strip("'\"")
+                    break
+        meaning = _clean(pattern.sub("", meaning))
+        category = _clean(pattern.sub("", category))
     if not meaning and not category and not display:
         return None
     return CodeEntry(

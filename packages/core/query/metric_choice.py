@@ -23,7 +23,6 @@ from dataclasses import dataclass
 
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import (
-    ColumnKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
     NameCollision,
@@ -235,26 +234,6 @@ def _condition_said(
     return False
 
 
-# Endings of a word that breaks a figure down or relates it, not a word qualifying it.
-_ENDINGS = (
-    "별",
-    "의",
-    "에서",
-    "에",
-    "중",
-    "은",
-    "는",
-    "이",
-    "가",
-    "을",
-    "를",
-    "과",
-    "와",
-    "도",
-    "로",
-)
-
-
 def _occurrences(word: str, said: str) -> list[int]:
     """Where the word is said as whole words (normalised text): its starts."""
     pattern = rf"(?<![0-9a-z가-힣]){re.escape(word)}(?![0-9a-z])"
@@ -284,8 +263,10 @@ def _qualified(
     if not tokens:
         return False
     word = tokens[-1]
-    if word in words or word.endswith(_ENDINGS) or any(ch.isdigit() for ch in word):
+    if word in words or any(ch.isdigit() for ch in word):
         return False
+    # Only a word the knowledge itself names a field by qualifies ("보고"): one carrying an
+    # ending ("단말별", "지역의") is none of the knowledge's words, whatever ending it is.
     return word in vocabulary and not any(word == _norm(s) for s in scopes)
 
 
@@ -302,7 +283,6 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
     defined = {_norm(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     from core.query.requested_service import requested_service
-    from core.query.service_choice import _all_asked
 
     found = []
     # Match the catalog and post-authoring guard: a part can narrow the original scope.
@@ -344,9 +324,10 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
             # Of several services: the spec's service and breakdown decide (service_choice,
             # metric_choice).
             continue
-        if not held and _all_asked(said) and _role_elsewhere(snapshot, members):
-            # Every service asked for, the figures one service's, of a role other services
-            # hold too (concept_roles): which service decides first (service_choice), the
+        if not held and _role_elsewhere(snapshot, members):
+            # The figures one service's, of a role other services hold too (concept_roles):
+            # whether every service is asked for is the spec's reading (stated_scopes), not
+            # known before one is written. Which service decides first (service_choice), the
             # definitions after it, among that service's.
             continue
         found.append((collision, members))
@@ -637,125 +618,43 @@ def _across(
     return spec.model_copy(update={"answerable": False, "clarify": asking}), asking, None
 
 
-_QUANTITY = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
-# A number said as a date, a period's length or a count of what is shown: never a
-# measure's quantity ("7월", "2013년", "상위 5개", "top 3", "3rd").
-_NOT_QUANTITY_AFTER = re.compile(
-    r"\s*(?:년|월|일|주|분기|개월|개|위|등|번째|번|건|명|곳|시(?!간)|"
-    r"st\b|nd\b|rd\b|th\b|years?\b|months?\b|weeks?\b|days?\b|quarters?\b)",
-    re.IGNORECASE,
-)
-_NOT_QUANTITY_BEFORE = re.compile(
-    r"(?:상위|하위|top|bottom|first|last|최근|지난)\s*$", re.IGNORECASE
-)
-# How near the measure's own word stands to a number said as its quantity.
-_NEAR = 8
-
-
-def _units(column: ColumnKnowledge, members: list[MetricKnowledge]) -> set[str]:
-    """The words the knowledge writes a number of this measure with: its unit, and the
-    word right after a number in its descriptions and its readings' words ("15분" -> 분,
-    "15 minutes" -> minutes)."""
-    found = {column.unit.strip().lower()} if column.unit and column.unit.strip() else set()
-    texts = [column.description, column.source_description]
-    texts += [t for m in members for t in [m.description, *m.unknowns]]
-    for text in texts:
-        for unit in re.findall(r"\d+(?:\.\d+)?\s*([a-z가-힣]+)", (text or "").lower()):
-            if not _NOT_QUANTITY_AFTER.match(unit):
-                found.add(unit)
-    return found
-
-
-# The comparison the question says with a quantity: after it ("15분 이상"), or before it
-# ("at least 15 minutes"). None: a quantity said with no comparison of its own.
-_SAID_AFTER = (
-    (re.compile(r"\s*(?:\S+\s*)?(?:이상)"), ">="),
-    (re.compile(r"\s*(?:\S+\s*)?(?:초과|넘게|넘는|넘은|넘어|넘긴|넘게)"), ">"),
-    (re.compile(r"\s*(?:\S+\s*)?(?:이하)"), "<="),
-    (re.compile(r"\s*(?:\S+\s*)?(?:미만)"), "<"),
-    (re.compile(r"\s*\S*\s*(?:or\s+more|and\s+(?:over|above|up))\b", re.I), ">="),
-    (re.compile(r"\s*\S*\s*(?:or\s+less|and\s+(?:under|below))\b", re.I), "<="),
-)
-_SAID_BEFORE = (
-    (re.compile(r"(?:at\s+least|no\s+less\s+than)\s*$", re.I), ">="),
-    (re.compile(r"(?:over|more\s+than|above|greater\s+than|longer\s+than|beyond)\s*$", re.I), ">"),
-    (re.compile(r"(?:at\s+most|no\s+more\s+than)\s*$", re.I), "<="),
-    (re.compile(r"(?:under|less\s+than|below|shorter\s+than)\s*$", re.I), "<"),
-)
-
-
-def _said_op(before: str, after: str) -> str | None:
-    for pattern, op in _SAID_AFTER:
-        found = pattern.match(after)
-        if found and found.end() <= 12:
-            return op
-    for pattern, op in _SAID_BEFORE:
-        if pattern.search(before):
-            return op
-    return None
-
-
 @dataclass(frozen=True)
 class Quantity:
-    """A number the question says as a measure's quantity, the comparison it says with
-    it (None: none), and where it says it."""
+    """A number the question says as a measure's quantity, the comparison it says with it
+    (None: none), and whether it is the share's denominator's."""
 
     value: float
     op: str | None
-    start: int
-    end: int
+    denominator: bool = False
 
 
-# What says the quantity before it is the share's denominator: "…로 나눈", "…대비", "…중"
-# after it in Korean; "divided by", "out of", "among", "per" before it in English.
-_OVER_AFTER = re.compile(r"(?:으?로\s*나[누눈눠]|대비|중에서|중\s|중$|가운데)")
-_OVER_BEFORE = re.compile(r"(?:divided\s+by|out\s+of|among|per|of\s+all)\b[^\d]{0,30}$", re.I)
+def _written(value: float) -> list[str]:
+    """How a number may be written: 15.0 as "15" and "15.0"."""
+    whole = f"{value:g}"
+    return list(dict.fromkeys([whole, str(value)]))
 
 
-def _of_denominator(question: str, q: Quantity, after_end: int) -> bool:
-    """Whether a quantity qualifies the share's denominator: its own words (up to the next
-    quantity) end in what Korean says a denominator with, or English says one before it."""
-    said = question.lower()
-    return bool(_OVER_AFTER.search(said[q.end : after_end])) or bool(
-        _OVER_BEFORE.search(said[max(0, q.start - 40) : q.start])
-    )
+def said_quantities(question: str, spec: QuerySpec, measure: Measure) -> list[Quantity]:
+    """The numbers the question says as the measure's quantity, each with the comparison it
+    says with it ("15분 이상": >=, "15분 넘게": >, "at least 15 minutes": >=; None when it
+    says none): the stated numbers at the measure's places (Measure.stated) whose quote is
+    the question's (condition_coverage.numbers) and whose number the quote writes. A number
+    of a date, a period's length or a count of rows is none the model writes; one it wrote
+    from other words is none of this question's."""
+    from core.query.condition_coverage import numbers
 
-
-def said_quantities(
-    question: str, spec: QuerySpec, column: ColumnKnowledge, members: list[MetricKnowledge]
-) -> list[Quantity]:
-    """The numbers the question says as the measure's quantity, each with the comparison
-    it says with it ("15분 이상": >=, "15분 넘게": >, "at least 15 minutes": >=; None when
-    it says none): with its unit after it, or its own word beside it ("지연 15 초과").
-    Never one within the period the spec read from it (its quote, the period's own words),
-    nor one said as a date, a period's length or a count of rows ("7월", "2013년", "상위
-    5개")."""
-    from core.query.relative_days import _quoted_at
-
-    said = question.lower()
-    taken: list[tuple[int, int]] = []
-    for quoted in [spec.period.quote if spec.period is not None else None]:
-        at = _quoted_at(quoted.lower(), said) if quoted else None
-        if at is not None:
-            taken.append(at.span())
-    units = _units(column, members)
-    words = {
-        w for w in re.findall(r"[a-z가-힣]+", (column.label or column.name).lower()) if len(w) > 1
-    }
+    said = numbers(question, spec)
     found: list[Quantity] = []
-    for number in _QUANTITY.finditer(said):
-        start, end = number.span()
-        if any(a <= start < b for a, b in taken):
+    for place in measure.stated:
+        q = said.get(place)
+        if q is None or q.value is None:
             continue
-        after, before = said[end:], said[:start]
-        if _NOT_QUANTITY_AFTER.match(after) or _NOT_QUANTITY_BEFORE.search(before):
-            continue
-        unit = re.match(r"\s*([a-z가-힣]+)", after)
-        near = before[-_NEAR:] + " " + after[:_NEAR]
-        if (unit and any(unit.group(1).startswith(u) for u in units)) or any(
-            w in near for w in words
+        quote = re.sub(r"\s+", "", q.quote)
+        if not any(
+            re.search(rf"(?<![\d.]){re.escape(n)}(?!\.?\d)", quote) for n in _written(q.value)
         ):
-            found.append(Quantity(float(number.group(1)), _said_op(before, after), start, end))
+            continue
+        found.append(Quantity(q.value, q.op, q.of == "denominator"))
     return found
 
 
@@ -874,33 +773,22 @@ def threshold_choice(
             if (
                 len(sides) > 1
                 and slot == "metric"
-                and _both_asked(question, tables[chosen.table], sides)
+                and _both_asked(question, tables[chosen.table], sides, spec)
             ):
                 return _both_sides(
                     snapshot, spec, index, measure, chosen, members, tables, at, denominators,
-                    said_quantities(
-                        question, spec,
-                        next(c for c in tables[chosen.table].columns if c.name == at(chosen)[0]),
-                        members,
-                    ),
+                    said_quantities(question, spec, measure),
                     reader,
                 )  # fmt: skip
             if slot == "metric" and any(
                 c.column == name and c.table == chosen.table for c in measure.filters
             ):
                 continue  # the spec states its own comparison of the column
-            column = next(c for c in tables[chosen.table].columns if c.name == name)
-            quantities = said_quantities(question, spec, column, members)
+            quantities = said_quantities(question, spec, measure)
             # A quantity is the side's it qualifies, never the other's ("15분 초과 … 를 0분
             # 초과 … 로 나눈" read as 15 on both gives 1 for 1/3).
             if measure.divide_by:
-                ends = [q.start for q in quantities[1:]] + [len(question)] * bool(quantities)
-                over = [
-                    _of_denominator(question, q, e) for q, e in zip(quantities, ends, strict=True)
-                ]
-                quantities = [
-                    q for q, o in zip(quantities, over, strict=True) if o == (slot == "divide_by")
-                ]
+                quantities = [q for q in quantities if q.denominator == (slot == "divide_by")]
             elif slot == "divide_by":
                 quantities = []
             said = {q.value: q.op for q in quantities}
@@ -1074,12 +962,6 @@ def _with_sides(
     return found
 
 
-# A question asking for each of several figures, not one of them.
-_EACH = re.compile(
-    r"비교|각각|둘\s*다|모두|양쪽|따로|별로|\b(?:vs|versus|compare|both|each)\b", re.I
-)
-
-
 def _side_text(question: str, table: TableKnowledge, sides: set[str]) -> str:
     """The question with every other column's label it says blanked out: a side word inside one
     names that column, not a side ("출발 공항이 JFK인 … 도착 지연": no departure asked)."""
@@ -1092,15 +974,24 @@ def _side_text(question: str, table: TableKnowledge, sides: set[str]) -> str:
     return said
 
 
-def _both_asked(question: str, table: TableKnowledge, sides: set[str]) -> bool:
+def _both_asked(
+    question: str, table: TableKnowledge, sides: set[str], spec: QuerySpec | None = None
+) -> bool:
     """Whether the question asks every side ("출발·도착 비율을 각각 비교" is not asked to pick one):
-    it says each side's own word, or asks for each of them."""
+    it says each side's own word, or asks for each of them (a scope the intent read of it,
+    stated_scopes, of every one of what the sides' labels name: "지연 비율 둘 다")."""
+    from core.knowledge.labels import name_words
     from core.knowledge.thresholds import side
+    from core.query.stated_scopes import every_of, kind_said, stated
 
     said = _side_text(question, table, sides)
     words = {c: side(table, c) for c in sides}
     own = {c: w - set().union(*(v for k, v in words.items() if k != c)) for c, w in words.items()}
-    return all(any(x in said for x in w) for w in own.values() if w) or bool(_EACH.search(said))
+    if all(any(x in said for x in w) for w in own.values() if w):
+        return True
+    labels = {c.name: c.label or c.name for c in table.columns}
+    kinds = sorted({w for c in sides for w in name_words(labels.get(c, c)) if len(w) > 1})
+    return any(kind_said(kinds, of) for of in every_of(stated(question, spec)))
 
 
 def _both_sides(

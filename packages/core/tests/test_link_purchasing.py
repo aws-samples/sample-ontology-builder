@@ -263,6 +263,9 @@ def test_column_comments_naming_a_key_are_read_in_their_usual_forms():
         "References: purch.vendor ( vendor_id )": ("purch", "vendor", "vendor_id"),
         "구매처 (vendor.vendor_id 참조)": (None, "vendor", "vendor_id"),
         "vendor.vendor_id를 참조": (None, "vendor", "vendor_id"),
+        # Named as the schema writes it, whatever words are around it, in any language.
+        "仕入先: vendor.vendor_id": (None, "vendor", "vendor_id"),
+        "same as vendor(vendor_id)": (None, "vendor", "vendor_id"),
     }
     for comment, expected in said.items():
         assert referred(comment) == expected, comment

@@ -60,6 +60,8 @@ ANSWER_FIELDS = frozenset(
     {
         "answerable",
         "reason",
+        # What the reason's words claim, held to the SQL and the rows (query/said.py).
+        "said",
         "chat",
         "unsupported",
         "used_terms",
@@ -69,12 +71,20 @@ ANSWER_FIELDS = frozenset(
         "defaulted",
         # Who the question says asks (query/scope_choice.py): no condition of its rows.
         "asked_as",
+        # What the question says of whole kinds (query/stated_scopes.py): read before the
+        # plan (the default filter, the service), never a condition of its own.
+        "scopes",
+        # The words bounding what is counted, as the question says them: checked against
+        # the spec before the plan (relative_days, condition_coverage, age_reference).
+        "stated",
     }
 )
 
 # A figure's own concepts a person defined (Measure.used_terms, Measure.excluded_terms):
-# words the code applied before the plan (query/defined_concepts.py), as the question's.
-MEASURE_ANSWER_FIELDS = frozenset({"used_terms", "excluded_terms"})
+# words the code applied before the plan (query/defined_concepts.py), as the question's;
+# the places of the numbers the question compared it with (Measure.stated, places in
+# QuerySpec.stated), read before the plan (query/metric_choice.threshold_choice).
+MEASURE_ANSWER_FIELDS = frozenset({"used_terms", "excluded_terms", "stated"})
 
 # The whole question a part of a drill-across is of, and the tables its figures count.
 Reading = tuple[QuerySpec, frozenset[str]]
@@ -424,14 +434,26 @@ def _join_path(
         for ident in via:
             join = found_by_id.get(ident)
             if join is None or not _followed(join) or join.child_table != here:
-                raise ResolveError("path.invalid", start=start, goal=goal)
+                raise ResolveError(
+                    "path.invalid",
+                    start=start,
+                    goal=goal,
+                    start_label=_label(snapshot, start),
+                    goal_label=_label(snapshot, goal),
+                )
             selected.append(join)
             here = join.parent_table
         if here != goal or (
             parent_conditions is not None
             and tuple(sorted(selected[-1].parent_conditions)) != tuple(sorted(parent_conditions))
         ):
-            raise ResolveError("path.invalid", start=start, goal=goal)
+            raise ResolveError(
+                "path.invalid",
+                start=start,
+                goal=goal,
+                start_label=_label(snapshot, start),
+                goal_label=_label(snapshot, goal),
+            )
         return tuple(_bound_join(snapshot, join) for join in selected)
     found = _candidate_chains(snapshot, start, goal, parent_conditions)
     if not found:

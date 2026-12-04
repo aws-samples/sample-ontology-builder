@@ -75,17 +75,13 @@ def _matches(forms: tuple[str, str], brand: str, *, exact: bool = False) -> bool
 
 @cache
 def _reserved() -> tuple[set[str], set[str]]:
-    brands = [
-        "Knoria",
-        "Amazon Quick",
-        "크노리아",
-        "노리아",
-        "아마존 퀵",
-        "クノリア",
-        "ノリア",
-        "アマゾンクイック",
-    ]
-    exact = ["Quick", "퀵", "クイック"]
+    """The reserved brands' skeletons: contained anywhere, and whole names (the deny-list
+    is the deployment's: application.settings.ReservedAppNames)."""
+    from application.settings import reserved_app_names
+
+    reserved = reserved_app_names()
+    brands = list(reserved.names)
+    exact = list(reserved.words)
 
     def variants(words: list[str]) -> set[str]:
         found: set[str] = set()

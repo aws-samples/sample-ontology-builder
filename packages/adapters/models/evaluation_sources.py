@@ -39,32 +39,11 @@ def read_source(file: ImportFile, data: bytes) -> ImportSource:
             size += len(value)
         return True
 
-    def cells(location: str, values: list[str], headers: dict[str, int]) -> bool:
-        names = ["".join(v.casefold().replace("_", "").split()) for v in values]
-        question_headers = {"질문", "질문내용", "question", "questiontext"}
-        verdict_headers = {"정답유무", "정답여부", "판정", "judgment", "verdict"}
-        sql_headers = {"실행쿼리", "실행sql", "executedsql", "executedquery"}
-        if any(n in question_headers for n in names):
-            headers.update({name: i for i, name in enumerate(names)})
-        count = len(source.rows)
-        if not add(location, " | ".join(values)):
-            return False
-        if len(source.rows) == count:
-            return True
-        row = source.rows[-1]
-        verdict_index = next((headers[h] for h in verdict_headers if h in headers), None)
-        if verdict_index is not None and verdict_index < len(values):
-            verdict = values[verdict_index].strip().casefold()
-            if verdict in {"o", "correct"}:
-                row.observed_outcome = "correct"
-            elif verdict in {"x", "incorrect"}:
-                row.observed_outcome = "incorrect"
-            elif verdict in {"n/a", "na"}:
-                row.observed_outcome = "not_applicable"
-        sql_index = next((headers[h] for h in sql_headers if h in headers), None)
-        if sql_index is not None and sql_index < len(values):
-            row.observed_sql = values[sql_index][:16000]
-        return True
+    # A row is its cells, read as they are: which is the question, the verdict or the
+    # executed SQL is the registration model's reading of the row (knoria_evaluator.agent
+    # Desk.propose holds what it says to the row's cells), never its header's words.
+    def cells(location: str, values: list[str]) -> bool:
+        return add(location, " | ".join(values))
 
     if file.format in {"xlsx", "docx"}:
         with ZipFile(BytesIO(data)) as archive:
@@ -82,7 +61,6 @@ def read_source(file: ImportFile, data: bytes) -> ImportSource:
         workbook = load_workbook(BytesIO(data), read_only=True, data_only=True, keep_links=False)
         try:
             for sheet in workbook:
-                headers: dict[str, int] = {}
                 # Some producers incorrectly report a single-cell used range.
                 sheet.reset_dimensions()
                 for number, row in enumerate(sheet.iter_rows(values_only=True), 1):
@@ -92,7 +70,7 @@ def read_source(file: ImportFile, data: bytes) -> ImportSource:
                     values = ["" if value is None else str(value) for value in row[:100]]
                     if not any(cell.strip() for cell in values):
                         continue
-                    if not cells(f"{sheet.title}!{number}", values, headers):
+                    if not cells(f"{sheet.title}!{number}", values):
                         break
         finally:
             workbook.close()
@@ -103,13 +81,10 @@ def read_source(file: ImportFile, data: bytes) -> ImportSource:
                 if not add(f"paragraph {i}", block.text):
                     break
             elif isinstance(block, Table):
-                table_headers: dict[str, int] = {}
                 for r, row in enumerate(block.rows, 1):
                     if not any(cell.text.strip() for cell in row.cells):
                         continue
-                    if not cells(
-                        f"table {i}, row {r}", [cell.text for cell in row.cells], table_headers
-                    ):
+                    if not cells(f"table {i}, row {r}", [cell.text for cell in row.cells]):
                         break
     elif file.format == "pdf":
         reader = PdfReader(BytesIO(data))
@@ -133,13 +108,12 @@ def read_source(file: ImportFile, data: bytes) -> ImportSource:
             except UnicodeDecodeError:
                 text = data.decode("cp949")
         if file.format in {"csv", "tsv"}:
-            csv_headers: dict[str, int] = {}
             for i, row in enumerate(
                 csv.reader(StringIO(text), delimiter="\t" if file.format == "tsv" else ","), 1
             ):
                 if not any(cell.strip() for cell in row):
                     continue
-                if not cells(f"row {i}", row[:100], csv_headers):
+                if not cells(f"row {i}", row[:100]):
                     break
         else:
             for i, line in enumerate(text.splitlines(), 1):

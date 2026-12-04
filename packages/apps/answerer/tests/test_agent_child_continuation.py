@@ -352,7 +352,10 @@ def test_sibling_found_inside_default_settles_choice_before_deciding_to_return_e
             "question_id": "ask",
             "status": "needs_clarification",
             "clarification": {
+                "term": "device-123",
                 "question": "범위를 고르세요.",
+                # As outside_default.asked_back carries it: the code's, not its words.
+                "outside": {"values": ["customer-1"], "language": "ko"},
                 "options": [
                     {
                         "meaning": (

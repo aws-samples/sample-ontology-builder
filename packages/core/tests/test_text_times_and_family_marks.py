@@ -38,7 +38,7 @@ def test_a_family_keeps_its_name_when_one_label_gains_a_qualifier():
         }
     )
     asked = family_asked(relabelled, "KC 라이선스 잔여 수량 알려줘")
-    assert asked is not None and len(asked.options) == 2
+    assert asked is not None and len(asked.options) == 3  # each member, and every one apart
     # Labels apart by words holding no member's mark: no family name, nothing asked.
     apart = base.model_copy(
         update={

@@ -60,9 +60,12 @@ def annotated(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
                 ]
             )
             resolutions = [
-                resolve_value(value, column.source_description, decisions.get(value)).model_copy(
-                    update={"basis": basis}
-                )
+                resolve_value(
+                    value,
+                    column.source_description,
+                    decisions.get(value),
+                    column.source_value_meanings,
+                ).model_copy(update={"basis": basis})
                 for value in values
             ]
             for resolution in resolutions:
