@@ -20,7 +20,8 @@ from core.knowledge.model import Concept, ConceptBinding, RoleBinding, TermRef
 from core.query.answer import answer
 from core.query.default_filter import uncovered, uncovered_reads, uncovered_tables
 from core.query.ratio_keys import counted_apart_ratio
-from core.query.spec import Condition, Derived, Measure, QuerySpec
+from core.query.spec import Condition, Derived, Measure, QuerySpec, StatedScope
+from core.query.stated_scopes import reading
 
 # --- Rates against the role's outcomes -------------------------------------------------
 
@@ -174,10 +175,13 @@ def test_a_default_filter_s_unreached_column_is_asked_before_anything_is_counted
     )
     assert len(uncovered_reads(data, other, "티켓 수")) == 1
     # A question naming all customers lifts the default: nothing to ask.
-    assert uncovered_reads(data, tickets, "전체 고객사 티켓 수") == []
+    every = StatedScope(reading="every", of="고객사", quote="전체 고객사")  # the intent's reading
+    every_ticket = tickets.model_copy(update={"scopes": [every]})
+    assert uncovered_reads(data, every_ticket, "전체 고객사 티켓 수") == []
     # SQL a path wrote over the tickets is not kept for a question keeping the default.
     assert len(uncovered_tables(data, "티켓 수", {TICKETS})) == 1
-    assert uncovered_tables(data, "전체 고객사 티켓 수", {TICKETS}) == []
+    with reading([every]):
+        assert uncovered_tables(data, "전체 고객사 티켓 수", {TICKETS}) == []
     # Reached once the person adds it: nothing missing.
     both = _customer_concept(customers(ours()))
     assert uncovered(both, both.terms[0]) == []

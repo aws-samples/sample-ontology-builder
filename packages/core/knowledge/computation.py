@@ -45,11 +45,10 @@ def definition_key(
         and over.divide_by is None
         and not (isinstance(metric, MetricKnowledge) and over.id == metric.id)
     ):
-        # Whole-row wording affects SQL's treatment of missing measure values
-        # (resolve_fields._defined_rows). Keep that distinction when comparing aliases,
-        # independently of any particular question's explicit denominator scope.
-        from core.query.plan.resolve_fields import _whole_of_rows
+        # A whole count read off the definition affects SQL's treatment of missing measure
+        # values (resolve_fields._defined_rows). Keep that distinction when comparing
+        # aliases, independently of any particular question's explicit denominator scope.
+        from core.query.plan.resolve_fields import _whole_defined
 
-        whole = any(_whole_of_rows(text) for text in [over.label, *over.synonyms, over.description])
-        denominator = (own(over, over.table), whole)
+        denominator = (own(over, over.table), _whole_defined(over))
     return own(metric, table), denominator

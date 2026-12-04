@@ -93,8 +93,6 @@ def _receipt(question: dict[str, Any]) -> dict[str, Any]:
     result in accepted would expose it before the stream's final permission check and
     would make a single turn display its result twice.
     """
-    if question["status"] == "chat":
-        return question
     fields = (
         "id",
         "project_id",

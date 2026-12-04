@@ -129,15 +129,6 @@ def test_a_follow_up_is_asked_in_its_conversation(client, services, connected, m
     assert [q["id"] for q in listed] == [first["question_id"], second["question_id"]]
 
 
-def test_a_greeting_is_replied_to_in_words_without_the_model(services, connected, model):
-    events = streamed(services, {"project_id": connected, "question": "안녕"})
-    assert kinds(events) == ["accepted", "text", "answer", "done"]
-    assert events[0]["question"]["status"] == "chat"
-    assert events[1]["text"] == events[2]["answer"]["message"]
-    assert events[2]["question"]["status"] == "chat"
-    assert model.calls == []
-
-
 def test_a_question_asked_back_says_its_question_and_its_reply_is_answered(
     client, services, connected, model
 ):

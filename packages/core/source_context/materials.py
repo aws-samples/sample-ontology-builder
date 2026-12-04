@@ -20,6 +20,8 @@ def with_statements(material: Material, statements: Iterable[DocumentStatement])
             kind="rule" if statement.kind == "rule" else "term",
             term=statement.term,
             description=statement.text,
+            # The other names its reading says the word has (StatementShape.synonyms).
+            synonyms=statement.shape.synonyms[:30] if statement.shape else [],
             citation=Citation(
                 document_id=ref.document_id,
                 analysis_version=ref.analysis_version,

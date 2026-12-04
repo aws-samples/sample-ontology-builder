@@ -88,7 +88,8 @@ def test_the_card_shows_both_definitions_cited_and_questions_read_them(app, clie
     assert client.get(root + "/definitions", headers=as_user("bob")).status_code == 403
     # A question of a whole-data member reads them; one kept to part of the data does not.
     runner = app.state.question_runner
-    assert len(runner.snapshot(project, "alice")._document_definitions) == 2
+    read = runner.snapshot(project, "alice")._document_definitions
+    assert len([d for d in read if not d.read_as_words]) == 2
     assert runner.snapshot(project, "bob")._document_definitions == []
 
 

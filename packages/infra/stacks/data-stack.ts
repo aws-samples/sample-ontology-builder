@@ -15,6 +15,7 @@ import {
   CfnSecurityPolicy,
 } from 'aws-cdk-lib/aws-opensearchserverless';
 import type { Construct } from 'constructs';
+import { accessLogsBucket, logTarget } from '../constructs/access-logs.js';
 import { Key, KeySpec, KeyUsage } from 'aws-cdk-lib/aws-kms';
 import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 
@@ -47,6 +48,11 @@ export class DataStack extends Stack {
   readonly mcpSigningKey: Key;
   readonly mcpSigningKeys: Record<string, Key> = {};
   readonly mcpLoginKey: Key;
+  /**
+   * S3 server access logs of every bucket here and App's site bucket, a prefix each, and
+   * CloudFront's standard logs (cloudfront/), kept 90 days (security review PSM S1).
+   */
+  readonly accessLogs: Bucket;
   /** Captured catalogs and, later, knowledge snapshots. Objects are never overwritten. */
   readonly artifacts: Bucket;
   /** Uploaded CSV files and the Parquet tables made from them. */
@@ -186,7 +192,11 @@ export class DataStack extends Stack {
         },
       ],
     });
+    this.accessLogs = accessLogsBucket(this);
+    const logsTo = logTarget(this, this.accessLogs);
     this.artifacts = new Bucket(this, 'Artifacts', {
+      serverAccessLogsBucket: logsTo,
+      serverAccessLogsPrefix: 'artifacts/',
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       encryption: BucketEncryption.S3_MANAGED,
       enforceSSL: true,
@@ -194,6 +204,8 @@ export class DataStack extends Stack {
       removalPolicy: RemovalPolicy.RETAIN,
     });
     this.datalake = new Bucket(this, 'Datalake', {
+      serverAccessLogsBucket: logsTo,
+      serverAccessLogsPrefix: 'datalake/',
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       encryption: BucketEncryption.S3_MANAGED,
       enforceSSL: true,
@@ -231,6 +243,8 @@ export class DataStack extends Stack {
       ],
     });
     this.copies = new Bucket(this, 'Copies', {
+      serverAccessLogsBucket: logsTo,
+      serverAccessLogsPrefix: 'copies/',
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       encryption: BucketEncryption.S3_MANAGED,
       enforceSSL: true,
@@ -284,6 +298,8 @@ export class DataStack extends Stack {
       }
     }
     this.documents = new Bucket(this, 'Documents', {
+      serverAccessLogsBucket: logsTo,
+      serverAccessLogsPrefix: 'documents/',
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       encryption: BucketEncryption.S3_MANAGED,
       enforceSSL: true,

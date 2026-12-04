@@ -454,6 +454,11 @@ def assemble(
     for c in sorted(read, key=lambda c: (c.identity != c.url, len(c.url), c.url)):
         by_identity.setdefault(c.identity, []).append(c)
     primaries = {identity: group[0] for identity, group in by_identity.items()}
+    # What the site repeats beside every page's content (dedupe.repeated_blocks) is no
+    # page's words: each page is read without it.
+    raw = {identity: c.page.markdown for identity, c in primaries.items() if c.page}
+    repeated = dedupe.repeated_blocks(raw)
+    markdowns = {identity: dedupe.without_blocks(md, repeated) for identity, md in raw.items()}
     aliases: dict[str, list[str]] = {
         identity: sorted(
             {c.url for c in group[1:]} | {c.url for c in crawled if c.alias_of == identity}
@@ -463,7 +468,7 @@ def assemble(
     # A page a script draws (an API reference) is its specification: two such pages are
     # alike only when their specifications are.
     bodies = {
-        identity: "\n".join([c.page.markdown, *c.page.spec_urls])
+        identity: "\n".join([markdowns[identity], *c.page.spec_urls])
         for identity, c in primaries.items()
         if c.page
     }
@@ -475,12 +480,13 @@ def assemble(
     for identity, c in sorted(primaries.items()):
         page = c.page
         assert page is not None
-        s = signals(page.markdown)
+        s = signals(markdowns[identity])
         tiered = tier_of(
             identity,
             page.title,
             s,
             api_widget="api_reference_widget" in page.needs_js,
+            password_form=page.password_form,
             rules=tiers,
         )
         lastmod = page.lastmod or discovery.pages.get(c.url) or discovery.pages.get(identity)
@@ -514,7 +520,7 @@ def assemble(
                 Document(
                     url=identity,
                     title=page.title,
-                    markdown=page.markdown,
+                    markdown=markdowns[identity],
                     tier=tiered.tier,
                     lastmod=lastmod,
                     menu_path=_menu_place(page),

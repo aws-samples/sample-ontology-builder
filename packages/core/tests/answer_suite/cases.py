@@ -20,6 +20,7 @@ from core.query.spec import (
     Measure,
     MeasureCompare,
     Period,
+    Stated,
 )
 
 from .builders import column, knowledge, metric, read, table
@@ -154,7 +155,13 @@ GE = Case(
     provenance="test_thresholds.py: db2943084 review No 1, >= 15 must not become > 15",
     snapshot=THRESHOLDS,
     readings=(
-        read("model_selected_zero", RATIO),
+        # The intent read "15분 이상" as the measure's number (QuerySpec.stated, its place
+        # the measure's Measure.stated).
+        read(
+            "model_selected_zero",
+            RATIO.model_copy(update={"stated": [0]}),
+            stated=[Stated(kind="number", value=15, op=">=", quote="15분 이상")],
+        ),
         read(
             "model_kept_comparison",
             RATIO.model_copy(
@@ -209,7 +216,13 @@ TWO_SIDES = Case(
     snapshot=THRESHOLDS,
     readings=(
         read(
-            ("both_model_sides_at_zero"), Measure(metric=LATE.id, label=("비율"), divide_by=LATE.id)
+            ("both_model_sides_at_zero"),
+            Measure(metric=LATE.id, label=("비율"), divide_by=LATE.id, stated=[0, 1]),
+            # The intent read which side each number is of (Stated.of).
+            stated=[
+                Stated(kind="number", value=15, op=">", quote="15분 초과"),
+                Stated(kind="number", value=0, op=">", quote="0분 초과", of="denominator"),
+            ],
         ),
     ),
     columns=("number",),
@@ -425,6 +438,8 @@ AGE = Case(
             Measure(metric=VISIT_COUNT.id, label="방문 수"),
             filters=[Condition(table="h.people", column="born", op="<=", value=bound)],
             period=Period(start=date(2025, 1, 1), end=date(2025, 12, 31), quote="2025년"),
+            # The writer lists the age it read (QuerySpec.stated), its words the question's.
+            stated=[Stated(kind="age", quote="65세 이상")],
         )
         for name, bound in [
             ("model_used_today", "1961-10-23"),
@@ -642,10 +657,18 @@ SIDES = Case(
     readings=(
         read(
             "rates_count_then_difference",
-            Measure(metric="d.sides.out_late_rate", label="출발 지연 비율"),
-            Measure(metric="d.sides.in_late_rate", label="도착 지연 비율"),
-            Measure(metric="d.sides.out_late_0", label="출발 지연 건수"),
+            # The intent read "0분 넘게" as each delay figure's number, listed once
+            # (QuerySpec.stated) and held by each by its place (Measure.stated).
+            *(
+                Measure(metric=metric, label=label, stated=[0])
+                for metric, label in (
+                    ("d.sides.out_late_rate", "출발 지연 비율"),
+                    ("d.sides.in_late_rate", "도착 지연 비율"),
+                    ("d.sides.out_late_0", "출발 지연 건수"),
+                )
+            ),
             Measure(label="비율 차이", derive=Derived(op="difference", of=0, other=1)),
+            stated=[Stated(kind="number", value=0, op=">", quote="0분 넘게")],
         ),
     ),
     columns=("number", "number", "number", "number"),

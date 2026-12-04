@@ -10,14 +10,13 @@ reach back that far answers with nothing (query/settle.py by_cover).
 
 Proposed here, after the model's answer, from the structure alone: one row per entity
 (one grain column, unique in the profile, an identifier of a concept) and a column the
-name or the description says is the last activity, holding time. The metric counts the
-distinct entities on that column's period, named in the project's language with the
-words people use for it (active, connected; 활성, 접속; アクティブ, 接続). What it
+model said is the entity's last activity (ColumnMeaning.time_sense), holding time. The
+metric counts the distinct entities on that column's period, named in the project's
+language with the words people use for it (active, connected; 활성, 접속; アクティブ, 接続). What it
 cannot count is said in its unknowns: an entity active in a past period and again since
 has only its latest activity kept, so a past period counts fewer than were active then.
 """
 
-import re
 from dataclasses import dataclass
 
 from core.analysis.interpret import (
@@ -29,36 +28,6 @@ from core.analysis.interpret import (
 )
 from core.analysis.profile import ColumnProfile, TableProfile
 from core.sources.catalog import Table
-
-# A column named for the last time an entity was seen: last_seen, lastHeartbeat,
-# last_login_at, latest_access_time, final_contact_dt, heartbeat_at, ping_ts.
-_LAST = r"(?:last|latest|recent|final)"
-_ACTIVITY = (
-    r"(?:seen|heartbeat|ping|log_?in|log_?on|sign_?in|access(?:ed)?|activ(?:e|ity)|"
-    r"connect(?:ed|ion)?|contact(?:ed)?|comm(?:unication)?|online|sync(?:ed)?|"
-    r"report(?:ed)?|check_?in|used?|usage)"
-)
-_NAME = re.compile(
-    rf"(?:^|_){_LAST}_?{_ACTIVITY}(?:$|_)|(?:^|_)(?:heartbeat|ping)_?(?:at|time|dt|dttm|ts|date)$"
-)
-_DESCRIBED = re.compile(
-    rf"\b{_LAST}\s+(?:seen|heartbeat|ping|log-?in|log-?on|sign-?in|access|activity|"
-    r"connect\w*|contact\w*|communication|online|sync\w*|check-?in)\b|"
-    r"(?:최종|마지막|최근)\s*(?:통신|접속|로그인|활동|연결|사용|수신)|"
-    r"最終(?:ログイン|アクセス|接続|通信|利用)|最後の(?:ログイン|アクセス|接続|通信)",
-    re.IGNORECASE,
-)
-
-
-def _snake(name: str) -> str:
-    """lastSeenAt -> last_seen_at."""
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
-
-
-def last_activity(name: str, *descriptions: str) -> bool:
-    """Whether a column is the last time its row's entity was active, by its name or a
-    description of it."""
-    return bool(_NAME.search(_snake(name))) or any(_DESCRIBED.search(d or "") for d in descriptions)
 
 
 @dataclass(frozen=True)
@@ -123,13 +92,13 @@ def period_active_metric(
         return None
     key, concept = entity
     columns = {c.name: c for c in [*table.columns, *table.partition_keys]}
-    said = {c.column: c.description for c in meaning.columns}
     found = [
-        name
-        for name, column in columns.items()
-        if name != key
-        and last_activity(name, column.description, said.get(name, ""))
-        and holds_time(column.type, profiles.get(name))
+        c.column
+        for c in meaning.columns
+        if c.column != key
+        and c.time_sense == "last_activity"
+        and c.column in columns
+        and holds_time(columns[c.column].type, profiles.get(c.column))
     ]
     if len(found) != 1:
         return None  # none, or several to choose among: not decided here

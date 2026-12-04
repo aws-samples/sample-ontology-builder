@@ -10,9 +10,10 @@ from openpyxl import Workbook
 
 from core.source_context.bind import accept, bind
 from core.source_context.model import ContextError, Dataset, MaterialRef
-from core.source_context.schema_sheet import SheetLimits, read_schema
+from core.source_context.schema_sheet import SheetLimits
 from core.sources.catalog import Column, Table
 from core.sources.json_lineage import physical_catalog
+from core.tests.header_fake import read_schema
 
 REF = MaterialRef(document_id="schema", purpose="schema", analysis_version=1)
 HEAD = [

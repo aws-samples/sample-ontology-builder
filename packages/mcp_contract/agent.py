@@ -123,7 +123,8 @@ def model_schemas(listed: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             "name": "begin_answer",
             "description": (
                 "Finish evidence gathering and start the final source-based answer. "
-                "Call this alone with empty input after reading enough evidence. "
+                "Call this alone after reading enough evidence; its only input says "
+                "whether the person asks for a procedure. "
                 "Do not write the answer or a draft before this call. The next dedicated "
                 "response writes the complete cited answer. Do not skip requested calculations."
             ),

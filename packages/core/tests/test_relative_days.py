@@ -20,9 +20,8 @@ from core.query.relative_days import (
     data_clock,
     days_not_stated,
     resolved,
-    stated_for_relative,
 )
-from core.query.spec import Period, RelativePeriod
+from core.query.spec import Period, RelativePeriod, Stated
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, answer, by_country, result_rows
@@ -39,8 +38,14 @@ WED, MON, JUL_END, FEB_END = (
 D = date
 
 
-def rel(kind: str, n: int | None = None) -> RelativePeriod:
-    return RelativePeriod(relative=kind, n=n)  # type: ignore[arg-type]
+def rel(kind: str, n: int | None = None, **said) -> RelativePeriod:
+    return RelativePeriod(relative=kind, n=n, **said)  # type: ignore[arg-type]
+
+
+def last_week_of(month: int, **said) -> RelativePeriod:
+    """A month's last week as the writer reads "N월 마지막 주" (2026-12-03, hardcoding audit
+    A27: the words are the writer's to read, never matched by code)."""
+    return RelativePeriod(relative="month_last_week", month=month, **said)
 
 
 @pytest.mark.parametrize(
@@ -100,12 +105,16 @@ def test_a_relative_period_said_from_a_stated_day_is_found_from_that_day():
 
 
 def test_a_spec_writing_days_for_a_relative_phrase_is_read_once_more():
+    """Days written for "지난주" quote no words of the question naming their year: read again.
+    The words are never read as relative here (2026-12-03, hardcoding audit A25): a relative
+    period is the writer's kind, checked against the question's words."""
     written = by_country(period=Period(start=D(2026, 7, 13), end=D(2026, 7, 19)))
-    assert stated_for_relative("지난주 국가별 매출", written)
-    assert not stated_for_relative("7월 13일부터 19일까지 국가별 매출", written)
-    assert not stated_for_relative(
-        "지난주 국가별 매출", by_country(period_relative=rel("last_week"))
+    assert days_not_stated("지난주 국가별 매출", written)
+    quoted = written.model_copy(
+        update={"period": written.period.model_copy(update={"quote": "지난주"})}
     )
+    assert days_not_stated("지난주 국가별 매출", quoted)
+    assert not days_not_stated("지난주 국가별 매출", by_country(period_relative=rel("last_week")))
 
 
 def test_neither_compiler_reads_a_relative_period_it_was_not_given_the_days_of():
@@ -304,30 +313,81 @@ def test_stated_days_are_the_question_s_words_naming_their_year():
 def test_a_relative_word_beside_the_date_it_says_is_stated_by_that_date(question, quote):
     """The words "어제(2026-07-31)" are not refused as unstated days (period.unstated): the date
     beside the word states them."""
-    spec = by_country(period=Period(start=JUL_END, end=JUL_END, quote=quote))
-    assert not stated_for_relative(question, spec)
+    spec = by_country(
+        period=Period(start=JUL_END, end=JUL_END, quote=quote),
+        stated=[Stated(kind="period", quote=quote)],
+    )
     assert not days_not_stated(question, spec)
 
 
 @pytest.mark.parametrize(
-    ("question", "quote"),
+    ("question", "word", "quote"),
     [
-        # A relative word with no date beside it is still the kind's.
-        ("어제 신규 등록 단말 수", "2026-07-31"),
-        ("어제 신규 등록 단말 수", None),
-        # A second relative period, apart from the date: its days are not stated.
-        ("어제(2026-07-31)와 지난주 신규 등록 단말 수", "2026-07-31"),
-        ("어제 신규 등록, 2026-07-01 기준 비교", "2026-07-01"),
-        # A date beside it without its year, or a year only as a relative word.
-        ("어제(07-31) 신규 등록 단말 수", "07-31"),
-        ("작년 7월 매출", "작년 7월"),
-        # A quote the question does not say.
-        ("어제(2026-07-31) 신규 등록 단말 수", "2026-07-30"),
+        ("어제(2026-07-31) 신규 등록 단말 수", "어제", "2026-07-31"),
+        ("2026.07.31(어제) 신규 등록 단말 수", "어제", "2026.07.31"),
+        ("new devices yesterday (July 31, 2026)", "yesterday", "July 31, 2026"),
+        ("昨日\uff082026年7月31日\uff09の新規端末", "昨日", "2026年7月31日"),
     ],
 )
-def test_a_relative_word_without_its_date_beside_it_is_still_read_as_its_kind(question, quote):
-    spec = by_country(period=Period(start=JUL_END, end=JUL_END, quote=quote))
+def test_a_relative_word_listed_apart_from_the_date_beside_it_is_that_date(question, word, quote):
+    """The writer listing "어제" and "2026-07-31" as two periods of the question: side by side,
+    brackets between them, they are one, held by the stated days."""
+    spec = by_country(
+        period=Period(start=JUL_END, end=JUL_END, quote=quote),
+        stated=[Stated(kind="period", quote=word), Stated(kind="period", quote=quote)],
+    )
+    assert not days_not_stated(question, spec)
+
+
+@pytest.mark.parametrize(
+    ("question", "quote", "periods"),
+    [
+        # A relative word with no date beside it is still the kind's.
+        ("어제 신규 등록 단말 수", "2026-07-31", ["어제"]),
+        ("어제 신규 등록 단말 수", None, ["어제"]),
+        # A second relative period, apart from the date: its days are not stated.
+        (
+            "어제(2026-07-31)와 지난주 신규 등록 단말 수",
+            "2026-07-31",
+            ["어제(2026-07-31)", "지난주"],
+        ),
+        ("어제 신규 등록, 2026-07-01 기준 비교", "2026-07-01", ["어제", "2026-07-01"]),
+        # A date beside it without its year, or a year only as a relative word.
+        ("어제(07-31) 신규 등록 단말 수", "07-31", ["어제(07-31)"]),
+        ("작년 7월 매출", "작년 7월", ["작년 7월"]),
+        # A quote the question does not say.
+        ("어제(2026-07-31) 신규 등록 단말 수", "2026-07-30", ["어제(2026-07-31)"]),
+    ],
+)
+def test_a_relative_word_without_its_date_beside_it_is_still_read_as_its_kind(
+    question, quote, periods
+):
+    spec = by_country(
+        period=Period(start=JUL_END, end=JUL_END, quote=quote),
+        stated=[Stated(kind="period", quote=p) for p in periods],
+    )
     assert days_not_stated(question, spec)
+
+
+def test_a_population_s_own_stated_days_hold_the_period_listed_for_them():
+    """ "2026년 6월 구매자의 2026년 7월 매출": the writer lists both periods; the population's
+    own days (rows_in.period) hold the first, the figure's the second. Neither is unread."""
+    from core.query.spec import RowsIn
+
+    question = "2026년 6월 구매자의 2026년 7월 국가별 매출"
+    june = Period(start=D(2026, 6, 1), end=D(2026, 6, 30), quote="2026년 6월")
+    spec = by_country(
+        period=Period(start=D(2026, 7, 1), end=D(2026, 7, 31), quote="2026년 7월"),
+        rows_in=[RowsIn(table="dw.sales", period=june)],
+        stated=[
+            Stated(kind="period", quote="2026년 6월"),
+            Stated(kind="period", quote="2026년 7월"),
+        ],
+    )
+    assert not days_not_stated(question, spec)
+    # Without the population's days, the June the writer listed is held by nothing.
+    alone = spec.model_copy(update={"rows_in": []})
+    assert days_not_stated(question, alone)
 
 
 def test_days_the_question_does_not_state_are_read_again_then_not_answered_here():
@@ -620,25 +680,15 @@ def test_the_period_columns_are_read_off_the_sql_that_ran():
     ("question", "asked", "week"),
     [
         # 2026-09-30 is a Wednesday: the week from Monday 09-28 to Sunday 10-04.
-        (
-            "9월 마지막 주 업데이트 오류 수",
-            rel("last_n_days", n=7),
-            (D(2026, 9, 28), D(2026, 10, 4)),
-        ),
-        # Written as the month's last seven days, read as the calendar week all the same.
-        (
-            "9월의 마지막 주 업데이트 오류 수",
-            None,
-            (D(2026, 9, 28), D(2026, 10, 4)),
-        ),
+        ("9월 마지막 주 업데이트 오류 수", last_week_of(9), (D(2026, 9, 28), D(2026, 10, 4))),
+        ("9월의 마지막 주 업데이트 오류 수", last_week_of(9), (D(2026, 9, 28), D(2026, 10, 4))),
         # A month whose last week has not begun this year: last year's.
-        ("12월 마지막 주 매출", rel("last_n_days", n=7), (D(2025, 12, 29), D(2026, 1, 4))),
+        ("12월 마지막 주 매출", last_week_of(12), (D(2025, 12, 29), D(2026, 1, 4))),
     ],
 )
 def test_a_month_s_last_week_is_the_calendar_week_holding_its_last_day(question, asked, week):
     """The words "9월 마지막 주" are the month's last week, not the last seven days."""
-    stated = Period(start=D(2026, 9, 24), end=D(2026, 9, 30))
-    spec = by_country(**({"period_relative": asked} if asked else {"period": stated}))
+    spec = by_country(period_relative=asked)
     read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), question)
     assert (read.period.start, read.period.end) == week and read.period_relative is None
     assert [n.code for n in said] == ["period.month_last_week"]
@@ -646,13 +696,14 @@ def test_a_month_s_last_week_is_the_calendar_week_holding_its_last_day(question,
 
 
 def test_the_week_before_a_month_s_last_week_is_said_too():
-    spec = by_country(period_relative=rel("last_n_days", n=7))
+    spec = by_country(period_relative=last_week_of(9, week_before=True))
     _, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), "9월 마지막 주와 그 전주 오류 수 비교")
     assert [n.code for n in said] == ["period.month_last_week", "period.week_before"]
     assert "2026-09-21~2026-09-27" in said[1].text
 
 
 def test_a_month_s_last_week_is_compiled_as_the_calendar_week_whatever_the_model_wrote():
+    """Its own days for it are read again (they quote no year), then its kind is the week."""
     ran: list[str] = []
 
     def run(*args):
@@ -663,7 +714,10 @@ def test_a_month_s_last_week_is_compiled_as_the_calendar_week_whatever_the_model
     found = answer(
         "9월 마지막 주 국가별 매출",
         SNAPSHOT,
-        client=FakeModel(written.model_dump(mode="json")),
+        client=Readings(
+            written.model_dump(mode="json"),
+            by_country(period_relative=last_week_of(9)).model_dump(mode="json"),
+        ),
         model_id="m",
         run_sql=run,
         today=D(2026, 10, 8),
@@ -791,17 +845,20 @@ def test_a_date_column_is_followed_through_star_derived_tables_and_unions():
 
 
 def test_a_month_s_last_week_of_a_year_the_question_states_keeps_that_year():
-    """The words "2025년 9월 마지막 주" asked in 2026 are 2025's, not 2026's."""
-    stated = Period(start=D(2025, 9, 29), end=D(2025, 10, 5), quote="2025년 9월 마지막 주")
-    read, said = resolved(
-        SNAPSHOT, by_country(period=stated), D(2026, 10, 22), "2025년 9월 마지막 주 주문 수"
-    )
+    """The words "2025년 9월 마지막 주" asked in 2026 are 2025's, not 2026's; a year the
+    question does not write is not its."""
+    stated = by_country(period_relative=last_week_of(9, year=2025))
+    read, said = resolved(SNAPSHOT, stated, D(2026, 10, 22), "2025년 9월 마지막 주 주문 수")
     assert (read.period.start, read.period.end) == (D(2025, 9, 29), D(2025, 10, 5))
     assert "2025-09-29~2025-10-05" in said[0].text
+    with pytest.raises(PlanRefusal) as unasked:
+        resolved(SNAPSHOT, stated, D(2026, 10, 22), "9월 마지막 주 주문 수")
+    assert unasked.value.code == "period.quote_not_asked"
 
 
-def _weekly(*ranges: tuple[str, str], grain: bool = False):
-    """Two figures of dw.sales, each on its own range of base_dt as the model wrote it."""
+def _weekly(*ranges: tuple[str, str], grain: bool = False, before: bool = True):
+    """Two figures of dw.sales, each on its own range of base_dt as the model wrote it, of
+    September's last week (and the week before it, `before`)."""
     from core.query.spec import Condition, Dimension, Measure
 
     measures = [
@@ -813,7 +870,11 @@ def _weekly(*ranges: tuple[str, str], grain: bool = False):
         for i, r in enumerate(ranges)
     ]
     dims = [Dimension(table="dw.sales", column="base_dt", label="주", time_grain="week")]
-    return by_country(measures=measures, **({"dimensions": dims} if grain else {}))
+    return by_country(
+        measures=measures,
+        period_relative=last_week_of(9, week_before=before),
+        **({"dimensions": dims} if grain else {}),
+    )
 
 
 def test_a_month_s_last_week_moves_the_measures_own_ranges_with_the_period():
@@ -850,7 +911,7 @@ def test_a_month_s_last_week_says_its_days_in_the_labels_that_wrote_the_model_s(
     asked = "9월 마지막 주 대비 그 전주 매출 증감"
     labels = ["매출(9/24~9/30)", "직전 주 매출(2026-09-17~2026-09-23)", "매출 증감률"]
     spec = by_country(
-        period=Period(start=D(2026, 9, 24), end=D(2026, 9, 30)),
+        period_relative=last_week_of(9, week_before=True),
         measures=[
             Measure(metric="dw.sales.revenue", label=labels[0]),
             Measure(metric="dw.sales.revenue", label=labels[1], period_shift="previous"),
@@ -862,7 +923,8 @@ def test_a_month_s_last_week_says_its_days_in_the_labels_that_wrote_the_model_s(
         "매출(9/28~10/4)", "직전 주 매출(9/21~9/27)", "매출 증감률",
     ]  # fmt: skip
     # The week before not asked: the shifted measure's label is left as it was.
-    alone, _ = resolved(SNAPSHOT, spec, D(2026, 10, 8), "9월 마지막 주 매출")
+    alone = spec.model_copy(update={"period_relative": last_week_of(9)})
+    alone, _ = resolved(SNAPSHOT, alone, D(2026, 10, 8), "9월 마지막 주 매출")
     assert [m.label for m in alone.measures][1] == labels[1]
     for kept in ("매출 9월 24일~30일 대비 9월 17일~23일", "주간 매출"):
         one = spec.model_copy(update={"measures": [Measure(metric="dw.sales.revenue", label=kept)]})
@@ -888,7 +950,7 @@ def test_ranges_that_map_onto_no_week_pair_keep_the_spec_as_written():
     three = _weekly(
         ("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"), ("2026-09-10", "2026-09-16")
     )
-    two = _weekly(("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"))
+    two = _weekly(("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"), before=False)
     for spec, asked in (
         (three, "9월 마지막 주와 그 전주 매출"),  # three weeks: two to move them onto
         (two, "9월 마지막 주 매출"),  # two weeks, the week before not said
@@ -898,7 +960,8 @@ def test_ranges_that_map_onto_no_week_pair_keep_the_spec_as_written():
         ),  # a breakdown by week beside them: period_shift is not read with it
     ):
         read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), asked)
-        assert read == spec and said == [], asked
+        # The writer's own ranges as it wrote them: the week is never laid over them.
+        assert read == spec.model_copy(update={"period_relative": None}) and said == [], asked
 
 
 def test_a_later_path_is_told_a_month_s_last_week_and_the_week_before():
@@ -909,10 +972,15 @@ def test_a_later_path_is_told_a_month_s_last_week_and_the_week_before():
         StatedPeriod("6월 마지막 주", D(2026, 6, 29), D(2026, 7, 5)),
         StatedPeriod("그 전주", D(2026, 6, 22), D(2026, 6, 28)),
     )
-    spec = by_country(period_relative=rel("last_n_days", 7))
+    spec = by_country(period_relative=last_week_of(6, week_before=True))
     assert _later_after(asked, spec, _empty, today=WED) == [weeks]
     # A spec whose shape the fields cannot say: the later path is told the weeks too.
-    refused = by_country(answerable=False, reason="-", unsupported="집계 후 재집계")
+    refused = by_country(
+        answerable=False,
+        reason="-",
+        unsupported="집계 후 재집계",
+        period_relative=spec.period_relative,
+    )
     assert _later_after(asked, refused, _empty, today=WED) == [weeks]
 
 
@@ -924,25 +992,23 @@ def test_a_date_condition_off_the_period_s_column_is_kept():
     joined = Condition(table="dw.sales", column="payment_time", op=">=", value="2026-09-20")
     spec = by_country(
         measures=[Measure(metric="dw.sales.revenue", label="매출", filters=[joined])],
-        period=Period(
-            start=D(2026, 9, 24), end=D(2026, 9, 30),
-            column=ColumnRef(table="dw.sales", column="base_dt"),
-        ),
-    )  # fmt: skip
+        period_relative=last_week_of(9, column=ColumnRef(table="dw.sales", column="base_dt")),
+    )
     read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), "9월 20일부터 결제한 9월 마지막 주 매출")
     assert read.measures[0].filters == [joined]
     assert (read.period.start, read.period.end) == (D(2026, 9, 28), D(2026, 10, 4)) and said
 
 
 def test_a_relative_year_before_the_month_is_its_year():
-    """The words "작년 9월 마지막 주" are read in last year, not this year."""
-    spec = by_country(period_relative=rel("last_n_days", 7))
-    for question, monday in (
-        ("작년 9월 마지막 주 매출", D(2025, 9, 29)),
-        ("지난해 9월 마지막 주 매출", D(2025, 9, 29)),
-        ("올해 9월 마지막 주 매출", D(2026, 9, 28)),
-        ("재작년 9월 마지막 주 매출", D(2024, 9, 30)),
+    """The words "작년 9월 마지막 주" are read in last year, not this year: so many years
+    back as the writer reads them (years_back)."""
+    for question, back, monday in (
+        ("작년 9월 마지막 주 매출", 1, D(2025, 9, 29)),
+        ("지난해 9월 마지막 주 매출", 1, D(2025, 9, 29)),
+        ("올해 9월 마지막 주 매출", 0, D(2026, 9, 28)),
+        ("재작년 9월 마지막 주 매출", 2, D(2024, 9, 30)),
     ):
+        spec = by_country(period_relative=last_week_of(9, years_back=back))
         read, _ = resolved(SNAPSHOT, spec, D(2026, 10, 22), question)
         assert read.period.start == monday, question
 
@@ -955,11 +1021,8 @@ def test_a_restriction_the_question_states_on_the_period_s_column_is_kept():
     since = Condition(table="dw.sales", column="base_dt", op=">=", value="2026-09-29")
     spec = by_country(
         measures=[Measure(metric="dw.sales.revenue", label="매출", filters=[since])],
-        period=Period(
-            start=D(2026, 9, 28), end=D(2026, 10, 4),
-            column=ColumnRef(table="dw.sales", column="base_dt"),
-        ),
-    )  # fmt: skip
+        period_relative=last_week_of(9, column=ColumnRef(table="dw.sales", column="base_dt")),
+    )
     for asked in (
         "9월 마지막 주 매출 중 9월 29일부터의 매출",
         "9월 마지막 주 중 2026-09-29 이후 매출",
@@ -1070,16 +1133,24 @@ def test_a_bare_recent_drops_the_model_s_words_for_another_length():
     from core.query.spec import AssumedTerm
 
     spec = by_country(
-        period_relative=rel("last_n_days", 7),
+        period_relative=rel("last_n_days", 7, length="7일"),
         reason="실패 업로드 수로 셌습니다. '최근'은 최근 7일로 가정했습니다.",
         assumed_terms=[AssumedTerm(term="최근", meaning="최근 7일(일주일)로 읽었다")],
     )
     read, said = resolved(SNAPSHOT, spec, D(2026, 7, 29), "최근 실패 업로드 국가별")
     assert read.reason == "실패 업로드 수로 셌습니다."
     assert read.assumed_terms[0].meaning == said[0].text and "30" in said[0].text
-    for written in ("Assumed the last 7 days.", "直近7日間と仮定しました。", "2주로 봤습니다."):
-        read, _ = resolved(SNAPSHOT, spec.model_copy(update={"reason": written}),
-                           D(2026, 7, 29), "최근 실패 업로드")  # fmt: skip
+    # The writer's words for its length, in its language: 2026-12-03 (hardcoding audit
+    # B24), read as the words it quoted, no list of lengths in words.
+    for written, length in (
+        ("Assumed the last 7 days.", "7 days"),
+        ("直近7日間と仮定しました。", "7日間"),
+        ("2주로 봤습니다.", "2주"),
+    ):
+        asked = spec.model_copy(
+            update={"reason": written, "period_relative": rel("last_n_days", 7, length=length)}
+        )
+        read, _ = resolved(SNAPSHOT, asked, D(2026, 7, 29), "최근 실패 업로드")
         assert read.reason == "", written
     # The code's own length, or none, stays.
     kept = "최근 30일 기준으로 셌습니다."
@@ -1089,7 +1160,7 @@ def test_a_bare_recent_drops_the_model_s_words_for_another_length():
 
 
 def test_a_reason_s_dates_are_no_length():
-    spec = by_country(period_relative=rel("last_n_days", 7))
+    spec = by_country(period_relative=rel("last_n_days", 7, length="7일"))
     for kept in (
         "2026년 7월 29일까지 셌습니다.",
         "7月29日までを数えました。",
@@ -1133,12 +1204,12 @@ def test_an_agent_s_rewording_states_the_days_the_person_s_words_state():
     assert days_not_stated(agent, spec)
     with asked_by_person("어제(2026-07-31) 새로 등록된 단말 목록을 보여줘"):
         assert not days_not_stated(agent, spec)
-        check_quote("2026-07-31", agent)
+        check_quote(spec.period, agent)
     # A person saying only "어제" states no day for the agent's rewording either.
     with asked_by_person("어제 새로 등록된 단말 목록을 보여줘"):
         assert days_not_stated(agent, spec)
         with pytest.raises(ResolveError):
-            check_quote("2026-07-31", agent)
+            check_quote(spec.period, agent)
 
 
 def test_a_relative_word_quoted_with_the_code_s_own_days_for_it_is_read_as_the_word():

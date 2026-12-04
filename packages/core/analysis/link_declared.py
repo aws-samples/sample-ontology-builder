@@ -15,10 +15,13 @@ rule (a time written as text beside a timestamp) is left out, rather than fail t
 whole key. Of a pair measured both ways, one is kept (one_direction), and a composite
 whose part joins alone is dropped as any is.
 
-A catalog's column comment saying the column refers to another's ("Foreign key to
-vendor.vendor_id", "FK to vendor.vendor_id", "references vendor(vendor_id)",
-"vendor.vendor_id 참조") proposes that join the same way (commented_candidates): one
-direction, the commented column the child, measured and judged as any candidate.
+A catalog's column comment naming another table's column ("Foreign key to
+vendor.vendor_id", "references vendor(vendor_id)", "vendor.vendor_id 참조"), or a table
+("Foreign key to StateProvince table"), proposes that join the same way
+(commented_candidates): one direction, the commented column the child, measured and
+judged as any candidate. What a comment names is read as the schema writes its objects
+(table(column), a dotted name) or by a word of it that is a table's name, and kept only
+where the schema holds it; the words around it, in whatever language, are not read.
 """
 
 import re
@@ -100,47 +103,45 @@ _REFERENCE = (
     rf"(?P<table>{_NAME}(?:\.{_NAME})?)\s*\(\s*(?P<column>{_NAME})\s*\)"
     rf"|(?P<dotted>{_NAME}(?:\.{_NAME}){{1,2}})"
 )
-_SAYS_REFERS = [
-    # A table alone ("Foreign key to StateProvince table", "FK to Purchasing.Vendor
-    # table"): read first, or its schema would be read as the table and the table as
-    # the column.
-    re.compile(
-        rf"\b(?:foreign\s*key|fk)\b\s*(?:to|->|→|:|=)?\s*(?:the\s+)?"
-        rf"(?P<only>{_NAME}(?:\.{_NAME})?)\s+table\b",
-        re.I,
-    ),
-    re.compile(rf"\b(?:foreign\s*key|fk)\b\s*(?:to|->|→|:|=)?\s*(?:{_REFERENCE})", re.I),
-    re.compile(rf"\breferences?\b\s*:?\s*(?:{_REFERENCE})", re.I),
-    re.compile(rf"(?:{_REFERENCE})\s*(?:을|를|의)?\s*참조"),
-]
+# A name written as a schema writes its objects: table(column) or a dotted name, not a
+# number (version 1.2).
+_MENTION = re.compile(rf"(?<![\w.$])(?:{_REFERENCE})")
+_WORD = re.compile(rf"(?<![\w.$]){_NAME}(?![\w.$])")
 
 Reading = tuple[str | None, str, str | None]
 
 
 def readings(comment: str) -> list[Reading]:
-    """Each (qualifier, table, column) a column's comment may say it refers to, the
-    likelier first. The qualifier is a database or a schema (None: not said); the
-    column None where the comment names the table alone. Two dotted names read both
-    ways: table.column, then schema.table (Purchasing.Vendor) named alone."""
-    for pattern in _SAYS_REFERS:
-        found = pattern.search(comment)
-        if found is None:
-            continue
-        groups = found.groupdict()
-        if groups.get("only"):
-            where = groups["only"].split(".")
-            return [((where[0] if len(where) == 2 else None), where[-1], None)]
+    """Each (qualifier, table, column) a column's comment names as the schema writes its
+    objects, in their order: table(column), or a dotted name. The qualifier is a
+    database or a schema (None: not said). Two dotted names read both ways: table.column,
+    then schema.table (Purchasing.Vendor) named alone. Which of them the schema holds is
+    _resolved's to say."""
+    found: list[Reading] = []
+    for mention in _MENTION.finditer(comment):
+        groups = mention.groupdict()
         if groups.get("dotted"):
             *where, column = groups["dotted"].split(".")
             first: Reading = ((where[0] if len(where) == 2 else None), where[-1], column)
-            return [first, (where[0], column, None)] if len(where) == 1 else [first]
-        where = groups["table"].split(".")
-        return [((where[0] if len(where) == 2 else None), where[-1], groups["column"])]
-    return []
+            found += [first, (where[0], column, None)] if len(where) == 1 else [first]
+        else:
+            where = groups["table"].split(".")
+            found.append(((where[0] if len(where) == 2 else None), where[-1], groups["column"]))
+    return found
+
+
+def named_words(comment: str) -> list[str]:
+    """The comment's words outside those names (readings), each perhaps a table's name
+    ("Foreign key to StateProvince table"): read only as the name of a table the schema
+    holds as written (_named, exact)."""
+    spans = [m.span() for m in _MENTION.finditer(comment)]
+    return [
+        w.group(0) for w in _WORD.finditer(comment) if not any(a <= w.start() < b for a, b in spans)
+    ]
 
 
 def referred(comment: str) -> Reading | None:
-    """The likelier of `readings`, or None."""
+    """The first of `readings`, or None."""
     found = readings(comment)
     return found[0] if found else None
 
@@ -196,7 +197,12 @@ def _named(
 
 
 def _resolved(
-    reading: Reading, child: str, profiles: Sequence[TableProfile], home: str
+    reading: Reading,
+    child: str,
+    profiles: Sequence[TableProfile],
+    home: str,
+    *,
+    exact: bool = False,
 ) -> tuple[TableProfile, ColumnProfile] | None:
     """The table and column a reading names among the profiles: the column named (as
     _norm compares names: BusinessEntityID is business_entity_id; Shift.ID, shift_id),
@@ -204,7 +210,7 @@ def _resolved(
     column named that the table lacks is no declaration: never guessed (a child's own
     name found in a table a schema's name ended: store_sales.vendor_id)."""
     qualifier, name, parent_column = reading
-    parent = _named(qualifier, name, profiles, home)
+    parent = _named(qualifier, name, profiles, home, exact=exact)
     if parent is None:
         return None
     by_norm = {_norm(c.name): c for c in parent.columns}
@@ -231,14 +237,33 @@ def commented_candidates(
         for column in [*table.columns, *table.partition_keys]:
             if not column.description or column.name not in child_types:
                 continue
+            said = readings(column.description)
             resolved = next(
                 (
                     hit
-                    for reading in readings(column.description)
+                    for reading in said
                     if (hit := _resolved(reading, column.name, profiles, table.database))
                 ),
                 None,
             )
+            if resolved is None and not said:
+                # No object named as the schema writes one: a word naming a table.
+                resolved = next(
+                    (
+                        hit
+                        for word in named_words(column.description)
+                        if (
+                            hit := _resolved(
+                                (None, word, None),
+                                column.name,
+                                profiles,
+                                table.database,
+                                exact=True,
+                            )
+                        )
+                    ),
+                    None,
+                )
             if resolved is None:
                 continue
             parent, match = resolved

@@ -1193,28 +1193,15 @@ def _defined(
     """D32 ratio.defined: a count dividing a share that compares (or sums) a measure column of the
     counted table counts only the rows where that column holds a value, unless it holds
     the column to a condition itself. An explicit population takes precedence over the
-    registered names and description. The question's prose is not a compiler input."""
+    registered definition (the knowledge's denominator_scope, as the analysis read it). The
+    question's prose is not a compiler input."""
     if other.aggregation not in ("count", "count_distinct"):
         if scope is not None:
             raise Undefined("denominator_scope.unsupported", "the denominator is not a count")
         return []
     if scope == "all_rows":
         return []
-    whole = re.compile(
-        r"전체|모든|전부|총\s*\S*수|全体|全部|すべて|\b(?:all|every|entire|whole|total)\b", re.I
-    )
-    of_time = re.compile(
-        r"\s*(?:의\s*)?(?:기간|시간|날짜|일자|연도|년도|期間|時間|"
-        r"time|times|period|periods|history|years?|months?|weeks?|days?|dates?)(?![a-z])",
-        re.I,
-    )
-
-    def of_rows(text: str) -> bool:
-        return any(not of_time.match(text[w.end() :]) for w in whole.finditer(text))
-
-    if scope is None and any(
-        of_rows(t or "") for t in [other.label, *other.synonyms, other.description]
-    ):
+    if scope is None and other.denominator_scope == "all_rows":
         return []
     explicit = scope == "defined_rows"
     measures = {c.name for c in data.table(table).columns if c.role == "measure"}

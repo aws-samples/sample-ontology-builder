@@ -21,6 +21,8 @@ Rules:
 {{> query/sparql/counted}}
 {{> query/semantics/reading}}
 {{> query/sparql/lifecycle}}{{> query/semantics/per-bucket}}
+{{> query/semantics/population}}
+{{> query/semantics/rates}}
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
   Event tables: a period filters the event's time column and the partition. Snapshot
   tables hold one row per entity per day: without a period, read the `newest` day.
@@ -48,6 +50,14 @@ Rules:
   the question does not narrow), answer from it and state the assumption in `reason`.
 - Group, order and limit as the question asks. Return codes, not names, unless the
   question asks for names: then read them through the join's `reads`.
+- `outputs`, before the SPARQL: each thing the question asks the result to show (and
+  what a `terms` meaning of its words asks too), in their words and order, each shown by
+  one selected variable named in `column` (without ?). Select what is asked; add no
+  variable nothing asks for. `form` `list`: values asked together as one array in a
+  cell; `object`: named values asked together as one object in a cell; else `value`.
+  SPARQL returns neither a list nor an object: record the form as asked (the host
+  passes the question on), never a GROUP_CONCAT string for it. `identifier`: the person
+  asked for an id or code itself, not for the thing it names.
 - For a simple GROUP BY selecting all directly bound scalar group variables and plain
   aggregates (including COUNT(DISTINCT ?id)), omit ORDER BY and display-only LIMIT
   unless the question explicitly requests order, top/bottom N or an offset.
@@ -74,5 +84,13 @@ Rules:
   reaches the columns it `reads` of that table for the rows joined (a name for a code):
   a question asking for those names is answerable through it; group or filter by them,
   never count or aggregate them.
+- A figure, a threshold, a category's cut-off or which rows count that the question names
+  but nothing you were given defines (the vocabulary, `terms`, the documents' definitions,
+  the answers earlier in the conversation): never make up its formula or its cut-off,
+  however plausible ("a score", "high", "most concerning", "efficient"). Set
+  answerable=false and list each such word in `undefined` with the question to ask back:
+  a wrong reading costs the person a wrong number. What the data itself settles (a
+  column's values, a join, a stated condition) is no such word: read it.
 - If the vocabulary cannot answer the question, set answerable=false and say why in the language the question is asked in.
+{{> query/semantics/said}}
 

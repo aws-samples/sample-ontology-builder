@@ -501,6 +501,7 @@ def link(
     found: Seeds | None = None,
     lean: bool = False,
     pick: bool = True,
+    taught: Iterable[str] = (),
 ) -> Linked:
     """The question's tables: BM25's top `most` and the model's pick of as many (R1 + R2,
     the one that found every answer's tables at every size measured), with what they need
@@ -525,12 +526,16 @@ def link(
     search and BM25 select alone. Below the target (`needed`) they kept every table and
     column the gold SQL of four projects reads (65 questions, scripts/real_gold_retrieval
     forced_linked: 167 of 167 tables), the model's pick adding none of them; past it the
-    pick is kept. A miss is linked again wide, with the pick."""
+    pick is kept. A miss is linked again wide, with the pick.
+
+    `taught`: the terms the person taught this question by replying to its questions
+    back, seeds as the names it says are (seeds.taught)."""
     from core.query.follow_up import TEST_LABEL
     from core.query.seeds import named, named_widely
+    from core.query.seeds import taught as taught_seeds
 
     question = TEST_LABEL.sub(" ", question).strip() or question
-    seeds = named(snapshot, question)
+    seeds = named(snapshot, question) | taught_seeds(snapshot, taught)
     # A name many items share is kept as the search's are: where their tables are linked.
     searched = (found or Seeds()).within(snapshot) | named_widely(snapshot, question)
     seeded = sorted(seeds.table_ids(snapshot) | searched.tables)

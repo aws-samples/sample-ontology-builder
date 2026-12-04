@@ -99,12 +99,43 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "All {word}",
         "ja": "すべての{word}",
     },
+    # A figure computed from other values that nothing defines (computed_terms): how it is
+    # computed, never which column it is.
+    "formula": {
+        "ko": (
+            "'{word}'은(는) 어떻게 계산하나요? 어떤 값들로 계산하는지, 그 값들을 어떻게 "
+            "합치는지(계산식) 알려 주세요."
+        ),
+        "en": (
+            "How is '{word}' calculated? Please say which values it is computed from and how "
+            "they are combined (the formula)."
+        ),
+        "ja": (
+            "「{word}」はどのように計算しますか? どの値から計算し、それらをどう組み合わせるか"
+            "(計算式)を教えてください。"
+        ),
+    },
     # Not questions back: what an answer says when no path answered it (answer.py's
     # REFUSED_BY_SPEC, _PLAN_FAILED, _PLAN_CRASHED, _PATH_FAILED: the same Korean).
     "refused_not_answerable": {
         "ko": "지금의 지식과 데이터로는 이 질문에 답할 수 없다고 판단했습니다.",
         "en": "With the current knowledge and data, this question cannot be answered.",
         "ja": "現在のナレッジとデータでは、この質問に回答できないと判断しました。",
+    },
+    # A figure the person was asked how to compute, and still nothing says how.
+    "formula_unsaid": {
+        "ko": (
+            "'{word}'은(는) 계산하는 수치인데, 지식에도 답해 주신 말에도 계산식이 없어 답하지 "
+            "못했습니다."
+        ),
+        "en": (
+            "'{word}' is a calculated figure, and neither the knowledge nor your answers say "
+            "how to calculate it, so it was not answered."
+        ),
+        "ja": (
+            "「{word}」は計算で求める数値ですが、ナレッジにもご回答にも計算式がないため、"
+            "回答できませんでした。"
+        ),
     },
     "refused_shape": {
         "ko": "이 질문의 계산 모양은 아직 표현할 수 없어 답하지 못했습니다.",
