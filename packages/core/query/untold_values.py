@@ -7,27 +7,43 @@ that value; or when the value's label, as the knowledge holds it, is what the qu
 says. A value read from the catalog's examples of a column alone (its `values`) is no
 one's condition: kept, it leaves out rows nobody left out (2026-12-04: a high-risk list
 missing three of its top five to a check no one asked about). Read as structure: the
-values the query compares a column with in a FILTER or a triple, each traced to those
-texts by its own letters, never by the words around it.
+values the query compares a column with, each traced to those texts by its own letters,
+never by the words around it.
+
+Every path that writes its own conditions is read so, each by its own form: the SPARQL's
+FILTERs and triples, the SQL's WHERE, HAVING and join conditions (sqlglot), a QuerySpec's
+conditions (its own, its measures', its row sets'). What the code placed itself (a
+concept a person defined, query/defined_concepts.py) is the definition's, not read. One
+notion of what was given (`Given`) serves them all, and the conditions read here are what
+restricting_words holds a question's restricting words to.
 """
 
 import json
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator
-from typing import Any
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
+import sqlglot
 from rdflib import Literal, URIRef, Variable
 from rdflib.namespace import XSD
 from rdflib.plugins.sparql.parserutils import CompValue
+from sqlglot import exp
 
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.rdf import column_property
 from core.knowledge.sql import is_time
+from core.query.restricting_words import ASK_UNDEFINED
+
+if TYPE_CHECKING:
+    from core.query.spec import QuerySpec
 
 # The comparisons that keep rows by a value as it is written (a range, a pattern or a
 # function of it is not read here).
 _KEEPS = {"=", "!=", "IN", "NOT IN"}
+# How what is sent back begins (a writer's loop tells its own send-back by it).
+UNTOLD_SAID = "질문, 사용자가 알려 준 답, 용어나 지표의 정의 어디에도 없는 값으로 행을 거릅니다:"
 
 
 def _folded(text: str) -> str:
@@ -70,52 +86,6 @@ def _told(snapshot: KnowledgeSnapshot, question: str, told: Iterable[str]) -> li
     ]
 
 
-def _filters(algebra: Any) -> Iterator[CompValue]:
-    """The comparisons of every FILTER (HAVING too) of the algebra."""
-    from core.query.sparql import _nodes
-
-    for node in _nodes(algebra):
-        if node.name == "Filter":
-            yield from (n for n in _nodes(node["expr"]) if n.name == "RelationalExpression")
-
-
-def _compared(
-    snapshot: KnowledgeSnapshot, algebra: Any
-) -> list[tuple[TableKnowledge, ColumnKnowledge, Literal]]:
-    """Each text value a column is kept by: a triple's object, or a FILTER's `=`, `!=`,
-    IN or NOT IN of the column's variable."""
-    from core.query.sparql import _nodes
-
-    columns = {
-        URIRef(str(column_property(snapshot, t.id, c.name))): (t, c)
-        for t in snapshot.tables
-        for c in t.columns
-    }
-    bound: dict[Variable, tuple[TableKnowledge, ColumnKnowledge]] = {}
-    found: list[tuple[TableKnowledge, ColumnKnowledge, Literal]] = []
-    for node in _nodes(algebra):
-        if node.name in ("BGP", "TriplesBlock"):
-            for _, p, o in node["triples"]:
-                if p in columns and isinstance(o, Variable):
-                    bound[o] = columns[p]
-                elif p in columns and isinstance(o, Literal):
-                    found.append((*columns[p], o))
-    for node in _filters(algebra):
-        left, op, right = node["expr"], node["op"], node["other"]
-        if op not in _KEEPS:
-            continue
-        values = right if isinstance(right, list) else [right]
-        if isinstance(left, Variable) and left in bound:
-            found += [(*bound[left], v) for v in values if isinstance(v, Literal)]
-        elif isinstance(right, Variable) and right in bound and isinstance(left, Literal):
-            found.append((*bound[right], left))
-    return [
-        (table, column, value)
-        for table, column, value in found
-        if value.datatype in (None, XSD.string) and not column.partition_key and not is_time(column)
-    ]
-
-
 def _labelled(column: ColumnKnowledge, value: str, question: str) -> bool:
     """Whether the question says the value by its label (a code's display name or
     meaning, as the knowledge holds it)."""
@@ -127,33 +97,314 @@ def _said_any(names: Iterable[str], text: str) -> bool:
     return any(name.strip() and _said(name, [text]) for name in names)
 
 
+@dataclass(frozen=True)
+class Given:
+    """What a written query was given (_told), read once: what its values may be said by."""
+
+    question: str
+    texts: tuple[str, ...]
+    _numbers: frozenset[float] = field(default=frozenset(), repr=False)
+    # Each code dictionary's names of its codes (CodeDomain.values), by its id.
+    _names: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
+
+    def says(self, column: ColumnKnowledge, value: str) -> bool:
+        """Whether a text value of `column` is said: by its letters, or by its label (its
+        own, or its code dictionary's name of it)."""
+        if _said(value, self.texts) or _labelled(column, value, self.question):
+            return True
+        name = self._names.get(column.code_domain or "", {}).get(value)
+        return name is not None and _said_any([name], self.question)
+
+    def says_number(self, value: str) -> bool:
+        """Whether every number `value` writes is one a given text writes (told_parts'
+        reading of a number: digits, a decimal part, thousands grouped)."""
+        from core.query.told_parts import numbers
+
+        return all(n in self._numbers for n in numbers(value))
+
+    def quotes(self, words: str) -> bool:
+        """Whether `words` are written in a given text as a whole (the question's, a
+        person's reply's)."""
+        return bool(words.strip()) and _said(words, self.texts)
+
+
+def given(snapshot: KnowledgeSnapshot, question: str, told: Iterable[str] = ()) -> Given:
+    """What a query written for `question` was given: the question, `told` (what the code
+    put beside it, the conversation's answers), the terms, the metrics' definitions and
+    the source context."""
+    from core.query.told_parts import numbers
+
+    texts = tuple(_told(snapshot, question, told))
+    names = {d.id: d.values for d in snapshot.code_domains if d.values}
+    return Given(question, texts, frozenset(n for t in texts for n in numbers(t)), names)
+
+
+@dataclass(frozen=True)
+class Kept:
+    """A condition a written query keeps rows by: the catalog columns it reads (one each
+    of the tables it could be, a name the query does not tie to one), whether it compares
+    a column itself (not a value computed of it), how (=, !=, IN, NOT IN, <, BETWEEN,
+    LIKE...), and the literals it compares with: texts and numbers, as written."""
+
+    columns: tuple[tuple[TableKnowledge, ColumnKnowledge], ...]
+    direct: bool
+    op: str
+    texts: tuple[str, ...] = ()
+    numbers: tuple[str, ...] = ()
+
+
+def untold_in(given: Given, kept: Iterable[Kept]) -> list[str]:
+    """Each text value a column itself is kept by (=, !=, IN, NOT IN) that nothing given
+    says, as `table.column = 'value'`, in the order written. A column that keeps the
+    partitions or the time is not read (a period is its own check's)."""
+    said: list[str] = []
+    for k in kept:
+        if not k.direct or k.op not in _KEEPS:
+            continue
+        columns = [(t, c) for t, c in k.columns if not c.partition_key and not is_time(c)]
+        if not columns:
+            continue
+        for value in k.texts:
+            if any(given.says(c, value) for _, c in columns):
+                continue
+            table, column = columns[0]
+            written = f"{table.name}.{column.name} = '{value}'"
+            if written not in said:
+                said.append(written)
+    return said
+
+
+# ---- SPARQL
+
+
+def _filters(algebra: Any) -> Iterator[CompValue]:
+    """The comparisons of every FILTER (HAVING too) of the algebra."""
+    from core.query.sparql import _nodes
+
+    for node in _nodes(algebra):
+        if node.name == "Filter":
+            yield from (n for n in _nodes(node["expr"]) if n.name == "RelationalExpression")
+
+
+def _literals(values: list[Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The texts and the numbers among SPARQL terms."""
+    literals = [v for v in values if isinstance(v, Literal)]
+    texts = tuple(str(v) for v in literals if v.datatype in (None, XSD.string))
+    numbers = tuple(str(v) for v in literals if v.datatype in _NUMERIC)
+    return texts, numbers
+
+
+_NUMERIC = {XSD.integer, XSD.decimal, XSD.double, XSD.float, XSD.int, XSD.long}
+_FLIPPED = {"<": ">", ">": "<", "<=": ">=", ">=": "<="}
+
+
+def sparql_conditions(snapshot: KnowledgeSnapshot, sparql: str) -> list[Kept]:
+    """The conditions of the SPARQL: each triple whose object is a literal, and each
+    comparison of a FILTER, read by the columns its variables are bound to; [] when it does
+    not parse (its own check says so)."""
+    from core.query.sparql import _nodes, _variables, parse
+
+    try:
+        algebra = parse(sparql).algebra
+    except Exception:  # the parser raises several kinds; the parse check says it
+        return []
+    columns = {
+        URIRef(str(column_property(snapshot, t.id, c.name))): (t, c)
+        for t in snapshot.tables
+        for c in t.columns
+    }
+    bound: dict[Variable, tuple[TableKnowledge, ColumnKnowledge]] = {}
+    found: list[Kept] = []
+    for node in _nodes(algebra):
+        if node.name in ("BGP", "TriplesBlock"):
+            for _, p, o in node["triples"]:
+                if p in columns and isinstance(o, Variable):
+                    bound[o] = columns[p]
+                elif p in columns and isinstance(o, Literal):
+                    texts, numbers = _literals([o])
+                    found.append(Kept((columns[p],), True, "=", texts, numbers))
+    for node in _filters(algebra):
+        left, op, right = node["expr"], node["op"], node["other"]
+        values = right if isinstance(right, list) else [right]
+        op = str(op)
+        if isinstance(left, Literal) and not isinstance(right, list):
+            # 'a' = ?c: the same as ?c = 'a' (80 < ?p as ?p > 80).
+            left, values, op = right, [left], _FLIPPED.get(op, op)
+        read = sorted(_variables(left), key=str)
+        held = tuple(bound[v] for v in read if v in bound)
+        if not held:
+            continue
+        texts, numbers = _literals(values)
+        found.append(Kept(held, isinstance(left, Variable), op, texts, numbers))
+    return found
+
+
 def untold(
     snapshot: KnowledgeSnapshot, question: str, sparql: str, told: Iterable[str] = ()
 ) -> list[str]:
     """The conditions of the SPARQL on a value nothing given asks for, each as
     `column = 'value'`, in the order written; [] when it does not parse (its own check
     says so)."""
-    from core.query.sparql import parse
+    return untold_in(given(snapshot, question, told), sparql_conditions(snapshot, sparql))
+
+
+# ---- SQL
+
+_SQL_OPS: dict[type[exp.Expr], str] = {
+    exp.EQ: "=",
+    exp.NEQ: "!=",
+    exp.GT: ">",
+    exp.GTE: ">=",
+    exp.LT: "<",
+    exp.LTE: "<=",
+}
+# The calls a column is compared through as itself (its letters' case, its spaces, its type).
+_AS_ITSELF = (exp.Lower, exp.Upper, exp.Trim, exp.Cast, exp.TryCast, exp.Paren)
+
+
+def _itself(node: exp.Expr) -> exp.Expr:
+    while isinstance(node, _AS_ITSELF):
+        node = node.this
+    return node
+
+
+def _literal(node: exp.Expr | None) -> exp.Literal | None:
+    """A literal as written ('a', 5, -5, CAST('5' AS DOUBLE)); None otherwise."""
+    if node is None:
+        return None
+    if isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal):
+        return exp.Literal.number(f"-{node.this.this}")
+    node = _itself(node)
+    return node if isinstance(node, exp.Literal) else None
+
+
+def _sql_compared(part: exp.Expr) -> tuple[exp.Expr, str, list[exp.Literal]] | None:
+    """A comparison's side that reads the rows, how it compares, the literals it compares
+    with; None for what is no comparison. Two sides of rows (a join's keys, a column with
+    another) compare with no literal."""
+    if isinstance(part, exp.In):
+        values = [_literal(v) for v in part.expressions]
+        return part.this, "IN", [v for v in values if v is not None]
+    if isinstance(part, exp.Between):
+        bounds = [_literal(part.args.get("low")), _literal(part.args.get("high"))]
+        return part.this, "BETWEEN", [v for v in bounds if v is not None]
+    if isinstance(part, exp.Like | exp.ILike):
+        pattern = _literal(part.expression)
+        return part.this, "LIKE", [pattern] if pattern is not None else []
+    op = _SQL_OPS.get(type(part))
+    if op is None or not isinstance(part, exp.Binary):
+        return None
+    left, right = part.left, part.right
+    if (value := _literal(right)) is not None:
+        return left, op, [value]
+    if (value := _literal(left)) is not None:
+        return right, _FLIPPED.get(op, op), [value]  # 80 < p: p > 80
+    return exp.Tuple(expressions=[left.copy(), right.copy()]), op, []
+
+
+def sql_conditions(snapshot: KnowledgeSnapshot, sql: str) -> list[Kept]:
+    """The conditions of the SQL: each comparison in a WHERE, a HAVING or a join's ON (of
+    any level: a CTE's, a subquery's), read by the catalog columns its side of the rows
+    reads; a column named through an alias of a table it reads is that table's, one named
+    otherwise (a CTE's, a subquery's output) any table it reads holding that name. [] when
+    it does not parse (its run says why)."""
+    from core.knowledge.identifiers import physical_ids
 
     try:
-        algebra = parse(sparql).algebra
-    except Exception:  # the parser raises several kinds; the parse check says it
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.SqlglotError:
         return []
-    texts = _told(snapshot, question, told)
-    said: list[str] = []
-    for table, column, value in _compared(snapshot, algebra):
-        if _said(str(value), texts) or _labelled(column, str(value), question):
+    if tree is None:
+        return []
+    known = physical_ids(snapshot)
+    by_id = {t.id: t for t in snapshot.tables}
+    by_name: dict[str, list[TableKnowledge]] = {}
+    for t in snapshot.tables:
+        by_name.setdefault(t.name.lower(), []).append(t)
+    aliases: dict[str, TableKnowledge] = {}
+    read: list[TableKnowledge] = []
+    for node in tree.find_all(exp.Table):
+        named = known.get(f"{node.db}.{node.name}".lower()) if node.db else None
+        alone = by_name.get(node.name.lower(), [])
+        table = by_id.get(named) if named else (alone[0] if len(alone) == 1 else None)
+        if table is None:
             continue
-        written = f"{table.name}.{column.name} = '{value}'"
-        if written not in said:
-            said.append(written)
-    return said
+        aliases[node.alias_or_name.lower()] = table
+        if table not in read:
+            read.append(table)
+
+    def resolved(column: exp.Column) -> list[tuple[TableKnowledge, ColumnKnowledge]]:
+        name = column.name.casefold()
+        owner = aliases.get(column.table.lower()) if column.table else None
+        tables = [owner] if owner is not None else read
+        return [(t, c) for t in tables for c in t.columns if c.name.casefold() == name]
+
+    clauses = [w.this for w in tree.find_all(exp.Where, exp.Having)]
+    clauses += [j.args["on"] for j in tree.find_all(exp.Join) if j.args.get("on") is not None]
+    seen: set[int] = set()
+    found: list[Kept] = []
+    for clause in clauses:
+        for part in clause.find_all(exp.Predicate):
+            if id(part) in seen or (compared := _sql_compared(part)) is None:
+                continue
+            seen.add(id(part))
+            side, op, literals = compared
+            if isinstance(part.parent, exp.Not) and op in ("=", "IN"):
+                op = "!=" if op == "=" else "NOT IN"
+            read_by = [side] if isinstance(side, exp.Column) else list(side.find_all(exp.Column))
+            held = {(t.id, c.name): (t, c) for column in read_by for t, c in resolved(column)}
+            columns = tuple(held.values())
+            if not columns:
+                continue
+            texts = tuple(str(v.this) for v in literals if v.is_string)
+            numbers = tuple(str(v.this) for v in literals if not v.is_string)
+            direct = isinstance(_itself(side), exp.Column)
+            found.append(Kept(columns, direct, op, texts, numbers))
+    return found
 
 
-def repair(conditions: list[str]) -> str:
-    """What the model is told of conditions nothing it was given asks for."""
+# ---- QuerySpec
+
+
+def spec_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
+    """The conditions of a spec as its writer wrote them: its own, its measures', its row
+    sets' and its inner query's, each on a catalog column; one the code placed for a
+    concept a person defined (Condition.defined) is the definition's, not read. A value is
+    a text where its column holds texts, else a number."""
+    from core.query.default_filter import _conditions
+
+    by_id = {t.id: t for t in snapshot.tables}
+    found: list[Kept] = []
+    for c in _conditions(spec):
+        if c.defined is not None or c.code_set is not None:
+            continue
+        table = by_id.get(snapshot.table_aliases.get(c.table, c.table))
+        column = next((x for x in table.columns if x.name == c.column), None) if table else None
+        if table is None or column is None:
+            continue
+        values = [str(v) for v in (c.value if isinstance(c.value, list) else [c.value]) if v]
+        text = column.type.lower().startswith(("string", "varchar", "char"))
+        op = c.op.upper() if c.op in ("in", "not in") else c.op
+        found.append(
+            Kept(
+                ((table, column),),
+                True,
+                op,
+                tuple(values) if text and c.op not in ("like", "not like") else (),
+                () if text else tuple(values),
+            )
+        )
+    return found
+
+
+def repair(conditions: list[str], ask: str = ASK_UNDEFINED) -> str:
+    """What the model is told of conditions nothing it was given asks for; `ask`, how its
+    path asks a word back."""
     return (
-        "질문, 사용자가 알려 준 답, 용어나 지표의 정의 어디에도 없는 값으로 행을 거릅니다: "
+        UNTOLD_SAID
+        + " "
         + ", ".join(conditions)
-        + ". 질문이 묻지 않은 조건이면 빼세요. 질문의 말이 그 값을 뜻한다면 그대로 두세요."
+        + ". 질문이 묻지 않은 조건이면 빼세요. 질문의 말이 그 값을 뜻한다면 그대로 두세요. "
+        "질문의 말이 세는 행을 좁히는데 주어진 어디에도 그 뜻이 없다면, 값을 지어내지 말고 "
+        f"answerable=false로 두고 {ask} 되물으세요."
     )

@@ -270,6 +270,16 @@ never force a question into fields that do not mean it.
   a tenure the subjects hold (age) and, when the question says it, the day that age or
   tenure is held on (age_day). The code checks the spec against it: list what the
   question says, not what your spec holds.
+- `restricting` lists each word of the question (or of the person's replies) that
+  narrows which rows count by a quality, a state or a kind ("risky", "high-pressure",
+  "under intensive monitoring", "active"), in its words, with `by`: the catalog columns
+  its condition reads, or the `terms` term or the metric defining it. Not what `stated`
+  or `scopes` list, nor an order or a rank (the highest, the top n). Keep its rows by
+  what you were given (a column's values or their labels, `terms`, a metric's or a
+  document's definition, the person's answers); with nothing given defining it, never
+  guess a value or a cut-off for it, and never leave it out: ask it back (clarify kind
+  "term", reads_as "condition", section 9). The code holds each one to the spec's
+  conditions.
 - When you tie a word to the catalog by your own reading, not through `terms` or an
   exact label or synonym, answer and list it in `assumed_terms`: the user confirms it
   once, and it becomes a term.

@@ -102,6 +102,7 @@ from core.query.relative_days import (
     resolved,
 )
 from core.query.requested_service import requested_service
+from core.query.restricting_words import Unkept
 from core.query.result_types import same_copy_column_types
 from core.query.result_window import (
     ORDER_UNPROVED_MESSAGE,
@@ -1146,7 +1147,8 @@ def _spec_path(
                 state, failed=(spec, MISSING if record_list(spec) else FORBIDDEN), why="unreadable"
             )
             continue
-        from core.query import condition_coverage
+        from core.query import condition_coverage, restricting_words, untold_values
+        from core.query.restricting_words import ASK_CLARIFY
 
         if not attempt and not authored.replayed and state.via_repair is None:
             # A condition the question states by a number that the spec holds nowhere, or
@@ -1155,15 +1157,25 @@ def _spec_path(
             # another way (a share, a unit) is not refused for its form.
             lost = condition_coverage.dropped(question, spec)
             told_lost = told_parts.spec_unheld(state.snapshot, spec)
-            if lost or told_lost:
+            # A value its conditions keep rows by that nothing given says, or a word of
+            # the question narrowing its rows kept by nothing given (untold_values,
+            # restricting_words): in the same turn, once.
+            untold, unread = _spec_unsaid(
+                state.snapshot, question, spec, today, history, answered, chosen
+            )
+            if lost or told_lost or untold or unread:
                 log.info(
-                    "spec.condition_dropped %s told=%d",
+                    "spec.condition_dropped %s told=%d untold=%d restricting=%d",
                     json.dumps(lost, ensure_ascii=False),
                     len(told_lost),
+                    len(untold),
+                    len(unread),
                 )
                 repairs = [
                     *([condition_coverage.repair(lost)] if lost else []),
                     *([told_parts.spec_repair(told_lost)] if told_lost else []),
+                    *([untold_values.repair(untold, ASK_CLARIFY)] if untold else []),
+                    *([restricting_words.sent_back(unread, ASK_CLARIFY)] if unread else []),
                 ]
                 state = replace(state, failed=(spec, "\n".join(repairs)), why="compile")
                 continue
@@ -4165,6 +4177,50 @@ def _cascade(
                 fell,
             )
         )
+
+
+def _spec_unsaid(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    spec: QuerySpec,
+    today: date,
+    history: list[dict[str, str]] | None,
+    answered: list[dict[str, str]] | None,
+    chosen: Sequence[str],
+) -> tuple[list[str], list[Unkept]]:
+    """Of an answerable spec as its writer wrote it: the conditions on a text value nothing
+    it was given says (untold_values: the question as the writer read it, the person's
+    answers, the conversation's turns, the answer before it, the terms, the metrics'
+    definitions), and the question's restricting words it does not keep by what was given
+    (restricting_words: carried by a term or a metric only where the spec uses it)."""
+    from core.query import restricting_words, untold_values
+    from core.query.intent import question_payload
+    from core.query.previous_answer import payload as previous_payload
+
+    if not spec.answerable:
+        return [], []
+    beside = {
+        **question_payload(question, snapshot, today, answered, tuple(chosen)),
+        **previous_payload("spec"),
+        **({"history": history} if history else {}),
+        **({"chosen": list(chosen)} if chosen else {}),
+    }
+    given = untold_values.given(
+        snapshot, question, [json.dumps(beside, ensure_ascii=False, default=str)]
+    )
+    conditions = untold_values.spec_conditions(snapshot, spec)
+    used = [
+        *spec.used_terms,
+        *spec.excluded_terms,
+        *(
+            m.metric
+            for m in (*spec.measures, *(spec.over.measures if spec.over else ()))
+            if m.metric
+        ),
+    ]
+    return untold_values.untold_in(given, conditions), restricting_words.unkept(
+        snapshot, given, spec.restricting, conditions, used
+    )
 
 
 def _said_by_a_later_path(first: Answer, passed: list[Fallthrough]) -> str:
