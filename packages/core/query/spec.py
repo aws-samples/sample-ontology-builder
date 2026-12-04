@@ -857,6 +857,18 @@ class QuerySpec(BaseModel):
         "이름: 서너 단어, 테이블·컬럼·업무 용어 없이 (예: '집계 후 재집계', '행마다 첫 번째 "
         "고르기'). 데이터가 없어서라면 비움",
     )
+    # Why a spec refused, as its writer says: what the catalog lacks (final) or a
+    # calculation these fields cannot say over data that holds every input (a later
+    # path, writing its own query, tries: answer._what_it_asks). Read by the code, never
+    # its reason's words.
+    refused_for: Literal["", "data", "shape"] = Field(
+        default="",
+        exclude_if=lambda v: not v,
+        description="answerable=false이고 인사도 되묻기도 아닐 때 그 이유의 종류: data=질문에 "
+        "필요한 값·테이블·조인이 카탈로그에 없음, shape=필요한 값은 모두 카탈로그에 있지만 이 "
+        "스펙의 필드로 그 계산을 표현할 수 없음(그 모양의 이름은 unsupported에). 답할 수 "
+        "있으면 비움",
+    )
     stated: list[Stated] = Field(
         default=[],
         description="질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 "
