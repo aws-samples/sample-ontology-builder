@@ -123,6 +123,33 @@ def test_a_number_of_the_word_itself_is_its_name_no_condition():
     assert unheld([top], [], "SELECT t.country_cd FROM dw.sales AS t") == []
 
 
+def test_a_number_a_read_columns_name_or_description_writes_is_the_columns_own():
+    from test_query_semantics import column, snapshot, table
+
+    catalog = snapshot(
+        [
+            table(
+                "dw.readings",
+                [
+                    column("id", "string", "identifier"),
+                    column("swing48h", "double", "measure"),
+                    column("drift", "double", "measure", description="Drift over 7 days"),
+                ],
+            )
+        ]
+    )
+    rated = Told("unstable", "Unstable is a 48-hour swing plus the 7-day drift above 3.")
+    sql = "SELECT id FROM dw.readings AS r WHERE r.swing48h + r.drift > 3"
+    assert unheld([rated], [], sql, catalog) == []
+    # Without the catalog, or a column the SQL does not read, the numbers are unheld.
+    assert [u.missing for u in unheld([rated], [], sql)] == ["48", "7"]
+    other = "SELECT id FROM dw.readings AS r WHERE r.swing48h > 3"
+    assert [u.missing for u in unheld([rated], [], other, catalog)] == ["7"]
+    # The threshold itself is still held to the SQL.
+    loose = "SELECT id FROM dw.readings AS r WHERE r.swing48h + r.drift > 0"
+    assert [u.missing for u in unheld([rated], [], loose, catalog)] == ["3"]
+
+
 def test_the_person_s_own_words_are_read_beside_the_reading_of_them():
     meaning = with_words("Sales over 500.", REPLY)
     assert reply_of(meaning) == REPLY
