@@ -27,6 +27,7 @@ from core.documents.model import (
     DocumentStatement,
     EntityLink,
     Evidence,
+    StatementShape,
 )
 from core.documents.resolve import instance_names, link, own_keys
 from core.knowledge.concepts import derive_concepts, entity_iri
@@ -219,7 +220,7 @@ def test_registration_keeps_the_named_instance_for_questions():
     assert len(pending(registry.records, "p")) == 2
 
 
-def genre_analysis(text: str, linked=("1", "5")) -> DocumentAnalysis:
+def genre_analysis(text: str, linked=("1", "5"), negated=False) -> DocumentAnalysis:
     s = snapshot()
     own = s.concepts[0].bindings[0]
     entities = [
@@ -246,6 +247,8 @@ def genre_analysis(text: str, linked=("1", "5")) -> DocumentAnalysis:
                     text=text,
                     entities=[e.id for e in entities],
                     evidence=quoted(text),
+                    # The reading model says whether it turns around (StatementShape).
+                    shape=StatementShape(negated=negated),
                 )
             ]
         }
@@ -271,11 +274,17 @@ def test_a_word_defined_by_the_instances_it_lists_is_their_keys():
 
 def test_a_list_turned_around_or_one_instance_is_no_definition_by_instances():
     for read in (
-        genre_analysis("주요 매장은 store 1, store 5를 제외한 매장이다."),
+        genre_analysis("주요 매장은 store 1, store 5를 제외한 매장이다.", negated=True),
         genre_analysis("주요 매장은 store 1이다.", linked=("1",)),
     ):
         found = held_as(read)
         assert not found.usable and found.structure is None
+    # Of no shape read (an analysis before the reading said it): its words only.
+    read = genre_analysis("주요 매장은 store 1, store 5이다.")
+    unread = read.model_copy(
+        update={"statements": [read.statements[0].model_copy(update={"shape": None})]}
+    )
+    assert held_as(unread).structure is None
 
 
 def test_an_instance_tied_by_another_key_space_leaves_the_definition_as_it_was():

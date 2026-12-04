@@ -295,7 +295,10 @@ def test_child_runner_gives_the_saved_scope_to_planning_and_keeps_other_defaults
     planned = []
 
     def ask(_project, text, known, *_args, **kwargs):
-        assert kwargs["answered"] == [{"term": WHO, "meaning": b.scoped.applied_answer.meaning}]
+        # Each answered word says what it was asked (computed_terms): its meaning here.
+        assert kwargs["answered"] == [
+            {"term": WHO, "meaning": b.scoped.applied_answer.meaning, "asked": "meaning"}
+        ]
         assert reading(known, b.eu) == {OURS: expected}
         with lifting(known, text) as (prepared, _notes):
             spec = devices(asked_as=WHO)

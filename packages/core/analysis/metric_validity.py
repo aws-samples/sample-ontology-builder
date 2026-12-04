@@ -1,143 +1,50 @@
 """What makes a metric's meaning wrong though its SQL runs: checked on the interpretation.
 
 - A rate mixing operations: its numerator and denominator name the outcome values of more
-  than one operation of a column (outcomes.operations), one operation's success over
-  another's failure.
+  than one operation of a column (as the model read them: interpret.Outcomes), one
+  operation's success over another's failure.
 - A condition left out: a metric made computable by dropping a condition its meaning
   needs (two columns compared, a date difference) is no figure. The model says so in
   `unexpressed_conditions`: only that field is read, not the words of its unknowns (an
   assumption "KST로 가정했다" said beside "표현되지 않아" is no condition dropped).
-- A use forbidden: a description of a column the metric reads, or the metric's unknowns,
-  saying it must not be used for something (FORBIDDING, ko/en/ja) the metric is about (a
-  whole word of the forbidden use among its name's, label's or synonyms'; any metric,
-  when the warning names no use). Not its own description: what a metric says it leaves
-  out ("refund rows are not for revenue") is its definition, not a warning on it.
+- A use forbidden: the model quotes (Metric.forbidden_by) the sentence of a description
+  of a column the metric reads, or of the metric's unknowns, saying the metric's use is
+  not allowed; the quote is held to those texts (quoted). Not its own description: what
+  a metric says it leaves out ("refund rows are not for revenue") is its definition.
 
 - A ratio counting apart: a count of one key over a count of another (counted_apart).
 
-Each is a problem of the metric (interpret.check): published invalid, never valid. The
-phrase lists are small on purpose: a warning they miss is a metric not flagged, as
-before; one they read too widely needs a word of the metric's own besides.
+Each is a problem of the metric (interpret.check): published invalid, never valid.
 """
 
-import re
 import unicodedata
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from core.analysis.outcomes import Operation
-
-# A use forbidden, the words before (Korean, Japanese) or after (English) naming the use.
-_USE_BEFORE = r"(?P<before>[^.。\n,;:、]{0,40}?)"
-_USE_AFTER = r"(?P<after>[^.。\n,;:]{0,60})"
-FORBIDDING = [
-    re.compile(p, re.IGNORECASE)
-    for p in (
-        _USE_BEFORE
-        + r"\s*(?:에|에는|에서|로|으로|용도로)?\s*"
-        + r"(?:쓰|써|사용하|사용해|사용되|사용돼|이용하|이용해|활용하|활용해)"
-        # Not a clause naming what is meant ("매출로 사용하면 안 되는 환불 건은 제외").
-        + r"(?:(?:면\s*안|서는\s*안|선\s*안)(?!\s*되는)|지\s*말|지\s*마)",
-        _USE_BEFORE + r"\s*(?:에|에는|로|으로)?\s*(?:사용\s*금지|적합하지\s*않|부적합)",
-        r"\b(?:do\s+not|don't|must\s+not|should\s+not|shouldn't|never|cannot|can't)\s+"
-        r"(?:be\s+)?use[ds]?\s+(?:(?:it|this|this\s+\w+)\s+)?(?:for|to|as|in)\b" + _USE_AFTER,
-        r"\bnot\s+(?:to\s+be\s+used\s+|intended\s+|meant\s+|suitable\s+|usable\s+)for\b"
-        + _USE_AFTER,
-        r"\bnot\s+for\b" + _USE_AFTER,
-        _USE_BEFORE
-        + r"\s*(?:に|には|として)?\s*"
-        + r"(?:使っては|使わない|使えない|使用しては|使用しない|使用禁止"
-        + r"|用いては|用いない|利用しては|利用しない)",
-    )
-]
-# Words of a forbidden use that name no particular use.
-_GENERIC = {
-    *("판단", "여부", "사용", "용도", "계산", "집계", "경우", "기준", "목적", "데이터", "컬럼"),
-    *("지표", "값", "이", "그", "것", "이것", "이값", "이컬럼"),
-    *("it", "this", "that", "the", "a", "an", "any", "of", "or", "and", "to", "for", "use"),
-    *("used", "column", "field", "value", "values", "data", "metric", "metrics", "purpose"),
-    *("purposes", "judging", "deciding", "determining", "calculating", "computing"),
-    *("count", "counts", "number", "total", "rate", "ratio", "share", "per", "by", "each"),
-    *("across", "all", "every"),
-    *("判断", "判定", "使用", "用途", "計算", "集計", "列", "値", "データ", "指標"),
-}
-_PARTICLES = (
-    "에서는",
-    "에서",
-    "에는",
-    "으로",
-    "로는",
-    "에",
-    "의",
-    "을",
-    "를",
-    "은",
-    "는",
-    "이",
-    "가",
-    "와",
-    "과",
-)
-_LETTERS = re.compile(r"[^\W_]+")
-# Japanese particles: its words are written without spaces between them.
-_JAPANESE_PARTICLES = re.compile(r"[のにはをがでとへもや]+")
-_KANA_KANJI = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+if TYPE_CHECKING:
+    from core.analysis.interpret import Outcomes
 
 
-def _words(text: str) -> set[str]:
-    """`text`'s words, casefolded, Korean particles off, words naming no use left out."""
-    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", unicodedata.normalize("NFKC", text))
-    words = set()
-    found = []
-    for word in _LETTERS.findall(spaced.casefold()):
-        found += _JAPANESE_PARTICLES.split(word) if _KANA_KANJI.search(word) else [word]
-    for word in found:
-        for particle in _PARTICLES:
-            if not word.isascii() and word.endswith(particle) and len(word) > len(particle) + 1:
-                word = word[: -len(particle)]
-                break
-        if word not in _GENERIC and len(word) > 1:
-            words.add(word)
-    return words
+def _spaced(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text or "").split())
 
 
-def forbidden_uses(text: str) -> list[str]:
-    """The uses `text` says it must not be put to ("" when it names none)."""
-    uses = []
-    for pattern in FORBIDDING:
-        for found in pattern.finditer(text or ""):
-            said = found.groupdict()
-            uses.append(" ".join(sorted(_words(said.get("before") or said.get("after") or ""))))
-    return uses
+def quoted(quote: str, texts: Iterable[str]) -> str | None:
+    """The first of `texts` holding `quote` (spaces and width as NFKC reads them), if one
+    does: a forbidden use the model quoted is one only where its words are written."""
+    wanted = _spaced(quote)
+    if not wanted:
+        return None
+    return next((t for t in texts if wanted in _spaced(t)), None)
 
 
-def _about(use: str, metric_words: set[str]) -> bool:
-    """Whether a forbidden use is what the metric is about: a whole word of the use among
-    the metric's ("games" is no "game")."""
-    used = set(use.split())
-    return not used or bool(used & metric_words)
-
-
-def forbidding(texts: Iterable[str], metric_words: set[str]) -> str | None:
-    """The first of `texts` forbidding a use the metric is about, if one does."""
-    for text in texts:
-        if any(_about(use, metric_words) for use in forbidden_uses(text)):
-            return text
-    return None
-
-
-def metric_words(name: str, label: str, synonyms: Iterable[str]) -> set[str]:
-    """The words a metric is named by: its name's, its label's, its synonyms'."""
-    return _words(" ".join([name.replace("_", " "), label, *synonyms]))
-
-
-def mixed_operations(filtered: Iterable[str], found: list[Operation]) -> list[str]:
+def mixed_operations(filtered: Iterable[str], found: Sequence[Outcomes]) -> list[str]:
     """The operations (names) the outcome values in `filtered` are of, when more than one:
-    one figure counting the outcomes of different operations. A value of no operation (a
-    failure reason when the column has several) says none: it makes no mix."""
+    one figure counting the outcomes of different operations. A value of no operation
+    says none: it makes no mix."""
     filtered = list(filtered)
     of = {v: i for i, o in enumerate(found) for v in [*o.success, *o.failure]}
-    named = [found[i].name or "?" for i in sorted({of[v] for v in filtered if v in of})]
+    named = [found[i].operation or "?" for i in sorted({of[v] for v in filtered if v in of})]
     return named if len(named) > 1 else []
 
 

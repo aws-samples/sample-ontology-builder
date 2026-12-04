@@ -77,6 +77,7 @@ beforeAll(() => {
     artifacts: dataStack.artifacts,
     datalake: dataStack.datalake,
     documents: dataStack.documents,
+    accessLogs: dataStack.accessLogs,
     copies: dataStack.copies,
     searchCollectionArn: dataStack.searchCollection!.attrArn,
     searchCollectionName: 'knoria-search',
@@ -137,6 +138,7 @@ beforeAll(() => {
     artifacts: lanceStack.artifacts,
     datalake: lanceStack.datalake,
     documents: lanceStack.documents,
+    accessLogs: lanceStack.accessLogs,
     copies: lanceStack.copies,
     searchBackend: 'lancedb',
     searchCollectionArn: undefined,
@@ -159,6 +161,7 @@ beforeAll(() => {
     artifacts: vectorStack.artifacts,
     datalake: vectorStack.datalake,
     documents: vectorStack.documents,
+    accessLogs: vectorStack.accessLogs,
     copies: vectorStack.copies,
     searchBackend: 's3vectors',
     searchCollectionArn: undefined,
@@ -246,6 +249,46 @@ describe('data', () => {
     ]);
   });
 
+  test('every bucket logs its access to the access logs bucket, a prefix each', () => {
+    const buckets = data.findResources('AWS::S3::Bucket');
+    const [logsId] = Object.entries(buckets).find(
+      ([, b]) => b.Metadata?.checkov?.skip?.[0]?.id === 'CKV_AWS_18',
+    )!;
+    const logs = buckets[logsId];
+    expect(logs.DeletionPolicy).toBe('Retain');
+    expect(logs.Properties.OwnershipControls.Rules).toEqual([
+      { ObjectOwnership: 'BucketOwnerPreferred' },
+    ]);
+    expect(logs.Properties.BucketEncryption.ServerSideEncryptionConfiguration).toEqual([
+      { ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } },
+    ]);
+    expect(logs.Properties.LifecycleConfiguration.Rules).toEqual([
+      { ExpirationInDays: 90, Status: 'Enabled' },
+    ]);
+    expect(logs.Properties.LoggingConfiguration).toBeUndefined();
+    const prefixes = Object.entries(buckets)
+      .filter(([id]) => id !== logsId)
+      .map(([, b]) => {
+        expect(b.Properties.LoggingConfiguration.DestinationBucketName).toEqual({ Ref: logsId });
+        return b.Properties.LoggingConfiguration.LogFilePrefix;
+      });
+    expect(prefixes.sort()).toEqual(['artifacts/', 'copies/', 'datalake/', 'documents/']);
+    // Delivered by the bucket policy, from this account's buckets only; no ACL grant.
+    data.hasResourceProperties('AWS::S3::BucketPolicy', {
+      Bucket: { Ref: logsId },
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Principal: { Service: 'logging.s3.amazonaws.com' },
+            Action: 's3:PutObject',
+            Condition: { StringEquals: { 'aws:SourceAccount': '123456789012' } },
+          }),
+        ]),
+      },
+    });
+    expect(logs.Properties.AccessControl).toBeUndefined();
+  });
+
   test('captured catalogs go to a versioned, retained bucket', () => {
     data.hasResource('AWS::S3::Bucket', {
       DeletionPolicy: 'Retain',
@@ -277,9 +320,10 @@ describe('data', () => {
   });
 
   test('besides documents, only uploads and prepared JSON lose their old versions after they expire', () => {
-    // Documents have a rule of their own (above): what a person deletes goes at once.
+    // Documents have a rule of their own (above): what a person deletes goes at once. The
+    // access logs expire after 90 days (their own test): logs, no data of anyone's.
     const rules = Object.entries(data.findResources('AWS::S3::Bucket'))
-      .filter(([id]) => !id.startsWith('Documents'))
+      .filter(([id]) => !id.startsWith('Documents') && !id.startsWith('AccessLogs'))
       .flatMap(([, b]) => b.Properties.LifecycleConfiguration?.Rules ?? []);
     const forgetting = rules.filter(
       (r) => r.NoncurrentVersionExpiration || r.NoncurrentVersionExpirationInDays,
@@ -344,6 +388,39 @@ test('file writers are opt-in and have a separate import workflow', () => {
 });
 
 describe('app', () => {
+  test('the alarms topic is encrypted with a key CloudWatch of this account may use', () => {
+    const [topic] = Object.values(
+      app.findResources('AWS::SNS::Topic', {
+        Properties: { DisplayName: 'Knoria alarms' },
+      }),
+    );
+    const keyId = topic.Properties.KmsMasterKeyId['Fn::GetAtt'][0];
+    const key = app.findResources('AWS::KMS::Key')[keyId];
+    expect(key.Properties.EnableKeyRotation).toBe(true);
+    expect(key.Properties.KeyPolicy.Statement).toContainEqual(
+      expect.objectContaining({
+        Effect: 'Allow',
+        Principal: { Service: 'cloudwatch.amazonaws.com' },
+        Action: ['kms:Decrypt', 'kms:GenerateDataKey*'],
+        Condition: { StringEquals: { 'aws:SourceAccount': '123456789012' } },
+      }),
+    );
+  });
+
+  test('the site bucket and CloudFront log to the access logs bucket', () => {
+    app.hasResourceProperties('AWS::S3::Bucket', {
+      LoggingConfiguration: {
+        DestinationBucketName: { 'Fn::ImportValue': Match.stringLikeRegexp('RefAccessLogs') },
+        LogFilePrefix: 'site/',
+      },
+    });
+    app.hasResourceProperties('AWS::CloudFront::Distribution', {
+      DistributionConfig: Match.objectLike({
+        Logging: Match.objectLike({ Prefix: 'cloudfront/' }),
+      }),
+    });
+  });
+
   test('source context is opt-in, waits durably, and submits only pinned analysis IDs', () => {
     const [, api] = lambdaNamed('Api');
     const [, enabled] = lambdaNamed('Api', configuredApp);

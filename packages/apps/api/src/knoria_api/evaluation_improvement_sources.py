@@ -166,11 +166,12 @@ def candidates(
     source_digest = fingerprint([review_source, analysis.model_dump(mode="json")])
     found = []
     for node in graph["nodes"]:
-        kind, value = "", None
+        kind, value, relative = "", None, None
         if node["kind"] == "statement" and (statement := statements.get(node["origin_id"])):
             if statement.kind != "definition" or not statement.term.strip():
                 continue
             kind, value = "term", {"term": node["label"], "meaning": node["description"]}
+            relative = statement.shape.requester_relative if statement.shape else None
         elif node["kind"] == "concept" and (concept := classes.get(node["origin_id"])):
             kind, value = "concept", concept.model_dump(exclude={"evidence"})
         if value is None:
@@ -209,6 +210,7 @@ def candidates(
             node_id=node["id"],
             page=node["page"],
             evidence_refs=refs,
+            requester_relative=relative,
         )
         found.append(candidate)
     return {"candidates": found, "next": graph.get("next")}

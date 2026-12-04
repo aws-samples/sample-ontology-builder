@@ -562,6 +562,8 @@ def ratio_example(
         id=f"{RATIO}.population",
         name="population",
         label="all events" if whole else "population",
+        # Its definition read as every row's (MetricKnowledge.denominator_scope).
+        denominator_scope="all_rows" if whole else None,
         table=RATIO,
         aggregation="count" if denominator == "rows" else "count_distinct",
         target_column={

@@ -64,6 +64,11 @@ def _within_context(timeout: float, context: Any, *, reserve: float = 0) -> floa
     return timeout
 
 
+# The router's statuses a preparation tells apart: its budget ran out, or every engine
+# was serving (EngineBusy). Any other is "unavailable".
+_ROUTER_REFUSALS = {503: "ontop.prepare_busy", 504: "ontop.prepare_timeout"}
+
+
 def _prepare_error(code: str) -> dict[str, Any]:
     # The router may include mapping or project details in an error body. Preparation
     # reports a fixed status only; neither the body nor the transport exception escapes.
@@ -102,9 +107,8 @@ def _prepare(event: dict[str, Any], context: Any, timeout: float) -> dict[str, A
         )
         response = connection.getresponse()
         if response.status != 200:
-            return _prepare_error(
-                "ontop.prepare_timeout" if response.status == 504 else "ontop.prepare_unavailable"
-            )
+            refused = _ROUTER_REFUSALS.get(response.status, "ontop.prepare_unavailable")
+            return _prepare_error(refused)
         raw = response.read(PREPARE_RESPONSE_BYTES + 1)
         if len(raw) > PREPARE_RESPONSE_BYTES:
             return _prepare_error("ontop.prepare_invalid_response")
@@ -159,28 +163,42 @@ def _translate(event: dict[str, Any], timeout: float) -> dict[str, str]:
         return {"error": str(error)[:500]}
 
 
+def _operate(event: dict[str, Any], context: Any, prepare: bool) -> tuple[float, dict[str, Any]]:
+    if event.get("action") not in (None, "prepare"):
+        return 0.0, {"error": "ontop.invalid_action"}
+    try:
+        timeout = _budget(event, context, prepare=prepare)
+    except ValueError:
+        return 0.0, (
+            _prepare_error("ontop.prepare_invalid_request")
+            if prepare
+            else {"error": "ontop.invalid_timeout"}
+        )
+    except TimeoutError:
+        return 0.0, (
+            _prepare_error("ontop.prepare_timeout")
+            if prepare
+            else {"error": "ontop.translation_timeout"}
+        )
+    return timeout, _prepare(event, context, timeout) if prepare else _translate(event, timeout)
+
+
+def _outcome(result: dict[str, Any], prepare: bool) -> str:
+    """A preparation's fixed code, or whether a translation answered: never an error body,
+    which can carry the mapping or the query."""
+    if prepare:
+        return "ready" if result.get("ready") is True else str(result.get("code", "failed"))
+    return "sql" if "sql" in result else "error"
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     started = time.monotonic()
     prepare = event.get("action") == "prepare"
-    timeout = 0.0
+    timeout: float = 0.0
+    result: dict[str, Any] = {}
     try:
-        if event.get("action") not in (None, "prepare"):
-            return {"error": "ontop.invalid_action"}
-        try:
-            timeout = _budget(event, context, prepare=prepare)
-        except ValueError:
-            return (
-                _prepare_error("ontop.prepare_invalid_request")
-                if prepare
-                else {"error": "ontop.invalid_timeout"}
-            )
-        except TimeoutError:
-            return (
-                _prepare_error("ontop.prepare_timeout")
-                if prepare
-                else {"error": "ontop.translation_timeout"}
-            )
-        return _prepare(event, context, timeout) if prepare else _translate(event, timeout)
+        timeout, result = _operate(event, context, prepare)
+        return result
     finally:
         log.info(
             "ontop.operation",
@@ -189,5 +207,6 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 "budget_ms": int(timeout * 1000),
                 "elapsed_ms": int((time.monotonic() - started) * 1000),
                 "protocol": PROTOCOL_VERSION,
+                "outcome": _outcome(result, prepare),
             },
         )

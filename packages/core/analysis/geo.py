@@ -1,35 +1,21 @@
-"""A table's coordinates: its one pair of latitude and longitude columns, found from the
-columns' names and the ranges of the values the profile sampled (docs/CONCEPT-DEFINITIONS-
-ONTOLOGY.md §4, a relation realized as a distance).
+"""A table's coordinates: its one pair of latitude and longitude columns, as the analysis
+read the columns (ColumnMeaning.coordinate) and as the ranges of the values the profile
+sampled bear out (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4, a relation realized as a
+distance).
 
-A column is a latitude when its name (or label) says so (lat, latitude, 위도) and every
-sampled value is a number from -90 to 90; a longitude when it says lng, lon, long,
-longitude or 경도 and every value is from -180 to 180. Only a table with exactly one of
-each has coordinates: two pairs (a trip's start and end) are no one place, and a guess
-between them is not made. Columns of text are not read as numbers, nor are a table's
-addresses geocoded: a table without such columns has no coordinates.
+A column is a latitude when the model read it as one and every sampled value is a number
+from -90 to 90; a longitude when read as one and every value is from -180 to 180. Only a
+table with exactly one of each has coordinates: two pairs (a trip's start and end) are no
+one place, and a guess between them is not made. Columns of text are not read as numbers,
+nor are a table's addresses geocoded: a table without such columns has no coordinates.
 """
 
-import re
+from collections.abc import Mapping
 
 from core.analysis.profile import TableProfile
 from core.knowledge.model import ColumnKnowledge, GeoColumns
 
-_LATITUDE = frozenset({"lat", "latitude"})
-_LONGITUDE = frozenset({"lng", "lon", "long", "longitude"})
 _NUMBER_TYPES = ("double", "float", "real", "decimal")
-_WORDS = re.compile(r"[a-z]+")
-
-
-def _says(column: ColumnKnowledge, english: frozenset[str], korean: str) -> bool:
-    """The column's name or label names the coordinate: an English word of its own
-    (`store_lat`, `latitudeDeg`; never letters inside another word, "plate"), or the Korean
-    word anywhere ("매장위도")."""
-    for text in (column.name, column.label):
-        spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", text).lower()
-        if english & set(_WORDS.findall(spaced)) or korean in text:
-            return True
-    return False
 
 
 def _within(profile: TableProfile | None, column: str, most: float) -> bool:
@@ -51,13 +37,16 @@ def _within(profile: TableProfile | None, column: str, most: float) -> bool:
     return True
 
 
-def geo_columns(columns: list[ColumnKnowledge], profile: TableProfile | None) -> GeoColumns | None:
-    """The table's coordinates (module doc), or None when it holds no one pair of them."""
-    numbers = [c for c in columns if c.type.lower().startswith(_NUMBER_TYPES)]
-    lat = [c.name for c in numbers if _says(c, _LATITUDE, "위도") and _within(profile, c.name, 90)]
-    lng = [
-        c.name for c in numbers if _says(c, _LONGITUDE, "경도") and _within(profile, c.name, 180)
-    ]
+def geo_columns(
+    columns: list[ColumnKnowledge],
+    profile: TableProfile | None,
+    coordinates: Mapping[str, str | None],
+) -> GeoColumns | None:
+    """The table's coordinates (module doc), or None when it holds no one pair of them.
+    `coordinates`: what the model read each column as (latitude, longitude), by name."""
+    numbers = [c.name for c in columns if c.type.lower().startswith(_NUMBER_TYPES)]
+    lat = [n for n in numbers if coordinates.get(n) == "latitude" and _within(profile, n, 90)]
+    lng = [n for n in numbers if coordinates.get(n) == "longitude" and _within(profile, n, 180)]
     if len(lat) != 1 or len(lng) != 1 or lat == lng:
         return None
     return GeoColumns(lat=lat[0], lng=lng[0])

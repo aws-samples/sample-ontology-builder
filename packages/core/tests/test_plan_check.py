@@ -151,6 +151,16 @@ def test_i1_a_plan_that_leaves_a_set_field_out_is_a_bug():
     bug("bug.unconsumed", check_i1, forgot, bound, said={"fields": "top.lowest, top.n"})
 
 
+def test_i1_what_the_reason_claims_is_no_field_a_plan_consumes():
+    """A spec's `said` (what its reason claims, quoted: query/said.py) is held to the SQL
+    and the rows after the plan, like the reason itself (ANSWER_FIELDS): no node reads it."""
+    from core.query.said import Said
+
+    claimed = [Said(kind="not_filtered", value="KR", quote="KR로 거르지 않았습니다")]
+    bound, plan = planned(measures=[amount()], reason="KR로 거르지 않았습니다.", said=claimed)
+    check_i1(plan, bound)
+
+
 def _replace_node(plan, old, new):
     if plan is old:
         return new

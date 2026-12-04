@@ -333,11 +333,15 @@ def test_the_data_s_end_is_measured_on_the_tables_the_answer_read(monkeypatch):
         newest_date="2025-10-21",
         earliest_date="2011-04-30",
     )
+    from core.query.said import Said
+
     wrong = "활성 공급사를 셌습니다. 데이터가 2025-10-21까지만 있어 0일 수 있습니다."
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(table="shop.header", aggregation="count", label="n")],
         reason=wrong,
+        # As the model says its words claim it (said.py): the code reads no phrase for it.
+        said=[Said(kind="data_end", value="2025-10-21", quote="데이터가 2025-10-21까지만 있어")],
     )
     read = Read(knowledge_version=1, tables=[ReadTable(id="shop.header", label="header")])
     first = given([["3"]], [note("text", text=wrong)], "queryspec").model_copy(
@@ -351,22 +355,26 @@ def test_the_data_s_end_is_measured_on_the_tables_the_answer_read(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("question", "n"),
+    ("question", "written", "n"),
     [
-        ("최근 주문한 공급사는 몇 곳?", 30),  # no length: the one reading
-        ("최근에 들어온 주문 수", 30),
-        ("recent orders by vendor", 30),
-        ("최근 7일 주문 수", 7),  # a length said is its own
-        ("최근 일주일 주문 수", 7),
-        ("최근 3개월 주문 수", None),
+        # No length: the one reading, whatever n the writer wrote without the question's
+        # words for it (2026-12-03, hardcoding audit A26: the writer says the length's
+        # words, no list of them is matched).
+        ("최근 주문한 공급사는 몇 곳?", ("last_n_days", None, None), 30),
+        ("최근에 들어온 주문 수", ("last_n_days", 7, "7일"), 30),
+        ("recent orders by vendor", ("last_n_months", None, None), 30),
+        ("최근 7일 주문 수", ("last_n_days", 7, "7일"), 7),  # a length said is its own
+        ("최근 일주일 주문 수", ("last_n_days", 7, "일주일"), 7),
+        ("최근 3개월 주문 수", ("last_n_months", 3, "3개월"), None),
+        ("최근 2주 주문 수", ("last_n_days", 14, None), None),  # stored before its words
     ],
 )
-def test_a_bare_recent_is_read_as_one_length_said(question, n):
+def test_a_bare_recent_is_read_as_one_length_said(question, written, n):
     from core.query.relative_days import RECENT_DAYS, bare_recent
     from core.query.spec import Measure, QuerySpec, RelativePeriod
 
-    asked = RelativePeriod(relative="last_n_months", n=3) if n is None else None
-    asked = asked or RelativePeriod(relative="last_n_days", n=7)
+    kind, length_n, length = written
+    asked = RelativePeriod(relative=kind, n=length_n, length=length)
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(table="shop.orders", aggregation="count", label="n")],
@@ -503,7 +511,9 @@ def test_audit_timestamps_never_supply_the_implicit_data_clock():
 
     known, _ = _licences("direct", measures=False)
     [licences] = known.tables
-    audit = ColumnKnowledge(name="last_update", type="timestamp", role="time")
+    audit = ColumnKnowledge(
+        name="last_update", type="timestamp", role="time", time_sense="record_keeping"
+    )
     only_audit = licences.model_copy(update={"columns": [audit]})
     metric = known.metrics[0].model_copy(update={"time_column": "last_update"})
     assert clock_column([metric], only_audit) is None
@@ -531,12 +541,22 @@ def test_a_recounts_reason_shown_drops_the_first_readings_outcome():
         newest_date="2025-09-21",
         earliest_date="2011-04-16",
     )
+    from core.query.said import Said
+
     first = (
         "'활성 공급사' 정의에 따라 활성 여부=true인 공급업체를 셉니다. "
         "오늘 기준 최근 6개월에는 데이터가 없어 결과가 0일 수 있습니다."
     )
+    # What the model says of its first reading's outcome (said.py), quoted.
+    outcome = [
+        Said(
+            kind="first_reading",
+            quote="오늘 기준 최근 6개월에는 데이터가 없어 결과가 0일 수 있습니다",
+        ),
+        Said(kind="first_reading", quote="오늘 기준 최근 6개월 주문이 있는 공급사"),
+    ]
     spec = QuerySpec(
-        answerable=True, reason=first,
+        answerable=True, reason=first, said=outcome,
         measures=[Measure(table="shop.orders", column="vendor_id", aggregation="count_distinct",
                           label="활성 공급사 수")],
         period_relative=RelativePeriod(relative="last_n_months", n=6),

@@ -2,17 +2,20 @@
 with no key between them, where a breakdown by one reads as the other.
 """
 
+from collections import defaultdict
+
 from pydantic import BaseModel
 
 from core.analysis.link_columns import Column
 from core.analysis.link_keys import _integer
 from core.analysis.link_relationships import Relationship
 
-# Words that say what kind of column it is, not what it holds: sharing one names nothing.
-_KIND_WORDS = frozenset(
-    {"id", "cd", "code", "type", "yn", "nm", "name", "dt", "date", "no", "key", "flag", "div"}
-)
 AXIS_MAX_VALUES = 200
+# A word the column names of this share of the schema's tables hold, KIND_TABLES of them at
+# least, says what kind of column it is (type, code, name, flag), not what it holds:
+# sharing one names nothing (kind_words).
+KIND_SHARE = 0.3
+KIND_TABLES = 3
 AXIS_OVERLAP = 0.6
 
 
@@ -27,15 +30,35 @@ class Axis(BaseModel):
     overlap: float
 
 
-def _words(name: str) -> set[str]:
-    return {w for w in name.lower().split("_") if w and w not in _KIND_WORDS}
+def _name_words(name: str) -> set[str]:
+    return {w for w in name.lower().split("_") if w}
+
+
+def kind_words(columns: list[Column]) -> frozenset[str]:
+    """The words of column names the schema writes in many of its tables (KIND_SHARE,
+    KIND_TABLES): what kind of column each is (status_cd, country_cd; event_type,
+    item_type), measured from the schema's own names, in whatever language they are."""
+    tables: dict[str, set[str]] = defaultdict(set)
+    for c in columns:
+        for word in _name_words(c.name):
+            tables[word].add(c.table_id)
+    count = len({c.table_id for c in columns})
+    return frozenset(
+        w for w, held in tables.items() if len(held) >= max(KIND_TABLES, KIND_SHARE * count)
+    )
 
 
 def shared_axes(columns: list[Column], relationships: list[Relationship]) -> list[Axis]:
     """Columns of two tables that hold the same small set of values and whose names
-    share a word (channel, acquisition_channel): where figures of the two tables meet, a
-    breakdown by one reads as the other. Keys and joined columns are not axes; the
-    values are the profile's, so nothing is queried."""
+    share a word (channel, acquisition_channel), not one many tables' names hold
+    (kind_words): where figures of the two tables meet, a breakdown by one reads as the
+    other. Keys and joined columns are not axes; the values are the profile's, so
+    nothing is queried."""
+    kinds = kind_words(columns)
+
+    def _words(name: str) -> set[str]:
+        return _name_words(name) - kinds
+
     joined = {
         frozenset({(r.child_table, p.child), (r.parent_table, p.parent)})
         for r in relationships

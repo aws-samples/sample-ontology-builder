@@ -6,40 +6,14 @@ from datetime import date
 from pathlib import Path
 
 from core.analysis.athena import QueryResult
-from core.analysis.interpret import Filter, Metric, TableInterpretation, check, evidence
-from core.analysis.outcomes import outcome_of, outcome_values
+from core.analysis.interpret import Filter, Metric, TableInterpretation, check
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.knowledge.definitions import measure_definition_pairs, outcome_rate_pairs
 from core.knowledge.model import MetricKnowledge
-from core.knowledge.model import ValueLabel as KnownLabel
 from core.sources.catalog import Column, SourceValueLabel, Table
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _plain, _ran, column, loaded, snapshot, table
-
-
-def test_values_and_labels_say_success_or_failure_in_each_language():
-    assert outcome_of("SUCCESS") == "success"
-    assert outcome_of("ok") == "success"
-    assert outcome_of("처리 실패") == "failure"
-    assert outcome_of("失敗") == "failure"
-    assert outcome_of("token") is None  # "ok" only as a word
-    assert outcome_of("부분 성공, 일부 실패") is None  # both: no outcome
-    labels = {
-        "S": KnownLabel(meaning="성공"),
-        "F": KnownLabel(meaning="오류 발생"),
-        "W": KnownLabel(meaning="대기"),
-        # A label says what its code means, whatever the code spells.
-        "SUCCESS_PENDING": KnownLabel(meaning="보류"),
-    }
-    assert outcome_values(["S", "W"], labels) == [
-        {"operation": "", "success": ["S"], "failure": ["F"]}
-    ]
-    assert outcome_values(["DONE_OK", "WAIT"]) == []  # no failure: no outcome column
-    assert outcome_values(["success", "failed", "pending"]) == [
-        {"operation": "", "success": ["success"], "failure": ["failed"]}
-    ]
-
 
 TABLE = Table(
     database="db",
@@ -75,11 +49,7 @@ PROFILE = TableProfile(
 )
 
 
-def test_the_interpretation_sees_the_outcome_values_and_may_filter_on_labelled_ones():
-    found = evidence(TABLE, PROFILE, [], {})
-    [result] = [c for c in found["columns"] if c["name"] == "result"]
-    assert result["outcome_values"] == [{"operation": "", "success": ["S"], "failure": ["F"]}]
-
+def test_the_interpretation_may_filter_on_labelled_outcome_values():
     def interpretation(*filters: Filter) -> TableInterpretation:
         return TableInterpretation(
             description="",

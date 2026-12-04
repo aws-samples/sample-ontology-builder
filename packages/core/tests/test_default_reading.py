@@ -17,7 +17,7 @@ from core.query.scope_choice import picked
 from core.query.terms import term_from_option
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_default_filter import DEVICES, ROWS, TICKETS, T, devices, knowing, ours
+from test_default_filter import DEVICES, ROWS, TICKETS, T, devices, every, knowing, ours
 from test_query import FakeModel
 from test_query_semantics import _ran, loaded
 
@@ -25,7 +25,11 @@ WHO = "user-scope-001"
 QUESTION = f"I am {WHO}. 서비스 svc-x의 디바이스 수"
 
 
-def _query(known, asked_as, rows=ROWS, question=QUESTION):
+# The intent's reading of words asking every customer (stated_scopes).
+ALL_CUSTOMERS = [every("고객사", "전체 고객사")]
+
+
+def _query(known, asked_as, rows=ROWS, question=QUESTION, scopes=()):
     database = loaded(known, rows)
     ran = []
 
@@ -40,7 +44,9 @@ def _query(known, asked_as, rows=ROWS, question=QUESTION):
         result = answer(
             question,
             known,
-            client=FakeModel(devices(asked_as=asked_as).model_dump(mode="json")),
+            client=FakeModel(
+                devices(asked_as=asked_as, scopes=list(scopes)).model_dump(mode="json")
+            ),
             model_id="fake",
             run_sql=run_sql,
             today=T,
@@ -505,10 +511,14 @@ def test_mixed_original_scopes_are_not_applied_globally_to_selected_children(for
     known = knowing()
     known.terms.append(_taught(known.terms[0], form, "all"))
     original = f"I am {WHO}. 우리 회사의 현황과 전체 고객사의 단말 수를 각각 알려줘."
+    # The intent reads every customer asked in the person's words (person_said).
     with asked_by_person(original):
-        ambiguous, _ = _query(known, WHO)
+        ambiguous, _ = _query(known, WHO, scopes=ALL_CUSTOMERS)
         all_rows, ran = _query(
-            known, WHO, question=f"I am {WHO}. 전체 고객사의 서비스 svc-x 단말 수"
+            known,
+            WHO,
+            question=f"I am {WHO}. 전체 고객사의 서비스 svc-x 단말 수",
+            scopes=ALL_CUSTOMERS,
         )
     assert ambiguous.status == "needs_clarification" and ambiguous.rows == []
     assert all_rows.status == "answered" and all_rows.rows == [["4"]]
@@ -522,7 +532,12 @@ def test_selected_child_explicit_all_scope_wins_over_parent_own_phrase(form):
     known = knowing()
     known.terms.append(_taught(known.terms[0], form, "all"))
     with asked_by_person(f"I am {WHO}. 우리 회사의 현황을 확인해 주세요."):
-        result, ran = _query(known, WHO, question=f"I am {WHO}. 전체 고객사의 서비스 svc-x 단말 수")
+        result, ran = _query(
+            known,
+            WHO,
+            question=f"I am {WHO}. 전체 고객사의 서비스 svc-x 단말 수",
+            scopes=ALL_CUSTOMERS,
+        )
     assert result.status == "answered" and result.rows == [["4"]]
     assert len(ran) == 1 and "c-001" not in ran[0]
 

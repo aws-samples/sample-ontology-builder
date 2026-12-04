@@ -69,6 +69,13 @@ class DocumentDefinition(BaseModel):
     # it ({"word", "metric"} or {"word", "definition"}). Read by no structure: a question
     # saying the word asks for each figure. Additive: absent, none.
     members: list[dict[str, str]] = Field(default=[], exclude_if=lambda v: not v)
+    # Its shape as the reading model said it (core.documents.model.StatementShape): it
+    # turns around what it lists (negated: None when no reading said its shape, an analysis
+    # before 2026-12-03, read as its words only), the items it lists, and the other word of
+    # the document it is the rest of. Additive: absent, unknown.
+    negated: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+    items: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    complement_of: str = Field(default="", exclude_if=lambda v: not v)
     # Why, by metric id, in the person's words (the card's and the note's).
     reasons: dict[str, str] = {}
     # The definition as a structure of the catalog (definition_structure), when read.
@@ -78,6 +85,11 @@ class DocumentDefinition(BaseModel):
     # names. A question saying its word is given the document's words (formulas). Additive:
     # absent, none.
     named: list[tuple[str, str]] = Field(default=[], exclude_if=lambda v: not v)
+    # Read by nothing else (no structure, metric, term, list), yet a definition the
+    # document states: a question saying its word is given its words, and asks back only
+    # what they leave undefined (2026-12-03: a trader class built on two figures the
+    # document does not define was asked back whole). Additive: absent, False.
+    read_as_words: bool = Field(default=False, exclude_if=lambda v: not v)
     # Its word (label) and meaning (description) in the project's other languages, from
     # the statement it was read from (prepared with the document's analysis: core.
     # documents.texts), for the words it holds now (their basis). Display only: no
@@ -312,7 +324,7 @@ def still_held(
             ]
             metrics = list(dict.fromkeys([*metrics, *now]))
             equivalent = [i for i in equivalent if i not in now]
-        if metrics or pending or d.terms or d.usable or d.named:
+        if metrics or pending or d.terms or d.usable or d.named or d.read_as_words:
             kept.append(
                 d.model_copy(
                     update={"metrics": metrics, "pending": pending, "equivalent": equivalent}
@@ -351,12 +363,13 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 
 
 def formulas(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefinition:
-    """`d` with the catalog's columns its words name (named), where nothing read it (no
+    """`d` read as the document's words (read_as_words), where nothing else read it (no
     structure, no metric or term of the data it is held against, no figures it lists): a
-    formula or a rule over columns the document writes out ("CCS equals (1 minus
-    FalsePosProb) times DecodeConf"), given a question saying its word as the document's
-    own words. A column named in more than three tables names none of them: a common name
-    (id, name, status) says which column nobody can tell."""
+    question saying its word is given them, a formula's or a class's alike ("CCS equals
+    (1 minus FalsePosProb) times DecodeConf"; "a trader whose OMI is over 30% and ..."),
+    and asks back only what they leave undefined. With the catalog's columns its words
+    name (named): a column named in more than three tables names none of them, a common
+    name (id, name, status) says which column nobody can tell."""
     if (
         d.structure
         or d.metrics
@@ -366,6 +379,7 @@ def formulas(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefi
         or d.members
         or not d.word
         or d.named
+        or d.read_as_words
     ):
         return d
     by_name: dict[str, list[tuple[str, str]]] = {}
@@ -377,15 +391,48 @@ def formulas(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefi
         places = by_name.get(said, [])
         if 0 < len(places) <= 3:
             named += [p for p in places if p not in named]
-    return d.model_copy(update={"named": named}) if named else d
+    if not d.meaning.strip():
+        return d
+    return d.model_copy(update={"named": named, "read_as_words": True})
+
+
+# The analysis of its document a definition was read in, as its citation names it
+# (document:{id}#analysis-{v}/segment-{n}).
+_ANALYSIS = re.compile(r"#analysis-(\d+)(?:/|$)")
+
+
+def _analysis(d: DocumentDefinition) -> int | None:
+    found = [int(m.group(1)) for c in d.citations if (m := _ANALYSIS.search(c))]
+    return max(found) if found else None
+
+
+def newest_readings(held: Sequence[DocumentDefinition]) -> list[DocumentDefinition]:
+    """Of one document's definitions of one word, those its newest analysis read: an
+    older analysis's reading of the same statement, its candidate still open, is that
+    document's word read before, not a second definition of it. Held beside the newer
+    one, the two worded apart were taken as two documents disagreeing and the word read
+    with neither (BIRD-Interact 2026-12-04: 25 to 60% of each project's document words
+    held so, a formula a question named answered as no definition at all). One of no
+    analysis cited stands as it is."""
+    newest: dict[tuple[str, str], int] = {}
+    for d in held:
+        if (v := _analysis(d)) is not None:
+            key = (d.document_id, _norm(d.word))
+            newest[key] = max(newest.get(key, v), v)
+    return [
+        d
+        for d in held
+        if (v := _analysis(d)) is None or v == newest[(d.document_id, _norm(d.word))]
+    ]
 
 
 def for_questions(
     snapshot: KnowledgeSnapshot | None, held: Sequence[DocumentDefinition]
 ) -> list[DocumentDefinition]:
     """The documents' definitions a question is read with: those still undecided, as the
-    knowledge now holds their metrics (still_held), and those adopted as terms (adopted)."""
-    return [*still_held(snapshot, held), *adopted(snapshot)]
+    knowledge now holds their metrics (still_held), each word of a document as its newest
+    analysis read it (newest_readings), and those adopted as terms (adopted)."""
+    return [*still_held(snapshot, newest_readings(held)), *adopted(snapshot)]
 
 
 def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> bool:
@@ -426,6 +473,10 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
         ):
             return False
     if not all(seen(table, column) for table, column in definition.named):
+        return False
+    if definition.read_as_words and not definition.named:
+        # The document's words alone, reading no column a scope can be checked against:
+        # no reader kept to part of the data is given a document's text.
         return False
     return all(m["metric"] in metrics for m in definition.members if m.get("metric"))
 

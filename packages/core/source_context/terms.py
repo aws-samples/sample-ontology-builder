@@ -1,6 +1,7 @@
 """Document term alternatives, keeping each definition's scope and evidence together."""
 
 import re
+from collections.abc import Sequence
 
 from pydantic import ValidationError
 
@@ -11,50 +12,28 @@ OTHER_DEFINITION = "\n\n다른 자료의 정의: "
 
 # A term's own spelling of several names: "X/Y", "X, Y", "X (Y)", "X · Y".
 _PARTS = re.compile(r"\s*(?:[/,;·|]|\(|\)|\uff08|\uff09)\s*")
-# A definition saying two names are one: "X와 Y는 같은 …", "X는 Y라고도 한다",
-# "X is also called Y", "X, also known as Y", "X (a.k.a. Y)".
-_SAME = [
-    re.compile(
-        r"(?P<a>[\w.\-]+?)\s*(?:와|과|및|하고)\s*(?P<b>[\w.\-]+?)\s*(?:은|는|이|가)\s*"
-        r"(?:서로\s*)?(?:같은|동일한|동일)"
-    ),
-    re.compile(r"(?P<a>[\w.\-]+?)\s*(?:은|는|을|를)\s*(?P<b>[\w.\-]+?)\s*(?:이)?라고도\s*"),
-    re.compile(
-        r"(?P<a>[\w.\-]+)\s*,?\s*(?:(?:is|are)\s+)?(?:also\s+)?"
-        r"(?:called|named|known\s+as|a\.k\.a\.?|aka)\s+(?P<b>[\w.\-]+)",
-        re.IGNORECASE,
-    ),
-]
-
-
 # A group or service value naming several: "A, B", "A; B".
 LISTED = re.compile(r"[,;\uff0c\u3001]")
 
-# A name said with the kind of thing it names ("X 서비스", "X service"): X is the name.
-_KINDS = re.compile(r"^(?P<name>.+?)\s+(?:서비스|그룹|service|group)$", re.IGNORECASE)
-
 
 def name_parts(text: str) -> list[str]:
-    """The names a term spells as one ("X/Y", "X (Y)", "X 서비스"), the whole first."""
+    """The names a term spells as one by its marks ("X/Y", "X (Y)"), the whole first."""
     parts = [p.strip() for p in _PARTS.split(text) if p.strip()]
-    named = [m["name"] for p in parts if (m := _KINDS.match(p))]
-    return list(dict.fromkeys([text.strip(), *parts, *named]))
+    return list(dict.fromkeys([text.strip(), *parts]))
 
 
-def aliases(term: str, description: str) -> list[str]:
-    """Other names of the term: its own parts, and the names a definition says are the
-    same as one of them (by token: "X/Y" is X, and "X와 Z는 같은 서비스" makes Z one)."""
+def aliases(term: str, synonyms: Sequence[str] = ()) -> list[str]:
+    """Other names of the term: its own parts ("X/Y": X, Y), and the names its definition
+    says are the same (the reading model's synonyms of the statement, materials.
+    with_statements: "X와 Z는 같은 서비스" makes Z one, "X 서비스" X)."""
     own = name_parts(term)
-    keys = {normalized(p) for p in own}
-    found = own[1:]
-    for pattern in _SAME:
-        for match in pattern.finditer(description):
-            a, b = match["a"].strip(" .-"), match["b"].strip(" .-")
-            if normalized(a) in keys and normalized(b) not in keys:
-                found.append(b)
-            elif normalized(b) in keys and normalized(a) not in keys:
-                found.append(a)
-    return list(dict.fromkeys(word for word in found if len(normalized(word)) >= 2))
+    keys = {normalized(own[0])}
+    found = [*own[1:], *synonyms]
+    return list(
+        dict.fromkeys(
+            word for word in found if len(normalized(word)) >= 2 and normalized(word) not in keys
+        )
+    )
 
 
 def scope_targets(words: list[str], collections: list[Collection]) -> list[str]:
@@ -119,7 +98,7 @@ def term_alternatives(materials: list[Material]) -> dict[str, list[TermChoice]]:
             word, definition = normalized(claim.term), normalized(claim.description)
             choices = grouped.setdefault(word, {})
             previous = choices.get(definition)
-            other_names = aliases(claim.term, claim.description)
+            other_names = aliases(claim.term, claim.synonyms)
             targets = [
                 *([claim.collection] if claim.collection in collections else []),
                 *scope_targets([claim.term, *other_names], list(collections.values())),

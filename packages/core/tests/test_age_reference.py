@@ -15,7 +15,7 @@ from core.analysis.interpret import Filter
 from core.knowledge.model import MetricKnowledge, TermKnowledge, TermRef
 from core.query.age_reference import age_reference
 from core.query.answer import answer
-from core.query.spec import AssumedTerm, Condition, Measure, Period, QuerySpec
+from core.query.spec import AssumedTerm, Condition, Measure, Period, QuerySpec, Stated
 
 PEOPLE = table(
     "h.people",
@@ -49,12 +49,21 @@ YEAR = Period(start=date(2025, 1, 1), end=date(2025, 12, 31), quote="2025년")
 ASKED = "65세 이상 환자의 2025년 방문 수는?"
 
 
-def spec(value, op="<=", col="born", **extra):
+def ages(*quotes: str, day: str | None = None) -> list[Stated]:
+    """The question's ages and tenures as the writer lists them, and the day said for them
+    (2026-12-03, hardcoding audit A30: the words are the writer's to read, never matched)."""
+    return [Stated(kind="age", quote=q) for q in quotes] + (
+        [Stated(kind="age_day", quote=day)] if day else []
+    )
+
+
+def spec(value, op="<=", col="born", said=("65세 이상",), **extra):
     return QuerySpec(
         answerable=True,
         measures=[Measure(metric=VISITS_COUNT.id, label="방문 수")],
         filters=[Condition(table="h.people", column=col, op=op, value=value)],
         period=YEAR,
+        stated=ages(*said),
         **extra,
     )
 
@@ -86,12 +95,12 @@ def test_every_run_gives_one_bound_whichever_day_the_model_counted_from():
         "1961-01-01"
     )
     # A range of ages ("65~74세") moves both ends; a tenure in years too.
-    ranged = spec(["1951-10-24", "1961-10-23"], op="between")
+    ranged = spec(["1951-10-24", "1961-10-23"], op="between", said=("65~74세",))
     assert bound(age_reference(KNOWN, ranged, "65~74세 환자의 2025년 방문 수", TODAY)[0]) == [
         "1951-01-01",
         "1960-12-31",
     ]
-    tenure = spec("2023-10-23", col="joined")
+    tenure = spec("2023-10-23", col="joined", said=("가입 3년 이상",))
     assert bound(age_reference(KNOWN, tenure, "가입 3년 이상 회원의 2025년 방문 수", TODAY)[0]) == (
         "2022-12-31"
     )
@@ -99,13 +108,15 @@ def test_every_run_gives_one_bound_whichever_day_the_model_counted_from():
 
 def test_a_day_the_question_or_the_knowledge_says_is_kept():
     written = spec("1961-10-23")
-    for question in (
-        "현재 65세 이상 환자의 2025년 방문 수",  # the question says its day
-        "2025년 방문 수",  # no age said
-        "3세대 환자의 2025년 방문 수",  # no age: a generation
+    for question, stated in (
+        ("현재 65세 이상 환자의 2025년 방문 수", ages("65세 이상", day="현재")),  # its day
+        ("2025년 방문 수", []),  # no age said
+        ("2025년 방문 수", ages("65세 이상")),  # an age listed the question does not say
+        ("3세대 환자의 2025년 방문 수", []),  # no age: a generation
     ):
-        found, said = age_reference(KNOWN, written, question, TODAY)
-        assert found == written and said == [], question
+        listed = written.model_copy(update={"stated": stated})
+        found, said = age_reference(KNOWN, listed, question, TODAY)
+        assert found == listed and said == [], question
     # No period: no period's last day to hold it on.
     unperiod = written.model_copy(update={"period": None})
     assert age_reference(KNOWN, unperiod, ASKED, TODAY) == (unperiod, [])
@@ -146,13 +157,13 @@ def test_a_date_the_question_states_is_never_moved():
     (moved, 2023-06-01 became 2023-01-01, one row none)."""
     asked = "가입 3년 이상 회원의 2025년 방문 중 가입일이 2023-06-01 이전인 수"
     for written in ("2023-06-01", "2023-06-01 00:00:00"):
-        stated = spec(written, op="<", col="joined")
+        stated = spec(written, op="<", col="joined", said=("가입 3년 이상",))
         assert age_reference(KNOWN, stated, asked, TODAY) == (stated, []), written
-    in_words = spec("2023-06-01", op="<", col="joined")
+    in_words = spec("2023-06-01", op="<", col="joined", said=("가입 3년 이상",))
     question = "가입 3년 이상 회원의 2025년 방문 중 2023년 6월 1일 전 가입자 수"
     assert age_reference(KNOWN, in_words, question, TODAY) == (in_words, [])
     # Beside it, the bound the model derived from "3년 이상" still moves.
-    both = spec("2023-10-23", col="joined").model_copy(
+    both = spec("2023-10-23", col="joined", said=("가입 3년 이상",)).model_copy(
         update={
             "filters": [
                 Condition(table="h.people", column="joined", op="<=", value="2023-10-23"),
@@ -169,10 +180,10 @@ def test_a_stated_day_in_any_bound_form_is_never_moved():
     moved with the tenure bound."""
     asked = "가입 3년 이상 회원의 2025년 방문 중 가입일이 2023-06-01까지인 수"
     for op, value in (("<", "2023-06-02"), ("<=", "2023-06-01")):
-        stated = spec(value, op=op, col="joined")
+        stated = spec(value, op=op, col="joined", said=("가입 3년 이상",))
         assert age_reference(KNOWN, stated, asked, TODAY) == (stated, []), op
     after = "가입 3년 이상 회원의 2025년 방문 중 2023년 6월 1일부터 가입한 수"
-    stated = spec("2023-05-31", op=">", col="joined")
+    stated = spec("2023-05-31", op=">", col="joined", said=("가입 3년 이상",))
     assert age_reference(KNOWN, stated, after, TODAY) == (stated, [])
 
 
@@ -189,6 +200,7 @@ def test_a_bound_of_one_figure_is_held_on_the_period_s_last_day_too():
             Measure(metric=VISITS_COUNT.id, label="65세 이상 방문 수", filters=[bound]),
         ],
         period=YEAR,
+        stated=ages("65세 이상"),
     )
     found, said = age_reference(KNOWN, written, asked, TODAY)
     assert found.measures[0].filters == []

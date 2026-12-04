@@ -39,6 +39,9 @@ FRESH_SECONDS = int(os.environ.get("KNORIA_ONTOP_FRESH_SECONDS", "30"))
 START_SECONDS = 90
 PREPARE_SECONDS = 85
 TRANSLATE_SECONDS = 55
+# How long a process's first repository initialization may take. Like a start, it is
+# the engine's own work, timed by the engine and not by the request that set it off.
+INITIALIZE_SECONDS = PREPARE_SECONDS
 # ReformulateController gets the repository connection (and initializes it) before
 # reformulating this query. It never executes the resulting SQL.
 READY_QUERY = "SELECT (1 AS ?ready) WHERE {}"
@@ -425,7 +428,12 @@ def _acquire(project: str, version: int, deadline: Deadline | None = None) -> Se
                     )
                 )
             stop(old, deadline)
-        fresh = start(project, version, deadline)
+        # The start has its own time (START_SECONDS), not the caller's: a caller that
+        # gives up mid-boot must not take the booted process down with it. On one task
+        # with more projects asked than engines, boots killed at their callers' deadlines
+        # (2026-12-03: 175 stops for 97 starts) took the CPU every other start needed.
+        # Callers queued behind it still wait within their own deadlines (`starting`).
+        fresh = start(project, version)
         with guard:
             fresh.leases = 1
             served[key] = fresh
@@ -529,7 +537,13 @@ def forward(target: Served, query: str, deadline: Deadline) -> tuple[int, bytes]
 
 
 def ensure_ready(target: Served, deadline: Deadline) -> bool:
-    """One repository initialization shared by prepare and ordinary translations."""
+    """One repository initialization shared by prepare and ordinary translations.
+
+    The caller's deadline bounds its wait for the initialization lock and, after it,
+    its answer. The initialization itself runs on INITIALIZE_SECONDS: one that fails
+    or overruns that is the engine's failure and retires it; a caller whose own budget
+    ran out meanwhile gets a timeout, and the next caller the initialized engine.
+    """
     with held(target.ready_lock, deadline):
         with guard:
             if target.retired or target.stopped or target.process.poll() is not None:
@@ -537,17 +551,19 @@ def ensure_ready(target: Served, deadline: Deadline) -> bool:
             if target.ready:
                 return True
         try:
-            status, _ = forward(target, READY_QUERY, deadline)
+            initializing = Deadline.after(INITIALIZE_SECONDS)
+            status, _ = forward(target, READY_QUERY, initializing)
             if status != 200:
                 raise RuntimeError(f"Ontop initialization returned HTTP {status}")
-            deadline.left()
+            initializing.left()
         except BaseException:
             with guard:
                 target.retired = True
             raise
         with guard:
             target.ready = True
-        return False
+    deadline.left()
+    return False
 
 
 def request_budget(form, prepare: bool) -> Deadline:

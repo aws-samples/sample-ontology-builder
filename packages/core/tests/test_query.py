@@ -3936,3 +3936,20 @@ def test_a_refusal_with_nothing_for_a_reader_is_said_in_the_readers_language():
     assert (
         result.message == "With the current knowledge and data, this question cannot be answered."
     )
+
+
+def test_a_reply_saying_more_than_the_word_keeps_the_person_s_words():
+    from core.query.spec import Clarification
+    from core.query.terms import term_from_text, with_words
+
+    asked = Clarification(term="NTM categories", question="What are NTM categories?")
+    said = "Strong when ratio < 0.0001. Only include signals with a ratio under 0.001."
+    read = FakeModel({"meaning": "NTM categories grade the bandwidth ratio."})
+    term = term_from_text(asked, said, SNAPSHOT, read, "m", source="", added_by="a")
+    # The reading, and every word of the reply it left out: the extra condition too.
+    assert term.meaning.startswith("NTM categories grade the bandwidth ratio.")
+    assert "Only include signals with a ratio under 0.001." in term.meaning
+    # A reading holding the reply whole is the reading alone; a reply of nothing, too.
+    assert with_words("한국", "한국") == "한국"
+    assert with_words("Korea", "  ") == "Korea"
+    assert with_words("", "only KR") == "only KR"

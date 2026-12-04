@@ -1,4 +1,4 @@
-import { Duration } from 'aws-cdk-lib';
+import { Duration, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import type { HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
 import {
   Alarm,
@@ -11,6 +11,8 @@ import {
   type IMetric,
 } from 'aws-cdk-lib/aws-cloudwatch';
 import { SnsAction } from 'aws-cdk-lib/aws-cloudwatch-actions';
+import { Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
+import { Key } from 'aws-cdk-lib/aws-kms';
 import type { IFunction } from 'aws-cdk-lib/aws-lambda';
 import { Topic } from 'aws-cdk-lib/aws-sns';
 import { EmailSubscription } from 'aws-cdk-lib/aws-sns-subscriptions';
@@ -67,7 +69,26 @@ export class Monitoring extends Construct {
     props: { email?: string; dashboardName: string; metricNamespace: string },
   ) {
     super(scope, id);
-    this.topic = new Topic(this, 'Alarms', { displayName: 'Knoria alarms' });
+    // Encrypted at rest with a key of its own (security review PSM SNS SSE, CKV_AWS_26):
+    // CloudWatch alarms cannot publish to a topic under the AWS managed key (alias/aws/sns),
+    // so this key lets CloudWatch, of this account only, make and read the data keys. The
+    // alarms are its only publishers. Deleted with the stack (30 days pending): nothing it
+    // encrypts outlives the topic.
+    const key = new Key(this, 'AlarmsKey', {
+      description: 'Knoria alarms topic encryption',
+      enableKeyRotation: true,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    key.addToResourcePolicy(
+      new PolicyStatement({
+        effect: Effect.ALLOW,
+        principals: [new ServicePrincipal('cloudwatch.amazonaws.com')],
+        actions: ['kms:Decrypt', 'kms:GenerateDataKey*'],
+        resources: ['*'],
+        conditions: { StringEquals: { 'aws:SourceAccount': Stack.of(this).account } },
+      }),
+    );
+    this.topic = new Topic(this, 'Alarms', { displayName: 'Knoria alarms', masterKey: key });
     if (props.email) this.topic.addSubscription(new EmailSubscription(props.email));
     this.action = new SnsAction(this.topic);
     this.dashboardName = props.dashboardName;

@@ -329,3 +329,37 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+class ReservedAppNames(BaseSettings):
+    """The brands an MCP client registering itself may not name its app by: a security
+    deny-list (no client passes for a pre-registered one), the deployment's to set
+    (KNORIA_MCP_RESERVED_APP_NAMES, _WORDS: comma-separated). Matched as their confusable
+    skeletons (knoria_mcp.oauth_names): `names` anywhere in an app's name, `words` as the
+    whole of it. Apart from Settings: an app's name is checked where no other setting is
+    read (a client's registration, its tests)."""
+
+    model_config = SettingsConfigDict(env_prefix="KNORIA_MCP_RESERVED_APP_")
+    names: Annotated[tuple[str, ...], NoDecode] = (
+        "Knoria",
+        "Amazon Quick",
+        "크노리아",
+        "노리아",
+        "아마존 퀵",
+        "クノリア",
+        "ノリア",
+        "アマゾンクイック",
+    )
+    words: Annotated[tuple[str, ...], NoDecode] = ("Quick", "퀵", "クイック")
+
+    @field_validator("names", "words", mode="before")
+    @classmethod
+    def _listed(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return tuple(name.strip() for name in value.split(",") if name.strip())
+        return value
+
+
+@lru_cache
+def reserved_app_names() -> ReservedAppNames:
+    return ReservedAppNames()

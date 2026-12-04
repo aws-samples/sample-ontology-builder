@@ -183,6 +183,28 @@ def test_not_picking_asks_the_model_nothing_and_links_by_names_and_bm25():
     assert "dw.sales" in linked.tables and linked.tokens == {}
 
 
+def test_a_term_the_person_taught_is_in_the_prompt_whatever_the_question_says():
+    """A word asked back may be one of a rule the question reads, not of the question
+    ("DSI" of "high-risk flows"): the definition the person replied with is kept in the
+    prompt's terms, with its tables, though the question never says it (seeds.taught;
+    2026-12-04, BIRD-Interact lite: cut, the question was refused for want of it)."""
+    from core.query.linking import link
+    from core.query.prompt_knowledge import detail
+
+    class Refuses:
+        def converse(self, **request):
+            raise AssertionError("the model was asked which tables")
+
+    question = "접속 로그 상위 5개"
+    plain = link(question, KNOWLEDGE, Refuses(), "m", pick=False)
+    assert "모바일 매출" not in {t.term for t in detail(KNOWLEDGE, plain.tables, question).terms}
+    linked = link(question, KNOWLEDGE, Refuses(), "m", pick=False, taught=["모바일 매출", "x"])
+    assert linked.seeds.terms == {"모바일 매출"}
+    assert "dw.sales" in linked.tables
+    shown = detail(KNOWLEDGE, linked.tables, question, seeds=linked.seeds)
+    assert [t.term for t in shown.terms] == ["모바일 매출"]
+
+
 def test_the_catalog_says_what_thing_a_key_column_is_and_each_join_s_cardinality():
     """The model reads the knowledge's concepts: a column that is the identity of its
     table's rows `is` the thing, one naming a thing the rows refer to is `of` it; the

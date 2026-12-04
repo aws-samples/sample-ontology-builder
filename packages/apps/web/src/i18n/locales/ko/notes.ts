@@ -343,6 +343,13 @@ export default {
     default_filter_lifted:
       "질문이 {{column}}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 정해 둔 '{{term}}'({{values}})을(를) 걸지 않았습니다.",
   },
+  told: {
+    number_unheld: "'{{term}}'의 정의가 말한 {{number}}이(가) SQL에 없습니다: {{words}}",
+    column_unread: "'{{term}}'의 정의가 가리키는 {{column}}을(를) SQL이 읽지 않았습니다.",
+    part_unheld:
+      "'{{term}}'의 정의 중 '{{words}}'을(를) 적용했다고 했지만 SQL에 {{missing}}이(가) 없습니다.",
+    declined: "'{{term}}'의 정의 중 '{{words}}'은(는) 적용하지 않았습니다: {{why}}",
+  },
   figure: {
     document_definition_used:
       "'{{word}}'은(는) 문서 '{{document}}'의 정의(자료 기준, 미승인)로 셌습니다: {{definition}}",
@@ -377,6 +384,7 @@ export default {
     named_month: '{{month}}월',
     named_day: '{{month}}월 {{day}}일',
     named_range: '{{month}}월 {{day}}일~{{to_month}}월 {{to_day}}일',
+    month_last_week: '{{month}}월 마지막 주',
     from_day: '{{day}}로부터 {{asked}}',
   },
   scan: {
@@ -426,6 +434,7 @@ export default {
       '첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다.',
     constant_figure_kept: '{{measure}}은(는) 모든 그룹에서 {{value}}(으)로 같습니다.',
     catalog_linked: '질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).',
+    asked_unshown: '질문이 보여 달라고 한 {{outputs}}을(를) 결과가 물은 대로 보이지 않습니다.',
     catalog_trimmed:
       '지식이 커서 질문에 싣는 카탈로그의 일부(값 표본, 동의어 등)를 줄여 보냈습니다.',
     prefix_read:

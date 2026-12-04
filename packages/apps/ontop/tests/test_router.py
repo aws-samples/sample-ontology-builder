@@ -609,7 +609,7 @@ class Clock:
         return self.now
 
 
-def test_one_prepare_budget_covers_version_lookup_queue_download_listen_and_probe(
+def test_a_prepare_budget_covers_its_lookup_and_queue_and_the_engine_times_its_own_start(
     router, monkeypatch
 ):
     clock = Clock()
@@ -649,17 +649,108 @@ def test_one_prepare_budget_covers_version_lookup_queue_download_listen_and_prob
     deadline = router.request_budget({}, True)
     with router.endpoint("p", 1, deadline, "prepare") as target:
         assert router.ensure_ready(target, deadline) is False
+    # The start's download and listen count from its own START_SECONDS, the first
+    # initialization from INITIALIZE_SECONDS; the caller's 85 s go on throughout.
     assert calls == [
         ("version", 85),
         ("queue", 80),
+        ("copy", 90),
+        ("copy", 80),
         ("copy", 70),
-        ("copy", 60),
-        ("copy", 50),
-        ("listen", 40),
-        ("probe", 30),
+        ("listen", 60),
+        ("probe", 85),
     ]
     assert deadline.left() == 10
     assert target.ready
+
+
+def booting(router, monkeypatch, clock, *, boot_seconds, probe_seconds=0, probe_status=200):
+    """A real start (download, spawn, listen) and probe, each taking `clock` time."""
+    spawned, probes = [], []
+
+    def run(command, **kwargs):
+        clock.now += boot_seconds / 4
+
+    def listen(port, process, deadline):
+        clock.now += boot_seconds / 4
+        deadline.left()
+
+    def forward(target, query, deadline):
+        assert query == router.READY_QUERY
+        probes.append(target)
+        clock.now += probe_seconds
+        deadline.left()
+        return probe_status, b"ready"
+
+    def popen(*_args, **_kwargs):
+        spawned.append(Process())
+        return spawned[-1]
+
+    monkeypatch.setattr(router.time, "monotonic", clock)
+    monkeypatch.setattr(router, "check_version", lambda *_: None)
+    monkeypatch.setattr(router.subprocess, "run", run)
+    monkeypatch.setattr(router.subprocess, "Popen", popen)
+    monkeypatch.setattr(router, "wait_until_listening", listen)
+    monkeypatch.setattr(router, "forward", forward)
+    return spawned, probes
+
+
+def prepared(router, deadline):
+    with router.endpoint("p", 1, deadline, "prepare") as target:
+        return target, router.ensure_ready(target, deadline)
+
+
+def test_a_caller_that_gives_up_mid_boot_leaves_the_booted_engine_to_the_next(router, monkeypatch):
+    # 2026-12-03: questions of more projects than engines at once. A boot of 10 to 35 s
+    # behind other starts outlived its prepare's budget and was killed, and the next
+    # question of that project booted it again: every such question said "mapping
+    # preparation was not confirmed" while the version itself was fine.
+    clock = Clock()
+    spawned, probes = booting(router, monkeypatch, clock, boot_seconds=20)
+    with pytest.raises(TimeoutError):
+        prepared(router, router.Deadline.after(10))
+    engine = router.served["p", 1]
+    assert len(spawned) == 1 and not spawned[0].stopped
+    assert not engine.retired and not engine.ready and engine.leases == 0
+    assert router.ports.used == {engine.port: engine.reservation}
+    target, reused = prepared(router, router.Deadline.after(85))
+    assert target is engine and reused is False and engine.ready
+    assert len(spawned) == 1 and probes == [engine]
+
+
+def test_a_caller_that_gives_up_mid_initialization_leaves_the_engine_initialized(
+    router, monkeypatch
+):
+    clock = Clock()
+    spawned, probes = booting(router, monkeypatch, clock, boot_seconds=4, probe_seconds=20)
+    with pytest.raises(TimeoutError):
+        prepared(router, router.Deadline.after(10))
+    engine = router.served["p", 1]
+    assert engine.ready and not engine.retired and not spawned[0].stopped
+    assert prepared(router, router.Deadline.after(85)) == (engine, True)
+    assert len(spawned) == 1 and probes == [engine]
+
+
+def test_an_initialization_beyond_the_engines_own_time_retires_it(router, monkeypatch):
+    clock = Clock()
+    pending = reapers(router, monkeypatch)
+    spawned, _ = booting(
+        router, monkeypatch, clock, boot_seconds=4, probe_seconds=router.INITIALIZE_SECONDS + 1
+    )
+    with pytest.raises(TimeoutError):
+        prepared(router, router.Deadline.after(200))
+    finished(pending)
+    assert spawned[0].stopped and not router.served and not router.ports.used
+
+
+def test_a_boot_beyond_the_engines_own_time_is_reaped(router, monkeypatch):
+    clock = Clock()
+    pending = reapers(router, monkeypatch)
+    spawned, probes = booting(router, monkeypatch, clock, boot_seconds=router.START_SECONDS + 4)
+    with pytest.raises(TimeoutError):
+        prepared(router, router.Deadline.after(200))
+    finished(pending)
+    assert spawned[0].stopped and not probes and not router.served and not router.ports.used
 
 
 def test_startup_lock_wait_respects_the_budget_before_reserving_capacity(router, monkeypatch):
