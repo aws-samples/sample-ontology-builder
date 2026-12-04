@@ -112,6 +112,12 @@ class ColumnMeaning(BaseModel):
     label: str = Field(description="짧은 한국어 이름")
     description: str = Field(description="한국어 설명. 근거가 없는 추측은 쓰지 않는다")
     role: ColumnRole
+    name_of: str | None = Field(
+        default=None,
+        description="이 컬럼의 값이 개체 하나를 부르는 이름(이름·제목)일 때만: 그 같은 개체를 "
+        "가리키는 이 테이블의 식별자 컬럼. 행이 가리키는 다른 대상(행의 담당자, 행이 속한 "
+        "조직·장소 등)의 이름은 이 행의 개체 이름이 아니므로 null",
+    )
     synonyms: list[str] = Field(default=[], description="사용자가 이 컬럼을 부를 만한 다른 말")
     unit: str | None = Field(
         default=None, description="값의 단위. 출처 설명이나 값이 말해 줄 때만, 모르면 null"
@@ -468,6 +474,7 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
                 for s in meaning.source_values
                 if not definitions(described, s.value)
             ]
+        known(f"column {meaning.column}", meaning.name_of)
         if meaning.exclusion_scope is not None and meaning.excludes_rows_when is None:
             issues.append(
                 Issue(where=f"column {meaning.column}", problem="제외 값 없이 제외 범위만 있음")

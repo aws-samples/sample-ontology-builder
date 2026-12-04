@@ -823,6 +823,10 @@ def _one(
         else _dimension(snapshot, spec, base, i, d, reading)
         for i, d in enumerate(spec.dimensions)
     )
+    # A name the answer shows as a breakdown of its own (an artifact's name asked beside
+    # its id) is shown once, as asked: not again as the key's name.
+    broken_down = {d.column for d in dimensions if d.grain is None and not d.bins}
+    dimensions = tuple(replace(d, name=None) if d.name in broken_down else d for d in dimensions)
     # A condition on the periods' table chooses the periods (definition table during), not the rows.
     filters = tuple(
         (f"filters[{i}]", _condition(snapshot, base, c, field=f"filters.{i}"))
