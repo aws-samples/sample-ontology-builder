@@ -19,7 +19,8 @@ export type AthenaGlueConfig = AthenaGlueAccess & {
   output_location: string;
 };
 
-export type ColumnType = 'string' | 'bigint' | 'double' | 'boolean' | 'date' | 'timestamp';
+export type ColumnType =
+  'string' | 'bigint' | 'decimal' | 'double' | 'boolean' | 'date' | 'timestamp';
 
 export type CsvColumn = { name: string; type: ColumnType; source_name: string };
 

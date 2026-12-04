@@ -453,6 +453,7 @@ export default {
     type: {
       string: '문자열',
       bigint: '정수',
+      decimal: '소수(정확한 값)',
       double: '실수',
       date: '날짜',
       timestamp: '일시',

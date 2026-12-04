@@ -22,6 +22,7 @@ from core.knowledge.sql import row_rules, without_hidden_rules
 from core.query.column_schema import unknown_schema
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.exact_numbers import exact_numbers
 from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
 from core.query.notes import note, plain, texts
@@ -284,6 +285,10 @@ def sparql_path(
             # checked against; the rules may read the columns they read, no more.
             hidden = any(row_rules(snapshot, t).hidden for t in expanded.tables)
             checked = expand(sql, without_hidden_rules(snapshot), asked).sql if hidden else None
+            # Compared and ordered unrounded, rounded as decimals (exact_numbers): Ontop
+            # writes the rounding SPARQL asks wherever the variable is read.
+            expanded = replace(expanded, sql=exact_numbers(expanded.sql, snapshot))
+            checked = exact_numbers(checked, snapshot) if checked is not None else None
         except ExpandError as error:
             return PathAnswer(
                 status="failed",

@@ -462,6 +462,7 @@ export default {
     type: {
       string: '文字列',
       bigint: '整数',
+      decimal: '小数(正確な値)',
       double: '実数',
       date: '日付',
       timestamp: '日時',

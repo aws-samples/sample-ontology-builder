@@ -37,12 +37,17 @@ from application.projects.source_store import (
 from core.analysis.athena import QueryFailed
 from core.sources import json_sql
 from core.sources.csv_files import (
+    CsvTableSpec,
+    Decimals,
     as_text,
     ctas_sql,
+    decimal_shape_sql,
+    decimal_types,
     groups_thousands,
     leading_zero_rows_sql,
     lossy_rows_sql,
     raw_table_ddl,
+    retyped,
 )
 from core.sources.json_files import JsonManifest
 
@@ -84,6 +89,9 @@ class ImportResult(BaseModel):
     # Number columns imported as text: every value they would lose was a code with a
     # leading zero (core.sources.csv_files.leading_zero_rows_sql).
     text_columns: list[str] = []
+    # Decimal columns imported as doubles: a value further down writes an exponent
+    # (core.sources.csv_files.decimal_types).
+    double_columns: list[str] = []
 
 
 class CsvUploadRepository(Protocol):
@@ -233,9 +241,17 @@ class CsvImportPipeline:
             source.project_id,
         )
         try:
-            spec = table.spec
             grouped = groups_thousands(table.delimiter)
-            lossy = self._counts(lossy_rows_sql(database, raw_table, spec, grouped=grouped), source)
+            spec, decimals = self._decimals(database, raw_table, table.spec, grouped, source)
+            measured = [
+                c.name
+                for c, was in zip(spec.columns, table.spec.columns, strict=True)
+                if c.type != was.type
+            ]
+            lossy = self._counts(
+                lossy_rows_sql(database, raw_table, spec, grouped=grouped, decimals=decimals),
+                source,
+            )
             codes: list[str] = []
             if lossy:
                 zeros = self._counts(leading_zero_rows_sql(database, raw_table, spec), source)
@@ -262,6 +278,7 @@ class CsvImportPipeline:
                     spec,
                     self.warehouse.location(data_prefix),
                     grouped=grouped,
+                    decimals=decimals,
                 ),
                 source.project_id,
             )
@@ -272,7 +289,25 @@ class CsvImportPipeline:
         finally:
             self.warehouse.drop_table(database, raw_table)
             self.warehouse.delete_prefix(raw_prefix)
-        return ImportResult(table_name=table.table_name, status="ready", text_columns=codes)
+        kinds = {c.name: c.type for c in spec.columns}
+        return ImportResult(
+            table_name=table.table_name,
+            status="ready",
+            text_columns=sorted({*codes, *(n for n in measured if kinds[n] == "string")}),
+            double_columns=[n for n in measured if kinds[n] == "double"],
+        )
+
+    def _decimals(
+        self, database: str, raw_table: str, spec: CsvTableSpec, grouped: bool, source: Source
+    ) -> tuple[CsvTableSpec, Decimals]:
+        """The spec as the whole file's numbers fit it, and each decimal column's precision
+        and scale (core.sources.csv_files.decimal_types)."""
+        sql = decimal_shape_sql(database, raw_table, spec, grouped=grouped)
+        if not sql:
+            return spec, {}
+        result = self.warehouse.query(sql, source.project_id)
+        row = result.rows[0] if result.rows else []
+        return decimal_types(spec, dict(zip(result.columns, row, strict=False)))
 
     def _counts(self, sql: str | None, source: Source) -> dict[str, int]:
         """The per-column counts of one count_if row, the nonzero ones."""
@@ -380,7 +415,10 @@ class CsvImportPipeline:
                     "status": results[t.table_name].status,
                     "error": results[t.table_name].error,
                     "lossy_rows": results[t.table_name].lossy_rows,
-                    "spec": as_text(t.spec, results[t.table_name].text_columns),
+                    "spec": retyped(
+                        as_text(t.spec, results[t.table_name].text_columns),
+                        dict.fromkeys(results[t.table_name].double_columns, "double"),
+                    ),
                     "imported_at": now,
                 }
             )

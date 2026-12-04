@@ -56,6 +56,7 @@ from core.query.data_availability import shown_availability
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.direct_order import UnprovedOrder, calculation_hash, prove_order
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.exact_numbers import exact_numbers
 from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
@@ -641,6 +642,10 @@ def answer_directly(
             # refused before execution rather than returned with a warning.
             if missed := unapplied_defaults(snapshot, question, logical, sql):
                 raise Unfiltered(required_conditions(snapshot, missed))
+            # Compared and ordered unrounded, rounded as decimals, divided as fractions
+            # (exact_numbers); after the checks of what the writer wrote, before the
+            # window binds the SQL that runs.
+            sql = exact_numbers(sql, snapshot)
             base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
             # The display transform reads the original GROUP BY lineage. A latest
             # window wraps that query, without changing its output values.
