@@ -6,13 +6,17 @@ from core.sources.csv_files import (
     CsvColumn,
     CsvFormatError,
     CsvTableSpec,
+    HeaderChanged,
     as_text,
     ctas_sql,
+    held_type,
     infer_type,
     leading_zero_rows_sql,
     lossy_rows_sql,
     preview,
     raw_table_ddl,
+    reimported_spec,
+    retyped,
     safe_identifier,
 )
 
@@ -317,3 +321,46 @@ def test_a_decimal_column_is_not_cast_before_its_digits_are_measured():
     spec = CsvTableSpec(table_name="t", columns=[CsvColumn(name="x", type="decimal")])
     with pytest.raises(ValueError):
         ctas_sql("db", "raw", "t", spec, "s3://x/")
+
+
+ROW = b"id,price,rate,code,day\n1,12.50,1e-3,0042,2026-01-01\n2,3.5,2e-3,0043,2026-01-02\n"
+
+
+def test_a_file_read_again_turns_only_its_doubles_into_the_decimals_it_writes():
+    fresh = preview(ROW, "t.csv").spec
+    assert [c.type for c in fresh.columns] == ["bigint", "decimal", "double", "string", "date"]
+    # As an import before exact numbers kept it, a person's choices in it: the price a
+    # double, the code a number, the day text.
+    kept = retyped(
+        fresh.model_copy(update={"table_name": "prices"}),
+        {"price": "double", "code": "bigint", "day": "string"},
+    )
+
+    again = reimported_spec(kept, fresh)
+
+    assert again.table_name == "prices"
+    assert [(c.name, c.type) for c in again.columns] == [
+        ("id", "bigint"),
+        ("price", "decimal"),
+        ("rate", "double"),
+        ("code", "bigint"),
+        ("day", "string"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "header", [b"id,cost,rate,code,day", b"id,rate,price,code,day", b"id,price,rate,code"]
+)
+def test_a_file_read_again_whose_columns_changed_is_refused(header):
+    kept = preview(ROW, "t.csv").spec
+    fresh = preview(header + b"\n1,2.5,3.5,4,5\n", "t.csv").spec
+
+    with pytest.raises(HeaderChanged, match="컬럼이 처음 가져온 때와 다릅니다"):
+        reimported_spec(kept, fresh)
+
+
+def test_a_catalog_type_is_read_as_the_column_type_it_holds():
+    assert held_type("decimal(12,2)") == "decimal"
+    assert held_type("DOUBLE") == "double"
+    assert held_type("varchar(20)") == "string"
+    assert held_type("array<string>") is None

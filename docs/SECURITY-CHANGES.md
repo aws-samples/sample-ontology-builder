@@ -213,3 +213,9 @@
   - 접두어마다 접근 로그 객체가 생기는지 본다(S3 서버 접근 로그는 몇 시간 늦게 올 수 있다). `aws s3api get-bucket-logging`으로 ManagedConnections 버킷의 `connections/`도 본다.
   - 알람 하나를 `aws cloudwatch set-alarm-state`로 ALARM으로 바꾼 뒤, 토픽의 `NumberOfMessagesPublished`가 늘고 `NumberOfNotificationsFailed`가 0인지 본다.
 - **되돌리기**: 이 커밋 이전 App·Data·Ontop으로 배포(`rollback-to`). AccessLogs 버킷은 RETAIN이라 남는다.
+
+### 2026-12-04 — CSV 테이블 다시 가져오기(타입만 바뀌는 재가져오기)
+
+- **보안 diff (Knoria-App)**: `CsvCatalog` 정책(API 역할과 worker 역할)에 `glue:UpdateTable` 하나를 더한다. 리소스는 그대로(이 계정·리전의 catalog, CSV DB 접두어(`names.csvDatabasePrefix`)의 `database/…*`, `table/…*/*`)라서 Knoria가 만든 CSV·파일 소스 DB의 테이블만 바꿀 수 있다. 고객 DB, 복사본(`kcopy_*`), 고객 역할 신뢰는 바뀌지 않는다. 다른 액션도 더하지 않는다. 이유: `POST .../csv-tables/reimport`가 테이블을 옆에 새로 만든 뒤(`{name}__next_{run}` CTAS) 원래 테이블의 열·위치를 Glue 변경 한 번으로 바꾼다(`csv_warehouse.replace_table`). 그래서 질문은 바뀌기 직전까지 옛 테이블을 읽고, 실패하면 옛 테이블이 그대로 남는다. DeleteTable 다음에 CreateTable을 하면 그 사이에 테이블이 없는 순간이 생기므로 쓰지 않는다. docs/aws-calls.txt에 `glue UpdateTable | glue:UpdateTable | worker api` 줄을 넣었다. 인프라 테스트가 이 줄을 실행하는 역할마다 그 액션이 있는지 확인한다.
+- **확인**: 배포 뒤 임시 CSV 프로젝트 하나에서 재가져오기를 실행하고, 원래 테이블 이름의 Glue 열 타입이 `decimal(p,s)`로 바뀌었는지, `__next_` 테이블이 남지 않았는지 본다.
+- **되돌리기**: 이 커밋 이전 App으로 배포(`rollback-to`). 이미 바뀐 테이블은 새 타입으로 남는다(데이터는 같은 파일에서 다시 만든 것이다).

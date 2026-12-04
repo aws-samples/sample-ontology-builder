@@ -84,6 +84,7 @@ from application.documents.document_translation import DocumentTranslation
 from application.documents.web_sources import WebSources, tier_readings
 from application.install_names import install_names
 from application.knowledge.candidate_texts import CandidateTexts
+from application.knowledge.column_types import ColumnTypes
 from application.knowledge.display_texts import TextPreparer
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
@@ -97,7 +98,7 @@ from application.knowledge.knowledge_store import (
 )
 from application.knowledge.metric_readings import MetricReadings
 from application.knowledge.review_lifecycle import attach_review_lifecycle
-from application.knowledge.translation import TRANSLATE_ROUNDS, Translation
+from application.knowledge.translation import TRANSLATE_ROUNDS, Translation, after_publish
 from application.projects.csv_import import CsvImportPipeline
 from application.projects.json_import import JsonPreparation
 from application.projects.project_deletion import (
@@ -364,6 +365,19 @@ def _csv_import() -> CsvImportPipeline:
         default_budget_bytes=settings.analysis_budget_bytes,
         context_ready=lambda source: _context().capture_ready(source),
         context_pin=lambda run: _context().pin(run),
+        # A re-import's new column types, published as a version of their own; its graph
+        # loaded and its other languages' words started after it, as a person's change.
+        column_types=ColumnTypes(
+            _knowledge(),
+            S3ArtifactStore(settings.artifact_bucket),
+            after_publish(
+                graph_loader(settings.graph_loader_function_name),
+                _start_translation,
+                lambda project_id: knowledge_languages(
+                    DynamoProjectRepository(settings.table_name), project_id
+                ),
+            ),
+        ),
     )
 
 

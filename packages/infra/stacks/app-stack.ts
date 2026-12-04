@@ -893,6 +893,9 @@ export class AppStack extends Stack {
             'glue:DeleteTable',
             'glue:GetTable',
             'glue:GetTables',
+            // A CSV table imported again takes its new files and types in one catalog
+            // change (csv_warehouse.replace_table): the old one is read until then.
+            'glue:UpdateTable',
             // A query naming a partition's values reads it by GetPartition, not
             // GetPartitions (a copy's first analysis was refused without it).
             'glue:GetPartition',

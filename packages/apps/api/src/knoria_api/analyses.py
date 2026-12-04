@@ -64,6 +64,10 @@ def start_analysis(
 ) -> AnalysisRun:
     require(projects, project_id, principal.sub, Role.EDITOR)
     source = source_or_404(sources, project_id, source_id)
+    if source.status == "importing":
+        # Its import starts the analysis it needs, or (imported again) keeps the knowledge
+        # it has: a run of the catalog before it would publish the tables as they were.
+        raise HTTPException(409, "이 소스의 파일을 가져오는 중입니다. 끝난 뒤 다시 시도해 주세요.")
     try:
         return start_run(
             runs, starter, source, default_budget, pin_context=request.app.state.source_context.pin

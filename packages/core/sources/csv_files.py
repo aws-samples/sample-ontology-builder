@@ -9,7 +9,7 @@ import io
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -351,6 +351,45 @@ def retyped(spec: CsvTableSpec, types: Mapping[str, ColumnType]) -> CsvTableSpec
             ]
         }
     )
+
+
+class HeaderChanged(ValueError):
+    """A file read again whose columns are not those of the table it became; the message
+    is shown to the user."""
+
+
+def reimported_spec(kept: CsvTableSpec, fresh: CsvTableSpec) -> CsvTableSpec:
+    """`kept` (a table imported before) as its file read again today proposes it (`fresh`,
+    the file's preview): the same table and column names, in the same order (else
+    HeaderChanged), and each column kept as a double a decimal where today's inference
+    reads its numbers as written. Every other column keeps the type it has: a person may
+    have chosen it, and a text, date or code column read anew as another kind would leave
+    the knowledge built on it (its role, joins, codes) wrong. The import measures the
+    decimals over the whole file, as it does any (decimal_types)."""
+    names = [c.name for c in kept.columns]
+    if [c.name for c in fresh.columns] != names:
+        raise HeaderChanged(
+            f"{kept.table_name}: 파일의 컬럼이 처음 가져온 때와 다릅니다 "
+            f"(전에는 {', '.join(names)})."
+        )
+    proposed = {c.name: c.type for c in fresh.columns}
+    return retyped(
+        kept,
+        {
+            c.name: proposed[c.name]
+            for c in kept.columns
+            if c.type == "double" and proposed[c.name] == "decimal"
+        },
+    )
+
+
+def held_type(glue_type: str) -> ColumnType | None:
+    """The column type a table's column holds, from the type its catalog declares
+    (decimal(12,2) is a decimal); None for one no CSV import writes."""
+    kind = glue_type.strip().lower().split("(", 1)[0]
+    if kind == "varchar":
+        return "string"
+    return kind if kind in get_args(ColumnType) else None  # type: ignore[return-value]
 
 
 def lossy_rows_sql(

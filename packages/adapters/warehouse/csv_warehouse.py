@@ -115,6 +115,21 @@ class AwsCsvWarehouse:
         with contextlib.suppress(self._glue.exceptions.EntityNotFoundException):
             self._glue.delete_table(DatabaseName=database, Name=table)
 
+    def replace_table(self, database: str, table: str, staging: str) -> str:
+        before = self._glue.get_table(DatabaseName=database, Name=table)["Table"]
+        made = self._glue.get_table(DatabaseName=database, Name=staging)["Table"]
+        self._glue.update_table(
+            DatabaseName=database,
+            TableInput={
+                "Name": table,
+                "TableType": made.get("TableType", "EXTERNAL_TABLE"),
+                "StorageDescriptor": made["StorageDescriptor"],
+                "PartitionKeys": made.get("PartitionKeys", []),
+                "Parameters": made.get("Parameters", {}),
+            },
+        )
+        return before.get("StorageDescriptor", {}).get("Location", "")
+
     def delete_prefix(self, prefix: str) -> None:
         """Every version and delete marker under `prefix`, gone for good (no old version is
         kept to have back): so a folder below the top level alone, never "" or a key's

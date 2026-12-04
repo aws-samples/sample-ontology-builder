@@ -537,6 +537,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/sources/{source_id}/csv-tables/reimport": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reimport Tables
+         * @description Import the source's tables again from their files with today's types, under the
+         *     same table and column names, keeping their knowledge (csv_reimport.py). 202 when an
+         *     import started, 200 when no table would change.
+         */
+        post: operations["reimport_tables_projects__project_id__sources__source_id__csv_tables_reimport_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/sources/{source_id}/csv-tables/{table_name}": {
         parameters: {
             query?: never;
@@ -6228,6 +6250,7 @@ export interface components {
             /** Imported At */
             imported_at?: string | null;
             json_input?: components["schemas"]["JsonImport"] | null;
+            replaces?: components["schemas"]["ReplacedTable"] | null;
         };
         /** CsvTableSpec */
         CsvTableSpec: {
@@ -12993,6 +13016,48 @@ export interface components {
              */
             reviewed: true;
         };
+        /** ReimportInput */
+        ReimportInput: {
+            /** Uploads */
+            uploads?: {
+                [key: string]: string;
+            };
+        };
+        /** ReimportOut */
+        ReimportOut: {
+            source: components["schemas"]["Source"];
+            /** Started */
+            started: boolean;
+            /** Knowledge Version */
+            knowledge_version?: number | null;
+            /** Tables */
+            tables: components["schemas"]["ReimportTable"][];
+        };
+        /**
+         * ReimportTable
+         * @description What a re-import does with one table.
+         */
+        ReimportTable: {
+            /** Table Name */
+            table_name: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "reimporting" | "unchanged" | "refused";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Columns
+             * @default {}
+             */
+            columns: {
+                [key: string]: "string" | "bigint" | "decimal" | "double" | "boolean" | "date" | "timestamp";
+            };
+        };
         /** RejectionList */
         RejectionList: {
             /** Items */
@@ -13217,6 +13282,24 @@ export interface components {
             key: string;
             /** Change Id */
             change_id: string;
+        };
+        /**
+         * ReplacedTable
+         * @description A table imported again (csv_reimport.py) as it stood: in the warehouse and the
+         *     knowledge until the new one is ready, and as it is kept when that one is not.
+         */
+        ReplacedTable: {
+            /** Upload Id */
+            upload_id: string;
+            /** File Name */
+            file_name: string;
+            spec: components["schemas"]["CsvTableSpec"];
+            /** Encoding */
+            encoding: string;
+            /** Delimiter */
+            delimiter: string;
+            /** Imported At */
+            imported_at?: string | null;
         };
         /** ReportPage */
         ReportPage: {
@@ -17467,6 +17550,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Source"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reimport_tables_projects__project_id__sources__source_id__csv_tables_reimport_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReimportInput"] | null;
+            };
+        };
+        responses: {
+            /** @description No table would change: none imported */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReimportOut"];
+                };
+            };
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReimportOut"];
                 };
             };
             /** @description Validation Error */
