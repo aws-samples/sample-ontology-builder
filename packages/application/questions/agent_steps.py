@@ -33,7 +33,13 @@ from application.questions.agent_models import (
     ToolCall,
     TurnStep,
 )
-from application.questions.agent_words import IDENTIFIER, leaks, names_read, tool_results
+from application.questions.agent_words import (
+    IDENTIFIER,
+    leaks,
+    names_read,
+    tool_results,
+    versions_read,
+)
 
 # The steps a turn keeps for its history ("과정 보기"): the most recent.
 MAX_STEPS = 64
@@ -748,7 +754,7 @@ def narrate_agent(
         for block in content
         if "text" in block and "toolUse" not in block
     ).strip()
-    if not said or leaks(said, names_read(turn.messages)):
+    if not said or leaks(said, names_read(turn.messages), versions_read(turn.messages)):
         return False
     if len(said) > MAX_SAID:
         said = said[: MAX_SAID - 1] + "…"

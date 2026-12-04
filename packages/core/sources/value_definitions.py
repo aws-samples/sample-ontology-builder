@@ -2,39 +2,22 @@
 
 Only delimited ``meaning: value`` / ``value = meaning`` entries are read. Prose,
 substrings of another code, and a model's generated description are not definitions.
-Unclassified assignments are retained conservatively during candidate discovery.
+What an entry's meaning is (a code, or no value at all) is the interpreting model's
+reading of it (`meanings`: interpret.ColumnMeaning.source_values, kept on the column's
+knowledge); an entry not read so is a code, retained conservatively during candidate
+discovery.
 This parser never confirms a normal code or an execution rule; value_semantics
 separates these extracted claims from scoped approvals.
 """
 
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 _SEPARATORS = re.compile(r"[,;\n|]|\s+/\s+")
-_ABSENCE = frozenset(
-    {
-        "값없음",
-        "값이없음",
-        "결측",
-        "결측값",
-        "미수집",
-        "해당없음",
-        "미입력",
-        "missing",
-        "missingvalue",
-        "novalue",
-        "notcollected",
-        "notapplicable",
-        "null",
-        "欠損",
-        "欠損値",
-        "値なし",
-        "未収集",
-        "該当なし",
-        "未入力",
-    }
-)
+# What a value the source assigns may mean that says it holds nothing: its rows are no
+# code's (value_semantics.Meaning, as the interpreting model read the assignment).
+ABSENT = frozenset({"missing", "not_collected", "not_applicable"})
 
 
 def _bare(value: str) -> str:
@@ -123,23 +106,19 @@ def definitions(description: str, value: str) -> tuple[str, ...]:
     return tuple(found)
 
 
-def defined_values(description: str) -> frozenset[str]:
+def defined_values(description: str, meanings: Mapping[str, str] | None = None) -> frozenset[str]:
     """Potential code literals from either orientation, even if a sample missed them.
 
     The join measurement retains their actual rows conservatively; these tokens are
     not inserted into the column's observed values.
     """
     values = {value for pair in assignments(description) for value in pair}
-    return frozenset(value for value in values if defined_code(description, value))
+    return frozenset(value for value in values if defined_code(description, value, meanings))
 
 
-def defined_code(description: str, value: str) -> bool:
-    """A source assignment that does not exclusively say absence.
-
-    Conflicting assignments also block the automatic proposal: the source must be
-    reviewed, rather than letting a frequency heuristic choose one meaning.
-    """
-    meanings = definitions(description, value)
-    return bool(meanings) and any(
-        re.sub(r"\s+", "", meaning).casefold() not in _ABSENCE for meaning in meanings
-    )
+def defined_code(description: str, value: str, meanings: Mapping[str, str] | None = None) -> bool:
+    """A source assignment not read as saying absence (`meanings`, by value: the
+    interpreting model's reading of the source's entries; a value it did not read is a
+    code). An assignment read as a conflict or not known stays a code: the source must
+    be reviewed, rather than letting a frequency heuristic choose one meaning."""
+    return bool(definitions(description, value)) and (meanings or {}).get(value) not in ABSENT

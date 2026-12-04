@@ -10,10 +10,13 @@ from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_va
 from pydantic.json_schema import SkipJsonSchema
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.asked_outputs import AskedOutput
 from core.query.column_schema import ColumnSchema, read_schema
 from core.query.notes import Note
 from core.query.read import Read
 from core.query.result_window import ResultWindow
+from core.query.said import Said
+from core.query.told_parts import ToldPart
 
 # What a path that writes its own query says it could not answer for want of: a word of
 # the question whose meaning (a formula, a threshold, which rows count) nothing it read
@@ -26,6 +29,7 @@ UNDEFINED_FIELD = (
     "속 말의 뜻(공식, 기준값, 가중치, 어떤 행을 세는지)이 카탈로그, 용어, 문서, 앞선 대화 "
     "어디에도 없음; (2) 질문이 필요로 하는 값을 저장한 컬럼은 없지만, 카탈로그의 컬럼으로 그 "
     "값을 얻는 방법이 있어 사용자가 정해야 함(예: 시간 순으로 몇 행 뒤의 값, 두 컬럼의 차이). "
+    "그런 뜻이나 방법을 스스로 지어내 답하지 말고 여기에 적어 되묻습니다. "
     "데이터 어디에도 없고 얻을 방법도 없거나, 조인이 없거나, 표현할 수 없는 계산이면 비웁니다"
 )
 
@@ -35,7 +39,7 @@ class Undefined(BaseModel):
     question: str = Field(
         description=(
             "그 조각(말의 뜻, 또는 그 값을 얻는 방법)을 사용자에게 되묻는 질문 한 문장, "
-            "reader_language가 있으면 그 언어로"
+            "질문한 언어로(reader_language가 있으면 그 언어)"
         )
     )
     options: list[str] = Field(
@@ -43,7 +47,7 @@ class Undefined(BaseModel):
         max_length=4,
         description=(
             "(2)일 때: 카탈로그의 컬럼으로 그 값을 얻는 방법들, 각각 한 줄(컬럼과 계산을 "
-            "말로), reader_language가 있으면 그 언어로. (1)이면 비움"
+            "말로), 질문한 언어로(reader_language가 있으면 그 언어). (1)이면 비움"
         ),
     )
 
@@ -61,9 +65,20 @@ class PathAnswer(BaseModel):
     rows: list[list[str | None]] = []
     notes: list[str] = []
     message: str = ""
+    # What its model's words (its reason, in `notes` or `message`) claim, quoted (said.py).
+    said: list[Said] = Field(default=[], exclude_if=lambda v: not v)
     failure_code: str = Field(default="", exclude_if=lambda v: not v)
     # Not answerable for want of these words' meanings (Undefined).
     undefined: list[Undefined] = Field(default=[], exclude_if=lambda v: not v)
+    # What the question asked the result to show, as the path's writer recorded it
+    # (asked_outputs.py); empty: nothing recorded. Of those, the ones its result does not
+    # show as asked, in the person's words: the answer says them, and a path with another
+    # after it passes the question on (answer._cascade).
+    outputs: list[AskedOutput] = Field(default=[], exclude_if=lambda v: not v)
+    unshown: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # The parts of the definitions in hand its writer says it applied, or not (told_parts):
+    # held to its SQL where the answer is assembled (answer._cascade).
+    told: list[ToldPart] = Field(default=[], exclude_if=lambda v: not v)
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
     # What it read (read.py), when it answered; None: not recorded.

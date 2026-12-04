@@ -309,7 +309,10 @@ def test_historical_refusal_precedes_refresh_execution_retry_and_later_paths(spe
     )
     assert result.status == "not_answerable"
     assert result.refusal.code == "membership.time"
-    assert "이력이 없어" in result.message
+    # Said in the question's language (refusals.SAID): the English questions in English.
+    assert ("이력이 없어" if question.startswith("당시") else "history is unavailable") in (
+        result.message
+    )
     assert "The current number is 12" not in result.message
     assert engine.calls == 1
 

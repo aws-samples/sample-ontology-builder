@@ -15,7 +15,7 @@ from core.analysis.interpret import Filter
 from core.knowledge.model import MetricKnowledge
 from core.knowledge.thresholds import parallel, with_parallel_readings, with_threshold_readings
 from core.query.metric_choice import threshold_choice
-from core.query.spec import Measure, QuerySpec
+from core.query.spec import Measure, QuerySpec, Stated
 
 TRIPS = table(
     "d.trips",
@@ -75,6 +75,23 @@ def spec():
     return QuerySpec(answerable=True, measures=[Measure(metric=OUT_RATE.id, label="지연 비율")])
 
 
+def said(written: QuerySpec, value: float, op: str, quote: str) -> QuerySpec:
+    """`written` with the number the intent read the question comparing each metric's
+    column with: listed once (QuerySpec.stated), each such measure holding its place
+    (Measure.stated)."""
+    number = Stated(kind="number", value=value, op=op, quote=quote)
+    place = len(written.stated)
+    return written.model_copy(
+        update={
+            "stated": [*written.stated, number],
+            "measures": [
+                m.model_copy(update={"stated": [*m.stated, place]}) if m.metric else m
+                for m in written.measures
+            ],
+        }
+    )
+
+
 def test_a_question_naming_no_side_is_asked_once_with_the_readings():
     data = known()
     by = {m.id: m for m in data.metrics}
@@ -83,9 +100,13 @@ def test_a_question_naming_no_side_is_asked_once_with_the_readings():
     _, asked = threshold_choice(data, spec(), "출발 지연된 운행 비율은?")
     assert asked is not None and len(asked.options) == 2
     assert all("출발" in o.label for o in asked.options)
-    out, asked = threshold_choice(data, spec(), "도착이 15분 넘게 지연된 운행 비율은?")
+    out, asked = threshold_choice(
+        data, said(spec(), 15, ">", "15분 넘게"), "도착이 15분 넘게 지연된 운행 비율은?"
+    )
     assert asked is None and by[out.measures[0].metric].name == "out_rate_on_in_late_at_15"
-    _, asked = threshold_choice(data, spec(), "15분 넘게 지연된 운행 비율은?")
+    _, asked = threshold_choice(
+        data, said(spec(), 15, ">", "15분 넘게"), "15분 넘게 지연된 운행 비율은?"
+    )
     assert asked is not None and len(asked.options) == 2
 
 
@@ -140,7 +161,9 @@ def test_a_question_asking_every_side_reads_each():
         "out_rate_at_15",
         "out_rate_on_in_late_at_15",
     ]
-    out, asked = threshold_choice(data, spec(), "출발과 도착이 15분 넘게 지연된 비율을 비교해줘")
+    out, asked = threshold_choice(
+        data, said(spec(), 15, ">", "15분 넘게"), "출발과 도착이 15분 넘게 지연된 비율을 비교해줘"
+    )
     assert asked is None
     assert [by[m.metric].name for m in out.measures] == [
         "out_rate_at_15",
@@ -322,6 +345,7 @@ def test_each_side_divides_by_its_own_side_s_denominator():
     rate = QuerySpec(
         answerable=True, measures=[Measure(metric="d.trips.out_late_rate", label="지연 비율")]
     )
+    rate = said(rate, 0, ">", "0분 넘게")
     question = "출발과 도착이 0분 넘게 지연된 운행 비율을 각각 비교해줘"
     out, asked = threshold_choice(data, rate, question)
     assert asked is None and _ran_spec(data, out, question) == [round(1 / 3, 4), 0.5]
@@ -342,14 +366,14 @@ def test_a_spec_reading_both_sides_is_one_measure_a_side():
         ],
     )
     question = "출발이 0분 넘게 지연된 운행 비율과 도착이 0분 넘게 지연된 운행 비율을 각각 비교해줘"
-    out, asked = threshold_choice(data, both, question)
+    out, asked = threshold_choice(data, said(both, 0, ">", "0분 넘게"), question)
     assert asked is None and len(out.measures) == 2
     assert _ran_spec(data, out, question) == [round(1 / 3, 4), 0.5]
     arrival = QuerySpec(
         answerable=True, measures=[Measure(metric="d.trips.in_late_rate", label="도착 지연 비율")]
     )
     question = "출발 공항이 JFK인 운행 중 도착이 0분 넘게 지연된 운행 비율은?"
-    out, asked = threshold_choice(data, arrival, question)
+    out, asked = threshold_choice(data, said(arrival, 0, ">", "0분 넘게"), question)
     assert asked is None and len(out.measures) == 1
     assert _ran_spec(data, out, question) == [0.5]
 
@@ -437,6 +461,22 @@ def test_rewriting_sides_keeps_every_measure_and_what_refers_to_it():
         "출발과 도착이 0분 넘게 지연된 운행 비율을 각각 비교하고, "
         "출발 지연 운행 수와 두 비율의 차이도 알려줘"
     )
-    out, asked = threshold_choice(data, written, question)
+    out, asked = threshold_choice(data, said(written, 0, ">", "0분 넘게"), question)
     assert asked is None and len(out.measures) == 4
     assert _ran_spec(data, out, question) == [round(1 / 3, 4), 0.5, 1, round(1 / 3 - 0.5, 4)]
+
+
+def test_each_side_asked_without_its_words_is_the_intent_s_reading_of_every_one():
+    """ "지연 비율 둘 다 보여줘" names no side: every side is read where the intent read every
+    one of the delays (stated_scopes), never by a list of words; a quote the question does
+    not hold reads no side asked."""
+    from core.query.spec import StatedScope
+
+    data = known()
+    question = "지연 비율 둘 다 보여줘"
+    every = StatedScope(reading="every", of="지연", quote="지연 비율 둘 다")
+    out, _ = threshold_choice(data, spec().model_copy(update={"scopes": [every]}), question)
+    assert len(out.measures) == 2
+    misquoted = every.model_copy(update={"quote": "지연 비율 각각"})
+    out, asked = threshold_choice(data, spec().model_copy(update={"scopes": [misquoted]}), question)
+    assert len(out.measures) == 1 and asked is not None

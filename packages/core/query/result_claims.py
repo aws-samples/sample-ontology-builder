@@ -2,70 +2,95 @@
 
 A model writes an answer's explanation before its rows exist (a spec's reason, a SQL path's
 explanation): "공급업체가 품목마다 반복될 수 있습니다" beside 52 distinct vendor names, "중복 없이"
-beside repeated rows, "결과는 40개 행" beside 52. Each such claim of the rows' shape is checked
-against the rows the answer shows, as data_dates checks the data's days: a clause the rows
-contradict is dropped, every other word kept.
+beside repeated rows, "결과는 40개 행" beside 52. What its words claim of the rows' shape it says
+as structure (said.Said, each quoting its words), and each claim is checked against the rows the
+answer shows, as data_dates checks the data's days: a clause the rows contradict is dropped,
+every other word kept (held_to_rows).
 
-- repeats: a clause saying rows may repeat, where no row (and no first column's value)
+- rows_repeat: a clause saying rows may repeat, where no row (and no first column's value)
   is there twice;
-- distinct: a clause saying the rows are distinct, where a row is there twice;
-- a count of rows: a clause saying the result has N rows, where it has another number;
-- the shown rows said as the count (count_held): of rows cut at those shown, their number
-  said as how many there are is the counted total, else said as at least that many.
+- rows_distinct: a clause saying the rows are distinct, where a row is there twice;
+- row_count: a clause saying the result has N rows, where it has another number; of rows
+  cut at those shown, N said as the shown number is the counted total (the code writes the
+  total in), dropped where no total is counted, and dropped where it is another number than
+  the total counted.
+
+The agent's composed answer is free text no such structure comes with yet: a number it says
+of a result cut at its rows shown is read where it stands (count_held, below), until its
+final-answer tool says its claims as the paths do.
 """
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
-from core.query.data_dates import _clause
+from core.query.said import Said, held, spans
 
-_REPEATS = re.compile(
-    r"(?:반복될\s*수|중복될\s*수|중복이\s*있을\s*수|여러\s*번\s*(?:나올|나타날)|"
-    r"\bmay\s+(?:repeat|appear\s+more\s+than\s+once)\b|\bduplicates?\s+(?:may|can)\b|"
-    r"重複する(?:可能性|場合))",
-    re.IGNORECASE,
-)
-_DISTINCT = re.compile(
-    r"(?:중복\s*없이|중복을\s*(?:제거|없애)|\bdistinct\b|\bde-?duplicated\b|重複なし|重複を除)",
-    re.IGNORECASE,
-)
-_ROW_COUNT = re.compile(
-    r"(\d[\d,]*)\s*(?:개의?\s*)?(?:행|결과\s*행|\brows?\b|\bresults?\b|件の結果|行)",
-    re.IGNORECASE,
-)
+_NUMBER = re.compile(r"\d[\d,]*")
 
 
-def _cut(text: str, spans: list[tuple[int, int]]) -> str:
-    out, last = [], 0
-    for start, end in sorted(set(spans)):
-        if start < last:
-            continue
-        out.append(text[last:start])
-        last = end
-    out.append(text[last:])
-    kept = re.sub(r"[ \t]{2,}", " ", "".join(out)).strip()
-    return re.sub(r"\s*[,\uff0c]$", ".", kept)
+def _said_number(item: Said) -> int | None:
+    """The number a row_count claim says, when its quote says it too."""
+    value = item.value.replace(",", "").strip()
+    if not value.isdigit():
+        return None
+    in_quote = {n.replace(",", "") for n in _NUMBER.findall(item.quote)}
+    return int(value) if value in in_quote else None
 
 
-def held_to_rows(text: str, rows: list[list[str | None]], *, whole: bool = True) -> str:
-    """`text` without the clauses its rows contradict (the module's claims); of rows cut
-    short (`whole` false: a limit), no count is checked."""
+def held_to_rows(
+    text: str,
+    said: Sequence[Said],
+    rows: list[list[str | None]],
+    *,
+    whole: bool = True,
+    total: int | None = None,
+) -> str:
+    """`text` without the clauses its rows contradict (the module's claims). Of rows cut
+    short (`whole` false: a limit), `total` is the count of all its SQL returns (None: not
+    counted): the shown number said as the count is written as that total."""
     if not text or not rows:
+        return text
+    claims = [s for s in said if s.kind in {"rows_repeat", "rows_distinct", "row_count"}]
+    if not claims:
         return text
     shown = [tuple(r) for r in rows]
     repeated = len(set(shown)) < len(shown)
     keyed = len({r[0] for r in rows if r}) < len(rows)
-    spans: list[tuple[int, int]] = []
-    if not repeated and not keyed:
-        spans += [_clause(text, m.start()) for m in _REPEATS.finditer(text)]
-    if repeated:
-        spans += [_clause(text, m.start()) for m in _DISTINCT.finditer(text)]
-    if whole and len(rows) > 1:
-        for m in _ROW_COUNT.finditer(text):
-            said = int(m.group(1).replace(",", ""))
-            if said != len(rows):
-                spans.append(_clause(text, m.start()))
-    return _cut(text, spans) if spans else text
+    if not whole and total is not None:
+        text = _total_written(text, claims, len(rows), total)
+
+    def contradicted(item: Said) -> bool:
+        if item.kind == "rows_repeat":
+            return not repeated and not keyed
+        if item.kind == "rows_distinct":
+            return repeated
+        said_rows = _said_number(item)
+        if said_rows is None:
+            return False
+        if whole:
+            return len(rows) > 1 and said_rows != len(rows)
+        if total is None:
+            # Only more than those shown is known: the shown number is no count of them.
+            return said_rows == len(rows)
+        return said_rows != total
+
+    return held(text, claims, contradicted)
+
+
+def _total_written(text: str, claims: Sequence[Said], shown: int, total: int) -> str:
+    """`text` where a row_count claim says the rows shown as the count: that number, in its
+    quote, written as the counted total."""
+    for item in claims:
+        if item.kind != "row_count" or _said_number(item) != shown:
+            continue
+        for start, end in reversed(spans(text, item.quote)):
+            quote = text[start:end]
+            written = _NUMBER.sub(
+                lambda m: f"{total:,}" if m.group(0).replace(",", "") == str(shown) else m.group(0),
+                quote,
+            )
+            text = text[:start] + written + text[end:]
+    return text
 
 
 # A count of things: a number and the unit it counts by (Korean, Japanese, English).

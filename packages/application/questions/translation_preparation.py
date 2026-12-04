@@ -1,6 +1,5 @@
 """Prepare a mapping alongside SPARQL authoring, with no unbounded background queue."""
 
-import re
 import threading
 import time
 from collections.abc import Callable
@@ -10,7 +9,13 @@ from contextvars import copy_context
 from dataclasses import dataclass, field
 from typing import Any
 
-from application.questions.translation import Prepare, Translate, Translation, ready_for
+from application.questions.translation import (
+    Prepare,
+    Translate,
+    Translation,
+    preparation_failure,
+    ready_for,
+)
 from core.query.execution_trace import span
 from core.stopping import Stopped, check
 
@@ -21,7 +26,6 @@ AT_ONCE = 4
 _slots = threading.BoundedSemaphore(AT_ONCE)
 _pool_lock = threading.Lock()
 _pool: ThreadPoolExecutor | None = None
-_STATUS = re.compile(r"^Ontop (\d{3}):")
 
 
 @dataclass(frozen=True)
@@ -71,9 +75,7 @@ class Preparation:
                     if received.completed_at > self.deadline:
                         self._failure = "Ontop 504: mapping preparation timed out"
                     elif not ready_for(result, self.project, self.version):
-                        status = _STATUS.match(str(result.get("error", "")))
-                        code = status.group(1) if status else "502"
-                        self._failure = f"Ontop {code}: mapping preparation was not confirmed"
+                        self._failure = preparation_failure(result)
         except Exception:
             # A backend's raw exception can contain mapping details. Preparation has
             # no question-specific diagnostic to give the person or another model.

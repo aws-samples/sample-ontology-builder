@@ -217,10 +217,11 @@ def test_an_answer_keeps_the_scope_it_was_made_within_and_never_serves_it(app, c
     assert "answered_within" not in json.dumps(question)
 
 
-def test_a_greeting_a_narrowed_viewer_was_replied_is_shown_again(client, as_user, asked):
+def test_a_greeting_a_narrowed_viewer_was_replied_is_shown_again(client, as_user, asked, model):
     """A greeting reads no data: the reply is within every scope, read again as it was
     said, not withheld."""
     project_id, _, _ = asked
+    model.spec = {"answerable": False, "chat": "안녕하세요. 데이터에 대해 물어보세요."}
     vera = as_user("vera")
     said = client.post(
         f"/projects/{project_id}/questions", json={"question": "안녕하세요"}, headers=vera

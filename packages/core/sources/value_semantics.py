@@ -1,6 +1,6 @@
 """Keep observed values, source claims and approved meanings distinct from execution."""
 
-import re
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -50,41 +50,22 @@ class ValueResolution(BaseModel):
     substitute_identifier: str | None = None
 
 
-_LABELS: dict[str, Meaning] = {
-    "정상": "valid_code",
-    "정상코드": "valid_code",
-    "normal": "valid_code",
-    "valid": "valid_code",
-    "validcode": "valid_code",
-    "正常": "valid_code",
-    "값없음": "missing",
-    "결측": "missing",
-    "결측값": "missing",
-    "missing": "missing",
-    "missingvalue": "missing",
-    "null": "missing",
-    "欠損": "missing",
-    "미수집": "not_collected",
-    "notcollected": "not_collected",
-    "未収集": "not_collected",
-    "해당없음": "not_applicable",
-    "notapplicable": "not_applicable",
-    "該当なし": "not_applicable",
-}
-
-
 def resolve_value(
-    value: str, description: str, decision: ValueDecision | None = None
+    value: str,
+    description: str,
+    decision: ValueDecision | None = None,
+    meanings: Mapping[str, Meaning] | None = None,
 ) -> ValueResolution:
+    """A value's resolution: the source's entries assigning it, each claiming the meaning
+    the interpreting model read it as (`meanings`, by value: ColumnKnowledge.
+    source_value_meanings; unknown when not read), and a person's decision over them."""
     failed = False
     try:
         texts = definitions(description, value)
     except ValueError, RecursionError:
         texts, failed = (), True
-    claims = [
-        ValueClaim(text=text, meaning=_LABELS.get(re.sub(r"\s+", "", text).casefold(), "unknown"))
-        for text in texts
-    ]
+    read = (meanings or {}).get(value, "unknown")
+    claims = [ValueClaim(text=text, meaning=read) for text in texts]
     meanings = {claim.meaning for claim in claims if claim.meaning != "unknown"}
     conflict = len(meanings) > 1
     if decision is not None:

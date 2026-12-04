@@ -560,11 +560,20 @@ class Pipeline:
                     column.source_description,
                 ):
                     continue
+                if column.source_value_meanings:
+                    # The source's entries as the last analysis read them: one saying no
+                    # value is no code to keep in the comparison.
+                    read = source_values(column.source_description, column.source_value_meanings)
+                    scoped = defined.setdefault(f"{table.database}.{table.name}", {})
+                    if read:
+                        scoped[column.name] = read
+                    else:
+                        scoped.pop(column.name, None)
                 known = frozenset(
                     v
                     for v in (column.no_value_marker,)
                     if v is not None
-                    and not defined_code(column.source_description, v)
+                    and not defined_code(column.source_description, v, column.source_value_meanings)
                     and v not in column.declined_no_value_markers
                 )
                 if known:

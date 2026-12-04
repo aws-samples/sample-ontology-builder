@@ -120,6 +120,7 @@ new AppStack(app, names.appStack, {
   artifacts: data.artifacts,
   datalake: data.datalake,
   documents: data.documents,
+  accessLogs: data.accessLogs,
   copies: data.copies,
   searchBackend,
   searchCollectionArn: searchBackend === 'opensearch' ? data.searchCollection?.attrArn : undefined,

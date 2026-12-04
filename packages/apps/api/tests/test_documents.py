@@ -8,6 +8,7 @@ from application.documents.document_pipeline import DocumentPipeline, InlineDocu
 from application.documents.document_store import original_key
 from application.projects.access import Role
 from core.documents.model import PageAnalysis
+from core.tests.header_fake import answer as header_answer
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -82,6 +83,7 @@ def documents_app(app, reading_fake):
         "test-model",
         read_fn=lambda png, reference: "",
         invoke=fake_invoke,
+        header_invoke=header_answer,
         page_fn=lambda segment, image: PageAnalysis(summary=f"{segment.index}쪽 요약"),
         query_factory=source_query,
         model_client=document_client,

@@ -35,6 +35,7 @@ from application.documents.document_store import (
     outline_key,
     page_key,
     save_analysis,
+    save_header_roles,
     save_segment,
 )
 from application.documents.knowledge_input import input_snapshot, save_input
@@ -68,6 +69,12 @@ from core.documents.extract import (
     bedrock_invoke,
     extract_split,
     ontology_context,
+)
+from core.documents.header_roles import (
+    HeaderRoles,
+    bedrock_header_roles,
+    read_header_roles,
+    workbook_candidates,
 )
 from core.documents.layout import align
 from core.documents.lookup import Lookup
@@ -240,6 +247,9 @@ class DocumentPipeline:
     model_id: str
     read_fn: ReadFn | None = None
     invoke: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    # Reads a workbook's header rows (core.documents.header_roles), the pipeline's model
+    # on its counted client by default.
+    header_invoke: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     graph_loader: GraphLoader | None = None
     # Reads a whole page (its image, when there is one) into a summary and its figures.
     page_fn: Callable[[Segment, bytes | None], PageAnalysis] | None = None
@@ -486,6 +496,15 @@ class DocumentPipeline:
         prepared: Prepared
         material = None
         schema_segments: list[int] = []
+        # A workbook's header rows, read once for this version and kept beside its analysis:
+        # every reader of its tables reads the same headers (header_roles).
+        headers = HeaderRoles()
+        if media_type.endswith("spreadsheetml.sheet"):
+            headers = read_header_roles(
+                workbook_candidates(native),
+                self.header_invoke or bedrock_header_roles(self._counted(document), self.model_id),
+            )
+            save_header_roles(self.files, document.project_id, document.id, version, headers)
         if purpose:
             ref = MaterialRef(
                 document_id=document.id,
@@ -497,7 +516,7 @@ class DocumentPipeline:
             )
             if purpose == "schema" or media_type.endswith("spreadsheetml.sheet"):
                 material, workbook = read_workbook(
-                    native, ref, include_references=purpose != "schema"
+                    native, ref, include_references=purpose != "schema", headers=headers
                 )
                 prepared = workbook
                 schema_segments = workbook.schema_segments
@@ -571,7 +590,7 @@ class DocumentPipeline:
         from core.project_graph.model import CLASSIFICATION
         from core.project_graph.structure import structured_segments
 
-        typed_segments = set(schema_segments) | structured_segments(prepared.segments)
+        typed_segments = set(schema_segments) | structured_segments(prepared.segments, headers)
         self.files.put_json(
             _schema_segments_key(document, version), json.dumps(sorted(typed_segments))
         )

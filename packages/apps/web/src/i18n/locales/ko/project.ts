@@ -487,6 +487,7 @@ export default {
       failed: '실패',
       linking: { miss: '필요한 데이터를 찾지 못함' },
       sparql: { construct_missing: '행끼리 비교하는 계산이 SPARQL에 없음' },
+      answer: { asked_unshown: '질문이 보여 달라고 한 것을 결과가 보이지 않음' },
     },
   },
   passedOn: {

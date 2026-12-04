@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import uuid4
 
-from application.documents.document_store import load_analysis, load_segment
+from application.documents.document_store import load_analysis, load_header_roles, load_segment
 from application.documents.entity_links import load_links
 from application.documents.source_knowledge import usable_claim_documents
 from application.knowledge.knowledge_store import load_snapshot
@@ -557,6 +557,9 @@ class ProjectGraph:
                 source_projection(document, analysis, segments, source_type=source_type),
                 segments,
                 tuple(declared),
+                load_header_roles(
+                    self.source.files, project, document.id, document.analysis_version
+                ),
             )
             fragments = [graph]
             if snapshot:

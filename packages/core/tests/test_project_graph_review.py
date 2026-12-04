@@ -12,7 +12,6 @@ from core.knowledge.model import (
 from core.project_graph.connections import connections
 from core.project_graph.model import graph_id
 from core.project_graph.projection import snapshot_projection
-from core.project_graph.structure import structured
 from core.project_graph.view import authorized, search
 from core.source_context.model import (
     Binding,
@@ -23,7 +22,7 @@ from core.source_context.model import (
     MaterialRef,
     Target,
 )
-from packages.core.tests.test_project_graph_structure import document_graph, sheet
+from packages.core.tests.test_project_graph_structure import document_graph, sheet, structured
 
 
 def test_translated_names_and_aliases_are_searchable_only_with_their_data_dependencies():

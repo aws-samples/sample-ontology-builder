@@ -129,6 +129,8 @@ def test_file_mode_requires_real_rows_and_preserves_wrong_sql_as_an_observation(
     body = {
         "source_file": "f",
         "source_location": "row 2",
+        # The row's verdict cell, as the model reads it.
+        "observed_verdict": "X",
         "reference": {
             "question": "How many orders?",
             "observed_outcome": "incorrect",
@@ -361,3 +363,30 @@ def test_a_draft_expecting_a_refusal_requires_the_refusal_status(services):
     with pytest.raises(ValueError, match="not_answerable"):
         desk.propose([ProposedDraft.model_validate({**body, "reference": wrong})])
     assert "expects_refusal" in system() and "not_answerable" in system()
+
+
+def test_observations_the_row_does_not_hold_are_dropped_with_a_question(services):
+    session = services.create("p", "alice")
+    task = services.begin(session, "thinking")
+    source = ImportSource(
+        file_id="f",
+        name="reference.csv",
+        rows=[SourceRow(location="row 2", text="Sales | How many orders? | O")],
+    )
+    desk = Desk(services, session, task, {"f": source}, files_only=True)
+    body = {
+        "source_file": "f",
+        "source_location": "row 2",
+        # A verdict no cell of the row says, and a SQL the row does not hold.
+        "observed_verdict": "X",
+        "reference": {
+            "question": "How many orders?",
+            "observed_outcome": "incorrect",
+            "observed_sql": "SELECT 1 FROM shop.orders",
+        },
+    }
+    desk.propose([ProposedDraft.model_validate(body)])
+    [draft] = services.sessions.get("p", session.id).drafts
+    assert (draft.reference.observed_outcome, draft.reference.observed_sql) == ("unknown", "")
+    assert any("실행 SQL" in q for q in draft.questions)
+    assert any("판정" in q for q in draft.questions)

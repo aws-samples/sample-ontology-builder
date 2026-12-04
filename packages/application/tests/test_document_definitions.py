@@ -217,8 +217,11 @@ def test_definitions_become_candidates_and_one_conflict_one_card_with_both_docum
     references = json.loads(registry.artifacts.get_json(support.references_key))
     assert references == policy["citations"]
     # Questions read both while undecided: the conflict, and the one pending.
-    read = {d.meaning: d for d in pending(registry.records, PROJECT)}
+    found = pending(registry.records, PROJECT)
+    read = {d.meaning: d for d in found if not d.read_as_words}
     assert read.keys() == {POLICY, CONTRACT}
+    # The others the analysis read no structure of: given a question as their words.
+    assert {d.word for d in found if d.read_as_words} == {"Approval band"}
     assert read[POLICY].metrics == [ACTIVE.id] and read[CONTRACT].pending == [ACTIVE.id]
     assert read[CONTRACT].metrics == []
 
@@ -263,7 +266,9 @@ def test_a_decided_or_deleted_definition_is_no_longer_pending(intake):
     registry.records.transact(
         PROJECT, {row.key: row.revision}, {row.key: rejected.model_dump(mode="json")}
     )
-    assert [d.document_id for d in pending(registry.records, PROJECT)] == ["doc-bands"]
+    assert [d.document_id for d in pending(registry.records, PROJECT) if not d.read_as_words] == [
+        "doc-bands"
+    ]
 
 
 def test_a_document_only_project_registers_source_candidates_and_no_card():
@@ -312,7 +317,9 @@ def test_a_statement_gone_is_taken_off_its_card_and_an_empty_card_is_no_decision
     [card] = [r for r in registry.records.page(PROJECT, CONTEXT)[0] if "definition" in r.data]
     assert [d["document_id"] for d in card.data["definition"]["alternatives"]] == ["doc-policy"]
     # Its pending definition, gone with its statement.
-    assert {d.document_id for d in pending(registry.records, PROJECT)} == {"doc-policy"}
+    assert {d.document_id for d in pending(registry.records, PROJECT) if not d.read_as_words} == {
+        "doc-policy"
+    }
     # And the policy's too: no card, the case source knowledge again.
     plain = analysis(
         "doc-policy", ("metric", "Purchase amount", "The subtotal of an order, before tax")
@@ -320,7 +327,7 @@ def test_a_statement_gone_is_taken_off_its_card_and_an_empty_card_is_no_decision
     intake.document(POLICY_DOC, plain.model_copy(update={"version": 2}))
     assert [r for r in registry.records.page(PROJECT, CONTEXT)[0] if "definition" in r.data] == []
     assert classes(registry)["active vendor"] == "source"
-    assert pending(registry.records, PROJECT) == []
+    assert [d for d in pending(registry.records, PROJECT) if not d.read_as_words] == []
 
 
 def test_a_metric_changed_to_the_documents_definition_holds_it_no_longer():

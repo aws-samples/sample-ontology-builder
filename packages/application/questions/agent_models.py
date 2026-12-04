@@ -6,6 +6,7 @@ from typing import Any, Literal, Self
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from application.questions.answer_grounding import PROCEDURE_ASKED
 from application.questions.local_time import LOCAL_ZONE
 from application.questions.question_intake import ClarificationReply, QuestionInput
 from application.questions.question_store import (
@@ -156,6 +157,8 @@ class PublishedSection(BaseModel):
 
 class BeginAnswerInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    # Whether the person asks for a procedure (answer_grounding.PROCEDURE_ASKED).
+    procedure_asked: bool = Field(default=False, description=PROCEDURE_ASKED)
 
 
 class ChoiceInput(BaseModel):
