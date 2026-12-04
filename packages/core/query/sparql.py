@@ -1103,10 +1103,34 @@ def _conjuncts(expr: Any) -> list[Any]:
     return []
 
 
+def _own_values(node: CompValue) -> tuple[list, list] | None:
+    """A triple block and the OPTIONALs over it that read only values of rows it reads
+    (each a block of triples whose subjects are subjects of the first, with no FILTER of
+    its own): (the block's triples, the OPTIONALs'); None for any other LeftJoin."""
+    extra: list = []
+    while isinstance(node, CompValue) and node.name == "LeftJoin":
+        side, condition = node["p2"], node.get("expr")
+        if not (isinstance(side, CompValue) and side.name == "BGP"):
+            return None
+        if condition is not None and not (
+            isinstance(condition, CompValue) and condition.name == "TrueFilter"
+        ):
+            return None
+        extra = [*side["triples"], *extra]
+        node = node["p1"]
+    if not (isinstance(node, CompValue) and node.name == "BGP"):
+        return None
+    rows = {s for s, _, _ in node["triples"] if isinstance(s, Variable)}
+    if not extra or any(s not in rows for s, _, _ in extra):
+        return None
+    return list(node["triples"]), extra
+
+
 def _occurrences(node: Any, held: tuple, found: list, root: bool = True) -> None:
     """Each triple pattern block, with the comparisons that hold for every row it gives:
     those of the FILTERs over it, not through an OPTIONAL's or a MINUS's other side, a
-    FILTER's own expression (NOT EXISTS) or another subquery."""
+    FILTER's own expression (NOT EXISTS) or another subquery. An OPTIONAL reading only
+    the own values of rows its other side reads (_own_values) is read with that side."""
     if isinstance(node, list | tuple):
         for value in node:
             _occurrences(value, held, found, root)
@@ -1119,6 +1143,10 @@ def _occurrences(node: Any, held: tuple, found: list, root: bool = True) -> None
     elif name == "Filter":
         _occurrences(node["p"], (*held, *_conjuncts(node["expr"])), found, root)
         _occurrences(node["expr"], (), found, root)
+    elif name == "LeftJoin" and (own := _own_values(node)) is not None:
+        # OPTIONAL { ?row <column> ?v } over a row the other side reads: the row's own
+        # values, read on the rows that side gives, so as one block with them.
+        found.append(([*own[0], *own[1]], held))
     elif name in ("LeftJoin", "Minus"):
         _occurrences(node["p1"], held, found, root)
         _occurrences(node["p2"], (), found, root)
