@@ -508,8 +508,13 @@ def namesake_choice(
         } | {i for p in snapshot.definition_pairs if chosen.id in p.metrics for i in p.metrics}
         # A count of the rows by another key is the spec's own figure (namesakes.py).
         mine = _computes(chosen, valid, tables)
+        # A namesake the spec reads as another of its measures is read beside this one on
+        # purpose, never another reading of it: a sum of three costs the person defined
+        # (maintenance, cleaning, replacement) was asked which one of them it meant, again
+        # after they said all three (2026-12-04, BIRD-Interact lite), as _across keeps.
+        beside = {m.metric for i, m in enumerate(spec.measures) if i != index and m.metric}
         alternatives: dict[tuple, MetricKnowledge] = {}
-        for i in sorted(related - {chosen.id}):
+        for i in sorted(related - {chosen.id} - beside):
             m = valid.get(i)
             if m is None or m.table != chosen.table or _computes(m, valid, tables) == mine:
                 continue
