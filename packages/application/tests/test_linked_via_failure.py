@@ -1,4 +1,6 @@
-"""A linked catalog retry cannot discard a relationship already written in the spec."""
+"""A linked catalog retry cannot discard a relationship already written in the spec. A
+relationship still unwritten, with no route to ask, goes on to the later paths once
+(2026-12-05 ruling); none answering, the QuerySpec's refusal is the answer."""
 
 from datetime import UTC, date, datetime
 
@@ -16,6 +18,7 @@ from core.knowledge.model import (
 from core.query.answer import Answer, Refusal
 from core.query.linking import Linked
 from core.query.path import Path as AnswerPath
+from core.query.path import PathAnswer
 from core.query.spec import Dimension, Measure, QuerySpec
 
 TODAY = date(2026, 11, 5)
@@ -189,7 +192,7 @@ def test_failed_selected_via_cannot_start_another_linked_authoring_episode(
 
     def alternate(*_args, **_kwargs):
         later.append(True)
-        pytest.fail("a selected via must not reach another SQL engine")
+        return PathAnswer(status="not_answerable", notes=["no answer"])
 
     runner, searches = prepared(monkeypatch, model, execute)
     found = runner.ask(
@@ -201,7 +204,8 @@ def test_failed_selected_via_cannot_start_another_linked_authoring_episode(
     )
     assert len(searches) == 1
     assert len(model.calls) == 2
-    assert later == []
+    # A query that failed to run is the plan's; a route it could not write goes on.
+    assert later == ([] if failure == "query_error" else [True, True])
     assert found.status == "not_answerable"
     assert not found.rows
     if failure == "query_error":
