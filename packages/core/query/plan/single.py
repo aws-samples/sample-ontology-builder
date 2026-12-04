@@ -980,8 +980,9 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
     """§D11 (T3): the first n asked are the first n by the ranked measure (top.measure,
     else the first), shown in the order asked (sort), else in time order when the rows
     have a time bucket; without them the rows are in the order asked, else a series keeps
-    its newest rows, anything else its first by the first measure; ROWS_SHOWN at most, one
-    row more read so that the answer knows it was cut (definition table order.asked)."""
+    its newest rows, anything else its first by the figure the others make (unranked), else
+    by the first measure; ROWS_SHOWN at most, one row more read so that the answer knows it
+    was cut (definition table order.asked)."""
     grain = tuple(k.name for k in keys)
     ordered_by = next((k for k in keys if k.grain), None)
     rest = [k.name for k in keys if k is not ordered_by]
@@ -1060,8 +1061,20 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
             ),
             n=read,
         )
-    first = (rank,) if rank is not None else ()
+    made = unranked(spec)
+    by = SortKey(f"m{made}", desc=True, nulls_first=False) if made is not None else rank
+    first = (by,) if by is not None else ()
     return Limit(
         input=Sort(input=shown, keys=TotalOrder((*first, *(SortKey(n) for n in grain)), grain)),
         n=read,
     )
+
+
+def unranked(spec: BoundSpec) -> int | None:
+    """With no order asked, the figure the rows are first by when the others make it: the
+    first derived figure made of two measures in the answer's own buckets (a ratio, a
+    difference; never one read along time, nor a share, which orders as its one measure
+    or within its groups), its place among the measures. None: the first measure ranks
+    (ordered). A figure made of the measures is the answer's final one, the others its
+    inputs (2026-12-05: a ratio's rows were shown by its numerator's order)."""
+    return next((d.index for d in spec.derived if d.other is not None and not d.along_time), None)

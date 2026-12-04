@@ -3962,7 +3962,7 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
     if spec.sort is not None and not spec.measures:
         raise Undefined("top.no_measure")
     cutting = bool(spec.top or spec.offset)
-    by = k + (spec.top.measure if spec.top else 0)
+    by = k + (spec.top.measure if spec.top else _made_ranks(spec))
     descending = not (spec.top and spec.top.lowest)
     if spec.sort is not None and not cutting:
         by, descending = k + spec.sort.measure, not spec.sort.lowest
@@ -4038,6 +4038,18 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
         answer.order, answer.ranked = "rank", by - k
     answer.rows = rows
     return answer
+
+
+def _made_ranks(spec: QuerySpec) -> int:
+    """Definition table order.asked, no order asked: the rows are first by the figure two
+    measures make (the first derived one of two, not read along time: a ratio, a
+    difference), else by the first measure."""
+    for i, m in enumerate(spec.measures):
+        d = m.derive
+        if d is None or d.other is None or d.op in READ_BACK_OPS or d.op == "running_total":
+            continue
+        return i
+    return 0
 
 
 def _compares(values: tuple, mc: contract.MeasureCompare, zero: bool = True) -> bool:
