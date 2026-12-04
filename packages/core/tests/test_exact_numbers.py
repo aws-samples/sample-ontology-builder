@@ -155,11 +155,17 @@ def test_exact_numbers_divide_into_a_fraction(written, read):
         "SELECT CAST(hits / tries AS BIGINT) FROM lab.readings",
         "SELECT FLOOR(age / 10) FROM lab.readings",
         "SELECT date_add('day', hits / 7, DATE '2026-07-01') FROM lab.readings",
-        "SELECT score / 2, hits / 2.0 FROM lab.readings",  # a DOUBLE divides already
     ],
 )
 def test_a_division_whose_whole_part_is_meant_is_left_as_written(written):
     assert exact_numbers(written, READINGS) == written
+
+
+def test_a_division_by_a_double_is_not_cast():
+    # A DOUBLE divides already; the one of exact numbers only is shown at its 15 digits.
+    read = exact_numbers("SELECT score / 2, hits / 2.0 FROM lab.readings", READINGS)
+    assert "CAST(score" not in read and "CAST(hits" not in read
+    assert read.count("FORMAT(") == 1 and "FORMAT('%.14e', hits / 2.0)" in read
 
 
 ROUNDED_INSIDE = "(SELECT probe, ROUND(score, 2) AS s FROM lab.readings) AS y"
@@ -311,8 +317,8 @@ def test_a_value_computed_in_double_is_compared_at_its_fifteen_digits():
     [
         # The data's own DOUBLE, read as it is: no figure computed.
         "SELECT probe, RANK() OVER (ORDER BY score) AS r FROM lab.readings ORDER BY score",
-        # A figure shown, not read.
-        "SELECT probe, CAST(price AS DOUBLE) + 1 AS p FROM lab.readings",
+        # A figure shown of the data's own DOUBLE, as stored.
+        "SELECT probe, score + 1 AS p FROM lab.readings",
         # An equality is no reader here.
         "SELECT probe FROM lab.readings WHERE CAST(price AS DOUBLE) + CAST(price AS DOUBLE) = 2",
     ],
@@ -334,3 +340,92 @@ def test_a_value_not_computed_or_not_read_is_left_as_written(sql):
 def test_exact_ties_are_their_own_fixed_point(sql):
     once = exact_numbers(sql, PARTS)
     assert exact_numbers(once, PARTS) == once
+
+
+# Two decimals whose average, taken in DOUBLE, is 0.15000000000000002.
+HALVES = {"lab.parts": [("x", 0.10, 0.00, 1), ("y", 0.20, 0.00, 1)]}
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT AVG(a) AS m FROM lab.parts",
+        "SELECT AVG(CAST(a AS DOUBLE)) AS m FROM lab.parts",
+        "WITH s AS (SELECT AVG(a) AS m FROM lab.parts) SELECT m FROM s",
+        "SELECT AVG(a) AS m FROM lab.parts UNION ALL SELECT AVG(a) AS m FROM lab.parts",
+    ],
+)
+def test_an_average_of_decimals_is_shown_at_its_fifteen_digits(sql):
+    db = loaded(PARTS, HALVES)
+    assert set(_ran(db, exact_numbers(sql, PARTS))) == {(0.15,)}
+    # As written in DOUBLE, its last binary digits are the arithmetic's.
+    assert _ran(db, sql.replace("AVG(a)", "AVG(CAST(a AS DOUBLE))"))[0] != (0.15,)
+
+
+def test_a_shown_output_keeps_its_name():
+    read = exact_numbers("WITH s AS (SELECT AVG(a) AS m FROM lab.parts) SELECT m FROM s", PARTS)
+    root = sqlglot.parse_one(read, read="trino")
+    assert [p.alias_or_name for p in root.expressions] == ["m"]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # The data's own DOUBLE, as stored, computed or not.
+        "SELECT probe, score FROM lab.readings",
+        "SELECT AVG(score) AS m FROM lab.readings",
+        "SELECT probe, score * hits AS m FROM lab.readings",
+        # Exact numbers shown as exact: a sum of decimals, a count.
+        "SELECT SUM(price) AS s, COUNT(*) AS n FROM lab.readings",
+        # A rounded output is shown as its rounding (decimal_round), a group key as the group.
+        "SELECT ROUND(CAST(hits AS DOUBLE) / tries, 2) AS r FROM lab.readings",
+        "SELECT hits / 2.0 AS h, COUNT(*) AS n FROM lab.readings GROUP BY 1",
+    ],
+)
+def test_a_stored_double_a_rounding_or_a_group_key_is_shown_as_written(sql):
+    read = exact_numbers(sql, READINGS)
+    root = sqlglot.parse_one(read, read="trino")
+    assert not [p for p in root.expressions if isinstance(p.unalias(), exp.TryCast)], read
+
+
+def test_shown_digits_are_their_own_fixed_point():
+    for sql in (
+        "SELECT AVG(a) AS m FROM lab.parts",
+        "WITH s AS (SELECT AVG(a) AS m FROM lab.parts) SELECT m FROM s ORDER BY m",
+    ):
+        once = exact_numbers(sql, PARTS)
+        assert exact_numbers(once, PARTS) == once
+
+
+# 2.57 / 2 is 1.285, which DOUBLE holds as 1.2849999999999999.
+ODD_HALF = {"lab.readings": [("x", 0.5, 1, 2, 2.57, 30)]}
+STARRED = (
+    "WITH b AS (SELECT probe, CAST(price AS DOUBLE) AS p FROM lab.readings), "
+    "s AS (SELECT *, p * 0.5 AS h FROM b), "
+    "r AS (SELECT *, ROUND(h, 2) AS hr, CASE WHEN h > 1.2 THEN 'up' END AS band FROM s) "
+)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"{STARRED}SELECT probe, hr, band FROM r",
+        # Read through one more star, and ranked by: the rounding stays where it was written.
+        f"{STARRED}, t AS (SELECT * FROM r) SELECT probe, hr, band, "
+        "RANK() OVER (ORDER BY hr) AS k FROM t",
+    ],
+)
+def test_a_value_a_star_passes_on_rounds_as_its_decimal(sql):
+    read = exact_numbers(sql, READINGS)
+    # Rounded as its decimal (decimal_round), its kind read through the stars.
+    assert "AS DECIMAL(38, 2)" in read
+    assert _ran(loaded(READINGS, ODD_HALF), read)[0][1:3] == (1.29, "up")
+
+
+def test_a_star_of_two_sources_holding_the_name_is_not_read():
+    sql = (
+        "WITH a AS (SELECT probe, CAST(price AS DOUBLE) * 0.5 AS h FROM lab.readings), "
+        "b AS (SELECT probe AS q, score AS h FROM lab.readings) "
+        "SELECT ROUND(x.h, 2) AS r FROM (SELECT * FROM a, b) AS x"
+    )
+    assert "FORMAT" not in exact_numbers(sql, READINGS)
