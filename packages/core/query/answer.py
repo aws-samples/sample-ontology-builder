@@ -147,6 +147,7 @@ from core.query.shown_values import (
     NO_VALUE,
     column_labels,
     document_label_notes,
+    label_identifier,
     label_name,
     no_value_notes,
 )
@@ -2714,7 +2715,7 @@ def _layout(
         consumed()
         if f"d{index}" in compiled.kind_columns:
             # Which identifier the value is (the definition table's id.per_group).
-            columns.append(f"{dimension.label} 식별자")
+            columns.append(label_identifier(dimension.label))
             layout.append(("value", None))
             consumed()
         if f"d{index}" in compiled.name_columns:
