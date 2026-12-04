@@ -405,7 +405,8 @@ def test_an_oversize_expansion_is_trimmed_to_what_fits(
     )
     assert len(snapshot.tables) > 1 and len(sent) == 1 and len(sent[0].tables) == 1
     reason = next(f.reason for f in got.fallthrough if f.kind == "linking.miss")
-    assert "한도 안에 드는 것이 처음 물은 테이블과 같아" in reason
+    # Said in the question's language ("q": English).
+    assert "those within the limit were the same as the tables first asked with" in reason
 
 
 def test_an_expansion_that_cannot_fit_is_not_asked_and_says_why(
@@ -422,7 +423,7 @@ def test_an_expansion_that_cannot_fit_is_not_asked_and_says_why(
     )
     assert len(sent) == 1 and got.message == "열이 없음"
     over = next(f for f in got.fallthrough if f.engine == "linking")
-    assert over.kind == "linking.over_budget" and "다시 묻지 않았습니다" in over.reason
+    assert over.kind == "linking.over_budget" and "so it was not asked again" in over.reason
 
 
 def test_a_retry_refused_before_any_sql_does_not_replace_a_first_run(

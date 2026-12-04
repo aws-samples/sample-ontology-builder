@@ -127,3 +127,35 @@ def test_a_later_path_is_not_started_once_the_question_s_time_is_spent():
         ("queryspec", "model.busy"),
         ("direct", "question.out_of_time"),
     ]
+
+
+def test_the_refusal_is_said_in_the_reader_s_language_after_its_code():
+    """An API or MCP reader of an English question reads the refusal in English; the code
+    before it is the one the web says it by, whatever the language."""
+    import string
+
+    from core.query.asked_words import READER
+    from core.query.context import SAID, ContextTooLarge, EmptyBlock
+
+    reading = READER.set("en")
+    try:
+        busy, large = ModelBusy("intent"), ContextTooLarge("direct", 210_000, 200_000)
+        empty = EmptyBlock("intent", "user", 0)
+    finally:
+        READER.reset(reading)
+    assert str(busy) == (
+        "[model.busy] intent: the model is too busy to answer right now. "
+        "Please ask again in a moment."
+    )
+    assert str(large) == (
+        "[context.too_large] direct: the knowledge sent with the question, about 210,000 "
+        "tokens, is past the limit of 200,000 tokens, so this path was not asked."
+    )
+    assert (
+        str(empty) == "[model.empty_block] intent: message 1 (user) was empty, so it was not asked."
+    )
+    # Every language says each code with the same values.
+    fields = string.Formatter()
+    for code, texts in SAID.items():
+        named = [{n for _, n, _, _ in fields.parse(text) if n} for text in texts.values()]
+        assert set(texts) == {"ko", "en", "ja"} and all(n == named[0] for n in named), code

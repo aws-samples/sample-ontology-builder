@@ -320,3 +320,26 @@ def test_every_query_refusal_code_has_a_ui_message():
     from core.query.refusals import KO, SAID
 
     assert all(set(said) == set(KO) for said in SAID.values())
+
+
+def test_words_said_in_the_reader_s_language_are_the_web_s_keys_in_korean():
+    # Said by the reader's language where they are made (core/query/context.SAID, the
+    # retry and skip reasons of asked_words), not by a SHOWN call this scan reads: their
+    # Korean words, after the code, stay the keys the web translates them by.
+    from core.query import asked_words, context
+
+    keys = _keys(CATALOG)
+
+    def keyed(text: str) -> str:
+        numbers = iter(range(len(text)))
+        return re.sub(r"\{\w+(?::[^}]*)?\}", lambda _: f"{{{{value{next(numbers)}}}}}", text)
+
+    for code, texts in context.SAID.items():
+        assert _known(f"[{code}] " + keyed(texts["ko"]), keys), code
+    for kind in (
+        "ontop_skipped",
+        "retry_over_budget",
+        "retry_same_tables",
+        "retry_same_tables_within",
+    ):
+        assert keyed(asked_words._SAID[kind]["ko"]) in keys, kind
